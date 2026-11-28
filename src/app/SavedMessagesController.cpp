@@ -2,6 +2,7 @@
 
 #include "matrix/MatrixClient.h"
 #include "matrix/TimelineEvent.h"
+#include "models/TextFold.h"
 
 #include <QDateTime>
 #include <QJsonDocument>
@@ -597,10 +598,14 @@ bool SavedMessagesController::shown(const Ref &ref, const QString &roomName) con
         && (ref.kind.isEmpty() || ref.kind == QLatin1String("m.text")
             || ref.kind == QLatin1String("m.notice")
             || ref.kind == QLatin1String("m.emote"))) return false;
-    return m_query.isEmpty()
-        || roomName.contains(m_query, Qt::CaseInsensitive)
-        || ref.preview.contains(m_query, Qt::CaseInsensitive)
-        || ref.sender.contains(m_query, Qt::CaseInsensitive);
+    if (m_query.isEmpty())
+        return true;
+    // The same fold as the room list and the switcher: an unmarked query
+    // finds marked text on every surface.
+    const QString needle = textfold::fold(m_query);
+    return textfold::fold(roomName).contains(needle)
+        || textfold::fold(ref.preview).contains(needle)
+        || textfold::fold(ref.sender).contains(needle);
 }
 
 int SavedMessagesController::unsearchedCount() const

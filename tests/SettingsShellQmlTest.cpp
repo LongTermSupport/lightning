@@ -1572,6 +1572,38 @@ private slots:
         QCoreApplication::processEvents();
     }
 
+    void settingsSearchFoldsAccentsInTheTranslatedIndex()
+    {
+        struct Stub : QTranslator {
+            QString translate(const char *context, const char *source,
+                              const char *, int) const override
+            {
+                if (qstrcmp(context, "SettingsScreen") == 0
+                    && qstrcmp(source, "room list sidebar show hide") == 0)
+                    return QStringLiteral("s\u0105ra\u0161as \u0161onas");
+                return {};
+            }
+            bool isEmpty() const override { return false; }
+        } stub;
+        QCoreApplication::installTranslator(&stub);
+        auto cleanup = qScopeGuard([&] {
+            QCoreApplication::removeTranslator(&stub);
+        });
+
+        auto *search = item("settingsSearchField");
+        QVERIFY(search);
+        auto *layoutNav = item("settingsNavRow_layout");
+        auto *accountNav = item("settingsNavRow_account");
+        QVERIFY(layoutNav && accountNav);
+
+        search->setProperty("text", QStringLiteral("sarasas"));
+        QCoreApplication::processEvents();
+        QTRY_VERIFY(layoutNav->isVisible());
+        QVERIFY(!accountNav->isVisible());
+        search->setProperty("text", QString());
+        QCoreApplication::processEvents();
+    }
+
     void aNavRowsLabelSitsOnItsIconsCentreLine()
     {
         m_controller->showSettingsSection(QStringLiteral("appearance"));

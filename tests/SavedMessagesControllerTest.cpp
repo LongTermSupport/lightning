@@ -570,6 +570,36 @@ private Q_SLOTS:
         QCOMPARE(saved.entries().size(), 1);
     }
 
+    void aFoldedQueryFindsAccentedAndMarkedPreviews()
+    {
+        SavedFakeClient client;
+        client.useOps = true;
+        SavedMessagesController saved;
+        saved.setClient(&client);
+        const QString room = QStringLiteral("!room:example.org");
+        Q_EMIT client.accountPrefRead(client.lastType, true,
+                                      savedList({savedRef(room, QStringLiteral("$1"), 9)}));
+        saved.resolveVisible();
+        client.answer(QStringLiteral("$1"), client.opFor.value(QStringLiteral("$1")),
+                      QStringLiteral("Café Zürich"));
+        saved.resolveVisible();
+        client.answer(QStringLiteral("$1"), client.opFor.value(QStringLiteral("$1")),
+                      QString::fromUtf8("\xd8\xb3\xd9\x8e\xd9\x84\xd8\xa7\xd9\x85"));
+
+        saved.setQuery(QStringLiteral("cafe"));
+        QCOMPARE(saved.entries().size(), 1);
+        saved.setQuery(QStringLiteral("zurich"));
+        QCOMPARE(saved.entries().size(), 1);
+
+        Q_EMIT client.eventEdited(room, QStringLiteral("$1"));
+        client.answer(QStringLiteral("$1"), client.opFor.value(QStringLiteral("$1")),
+                      QString::fromUtf8("\xd8\xb3\xd9\x8e\xd9\x84\xd8\xa7\xd9\x85"));
+        saved.setQuery(QString::fromUtf8("\xd8\xb3\xd9\x84\xd8\xa7\xd9\x85"));
+        QCOMPARE(saved.entries().size(), 1);
+        saved.setQuery(QStringLiteral("salah"));
+        QCOMPARE(saved.entries().size(), 0);
+    }
+
     void anEditReplacesTheResolvedPreviewAndItsFilterMatch()
     {
         SavedFakeClient client;

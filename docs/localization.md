@@ -99,6 +99,25 @@ place and the layout direction is applied; how it actually looks is NOT TESTED.
 That includes the main window's SplitView reorder, which has only a source-level
 test: no one has run it, and `moveItem` on a live SplitView is unverified.
 
+## Search normalization
+
+Search folding is for matching only: no surface ever rewrites a name, a Matrix
+ID or a message body, and the saved-messages room filter compares room IDs
+exactly. What each surface applies to the query AND the candidate:
+
+- `textfold::fold` (C++, `src/models/TextFold.h`): NFD, drop every combining
+  mark, case-fold. Used by the room list filter, the quick switcher's room and
+  people model and the saved-messages search. Punctuation is kept, so an
+  identifier typed as displayed still matches.
+- `qml/TextFold.js` (`foldForSearch`), shared by the quick switcher's action
+  search and Settings search: the same fold, with the combining marks of the
+  shipped scripts enumerated as ranges (JS has no mark category), plus
+  punctuation collapsed to spaces for token matching. Identifiers are matched
+  by the C++ model, never through this fold.
+- `tests/SearchNormalizationCorpusTest.cpp` pins the shared corpus: Latin
+  accents, Arabic marks, Devanagari vowel signs, composed and decomposed
+  forms, and case-folded identifiers, on both folds.
+
 ## Updating the catalogs
 
 After adding or changing user-visible strings:
