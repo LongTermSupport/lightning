@@ -1819,7 +1819,7 @@ Rectangle {
                     id: memberSearch
                     Layout.fillWidth: true
                     Layout.minimumWidth: 40
-                    implicitHeight: Math.max(30, AppTheme.scaled(AppTheme.textBody) + 16)
+                    implicitHeight: Math.max(30, AppTheme.textBody + 16)
                     searchIcon: true
                     clearButton: true
                     placeholderText: qsTr("Type name…")
@@ -1878,7 +1878,7 @@ Rectangle {
                 sourceComponent: Label {
                     text: qsTr("Loading members…")
                     color: AppTheme.textMuted
-                    font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                    font.pixelSize: AppTheme.textBody
                     wrapMode: Text.WordWrap
                 }
             }
@@ -1896,7 +1896,7 @@ Rectangle {
                     lineHeight: AppTheme.lineHeightBody
                     lineHeightMode: Text.ProportionalHeight
                     wrapMode: Text.WordWrap
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                 }
             }
 
@@ -1919,7 +1919,7 @@ Rectangle {
                     textFormat: Text.PlainText
                     color: AppTheme.textMuted
                     wrapMode: Text.WordWrap
-                    font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                    font.pixelSize: AppTheme.textBody
                 }
             }
 
@@ -1951,7 +1951,7 @@ Rectangle {
                         id: roleHeaderComponent
                         Item {
                             width: memberList.width
-                            height: Math.max(24, AppTheme.scaled(AppTheme.textSubtitle) + 10)
+                            height: Math.max(24, AppTheme.textSubtitle + 10)
                             MenuSectionLabel {
                                 color: AppTheme.sidePanelSection
                                 anchors.left: parent.left
@@ -1960,7 +1960,7 @@ Rectangle {
                                 anchors.rightMargin: AppTheme.spacing12
                                 anchors.bottom: parent.bottom
                                 anchors.bottomMargin: 2
-                                font.pixelSize: AppTheme.scaled(AppTheme.textSubtitle)
+                                font.pixelSize: AppTheme.textSubtitle
                                 text: qsTr("%1 — %2")
                                           .arg(memberLoader.modelData.label)
                                           .arg(memberLoader.modelData.count)
@@ -1972,7 +1972,7 @@ Rectangle {
                         id: memberRowComponent
                         ItemDelegate {
                             width: memberList.width
-                            height: Math.max(34, AppTheme.scaled(AppTheme.textTitle) + 16)
+                            height: Math.max(34, AppTheme.textTitle + 16)
                             padding: 0
                             hoverEnabled: true
                             focusPolicy: Qt.StrongFocus
@@ -2029,7 +2029,7 @@ Rectangle {
                                 spacing: AppTheme.spacing8
                                 Avatar {
                                     readonly property int px:
-                                        Math.max(24, AppTheme.scaled(AppTheme.textTitle) + 8)
+                                        Math.max(24, AppTheme.textTitle + 8)
                                     width: px; height: px
                                     size: px
                                     name: member.displayName.length > 0
@@ -2055,7 +2055,7 @@ Rectangle {
                                           ? member.displayName : member.userId
                                     textFormat: Text.PlainText
                                     color: AppTheme.userColor(member.userId || "")
-                                    font.pixelSize: AppTheme.scaled(AppTheme.textTitle)
+                                    font.pixelSize: AppTheme.textTitle
                                     elide: Label.ElideRight
                                 }
                                 StatusChip {
@@ -2105,7 +2105,7 @@ Rectangle {
                     Layout.fillWidth: true
                     text: qsTr("No widgets in this room.")
                     color: AppTheme.textMuted
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                     wrapMode: Text.Wrap
                 }
                 Label {
@@ -2169,7 +2169,7 @@ Rectangle {
                                 color: widgetRow.openable
                                        ? AppTheme.textMuted
                                        : AppTheme.danger
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                             }
                         }
                         AppButton {

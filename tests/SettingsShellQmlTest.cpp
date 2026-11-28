@@ -2851,7 +2851,7 @@ private slots:
             QStringLiteral("AppTheme.settingsControlMinHeight")).evaluate().toReal();
         const qreal bodyRef = QQmlExpression(
             qmlContext(m_window), m_window,
-            QStringLiteral("AppTheme.scaled(AppTheme.textBody)")).evaluate().toReal();
+            QStringLiteral("AppTheme.textBody")).evaluate().toReal();
         QVERIFY2(body >= bodyRef && minHit >= 28,
                  "the settings tokens are missing or below the reading size");
         int measured = 0;

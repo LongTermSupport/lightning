@@ -3299,7 +3299,7 @@ Item {
                             Label {
                                 text: "A"
                                 color: AppTheme.stormTextMuted
-                                font.pixelSize: 12
+                                font.pixelSize: AppTheme.scaled(12)
                                 Layout.preferredWidth: 20
                             }
                             Slider {
@@ -3361,7 +3361,7 @@ Item {
                             Label {
                                 text: "A"
                                 color: AppTheme.stormTextMuted
-                                font.pixelSize: 18
+                                font.pixelSize: AppTheme.scaled(18)
                                 Layout.preferredWidth: 20
                             }
                             SettingsPercentBox {
@@ -6742,6 +6742,7 @@ Item {
                                 }
 
                                 Label {
+                                    font.pixelSize: AppTheme.textBody
                                     objectName: "spoilerBlurLabel"
                                     text: qsTr("Spoiler blur")
                                     color: AppTheme.stormTextSecondary
@@ -6757,10 +6758,14 @@ Item {
                                     Accessible.name: qsTr("Spoiler blur strength")
                                 }
 
-                                Label { text: qsTr("Photo details when sending"); color: AppTheme.stormTextSecondary }
+                                Label {
+                                    font.pixelSize: AppTheme.textBody
+                                    text: qsTr("Photo details when sending"); color: AppTheme.stormTextSecondary }
                                 PhotoMetadataSetting { Layout.fillWidth: true }
 
-                                Label { text: qsTr("GIF safe search"); color: AppTheme.stormTextSecondary }
+                                Label {
+                                    font.pixelSize: AppTheme.textBody
+                                    text: qsTr("GIF safe search"); color: AppTheme.stormTextSecondary }
                                 AppComboBox {
                                     storm: true
                                     id: gifRatingCombo
@@ -6787,7 +6792,9 @@ Item {
                                     onActivated: app.settings.gifSafeSearch = currentValue
                                 }
 
-                                Label { text: qsTr("Preferred GIF provider"); color: AppTheme.stormTextSecondary }
+                                Label {
+                                    font.pixelSize: AppTheme.textBody
+                                    text: qsTr("Preferred GIF provider"); color: AppTheme.stormTextSecondary }
                                 AppComboBox {
                                     storm: true
                                     id: gifProviderCombo
@@ -8086,6 +8093,7 @@ Item {
                                         spacing: AppTheme.spacing8
                                         visible: !accountIdentityCard.editingDisplayName
                                         Label {
+                                            font.pixelSize: AppTheme.textBody
                                             objectName: "ownDisplayNameValue"
                                             Layout.fillWidth: true
                                             elide: Label.ElideRight
@@ -9023,6 +9031,7 @@ Item {
                                 width: parent.width
                                 spacing: AppTheme.spacing8
                                 Label {
+                                    font.pixelSize: AppTheme.textBody
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
                                     lineHeight: AppTheme.lineHeightBody
@@ -9031,6 +9040,7 @@ Item {
                                     text: qsTr("Secret backend: %1").arg(app.settings.secretBackendName)
                                 }
                                 Label {
+                                    font.pixelSize: AppTheme.textBody
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
                                     lineHeight: AppTheme.lineHeightBody
@@ -9041,6 +9051,7 @@ Item {
                                               .arg(app.settings.secretBackendName)
                                 }
                                 Label {
+                                    font.pixelSize: AppTheme.textBody
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
                                     lineHeight: AppTheme.lineHeightBody
@@ -9055,6 +9066,7 @@ Item {
                                           : qsTr("Insecure fallback active: access tokens are stored in QSettings (plaintext). Install a Secret Service provider (e.g. gnome-keyring, KWallet with libsecret support) and restart to enable secure storage.")
                                 }
                                 Label {
+                                    font.pixelSize: AppTheme.textBody
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
                                     lineHeight: AppTheme.lineHeightBody
@@ -9063,6 +9075,7 @@ Item {
                                     text: qsTr("Crypto backend: %1").arg(app.crypto.backendDescription)
                                 }
                                 Label {
+                                    font.pixelSize: AppTheme.textBody
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
                                     lineHeight: AppTheme.lineHeightBody
@@ -9101,6 +9114,7 @@ Item {
                                     }
                                 }
                                 Label {
+                                    font.pixelSize: AppTheme.textBody
                                     objectName: "cryptoHealthSummary"
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
@@ -9198,6 +9212,7 @@ Item {
                                     buttonText: qsTr("Use recovery key")
                                 }
                                 Label {
+                                    font.pixelSize: AppTheme.textBody
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
                                     lineHeight: AppTheme.lineHeightBody
@@ -9213,6 +9228,7 @@ Item {
                                     }
                                 }
                                 Label {
+                                    font.pixelSize: AppTheme.textBody
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
                                     lineHeight: AppTheme.lineHeightBody
@@ -9225,6 +9241,7 @@ Item {
                                             : qsTr("Cross-signing: not set up")
                                 }
                                 Label {
+                                    font.pixelSize: AppTheme.textBody
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
                                     lineHeight: AppTheme.lineHeightBody
@@ -9239,6 +9256,7 @@ Item {
                                               : qsTr("Key backup: checking…")
                                 }
                                 Label {
+                                    font.pixelSize: AppTheme.textBody
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
                                     lineHeight: AppTheme.lineHeightBody
@@ -9251,6 +9269,7 @@ Item {
                                             : qsTr("Recovery: not set up")
                                 }
                                 Label {
+                                    font.pixelSize: AppTheme.textBody
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
                                     lineHeight: AppTheme.lineHeightBody
@@ -10300,6 +10319,7 @@ Item {
                                                    = !plainVerifyRecoveryEntry.visible
                                     }
                                     Label {
+                                        font.pixelSize: AppTheme.textBody
                                         visible: app.sessionTrustState === "Verified"
                                         Layout.fillWidth: true
                                         color: AppTheme.stormSuccess
@@ -10352,6 +10372,7 @@ Item {
                                                      || app.sessionVerificationNeeded
                                         }
                                         Label {
+                                            font.pixelSize: AppTheme.textBody
                                             objectName: "verificationRestingStatus"
                                             Layout.fillWidth: true
                                             wrapMode: Text.WordWrap
@@ -10429,6 +10450,7 @@ Item {
                                 }
 
                                 Label {
+                                    font.pixelSize: AppTheme.textBody
                                     text: qsTr("Recovery key or passphrase")
                                     font.weight: AppTheme.weightStrong
                                     color: AppTheme.stormText
@@ -10442,6 +10464,7 @@ Item {
                                 }
 
                                 Label {
+                                    font.pixelSize: AppTheme.textBody
                                     objectName: "importRoomKeysHeading"
                                     text: qsTr("Import room keys")
                                     font.weight: AppTheme.weightStrong
@@ -10469,6 +10492,7 @@ Item {
                                         onClicked: importFileDialog.open()
                                     }
                                     Label {
+                                        font.pixelSize: AppTheme.textBody
                                         Layout.fillWidth: true
                                         wrapMode: Text.WordWrap
                                         lineHeight: AppTheme.lineHeightBody
@@ -10564,6 +10588,7 @@ Item {
                                     }
                                 }
                                 Label {
+                                    font.pixelSize: AppTheme.textBody
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
                                     lineHeight: AppTheme.lineHeightBody
@@ -10667,6 +10692,7 @@ Item {
                                 RowLayout {
                                     Layout.fillWidth: true
                                     Label {
+                                        font.pixelSize: AppTheme.textBody
                                         text: qsTr("Danger Zone")
                                         color: AppTheme.stormDanger
                                         font.weight: AppTheme.weightStrong
@@ -10705,6 +10731,7 @@ Item {
                                         onClicked: resetConfirmDialog.open()
                                     }
                                     Label {
+                                        font.pixelSize: AppTheme.textBody
                                         Layout.fillWidth: true
                                         wrapMode: Text.WordWrap
                                         lineHeight: AppTheme.lineHeightBody
@@ -10852,6 +10879,7 @@ Item {
                                 width: parent.width
                                 spacing: AppTheme.spacing8
                                 Label {
+                                    font.pixelSize: AppTheme.textBody
                                     objectName: "labsBackendLine"
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
@@ -10861,6 +10889,7 @@ Item {
                                     text: qsTr("Backend: %1").arg(app.backendName)
                                 }
                                 Label {
+                                    font.pixelSize: AppTheme.textBody
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
                                     lineHeight: AppTheme.lineHeightBody
@@ -10871,6 +10900,7 @@ Item {
                                     text: qsTr("Sync mode: %1").arg(app.syncModeLabel)
                                 }
                                 Label {
+                                    font.pixelSize: AppTheme.textBody
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
                                     lineHeight: AppTheme.lineHeightBody
@@ -10960,6 +10990,7 @@ Item {
                                             font.weight: AppTheme.weightStrong
                                         }
                                         Label {
+                                            font.pixelSize: AppTheme.textBody
                                             Layout.fillWidth: true
                                             wrapMode: Text.WordWrap
                                             lineHeight: AppTheme.lineHeightBody

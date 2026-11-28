@@ -244,7 +244,7 @@ Popup {
                 color: quickRow.enabled ? AppTheme.stormText
                                         : AppTheme.stormTextMuted
                 font.family: AppTheme.menuFont
-                font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                font.pixelSize: AppTheme.textBody
                 font.weight: AppTheme.weightMedium
                 elide: Label.ElideRight
             }
@@ -417,7 +417,7 @@ Popup {
                 textFormat: Text.PlainText
                 text: root.activeMetaText()
                 color: AppTheme.stormTextMuted
-                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                font.pixelSize: AppTheme.textMeta
                 font.weight: AppTheme.weightMedium
                 elide: Label.ElideRight
             }
@@ -473,7 +473,7 @@ Popup {
                     ControlIcon {
                         name: trustChip.full ? "verified_user" : "shield"
                         centreIn: parent
-                        size: AppTheme.scaled(AppTheme.textMeta)
+                        size: AppTheme.textMeta
                         color: trustChip.ink
                     }
                     ControlLabel {
@@ -481,7 +481,7 @@ Popup {
                         text: trustChip.word
                         color: trustChip.ink
                         font.family: AppTheme.menuFont
-                        font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                        font.pixelSize: AppTheme.textMeta
                         font.weight: AppTheme.weightStrong
                     }
                 }

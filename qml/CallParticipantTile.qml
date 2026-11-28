@@ -284,7 +284,7 @@ Item {
                         Layout.fillWidth: true
                         text: root._label
                         color: "#FFFFFF"
-                        font.pixelSize: root.compact ? 11 : 12
+                        font.pixelSize: AppTheme.scaled(root.compact ? 11 : 12)
                         font.weight: Font.Medium
                         elide: Text.ElideRight
                         maximumLineCount: 1
@@ -304,7 +304,7 @@ Item {
                 textFormat: Text.PlainText
                 text: root._label
                 color: AppTheme.stormText
-                font.pixelSize: root.compact ? 11 : 13
+                font.pixelSize: AppTheme.scaled(root.compact ? 11 : 13)
                 font.weight: Font.Medium
                 elide: Text.ElideRight
                 maximumLineCount: 1
@@ -393,7 +393,7 @@ Item {
                     textFormat: Text.PlainText
                     text: root.reactionEmoji
                     color: "#FFFFFF"
-                    font.pixelSize: root.compact ? 15 : 20
+                    font.pixelSize: AppTheme.scaled(root.compact ? 15 : 20)
                     font.family: (typeof app !== "undefined" && app
                                   && app.emojiFontFamily) || ""
                 }

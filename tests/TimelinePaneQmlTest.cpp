@@ -5754,7 +5754,7 @@ false);
 
         QQmlExpression titlePxExpr(qmlContext(root), root,
                                    QStringLiteral(
-                                       "AppTheme.scaled(AppTheme.textTitle)"));
+                                       "AppTheme.textTitle"));
         const double titlePx = titlePxExpr.evaluate().toDouble();
         QVERIFY2(titlePx > 0, "the title's scaled font size did not evaluate");
         const double inkFloor = 15.0 * 0.53 * titlePx;

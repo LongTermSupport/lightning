@@ -423,7 +423,7 @@ Rectangle {
                                     text: resultDelegate.senderDisplayName
                                           || resultDelegate.sender
                                     color: AppTheme.userColor(resultDelegate.sender)
-                                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                    font.pixelSize: AppTheme.textMeta
                                     font.weight: AppTheme.weightStrong
                                     elide: Label.ElideRight
                                     Layout.fillWidth: true
@@ -433,7 +433,7 @@ Rectangle {
                                               .toLocaleDateString(Qt.locale(AppLocale.name), Locale.ShortFormat)
                                     textFormat: Text.PlainText
                                     color: AppTheme.textMuted
-                                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                    font.pixelSize: AppTheme.textMeta
                                 }
                             }
                             Label {
@@ -441,7 +441,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 text: resultDelegate.body
                                 color: AppTheme.textSecondary
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                                 lineHeight: AppTheme.lineHeightBody
                                 lineHeightMode: Text.ProportionalHeight
                                 wrapMode: Text.Wrap
@@ -455,7 +455,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 text: resultDelegate.filename
                                 color: AppTheme.textMuted
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                                 elide: Label.ElideMiddle
                             }
                         }

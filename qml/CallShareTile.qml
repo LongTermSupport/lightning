@@ -159,7 +159,7 @@ Item {
                              ? qsTr("%1 isn't supported by this build").arg(root.unsupportedCodec)
                              : qsTr("Can't play this stream: %1 isn't supported by this build").arg(root.unsupportedCodec))
                     color: AppTheme.stormTextSecondary
-                    font.pixelSize: root.compact ? 11 : 12
+                    font.pixelSize: AppTheme.scaled(root.compact ? 11 : 12)
                     wrapMode: Text.WordWrap
                     maximumLineCount: 3
                     elide: Text.ElideRight
@@ -238,7 +238,7 @@ Item {
                     Layout.fillWidth: true
                     text: root._label
                     color: "#FFFFFF"
-                    font.pixelSize: root.compact ? 11 : 12
+                    font.pixelSize: AppTheme.scaled(root.compact ? 11 : 12)
                     font.weight: Font.Medium
                     elide: Text.ElideRight
                     maximumLineCount: 1

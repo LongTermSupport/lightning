@@ -148,7 +148,7 @@ FocusScope {
 
     readonly property int buttonSize: large ? 36 : 30
     readonly property int timePixelSize:
-        AppTheme.scaled(large ? AppTheme.textBody : AppTheme.textMeta)
+        large ? AppTheme.textBody : AppTheme.textMeta
 
     implicitHeight: 40 + (compact ? compactTime.implicitHeight + 2 : 0)
 

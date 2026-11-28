@@ -1367,7 +1367,7 @@ Item {
                         objectName: "timelineDayDividerLabel"
                         text: virtualRow.dividerText
                         color: AppTheme.textMuted
-                        font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                        font.pixelSize: AppTheme.textMeta
                         font.weight: AppTheme.weightStrong
                         Accessible.name: text
                     }
@@ -1397,7 +1397,7 @@ Item {
                     objectName: "unreadDividerLabel"
                     text: qsTr("New messages")
                     color: AppTheme.unreadDividerInk
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                     font.weight: AppTheme.weightStrong
                     Accessible.name: text
                 }
@@ -1456,14 +1456,14 @@ Item {
                 elide: Text.ElideRight
                 text: qsTr("A reply in a thread is waiting for keys")
                 color: AppTheme.textMuted
-                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                font.pixelSize: AppTheme.textMeta
                 font.italic: true
             }
             Label {
                 objectName: "threadKeyWaitOpen"
                 text: qsTr("Open thread")
                 color: root.inlineLinkInk
-                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                font.pixelSize: AppTheme.textMeta
                 font.underline: true
                 visible: keyWaitLine.rootId !== ""
                 MouseArea {
@@ -1477,7 +1477,7 @@ Item {
                 objectName: "threadKeyWaitRetry"
                 text: qsTr("Retry decryption")
                 color: root.inlineLinkInk
-                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                font.pixelSize: AppTheme.textMeta
                 font.underline: true
                 MouseArea {
                     anchors.fill: parent
@@ -1701,7 +1701,7 @@ Item {
                                                 app.settings.clockTimeFormat)
                         horizontalAlignment: Text.AlignRight
                         color: AppTheme.timestampInk
-                        font.pixelSize: AppTheme.scaled(AppTheme.textMicro)
+                        font.pixelSize: AppTheme.textMicro
                         wrapMode: Text.NoWrap
                         fontSizeMode: Text.HorizontalFit
                         minimumPixelSize: 6
@@ -1853,7 +1853,7 @@ Item {
                             color: AppTheme.userColor(model.sender || "")
                             font.pixelSize: AppTheme.scaled(
                                 root.compactMode || root.inThreadPanel
-                                ? 13 : AppTheme.fontSizeM)
+                                ? 13 : 14)
                             font.weight: Font.DemiBold
                             elide: Label.ElideRight
                             // fillWidth makes the name the one item the header
@@ -1889,7 +1889,7 @@ Item {
                                 text: model.sender
                                 textFormat: Text.PlainText
                                 color: AppTheme.textMuted
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMicro)
+                                font.pixelSize: AppTheme.textMicro
                                 elide: Label.ElideMiddle
                             }
                         }
@@ -1953,7 +1953,7 @@ Item {
                                     text: (model.threadRootId || "").length > 0
                                           ? qsTr("in thread") : qsTr("thread")
                                     color: threadTag.ink
-                                    font.pixelSize: AppTheme.scaled(AppTheme.textMicro)
+                                    font.pixelSize: AppTheme.textMicro
                                     font.strikeout: threadTag.narrowed
                                 }
                             }
@@ -2086,7 +2086,7 @@ Item {
                                     text: model.replyToSender || qsTr("Reply")
                                     textFormat: Text.PlainText
                                     color: root.replySenderInk
-                                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                    font.pixelSize: AppTheme.textMeta
                                     font.weight: AppTheme.weightStrong
                                     elide: Label.ElideRight
                                     maximumLineCount: 1
@@ -2104,7 +2104,7 @@ Item {
                                     opacity: replyHover.hovered
                                              || root.replyOnOwnBubble ? 1.0 : 0.85
                                     Behavior on opacity { NumberAnimation { duration: 90 } }
-                                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                    font.pixelSize: AppTheme.textMeta
                                     elide: Label.ElideRight
                                     Layout.fillWidth: true
                                     maximumLineCount: 1
@@ -2279,7 +2279,7 @@ Item {
                                       : AppTheme.scaled(
                                             bodyLoader.isMediaCaption ? 12
                                             : root.compactMode || root.inThreadPanel
-                                              ? 13 : AppTheme.fontSizeM),
+                                              ? 13 : 14),
                                   model.redacted || model.undecryptable === true
                                   || root.isEmoteRow)
                         sourceComponent: TextEdit {
@@ -2435,7 +2435,7 @@ Item {
                                                 root.mediaCaptionBody ? 12
                                                 : root.compactMode
                                                   || root.inThreadPanel
-                                                ? 13 : AppTheme.fontSizeM)
+                                                ? 13 : 14)
                                             wrapMode: Text.Wrap
                                             readOnly: true
                                             textFormat: Text.RichText
@@ -2568,13 +2568,13 @@ Item {
                                 color: root.drawsOnOwnBubble
                                        ? root.ownBubbleSecondaryInk
                                        : AppTheme.textMuted
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                                 font.italic: true
                             }
                             Label {
                                 text: qsTr("Retry decryption")
                                 color: root.inlineLinkInk
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                                 font.underline: true
                                 MouseArea {
                                     anchors.fill: parent
@@ -2586,7 +2586,7 @@ Item {
                             Label {
                                 text: qsTr("Security settings")
                                 color: root.inlineLinkInk
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                                 font.underline: true
                                 MouseArea {
                                     anchors.fill: parent
@@ -2776,7 +2776,7 @@ Item {
                                 visible: model.isOwn && model.status === 2
                                 text: qsTr("Retry")
                                 color: root.inlineLinkInk
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMicro)
+                                font.pixelSize: AppTheme.textMicro
                                 font.underline: true
                                 MouseArea {
                                     anchors.fill: parent
@@ -2793,7 +2793,7 @@ Item {
                                          && root.canCancelSendAt(index)
                                 text: qsTr("Cancel")
                                 color: root.inlineLinkInk
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMicro)
+                                font.pixelSize: AppTheme.textMicro
                                 font.underline: true
                                 Accessible.role: Accessible.Button
                                 Accessible.name: qsTr("Cancel sending this message")
@@ -2810,7 +2810,7 @@ Item {
                                          && model.tooLateToCancel === true
                                 text: qsTr("Too late to cancel.")
                                 color: AppTheme.textMuted
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMicro)
+                                font.pixelSize: AppTheme.textMicro
                             }
                             Label {
                                 objectName: "deleteForEveryoneLink"
@@ -2818,7 +2818,7 @@ Item {
                                          && model.tooLateToCancel === true
                                 text: qsTr("Delete for everyone")
                                 color: root.inlineLinkInk
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMicro)
+                                font.pixelSize: AppTheme.textMicro
                                 font.underline: true
                                 Accessible.role: Accessible.Button
                                 Accessible.name: text
@@ -3341,7 +3341,7 @@ Item {
                                 color: modelData.byMe
                                        ? AppTheme.reactionSelectedInk
                                        : AppTheme.reactionInk
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                                 font.weight: AppTheme.weightBold
                                 verticalAlignment: Text.AlignVCenter
                             }
@@ -4042,6 +4042,7 @@ Item {
             contentItem: ColumnLayout {
                 spacing: AppTheme.spacing12
                 Label {
+                    font.pixelSize: AppTheme.textBody
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
@@ -4816,11 +4817,13 @@ Item {
                             visible: modelData[1] !== ""
                             Layout.fillWidth: true
                             Label {
+                                font.pixelSize: AppTheme.textBody
                                 text: modelData[0]
                                 color: AppTheme.textMuted
                                 Layout.preferredWidth: 110
                             }
                             Label {
+                                font.pixelSize: AppTheme.textBody
                                 text: modelData[1]
                                 color: AppTheme.text
                                 wrapMode: Text.WrapAnywhere
@@ -5184,7 +5187,7 @@ Item {
                                 objectName: "linkPreviewConsentHost"
                                 text: card.p.host || ""
                                 color: AppTheme.link
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                                 font.weight: AppTheme.weightStrong
                                 elide: Label.ElideRight
                                 Layout.fillWidth: true
@@ -5204,7 +5207,7 @@ Item {
                                       : qsTr("Your server loads it — or directly, your IP")
                                 color: root.roomEncrypted ? AppTheme.warning
                                                           : AppTheme.textMuted
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMicro)
+                                font.pixelSize: AppTheme.textMicro
                                 wrapMode: Text.WordWrap
                                 elide: Label.ElideNone
                                 Layout.fillWidth: true
@@ -5271,7 +5274,7 @@ Item {
                             Label {
                                 text: qsTr("Preview unavailable")
                                 color: AppTheme.textMuted
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                                 Layout.fillWidth: true
                             }
                         }
@@ -5381,7 +5384,7 @@ Item {
                                 textFormat: Text.PlainText
                                 text: root.linkMediaSummary()
                                 color: AppTheme.text
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                                 font.weight: AppTheme.weightStrong
                                 elide: Label.ElideMiddle
                             }
@@ -5391,7 +5394,7 @@ Item {
                                      && (card.p.siteName || "").length > 0
                             text: card.p.siteName || ""
                             color: AppTheme.textMuted
-                            font.pixelSize: AppTheme.scaled(AppTheme.textMicro)
+                            font.pixelSize: AppTheme.textMicro
                             elide: Label.ElideRight
                             Layout.fillWidth: true
                         }
@@ -5400,7 +5403,7 @@ Item {
                                      && (card.p.title || "").length > 0
                             text: card.p.title || ""
                             color: AppTheme.embedText
-                            font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                            font.pixelSize: AppTheme.textMeta
                             font.weight: AppTheme.weightStrong
                             wrapMode: Text.WordWrap
                             maximumLineCount: 2
@@ -5412,7 +5415,7 @@ Item {
                                      && (card.p.description || "").length > 0
                             text: card.p.description || ""
                             color: AppTheme.textMuted
-                            font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                            font.pixelSize: AppTheme.textMeta
                             lineHeight: AppTheme.lineHeightBody
                             lineHeightMode: Text.ProportionalHeight
                             wrapMode: Text.WordWrap
@@ -5423,7 +5426,7 @@ Item {
                         Label {
                             text: card.p.host || ""
                             color: AppTheme.link
-                            font.pixelSize: AppTheme.scaled(AppTheme.textMicro)
+                            font.pixelSize: AppTheme.textMicro
                             elide: Label.ElideRight
                             Layout.fillWidth: true
                         }
@@ -5868,7 +5871,7 @@ Item {
                                 text: galleryFile.modelData.filename || qsTr("File")
                                 textFormat: Text.PlainText
                                 color: AppTheme.text
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                                 elide: Label.ElideMiddle
                                 Layout.fillWidth: true
                             }
@@ -5876,7 +5879,7 @@ Item {
                                 text: root.embedSizeText(galleryFile.modelData.size || 0)
                                 visible: text.length > 0
                                 color: AppTheme.textMuted
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMicro)
+                                font.pixelSize: AppTheme.textMicro
                             }
                             IconButton {
                                 visible: app.mediaBridge.supported
@@ -6362,7 +6365,7 @@ Item {
                          : qsTr("Image failed to load — click to retry"))
                       : qsTr("Image unavailable")
                 color: AppTheme.textMuted
-                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                font.pixelSize: AppTheme.textMeta
                 visible: !root.mediaHidden
                          && (img.status === Image.Error
                              || imageBox.bridgeFailed)
@@ -6567,7 +6570,7 @@ Item {
                         horizontalAlignment: Text.AlignHCenter
                         text: qsTr("Retry")
                         color: AppTheme.textMuted
-                        font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                        font.pixelSize: AppTheme.textMeta
                         elide: Text.ElideRight
                         maximumLineCount: 1
                     }
@@ -6829,7 +6832,7 @@ Item {
                     text: model.mediaFilename || model.body || qsTr("Video")
                     textFormat: Text.PlainText
                     color: AppTheme.textMuted
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                     elide: Label.ElideMiddle
                 }
             }
@@ -6893,7 +6896,7 @@ Item {
                     text: qsTr("Resume from %1")
                           .arg(AppTheme.clockPosition(videoBox.resumeMs))
                     color: AppTheme.scrimInk
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                     font.weight: AppTheme.weightStrong
                     elide: Label.ElideRight
                 }
@@ -7169,7 +7172,7 @@ Item {
                         text: model.mediaFilename || model.body || qsTr("File")
                         textFormat: Text.PlainText
                         color: AppTheme.text
-                        font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                        font.pixelSize: AppTheme.textMeta
                         font.weight: AppTheme.weightStrong
                         elide: Label.ElideMiddle
                         Layout.fillWidth: true
@@ -7196,7 +7199,7 @@ Item {
                                ? AppTheme.danger
                                : fileCard.savedFlash ? AppTheme.success
                                : AppTheme.textMuted
-                        font.pixelSize: AppTheme.scaled(AppTheme.textMicro)
+                        font.pixelSize: AppTheme.textMicro
                         elide: Label.ElideRight
                         Layout.fillWidth: true
                     }
@@ -7554,7 +7557,7 @@ Item {
                         textFormat: Text.PlainText
                         color: AppTheme.text
                         font.family: AppTheme.uiFont
-                        font.pixelSize: AppTheme.scaled(AppTheme.fontSizeM)
+                        font.pixelSize: AppTheme.fontSizeM
                         font.weight: Font.DemiBold
                         wrapMode: Text.Wrap
                         Layout.fillWidth: true

@@ -146,7 +146,7 @@ Rectangle {
                 visible: !root.narrow
                 text: root.stateText
                 color: AppTheme.stormText
-                font.pixelSize: 13
+                font.pixelSize: AppTheme.scaled(13)
                 font.weight: Font.Medium
             }
             Text {
@@ -486,7 +486,7 @@ Rectangle {
                                     // fallback may pick a monochrome face).
                                     textFormat: Text.PlainText
                                     text: reactionChoice.modelData.emoji
-                                    font.pixelSize: 20
+                                    font.pixelSize: AppTheme.scaled(20)
                                     font.family:
                                         (typeof app !== "undefined" && app
                                          && app.emojiFontFamily) || ""

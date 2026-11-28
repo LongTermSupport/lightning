@@ -321,7 +321,7 @@ Rectangle {
                     Layout.fillWidth: true
                     text: qsTr("Viewing an older message")
                     color: AppTheme.textPrimary
-                    font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                    font.pixelSize: AppTheme.textBody
                     font.weight: AppTheme.weightBold
                     elide: Text.ElideRight
                 }

@@ -332,7 +332,7 @@ Rectangle {
                 sourceComponent: Text {
                     text: qsTr("Nobody to show here yet")
                     color: AppTheme.stormTextSecondary
-                    font.pixelSize: 13
+                    font.pixelSize: AppTheme.scaled(13)
                 }
             }
         }
@@ -367,7 +367,7 @@ Rectangle {
                                    : qsTr("%1 people in call").arg(n);
                 }
                 color: AppTheme.stormText
-                font.pixelSize: 14
+                font.pixelSize: AppTheme.scaled(14)
                 font.weight: Font.Medium
                 elide: Text.ElideRight
             }
@@ -388,7 +388,7 @@ Rectangle {
                 sourceComponent: Text {
                     text: qsTr("Reconnecting…")
                     color: AppTheme.warning
-                    font.pixelSize: 12
+                    font.pixelSize: AppTheme.scaled(12)
                 }
             }
             Loader {
@@ -561,7 +561,7 @@ Rectangle {
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     color: AppTheme.stormText
-                    font.pixelSize: 12
+                    font.pixelSize: AppTheme.scaled(12)
                     // One string literal: lupdate cannot extract qsTr("a" +
                     // "b").
                     text: qsTr("Video can't be shown on this computer — there is no working graphics acceleration, so cameras and shared screens won't appear. Audio is unaffected.")
@@ -844,7 +844,7 @@ Rectangle {
                             Layout.alignment: Qt.AlignHCenter
                             text: qsTr("Playing full screen")
                             color: AppTheme.stormTextSecondary
-                            font.pixelSize: 13
+                            font.pixelSize: AppTheme.scaled(13)
                         }
                         AppButton {
                             objectName: "callExitFullScreenFromStageButton"

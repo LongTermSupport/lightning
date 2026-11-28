@@ -413,7 +413,7 @@ Rectangle {
                 elide: Label.ElideRight
                 text: app.thread.active ? qsTr("Thread") : qsTr("Threads")
                 color: AppTheme.textPrimary
-                font.pixelSize: AppTheme.scaled(AppTheme.textTitle)
+                font.pixelSize: AppTheme.textTitle
                 font.weight: AppTheme.weightBold
             }
             Label {
@@ -421,7 +421,7 @@ Rectangle {
                 Layout.fillWidth: true
                 text: panel.panelRoomName
                 color: AppTheme.textMuted
-                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                font.pixelSize: AppTheme.textMeta
                 elide: Label.ElideRight
                 HoverHandler { id: roomNameHover }
                 ToolTip.visible: roomNameHover.hovered && truncated
@@ -530,7 +530,7 @@ Rectangle {
                 Label {
                     text: qsTr("Loading threads…")
                     color: AppTheme.textMuted
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                 }
             }
             ColumnLayout {
@@ -553,7 +553,7 @@ Rectangle {
                             ? qsTr("No threads match this filter.")
                             : qsTr("No threads in this room yet.")
                     color: AppTheme.textSecondary
-                    font.pixelSize: AppTheme.scaled(AppTheme.textSubtitle)
+                    font.pixelSize: AppTheme.textSubtitle
                     font.weight: AppTheme.weightStrong
                     wrapMode: Text.Wrap
                 }
@@ -564,7 +564,7 @@ Rectangle {
                     text: qsTr("Reply in a thread from a message's menu to "
                                + "start one.")
                     color: AppTheme.textMuted
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                     wrapMode: Text.Wrap
                     lineHeight: AppTheme.lineHeightBody
                     lineHeightMode: Text.ProportionalHeight
@@ -710,7 +710,7 @@ Rectangle {
                                     color: AppTheme.userColor(
                                         threadRow.rowSenderId)
                                     font.pixelSize:
-                                        AppTheme.scaled(AppTheme.textBody)
+                                        AppTheme.textBody
                                     font.weight: AppTheme.weightStrong
                                     elide: Label.ElideRight
                                 }
@@ -719,7 +719,7 @@ Rectangle {
                                         modelData.latestTimestamp)
                                     color: AppTheme.textMuted
                                     font.pixelSize:
-                                        AppTheme.scaled(AppTheme.textMeta)
+                                        AppTheme.textMeta
                                 }
                                 Rectangle {
                                     visible: threadRow.rowUnread
@@ -741,7 +741,7 @@ Rectangle {
                                        ? AppTheme.textPrimary
                                        : AppTheme.textSecondary
                                 font.pixelSize:
-                                    AppTheme.scaled(AppTheme.textBody)
+                                    AppTheme.textBody
                                 font.weight: threadRow.rowUnread
                                              ? AppTheme.weightStrong : Font.Normal
                                 elide: Label.ElideRight
@@ -754,7 +754,7 @@ Rectangle {
                                 text: modelData.preview || ""
                                 color: AppTheme.textMuted
                                 font.pixelSize:
-                                    AppTheme.scaled(AppTheme.textMeta)
+                                    AppTheme.textMeta
                                 elide: Label.ElideRight
                                 maximumLineCount: 1
                             }
@@ -770,7 +770,7 @@ Rectangle {
                                       .join(" · ")
                                 color: AppTheme.accent
                                 font.pixelSize:
-                                    AppTheme.scaled(AppTheme.textMeta)
+                                    AppTheme.textMeta
                                 elide: Label.ElideRight
                                 maximumLineCount: 1
                             }
@@ -787,7 +787,7 @@ Rectangle {
                                          : "")
                                 color: AppTheme.textMuted
                                 font.pixelSize:
-                                    AppTheme.scaled(AppTheme.textMeta)
+                                    AppTheme.textMeta
                                 elide: Label.ElideRight
                                 maximumLineCount: 1
                             }
@@ -887,7 +887,7 @@ Rectangle {
                         elide: Text.ElideRight
                         text: panel.rootData.senderDisplayName || ""
                         color: AppTheme.userColor(panel.rootData.sender || "")
-                        font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                        font.pixelSize: AppTheme.textBody
                         font.weight: AppTheme.weightBold
                     }
                     Label {
@@ -901,7 +901,7 @@ Rectangle {
                               : ""
                         textFormat: Text.PlainText
                         color: AppTheme.textMuted
-                        font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                        font.pixelSize: AppTheme.textMeta
                     }
                     Icon {
                         id: rootLock
@@ -981,7 +981,7 @@ Rectangle {
                                 elide: Text.ElideRight
                                 text: panel.rootData.senderDisplayName || ""
                                 color: AppTheme.userColor(panel.rootData.sender || "")
-                                font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                                font.pixelSize: AppTheme.textBody
                                 font.weight: AppTheme.weightBold
                             }
                             // The rendered root with hidden spoilers masked,
@@ -1012,7 +1012,7 @@ Rectangle {
                                 font.italic: panel.rootData.redacted === true
                                              || panel.rootData.undecryptable === true
                                 color: AppTheme.textMuted
-                                font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                                font.pixelSize: AppTheme.textBody
                                 wrapMode: Text.NoWrap
                                 maximumLineCount: 1
                                 elide: Text.ElideRight
@@ -1091,7 +1091,7 @@ Rectangle {
                         color: (panel.rootData.redacted === true
                                 || panel.rootData.undecryptable === true)
                                ? AppTheme.textMuted : AppTheme.text
-                        font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                        font.pixelSize: AppTheme.textBody
                         wrapMode: Text.Wrap
                         // The masked rendering, so a hidden spoiler is not read aloud.
                         Accessible.name: panel.rootIsPlaceholder ? panel.rootBodyText
@@ -1128,7 +1128,7 @@ Rectangle {
                           ? qsTr("Loading the original message…")
                           : qsTr("The original message is unavailable.")
                     color: AppTheme.textMuted
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                     font.italic: true
                 }
             }
@@ -1158,7 +1158,7 @@ Rectangle {
                     ? qsTr("%n reply(s)", "replies in the open thread", replies)
                     : qsTr("Replies")
                 color: AppTheme.textMuted
-                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                font.pixelSize: AppTheme.textMeta
                 font.weight: AppTheme.weightStrong
             }
             Rectangle {
@@ -1185,7 +1185,7 @@ Rectangle {
                 Label {
                     text: qsTr("Loading thread…")
                     color: AppTheme.textMuted
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                 }
             }
 
@@ -1201,7 +1201,7 @@ Rectangle {
                           ? qsTr("This thread's first message is no longer available.")
                           : qsTr("The thread could not be loaded.")
                     color: AppTheme.textSecondary
-                    font.pixelSize: AppTheme.scaled(AppTheme.textSubtitle)
+                    font.pixelSize: AppTheme.textSubtitle
                     font.weight: AppTheme.weightStrong
                     wrapMode: Text.Wrap
                     lineHeight: AppTheme.lineHeightBody
@@ -1254,7 +1254,7 @@ Rectangle {
                          && replyList.count <= 1
                 text: qsTr("No replies yet. Start the conversation below.")
                 color: AppTheme.textMuted
-                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                font.pixelSize: AppTheme.textMeta
             }
 
             ListView {
@@ -1862,7 +1862,7 @@ Rectangle {
                             anchors.verticalCenter: parent.verticalCenter
                             text: qsTr("Loading older replies…")
                             color: AppTheme.textMuted
-                            font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                            font.pixelSize: AppTheme.textMeta
                         }
                     }
                 }
@@ -1956,7 +1956,7 @@ Rectangle {
                               ? "99+" : replyList.unseenReplies
                         color: AppTheme.buttonPrimaryInk
                         font.family: AppTheme.uiFont
-                        font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                        font.pixelSize: AppTheme.textMeta
                         font.weight: AppTheme.weightBold
                     }
                 }
@@ -2011,7 +2011,7 @@ Rectangle {
                                 parent.width - AppTheme.spacing12 * 2)
                 text: app.thread.navigationMessage
                 color: AppTheme.textMuted
-                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                font.pixelSize: AppTheme.textMeta
                 wrapMode: Text.Wrap
                 horizontalAlignment: Text.AlignHCenter
                 topPadding: AppTheme.spacingS
@@ -2102,7 +2102,7 @@ Rectangle {
                                        || qsTr("someone"))
                         textFormat: Text.PlainText
                         color: AppTheme.textPrimary
-                        font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                        font.pixelSize: AppTheme.textMeta
                         font.weight: AppTheme.weightStrong
                         elide: Label.ElideRight
                         maximumLineCount: 1
@@ -2113,7 +2113,7 @@ Rectangle {
                         text: threadReplyBanner.bodyText
                         textFormat: Text.PlainText
                         color: AppTheme.textSecondary
-                        font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                        font.pixelSize: AppTheme.textMeta
                         elide: Label.ElideRight
                         maximumLineCount: 1
                     }
@@ -2198,7 +2198,7 @@ Rectangle {
                     Layout.fillWidth: true
                     text: panel.attachmentNotice
                     color: AppTheme.warning
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                     wrapMode: Text.WordWrap
                 }
 
@@ -2234,7 +2234,7 @@ Rectangle {
                                         text: model.fileName
                                         color: AppTheme.text
                                         font.pixelSize:
-                                            AppTheme.scaled(AppTheme.textMeta)
+                                            AppTheme.textMeta
                                         font.weight: AppTheme.weightMedium
                                         elide: Label.ElideMiddle
                                         Layout.maximumWidth: 120
@@ -2251,7 +2251,7 @@ Rectangle {
                                                ? AppTheme.danger
                                                : AppTheme.textMuted
                                         font.pixelSize:
-                                            AppTheme.scaled(AppTheme.textMeta)
+                                            AppTheme.textMeta
                                         elide: Label.ElideRight
                                         Layout.maximumWidth: 120
                                         HoverHandler { id: threadChipErrorHover }
@@ -3028,7 +3028,7 @@ Rectangle {
                                     }
                                     color: AppTheme.text
                                     font.pixelSize:
-                                        AppTheme.scaled(AppTheme.textMeta)
+                                        AppTheme.textMeta
                                     font.weight: AppTheme.weightStrong
                                 }
                                 IconButton {

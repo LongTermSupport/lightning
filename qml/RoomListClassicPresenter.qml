@@ -356,7 +356,7 @@ Item {
                 }
             }
             color: AppTheme.textMuted
-            font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+            font.pixelSize: AppTheme.textMeta
         }
 
         AppButton {

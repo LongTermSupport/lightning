@@ -1593,7 +1593,7 @@ Popup {
                                 text: modButton.modelData.label
                                 color: modButton.modInk
                                 font.family: AppTheme.menuFont
-                                font.pixelSize: 13
+                                font.pixelSize: AppTheme.scaled(13)
                                 font.weight: AppTheme.weightBold
                             }
                             Item { Layout.fillWidth: true }

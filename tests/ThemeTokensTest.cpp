@@ -260,7 +260,7 @@ private Q_SLOTS:
             if (depth > 2)
                 return -1;
             const QRegularExpression re(
-                QStringLiteral("property\\s+int\\s+%1\\s*:\\s*(\\w+)")
+                QStringLiteral("property\\s+int\\s+%1\\s*:\\s*(?:scaled\\()?(\\w+)")
                     .arg(QLatin1String(name)));
             const auto m = re.match(m_theme);
             if (!m.hasMatch())

@@ -811,7 +811,7 @@ Rectangle {
                             .arg(receiptListPopover.totalOthers)
                 color: AppTheme.stormText
                 font.family: AppTheme.menuFont
-                font.pixelSize: AppTheme.scaled(AppTheme.textTitle)
+                font.pixelSize: AppTheme.textTitle
                 font.weight: AppTheme.weightBold
             }
             ListView {
@@ -899,7 +899,7 @@ Rectangle {
                                 textFormat: Text.PlainText
                                 color: AppTheme.stormText
                                 font.family: AppTheme.menuFont
-                                font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                                font.pixelSize: AppTheme.textBody
                                 font.weight: AppTheme.weightMedium
                                 elide: Label.ElideRight
                             }
@@ -910,7 +910,7 @@ Rectangle {
                                           readerDelegate.modelData.tsMs)
                                 color: AppTheme.stormTextMuted
                                 font.family: AppTheme.menuFont
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                                 elide: Label.ElideRight
                             }
                         }
@@ -924,7 +924,7 @@ Rectangle {
                                receiptListPopover.unnamed)
                     color: AppTheme.stormTextMuted
                     font.family: AppTheme.menuFont
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                     topPadding: 4
                 }
             }
@@ -1119,7 +1119,7 @@ Rectangle {
                 spacing: AppTheme.spacing12
 
                 readonly property real identityFloor:
-                    Math.round(AppTheme.scaled(AppTheme.textTitle) * 9)
+                    Math.round(AppTheme.textTitle * 9)
                     + AppTheme.spacingS + 14
                 readonly property int actionSlots: {
                     if (width <= 0)
@@ -1219,7 +1219,7 @@ Rectangle {
                             }
                             color: AppTheme.roomHeaderTitle
                             font.family: AppTheme.uiFont
-                            font.pixelSize: AppTheme.scaled(AppTheme.textTitle)
+                            font.pixelSize: AppTheme.textTitle
                             font.weight: AppTheme.weightBold
                             elide: Label.ElideRight
                             maximumLineCount: 1
@@ -1293,7 +1293,7 @@ Rectangle {
                         textFormat: Text.PlainText
                         color: AppTheme.textMuted
                         font.family: AppTheme.uiFont
-                        font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                        font.pixelSize: AppTheme.textMeta
                         visible: text.length > 0
                         Layout.fillWidth: true
                         elide: Label.ElideRight
@@ -1691,7 +1691,7 @@ Rectangle {
                     elide: Text.ElideRight
                     textFormat: Text.PlainText
                     color: AppTheme.textPrimary
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                     text: {
                         if (threadFilterBar.rootId === "")
                             return qsTr("Thread replies are hidden")
@@ -1859,7 +1859,7 @@ Rectangle {
                         Layout.fillWidth: true
                         text: qsTr("This room has been upgraded.")
                         color: AppTheme.textPrimary
-                        font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                        font.pixelSize: AppTheme.textBody
                         font.weight: AppTheme.weightMedium
                         font.family: AppTheme.uiFont
                         wrapMode: Text.WordWrap
@@ -1887,7 +1887,7 @@ Rectangle {
                     visible: app.roomUpgrade.error.length > 0
                     text: app.roomUpgrade.error
                     color: AppTheme.danger
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                     font.family: AppTheme.uiFont
                     wrapMode: Text.WordWrap
                     lineHeight: AppTheme.lineHeightBody
@@ -1911,7 +1911,7 @@ Rectangle {
                         Layout.fillWidth: true
                         text: qsTr("This room replaced an earlier one.")
                         color: AppTheme.textSecondary
-                        font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                        font.pixelSize: AppTheme.textMeta
                         font.family: AppTheme.uiFont
                         wrapMode: Text.WordWrap
                         lineHeight: AppTheme.lineHeightBody
@@ -2021,7 +2021,7 @@ Rectangle {
                           ? qsTr("This room is in %1. Joining adds the Space to your sidebar; you can leave at any time.").arg(spaceParentBanner.spaceName)
                           : qsTr("This room is in a Space you have not joined. Joining adds the Space to your sidebar; you can leave at any time.")
                     color: AppTheme.textPrimary
-                    font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                    font.pixelSize: AppTheme.textBody
                     font.weight: AppTheme.weightMedium
                     font.family: AppTheme.uiFont
                     elide: Text.ElideRight
@@ -2179,7 +2179,7 @@ Rectangle {
                              ? qsTr("No matches") : "")
                     color: AppTheme.textMuted
                     font.family: AppTheme.uiFont
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                 }
                 IconButton {
                     visible: !root.findHistoryMode
@@ -2228,7 +2228,7 @@ Rectangle {
                     text: qsTr("No matches in loaded messages")
                     color: AppTheme.textMuted
                     font.family: AppTheme.uiFont
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                 }
                 Item { Layout.fillWidth: true }
                 AppButton {
@@ -2331,7 +2331,7 @@ Rectangle {
                                       : historyRow.sender
                                 color: AppTheme.text
                                 font.family: AppTheme.uiFont
-                                font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                                font.pixelSize: AppTheme.textBody
                                 font.weight: AppTheme.weightStrong
                                 elide: Label.ElideRight
                                 Layout.fillWidth: true
@@ -2345,7 +2345,7 @@ Rectangle {
                                 }
                                 color: AppTheme.textMuted
                                 font.family: AppTheme.uiFont
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                             }
                         }
                         Label {
@@ -2354,7 +2354,7 @@ Rectangle {
                             text: historyRow.body
                             color: AppTheme.textSecondary
                             font.family: AppTheme.uiFont
-                            font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                            font.pixelSize: AppTheme.textMeta
                             elide: Label.ElideRight
                             maximumLineCount: 1
                         }
@@ -2377,7 +2377,7 @@ Rectangle {
                 color: app.messageSearch.state === "error"
                        ? AppTheme.danger : AppTheme.textMuted
                 font.family: AppTheme.uiFont
-                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                font.pixelSize: AppTheme.textMeta
                 elide: Label.ElideRight
             }
             }
@@ -5188,7 +5188,7 @@ Rectangle {
                                    === PaginationController.Failed
                                    ? AppTheme.danger : AppTheme.textMuted
                             font.family: AppTheme.uiFont
-                            font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                            font.pixelSize: AppTheme.textMeta
                             font.weight: AppTheme.weightMedium
                         }
                         AbstractButton {
@@ -5222,7 +5222,7 @@ Rectangle {
                                 text: qsTr("Retry")
                                 color: AppTheme.link
                                 font.family: AppTheme.uiFont
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                                 font.weight: AppTheme.weightMedium
                                 font.underline: true
                             }
@@ -5349,7 +5349,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("Loading conversation…")
                         color: AppTheme.textMuted
-                        font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                        font.pixelSize: AppTheme.textMeta
                         font.weight: AppTheme.weightMedium
                     }
                 }
@@ -5382,7 +5382,7 @@ Rectangle {
                         textFormat: Text.PlainText
                         color: AppTheme.text
                         font.family: AppTheme.uiFont
-                        font.pixelSize: AppTheme.scaled(AppTheme.textDisplay)
+                        font.pixelSize: AppTheme.textDisplay
                         font.weight: AppTheme.weightDisplay
                         elide: Label.ElideRight
                     }
@@ -5397,7 +5397,7 @@ Rectangle {
                               : qsTr("No messages here yet. Start the conversation.")
                         color: AppTheme.textMuted
                         font.family: AppTheme.uiFont
-                        font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                        font.pixelSize: AppTheme.textBody
                     }
                     RowLayout {
                         Layout.alignment: Qt.AlignHCenter
@@ -5412,7 +5412,7 @@ Rectangle {
                             text: qsTr("Messages are end-to-end encrypted")
                             color: AppTheme.textMuted
                             font.family: AppTheme.uiFont
-                            font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                            font.pixelSize: AppTheme.textMeta
                         }
                     }
                     RowLayout {
@@ -5501,7 +5501,7 @@ Rectangle {
                         text: qsTr("First unread")
                         color: AppTheme.accentText
                         font.family: AppTheme.uiFont
-                        font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                        font.pixelSize: AppTheme.textMeta
                         font.weight: AppTheme.weightBold
                     }
                 }
@@ -5551,7 +5551,7 @@ Rectangle {
                     text: qsTr("Couldn't find the first unread message")
                     color: AppTheme.accentText
                     font.family: AppTheme.uiFont
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                     font.weight: AppTheme.weightBold
                 }
             }
@@ -5611,7 +5611,7 @@ Rectangle {
                               ? "99+" : jumpToLatestButton.newCount
                         color: AppTheme.accentText
                         font.family: AppTheme.uiFont
-                        font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                        font.pixelSize: AppTheme.textMeta
                         font.weight: AppTheme.weightBold
                     }
                 }
@@ -5651,7 +5651,7 @@ Rectangle {
                         text: qsTr("Loading older messages…")
                         color: AppTheme.text
                         font.family: AppTheme.uiFont
-                        font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                        font.pixelSize: AppTheme.textMeta
                         font.weight: AppTheme.weightMedium
                     }
                     AppButton {
@@ -5674,7 +5674,7 @@ Rectangle {
                 text: app.pagination.navigationMessage
                 color: AppTheme.text
                 font.family: AppTheme.uiFont
-                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                font.pixelSize: AppTheme.textMeta
                 font.weight: AppTheme.weightMedium
                 leftPadding: AppTheme.spacing12
                 rightPadding: AppTheme.spacing12
@@ -5759,7 +5759,7 @@ Rectangle {
                 id: typingMetrics
                 font.family: AppTheme.uiFont
                 font.italic: true
-                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                font.pixelSize: AppTheme.textMeta
             }
             Label {
                 textFormat: Text.PlainText
@@ -5776,7 +5776,7 @@ Rectangle {
                 color: AppTheme.textMuted
                 font.family: AppTheme.uiFont
                 font.italic: true
-                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                font.pixelSize: AppTheme.textMeta
                 Behavior on opacity { NumberAnimation { duration: 120 } }
             }
         }
@@ -5809,7 +5809,7 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     color: ok ? AppTheme.success : AppTheme.danger
                     font.family: AppTheme.uiFont
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                     font.weight: AppTheme.weightMedium
                     Timer {
                         id: saveResultTimer
@@ -6626,7 +6626,7 @@ Rectangle {
                         }
                         color: AppTheme.danger
                         font.family: AppTheme.uiFont
-                        font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                        font.pixelSize: AppTheme.textMeta
                         wrapMode: Text.WordWrap
                     }
                 }
@@ -6662,7 +6662,7 @@ Rectangle {
                                 textFormat: Text.PlainText
                                 color: AppTheme.text
                                 font.family: AppTheme.uiFont
-                                font.pixelSize: AppTheme.scaled(AppTheme.textDisplay)
+                                font.pixelSize: AppTheme.textDisplay
                                 font.weight: AppTheme.weightDisplay
                                 elide: Label.ElideRight
                                 Layout.fillWidth: true
@@ -6676,7 +6676,7 @@ Rectangle {
                                 objectName: "spaceHomeTopic"
                                 visible: (spaceHome.info.topic || "").length > 0
                                 plainText: spaceHome.info.topic || ""
-                                font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                                font.pixelSize: AppTheme.textBody
                                 Layout.fillWidth: true
                             }
                             Label {
@@ -6692,7 +6692,7 @@ Rectangle {
                                 }
                                 color: AppTheme.textMuted
                                 font.family: AppTheme.uiFont
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                             }
                         }
                     }
@@ -6771,7 +6771,7 @@ Rectangle {
                         text: spaceHome.addNotice
                         color: AppTheme.textMuted
                         font.family: AppTheme.uiFont
-                        font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                        font.pixelSize: AppTheme.textMeta
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                     }
@@ -6811,7 +6811,7 @@ Rectangle {
                                 color: AppTheme.textSecondary
                                 font.family: AppTheme.menuSectionFont
                                 font.pixelSize:
-                                    AppTheme.scaled(AppTheme.menuSectionSize)
+                                    AppTheme.menuSectionSize
                                 font.weight: AppTheme.menuSectionWeight
                                 font.letterSpacing: AppTheme.menuSectionTracking
                             }
@@ -6849,7 +6849,7 @@ Rectangle {
                                 color: AppTheme.textSecondary
                                 font.family: AppTheme.menuSectionFont
                                 font.pixelSize:
-                                    AppTheme.scaled(AppTheme.menuSectionSize)
+                                    AppTheme.menuSectionSize
                                 font.weight: AppTheme.menuSectionWeight
                                 font.letterSpacing: AppTheme.menuSectionTracking
                             }
@@ -6881,7 +6881,7 @@ Rectangle {
                                 color: AppTheme.textSecondary
                                 font.family: AppTheme.menuSectionFont
                                 font.pixelSize:
-                                    AppTheme.scaled(AppTheme.menuSectionSize)
+                                    AppTheme.menuSectionSize
                                 font.weight: AppTheme.menuSectionWeight
                                 font.letterSpacing: AppTheme.menuSectionTracking
                             }
@@ -6913,7 +6913,7 @@ Rectangle {
                                 text: app.roomInfo ? app.roomInfo.editError : ""
                                 color: AppTheme.danger
                                 font.family: AppTheme.uiFont
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                                 Layout.fillWidth: true
                                 wrapMode: Text.WordWrap
                             }
@@ -6934,7 +6934,7 @@ Rectangle {
                                     color: AppTheme.textMuted
                                     font.family: AppTheme.uiFont
                                     font.pixelSize:
-                                        AppTheme.scaled(AppTheme.textMeta)
+                                        AppTheme.textMeta
                                     wrapMode: Text.WordWrap
                                     Layout.fillWidth: true
                                 }
@@ -7125,7 +7125,7 @@ Rectangle {
                         textFormat: Text.PlainText
                         color: AppTheme.stormText
                         font.family: AppTheme.menuFont
-                        font.pixelSize: AppTheme.scaled(AppTheme.textTitle)
+                        font.pixelSize: AppTheme.textTitle
                         font.weight: AppTheme.weightBold
                     }
                     Label {
@@ -7134,7 +7134,7 @@ Rectangle {
                                    + "Space's list.")
                         color: AppTheme.stormTextSecondary
                         font.family: AppTheme.menuFont
-                        font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                        font.pixelSize: AppTheme.textBody
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
@@ -7186,14 +7186,14 @@ Rectangle {
                         textFormat: Text.PlainText
                         color: AppTheme.stormText
                         font.family: AppTheme.menuFont
-                        font.pixelSize: AppTheme.scaled(AppTheme.textTitle)
+                        font.pixelSize: AppTheme.textTitle
                         font.weight: AppTheme.weightBold
                     }
                     Label {
                         text: qsTr("The rooms inside stay untouched.")
                         color: AppTheme.stormTextSecondary
                         font.family: AppTheme.menuFont
-                        font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                        font.pixelSize: AppTheme.textBody
                     }
                     Label {
                         objectName: "spaceLeaveLastAdminNote"
@@ -7211,7 +7211,7 @@ Rectangle {
                                    + "an administrator first.")
                         wrapMode: Text.WordWrap
                         font.family: AppTheme.menuFont
-                        font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                        font.pixelSize: AppTheme.textBody
                         font.weight: AppTheme.weightStrong
                         color: AppTheme.stormText
                     }
@@ -7273,7 +7273,7 @@ Rectangle {
                         textFormat: Text.PlainText
                         color: AppTheme.stormText
                         font.family: AppTheme.menuFont
-                        font.pixelSize: AppTheme.scaled(AppTheme.textTitle)
+                        font.pixelSize: AppTheme.textTitle
                         font.weight: AppTheme.weightBold
                     }
                     AppTextField {
@@ -7294,7 +7294,7 @@ Rectangle {
                         text: qsTr("No rooms to add.")
                         color: AppTheme.stormTextMuted
                         font.family: AppTheme.menuFont
-                        font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                        font.pixelSize: AppTheme.textBody
                     }
                     ListView {
                         Layout.fillWidth: true
@@ -7331,8 +7331,7 @@ Rectangle {
                                     textFormat: Text.PlainText
                                     color: AppTheme.stormText
                                     font.family: AppTheme.menuFont
-                                    font.pixelSize: AppTheme.scaled(
-                                        AppTheme.textBody)
+                                    font.pixelSize: AppTheme.textBody
                                     elide: Label.ElideRight
                                 }
                                 Label {
@@ -7340,8 +7339,7 @@ Rectangle {
                                     text: qsTr("Already added")
                                     color: AppTheme.stormTextMuted
                                     font.family: AppTheme.menuFont
-                                    font.pixelSize: AppTheme.scaled(
-                                        AppTheme.textMeta)
+                                    font.pixelSize: AppTheme.textMeta
                                 }
                                 AppButton {
                                     visible: modelData.alreadyChild !== true
@@ -7525,7 +7523,7 @@ Rectangle {
                 text: qsTr("Drop files to attach")
                 color: AppTheme.textPrimary
                 font.family: AppTheme.uiFont
-                font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                font.pixelSize: AppTheme.textBody
                 font.weight: AppTheme.weightStrong
             }
         }

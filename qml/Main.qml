@@ -532,7 +532,7 @@ ApplicationWindow {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: qsTr("Restoring your session…")
                     color: AppTheme.textMuted
-                    font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                    font.pixelSize: AppTheme.textBody
                 }
             }
         }
@@ -1264,7 +1264,7 @@ ApplicationWindow {
                 text: statusBar.shown
                 textFormat: Text.PlainText
                 color: AppTheme.error
-                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                font.pixelSize: AppTheme.textMeta
             }
             IconButton {
                 objectName: "statusErrorDismiss"

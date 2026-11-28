@@ -404,7 +404,7 @@ Rectangle {
                                         || qsTr("Audio"))
                 color: root.fetchState === "failed"
                        ? AppTheme.danger : AppTheme.text
-                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                font.pixelSize: AppTheme.textMeta
                 font.weight: AppTheme.weightStrong
                 elide: Label.ElideMiddle
                 Layout.fillWidth: true
@@ -456,7 +456,7 @@ Rectangle {
                 elide: Label.ElideRight
                 textFormat: Text.PlainText
                 color: root.readableInk(AppTheme.textMuted)
-                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                font.pixelSize: AppTheme.textMeta
             }
         }
 
@@ -520,7 +520,7 @@ Rectangle {
                     Math.abs(audioSpeedButton.rate - 1.0) < 0.001
                     ? AppTheme.textMuted : AppTheme.accent)
                 opacity: audioSpeedButton.enabled ? 1 : 0.5
-                font.pixelSize: AppTheme.scaled(AppTheme.textMicro)
+                font.pixelSize: AppTheme.textMicro
                 font.weight: AppTheme.weightBold
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter

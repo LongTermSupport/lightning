@@ -229,7 +229,7 @@ Dialog {
                                       : resultRow.sender
                                 color: AppTheme.userColor(resultRow.sender)
                                 font.family: AppTheme.menuFont
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                                 font.weight: AppTheme.weightStrong
                                 elide: Label.ElideRight
                                 Layout.maximumWidth: 180
@@ -239,7 +239,7 @@ Dialog {
                                 textFormat: Text.PlainText
                                 color: AppTheme.stormTextMuted
                                 font.family: AppTheme.menuFont
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                                 elide: Label.ElideRight
                                 Layout.fillWidth: true
                             }
@@ -252,7 +252,7 @@ Dialog {
                                 }
                                 color: AppTheme.stormTextMuted
                                 font.family: AppTheme.menuFont
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                             }
                         }
                         Label {
@@ -261,7 +261,7 @@ Dialog {
                             text: resultRow.body
                             color: AppTheme.stormTextSecondary
                             font.family: AppTheme.menuFont
-                            font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                            font.pixelSize: AppTheme.textMeta
                             lineHeight: AppTheme.lineHeightBody
                             lineHeightMode: Text.ProportionalHeight
                             wrapMode: Text.Wrap

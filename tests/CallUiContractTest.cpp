@@ -4777,7 +4777,7 @@ Item {
                  "the sort control went back to a text button");
 
         const QString list = panel.mid(listAt);
-        QVERIFY2(list.contains(QStringLiteral("AppTheme.scaled(AppTheme.textTitle)")),
+        QVERIFY2(list.contains(QStringLiteral("font.pixelSize: AppTheme.textTitle")),
                  "the member name does not follow the text-size slider");
         QVERIFY2(list.contains(QStringLiteral("Math.max(34, AppTheme.scaled")),
                  "the member row height is a literal again, so it clips its "

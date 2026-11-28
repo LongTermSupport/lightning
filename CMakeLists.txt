@@ -5004,7 +5004,8 @@ if(BUILD_TESTING)
             control-label-ink-qml:ControlLabelInkQmlTest
             space-text-edit-row-qml:SpaceTextEditRowQmlTest
             tooltip-plain-text-qml:ToolTipPlainTextQmlTest
-            space-community-panel-qml:SpaceCommunityPanelQmlTest)
+            space-community-panel-qml:SpaceCommunityPanelQmlTest
+            text-scale-qml:TextScaleQmlTest)
         string(REPLACE ":" ";" _p "${_t}")
         list(GET _p 0 _name)
         list(GET _p 1 _src)

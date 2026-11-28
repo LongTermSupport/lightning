@@ -1562,7 +1562,7 @@ Item {
                 text: root.postBlockedReason
                 textFormat: Text.PlainText
                 color: AppTheme.textPrimary
-                font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                font.pixelSize: AppTheme.textBody
                 font.family: AppTheme.uiFont
                 wrapMode: Text.WordWrap
                 Accessible.role: Accessible.StaticText
@@ -1599,7 +1599,7 @@ Item {
             Layout.fillWidth: true
             text: root.attachmentNotice
             color: AppTheme.warning
-            font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+            font.pixelSize: AppTheme.textMeta
             wrapMode: Text.WordWrap
         }
 
@@ -1756,7 +1756,7 @@ Item {
                                 textFormat: Text.PlainText
                                 text: model.fileName
                                 color: AppTheme.textPrimary
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                                 font.weight: AppTheme.weightMedium
                                 elide: Label.ElideMiddle
                                 Layout.maximumWidth: 140
@@ -1771,7 +1771,7 @@ Item {
                                 }
                                 color: model.state === "failed" ? AppTheme.danger
                                                                 : AppTheme.textMuted
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                                 elide: Label.ElideRight
                                 Layout.maximumWidth: 140
                                 textFormat: Text.PlainText
@@ -2058,7 +2058,7 @@ Item {
                                 textFormat: Text.PlainText
                                 color: AppTheme.textPrimary
                                 font.pixelSize:
-                                    AppTheme.scaled(AppTheme.textMeta)
+                                    AppTheme.textMeta
                                 font.weight: AppTheme.weightStrong
                                 elide: Label.ElideRight
                                 maximumLineCount: 1
@@ -2071,7 +2071,7 @@ Item {
                                 textFormat: Text.PlainText
                                 color: AppTheme.textSecondary
                                 font.pixelSize:
-                                    AppTheme.scaled(AppTheme.textMeta)
+                                    AppTheme.textMeta
                                 elide: Label.ElideRight
                                 maximumLineCount: 1
                             }
@@ -2328,7 +2328,7 @@ Item {
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                             font.family: AppTheme.uiFont
-                            font.pixelSize: 14
+                            font.pixelSize: AppTheme.scaled(14)
                             font.weight: AppTheme.weightStrong
                             color: {
                                 if (!formatToggleButton.enabled)
@@ -3111,7 +3111,7 @@ Item {
                                     return m + ":" + (s < 10 ? "0" : "") + s
                                 }
                                 color: AppTheme.text
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                                 font.weight: AppTheme.weightStrong
                             }
                             IconButton {
