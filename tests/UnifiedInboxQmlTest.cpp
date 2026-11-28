@@ -171,7 +171,7 @@ QtObject {
                          QUrl());
         std::unique_ptr<QObject> stub(stubComp.create());
         QVERIFY2(stub != nullptr, qPrintable(stubComp.errorString()));
-        auto s = makeSceneWithApp(stub.data());
+        auto s = makeSceneWithApp(stub.get());
         QVERIFY(s);
         QQuickItem *section = s->section();
         QVERIFY(section);
