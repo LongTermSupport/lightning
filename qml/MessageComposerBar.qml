@@ -520,6 +520,19 @@ Item {
     function focusEditor() {
         activeEditor().forceActiveFocus()
     }
+    function _backspaceRemovesAttachment(editor, event) {
+        return event.key === Qt.Key_Backspace
+               && event.modifiers === Qt.NoModifier
+               && !root.vimNormal
+               && app.composer.hasAttachments
+               && editor.selectionStart === editor.selectionEnd
+               && editor.cursorPosition === 0
+               && (root.richMode ? root.richBlank
+                                 : editor.text.length === 0)
+    }
+    function _removeLastAttachment() {
+        app.composer.attachments.removeAt(app.composer.attachments.count - 1)
+    }
 
     function focusForTyping() {
         if (!root.visible || app.currentRoomId === "" || app.thread.active)
@@ -2589,6 +2602,12 @@ Item {
                                     event.accepted = true
                                     return
                                 }
+                                if (root._backspaceRemovesAttachment(richInput,
+                                                                     event)) {
+                                    root._removeLastAttachment()
+                                    event.accepted = true
+                                    return
+                                }
                                 var formatAction =
                                     root._composerFormatFor(event.key,
                                                             event.modifiers)
@@ -2940,6 +2959,11 @@ Item {
                                         return
                                     }
                                 }
+                            }
+                            if (root._backspaceRemovesAttachment(input, event)) {
+                                root._removeLastAttachment()
+                                event.accepted = true
+                                return
                             }
                             var formatAction =
                                 root._composerFormatFor(event.key,

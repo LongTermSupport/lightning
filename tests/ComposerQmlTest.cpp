@@ -2042,6 +2042,92 @@ private slots:
         m_controller->setCurrentRoomId(previousRoom);
     }
 
+    void backspaceOnAnEmptyComposerRemovesTheLastAttachment_data()
+    {
+        modeColumn();
+    }
+    void backspaceOnAnEmptyComposerRemovesTheLastAttachment()
+    {
+        QFETCH(QString, mode);
+        const QString previousRoom = m_controller->currentRoomId();
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        auto *settings = m_controller->findChild<SettingsManager *>();
+        auto *composer = m_controller->composer();
+        ModeScope scope{ settings, settings->composerMode(), composer };
+        auto *editor = editorFor(mode);
+        QVERIFY(editor);
+        auto *queue = composer->attachments();
+        QVERIFY(queue);
+        const auto cleanup = qScopeGuard([&] {
+            queue->clearAll();
+            composer->cancelReplyOrEdit();
+            QTest::qWait(60);
+            m_controller->setCurrentRoomId(previousRoom);
+        });
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString first = writeFile(dir, QStringLiteral("first.txt"),
+                                        QByteArrayLiteral("first"));
+        const QString last = writeFile(dir, QStringLiteral("last.txt"),
+                                       QByteArrayLiteral("last"));
+        QVERIFY(!first.isEmpty() && !last.isEmpty());
+        composer->addAttachment(QUrl::fromLocalFile(first));
+        composer->addAttachment(QUrl::fromLocalFile(last));
+        QTRY_COMPARE(queue->rowCount(), 2);
+        composer->beginReply(QStringLiteral("$evt"), QStringLiteral("Bob"),
+                             QStringLiteral("hello"));
+        QVERIFY(composer->isReplying());
+
+        QTest::keyClick(m_window, Qt::Key_Backspace);
+        QTRY_COMPARE(queue->rowCount(), 1);
+        QCOMPARE(queue->index(0).data(
+                     AttachmentQueueModel::FileNameRole).toString(),
+                 QStringLiteral("first.txt"));
+        QVERIFY2(composer->isReplying(),
+                 "removing the attachment cancelled the reply");
+        QCOMPARE(composer->text(), QString());
+
+        composer->beginEdit(QStringLiteral("$e"), QString());
+        QTRY_VERIFY(composer->isEditing());
+        QTest::keyClick(m_window, Qt::Key_Backspace);
+        QTRY_COMPARE(queue->rowCount(), 0);
+        QVERIFY2(composer->isEditing(),
+                 "removing the attachment cancelled the edit");
+    }
+
+    void backspaceWithTextInTheFieldKeepsTheAttachment()
+    {
+        const QString previousRoom = m_controller->currentRoomId();
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        auto *settings = m_controller->findChild<SettingsManager *>();
+        auto *composer = m_controller->composer();
+        ModeScope scope{ settings, settings->composerMode(), composer };
+        auto *editor = editorFor(QStringLiteral("markdown"));
+        QVERIFY(editor);
+        auto *queue = composer->attachments();
+        QVERIFY(queue);
+        const auto cleanup = qScopeGuard([&] {
+            queue->clearAll();
+            QTest::qWait(60);
+            m_controller->setCurrentRoomId(previousRoom);
+        });
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString txt = writeFile(dir, QStringLiteral("notes.txt"),
+                                      QByteArrayLiteral("notes"));
+        QVERIFY(!txt.isEmpty());
+        composer->addAttachment(QUrl::fromLocalFile(txt));
+        QTRY_COMPARE(queue->rowCount(), 1);
+
+        composer->setText(QStringLiteral("ab"));
+        editor->setProperty("cursorPosition", 2);
+        QTest::keyClick(m_window, Qt::Key_Backspace);
+        QTRY_COMPARE(composer->text(), QStringLiteral("a"));
+        QCOMPARE(queue->rowCount(), 1);
+    }
+
     void aRotatedPhotoChipThumbnailIsUpright()
     {
         const QString previousRoom = m_controller->currentRoomId();
