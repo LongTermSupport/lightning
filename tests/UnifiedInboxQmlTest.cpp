@@ -131,7 +131,8 @@ QtObject {
             qWarning().noquote() << stubComp.errorString();
             return nullptr;
         }
-        return makeSceneInEngine(std::move(engine), stub.get(), std::move(stub));
+        QObject *const raw = stub.get();
+        return makeSceneInEngine(std::move(engine), raw, std::move(stub));
     }
 
     AppController *liveController()
