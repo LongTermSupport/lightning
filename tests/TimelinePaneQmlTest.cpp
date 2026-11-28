@@ -6,6 +6,8 @@
 
 #include <functional>
 
+#include <algorithm>
+
 #include <limits>
 
 #include <QGuiApplication>
@@ -4339,6 +4341,102 @@ false);
                  "with a message selected, letters belong to the selection");
         QCOMPARE(composer->property("text").toString(), QString());
         QCOMPARE(realWarnings(warnings), QStringList{});
+    }
+
+    void clickingEmptyTimelineBackgroundPutsTheCaretInTheComposer()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller, 0).isEmpty());
+        const QString roomId = QStringLiteral("!general:mock.local");
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QQuickItem *root = paneWithEvents(controller, engine, window, roomId,
+                                          textFixture(roomId, 2, "bg", "hello"),
+                                          0, 700, &timeline);
+        QVERIFY(root != nullptr);
+        QVERIFY(timeline != nullptr);
+        auto *composer = root->findChild<QQuickItem *>(
+            QStringLiteral("composerInput"));
+        QVERIFY(composer != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(timeline->property("count").toInt(), 2,
+                                  kSignalTimeoutMs);
+
+        QList<QRectF> rows;
+        for (int row = 0; row < timeline->property("count").toInt(); ++row) {
+            QVariant itemValue;
+            QVERIFY(QMetaObject::invokeMethod(timeline, "itemAtViewRow",
+                                              Q_RETURN_ARG(QVariant, itemValue),
+                                              Q_ARG(QVariant, QVariant(row))));
+            auto *item = itemValue.value<QQuickItem *>();
+            QVERIFY(item != nullptr);
+            rows.append(item->mapRectToScene(
+                QRectF(0, 0, item->width(), item->height())));
+        }
+        const QRectF viewport = timeline->mapRectToScene(
+            QRectF(0, 0, timeline->width(), timeline->height()));
+        QPoint blank;
+        bool found = false;
+        for (int y = int(viewport.top()) + 4;
+             y < int(viewport.bottom()) - 4 && !found; y += 4) {
+            const QPointF scene(viewport.center().x(), y);
+            const bool onRow = std::any_of(
+                rows.cbegin(), rows.cend(),
+                [&scene](const QRectF &rect) { return rect.contains(scene); });
+            if (!onRow) {
+                blank = scene.toPoint();
+                found = true;
+            }
+        }
+        QVERIFY2(found, "the fixture has no empty timeline background");
+
+        QVERIFY(composer->setProperty("text", QStringLiteral("draft")));
+        QVERIFY(composer->setProperty("cursorPosition", 2));
+        timeline->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(timeline->hasActiveFocus(), kSignalTimeoutMs);
+
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, blank);
+        QTRY_VERIFY_WITH_TIMEOUT(composer->hasActiveFocus(), kSignalTimeoutMs);
+        QCOMPARE(composer->property("cursorPosition").toInt(), 2);
+        QTest::keyClick(&window, Qt::Key_X);
+        QCOMPARE(composer->property("text").toString(), QStringLiteral("drxaft"));
+    }
+
+    void clickingAMessageKeepsTheComposerUnfocused()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller, 0).isEmpty());
+        const QString roomId = QStringLiteral("!general:mock.local");
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QQuickItem *root = paneWithEvents(controller, engine, window, roomId,
+                                          textFixture(roomId, 2, "row", "hello"),
+                                          0, 700, &timeline);
+        QVERIFY(root != nullptr);
+        QVERIFY(timeline != nullptr);
+        auto *composer = root->findChild<QQuickItem *>(
+            QStringLiteral("composerInput"));
+        QVERIFY(composer != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(timeline->property("count").toInt(), 2,
+                                  kSignalTimeoutMs);
+
+        QVariant itemValue;
+        QVERIFY(QMetaObject::invokeMethod(timeline, "itemAtViewRow",
+                                          Q_RETURN_ARG(QVariant, itemValue),
+                                          Q_ARG(QVariant, QVariant(0))));
+        auto *row = itemValue.value<QQuickItem *>();
+        QVERIFY(row != nullptr);
+        QVERIFY(row->height() > 0);
+        const QPoint centre = row->mapToScene(QPointF(row->width() / 2,
+                                                      row->height() / 2)).toPoint();
+
+        timeline->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(timeline->hasActiveFocus(), kSignalTimeoutMs);
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, centre);
+        QTRY_VERIFY_WITH_TIMEOUT(timeline->hasActiveFocus(), kSignalTimeoutMs);
+        QVERIFY2(!composer->hasActiveFocus(),
+                 "a click on a message must not put the caret in the composer");
     }
 
     void ctrlGStepsTheFindResultsAndCtrlShiftGGoesBack()

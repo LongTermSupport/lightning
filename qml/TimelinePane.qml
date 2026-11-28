@@ -2936,6 +2936,14 @@ Rectangle {
                     var item = itemAtViewRow(row)
                     return item ? { item: item, row: sourceRowForViewRow(row) } : null
                 }
+                function backgroundAt(scenePoint) {
+                    if (count <= 0)
+                        return true
+                    var p = rowColumn.mapFromItem(null, scenePoint.x, scenePoint.y)
+                    var row = viewRowAtContentY(p.y)
+                    var item = row >= 0 ? rowRepeater.itemAt(row) : null
+                    return !item || p.y < item.y || p.y >= item.y + item.height
+                }
                 function dragScrollBy(dy, starting) {
                     if (starting) {
                         root.stopAutoscroll()
@@ -4475,11 +4483,12 @@ Rectangle {
                     }
                 }
                 // Clicking the timeline gives it keyboard focus without
-                // stealing focus while typing. TapHandlers are non-exclusive,
-                // so a tap that opened a popup from a row (the read-receipt
-                // list, a profile card) reaches this one too, after the row's:
-                // leave the focus with the popup, or its Escape goes to the
-                // shell and closes the room.
+                // stealing focus while typing, except on the empty background,
+                // which puts the caret in the composer. TapHandlers are
+                // non-exclusive, so a tap that opened a popup from a row (the
+                // read-receipt list, a profile card) reaches this one too, after
+                // the row's: leave the focus with the popup, or its Escape goes
+                // to the shell and closes the room.
                 TapHandler {
                     acceptedButtons: Qt.LeftButton
                     onTapped: {
@@ -4491,6 +4500,10 @@ Rectangle {
                         messageComposer.cancelPendingFocus()
                         if (!(point.modifiers & Qt.ShiftModifier))
                             root.leaveKeyboardSelection()
+                        if (timeline.backgroundAt(point.scenePosition)
+                                && !(point.modifiers & Qt.ShiftModifier)
+                                && root.focusComposerForTyping())
+                            return
                         timeline.forceActiveFocus()
                         timeline.focusedByClick = true
                     }
