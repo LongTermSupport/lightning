@@ -40,7 +40,27 @@ Item {
 
     property bool toolbarExpanded: false
 
-    readonly property bool compactInputRow: root.width > 0 && root.width < 460    readonly property bool compactToolbarRow: root.width > 0 && root.width < 420
+    readonly property bool compactInputRow: root.width > 0 && root.width < 460
+
+    // With more than one account signed in, the account that will send is
+    // shown beside the composer at all times: look-alike room names across
+    // accounts are otherwise resolved by memory alone.
+    readonly property bool showAccountCue:
+        app.accounts
+        && app.accounts.activeUserId
+        && app.accounts.activeUserId.length > 0
+        && app.accounts.knownUserIds.length > 1
+    readonly property var activeAccount: showAccountCue
+        ? app.accounts.account(app.accounts.activeUserId) : null
+    readonly property string accountCueLabel: {
+        var a = root.activeAccount
+        if (!a)
+            return ""
+        var name = a.displayName && a.displayName.length > 0
+                   ? a.displayName : ""
+        return (name.length > 0 ? name + " · " : "")
+               + (app.accounts.activeUserId || "")
+    }    readonly property bool compactToolbarRow: root.width > 0 && root.width < 420
     readonly property bool tightToolbarRow: root.width > 0 && root.width < 360
 
     // A voice recording is in progress. Derived from app.voiceOwner, never
@@ -2244,6 +2264,25 @@ Item {
                     Layout.bottomMargin: AppTheme.spacing8 + 2
                     spacing: root.compactInputRow ? AppTheme.spacing4 + 2
                                                   : AppTheme.spacing8 + 2
+
+                    Avatar {
+                        objectName: "composerAccountCue"
+                        Layout.alignment: root.composerExpanded
+                                          ? Qt.AlignBottom : Qt.AlignVCenter
+                        visible: root.showAccountCue
+                        mxc: root.activeAccount
+                             ? (root.activeAccount.avatarUrl || "") : ""
+                        name: root.activeAccount
+                              ? (root.activeAccount.displayName || "") : ""
+                        size: 22
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: qsTr("Sending as %1")
+                                             .arg(root.accountCueLabel)
+                        HoverHandler { id: accountCueHover }
+                        ToolTip.visible: accountCueHover.hovered
+                        ToolTip.delay: 500
+                        ToolTip.text: Accessible.name
+                    }
 
                     IconButton {
                         objectName: "composerAttachButton"

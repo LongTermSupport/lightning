@@ -21,6 +21,19 @@ Dialog {
     onSearchTextChanged: targetList.positionViewAtBeginning()
 
     readonly property bool active: app.forward.active
+    readonly property var activeAccount:
+        app.accounts && app.accounts.activeUserId
+        && app.accounts.activeUserId.length > 0
+        ? app.accounts.account(app.accounts.activeUserId) : null
+    readonly property string sendingAsLabel: {
+        var a = root.activeAccount
+        if (!a)
+            return ""
+        return (a.displayName && a.displayName.length > 0
+                    ? a.displayName : "")
+               + (a.displayName && a.displayName.length > 0 ? " · " : "")
+               + (app.accounts.activeUserId || "")
+    }
     onActiveChanged: {
         if (active) {
             root.searchText = ""
@@ -64,6 +77,31 @@ Dialog {
                 implicitWidth: 28; implicitHeight: 28
                 Accessible.name: qsTr("Close")
                 onClicked: root.close()
+            }
+        }
+
+        RowLayout {
+            objectName: "forwardIdentityRow"
+            Layout.fillWidth: true
+            spacing: AppTheme.spacing8
+            visible: root.activeAccount !== null
+            Avatar {
+                mxc: root.activeAccount
+                     ? (root.activeAccount.avatarUrl || "") : ""
+                name: root.activeAccount
+                      ? (root.activeAccount.displayName || "") : ""
+                size: 22
+            }
+            Label {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: root.activeAccount === null
+                          ? "" : qsTr("Forwarding from your account: %1")
+                                     .arg(root.sendingAsLabel)
+                color: AppTheme.stormTextSecondary
+                font.pixelSize: AppTheme.textMeta
+                elide: Label.ElideMiddle
+                Accessible.name: text
             }
         }
 
@@ -126,6 +164,7 @@ Dialog {
                     required property string roomId
                     required property string name
                     required property string avatarUrl
+                    required property string canonicalAlias
                     required property bool encrypted
                     required property bool isSpace
                     required property string membership
@@ -135,6 +174,11 @@ Dialog {
                         !isSpace && membership === "joined"
                     readonly property string visibleName:
                         name.length > 0 ? name : roomId
+                    // Two rooms can share a display name; the alias or the
+                    // room's own id tells them apart.
+                    readonly property string addressLine:
+                        (canonicalAlias || "").length > 0
+                        ? canonicalAlias : roomId
                     readonly property bool matchesSearch:
                         root.searchText.trim().length === 0
                         || visibleName.toLowerCase().indexOf(
@@ -142,14 +186,18 @@ Dialog {
 
                     visible: eligible && matchesSearch
                     width: targetList.width
-                    height: visible ? 56 : 0
+                    height: visible ? 64 : 0
                     radius: AppTheme.radiusMd
                     color: rowHover.hovered ? AppTheme.stormSelection
                                             : "transparent"
                     HoverHandler { id: rowHover; enabled: !app.forward.busy }
 
                     Accessible.role: Accessible.ListItem
-                    Accessible.name: targetRow.visibleName
+                    Accessible.name:
+                        targetRow.addressLine === targetRow.visibleName
+                        ? targetRow.visibleName
+                        : qsTr("%1 (%2)").arg(targetRow.visibleName,
+                                              targetRow.addressLine)
                     Accessible.onPressAction: forwardButton.clicked()
 
                     RowLayout {
@@ -173,6 +221,15 @@ Dialog {
                                 font.pixelSize: AppTheme.textBody
                                 font.weight: AppTheme.weightStrong
                                 elide: Label.ElideRight
+                                Layout.fillWidth: true
+                            }
+                            Label {
+                                textFormat: Text.PlainText
+                                objectName: "forwardTargetAddress"
+                                text: targetRow.addressLine
+                                color: AppTheme.stormTextMuted
+                                font.pixelSize: AppTheme.textMeta
+                                elide: Label.ElideMiddle
                                 Layout.fillWidth: true
                             }
                             RowLayout {

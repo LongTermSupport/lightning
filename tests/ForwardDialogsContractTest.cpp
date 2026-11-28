@@ -73,6 +73,37 @@ private slots:
                  "a filtered list keeps its stale scroll offset");
         QVERIFY(src.contains(QStringLiteral("view: targetList")));
     }
+    void singleDialogNamesTheSendingAccount()
+    {
+        const QString src = withoutComments(read(QStringLiteral("ForwardMessageDialog.qml")));
+        QVERIFY2(src.contains(QStringLiteral("objectName: \"forwardIdentityRow\"")),
+                 "the dialog never says which account will send");
+        QVERIFY2(src.contains(QStringLiteral("app.accounts.account(app.accounts.activeUserId)")),
+                 "the identity row does not read the active account's record");
+        QVERIFY2(src.contains(QStringLiteral("Forwarding from your account")),
+                 "the identity row has no wording");
+    }
+    void singleDialogRowsCarryADistinguishingAddress()
+    {
+        const QString src = withoutComments(read(QStringLiteral("ForwardMessageDialog.qml")));
+        QVERIFY2(src.contains(QStringLiteral("required property string canonicalAlias")),
+                 "the delegate cannot distinguish two rooms with one name");
+        QVERIFY2(src.contains(QStringLiteral("objectName: \"forwardTargetAddress\"")),
+                 "no room address line distinguishes look-alike rows");
+        QVERIFY2(src.contains(QRegularExpression(QStringLiteral(
+                     "Accessible\\.name:[\\s\\S]*?addressLine"))),
+                 "the screen-reader name does not include the address");
+    }
+    void composerShowsTheAccountWhenSeveralAreSignedIn()
+    {
+        const QString src = withoutComments(read(QStringLiteral("MessageComposerBar.qml")));
+        QVERIFY2(src.contains(QStringLiteral("objectName: \"composerAccountCue\"")),
+                 "the composer has no account cue");
+        QVERIFY2(src.contains(QStringLiteral("knownUserIds.length > 1")),
+                 "the cue does not key on the account count");
+        QVERIFY2(src.contains(QStringLiteral("Sending as")),
+                 "the cue has no accessible name");
+    }
     void eventSourceScrollsByMouseAndKeyboard()
     {
         const QString src = withoutComments(read(QStringLiteral("EventSourceDialog.qml")));
