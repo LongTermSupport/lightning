@@ -21,6 +21,9 @@ public:
 
     QHash<int, QByteArray> roleNames() const override;
 
+Q_SIGNALS:
+    void queryChanged();
+
 protected:
     bool filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const override;
     void setSourceModel(QAbstractItemModel *source) override;
