@@ -1076,6 +1076,10 @@ Popup {
 
                     StatusChip {
                         objectName: "profileHomeserverChip"
+                        // A long homeserver can outgrow the row at a larger
+                        // text size; never paint it under the overflow button.
+                        width: Math.min(implicitWidth, profileChipRow.width)
+                        clip: true
                         height: profileChipRow.uniformHeight
                         visible: root.homeserver.length > 0
                         storm: true

@@ -4779,10 +4779,10 @@ Item {
         const QString list = panel.mid(listAt);
         QVERIFY2(list.contains(QStringLiteral("font.pixelSize: AppTheme.textTitle")),
                  "the member name does not follow the text-size slider");
-        QVERIFY2(list.contains(QStringLiteral("Math.max(34, AppTheme.scaled")),
+        QVERIFY2(list.contains(QStringLiteral("Math.max(34, AppTheme.textTitle")),
                  "the member row height is a literal again, so it clips its "
                  "own text at a larger slider position");
-        QVERIFY2(list.contains(QStringLiteral("Math.max(24, AppTheme.scaled")),
+        QVERIFY2(list.contains(QStringLiteral("Math.max(24, AppTheme.textTitle")),
                  "the member avatar no longer follows the row");
         QVERIFY2(list.contains(QStringLiteral("spacing: 3")),
                  "the member rows touch, so two names read as one block");

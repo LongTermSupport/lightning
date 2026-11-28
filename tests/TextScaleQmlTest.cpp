@@ -153,13 +153,13 @@ bool loadScene(Scene &scene, const QByteArray &qml, int width, int height)
     return QTest::qWaitForWindowExposed(scene.window);
 }
 
-void setTextScale(QQuickItem *root, qreal scale)
+void setTextScale(QObject *scope, qreal scale)
 {
-    QQmlExpression set(qmlContext(root), nullptr,
+    QQmlExpression set(qmlContext(scope), nullptr,
                        QStringLiteral("AppTheme.textScale = %1").arg(scale));
     set.evaluate();
-    QCoreApplication::processEvents();
-    QTest::qWait(30);
+    if (set.hasError())
+        qWarning("%s", qPrintable(set.error().toString()));
     QCoreApplication::processEvents();
 }
 
@@ -168,16 +168,18 @@ void expectGrows(Scene &scene, const QString &objectName, const char *label)
     QQuickItem *item = visibleTextItem(scene.root, objectName);
     QVERIFY2(item, qPrintable(QStringLiteral("%1: %2 is not visible")
                                   .arg(QLatin1String(label), objectName)));
-    const QString before = fontPixels(item);
-    setTextScale(scene.root, 1.5);
-    const auto restore = qScopeGuard([&scene] { setTextScale(scene.root, 1.0); });
+    const double before = fontPixels(item).toDouble();
+    setTextScale(scene.owner.get(), 1.5);
+    const auto restore = qScopeGuard(
+        [&scene] { setTextScale(scene.owner.get(), 1.0); });
     QQuickItem *afterItem = visibleTextItem(scene.root, objectName);
     QVERIFY2(afterItem, qPrintable(QStringLiteral("%1: %2 vanished at 150%")
                                        .arg(QLatin1String(label), objectName)));
-    const QString after = fontPixels(afterItem);
-    QVERIFY2(after.toDouble() > before.toDouble(),
+    QTRY_VERIFY_WITH_TIMEOUT(fontPixels(afterItem).toDouble() > before, 1500);
+    QVERIFY2(fontPixels(afterItem).toDouble() > before,
              qPrintable(QStringLiteral("%1: %2 stayed at %3 px at 150%")
-                            .arg(QLatin1String(label), objectName, before)));
+                            .arg(QLatin1String(label), objectName)
+                            .arg(before)));
 }
 
 } // namespace
