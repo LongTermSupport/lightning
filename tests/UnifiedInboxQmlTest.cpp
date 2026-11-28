@@ -71,6 +71,7 @@ private:
 
     struct Scene {
         std::unique_ptr<QQmlEngine> engine;
+        std::unique_ptr<QObject> stubApp;
         std::unique_ptr<QObject> root;
         QQuickItem *section() const
         {
@@ -80,11 +81,14 @@ private:
         }
     };
 
-    std::unique_ptr<Scene> makeSceneWithApp(QObject *app)
+    std::unique_ptr<Scene> makeSceneInEngine(std::unique_ptr<QQmlEngine> engine,
+                                             QObject *app,
+                                             std::unique_ptr<QObject> stub = {})
     {
         auto s = std::make_unique<Scene>();
-        s->engine = std::make_unique<QQmlEngine>();
+        s->engine = std::move(engine);
         s->engine->rootContext()->setContextProperty(QStringLiteral("app"), app);
+        s->stubApp = std::move(stub);
         QQmlComponent component(s->engine.get());
         component.setData(QByteArray(kScene), QUrl(QStringLiteral("unifiedinbox.qml")));
         s->root.reset(component.create());
@@ -100,7 +104,34 @@ private:
 
     std::unique_ptr<Scene> makeScene(AppController *controller)
     {
-        return makeSceneWithApp(controller);
+        return makeSceneInEngine(std::make_unique<QQmlEngine>(), controller);
+    }
+
+    std::unique_ptr<Scene> makeEmptyInboxScene()
+    {
+        auto engine = std::make_unique<QQmlEngine>();
+        QQmlComponent stubComp(engine.get());
+        stubComp.setData(R"QML(
+import QtQuick
+QtObject {
+    property var settings: QtObject { property string clockTimeFormat: "hh:mm" }
+    property var unifiedInbox: ListModel { }
+    property var accounts: QtObject {
+        property list<string> knownUserIds: ["@alice:hs1.example", "@bob:hs2.example"]
+    }
+    property bool liveAccountsLabsAvailable: true
+    property bool liveAccountsActive: true
+    property int liveAccountCount: 2
+    function showSettingsSection(s) {}
+}
+)QML",
+                          QUrl());
+        std::unique_ptr<QObject> stub(stubComp.create());
+        if (!stub) {
+            qWarning().noquote() << stubComp.errorString();
+            return nullptr;
+        }
+        return makeSceneInEngine(std::move(engine), stub.get(), std::move(stub));
     }
 
     AppController *liveController()
@@ -152,24 +183,7 @@ private Q_SLOTS:
 
     void withLiveAccountsButNoRowsTheSectionStillExplainsItself()
     {
-        QQmlEngine stubEngine;
-        QQmlComponent stubComp(&stubEngine);
-        stubComp.setData(R"QML(
-import QtQuick
-QtObject {
-    property var settings: ({ clockTimeFormat: "hh:mm" })
-    property var unifiedInbox: ListModel { }
-    property var accounts: ({ knownUserIds: ["@alice:hs1.example", "@bob:hs2.example"] })
-    property bool liveAccountsLabsAvailable: true
-    property bool liveAccountsActive: true
-    property int liveAccountCount: 2
-    function showSettingsSection(s) {}
-}
-)QML",
-                         QUrl());
-        std::unique_ptr<QObject> stub(stubComp.create());
-        QVERIFY2(stub != nullptr, qPrintable(stubComp.errorString()));
-        auto s = makeSceneWithApp(stub.get());
+        auto s = makeEmptyInboxScene();
         QVERIFY(s);
         QQuickItem *section = s->section();
         QVERIFY(section);
