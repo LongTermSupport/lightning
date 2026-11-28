@@ -583,11 +583,11 @@ private Q_SLOTS:
         composer.setRoomId(kEncryptedRoom);
         composer.setText(QStringLiteral("encrypted words"));
 
-        QSignalSpy sends(&client, &MatrixClient::roomSendFinished);
+        const int sendsBefore = client.property("roomTextSends").toInt();
         pad.setScratchpadText(QStringLiteral("note for general"));
         QVERIFY(pad.moveToRoomDraft(kPlainRoom));
         QCOMPARE(pad.scratchpadText(), QString());
-        QCOMPARE(sends.count(), 0);
+        QCOMPARE(client.property("roomTextSends").toInt(), sendsBefore);
         QCOMPARE(store.load(kPlainRoom)
                      .value(QStringLiteral("text"))
                      .toString(),
@@ -601,7 +601,7 @@ private Q_SLOTS:
         QCOMPARE(composer.text(), QStringLiteral("note for general"));
         QCOMPARE(composer.replyingToEventId(), QString());
         composer.send();
-        QTRY_COMPARE(sends.count(), 1);
+        QCOMPARE(client.property("roomTextSends").toInt(), sendsBefore + 1);
         QVERIFY(composer.text().isEmpty());
         QVERIFY(store.load(kPlainRoom).isEmpty());
         QCOMPARE(pad.scratchpadText(), QString());
