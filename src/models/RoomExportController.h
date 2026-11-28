@@ -94,6 +94,7 @@ private:
 
     void beginWriting();
     void writeTextOrJson();
+    bool openSaveFile();
     void scheduleStep();
     void step();
     void writeRowChunked(const TimelineEvent &event,

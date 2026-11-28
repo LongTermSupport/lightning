@@ -4,6 +4,7 @@
 #include "matrix/MatrixClient.h"
 
 #include <QDateTime>
+#include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QLoggingCategory>
@@ -267,6 +268,22 @@ void RoomExportController::onWalkFailed(quint64 opId, const QString &roomId,
     fail(tr("Could not read the room's history. Try again later."));
 }
 
+bool RoomExportController::openSaveFile()
+{
+    const bool existed = QFileInfo::exists(m_job.filePath);
+    m_file = std::make_unique<QSaveFile>(m_job.filePath);
+    if (!m_file->open(QIODevice::WriteOnly)) {
+        fail(tr("Could not write that file."));
+        return false;
+    }
+    // QSaveFile leaves a fresh temp file's mode to the umask (0666&~umask on
+    // upstream Qt ≤ 6.11); an export is owner-only like the key export. An
+    // overwritten destination keeps the mode Qt copied from the replaced file.
+    if (!existed)
+        m_file->setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+    return true;
+}
+
 void RoomExportController::beginWriting()
 {
     roomexport::Options &options = m_job.options;
@@ -297,11 +314,8 @@ void RoomExportController::beginWriting()
         return;
     }
 
-    m_file = std::make_unique<QSaveFile>(m_job.filePath);
-    if (!m_file->open(QIODevice::WriteOnly)) {
-        fail(tr("Could not write that file."));
+    if (!openSaveFile())
         return;
-    }
     m_writer = std::make_unique<roomexport::HtmlWriter>(m_file.get(), options);
     QHash<QString, QString> names;
     for (const TimelineEvent &e : std::as_const(m_events)) {
@@ -330,11 +344,8 @@ void RoomExportController::writeTextOrJson()
     setProgress(tr("Writing the file…"));
     const QByteArray bytes =
         roomexport::render(m_events, m_job.options, m_job.format).toUtf8();
-    m_file = std::make_unique<QSaveFile>(m_job.filePath);
-    if (!m_file->open(QIODevice::WriteOnly)) {
-        fail(tr("Could not write that file."));
+    if (!openSaveFile())
         return;
-    }
     if (m_file->write(bytes) != bytes.size()) {
         fail(tr("Could not finish writing that file."));
         return;

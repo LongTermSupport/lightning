@@ -2508,7 +2508,12 @@ The writers are pure or stream into a `QIODevice`, so the file's shape is
 unit-tested without a filesystem. The controller writes through `QSaveFile`,
 a batch of rows or one base64 chunk per event-loop turn, so the dialog stays
 responsive; Cancel aborts the walk, cancels the download in flight and
-discards the uncommitted file. Closing the dialog cancels too. The suggested
+discards the uncommitted file. Closing the dialog cancels too. A NEW export
+file is private by default: owner-only (0600 on Unix) whatever the umask, like
+the key export above; overwriting an existing destination deliberately keeps
+that file's own mode. A crashed export can leave only a hidden owner-only
+temporary file beside the destination — nothing sweeps a user-chosen
+directory. The suggested
 filename is a LEAF — a room name is chosen by somebody else and this string is
 handed to a file dialog. File content (header sentences, placeholders) is
 English, like the text and JSON exports.

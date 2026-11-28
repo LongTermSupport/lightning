@@ -16,6 +16,10 @@
 #include <QTimeZone>
 #include <QtTest/QtTest>
 
+#ifdef Q_OS_UNIX
+#include <sys/stat.h>
+#endif
+
 namespace {
 
 TimelineEvent message(const QString &id, const QString &body, qint64 tsMs,
@@ -213,6 +217,33 @@ RoomExportController::Job htmlJob(const QString &path)
     job.options = plainRoom();
     job.range = RoomExportController::Range::Latest;
     job.limit = 10;
+    return job;
+}
+
+#ifdef Q_OS_UNIX
+// The runner's umask must not be what makes the export file private.
+class UmaskZero
+{
+public:
+    UmaskZero() : m_previous(::umask(0)) {}
+    ~UmaskZero() { ::umask(m_previous); }
+    UmaskZero(const UmaskZero &) = delete;
+    UmaskZero &operator=(const UmaskZero &) = delete;
+
+private:
+    mode_t m_previous;
+};
+#endif
+
+RoomExportController::Job loadedJob(const QString &path)
+{
+    RoomExportController::Job job;
+    job.roomId = QStringLiteral("!r:example.org");
+    job.filePath = path;
+    job.options = plainRoom();
+    job.range = RoomExportController::Range::Loaded;
+    job.loadedEvents = { message(QStringLiteral("$1"), QStringLiteral("hello"),
+                                  1000) };
     return job;
 }
 
@@ -691,6 +722,81 @@ private Q_SLOTS:
         QVERIFY2(leftovers(dir).isEmpty(),
                  qPrintable(leftovers(dir).join(QLatin1Char(' '))));
     }
+
+#ifdef Q_OS_UNIX
+    void aNewExportFileIsPrivateWhateverTheUmask()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const UmaskZero umaskZero;
+        for (const roomexport::Format format : { roomexport::Format::Json,
+                                                 roomexport::Format::PlainText,
+                                                 roomexport::Format::Html }) {
+            const QString path =
+                dir.filePath(QStringLiteral("out%1").arg(int(format)));
+            RoomExportController controller;
+            QSignalSpy finished(&controller, &RoomExportController::finished);
+            RoomExportController::Job job = loadedJob(path);
+            job.format = format;
+            QCOMPARE(controller.start(job), QString());
+            QTRY_COMPARE(finished.size(), 1);
+            QVERIFY2(finished.first().at(0).toBool(), qPrintable(path));
+            QCOMPARE(QFile::permissions(path),
+                     QFile::ReadOwner | QFile::WriteOwner);
+        }
+    }
+
+    void anOverwrittenExportKeepsItsExistingPermissions()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("out.txt"));
+        {
+            QFile previous(path);
+            QVERIFY(previous.open(QIODevice::WriteOnly));
+            previous.write("previous export");
+        }
+        QVERIFY(QFile::setPermissions(
+            path, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup
+                      | QFile::ReadOther));
+
+        RoomExportController controller;
+        QSignalSpy finished(&controller, &RoomExportController::finished);
+        QCOMPARE(controller.start(loadedJob(path)), QString());
+        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY(finished.first().at(0).toBool());
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QString text = QString::fromUtf8(file.readAll());
+        QVERIFY(text.contains(QStringLiteral("hello")));
+        QVERIFY(!text.contains(QStringLiteral("previous")));
+        QCOMPARE(QFile::permissions(path),
+                 QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup
+                     | QFile::ReadOther);
+    }
+
+    void aFailedFinalPlacementFailsAndLeavesTheDestinationUntouched()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("out.html"));
+        QVERIFY(QDir(dir.path()).mkdir(QStringLiteral("out.html")));
+
+        FakeClient client;
+        RoomExportController controller;
+        controller.setClient(&client);
+        QSignalSpy finished(&controller, &RoomExportController::finished);
+        RoomExportController::Job job = loadedJob(path);
+        job.format = roomexport::Format::Html;
+        QCOMPARE(controller.start(job), QString());
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(finished.first().at(0).toBool(), false);
+        QVERIFY(!controller.busy());
+        QVERIFY(QFileInfo(path).isDir());
+        QVERIFY2(leftovers(dir) == QStringList{ QStringLiteral("out.html") },
+                 qPrintable(leftovers(dir).join(QLatin1Char(' '))));
+    }
+#endif
 
     void anEncryptedRoomWithoutTheOptInNeverFetches()
     {
