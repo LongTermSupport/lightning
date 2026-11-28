@@ -4230,6 +4230,17 @@ if(BUILD_TESTING)
     set_tests_properties(room-export-html PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # The export journal: a cancel keeps the written rows under a partial
+    # name and a resumption record under the account's own root; a restart
+    # resumes it and clears both, and nothing of the messages is checkpointed.
+    qt_add_executable(room-export-journal-test
+        tests/RoomExportJournalTest.cpp
+    )
+    target_include_directories(room-export-journal-test PRIVATE src)
+    target_link_libraries(room-export-journal-test
+        PRIVATE lightning-app-testlib Qt6::Test)
+    add_test(NAME room-export-journal COMMAND room-export-journal-test)
+
     # Widgets open in the user's browser, so the boundary under test is that
     # no QML path hands the desktop a URL outside the model's validated list.
     # The URL rules themselves are tested in Rust.
