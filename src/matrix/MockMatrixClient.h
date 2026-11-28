@@ -109,6 +109,10 @@ public:
                      const QStringList &mentionUserIds) override;
     quint64 requestRoomMembers(const QString &roomId) override;
     quint64 requestRoomOwnPermissions(const QString &roomId) override;
+    quint64 requestPinnedMessages(const QString &roomId,
+                                  bool allowRemote) override;
+    quint64 setEventPinned(const QString &roomId, const QString &eventId,
+                           bool pin) override;
     void setOwnPermissionsForTest(const QString &roomId,
                                   const QVariantMap &facts);
     int ownPermissionRequestsForTest() const { return m_ownPermissionRequests; }
@@ -428,6 +432,7 @@ private:
     QString nextTxnId();
     TimelineEvent *findEvent(const QString &roomId, const QString &eventId);
     void ackAfter(int ms, const QString &roomId, const QString &eventId);
+    QVariantMap pinnedSnapshotFor(const QString &roomId) const;
 
     SettingsManager *m_settings = nullptr;
     QString m_lastSentBody;
@@ -495,6 +500,7 @@ private:
     quint64 m_opCounter = 0;
     QHash<QString, QVariantMap> m_ownPermissionsForTest;
     int m_ownPermissionRequests = 0;
+    QHash<QString, QStringList> m_pinnedEventsForRoom;
     int m_threadAttachmentCalls = 0;
     QByteArray m_lastThreadAttachmentBytes;
     bool m_failNextThreadAttachment = false;

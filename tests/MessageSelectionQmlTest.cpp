@@ -1339,6 +1339,149 @@ ApplicationWindow {
         QTRY_VERIFY(findDialog()->property("visible").toBool());
     }
 
+    void editRunsFromTheKeyboardAndSurvivesRebinding()
+    {
+        openJoinedRoom();
+        auto *composer = m_controller->composer();
+        auto *model = m_controller->timeline();
+        auto *registry = m_controller->shortcuts();
+        const int rows = model->rowCount();
+        composer->setText(QStringLiteral("keyboard edit probe"));
+        composer->send();
+        QTRY_COMPARE(model->rowCount(), rows + 1);
+        const QString sentId = model->eventIdAt(model->rowCount() - 1);
+        QTRY_VERIFY(model->canEditEvent(sentId));
+        QTest::keyClick(m_window, Qt::Key_Space,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(item("timelinePane")->property("keyboardSelectedEventId")
+                         .toString(), sentId);
+        QCOMPARE(registry->sequenceFor(QStringLiteral("timeline.editMessage")),
+                 QStringLiteral("E"));
+        QTest::keyClick(m_window, Qt::Key_E);
+        QTRY_COMPARE(composer->editingEventId(), sentId);
+        composer->cancelReplyOrEdit();
+        QTRY_VERIFY(composer->editingEventId().isEmpty());
+
+        QCOMPARE(registry->setBinding(QStringLiteral("timeline.editMessage"),
+                                      QStringLiteral("Q")), QString());
+        QTest::keyClick(m_window, Qt::Key_Space,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(item("timelineListView")->hasActiveFocus());
+        QTest::keyClick(m_window, Qt::Key_Q);
+        QTRY_COMPARE(composer->editingEventId(), sentId);
+        composer->cancelReplyOrEdit();
+        QTRY_VERIFY(composer->editingEventId().isEmpty());
+        QTest::keyClick(m_window, Qt::Key_Space,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(item("timelineListView")->hasActiveFocus());
+        QTest::keyClick(m_window, Qt::Key_E);
+        QVERIFY(composer->editingEventId().isEmpty());
+    }
+
+    void pinTogglesFromTheKeyboard()
+    {
+        m_controller->findChild<MockMatrixClient *>()
+            ->mockSupportsPinnedMessages = true;
+        openJoinedRoom();
+        auto *pane = item("timelinePane");
+        auto *model = m_controller->timeline();
+        auto *pinned = m_controller->pinned();
+        QTest::keyClick(m_window, Qt::Key_Space,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(item("timelineListView")->hasActiveFocus());
+        const QString selected =
+            pane->property("keyboardSelectedEventId").toString();
+        QVERIFY(!selected.isEmpty());
+        const QVariantMap details = model->messageDetails(selected);
+        QVERIFY2(!details.isEmpty()
+                     && !details.value(QStringLiteral("redacted")).toBool(),
+                 "the selected row is not pinnable, so the key was not exercised");
+        QTRY_VERIFY(pinned->canPin());
+        QTest::keyClick(m_window, Qt::Key_P);
+        QTRY_VERIFY(pinned->isPinned(selected));
+        QCOMPARE(pinned->ids().size(), 1);
+        QTest::keyClick(m_window, Qt::Key_P);
+        QTRY_VERIFY(!pinned->isPinned(selected));
+    }
+
+    void threadOpensFromTheKeyboard()
+    {
+        const QString room = QStringLiteral("!dev:lightning.example");
+        m_controller->openRoom(room);
+        QTRY_COMPARE(m_controller->currentRoomId(), room);
+        QTRY_VERIFY(m_controller->timeline()->realEventCount() > 2);
+        auto *pane = item("timelinePane");
+        auto *model = m_controller->timeline();
+        QStringList roots;
+        for (const TimelineEvent &e : model->events())
+            if (e.isThreadRoot)
+                roots.append(e.eventId);
+        QVERIFY(!roots.isEmpty());
+        QTest::keyClick(m_window, Qt::Key_Space,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(item("timelineListView")->hasActiveFocus());
+        for (int i = 0; i < 40; ++i) {
+            const QString cur =
+                pane->property("keyboardSelectedEventId").toString();
+            if (roots.contains(cur))
+                break;
+            QTest::keyClick(m_window, Qt::Key_K);
+            QTRY_VERIFY(pane->property("keyboardSelectedEventId").toString()
+                        != cur);
+        }
+        const QString selected =
+            pane->property("keyboardSelectedEventId").toString();
+        QVERIFY2(roots.contains(selected), "no thread root was selected");
+        QTest::keyClick(m_window, Qt::Key_T);
+        QTRY_VERIFY(m_controller->thread()->active());
+        QCOMPARE(m_controller->thread()->rootEventId(), selected);
+        m_controller->thread()->close();
+        QTRY_VERIFY(!m_controller->thread()->active());
+    }
+
+    void threadSelectionCopiesTextAndLinkFromTheKeyboard()
+    {
+        const QString room = QStringLiteral("!dev:lightning.example");
+        m_controller->openRoom(room);
+        QTRY_COMPARE(m_controller->currentRoomId(), room);
+        QTRY_VERIFY(m_controller->timeline()->realEventCount() > 2);
+        auto *model = m_controller->timeline();
+        QString root;
+        for (const TimelineEvent &e : model->events())
+            if (e.isThreadRoot) {
+                root = e.eventId;
+                break;
+            }
+        QVERIFY(!root.isEmpty());
+        m_controller->thread()->openThread(
+            QStringLiteral("!dev:lightning.example"), root);
+        QTRY_VERIFY(m_controller->thread()->model()->rowCount() > 2);
+        QTest::qWait(300);
+        auto *list = item("threadReplyList");
+        QVERIFY(list);
+        QVariant entered;
+        QVERIFY(QMetaObject::invokeMethod(list, "enterMessageSelection",
+                                          Q_RETURN_ARG(QVariant, entered),
+                                          Q_ARG(QVariant, true)));
+        QVERIFY(entered.toBool());
+        QTRY_VERIFY(list->hasActiveFocus());
+        const QString selected = list->property("selectedEventId").toString();
+        QVERIFY(!selected.isEmpty());
+        auto *threadModel = m_controller->thread()->model();
+        const QString text = threadModel->copyTextForEvent(selected);
+        const QString link = threadModel->messagePermalink(selected);
+        QVERIFY2(!text.isEmpty() && !link.isEmpty(),
+                 "the selected thread row has nothing to copy, so the copies "
+                 "below would pass vacuously");
+        QGuiApplication::clipboard()->clear();
+        QTest::keyClick(m_window, Qt::Key_C, Qt::ControlModifier);
+        QTRY_COMPARE(QGuiApplication::clipboard()->text(), text);
+        QTest::keyClick(m_window, Qt::Key_C);
+        QTRY_COMPARE(QGuiApplication::clipboard()->text(), link);
+        QCOMPARE(list->property("selectedEventId").toString(), selected);
+        m_controller->thread()->close();
+    }
+
     void aRangeOfMessagesCopiesInDisplayOrderWithSenderAndTime()
     {
         openJoinedRoom();

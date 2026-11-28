@@ -587,6 +587,87 @@ quint64 MockMatrixClient::requestRoomOwnPermissions(const QString &roomId)
     return op;
 }
 
+QVariantMap MockMatrixClient::pinnedSnapshotFor(const QString &roomId) const
+{
+    QVariantList entries;
+    const QStringList ids = m_pinnedEventsForRoom.value(roomId);
+    const QList<TimelineEvent> events = m_timelines.value(roomId);
+    for (const QString &id : ids) {
+        const TimelineEvent *ev = nullptr;
+        for (const auto &e : events) {
+            if (e.eventId == id) {
+                ev = &e;
+                break;
+            }
+        }
+        if (!ev)
+            continue;
+        QVariantMap entry;
+        entry.insert(QStringLiteral("eventId"), id);
+        entry.insert(QStringLiteral("available"), true);
+        entry.insert(QStringLiteral("sender"), ev->sender);
+        entry.insert(QStringLiteral("senderDisplayName"),
+                     ev->senderDisplayName);
+        entry.insert(QStringLiteral("senderAvatarUrl"), QString());
+        entry.insert(QStringLiteral("timestampMs"),
+                     qlonglong(ev->timestamp.toMSecsSinceEpoch()));
+        entry.insert(QStringLiteral("kind"), QStringLiteral("text"));
+        entry.insert(QStringLiteral("preview"),
+                     matrix::media::previewSnippet(ev->body));
+        entries.append(entry);
+    }
+    QVariantMap snapshot;
+    snapshot.insert(QStringLiteral("ok"), true);
+    snapshot.insert(QStringLiteral("canPin"), true);
+    snapshot.insert(QStringLiteral("total"), ids.size());
+    snapshot.insert(QStringLiteral("truncated"), false);
+    snapshot.insert(QStringLiteral("ids"), ids);
+    snapshot.insert(QStringLiteral("entries"), entries);
+    snapshot.insert(QStringLiteral("category"), QString());
+    return snapshot;
+}
+
+quint64 MockMatrixClient::requestPinnedMessages(const QString &roomId,
+                                                bool allowRemote)
+{
+    Q_UNUSED(allowRemote);
+    bool known = false;
+    for (const auto &room : m_rooms)
+        if (room.id == roomId) {
+            known = true;
+            break;
+        }
+    if (!known)
+        return 0;
+    const quint64 op = ++m_opCounter;
+    const QVariantMap snapshot = pinnedSnapshotFor(roomId);
+    QTimer::singleShot(0, this, [this, op, roomId, snapshot] {
+        Q_EMIT pinnedReceived(op, roomId, snapshot);
+    });
+    return op;
+}
+
+quint64 MockMatrixClient::setEventPinned(const QString &roomId,
+                                         const QString &eventId, bool pin)
+{
+    if (eventId.isEmpty() || !m_timelines.contains(roomId))
+        return 0;
+    const quint64 op = ++m_opCounter;
+    QTimer::singleShot(0, this, [this, op, roomId, eventId, pin] {
+        QStringList ids = m_pinnedEventsForRoom.value(roomId);
+        if (pin) {
+            if (!ids.contains(eventId))
+                ids.append(eventId);
+        } else {
+            ids.removeAll(eventId);
+        }
+        m_pinnedEventsForRoom.insert(roomId, ids);
+        Q_EMIT pinChangeFinished(op, roomId, eventId, pin, true, true,
+                                 QString());
+    });
+    return op;
+}
+
 void MockMatrixClient::setRoomSuccessorForTest(const QString &roomId,
                                                const QString &successorRoomId)
 {
