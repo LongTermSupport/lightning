@@ -108,7 +108,8 @@ ApplicationWindow {
         if (!w)
             return false;
         w->show();
-        QVERIFY(QTest::qWaitForWindowExposed(w, 5000));
+        if (!QTest::qWaitForWindowExposed(w, 5000))
+            return false;
         settle();
         return true;
     }
