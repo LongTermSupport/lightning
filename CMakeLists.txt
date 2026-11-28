@@ -6049,6 +6049,17 @@ if(BUILD_TESTING)
     set_tests_properties(focus-mode PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # The low-vision preset: applies and restores its three switches, a
+    # wider focus ring under Increase contrast, grayscale-safe presence.
+    qt_add_executable(low-vision-preset-test
+        tests/LowVisionPresetTest.cpp
+    )
+    lightning_configure_qml_test(low-vision-preset-test)
+    target_include_directories(low-vision-preset-test PRIVATE src)
+    add_test(NAME low-vision-preset COMMAND low-vision-preset-test)
+    set_tests_properties(low-vision-preset PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # The Activity Center panel: keyboard and accessible opening, the
     # bidi-isolated accessible name, custom-emoji reactions, and the keyword
     # editor's move to Settings.

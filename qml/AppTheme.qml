@@ -971,6 +971,8 @@ QtObject {
     readonly property color inputBorder:         border
     readonly property color focusRing:           _p.focusRing !== undefined
                                                  ? _p.focusRing : _p.accent
+    // A low-vision user's keyboard cue: stronger under Increase contrast.
+    readonly property int focusRingWidth: highContrast ? 3 : 2
     readonly property color icon:                textMuted
     readonly property color shadow:              dark ? "#59000000"
                                                       : "#0A000000"
