@@ -1170,9 +1170,10 @@ Pinned-message changes are not included (the sync signal carries no event).
 
 ### Private scratchpad
 
-An account-scoped note area owned by `DraftStore` and exposed to the shell as
-`app.scratchpad` (`qml/ScratchpadPanel.qml`, opened from the command palette).
-The note is the user's own plain text: it persists in the account's settings
+An account-scoped note area owned by `ScratchpadController` and exposed to
+the shell as `app.scratchpad` (`qml/ScratchpadPanel.qml`, opened from the
+command palette). The note is the user's own plain text: it persists in the
+account's settings
 store like an unencrypted-room draft (`accounts/<slug>/scratchpad/text`),
 is refused without an active account, is never sent, never logged, and is
 not part of settings sync or export. It is NOT an encrypted note store, and

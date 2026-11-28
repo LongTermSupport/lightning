@@ -28,6 +28,7 @@
 #include "app/ApplicationBadge.h"
 #include "app/SessionDiagnostics.h"
 #include "app/SettingsManager.h"
+#include "app/ScratchpadController.h"
 #include "auth/AccountManager.h"
 #include "auth/AuthManager.h"
 #include "crypto/CryptoManager.h"
@@ -428,8 +429,11 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     }
     m_draftStore   = std::make_unique<DraftStore>(this);
     m_draftStore->setSettings(m_settings.get());
-    m_draftStore->setComposer(m_composer.get());
     m_composer->setDraftStore(m_draftStore.get());
+    m_scratchpad   = std::make_unique<ScratchpadController>(this);
+    m_scratchpad->setSettings(m_settings.get());
+    m_scratchpad->setDrafts(m_draftStore.get());
+    m_scratchpad->setComposer(m_composer.get());
     m_mentionSuggestions = std::make_unique<MentionSuggestionModel>(this);
     m_emojiCatalog = std::make_unique<EmojiCatalog>(m_settings.get(), this);
     m_notifications= std::make_unique<NotificationManager>(this);
@@ -2275,6 +2279,7 @@ true, ringSeconds, acceptOffered,
     m_eventContext->setClient(m_client.get());
     m_thread->setDraftStore(m_draftStore.get());
     m_draftStore->setClient(m_client.get());
+    m_scratchpad->setClient(m_client.get());
     m_roomList->setClient(m_client.get());
     m_roomList->setSpaceManager(m_spaces.get());
     m_roomList->setNotificationModeSource([this](const QString &id) {

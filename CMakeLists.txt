@@ -645,6 +645,8 @@ set(APP_SOURCES
     src/app/BulkRedactionController.cpp
     src/app/DraftStore.h
     src/app/DraftStore.cpp
+    src/app/ScratchpadController.h
+    src/app/ScratchpadController.cpp
     src/app/RichComposerBridge.h
     src/app/RichComposerBridge.cpp
     src/app/SessionDiagnostics.h
@@ -4432,6 +4434,8 @@ if(BUILD_TESTING)
         src/app/JoinErrorText.cpp
         src/app/DraftStore.h
         src/app/DraftStore.cpp
+        src/app/ScratchpadController.h
+        src/app/ScratchpadController.cpp
         src/models/MessageComposer.h
         src/models/MessageComposer.cpp
         src/models/VimKeymap.h

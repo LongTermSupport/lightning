@@ -343,8 +343,7 @@ class AppController : public QObject
     Q_PROPERTY(QObject* scheduledSends READ scheduledSends CONSTANT)
     Q_PROPERTY(QObject* activity READ activity CONSTANT)
     Q_PROPERTY(QObject* mediaHistory READ mediaHistory CONSTANT)
-    // The account's private scratchpad (DraftStore); the room-draft methods
-    // are plain members, so QML reaches only the scratchpad surface.
+    // The account's private scratchpad; the panel is its only QML surface.
     Q_PROPERTY(QObject* scratchpad READ scratchpad CONSTANT)
     Q_PROPERTY(CryptoBootstrapModel* cryptoBootstrap READ cryptoBootstrap CONSTANT)
     Q_PROPERTY(QVariantList sessionDevices READ sessionDevices NOTIFY sessionDevicesChanged)
@@ -585,7 +584,7 @@ public:
     TimelineModel *timeline() const;
     QAbstractItemModel *timelineView() const;
     MessageComposer *composer() const;
-    QObject *scratchpad() const { return m_draftStore.get(); }
+    QObject *scratchpad() const { return m_scratchpad.get(); }
     QObject *richComposer() const;
     MentionSuggestionModel *mentionSuggestions() const
     { return m_mentionSuggestions.get(); }
@@ -1343,6 +1342,7 @@ private:
     std::unique_ptr<MessageComposer> m_composer;
     std::unique_ptr<class RichComposerBridge> m_richComposer;
     std::unique_ptr<DraftStore> m_draftStore;
+    std::unique_ptr<class ScratchpadController> m_scratchpad;
     std::unique_ptr<MentionSuggestionModel> m_mentionSuggestions;
     std::unique_ptr<EmojiCatalog> m_emojiCatalog;
     std::unique_ptr<NotificationManager> m_notifications;

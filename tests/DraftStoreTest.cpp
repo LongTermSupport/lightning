@@ -1,5 +1,6 @@
 
 #include "app/DraftStore.h"
+#include "app/ScratchpadController.h"
 #include "app/SettingsManager.h"
 #include "matrix/MockMatrixClient.h"
 #include "models/MessageComposer.h"
@@ -539,25 +540,25 @@ private Q_SLOTS:
         SettingsManager settings;
         settings.setSecretStore(&secrets);
 
-        DraftStore store;
-        store.setSettings(&settings);
-        store.setScratchpadText(QStringLiteral("typed while signed out"));
-        QCOMPARE(store.scratchpadText(),
+        ScratchpadController pad;
+        pad.setSettings(&settings);
+        pad.setScratchpadText(QStringLiteral("typed while signed out"));
+        QCOMPARE(pad.scratchpadText(),
                  QStringLiteral("typed while signed out"));
         QVERIFY(settings.scratchpadText().isEmpty());
 
         activateAccount(settings, QStringLiteral("@alice:mock.local"));
-        QCOMPARE(store.scratchpadText(), QString());
-        store.setScratchpadText(QStringLiteral("alice note"));
+        QCOMPARE(pad.scratchpadText(), QString());
+        pad.setScratchpadText(QStringLiteral("alice note"));
         QCOMPARE(settings.scratchpadText(), QStringLiteral("alice note"));
 
         activateAccount(settings, QStringLiteral("@second:mock.local"));
-        QCOMPARE(store.scratchpadText(), QString());
-        store.setScratchpadText(QStringLiteral("second note"));
+        QCOMPARE(pad.scratchpadText(), QString());
+        pad.setScratchpadText(QStringLiteral("second note"));
         QCOMPARE(settings.scratchpadText(), QStringLiteral("second note"));
 
         activateAccount(settings, QStringLiteral("@alice:mock.local"));
-        QCOMPARE(store.scratchpadText(), QStringLiteral("alice note"));
+        QCOMPARE(pad.scratchpadText(), QStringLiteral("alice note"));
         QCOMPARE(settings.scratchpadText(), QStringLiteral("alice note"));
     }
 
@@ -572,6 +573,10 @@ private Q_SLOTS:
         DraftStore store;
         store.setSettings(&settings);
         store.setClient(&client);
+        ScratchpadController pad;
+        pad.setSettings(&settings);
+        pad.setClient(&client);
+        pad.setDrafts(&store);
         MessageComposer composer;
         composer.setClient(&client);
         composer.setDraftStore(&store);
@@ -579,9 +584,9 @@ private Q_SLOTS:
         composer.setText(QStringLiteral("encrypted words"));
 
         QSignalSpy sends(&client, &MatrixClient::roomSendFinished);
-        store.setScratchpadText(QStringLiteral("note for general"));
-        QVERIFY(store.moveToRoomDraft(kPlainRoom));
-        QCOMPARE(store.scratchpadText(), QString());
+        pad.setScratchpadText(QStringLiteral("note for general"));
+        QVERIFY(pad.moveToRoomDraft(kPlainRoom));
+        QCOMPARE(pad.scratchpadText(), QString());
         QCOMPARE(sends.count(), 0);
         QCOMPARE(store.load(kPlainRoom)
                      .value(QStringLiteral("text"))
@@ -599,7 +604,7 @@ private Q_SLOTS:
         QTRY_COMPARE(sends.count(), 1);
         QVERIFY(composer.text().isEmpty());
         QVERIFY(store.load(kPlainRoom).isEmpty());
-        QCOMPARE(store.scratchpadText(), QString());
+        QCOMPARE(pad.scratchpadText(), QString());
     }
 
     void moveToDraftStagesIntoTheOpenRoomsComposer()
@@ -613,16 +618,20 @@ private Q_SLOTS:
         DraftStore store;
         store.setSettings(&settings);
         store.setClient(&client);
+        ScratchpadController pad;
+        pad.setSettings(&settings);
+        pad.setClient(&client);
+        pad.setDrafts(&store);
         MessageComposer composer;
         composer.setClient(&client);
         composer.setDraftStore(&store);
-        store.setComposer(&composer);
+        pad.setComposer(&composer);
 
         composer.setRoomId(kPlainRoom);
         QVERIFY(composer.text().isEmpty());
-        store.setScratchpadText(QStringLiteral("staged note"));
-        QVERIFY(store.moveToRoomDraft(kPlainRoom));
-        QCOMPARE(store.scratchpadText(), QString());
+        pad.setScratchpadText(QStringLiteral("staged note"));
+        QVERIFY(pad.moveToRoomDraft(kPlainRoom));
+        QCOMPARE(pad.scratchpadText(), QString());
         QCOMPARE(composer.text(), QStringLiteral("staged note"));
         QTest::qWait(1300);
         QCOMPARE(store.load(kPlainRoom)
@@ -646,36 +655,40 @@ private Q_SLOTS:
         DraftStore store;
         store.setSettings(&settings);
         store.setClient(&client);
+        ScratchpadController pad;
+        pad.setSettings(&settings);
+        pad.setClient(&client);
+        pad.setDrafts(&store);
         MessageComposer composer;
         composer.setClient(&client);
         composer.setDraftStore(&store);
-        store.setComposer(&composer);
+        pad.setComposer(&composer);
 
         composer.setRoomId(kPlainRoom);
         composer.setText(QStringLiteral("already writing"));
-        store.setScratchpadText(QStringLiteral("keep me"));
-        QVERIFY(!store.moveToRoomDraft(kPlainRoom));
-        QCOMPARE(store.scratchpadText(), QStringLiteral("keep me"));
+        pad.setScratchpadText(QStringLiteral("keep me"));
+        QVERIFY(!pad.moveToRoomDraft(kPlainRoom));
+        QCOMPARE(pad.scratchpadText(), QStringLiteral("keep me"));
         QCOMPARE(composer.text(), QStringLiteral("already writing"));
 
         composer.clear();
         composer.beginReply(QStringLiteral("$t"), QStringLiteral("Bob"),
                             QStringLiteral("the original"),
                             QStringLiteral("$t"));
-        QVERIFY(!store.moveToRoomDraft(kPlainRoom));
-        QCOMPARE(store.scratchpadText(), QStringLiteral("keep me"));
+        QVERIFY(!pad.moveToRoomDraft(kPlainRoom));
+        QCOMPARE(pad.scratchpadText(), QStringLiteral("keep me"));
 
         composer.cancelReplyOrEdit();
-        QVERIFY(store.moveToRoomDraft(kPlainRoom));
-        QCOMPARE(store.scratchpadText(), QString());
+        QVERIFY(pad.moveToRoomDraft(kPlainRoom));
+        QCOMPARE(pad.scratchpadText(), QString());
         QCOMPARE(composer.text(), QStringLiteral("keep me"));
         QTest::qWait(1300);
 
         // A thread-targeted message box is not the room draft either.
-        store.setScratchpadText(QStringLiteral("keep me two"));
+        pad.setScratchpadText(QStringLiteral("keep me two"));
         composer.setThreadTargetRootId(QStringLiteral("$rootA"));
-        QVERIFY(!store.moveToRoomDraft(kPlainRoom));
-        QCOMPARE(store.scratchpadText(), QStringLiteral("keep me two"));
+        QVERIFY(!pad.moveToRoomDraft(kPlainRoom));
+        QCOMPARE(pad.scratchpadText(), QStringLiteral("keep me two"));
         QCOMPARE(store.load(kPlainRoom)
                      .value(QStringLiteral("text"))
                      .toString(),
@@ -693,14 +706,18 @@ private Q_SLOTS:
         DraftStore store;
         store.setSettings(&settings);
         store.setClient(&client);
+        ScratchpadController pad;
+        pad.setSettings(&settings);
+        pad.setClient(&client);
+        pad.setDrafts(&store);
         MessageComposer composer;
         composer.setClient(&client);
         composer.setDraftStore(&store);
 
-        store.setScratchpadText(QStringLiteral("secret scratch sentence"));
-        QVERIFY(store.moveToRoomDraft(kEncryptedRoom));
+        pad.setScratchpadText(QStringLiteral("secret scratch sentence"));
+        QVERIFY(pad.moveToRoomDraft(kEncryptedRoom));
         QVERIFY(settings.roomDraft(kEncryptedRoom).isEmpty());
-        QCOMPARE(store.scratchpadText(), QString());
+        QCOMPARE(pad.scratchpadText(), QString());
         QCOMPARE(store.load(kEncryptedRoom)
                      .value(QStringLiteral("text"))
                      .toString(),
@@ -725,17 +742,21 @@ private Q_SLOTS:
         DraftStore store;
         store.setSettings(&settings);
         store.setClient(&client);
+        ScratchpadController pad;
+        pad.setSettings(&settings);
+        pad.setClient(&client);
+        pad.setDrafts(&store);
 
-        QVERIFY(!store.moveToRoomDraft(kPlainRoom));
-        store.setScratchpadText(QStringLiteral("kept note"));
-        QVERIFY(!store.moveToRoomDraft(QStringLiteral("!nowhere:mock.local")));
-        QCOMPARE(store.scratchpadText(), QStringLiteral("kept note"));
+        QVERIFY(!pad.moveToRoomDraft(kPlainRoom));
+        pad.setScratchpadText(QStringLiteral("kept note"));
+        QVERIFY(!pad.moveToRoomDraft(QStringLiteral("!nowhere:mock.local")));
+        QCOMPARE(pad.scratchpadText(), QStringLiteral("kept note"));
 
-        DraftStore signedOut;
-        signedOut.setSettings(&settings);
-        signedOut.setScratchpadText(QStringLiteral("no session"));
-        QVERIFY(!signedOut.moveToRoomDraft(kPlainRoom));
-        QCOMPARE(signedOut.scratchpadText(), QStringLiteral("no session"));
+        ScratchpadController signedOutPad;
+        signedOutPad.setSettings(&settings);
+        signedOutPad.setScratchpadText(QStringLiteral("no session"));
+        QVERIFY(!signedOutPad.moveToRoomDraft(kPlainRoom));
+        QCOMPARE(signedOutPad.scratchpadText(), QStringLiteral("no session"));
     }
 };
 
