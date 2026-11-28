@@ -3738,6 +3738,7 @@ quint64 RustSdkMatrixClient::createPoll(const QString &roomId,
                                         const QString &threadRootId,
                                         const QString &question,
                                         const QStringList &answers,
+                                        const QStringList &answerIds,
                                         bool undisclosed,
                                         int maxSelections)
 {
@@ -3745,14 +3746,18 @@ quint64 RustSdkMatrixClient::createPoll(const QString &roomId,
         refuseUntilTimelineReady("createPoll");
         return 0;
     }
+    if (!answerIds.isEmpty() && answerIds.size() != answers.size())
+        return 0;
     const quint64 op = nextOpId();
     const QByteArray roomBytes = roomId.toUtf8();
     const QByteArray threadBytes = threadRootId.toUtf8();
     const QByteArray questionBytes = question.toUtf8();
     const QByteArray answerBytes = answers.join(QLatin1Char('\n')).toUtf8();
+    const QByteArray answerIdBytes = answerIds.join(QLatin1Char('\n')).toUtf8();
     const QString result = takeRustString(mx_rust_timeline_poll_create(
         m_rustHandle, roomBytes.constData(), threadBytes.constData(),
         questionBytes.constData(), answerBytes.constData(),
+        answerIdBytes.constData(),
         undisclosed ? 1 : 0,
         static_cast<unsigned int>(qMax(1, maxSelections)), op));
     if (!result.isEmpty()) {

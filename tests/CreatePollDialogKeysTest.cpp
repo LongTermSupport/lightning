@@ -1,6 +1,7 @@
 #include <QtTest/QtTest>
 
 #include <QElapsedTimer>
+#include <memory>
 #include <QSignalSpy>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -61,6 +62,7 @@ class CreatePollDialogKeysTest : public QObject
     std::unique_ptr<AppController> app;
     std::unique_ptr<QQmlEngine> engine;
     std::unique_ptr<QObject> windowObj;
+    std::unique_ptr<QObject> fakeTarget;
     QObject *dialog = nullptr;
     QQuickItem *content = nullptr;
     QQuickWindow *window = nullptr;
@@ -91,6 +93,29 @@ class CreatePollDialogKeysTest : public QObject
         settle();
         content = dialog->property("contentItem").value<QQuickItem *>();
         QVERIFY(content);
+    }
+    QObject *makeRecordingTarget()
+    {
+        QQmlComponent comp(engine.get());
+        comp.setData("import QtQml\n"
+                     "QtObject {\n"
+                     "  signal pollCreateFinished(bool ok)\n"
+                     "  property int dateCalls: 0\n"
+                     "  property string lastQuestion: \"\"\n"
+                     "  property var lastAnswers: []\n"
+                     "  property var lastIds: []\n"
+                     "  function createPollWithIds(q, answers, ids, undisclosed, maxSelections) {\n"
+                     "    dateCalls = dateCalls + 1; lastQuestion = q;\n"
+                     "    lastAnswers = answers; lastIds = ids; return false\n"
+                     "  }\n"
+                     "  function createPoll(q, answers, undisclosed, maxSelections) {\n"
+                     "    lastQuestion = q; lastAnswers = answers; return false\n"
+                     "  }\n"
+                     "}", QUrl());
+        QObject *object = comp.create();
+        if (!object)
+            qWarning("%s", qPrintable(comp.errorString()));
+        return object;
     }
     QVariant eval(const QString &js)
     {
@@ -432,6 +457,104 @@ private Q_SLOTS:
         settle();
         QVERIFY2(flick->property("contentY").toReal() > 0,
                  "PageDown did not scroll the poll body");
+        teardown();
+    }
+
+    void datePollIdsEncodeTheLocalDateAndMinuteOfDay()
+    {
+        setup();
+        eval(QStringLiteral(
+            "dateMode = true;"
+            "questionField.text = 'Lunch?';"
+            "answerModel.setProperty(0,'dateText','2026-12-01');"
+            "answerModel.setProperty(0,'timeText','18:00');"
+            "answerModel.setProperty(1,'dateText','2026-12-02');"
+            "answerModel.setProperty(1,'timeText','');"
+            "bumpAnswerRevision()"));
+        QCOMPARE(eval(QStringLiteral("dateOptions().length")).toInt(), 2);
+        const qint64 day1 = eval(QStringLiteral("dateOptions()[0].dayMs")).toLongLong();
+        const qint64 day2 = eval(QStringLiteral("dateOptions()[1].dayMs")).toLongLong();
+        QVERIFY(day1 > 0 && day2 > day1);
+        QCOMPARE(eval(QStringLiteral("dateOptions()[0].id")).toString(),
+                 QStringLiteral("ltdt1.%1.1080").arg(day1));
+        QCOMPARE(eval(QStringLiteral("dateOptions()[1].id")).toString(),
+                 QStringLiteral("ltdt1.%1.0").arg(day2));
+        QCOMPARE(eval(QStringLiteral("dateOptions()[0].text")).toString(),
+                 eval(QStringLiteral("Qt.formatDate(new Date(%1), Locale.ShortFormat) "
+                                     "+ ', ' + Qt.formatTime(new Date(%1 + 1080*60000), "
+                                     "Locale.ShortFormat)").arg(day1)).toString());
+        QCOMPARE(eval(QStringLiteral("dateOptions()[1].text")).toString(),
+                 eval(QStringLiteral("Qt.formatDate(new Date(%1), Locale.ShortFormat)")
+                          .arg(day2)).toString());
+        teardown();
+    }
+
+    void aDatePollSendsItsIdsAndAppendsTheCloseTime()
+    {
+        setup();
+        fakeTarget.reset(makeRecordingTarget());
+        QVERIFY(fakeTarget);
+        dialog->setProperty("target", QVariant::fromValue(fakeTarget.get()));
+        const QVariant ready = eval(QStringLiteral(
+            "dateMode = true;"
+            "questionField.text = 'Lunch?';"
+            "answerModel.setProperty(0,'dateText','2026-12-01');"
+            "answerModel.setProperty(0,'timeText','18:00');"
+            "answerModel.setProperty(1,'dateText','2026-12-02');"
+            "answerModel.setProperty(1,'timeText','09:30');"
+            "var c = new Date(Date.now() + 86400000);"
+            "closeSwitch.checked = true;"
+            "closeDateField.text = Qt.formatDate(c, 'yyyy-MM-dd');"
+            "closeTimeField.text = '12:00';"
+            "closeRevision = closeRevision + 1;"
+            "bumpAnswerRevision(); formValid"));
+        QVERIFY2(ready.toBool(), "fixture: the date poll form must be valid");
+        eval(QStringLiteral("submit()"));
+        QCOMPARE(eval(QStringLiteral("target.dateCalls")).toInt(), 1);
+        const QString sent = eval(QStringLiteral("target.lastQuestion")).toString();
+        QCOMPARE(sent, eval(QStringLiteral("submittedQuestion()")).toString());
+        QVERIFY2(sent.startsWith(QStringLiteral("Lunch?\n")),
+                 qPrintable(QStringLiteral("question without a close time: %1").arg(sent)));
+        QVERIFY2(sent.contains(QStringLiteral("Closes")),
+                 qPrintable(QStringLiteral("close time not appended: %1").arg(sent)));
+        const QStringList ids = eval(QStringLiteral("target.lastIds")).toStringList();
+        QCOMPARE(ids.size(), 2);
+        QCOMPARE(ids[0], eval(QStringLiteral("dateOptions()[0].id")).toString());
+        QCOMPARE(ids[1], eval(QStringLiteral("dateOptions()[1].id")).toString());
+        QCOMPARE(eval(QStringLiteral("target.lastAnswers")).toStringList().size(), 2);
+        teardown();
+    }
+
+    void aDatePollRefusesAnInvalidOptionOrAPastCloseTime()
+    {
+        setup();
+        fakeTarget.reset(makeRecordingTarget());
+        QVERIFY(fakeTarget);
+        dialog->setProperty("target", QVariant::fromValue(fakeTarget.get()));
+        eval(QStringLiteral(
+            "dateMode = true;"
+            "questionField.text = 'Lunch?';"
+            "answerModel.setProperty(0,'dateText','2026-12-01');"
+            "answerModel.setProperty(0,'timeText','18:00');"
+            "answerModel.setProperty(1,'dateText','2026-02-30');"
+            "answerModel.setProperty(1,'timeText','');"
+            "bumpAnswerRevision()"));
+        QVERIFY2(!eval(QStringLiteral("formValid")).toBool(),
+                 "an impossible date was accepted");
+        eval(QStringLiteral("submit()"));
+        QCOMPARE(eval(QStringLiteral("target.dateCalls")).toInt(), 0);
+
+        eval(QStringLiteral(
+            "answerModel.setProperty(1,'dateText','2026-12-02');"
+            "bumpAnswerRevision();"
+            "closeSwitch.checked = true;"
+            "closeDateField.text = '2020-01-01';"
+            "closeTimeField.text = '12:00';"
+            "closeRevision = closeRevision + 1"));
+        QVERIFY2(!eval(QStringLiteral("formValid")).toBool(),
+                 "a close time in the past was accepted");
+        eval(QStringLiteral("submit()"));
+        QCOMPARE(eval(QStringLiteral("target.dateCalls")).toInt(), 0);
         teardown();
     }
 };

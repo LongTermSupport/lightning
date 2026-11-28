@@ -775,6 +775,7 @@ char *mx_rust_timeline_poll_create(void *client,
                                    const char *thread_root_id,
                                    const char *question,
                                    const char *answers,
+                                   const char *answer_ids,
                                    int undisclosed,
                                    unsigned int max_selections,
                                    unsigned long long op_id);

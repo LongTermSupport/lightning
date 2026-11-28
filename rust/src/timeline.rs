@@ -1808,12 +1808,13 @@ impl TimelineRegistry {
         thread_root_id: String,
         question: String,
         answers: Vec<String>,
+        answer_ids: Vec<String>,
         undisclosed: bool,
         max_selections: u64,
         op_id: u64,
     ) -> Result<(), String> {
         let content = build_poll_start_content(
-            &question, &answers, undisclosed, max_selections,
+            &question, &answers, &answer_ids, undisclosed, max_selections,
         )?;
         self.send_content_to_timeline(
             runtime, client, room_id, thread_root_id,
@@ -7157,6 +7158,7 @@ pub(crate) fn composed_content_without_relation(
 pub(crate) fn build_poll_start_content(
     question: &str,
     answers: &[String],
+    answer_ids: &[String],
     undisclosed: bool,
     max_selections: u64,
 ) -> Result<NewUnstablePollStartEventContent, String> {
@@ -7172,6 +7174,18 @@ pub(crate) fn build_poll_start_content(
     if trimmed.len() < 2 {
         return Err("A poll needs at least two answers.".to_owned());
     }
+    if !answer_ids.is_empty() {
+        if answer_ids.len() != trimmed.len() {
+            return Err("A poll needs one id per answer.".to_owned());
+        }
+        if answer_ids.iter().any(|id| id.trim().is_empty()) {
+            return Err("Poll answer ids cannot be empty.".to_owned());
+        }
+        let mut seen = std::collections::HashSet::new();
+        if !answer_ids.iter().all(|id| seen.insert(id.as_str())) {
+            return Err("Poll answer ids must be unique.".to_owned());
+        }
+    }
     let unique_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
@@ -7180,7 +7194,11 @@ pub(crate) fn build_poll_start_content(
         .iter()
         .enumerate()
         .map(|(idx, text)| {
-            UnstablePollAnswer::new(format!("lp{unique_ms:x}-{idx}"), *text)
+            let id = answer_ids
+                .get(idx)
+                .cloned()
+                .unwrap_or_else(|| format!("lp{unique_ms:x}-{idx}"));
+            UnstablePollAnswer::new(id, *text)
         })
         .collect();
     let poll_answers = UnstablePollAnswers::try_from(poll_answers)
@@ -9563,6 +9581,7 @@ mod tests {
         let content = super::build_poll_start_content(
             "  Question?  ",
             &["One".to_owned(), " Two ".to_owned(), "".to_owned()],
+            &[],
             false,
             2,
         )
@@ -9585,20 +9604,61 @@ mod tests {
     }
 
     #[test]
-    fn poll_start_content_rejects_bad_input() {
+    fn date_poll_answer_ids_are_sent_unchanged() {
+        let ids = vec![
+            "ltdt1.1764547200000.1080".to_owned(),
+            "ltdt1.1764633600000.0".to_owned(),
+        ];
+        let content = super::build_poll_start_content(
+            "When?",
+            &["Tue 1 Dec, 18:00".to_owned(), "Wed 2 Dec".to_owned()],
+            &ids,
+            false,
+            1,
+        )
+        .expect("valid date poll");
+        let got: Vec<&str> =
+            content.poll_start.answers.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(got, ids.iter().map(String::as_str).collect::<Vec<_>>());
+        let fallback = content.text.expect("fallback text");
+        assert!(fallback.contains("1. Tue 1 Dec, 18:00"));
+        assert!(fallback.contains("2. Wed 2 Dec"));
+    }
+
+    #[test]
+    fn poll_start_content_rejects_bad_answer_ids() {
+        let answers = ["a".to_owned(), "b".to_owned()];
         assert!(super::build_poll_start_content(
-            "", &["a".to_owned(), "b".to_owned()], false, 1
+            "Q", &answers, &["only-one".to_owned()], false, 1
         )
         .is_err());
         assert!(super::build_poll_start_content(
-            "Q", &["only one".to_owned()], false, 1
+            "Q", &answers, &["".to_owned(), "b".to_owned()], false, 1
+        )
+        .is_err());
+        assert!(super::build_poll_start_content(
+            "Q", &answers, &["same".to_owned(), "same".to_owned()], false, 1
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn poll_start_content_rejects_bad_input() {
+        assert!(super::build_poll_start_content(
+            "", &["a".to_owned(), "b".to_owned()], &[], false, 1
+        )
+        .is_err());
+        assert!(super::build_poll_start_content(
+            "Q", &["only one".to_owned()], &[], false, 1
         )
         .is_err());
         let too_many: Vec<String> =
             (0..21).map(|i| format!("answer {i}")).collect();
-        assert!(super::build_poll_start_content("Q", &too_many, false, 1).is_err());
+        assert!(
+            super::build_poll_start_content("Q", &too_many, &[], false, 1).is_err()
+        );
         let clamped = super::build_poll_start_content(
-            "Q", &["a".to_owned(), "b".to_owned()], true, 99,
+            "Q", &["a".to_owned(), "b".to_owned()], &[], true, 99,
         )
         .expect("valid poll");
         assert_eq!(u64::from(clamped.poll_start.max_selections), 2);
@@ -10828,7 +10888,7 @@ mod poll_queue_tests {
             registry.send_poll_start(
                 &runtime, client.clone(), ROOM.to_owned(), String::new(),
                 "Lunch?".to_owned(), vec!["red".to_owned(), "blue".to_owned()],
-                false, 1, op_id,
+                Vec::new(), false, 1, op_id,
             )
         };
         assert!(send(7).is_err(), "no live timeline must refuse before any queue");

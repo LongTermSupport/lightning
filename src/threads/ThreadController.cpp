@@ -750,11 +750,22 @@ bool ThreadController::createPoll(const QString &question,
                                   const QStringList &answers,
                                   bool undisclosed, int maxSelections)
 {
+    return createPollWithIds(question, answers, QStringList(), undisclosed,
+                             maxSelections);
+}
+
+bool ThreadController::createPollWithIds(const QString &question,
+                                         const QStringList &answers,
+                                         const QStringList &answerIds,
+                                         bool undisclosed, int maxSelections)
+{
     if (!m_client || m_state != Ready || m_roomId.isEmpty()
-        || m_rootEventId.isEmpty() || m_pendingPollOp != 0)
+        || m_rootEventId.isEmpty() || m_pendingPollOp != 0
+        || (!answerIds.isEmpty() && answerIds.size() != answers.size()))
         return false;
     m_pendingPollOp = m_client->createPoll(m_roomId, m_rootEventId, question,
-                                           answers, undisclosed, maxSelections);
+                                           answers, answerIds, undisclosed,
+                                           maxSelections);
     return m_pendingPollOp != 0;
 }
 

@@ -235,6 +235,11 @@ public:
                                 const QStringList &answers,
                                 bool undisclosed,
                                 int maxSelections);
+    Q_INVOKABLE bool createPollWithIds(const QString &question,
+                                       const QStringList &answers,
+                                       const QStringList &answerIds,
+                                       bool undisclosed,
+                                       int maxSelections);
     Q_INVOKABLE void sendImageFromPath(const QString &localPath);
     Q_INVOKABLE void sendFileFromPath(const QString &localPath);
     Q_INVOKABLE void sendVoiceMessage(const QString &localPath,

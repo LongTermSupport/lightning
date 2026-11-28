@@ -366,6 +366,7 @@ public:
                                const QString &threadRootId,
                                const QString &question,
                                const QStringList &answers,
+                               const QStringList &answerIds,
                                bool undisclosed,
                                int maxSelections)
     {
@@ -373,6 +374,7 @@ public:
         Q_UNUSED(threadRootId);
         Q_UNUSED(question);
         Q_UNUSED(answers);
+        Q_UNUSED(answerIds);
         Q_UNUSED(undisclosed);
         Q_UNUSED(maxSelections);
         return 0;

@@ -6199,6 +6199,7 @@ pub unsafe extern "C" fn mx_rust_timeline_poll_create(
     thread_root_id: *const c_char,
     question: *const c_char,
     answers: *const c_char,
+    answer_ids: *const c_char,
     undisclosed: c_int,
     max_selections: c_uint,
     op_id: u64,
@@ -6209,6 +6210,7 @@ pub unsafe extern "C" fn mx_rust_timeline_poll_create(
         let thread_root = unsafe { thread_root_arg(thread_root_id) }?;
         let question = unsafe { cstr_arg(question) }?;
         let answers = unsafe { cstr_list_arg(answers) }?;
+        let answer_ids = unsafe { cstr_list_arg(answer_ids) }?;
         if op_id == 0 {
             return Err("invalid_arguments".to_owned());
         }
@@ -6224,6 +6226,7 @@ pub unsafe extern "C" fn mx_rust_timeline_poll_create(
                 thread_root,
                 question,
                 answers,
+                answer_ids,
                 undisclosed != 0,
                 u64::from(max_selections),
                 op_id,

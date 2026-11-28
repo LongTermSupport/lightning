@@ -2225,11 +2225,22 @@ bool MessageComposer::createPoll(const QString &question,
                                  bool undisclosed,
                                  int maxSelections)
 {
-    if (!m_client || m_roomId.isEmpty() || m_pendingPollOp != 0)
+    return createPollWithIds(question, answers, QStringList(), undisclosed,
+                             maxSelections);
+}
+
+bool MessageComposer::createPollWithIds(const QString &question,
+                                        const QStringList &answers,
+                                        const QStringList &answerIds,
+                                        bool undisclosed,
+                                        int maxSelections)
+{
+    if (!m_client || m_roomId.isEmpty() || m_pendingPollOp != 0
+        || (!answerIds.isEmpty() && answerIds.size() != answers.size()))
         return false;
     m_pendingPollOp = m_client->createPoll(m_roomId, sendThreadRootId(),
-                                           question, answers, undisclosed,
-                                           maxSelections);
+                                           question, answers, answerIds,
+                                           undisclosed, maxSelections);
     return m_pendingPollOp != 0;
 }
 

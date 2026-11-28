@@ -255,6 +255,7 @@ public:
                        const QString &threadRootId,
                        const QString &question,
                        const QStringList &answers,
+                       const QStringList &answerIds,
                        bool undisclosed,
                        int maxSelections) override;
 

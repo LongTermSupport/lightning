@@ -175,6 +175,10 @@ public:
     Q_INVOKABLE bool createPoll(const QString &question,
                                 const QStringList &answers,
                                 bool undisclosed, int maxSelections);
+    Q_INVOKABLE bool createPollWithIds(const QString &question,
+                                       const QStringList &answers,
+                                       const QStringList &answerIds,
+                                       bool undisclosed, int maxSelections);
     Q_INVOKABLE void setFollowed(bool followed);
     // Sends one threaded read receipt for the open thread's latest readable
     // event (deduplicated; never room-wide). A no-op unless viewerAtLatest,

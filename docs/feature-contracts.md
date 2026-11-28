@@ -1742,6 +1742,13 @@ most failure branches are **NOT TESTED**. The full inventory is at the end of
   The row is a real row now, so the automatic receipt no longer skips it; it
   still skips an `m.poll.start` the filter refused (threaded aside), by the
   same predicate.
+- **Date and time polls (2026-11-28).** The create dialog can take dates and
+  optional times instead of text answers. It stays an ordinary MSC3381 poll,
+  so other clients show the readable answer text. An answer id is
+  `ltdt1.<local-midnight-ms>.<minute-of-day>`; a time left empty is minute 0
+  and reads as a date only. The optional close time has no protocol field, so
+  the dialog appends `Closes <local date and time>` to the question text,
+  which also reaches the plain-text fallback. There is no ranked choice.
 - **Mark all rooms read automatically (2026-11-05).** Off (default) / 15 /
   30 / 60 minutes / custom 5..1440, a device setting. `AutoMarkReadController`
   runs one pass per interval for the active account only, through

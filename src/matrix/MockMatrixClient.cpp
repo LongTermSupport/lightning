@@ -2786,9 +2786,12 @@ void MockMatrixClient::setDemoUnreadHidden(bool hidden)
 quint64 MockMatrixClient::createPoll(const QString &roomId,
                                     const QString &threadRootId,
                                     const QString &question,
-                                    const QStringList &answers, bool, int)
+                                    const QStringList &answers,
+                                    const QStringList &answerIds, bool, int)
 {
     if (roomId.isEmpty() || question.trimmed().isEmpty() || answers.size() < 2)
+        return 0;
+    if (!answerIds.isEmpty() && answerIds.size() != answers.size())
         return 0;
     const quint64 op = ++m_mediaOpCounter;
     m_lastPollThreadRoot = threadRootId;
@@ -2802,7 +2805,9 @@ quint64 MockMatrixClient::createPoll(const QString &roomId,
         ev.body = question;
         ev.pollQuestion = question;
         for (int i = 0; i < answers.size(); ++i)
-            ev.pollAnswers.append({QString::number(i), answers.at(i)});
+            ev.pollAnswers.append({answerIds.isEmpty() ? QString::number(i)
+                                                       : answerIds.at(i),
+                                   answers.at(i)});
         ev.timestamp = QDateTime::currentDateTimeUtc();
         ev.type = TimelineEvent::Poll;
         ev.status = TimelineEvent::Sending;
