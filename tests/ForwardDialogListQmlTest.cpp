@@ -201,7 +201,10 @@ ApplicationWindow {
     height: 720
     visible: true
 
-    ForwardMessageDialog { objectName: "forwardMessageDialog" }
+    ForwardMessageDialog {
+        objectName: "forwardMessageDialog"
+        parent: Overlay.overlay
+    }
     ForwardSelectionDialog { objectName: "forwardSelectionDialog" }
 }
 )QML";
