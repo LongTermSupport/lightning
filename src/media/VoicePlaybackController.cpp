@@ -673,15 +673,14 @@ void VoicePlaybackController::pauseForDeviceLoss()
 
 void VoicePlaybackController::handleAudioOutputsChanged()
 {
-    if (!m_output)
-        return;
     const QStringList ids = presentOutputIds();
     const QString nowDefault = deviceId(QMediaDevices::defaultAudioOutput());
     const bool lost = !m_routeId.isEmpty() && !ids.contains(m_routeId);
     const bool redefault = !m_defaultRouteId.isEmpty() && !nowDefault.isEmpty()
         && nowDefault != m_defaultRouteId;
     m_defaultRouteId = nowDefault;
-    m_routeId = deviceId(m_output->device());
+    if (m_output)
+        m_routeId = deviceId(m_output->device());
     if (!lost && !redefault)
         return;
     qCInfo(lcVoicePlayback) << "audio output route changed; privacy pause";
@@ -990,6 +989,10 @@ void VoicePlaybackController::handleRedaction(const QString &roomId,
 
 void VoicePlaybackController::startOrFetch()
 {
+    // A pending start has no QAudioOutput yet; the route it would open is
+    // the system default now, and losing that device must still pause.
+    if (!m_output)
+        m_routeId = deviceId(QMediaDevices::defaultAudioOutput());
     QString url;
     if (m_testSourceResolver)
         url = m_testSourceResolver(m_mediaKey);

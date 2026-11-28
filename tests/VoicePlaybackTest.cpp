@@ -209,7 +209,7 @@ bool writeToneWav(const QString &path,
     const quint32 rate = 8000;
     quint32 dataBytes = 0;
     for (const auto &segment : segments)
-        dataBytes += rate * 2 * quint32(segment.second);
+        dataBytes += 2 * quint32(segment.second * rate);
     QByteArray out;
     QDataStream s(&out, QIODevice::WriteOnly);
     s.setByteOrder(QDataStream::LittleEndian);
@@ -222,7 +222,7 @@ bool writeToneWav(const QString &path,
     s.writeRawData("data", 4);
     s << dataBytes;
     for (const auto &segment : segments) {
-        const quint32 count = rate * quint32(segment.second);
+        const quint32 count = quint32(segment.second * rate);
         for (quint32 i = 0; i < count; ++i) {
             const qreal sample =
                 segment.first * std::sin(2.0 * 3.14159265358979323846
