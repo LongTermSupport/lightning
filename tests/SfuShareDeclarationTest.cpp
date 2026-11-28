@@ -551,6 +551,8 @@ private slots:
         call.setScreenSharePaused(true);
         QVERIFY(call.screenSharePaused());
         QVERIFY(changed.size() > 0);
+        QVERIFY2(!client.mutes.isEmpty(),
+                 "pause did not reach the published screen track");
         QCOMPARE(client.mutes.last(),
                  qMakePair(QStringLiteral("TR_SCREEN"), true));
 
@@ -583,6 +585,8 @@ private slots:
         call.setScreenSharePaused(true);
         QVERIFY(client.mutes.isEmpty());
         Q_EMIT client.sfuTrackPublished(cid, QStringLiteral("TR_SCREEN"));
+        QVERIFY2(!client.mutes.isEmpty(),
+                 "a pause taken before the track existed never reached it");
         QCOMPARE(client.mutes.last(),
                  qMakePair(QStringLiteral("TR_SCREEN"), true));
         call.stopScreenShare();
