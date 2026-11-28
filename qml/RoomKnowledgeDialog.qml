@@ -319,6 +319,7 @@ Dialog {
                                 Label {
                                     Layout.fillWidth: true
                                     text: modelData.title
+                                    textFormat: Text.PlainText
                                     color: AppTheme.stormText
                                     font.weight: AppTheme.weightStrong
                                     wrapMode: Text.WordWrap
@@ -329,6 +330,7 @@ Dialog {
                                         .arg(modelData.owner)
                                         .arg(modelData.decidedDate)
                                         .arg(modelData.revisionCount)
+                                    textFormat: Text.PlainText
                                     color: AppTheme.stormTextMuted
                                     font.pixelSize: AppTheme.textMeta
                                     wrapMode: Text.WordWrap
@@ -387,6 +389,7 @@ Dialog {
                                     Layout.fillWidth: true
                                     visible: root.expandedDecisionId === modelData.id
                                     text: root.historyText(modelData.id)
+                                    textFormat: Text.PlainText
                                     color: AppTheme.stormTextMuted
                                     font.pixelSize: AppTheme.textMeta
                                     wrapMode: Text.WordWrap
@@ -415,7 +418,7 @@ Dialog {
                             id: pageVisibility
                             objectName: "knowledgePageVisibility"
                             storm: true
-                            size: "sm"
+                            dense: true
                             model: [
                                 { label: qsTr("Local only"), value: "local" },
                                 { label: qsTr("Prepare for sharing"),
@@ -462,6 +465,7 @@ Dialog {
                                           + (modelData.visibility === "shared"
                                              ? qsTr("announced for sharing")
                                              : qsTr("local only"))
+                                    textFormat: Text.PlainText
                                     color: AppTheme.stormText
                                     wrapMode: Text.WordWrap
                                 }
@@ -549,6 +553,7 @@ Dialog {
                                         Layout.fillWidth: true
                                         text: modelData.note.length > 0
                                               ? modelData.note : qsTr("(no note)")
+                                        textFormat: Text.PlainText
                                         color: AppTheme.stormText
                                         wrapMode: Text.WordWrap
                                     }
@@ -556,6 +561,7 @@ Dialog {
                                         Layout.fillWidth: true
                                         text: qsTr("%1 revision(s)").arg(
                                                   modelData.revisionCount)
+                                        textFormat: Text.PlainText
                                         color: AppTheme.stormTextMuted
                                         font.pixelSize: AppTheme.textMeta
                                     }
@@ -594,6 +600,7 @@ Dialog {
                                         text: root.entryHistoryText(
                                                   root.selectedPageId,
                                                   modelData.id)
+                                        textFormat: Text.PlainText
                                         color: AppTheme.stormTextMuted
                                         font.pixelSize: AppTheme.textMeta
                                         wrapMode: Text.WordWrap

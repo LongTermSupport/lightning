@@ -124,7 +124,7 @@ private Q_SLOTS:
         QVERIFY(decision.value(QStringLiteral("sourceUrl")).toString()
                     .startsWith(QStringLiteral("https://matrix.to/#/")));
         QVERIFY(decision.value(QStringLiteral("sourceUrl")).toString()
-                    .contains(QStringLiteral("%21room")));
+                    .contains(QStringLiteral("!room:example.org")));
         QVERIFY(!decision.value(QStringLiteral("published")).toBool());
         QCOMPARE(decision.value(QStringLiteral("revisionCount")).toInt(), 1);
 

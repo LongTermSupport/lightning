@@ -3,6 +3,7 @@
 #include <QGuiApplication>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSignalSpy>
@@ -36,6 +37,8 @@ private Q_SLOTS:
         auto *pane = qobject_cast<QQuickItem *>(object.get());
         QVERIFY(pane);
         pane->setParentItem(window.contentItem());
+        pane->setWidth(window.width());
+        pane->setHeight(window.height());
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
 
@@ -105,12 +108,14 @@ private Q_SLOTS:
         auto *widthSlider = pane->findChild<QQuickItem *>(
             QStringLiteral("readerWidthSlider"));
         QVERIFY(widthSlider);
-        QCOMPARE(widthSlider->property("Accessible.name").toString(),
+        QCOMPARE(QQmlProperty(widthSlider, QStringLiteral("Accessible.name"))
+                     .read().toString(),
                  QStringLiteral("Reader text width"));
         auto *lineSlider = pane->findChild<QQuickItem *>(
             QStringLiteral("readerLineHeightSlider"));
         QVERIFY(lineSlider);
-        QCOMPARE(lineSlider->property("Accessible.name").toString(),
+        QCOMPARE(QQmlProperty(lineSlider, QStringLiteral("Accessible.name"))
+                     .read().toString(),
                  QStringLiteral("Reader line height"));
     }
 

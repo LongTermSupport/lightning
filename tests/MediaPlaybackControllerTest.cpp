@@ -220,10 +220,13 @@ private Q_SLOTS:
         MediaPlaybackController c;
         const QString room = QStringLiteral("!room:example.org");
         const QString event = QStringLiteral("$voice:example.org");
-        for (int i = 0; i < MediaPlaybackController::kMaxMediaBookmarksPerEvent + 5;
-             ++i)
-            QVERIFY(c.addMediaBookmark(room, event, i * 1000, 0,
-                                       QStringLiteral("b%1").arg(i)));
+        for (int i = 0;
+             i < MediaPlaybackController::kMaxMediaBookmarksPerEvent + 5; ++i) {
+            const bool added = c.addMediaBookmark(
+                room, event, i * 1000, 0, QStringLiteral("b%1").arg(i));
+            QCOMPARE(added,
+                     i < MediaPlaybackController::kMaxMediaBookmarksPerEvent);
+        }
         QCOMPARE(c.mediaBookmarkCount(room, event),
                  MediaPlaybackController::kMaxMediaBookmarksPerEvent);
 

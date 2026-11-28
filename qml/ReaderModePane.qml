@@ -59,6 +59,7 @@ FocusScope {
                 text: root.roomName.length > 0
                       ? qsTr("Reader mode — %1").arg(root.roomName)
                       : qsTr("Reader mode")
+                textFormat: Text.PlainText
                 color: AppTheme.textPrimary
                 font.pixelSize: AppTheme.textTitle
                 font.weight: AppTheme.weightBold
@@ -140,6 +141,7 @@ FocusScope {
                         spacing: AppTheme.spacing8
                         Label {
                             text: modelData.sender
+                            textFormat: Text.PlainText
                             color: AppTheme.textPrimary
                             font.pixelSize: AppTheme.scaled(AppTheme.textBody)
                             font.weight: AppTheme.weightStrong
