@@ -563,14 +563,17 @@ ColumnLayout {
             clip: true
 
             VideoOutput {
+                id: cameraPreviewOutput
                 objectName: "cameraPreviewOutput"
                 anchors.fill: parent
                 visible: cameraPreview.running
                 fillMode: VideoOutput.PreserveAspectFit
-                videoSink: app.audioTester.cameraSink
+                Component.onCompleted: app.audioTester.attachCameraSink(videoSink)
+                Component.onDestruction: app.audioTester.detachCameraSink(videoSink)
             }
             Label {
                 objectName: "cameraPreviewPlaceholder"
+                textFormat: Text.PlainText
                 anchors.centerIn: parent
                 width: parent.width - AppTheme.spacing16 * 2
                 horizontalAlignment: Text.AlignHCenter
@@ -608,6 +611,7 @@ ColumnLayout {
 
         Label {
             objectName: "cameraPreviewNotice"
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             Layout.preferredWidth: 1
             visible: text.length > 0

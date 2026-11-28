@@ -610,7 +610,6 @@ void AudioDeviceTester::Relay::run(std::shared_ptr<Relay> relay,
 AudioDeviceTester::AudioDeviceTester(QObject *parent)
     : QObject(parent)
     , m_relay(std::make_shared<Relay>())
-    , m_cameraSink(new QVideoSink(this))
 {
     m_relay->target = this;
     m_limitTimer.setSingleShot(true);
@@ -817,6 +816,22 @@ QString AudioDeviceTester::modeName() const
 bool AudioDeviceTester::startMicrophoneTest(bool playBack)
 {
     return start(playBack ? Mode::Loopback : Mode::Meter);
+}
+
+void AudioDeviceTester::attachCameraSink(QObject *sink)
+{
+    auto *videoSink = qobject_cast<QVideoSink *>(sink);
+    if (m_cameraSink == videoSink)
+        return;
+    m_cameraSink = videoSink;
+    if (m_cameraSink)
+        m_cameraSink->setVideoFrame(QVideoFrame());
+}
+
+void AudioDeviceTester::detachCameraSink(QObject *sink)
+{
+    if (m_cameraSink == sink)
+        m_cameraSink = nullptr;
 }
 
 bool AudioDeviceTester::playTestSound()

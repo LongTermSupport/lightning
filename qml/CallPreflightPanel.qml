@@ -117,6 +117,7 @@ AppDialog {
                 }
                 Label {
                     objectName: "callPreflightStatus"
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     color: root.block.length === 0 ? AppTheme.stormText

@@ -4185,7 +4185,9 @@ ApplicationWindow {
         QVERIFY(devices.contains(
             QStringLiteral("objectName: \"cameraPreviewButton\"")));
         QVERIFY(devices.contains(
-            QStringLiteral("videoSink: app.audioTester.cameraSink")));
+            QStringLiteral("app.audioTester.attachCameraSink(videoSink)")));
+        QVERIFY(devices.contains(
+            QStringLiteral("app.audioTester.detachCameraSink(videoSink)")));
         QVERIFY(devices.contains(
             QStringLiteral("app.audioTester.startCameraPreview()")));
         QVERIFY(devices.contains(

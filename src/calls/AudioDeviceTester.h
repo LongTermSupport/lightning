@@ -44,7 +44,6 @@ class AudioDeviceTester : public QObject
     /// | "not_allowed" | "cancelled" | "no_portal" | "portal_failed"
     /// | "camera_busy" | "camera_failed".
     Q_PROPERTY(QString cameraError READ cameraError NOTIFY cameraErrorChanged)
-    Q_PROPERTY(QVideoSink *cameraSink READ cameraSink CONSTANT)
 
 public:
     enum class Mode { Idle, Meter, Loopback, Tone };
@@ -79,9 +78,10 @@ public:
     bool cameraPreviewRunning() const { return m_cameraPreviewRunning; }
     bool cameraPreviewPending() const { return m_cameraPreviewPending; }
     QString cameraError() const { return m_cameraError; }
-    QVideoSink *cameraSink() const { return m_cameraSink; }
 
     Q_INVOKABLE bool startMicrophoneTest(bool playBack);
+    Q_INVOKABLE void attachCameraSink(QObject *sink);
+    Q_INVOKABLE void detachCameraSink(QObject *sink);
     Q_INVOKABLE bool playTestSound();
     Q_INVOKABLE bool startCameraPreview();
     Q_INVOKABLE void stopCameraPreview();
@@ -98,8 +98,8 @@ public:
     {
         m_testCameraSource = element;
     }
-    int cameraFramesForTest() const { return m_cameraFrames; }
-    bool cameraPipelineRunningForTest() const;
+    Q_INVOKABLE int cameraFramesForTest() const { return m_cameraFrames; }
+    Q_INVOKABLE bool cameraPipelineRunningForTest() const;
     void setLimitMsForTest(int ms) { m_limitOverrideMs = ms; }
     QString lastDescriptionForTest() const { return m_lastDescription; }
     bool pipelineRunningForTest() const;
@@ -177,7 +177,7 @@ private:
     std::shared_ptr<Session> m_session;
     std::shared_ptr<CameraSession> m_cameraSession;
     std::shared_ptr<Relay> m_relay;
-    QVideoSink *m_cameraSink = nullptr;
+    QPointer<QVideoSink> m_cameraSink;
     bool m_cameraPreviewRunning = false;
     bool m_cameraPreviewPending = false;
     QString m_cameraError;
