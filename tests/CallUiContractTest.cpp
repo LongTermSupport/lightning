@@ -4822,9 +4822,12 @@ Item {
                  "rather than deleting the bound, or the check silently "
                  "covers the whole file");
         const QString row = panel.mid(rowAt, rowEnd - rowAt);
-        QVERIFY2(!row.contains(QStringLiteral("font.pixelSize: AppTheme.text")),
-                 "a member row sets an UNSCALED font size, so it ignores the "
+        QVERIFY2(!row.contains(QRegularExpression(
+                     QStringLiteral("font\\.pixelSize:\\s*\\d"))),
+                 "a member row sets a fixed font size, so it ignores the "
                  "text-size slider every other surface honours");
+        QVERIFY2(!row.contains(QStringLiteral("AppTheme.scaled(AppTheme.text")),
+                 "the member row scales an already-scaled text token twice");
     }
 
     void compactCallControlsStayInsideTheBoxTheLayoutGivesThem()
