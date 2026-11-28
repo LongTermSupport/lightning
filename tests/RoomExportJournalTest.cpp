@@ -221,7 +221,7 @@ private Q_SLOTS:
         QVERIFY2(QFile::exists(journal),
                  "a cancelled export left no resumption record");
         const QJsonArray entries = journalEntries(journal);
-        QCOMPARE(entries.size(), 1);
+        QCOMPARE(int(entries.size()), 1);
         const QJsonObject entry = entries.at(0).toObject();
         QCOMPARE(entry.value(QStringLiteral("partialPath")).toString(),
                  partial);
@@ -286,7 +286,7 @@ private Q_SLOTS:
         QVERIFY(!controller.busy());
         const QString journal = journalFile();
         QVERIFY(QFile::exists(journal));
-        QCOMPARE(journalEntries(journal).size(), 1);
+        QCOMPARE(int(journalEntries(journal).size()), 1);
 
         RoomExportController restarted;
         restarted.setClient(&client);
@@ -335,7 +335,7 @@ private Q_SLOTS:
         QCOMPARE(controller.property("resumableSummary").toString(),
                  QStringLiteral("Old"));
         const QJsonArray kept = journalEntries(journal);
-        QCOMPARE(kept.size(), 1);
+        QCOMPARE(int(kept.size()), 1);
         QCOMPARE(kept.at(0).toObject().value(QStringLiteral("roomId")).toString(),
                  QStringLiteral("!fresh:example.org"));
     }

@@ -813,7 +813,7 @@ void RoomExportController::loadJournal()
             const qint64 now = QDateTime::currentMSecsSinceEpoch();
             const QJsonArray entries = doc.object()
                 .value(QStringLiteral("entries")).toArray();
-            present = entries.size();
+            present = int(entries.size());
             for (const QJsonValue &value : entries) {
                 JournalEntry e = entryFromJson(value.toObject());
                 if (!e.isValid())
