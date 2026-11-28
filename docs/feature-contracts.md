@@ -2681,9 +2681,11 @@ contract (2026-10-25, `rust/src/stickers.rs`):
   record (`{}`) hides the key, so stale legacy images cannot resurrect; a
   legacy-only record is shown as legacy. Writes go back to the record's own
   dialect; nothing is moved between dialects without an explicit action.
-- **Usage:** stable packs are pack-wide (absent/empty = both; only-unknown values
-  = neither, flagged `usageUnsupported`); a per-image `usage` is a legacy field,
-  honoured only in legacy packs and never written into stable ones.
+- **Usage:** pack-wide in both dialects (`pack.usage`; absent/empty = both; a
+  stable pack whose only values are unknown = neither, flagged
+  `usageUnsupported`). The pre-stabilisation image-level `usage` some older
+  `im.ponies.*` clients still write is ignored, as other clients do, and is
+  never written into stable packs.
 - **Subscriptions:** a present `m.image_pack.rooms` is authoritative, EMPTY
   included (an intentional unsubscribe-all is not refilled from legacy data);
   references only `im.ponies.emote_rooms` holds are reported as legacy-only, not
