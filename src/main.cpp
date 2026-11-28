@@ -26,6 +26,7 @@
 #include <functional>
 #include <QQuickItem>
 #include "app/FontManager.h"
+#include "app/StorageController.h"
 #include "app/QuitSignalBridge.h"
 #include "app/SingleInstanceGuard.h"
 #include "app/StartupChecks.h"
@@ -2573,6 +2574,21 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty("app", &controller);
     engine.rootContext()->setContextProperty(
         "qtAudio", &lightning::media::QtAudioGate::install());
+    StorageController storageController;
+    storageController.setAccountProvider([settings = controller.settings()] {
+        const QString root = matrix::app_data::primaryRoot();
+        if (!settings || root.isEmpty() || QFileInfo(root).isSymLink())
+            return QString();
+        const QString slug = settings->storeSlugFor(settings->activeAccountUserId());
+        if (slug.isEmpty() || slug.contains(QLatin1Char('/'))
+            || slug == QLatin1String(".") || slug == QLatin1String(".."))
+            return QString();
+        return root + QLatin1Char('/') + slug;
+    });
+    storageController.setDownloadsProvider([downloads = controller.downloads()] {
+        return downloads ? downloads->downloadFolder() : QString();
+    });
+    engine.rootContext()->setContextProperty("storage", &storageController);
     lightning::calls::releaseQtAudioBackendVariable(g_qtAudioBackendSetHere);
     engine.rootContext()->setContextProperty("fonts", &fontManager);
     engine.addImageProvider(QStringLiteral("lightning-media"),
