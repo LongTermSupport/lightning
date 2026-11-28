@@ -2707,7 +2707,9 @@ contract (2026-10-25, `rust/src/stickers.rs`):
 - **Concurrency:** state and account-data PUTs replace whole documents and have
   NO compare-and-swap. Reading fresh state immediately before a write narrows
   the race with another device; it cannot close it. Lightning does not claim
-  lossless concurrent editing.
+  lossless concurrent editing. Creating a room pack picks the first free key
+  and, if the server says that key already exists (a removed pack leaves an
+  empty state event behind), retries the next key with the same name and usage.
 - **Retiring** a stable pack writes the schema-valid `{"images":{}}` keeping its
   `pack` metadata; this removes nothing from room history or the media
   repository.
