@@ -2548,16 +2548,27 @@ dialog's opt-in names attachments too when an HTML export includes them.
 The writers are pure or stream into a `QIODevice`, so the file's shape is
 unit-tested without a filesystem. The controller writes through `QSaveFile`,
 a batch of rows or one base64 chunk per event-loop turn, so the dialog stays
-responsive; Cancel aborts the walk, cancels the download in flight and
-discards the uncommitted file. Closing the dialog cancels too. A NEW export
-file is private by default: owner-only (0600 on Unix) whatever the umask, like
-the key export above; overwriting an existing destination deliberately keeps
-that file's own mode. A crashed export can leave only a hidden owner-only
-temporary file beside the destination — nothing sweeps a user-chosen
-directory. The suggested
+responsive; Cancel aborts the walk, cancels the download in flight, and keeps
+the rows that reached disk as a labelled `<name>.partial.<ext>` beside the
+target. Closing the dialog cancels too. A NEW export file is private by
+default: owner-only (0600 on Unix) whatever the umask, like the key export
+above; overwriting an existing destination deliberately keeps that file's own
+mode. A crashed export can leave only a hidden owner-only temporary file
+beside the destination — nothing sweeps a user-chosen directory. The suggested
 filename is a LEAF — a room name is chosen by somebody else and this string is
 handed to a file dialog. File content (header sentences, placeholders) is
 English, like the text and JSON exports.
+
+**An interrupted export is journalled and resumable** (`RoomExportController`
+journal). A walked range records the job (room, target, format, range, dates,
+the encryption opt-in) plus per-step counts in `<accountRoot>/export-journal.json`,
+mode 0600, beside the account's other sidecars so account removal deletes it.
+It carries NO message text or media. A restart offers Resume or Discard in the
+export dialog; resuming repeats the read-only walk (no irreversible write is
+repeated) and reuses media the encrypted store already kept, and a completed
+run removes the record and the superseded partial. "Loaded messages" exports
+are a single commit and are not journalled; text/JSON exports drop their
+record when the single write begins. Entries older than seven days are pruned.
 
 Live behaviour (a real room walk, decrypting real encrypted media, opening the
 page in browsers): NOT TESTED.
@@ -2940,6 +2951,23 @@ an `"op"`/`"op_id"` payload-key mismatch that meant pages never arrived;
 room history" forever; and the initial category never pushed to the model
 (`onCategoryChanged` fires only on a CHANGE), so the Media tab listed files
 and links.
+
+### Offline reading packs
+
+A room can be marked "kept offline" from the media browser's offline strip
+(`app.offlinePacks` = `OfflinePackController`). The durable part of a pack is
+that room's rows in the local search index (`rust/src/localsearch.rs`): they
+survive a restart and are readable and searchable with no connection, and the
+strip states exactly what they cover — the scan receipt's state, the indexed
+message count, the oldest message reached, and how many messages are waiting
+for decryption keys. Adding a pack starts a deep scan of the room; removing it
+calls `MatrixClient::forgetIndexedRoom`, which frees exactly that room's index
+rows and scan receipt and nothing else. Media is NOT owned by a pack: the
+shared encrypted media store keeps what the user opened (subject to
+`keepMediaOnDevice`) and a pack never evicts it. The list lives in
+`<accountRoot>/offline-packs.json` (0600) and is removed with the account
+root. A pack therefore cannot include content without keys or membership, and
+the strip says so instead of implying the room is complete.
 
 ### Handing a message to another app, and sharing a file in
 

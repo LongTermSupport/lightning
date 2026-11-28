@@ -246,6 +246,16 @@ class QmlComponentLoadTest : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void theOfflinePackControllerIsExposedToQml()
+    {
+        AppController controller(AppController::MockBackend);
+        QObject *packs =
+            controller.property("offlinePacks").value<QObject *>();
+        QVERIFY2(packs, "the offline pack controller is not exposed to QML");
+        QVERIFY(packs->property("available").isValid());
+        QVERIFY(packs->property("packs").toList().isEmpty());
+    }
+
     void everyPackEditorActionStaysInsideTheDialogWhileConfirming()
     {
         PackEditorFixture fixture;

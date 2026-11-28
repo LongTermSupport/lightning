@@ -559,6 +559,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
         [this] { return activeAccountIsOAuth(); });
     m_roomKeyExport = std::make_unique<RoomKeyExportController>(this);
     m_roomExport = std::make_unique<RoomExportController>(this);
+    m_offlinePacks = std::make_unique<OfflinePackController>(this);
     m_moderation = std::make_unique<ModerationController>(this);
     m_pushRules = std::make_unique<PushRulesController>(this);
     connect(m_pushRules.get(), &PushRulesController::stateChanged,
@@ -2387,6 +2388,7 @@ true, ringSeconds, acceptOffered,
     m_passwordChange->setClient(m_client.get());
     m_roomKeyExport->setClient(m_client.get());
     m_roomExport->setClient(m_client.get());
+    m_offlinePacks->setClient(m_client.get());
     m_moderation->setClient(m_client.get());
     m_pushRules->setClient(m_client.get());
     m_forward->setClient(m_client.get());

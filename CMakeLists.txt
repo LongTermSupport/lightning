@@ -840,6 +840,8 @@ set(APP_SOURCES
     src/models/RoomExportHtml.cpp
     src/models/RoomExportController.h
     src/models/RoomExportController.cpp
+    src/models/OfflinePackController.h
+    src/models/OfflinePackController.cpp
     src/models/WidgetController.cpp
     src/models/ReadReceiptCoordinator.h
     src/models/ReadReceiptCoordinator.cpp
@@ -4240,6 +4242,18 @@ if(BUILD_TESTING)
     target_link_libraries(room-export-journal-test
         PRIVATE lightning-app-testlib Qt6::Test)
     add_test(NAME room-export-journal COMMAND room-export-journal-test)
+
+    # Explicit offline reading packs: the pack list is owned by the account
+    # root, adding one starts the local index scan, and removing it frees
+    # exactly that room's index rows.
+    qt_add_executable(offline-pack-controller-test
+        tests/OfflinePackControllerTest.cpp
+    )
+    target_include_directories(offline-pack-controller-test PRIVATE src)
+    target_link_libraries(offline-pack-controller-test
+        PRIVATE lightning-app-testlib Qt6::Test)
+    add_test(NAME offline-pack-controller
+        COMMAND offline-pack-controller-test)
 
     # Widgets open in the user's browser, so the boundary under test is that
     # no QML path hands the desktop a URL outside the model's validated list.

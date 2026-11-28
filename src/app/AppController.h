@@ -12,6 +12,7 @@
 #include "app/PasswordChangeController.h"
 #include "app/RoomKeyExportController.h"
 #include "models/MessageSearchController.h"
+#include "models/OfflinePackController.h"
 #include "models/RoomExport.h"
 #include "models/RoomExportController.h"
 #include "models/WidgetController.h"
@@ -390,6 +391,7 @@ class AppController : public QObject
     Q_PROPERTY(PasswordChangeController* passwordChange READ passwordChange CONSTANT)
     Q_PROPERTY(RoomKeyExportController* roomKeyExport READ roomKeyExport CONSTANT)
     Q_PROPERTY(RoomExportController* roomExport READ roomExport CONSTANT)
+    Q_PROPERTY(OfflinePackController* offlinePacks READ offlinePacks CONSTANT)
     Q_PROPERTY(ModerationController* moderation READ moderation CONSTANT)
     Q_PROPERTY(PushRulesController* pushRules READ pushRules CONSTANT)
     Q_PROPERTY(NotificationTroubleshooter* notificationTroubleshooter
@@ -693,6 +695,10 @@ public:
         return m_roomKeyExport.get();
     }
     RoomExportController *roomExport() const { return m_roomExport.get(); }
+    OfflinePackController *offlinePacks() const
+    {
+        return m_offlinePacks.get();
+    }
     ModerationController *moderation() const { return m_moderation.get(); }
     PushRulesController *pushRules() const { return m_pushRules.get(); }
     NotificationTroubleshooter *notificationTroubleshooter() const
@@ -1432,6 +1438,7 @@ private:
     std::unique_ptr<PasswordChangeController> m_passwordChange;
     std::unique_ptr<RoomKeyExportController> m_roomKeyExport;
     std::unique_ptr<RoomExportController> m_roomExport;
+    std::unique_ptr<OfflinePackController> m_offlinePacks;
     std::unique_ptr<ModerationController> m_moderation;
     std::unique_ptr<PushRulesController> m_pushRules;
     std::unique_ptr<NotificationTroubleshooter> m_notificationTroubleshooter;
