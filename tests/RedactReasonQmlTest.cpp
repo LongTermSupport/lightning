@@ -288,7 +288,7 @@ private Q_SLOTS:
 
         Delegate d;
         QVERIFY(buildDelegate(controller, fixture, d));
-        auto *link = nullptr;
+        QQuickItem *link = nullptr;
         QTRY_VERIFY((link = d.root->findChild<QQuickItem *>(
                          QStringLiteral("deleteForEveryoneLink"))) != nullptr);
         QTRY_VERIFY(link->isVisible() && link->width() > 0 && link->height() > 0);
