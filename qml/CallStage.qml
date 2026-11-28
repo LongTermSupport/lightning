@@ -24,6 +24,7 @@ Rectangle {
         visible: app.groupCall.streamInfoVisible && !root.fullScreenActive
         controller: app.groupCall
         stats: app.groupCall.streamInfo
+        health: app.groupCall.callHealth
     }
 
     signal participantsRequested()
@@ -990,6 +991,7 @@ Rectangle {
                 visible: app.groupCall.streamInfoVisible && root.fullScreenActive
                 controller: app.groupCall
                 stats: app.groupCall.streamInfo
+                health: app.groupCall.callHealth
             }
 
             RowLayout {

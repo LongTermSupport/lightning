@@ -6,7 +6,9 @@
 #include <QJsonObject>
 #include <QCryptographicHash>
 #include <QMetaProperty>
+#include <QSet>
 #include <QSignalSpy>
+#include <QVariantMap>
 
 #include <QAbstractItemModel>
 #include <QAbstractItemModelTester>
@@ -934,6 +936,130 @@ private Q_SLOTS:
         const QMetaProperty rows = meta.property(meta.indexOfProperty("streamInfo"));
         QVERIFY(visible.hasNotifySignal() && rows.hasNotifySignal());
         QVERIFY(visible.notifySignalIndex() != rows.notifySignalIndex());
+    }
+
+    void callHealthNamesInjectedFailureStatesDistinctly()
+    {
+        SfuCallController controller;
+        QVariantMap signals;
+        signals.insert(QStringLiteral("active"), true);
+        signals.insert(QStringLiteral("microphoneMuted"), true);
+        signals.insert(QStringLiteral("peers"), QVariantList{
+            QVariantMap{{QStringLiteral("displayName"), QStringLiteral("Peer One")},
+                        {QStringLiteral("connectionQuality"), QStringLiteral("poor")}},
+            QVariantMap{{QStringLiteral("displayName"), QStringLiteral("Peer Two")},
+                        {QStringLiteral("mediaBlocked"), true}},
+            QVariantMap{{QStringLiteral("displayName"), QStringLiteral("Peer Three")},
+                        {QStringLiteral("unsupportedVideoCodec"), QStringLiteral("VP9")}},
+        });
+        QVariantList rows;
+        QVERIFY2(QMetaObject::invokeMethod(
+                     &controller, "explainCallHealthForTest",
+                     Q_RETURN_ARG(QVariantList, rows),
+                     Q_ARG(QVariantMap, signals)),
+                 "call health explanation is missing");
+        const auto rowFor = [&rows](const QString &state) {
+            for (const QVariant &value : rows) {
+                const QVariantMap row = value.toMap();
+                if (row.value(QStringLiteral("state")).toString() == state)
+                    return row;
+            }
+            return QVariantMap{};
+        };
+        const QVariantMap mute = rowFor(QStringLiteral("muted"));
+        const QVariantMap network = rowFor(QStringLiteral("network"));
+        const QVariantMap noKey = rowFor(QStringLiteral("no_key"));
+        const QVariantMap decoder = rowFor(QStringLiteral("decoder"));
+        QVERIFY(!mute.isEmpty());
+        QVERIFY(!network.isEmpty());
+        QVERIFY(!noKey.isEmpty());
+        QVERIFY(!decoder.isEmpty());
+        QCOMPARE(mute.value(QStringLiteral("direction")).toString(),
+                 QStringLiteral("outgoing"));
+        for (const auto *row : {&network, &noKey, &decoder}) {
+            QCOMPARE(row->value(QStringLiteral("direction")).toString(),
+                     QStringLiteral("incoming"));
+        }
+        QCOMPARE(mute.value(QStringLiteral("action")).toString(),
+                 QStringLiteral("unmute"));
+        for (const auto *row : {&network, &noKey, &decoder}) {
+            QCOMPARE(row->value(QStringLiteral("action")).toString(),
+                     QStringLiteral("copy_diagnostics"));
+            QVERIFY(row->value(QStringLiteral("action")).toString()
+                    != QStringLiteral("unmute"));
+        }
+        QSet<QString> labels;
+        for (const auto *row : {&mute, &network, &noKey, &decoder})
+            labels.insert(row->value(QStringLiteral("label")).toString());
+        QCOMPARE(labels.size(), 4);
+        for (const QString &label : labels)
+            QVERIFY(!label.isEmpty());
+    }
+
+    void callHealthDoesNotOfferUnmuteForSomeoneElsesMute()
+    {
+        SfuCallController controller;
+        QVariantMap signals;
+        signals.insert(QStringLiteral("active"), true);
+        signals.insert(QStringLiteral("peers"), QVariantList{
+            QVariantMap{{QStringLiteral("displayName"), QStringLiteral("Bob")},
+                        {QStringLiteral("micKnown"), true},
+                        {QStringLiteral("micMuted"), true}},
+        });
+        QVariantList rows;
+        QVERIFY2(QMetaObject::invokeMethod(
+                     &controller, "explainCallHealthForTest",
+                     Q_RETURN_ARG(QVariantList, rows),
+                     Q_ARG(QVariantMap, signals)),
+                 "call health explanation is missing");
+        bool found = false;
+        for (const QVariant &value : rows) {
+            const QVariantMap row = value.toMap();
+            if (row.value(QStringLiteral("state")).toString()
+                != QStringLiteral("muted_remote"))
+                continue;
+            found = true;
+            QVERIFY(row.value(QStringLiteral("action")).toString().isEmpty());
+        }
+        QVERIFY(found);
+    }
+
+    void callHealthReportOmitsNamesAndIdentifiers()
+    {
+        SfuCallController controller;
+        QVariantMap signals;
+        signals.insert(QStringLiteral("active"), true);
+        signals.insert(QStringLiteral("peers"), QVariantList{
+            QVariantMap{{QStringLiteral("displayName"), QStringLiteral("Alice Secret")},
+                        {QStringLiteral("mediaBlocked"), true},
+                        {QStringLiteral("connectionQuality"), QStringLiteral("poor")}},
+        });
+        QString report;
+        QVERIFY2(QMetaObject::invokeMethod(
+                     &controller, "formatCallHealthReportForTest",
+                     Q_RETURN_ARG(QString, report),
+                     Q_ARG(QVariantMap, signals)),
+                 "call health report is missing");
+        QVERIFY(!report.contains(QStringLiteral("Alice")));
+        QVERIFY(!report.contains(QStringLiteral("Secret")));
+        QVERIFY(!report.contains(QStringLiteral("@")));
+        QVERIFY(!report.contains(QStringLiteral("mxc://")));
+        QVERIFY(!report.contains(QStringLiteral("sdp")));
+        QVERIFY(report.contains(QStringLiteral("peer_0")));
+        QVERIFY(report.contains(QStringLiteral("state=no_key")));
+    }
+
+    void callHealthClearsWithTheStreamInfoPanel()
+    {
+        SfuCallController controller;
+        QVERIFY2(controller.metaObject()->indexOfProperty("callHealth") >= 0,
+                 "the controller has no callHealth property");
+        controller.setCallStateForTest(SfuCallController::State::Connected);
+        controller.setStreamInfoVisible(true);
+        QVERIFY(QMetaObject::invokeMethod(&controller, "refreshCallHealth"));
+        QVERIFY(!controller.property("callHealth").toList().isEmpty());
+        controller.setStreamInfoVisible(false);
+        QVERIFY(controller.property("callHealth").toList().isEmpty());
     }
 
     void duplicateAcrossFocusesSurvivesOneDisconnectWithoutKeyRotation()

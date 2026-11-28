@@ -2142,6 +2142,18 @@ advice) by `rust/src/profilefields.rs` and `ProfileFieldsManager`
   exercising that path on a 1.6 host; see docs/voice-calls.md, "Choosing
   which applications are heard".
 
+### Explainable call health (2026-11-28)
+
+- The call's Stream Info panel leads with a plain-language per-direction summary
+  built only from state and counters the media engine already publishes: own
+  mute, microphone silence and encryption state; each participant's connection
+  quality, undecryptable media and unsupported video codec. A local mute offers
+  Unmute; a technical fault offers Copy diagnostics, never an action that
+  pretends to fix someone else's device.
+- The copied report carries states, connection quality and packet-loss counters
+  only. It contains no display names, user or room ids, keys, tokens, SDP or
+  stream identifiers.
+
 ### The hover action bar and the call popout (2026-09-05)
 
 - The message hover bar offers Edit (before More) under exactly the context
