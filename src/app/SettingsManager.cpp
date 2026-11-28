@@ -99,6 +99,9 @@ constexpr auto kGifStoreRecent      = "gif/storeRecent";
 constexpr auto kVideoPrefetchEnabled = "media/videoPrefetchEnabled";
 constexpr auto kPrefetchDecoupledMarker = "media/prefetchDecoupledFromAnimation";
 constexpr auto kVideoPrefetchMaxMb  = "media/videoPrefetchMaxMb";
+constexpr auto kPauseOnDeviceLoss   = "media/pauseOnDeviceLoss";
+constexpr auto kVoiceSkipSilence    = "media/voiceSkipSilence";
+constexpr auto kVoiceLevelVolume    = "media/voiceLevelVolume";
 constexpr auto kSpoilerBlurStrength = "media/spoilerBlurStrength";
 constexpr int kSpoilerBlurDefault = 70;
 constexpr auto kGifProvider         = "gif/provider";
@@ -4295,6 +4298,45 @@ void SettingsManager::setVideoPrefetchEnabled(bool v)
         return;
     m_store->setValue(kVideoPrefetchEnabled, v);
     Q_EMIT videoPrefetchEnabledChanged();
+}
+
+bool SettingsManager::pauseOnDeviceLoss() const
+{
+    return m_store->value(kPauseOnDeviceLoss, true).toBool();
+}
+
+void SettingsManager::setPauseOnDeviceLoss(bool v)
+{
+    if (pauseOnDeviceLoss() == v)
+        return;
+    m_store->setValue(kPauseOnDeviceLoss, v);
+    Q_EMIT pauseOnDeviceLossChanged();
+}
+
+bool SettingsManager::voiceSkipSilence() const
+{
+    return m_store->value(kVoiceSkipSilence, false).toBool();
+}
+
+void SettingsManager::setVoiceSkipSilence(bool v)
+{
+    if (voiceSkipSilence() == v)
+        return;
+    m_store->setValue(kVoiceSkipSilence, v);
+    Q_EMIT voiceSkipSilenceChanged();
+}
+
+bool SettingsManager::voiceLevelVolume() const
+{
+    return m_store->value(kVoiceLevelVolume, false).toBool();
+}
+
+void SettingsManager::setVoiceLevelVolume(bool v)
+{
+    if (voiceLevelVolume() == v)
+        return;
+    m_store->setValue(kVoiceLevelVolume, v);
+    Q_EMIT voiceLevelVolumeChanged();
 }
 
 int SettingsManager::videoPrefetchMaxMb() const

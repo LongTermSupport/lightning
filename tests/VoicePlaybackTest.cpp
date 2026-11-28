@@ -10,6 +10,10 @@
 //   * a call pauses the clip and its end resumes it; Space still reaches a
 //     clip paused before a room switch; voice and file speeds are separate;
 //   * an audio file's tags outlive its play; an idle row starts mid-clip;
+//   * losing the audio output pauses with a privacy pause that only an
+//     explicit resume clears, and the end of a call cannot override it;
+//   * opt-in silence skipping and volume leveling act on voice messages
+//     only, locally, and seek/clock stay in original media time;
 //   * the popped-out player shows wherever the clip's row is not (Settings
 //     included), the docked strip by default, and both choices persist.
 //
@@ -24,6 +28,7 @@
 #include "matrix/MockMatrixClient.h"
 #include "media/MediaBridge.h"
 #include "media/MediaPlaybackController.h"
+#include "media/QtAudioGate.h"
 #include "media/VoicePlaybackController.h"
 #include "media/VoiceRecorder.h"
 #include "models/TimelineModel.h"
@@ -36,6 +41,7 @@
 #include <QHash>
 #include <QAudioOutput>
 #include <QMediaPlayer>
+#include <QMediaDevices>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -43,7 +49,10 @@
 #include <QQuickWindow>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QElapsedTimer>
 #include <QtTest>
+
+#include <cmath>
 
 namespace {
 
@@ -193,6 +202,37 @@ bool writeTaggedWav(const QString &path, int seconds, const QByteArray &title,
     return f.open(QIODevice::WriteOnly) && f.write(out) == out.size();
 }
 
+bool writeToneWav(const QString &path,
+                  const QList<QPair<qreal, qreal>> &segments)
+{
+    const quint32 rate = 8000;
+    quint32 dataBytes = 0;
+    for (const auto &segment : segments)
+        dataBytes += rate * 2 * quint32(segment.second);
+    QByteArray out;
+    QDataStream s(&out, QIODevice::WriteOnly);
+    s.setByteOrder(QDataStream::LittleEndian);
+    s.writeRawData("RIFF", 4);
+    s << quint32(36 + dataBytes);
+    s.writeRawData("WAVE", 4);
+    s.writeRawData("fmt ", 4);
+    s << quint32(16) << quint16(1) << quint16(1) << rate << (rate * 2)
+      << quint16(2) << quint16(16);
+    s.writeRawData("data", 4);
+    s << dataBytes;
+    for (const auto &segment : segments) {
+        const quint32 count = rate * quint32(segment.second);
+        for (quint32 i = 0; i < count; ++i) {
+            const qreal sample =
+                segment.first * std::sin(2.0 * 3.14159265358979323846
+                                         * 440.0 * qreal(i) / qreal(rate));
+            s << qint16(qBound(-1.0, sample, 1.0) * 32767.0);
+        }
+    }
+    QFile f(path);
+    return f.open(QIODevice::WriteOnly) && f.write(out) == out.size();
+}
+
 QVariantMap voiceMeta(const QString &sender)
 {
     return { { QStringLiteral("senderName"), sender },
@@ -238,6 +278,10 @@ private:
     QTemporaryDir m_media;
     QString m_clipOne;
     QString m_clipTwo;
+    // Speech, two seconds of silence, speech: the silence-skip fixture.
+    QString m_gapClip;
+    // A quiet recording for the volume-leveling fixture.
+    QString m_quietClip;
 
     void installSources(VoicePlaybackController *vp)
     {
@@ -281,6 +325,11 @@ private Q_SLOTS:
         m_clipTwo = m_media.filePath(QStringLiteral("two.wav"));
         QVERIFY(writeSilentWav(m_clipOne, 4));
         QVERIFY(writeSilentWav(m_clipTwo, 4));
+        m_gapClip = m_media.filePath(QStringLiteral("gap.wav"));
+        QVERIFY(writeToneWav(m_gapClip, {
+            { 0.04, 0.4 }, { 0.0, 2.0 }, { 0.04, 1.6 } }));
+        m_quietClip = m_media.filePath(QStringLiteral("quiet.wav"));
+        QVERIFY(writeToneWav(m_quietClip, { { 0.03, 3.0 } }));
     }
 
     void init()
@@ -1449,6 +1498,260 @@ Item {
             QCOMPARE(vp->visibleRow(), &row);
         }
         QCOMPARE(vp->visibleRow(), nullptr);
+        vp->stop();
+    }
+
+    void aLostOutputPausesPlaybackAndWaitsForAnExplicitResume()
+    {
+        AppController app(AppController::MockBackend);
+        auto *vp = app.voicePlayback();
+        installSources(vp);
+        vp->play(QStringLiteral("$one"), kRoomA, QStringLiteral("mk-one"),
+                 voiceMeta(QStringLiteral("Alice")));
+        QTRY_VERIFY(vp->playing());
+        // A device event that changes nothing about the bound route must
+        // not pause.
+        vp->handleAudioOutputsChanged();
+        QVERIFY2(vp->playing(), "an unrelated device event paused playback");
+
+        vp->setOutputRouteForTest(QStringLiteral("test-headphones"));
+        vp->handleAudioOutputsChanged();
+        QVERIFY2(!vp->playing(),
+                 "playing continued across the lost output device");
+        QVERIFY(vp->pausedForDeviceLoss());
+        QVERIFY2(!vp->pausedForCall(),
+                 "the device loss was recorded as a call pause");
+        const QAudioDevice fallback = QMediaDevices::defaultAudioOutput();
+        QCOMPARE(vp->newOutputName().isEmpty(), !fallback.isValid());
+        if (fallback.isValid())
+            QCOMPARE(vp->newOutputName(), fallback.description());
+
+        vp->resume();
+        QTRY_VERIFY(vp->playing());
+        QVERIFY2(!vp->pausedForDeviceLoss(),
+                 "the explicit resume did not clear the privacy pause");
+
+        vp->setOutputRouteForTest(QStringLiteral("test-headphones"));
+        vp->handleAudioOutputsChanged();
+        QVERIFY(vp->pausedForDeviceLoss());
+        vp->stop();
+        QVERIFY2(!vp->pausedForDeviceLoss(), "stopping kept the pause");
+    }
+
+    void theEndOfACallDoesNotOverrideADeviceLossPause()
+    {
+        AppController app(AppController::MockBackend);
+        auto *vp = app.voicePlayback();
+        installSources(vp);
+        auto *call = app.groupCall();
+        QVERIFY(call);
+        vp->play(QStringLiteral("$one"), kRoomA, QStringLiteral("mk-one"),
+                 voiceMeta(QStringLiteral("Alice")));
+        QTRY_VERIFY(vp->playing());
+        vp->setOutputRouteForTest(QStringLiteral("test-headphones"));
+        vp->handleAudioOutputsChanged();
+        QVERIFY(vp->pausedForDeviceLoss());
+
+        call->setCallStateForTest(SfuCallController::State::Connected);
+        Q_EMIT call->stateChanged();
+        QTest::qWait(200);
+        QVERIFY2(!vp->playing(),
+                 "joining a call started a device-loss-paused clip");
+        call->setCallStateForTest(SfuCallController::State::Idle);
+        Q_EMIT call->stateChanged();
+        QTest::qWait(200);
+        QVERIFY2(!vp->playing(),
+                 "the end of a call resumed the device-loss pause");
+        QVERIFY(vp->pausedForDeviceLoss());
+        QVERIFY(!vp->pausedForCall());
+
+        vp->resume();
+        QTRY_VERIFY(vp->playing());
+        vp->stop();
+    }
+
+    void aDeviceLossDuringAGatedStartStartsNothingOnTheNewRoute()
+    {
+        AppController app(AppController::MockBackend);
+        auto *vp = app.voicePlayback();
+        installSources(vp);
+        bool open = false;
+        lightning::media::QtAudioGate gate(
+            lightning::media::QtAudioGate::Mode::Pulse,
+            { [&open] { return open; }, [&open] { return open; } });
+        gate.setTimingForTest(10, 0);
+        vp->setAudioGateForTest(&gate);
+
+        vp->play(QStringLiteral("$one"), kRoomA, QStringLiteral("mk-one"),
+                 voiceMeta(QStringLiteral("Alice")));
+        QVERIFY(vp->loaded());
+        QTest::qWait(100);
+        QVERIFY2(!vp->playing(), "the gate did not hold the start");
+        QCOMPARE(vp->playerStartsForTest(), 0);
+
+        vp->setOutputRouteForTest(QStringLiteral("test-headphones"));
+        vp->handleAudioOutputsChanged();
+        QVERIFY(vp->pausedForDeviceLoss());
+        open = true;
+        QTest::qWait(150);
+        QCOMPARE(vp->playerStartsForTest(), 0);
+        QVERIFY2(!vp->playing(),
+                 "the released gate started audio on the replacement route");
+
+        vp->resume();
+        QTRY_VERIFY(vp->playing());
+        QCOMPARE(vp->playerStartsForTest(), 1);
+        vp->stop();
+    }
+
+    void theDeviceLossOptOutKeepsFollowingTheOutput()
+    {
+        AppController app(AppController::MockBackend);
+        auto *vp = app.voicePlayback();
+        installSources(vp);
+        app.settings()->setPauseOnDeviceLoss(false);
+        vp->play(QStringLiteral("$one"), kRoomA, QStringLiteral("mk-one"),
+                 voiceMeta(QStringLiteral("Alice")));
+        QTRY_VERIFY(vp->playing());
+        vp->setOutputRouteForTest(QStringLiteral("test-headphones"));
+        vp->handleAudioOutputsChanged();
+        QVERIFY2(vp->playing(),
+                 "the opt-out did not keep following the output");
+        QVERIFY(!vp->pausedForDeviceLoss());
+
+        app.settings()->setPauseOnDeviceLoss(true);
+        vp->setOutputRouteForTest(QStringLiteral("test-headphones"));
+        vp->handleAudioOutputsChanged();
+        QVERIFY(vp->pausedForDeviceLoss());
+        vp->stop();
+    }
+
+    void aDeviceLossWhileFetchingCancelsTheFetch()
+    {
+        AppController app(AppController::MockBackend);
+        auto *vp = app.voicePlayback();
+        installSources(vp);
+        vp->play(QStringLiteral("$pending"), kRoomA,
+                 QStringLiteral("mk-pending"), voiceMeta(QStringLiteral("A")));
+        QCOMPARE(vp->fetchState(), QStringLiteral("fetching"));
+        vp->setOutputRouteForTest(QStringLiteral("test-headphones"));
+        vp->handleAudioOutputsChanged();
+        QVERIFY(vp->pausedForDeviceLoss());
+        QCOMPARE(vp->fetchState(), QStringLiteral("idle"));
+
+        Q_EMIT app.mediaBridge()->playableMediaReady(
+            QStringLiteral("full:mk-pending"));
+        QTest::qWait(100);
+        QCOMPARE(vp->fetchState(), QStringLiteral("idle"));
+        QVERIFY2(!vp->playing(),
+                 "a late fetch completion started the paused clip");
+        vp->stop();
+    }
+
+    void silenceSkippingJumpsLongSilencesAndKeepsOriginalTime()
+    {
+        AppController app(AppController::MockBackend);
+        auto *vp = app.voicePlayback();
+        app.settings()->setVoiceSkipSilence(true);
+        const QString tone = QUrl::fromLocalFile(m_gapClip).toString();
+        vp->setSourceResolverForTest([tone](const QString &mediaKey) {
+            return mediaKey == QLatin1String("mk-gap") ? tone : QString();
+        });
+        vp->play(QStringLiteral("$gap"), kRoomA, QStringLiteral("mk-gap"),
+                 voiceMeta(QStringLiteral("Alice")));
+        QVERIFY(vp->isVoice());
+        QTRY_VERIFY_WITH_TIMEOUT(vp->loaded() && vp->seekable(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(vp->duration() > 3500, 5000);
+        QVERIFY2(qAbs(vp->duration() - 4000) <= 50,
+                 qPrintable(QString::number(vp->duration())));
+
+        // The silence sits at 0.4-2.4 s of the clip. Without the skip the
+        // position can only cross 2400 after 2.4 s of real playback, so a
+        // crossing within 1.8 s of readiness can only come from the skip.
+        QElapsedTimer sinceReady;
+        sinceReady.start();
+        QTRY_VERIFY_WITH_TIMEOUT(vp->position() >= 2400, 15000);
+        QVERIFY2(sinceReady.elapsed() < 1800,
+                 qPrintable(QStringLiteral("the position crossed 2400 after "
+                                          "%1 ms of playback")
+                                .arg(sinceReady.elapsed())));
+        QVERIFY(vp->silenceSkippedRecently());
+        vp->pause();
+        QTRY_VERIFY(!vp->playing());
+        QTest::qWait(2700);
+        QVERIFY2(!vp->silenceSkippedRecently(),
+                 "the skipped-silence note never cleared");
+        vp->stop();
+        QVERIFY(!vp->silenceSkippedRecently());
+    }
+
+    void silenceSkippingStaysOffByDefaultAndForAudioFiles()
+    {
+        AppController app(AppController::MockBackend);
+        auto *vp = app.voicePlayback();
+        const QString tone = QUrl::fromLocalFile(m_gapClip).toString();
+        vp->setSourceResolverForTest([tone](const QString &mediaKey) {
+            return mediaKey == QLatin1String("mk-gap") ? tone : QString();
+        });
+        vp->play(QStringLiteral("$gap"), kRoomA, QStringLiteral("mk-gap"),
+                 voiceMeta(QStringLiteral("Alice")));
+        QTRY_VERIFY_WITH_TIMEOUT(vp->loaded(), 5000);
+        QTest::qWait(1600);
+        QVERIFY2(vp->position() < 2000,
+                 qPrintable(QStringLiteral("position %1 without the setting")
+                                .arg(vp->position())));
+        QVERIFY(!vp->silenceSkippedRecently());
+        vp->stop();
+
+        app.settings()->setVoiceSkipSilence(true);
+        vp->play(QStringLiteral("$gapfile"), kRoomA, QStringLiteral("mk-gap"),
+                 { { QStringLiteral("isVoice"), false },
+                   { QStringLiteral("filename"), QStringLiteral("song.wav") } });
+        QTRY_VERIFY_WITH_TIMEOUT(vp->loaded(), 5000);
+        QTest::qWait(1600);
+        QVERIFY2(vp->position() < 2200,
+                 qPrintable(QStringLiteral("audio file position %1")
+                                .arg(vp->position())));
+        QVERIFY(!vp->silenceSkippedRecently());
+        vp->stop();
+    }
+
+    void voiceLevelingScalesQuietClipsAndOnlyVoiceOnes()
+    {
+        AppController app(AppController::MockBackend);
+        auto *vp = app.voicePlayback();
+        installSources(vp);
+        app.settings()->setMediaVolume(0.25);
+        vp->play(QStringLiteral("$one"), kRoomA, QStringLiteral("mk-one"),
+                 voiceMeta(QStringLiteral("Alice")));
+        QTRY_VERIFY(vp->loaded());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            qAbs(vp->audioOutput()->volume() - 0.25f) < 0.01f, 5000);
+        vp->stop();
+
+        app.settings()->setVoiceLevelVolume(true);
+        const QString quiet = QUrl::fromLocalFile(m_quietClip).toString();
+        vp->setSourceResolverForTest([quiet](const QString &mediaKey) {
+            return mediaKey == QLatin1String("mk-quiet") ? quiet : QString();
+        });
+        vp->play(QStringLiteral("$quiet"), kRoomA, QStringLiteral("mk-quiet"),
+                 voiceMeta(QStringLiteral("Alice")));
+        // The clip's speech level (~0.021 RMS) is under a quarter of the
+        // target, so the gain is clamped at 4x: 0.25 * 4 = 1.0.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            qAbs(vp->audioOutput()->volume() - 1.0f) < 0.02f, 8000);
+        app.settings()->setVoiceLevelVolume(false);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            qAbs(vp->audioOutput()->volume() - 0.25f) < 0.02f, 5000);
+
+        app.settings()->setVoiceLevelVolume(true);
+        vp->play(QStringLiteral("$file"), kRoomA, QStringLiteral("mk-quiet"),
+                 { { QStringLiteral("isVoice"), false },
+                   { QStringLiteral("filename"), QStringLiteral("song.wav") } });
+        QTRY_VERIFY(vp->loaded());
+        QTest::qWait(300);
+        QVERIFY2(qAbs(vp->audioOutput()->volume() - 0.25f) < 0.02f,
+                 qPrintable(QString::number(vp->audioOutput()->volume())));
         vp->stop();
     }
 };

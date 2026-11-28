@@ -465,6 +465,18 @@ Item {
           section: "sound",
           breadcrumb: qsTr("Sound & video · Media"),
           anchor: "voicePlayerDockedCheck" },
+        { title: qsTr("Pause on audio output loss"),
+          keywords: QT_TR_NOOP("headphones disconnect output device privacy pause "
+                         + "speakers bluetooth unplug audio output loss"),
+          section: "sound",
+          breadcrumb: qsTr("Sound & video · Media playback"),
+          anchor: "pauseOnDeviceLossCheck" },
+        { title: qsTr("Voice message listening"),
+          keywords: QT_TR_NOOP("silence skip skip silence voice message volume level "
+                         + "loudness quiet speech listening"),
+          section: "sound",
+          breadcrumb: qsTr("Sound & video · Media playback"),
+          anchor: "voiceSkipSilenceCheck" },
         { title: qsTr("Album art"),
           keywords: QT_TR_NOOP("album art cover artwork audio file music big large square compact"),
           section: "sound",
@@ -1022,7 +1034,8 @@ Item {
             { label: qsTr("Speaker"), anchors: ["callDevice_speaker"] },
             { label: qsTr("Camera"), anchors: ["callDevice_camera"] },
             { label: qsTr("Media volume"),
-              anchors: ["mediaVolumeSettingSlider"] },
+              anchors: ["mediaVolumeSettingSlider", "pauseOnDeviceLossCheck",
+                        "voiceSkipSilenceCheck", "voiceLevelVolumeCheck"] },
             { label: qsTr("Call sounds"), anchors: ["callSoundsEnabledCheck"] },
         ],
         "privacy": [
@@ -7723,6 +7736,33 @@ Item {
                                     checked: app.settings.voicePlayerDocked
                                     onToggled: app.settings.voicePlayerDocked = checked
                                     Accessible.description: qsTr("When off, the player for voice messages and audio files floats over the window, and you can move and resize it.")
+                                }
+                                SettingsCheckBox {
+                                    objectName: "pauseOnDeviceLossCheck"
+                                    palette.windowText: AppTheme.stormText
+                                    text: qsTr("Pause playback when the audio output disconnects")
+                                    checked: app.settings.pauseOnDeviceLoss
+                                    onToggled:
+                                        app.settings.pauseOnDeviceLoss = checked
+                                    Accessible.description: qsTr("When headphones or another output goes away, playing pauses instead of moving to a new output. Turn this off to keep following output changes.")
+                                }
+                                SettingsCheckBox {
+                                    objectName: "voiceSkipSilenceCheck"
+                                    palette.windowText: AppTheme.stormText
+                                    text: qsTr("Skip long silences in voice messages")
+                                    checked: app.settings.voiceSkipSilence
+                                    onToggled:
+                                        app.settings.voiceSkipSilence = checked
+                                    Accessible.description: qsTr("Plays on past quiet pauses of a second or more. The time and seeking still follow the original recording.")
+                                }
+                                SettingsCheckBox {
+                                    objectName: "voiceLevelVolumeCheck"
+                                    palette.windowText: AppTheme.stormText
+                                    text: qsTr("Level the volume of voice messages")
+                                    checked: app.settings.voiceLevelVolume
+                                    onToggled:
+                                        app.settings.voiceLevelVolume = checked
+                                    Accessible.description: qsTr("Raises quiet voice messages and lowers loud ones by analysing each file on this device. Applies to voice messages only.")
                                 }
                                 Label {
                                     text: qsTr("Album art")

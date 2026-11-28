@@ -254,6 +254,12 @@ class SettingsManager : public QObject
     Q_PROPERTY(int spoilerBlurStrength READ spoilerBlurStrength
                    WRITE setSpoilerBlurStrength NOTIFY spoilerBlurStrengthChanged)
     Q_PROPERTY(int videoPrefetchLimitMb READ videoPrefetchLimitMb CONSTANT)
+    Q_PROPERTY(bool pauseOnDeviceLoss READ pauseOnDeviceLoss
+                   WRITE setPauseOnDeviceLoss NOTIFY pauseOnDeviceLossChanged)
+    Q_PROPERTY(bool voiceSkipSilence READ voiceSkipSilence
+                   WRITE setVoiceSkipSilence NOTIFY voiceSkipSilenceChanged)
+    Q_PROPERTY(bool voiceLevelVolume READ voiceLevelVolume
+                   WRITE setVoiceLevelVolume NOTIFY voiceLevelVolumeChanged)
     Q_PROPERTY(int gifSafeSearch READ gifSafeSearch WRITE setGifSafeSearch
                    NOTIFY gifSafeSearchChanged)
     Q_PROPERTY(bool storeRecentGifs READ storeRecentGifs
@@ -762,6 +768,12 @@ public:
     static constexpr int videoPrefetchMinMb() { return 1; }
     static constexpr int videoPrefetchLimitMb() { return 100; }
     static constexpr int videoPrefetchDefaultMb() { return 8; }
+    bool pauseOnDeviceLoss() const;
+    void setPauseOnDeviceLoss(bool v);
+    bool voiceSkipSilence() const;
+    void setVoiceSkipSilence(bool v);
+    bool voiceLevelVolume() const;
+    void setVoiceLevelVolume(bool v);
     void setStoreRecentGifs(bool v);
     QString gifPreferredProvider() const;
     void setGifPreferredProvider(const QString &id);
@@ -1149,6 +1161,9 @@ Q_SIGNALS:
     void storeRecentGifsChanged();
     void videoPrefetchEnabledChanged();
     void videoPrefetchMaxMbChanged();
+    void pauseOnDeviceLossChanged();
+    void voiceSkipSilenceChanged();
+    void voiceLevelVolumeChanged();
     void spoilerBlurStrengthChanged();
     void gifPreferredProviderChanged();
     void showRoomActivityChanged();
