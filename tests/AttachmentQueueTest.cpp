@@ -758,6 +758,7 @@ private Q_SLOTS:
         QVERIFY(request);
         QTRY_COMPARE(inspected.size(), 1);
         const auto summary = inspected.first()[1].toMap();
+        QCOMPARE(summary.value("filename").toString(), QStringLiteral("camera.jpg"));
         const bool keepGps = mode == QStringLiteral("keep");
         const bool keepDevice = mode != QStringLiteral("all");
         QCOMPARE(summary.value("location").toString(), keepGps ? QString("Retained") : QString("Removed"));

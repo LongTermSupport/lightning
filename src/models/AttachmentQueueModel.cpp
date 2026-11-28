@@ -1519,7 +1519,8 @@ quint64 AttachmentQueueModel::inspectPhoto(int row, const QString &mode)
     const QString root = entry.localPath.isEmpty() ? QString() : convertedDirectory();
     QPointer<AttachmentQueueModel> self(this);
     QThreadPool::globalInstance()->start([self, request, mode, root, path = entry.localPath,
-                                          source = entry.data] {
+                                          source = entry.data,
+                                          fileName = entry.fileName] {
         constexpr qint64 limit = 16 * 1024 * 1024;
         QVariantMap summary;
         QByteArray bytes = source;
@@ -1537,6 +1538,10 @@ quint64 AttachmentQueueModel::inspectPhoto(int row, const QString &mode)
         if (bytes.isEmpty() || bytes.size() > limit) {
             summary.insert(QStringLiteral("error"), tr("Inspection requires a readable photo of 16 MiB or less."));
         } else {
+            const QString visibleName = QFileInfo(path).fileName().isEmpty()
+                ? fileName : QFileInfo(path).fileName();
+            if (!visibleName.isEmpty())
+                summary.insert(QStringLiteral("filename"), visibleName);
             const auto result = imagemeta::strip(bytes, imagemeta::modeFromString(mode));
             if (result.status == imagemeta::Status::Failed) {
                 summary.insert(QStringLiteral("error"), tr("This photo cannot be sent with the selected metadata policy."));
