@@ -141,6 +141,7 @@ public:
         bool micMuted = false;
         bool cameraOn = false;
         QString unsupportedVideoCodec;
+        QString blockReason;
         bool mediaBlocked = false;
         int lost = 0;
         int nack = 0;
@@ -151,6 +152,8 @@ public:
         bool microphoneMuted = false;
         bool microphoneSilent = false;
         bool mediaEncrypted = true;
+        bool roomEncrypted = true;
+        bool microphonePublished = false;
         bool cameraOn = false;
         bool screenSharing = false;
         QVector<CallHealthPeer> peers;
@@ -924,6 +927,7 @@ private:
     qint64 m_lastReactionSentMs = 0;
     bool m_mediaEncrypted = false;
     QSet<QString> m_blockedStreams;
+    QHash<QString, QString> m_blockedStreamReasons;
     QSet<QString> m_unsupportedCodecLogged;
     int m_participantsRevision = 0;
     struct RemoteTrackMute {

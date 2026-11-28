@@ -420,10 +420,13 @@ void SfuCallController::setMediaEngine(SfuMediaEngine *engine)
                 if (streamId.isEmpty())
                     return;
                 const bool had = !m_blockedStreams.isEmpty();
-                if (reason.isEmpty())
+                if (reason.isEmpty()) {
                     m_blockedStreams.remove(streamId);
-                else
+                    m_blockedStreamReasons.remove(streamId);
+                } else {
                     m_blockedStreams.insert(streamId);
+                    m_blockedStreamReasons.insert(streamId, reason);
+                }
                 if (had != !m_blockedStreams.isEmpty())
                     Q_EMIT remoteMediaBlockedChanged();
                 Q_EMIT participantsChanged();
@@ -1790,6 +1793,7 @@ bool SfuCallController::join(const QString &roomId, bool withVideo)
     m_inboundRingKeys.clear();
     if (!m_blockedStreams.isEmpty()) {
         m_blockedStreams.clear();
+        m_blockedStreamReasons.clear();
         Q_EMIT remoteMediaBlockedChanged();
     }
     if (m_microphoneSilent) {
@@ -2513,6 +2517,7 @@ void SfuCallController::suspendSfuSession()
     }
     if (!m_blockedStreams.isEmpty()) {
         m_blockedStreams.clear();
+        m_blockedStreamReasons.clear();
         Q_EMIT remoteMediaBlockedChanged();
         Q_EMIT participantsChanged();
     }
@@ -2852,6 +2857,13 @@ void SfuCallController::onSfuParticipants(const QVariantList &updates)
         }
         const int before = m_blockedStreams.size();
         m_blockedStreams.intersect(live);
+        for (auto it = m_blockedStreamReasons.begin();
+             it != m_blockedStreamReasons.end();) {
+            if (m_blockedStreams.contains(it.key()))
+                ++it;
+            else
+                it = m_blockedStreamReasons.erase(it);
+        }
         if (m_blockedStreams.size() != before) {
             if (had != !m_blockedStreams.isEmpty())
                 Q_EMIT remoteMediaBlockedChanged();
@@ -4507,6 +4519,7 @@ void SfuCallController::teardown(State finalState, const QString &error)
     m_unsupportedCodecLogged.clear();
     if (!m_blockedStreams.isEmpty()) {
         m_blockedStreams.clear();
+        m_blockedStreamReasons.clear();
         Q_EMIT remoteMediaBlockedChanged();
     }
     if (m_microphoneSilent) {
@@ -6316,15 +6329,20 @@ QString callHealthOutgoingState(const SfuCallController::CallHealthInput &in)
         return QStringLiteral("muted");
     if (in.microphoneSilent)
         return QStringLiteral("microphone_silent");
-    if (!in.mediaEncrypted)
+    if (!in.roomEncrypted)
         return QStringLiteral("not_encrypted");
+    if (!in.mediaEncrypted)
+        return QStringLiteral("encryption_pending");
+    if (!in.microphonePublished)
+        return QStringLiteral("not_published");
     return QStringLiteral("ok");
 }
 
 QString callHealthPeerState(const SfuCallController::CallHealthPeer &peer)
 {
     if (peer.mediaBlocked)
-        return QStringLiteral("no_key");
+        return peer.blockReason == QLatin1String("undecryptable")
+            ? QStringLiteral("undecryptable") : QStringLiteral("no_key");
     if (!peer.unsupportedVideoCodec.isEmpty())
         return QStringLiteral("decoder");
     if (peer.connectionQuality == QLatin1String("poor"))
@@ -6353,6 +6371,10 @@ SfuCallController::CallHealthInput callHealthInputFromMap(const QVariantMap &in)
         in.value(QStringLiteral("microphoneSilent")).toBool();
     out.mediaEncrypted =
         in.value(QStringLiteral("mediaEncrypted"), true).toBool();
+    out.roomEncrypted =
+        in.value(QStringLiteral("roomEncrypted"), true).toBool();
+    out.microphonePublished =
+        in.value(QStringLiteral("microphonePublished")).toBool();
     out.cameraOn = in.value(QStringLiteral("cameraOn")).toBool();
     out.screenSharing = in.value(QStringLiteral("screenSharing")).toBool();
     for (const QVariant &value : in.value(QStringLiteral("peers")).toList()) {
@@ -6366,6 +6388,7 @@ SfuCallController::CallHealthInput callHealthInputFromMap(const QVariantMap &in)
         p.cameraOn = peer.value(QStringLiteral("cameraOn")).toBool();
         p.unsupportedVideoCodec =
             peer.value(QStringLiteral("unsupportedVideoCodec")).toString();
+        p.blockReason = peer.value(QStringLiteral("blockReason")).toString();
         p.mediaBlocked = peer.value(QStringLiteral("mediaBlocked")).toBool();
         p.lost = peer.value(QStringLiteral("lost")).toInt();
         p.nack = peer.value(QStringLiteral("nack")).toInt();
@@ -6409,11 +6432,25 @@ QVariantList SfuCallController::explainCallHealth(const CallHealthInput &in)
             QString(), QString(),
             tr("The level meter sees only silence. Check the selected "
                "microphone in call settings."));
-    } else if (!in.mediaEncrypted) {
+    } else if (!in.roomEncrypted) {
         add(QStringLiteral("outgoing"), tr("You"),
             QStringLiteral("not_encrypted"),
             tr("Media in this call is not end-to-end encrypted."),
             QString(), QString(), tr("This room is not encrypted."));
+    } else if (!in.mediaEncrypted) {
+        add(QStringLiteral("outgoing"), tr("You"),
+            QStringLiteral("encryption_pending"),
+            tr("This call is encrypted, but the media key isn't ready yet, "
+               "so your audio isn't being sent."),
+            QString(), QString(),
+            tr("Lightning holds the media until it can encrypt it; it never "
+               "sends it in the clear."));
+    } else if (!in.microphonePublished) {
+        add(QStringLiteral("outgoing"), tr("You"),
+            QStringLiteral("not_published"),
+            tr("The call server hasn't accepted your microphone yet."),
+            QString(), QString(),
+            tr("Nobody can hear you until it does."));
     } else {
         add(QStringLiteral("outgoing"), tr("You"), QStringLiteral("ok"),
             tr("Your microphone is connected."), QString(), QString(),
@@ -6441,6 +6478,12 @@ QVariantList SfuCallController::explainCallHealth(const CallHealthInput &in)
                 QStringLiteral("copy_diagnostics"), tr("Copy diagnostics"),
                 tr("This is a key distribution problem, not a device or "
                    "network problem."));
+        } else if (state == QLatin1String("undecryptable")) {
+            add(QStringLiteral("incoming"), name, state,
+                tr("Media from %1 can't be decrypted with the key this "
+                   "device has.").arg(name),
+                QStringLiteral("copy_diagnostics"), tr("Copy diagnostics"),
+                QString());
         } else if (state == QLatin1String("decoder")) {
             add(QStringLiteral("incoming"), name, state,
                 tr("Video from %1 can't be played because this build can't "
@@ -6465,7 +6508,7 @@ QVariantList SfuCallController::explainCallHealth(const CallHealthInput &in)
                 tr("Only they can unmute it."));
         } else {
             add(QStringLiteral("incoming"), name, state,
-                tr("%1's audio is connected.").arg(name),
+                tr("No problems detected for %1.").arg(name),
                 QString(), QString(),
                 peer.cameraOn ? tr("Their camera is on.") : QString());
         }
@@ -6489,6 +6532,9 @@ QString SfuCallController::formatCallHealthReport(const CallHealthInput &in)
     out += QStringLiteral("reconnecting: %1\n").arg(yesNo(in.reconnecting));
     out += QStringLiteral("media_encrypted: %1\n")
                .arg(yesNo(in.mediaEncrypted));
+    out += QStringLiteral("room_encrypted: %1\n").arg(yesNo(in.roomEncrypted));
+    out += QStringLiteral("microphone_published: %1\n")
+               .arg(yesNo(in.microphonePublished));
     out += QStringLiteral("microphone: %1\n").arg(microphone);
     out += QStringLiteral("camera: %1\n").arg(yesNo(in.cameraOn));
     out += QStringLiteral("screen_share: %1\n").arg(yesNo(in.screenSharing));
@@ -6529,6 +6575,9 @@ SfuCallController::CallHealthInput SfuCallController::callHealthInput() const
     out.microphoneMuted = m_micMuted;
     out.microphoneSilent = m_microphoneSilent;
     out.mediaEncrypted = m_mediaEncrypted;
+    out.roomEncrypted = m_roomEncrypted;
+    out.microphonePublished = !m_audioCid.isEmpty()
+        && m_publishedTrackSids.contains(m_audioCid);
     out.cameraOn = m_cameraOn;
     out.screenSharing = m_screenSharing;
     if (!m_participantModel)
@@ -6555,6 +6604,7 @@ SfuCallController::CallHealthInput SfuCallController::callHealthInput() const
             row.value(QStringLiteral("identity")).toString();
         peer.mediaBlocked = mediaBlockedFor(identity);
         const QString streamId = streamIdForIdentity(identity);
+        peer.blockReason = m_blockedStreamReasons.value(streamId);
         for (const QVariant &value : m_streamInfo) {
             const QVariantMap stats = value.toMap();
             if (stats.value(QStringLiteral("outgoing")).toBool())
