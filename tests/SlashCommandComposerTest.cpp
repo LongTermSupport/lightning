@@ -881,20 +881,6 @@ private Q_SLOTS:
         m_client->sends.clear();
     }
 
-private:
-    static QString shown(const QString &html)
-    {
-        return MessageHtml::sanitize(
-            html, {}, QString(),
-            MessageHtml::MentionStyle{ QStringLiteral("#111111"),
-                                       QStringLiteral("#222222"),
-                                       QStringLiteral("#333333") },
-            true);
-    }
-
-    RecordingClient *m_client = nullptr;
-    MessageComposer *m_composer = nullptr;
-
     void aHeldSendWaitsAndUndoKeepsTheText()
     {
         m_composer->setUndoSendSeconds(5);
@@ -939,6 +925,20 @@ private:
         m_composer->sendPendingNow();
         QCOMPARE(m_client->sends.size(), 1);
     }
+
+private:
+    static QString shown(const QString &html)
+    {
+        return MessageHtml::sanitize(
+            html, {}, QString(),
+            MessageHtml::MentionStyle{ QStringLiteral("#111111"),
+                                       QStringLiteral("#222222"),
+                                       QStringLiteral("#333333") },
+            true);
+    }
+
+    RecordingClient *m_client = nullptr;
+    MessageComposer *m_composer = nullptr;
 
 };
 
