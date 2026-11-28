@@ -358,6 +358,9 @@ pub(crate) fn parse_pack_content_ns(
     let pack_usage = parse_usage(pack_info.and_then(|p| p.get("usage")));
     let stable_usage = resolve_stable_usage(pack_info.and_then(|p| p.get("usage")));
     let legacy_usage = resolve_pack_usage(&pack_usage);
+    // `im.ponies.user_emotes` is this client's own mixed pack, not MSC2545
+    // room state, and its per-image usage is still written and read.
+    let own_pack = source == "user";
 
     let display_name = pack_info
         .and_then(|p| p.get("display_name"))
@@ -416,6 +419,10 @@ pub(crate) fn parse_pack_content_ns(
 
             let (is_emoticon, is_sticker) = match namespace {
                 Namespace::Stable => (stable_usage.0, stable_usage.1),
+                Namespace::Legacy if own_pack => {
+                    let image_usage = parse_usage(entry.get("usage"));
+                    resolve_usage(&image_usage, &pack_usage)
+                }
                 Namespace::Legacy => legacy_usage,
             };
 
@@ -2999,6 +3006,19 @@ mod tests {
         .expect("object content parses")
     }
 
+    fn parse_room(content: Value) -> Pack {
+        parse_pack_content_ns(
+            &content,
+            "id".to_owned(),
+            "room",
+            "!r:example.org".to_owned(),
+            "pack".to_owned(),
+            "Room",
+            Namespace::Legacy,
+        )
+        .expect("object content parses")
+    }
+
     #[test]
     fn a_minimal_pack_image_parses_with_its_defaults() {
         let pack = parse(json!({
@@ -3050,10 +3070,11 @@ mod tests {
     }
 
     #[test]
-    fn pack_usage_governs_and_a_per_image_usage_is_ignored() {
+    fn a_room_pack_uses_only_its_pack_usage() {
         // MSC2545 dropped the image-level usage before stabilisation. Older
-        // im.ponies clients still write it; it must not narrow the pack.
-        let sticker_pack = parse(json!({
+        // im.ponies clients still write it into room state; it must not narrow
+        // the pack.
+        let sticker_pack = parse_room(json!({
             "pack": { "usage": ["sticker"] },
             "images": {
                 "plain":     { "url": "mxc://example.org/1" },
@@ -3075,7 +3096,7 @@ mod tests {
         assert_eq!(by(&sticker_pack, "old_emoji"), (false, true));
         assert_eq!(by(&sticker_pack, "old_both"), (false, true));
 
-        let open = parse(json!({
+        let open = parse_room(json!({
             "images": {
                 "old_emoji":   { "url": "mxc://example.org/1",
                                  "usage": ["emoticon"] },
@@ -3085,6 +3106,13 @@ mod tests {
         }));
         assert_eq!(by(&open, "old_emoji"), (true, true));
         assert_eq!(by(&open, "old_sticker"), (true, true));
+
+        let own = parse(json!({
+            "pack": { "usage": ["sticker"] },
+            "images": { "old_emoji": { "url": "mxc://example.org/1",
+                                       "usage": ["emoticon"] } }
+        }));
+        assert_eq!(by(&own, "old_emoji"), (true, false));
 
         let stable = parse_stable(json!({
             "pack": { "usage": ["emoticon"] },
@@ -3893,7 +3921,7 @@ mod tests {
         let legacy = parse(json!({ "pack": { "usage": ["emoticon"] },
             "images": { "a": { "url": "mxc://e/1", "usage": ["sticker"] } } }));
         assert_eq!((legacy.images[0].is_emoticon, legacy.images[0].is_sticker),
-                   (true, false));
+                   (false, true));
     }
 
     #[test]
