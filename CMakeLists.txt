@@ -549,6 +549,8 @@ set(APP_SOURCES
     src/app/AppController.cpp
     src/app/RoomHistory.h
     src/app/RoomHistory.cpp
+    src/app/RoomTabs.h
+    src/app/RoomTabs.cpp
     src/app/MouseNavigationFilter.h
     src/app/MouseNavigationFilter.cpp
     src/app/SwitchTrace.h
@@ -1227,6 +1229,7 @@ set(APP_QML_FILES
     # The one leave-room confirmation, shared by the room list and the info panel.
     qml/LeaveRoomConfirmDialog.qml
     qml/TimelinePane.qml
+    qml/RoomTabBar.qml
     qml/RoomDelegate.qml
     # The room row context menu, shared by both navigation layouts.
     qml/RoomActionsMenu.qml
@@ -7964,6 +7967,17 @@ if(BUILD_TESTING)
     target_include_directories(room-history-test PRIVATE src)
     target_link_libraries(room-history-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME room-history COMMAND room-history-test)
+
+    # Persistent open-room tabs: bounded room+thread identity, active-tab
+    # selection and the storage round trip. Pure Qt Core.
+    qt_add_executable(room-tabs-test
+        tests/RoomTabsTest.cpp
+        src/app/RoomTabs.h
+        src/app/RoomTabs.cpp
+    )
+    target_include_directories(room-tabs-test PRIVATE src)
+    target_link_libraries(room-tabs-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME room-tabs COMMAND room-tabs-test)
 
     # The window filter behind the mouse Back/Forward buttons, on real Qt
     # Quick Controls popups: a press that dismisses a click-away Menu only

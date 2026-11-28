@@ -133,6 +133,7 @@
 #include <memory>
 
 #include "RoomHistory.h"
+#include "RoomTabs.h"
 
 namespace lightning {
 class MouseNavigationFilter;
@@ -157,6 +158,7 @@ class AppController : public QObject
 
     Q_PROPERTY(Screen currentScreen READ currentScreen NOTIFY currentScreenChanged)
     Q_PROPERTY(QString currentRoomId READ currentRoomId WRITE setCurrentRoomId NOTIFY currentRoomIdChanged)
+    Q_PROPERTY(QVariantList roomTabs READ roomTabs NOTIFY roomTabsChanged)
     Q_PROPERTY(bool loggedIn READ loggedIn NOTIFY loggedInChanged)
     Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
     // The colour emoji family, or empty when the host has none. Here rather
@@ -459,6 +461,7 @@ public:
 
     Screen currentScreen() const { return m_currentScreen; }
     QString currentRoomId() const { return m_currentRoomId; }
+    QVariantList roomTabs() const;
     bool loggedIn() const;
     QString appVersion() const { return QStringLiteral(APP_VERSION); }
     QString emojiFontFamily() const;
@@ -874,6 +877,8 @@ public:
     Q_INVOKABLE void reloadCurrentRoomTimeline(int limit = 30);
     Q_INVOKABLE void showThread(const QString &roomId,
                                 const QString &rootEventId);
+    Q_INVOKABLE void activateRoomTab(int index);
+    Q_INVOKABLE void closeRoomTab(int index);
     Q_INVOKABLE void dismissStatusError();
     static int statusErrorExpiryMs(int length);
     void setStatusErrorExpiryMsForTest(int ms);
@@ -1009,6 +1014,7 @@ Q_SIGNALS:
     void applicationQuitIntended();
     void ownDisplayNameSaved();
     void currentRoomIdChanged();
+    void roomTabsChanged();
     void composerFocusRequested(const QString &roomId);
     void loggedInChanged();
     void quietHoursActiveChanged();
@@ -1175,9 +1181,19 @@ private:
     QString m_externalMatrixLink;
     lightning::RoomHistory m_roomHistory;
     bool m_roomHistoryNavigating = false;
+    lightning::RoomTabs m_roomTabs;
+    bool m_roomTabRoomRecordSuppressed = false;
     QString m_restoreRoomId;
+    QString m_restoreThreadRootId;
     int m_restoreWindowMs = 30000;
     void armRestoreRoom(const QString &roomId);
+    bool roomTabsActive() const;
+    void mutateRoomTabs(const std::function<void(lightning::RoomTabs &)> &change);
+    void persistRoomTabs();
+    void loadRoomTabsForAccount(const QString &userId);
+    void noteRoomTabForRoom(const QString &roomId);
+    void noteRoomTabForThread(const QString &roomId, const QString &rootEventId);
+    void restoreActiveRoomTab();
     bool stepRoomHistory(bool forward);
     bool roomHistoryNavigationAllowed() const;
     QPointer<lightning::MouseNavigationFilter> m_mouseNavigation;

@@ -176,12 +176,15 @@ constexpr auto kAccountSyncToken    = "syncToken";
 constexpr auto kAccountStoreSlug    = "storeSlug";
 constexpr auto kAccountIndexAllOffer = "indexAllOffer";
 constexpr auto kAccountLastRoom = "lastRoom";
+constexpr auto kAccountRoomTabs = "roomTabs";
+constexpr auto kAccountRoomTabsActive = "roomTabsActive";
 constexpr auto kAccountKeepRunning  = "keepRunning";
 constexpr auto kAccountLastLiveAt   = "lastLiveAt";
 constexpr auto kAccountNetworkRoute = "networkRoute";
 constexpr auto kAccountDismissedSpaceBanners = "dismissedSpaceBanners";
 constexpr auto kLabsConcurrentAccounts = "labs/concurrentAccounts";
 constexpr auto kLabsConcurrentAccountsWarmSlot = "labs/concurrentAccountsWarmSlot";
+constexpr auto kRoomTabsEnabled      = "labs/roomTabs";
 constexpr auto kActivityReadHorizonDays = "ui/activityReadHorizonDays";
 constexpr auto kActivityUnseenOnly = "ui/activityUnseenOnly";
 
@@ -656,6 +659,48 @@ void SettingsManager::setLastOpenedRoom(const QString &userId,
         m_store->remove(key);
     else
         m_store->setValue(key, roomId);
+    m_store->sync();
+}
+
+QStringList SettingsManager::roomTabEntries(const QString &userId) const
+{
+    const QString slug = slugForSavedAccount(userId);
+    if (slug.isEmpty())
+        return {};
+    return m_store->value(accountKey(slug, kAccountRoomTabs)).toStringList();
+}
+
+int SettingsManager::roomTabActiveIndex(const QString &userId) const
+{
+    const QString slug = slugForSavedAccount(userId);
+    if (slug.isEmpty())
+        return -1;
+    bool ok = false;
+    const int index =
+        m_store->value(accountKey(slug, kAccountRoomTabsActive)).toInt(&ok);
+    return ok ? index : -1;
+}
+
+void SettingsManager::setRoomTabs(const QString &userId,
+                                  const QStringList &entries, int activeIndex)
+{
+    const QString slug = slugForSavedAccount(userId);
+    if (slug.isEmpty())
+        return;
+    const QString listKey = accountKey(slug, kAccountRoomTabs);
+    const QString activeKey = accountKey(slug, kAccountRoomTabsActive);
+    if (entries.isEmpty()) {
+        if (!m_store->contains(listKey) && !m_store->contains(activeKey))
+            return;
+        m_store->remove(listKey);
+        m_store->remove(activeKey);
+    } else {
+        if (m_store->value(listKey).toStringList() == entries
+            && m_store->value(activeKey).toInt() == activeIndex)
+            return;
+        m_store->setValue(listKey, entries);
+        m_store->setValue(activeKey, activeIndex);
+    }
     m_store->sync();
 }
 
@@ -2387,6 +2432,19 @@ void SettingsManager::setLabsConcurrentAccountsWarmSlot(bool on)
         return;
     m_store->setValue(QLatin1String(kLabsConcurrentAccountsWarmSlot), on);
     Q_EMIT labsConcurrentAccountsWarmSlotChanged();
+}
+
+bool SettingsManager::roomTabsEnabled() const
+{
+    return m_store->value(QLatin1String(kRoomTabsEnabled), false).toBool();
+}
+
+void SettingsManager::setRoomTabsEnabled(bool on)
+{
+    if (roomTabsEnabled() == on)
+        return;
+    m_store->setValue(QLatin1String(kRoomTabsEnabled), on);
+    Q_EMIT roomTabsEnabledChanged();
 }
 
 bool SettingsManager::developerTools() const

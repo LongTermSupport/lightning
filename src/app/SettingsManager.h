@@ -79,6 +79,8 @@ class SettingsManager : public QObject
                    READ labsConcurrentAccountsWarmSlot
                    WRITE setLabsConcurrentAccountsWarmSlot
                    NOTIFY labsConcurrentAccountsWarmSlotChanged)
+    Q_PROPERTY(bool roomTabsEnabled READ roomTabsEnabled
+                   WRITE setRoomTabsEnabled NOTIFY roomTabsEnabledChanged)
     // Keep media the user OPENS between sessions: the SDK media store
     // (encrypted with the account's key, rust/src/mediastore.rs), plus plain
     // kept files for what it refuses by size, never from an encrypted room.
@@ -518,6 +520,8 @@ public:
     void setLabsConcurrentAccounts(bool on);
     bool labsConcurrentAccountsWarmSlot() const;
     void setLabsConcurrentAccountsWarmSlot(bool on);
+    bool roomTabsEnabled() const;
+    void setRoomTabsEnabled(bool on);
     bool keepMediaOnDevice() const;
     bool developerTools() const;
     void setDeveloperTools(bool v);
@@ -958,6 +962,10 @@ public:
     void setIndexAllOfferAnswer(const QString &userId, const QString &answer);
     QString lastOpenedRoom(const QString &userId) const;
     void setLastOpenedRoom(const QString &userId, const QString &roomId);
+    QStringList roomTabEntries(const QString &userId) const;
+    int roomTabActiveIndex(const QString &userId) const;
+    void setRoomTabs(const QString &userId, const QStringList &entries,
+                     int activeIndex);
     QString accessTokenFor(const QString &userId) const;
     // Presence only, remembered once a read found a token: UI refreshes call
     // this on every accountsChanged and each keyring read can be a hardware
@@ -1094,6 +1102,7 @@ Q_SIGNALS:
     void activityReadHorizonDaysChanged();
     void labsConcurrentAccountsChanged();
     void labsConcurrentAccountsWarmSlotChanged();
+    void roomTabsEnabledChanged();
     void keepMediaOnDeviceChanged();
     void developerToolsChanged();
     void alwaysAskWhereToSaveChanged();

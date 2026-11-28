@@ -79,6 +79,33 @@ private slots:
         QVERIFY(m.hasMatch());
         QVERIFY2(m.captured(1).toInt() >= 208, qPrintable(m.captured(1)));
     }
+    void roomTabsAreAnOptInLabWithAPersistentBar()
+    {
+        const QString bar = readQml("RoomTabBar.qml");
+        QVERIFY2(!bar.isEmpty(), "RoomTabBar.qml is missing");
+        QVERIFY(bar.contains(QStringLiteral("objectName: \"roomTabList\"")));
+        QVERIFY(bar.contains(QStringLiteral("app.settings.roomTabsEnabled")));
+        QVERIFY(bar.contains(QStringLiteral("app.activateRoomTab")));
+        QVERIFY(bar.contains(QStringLiteral("app.closeRoomTab")));
+        QVERIFY(readQml("MainScreen.qml").contains(QStringLiteral("RoomTabBar {")));
+        const QString settings = readQml("SettingsScreen.qml");
+        QVERIFY2(settings.contains(
+                     QStringLiteral("objectName: \"roomTabsLabSwitch\"")),
+                 "the Labs switch for room tabs is missing");
+        QVERIFY(settings.contains(
+            QStringLiteral("app.settings.roomTabsEnabled =")));
+        QFile header(QStringLiteral(LIGHTNING_SOURCE_DIR
+                                    "/src/app/SettingsManager.h"));
+        QVERIFY(header.open(QIODevice::ReadOnly));
+        QVERIFY(QString::fromUtf8(header.readAll())
+                    .contains(QStringLiteral("roomTabsEnabled")));
+        QFile store(QStringLiteral(LIGHTNING_SOURCE_DIR
+                                   "/src/app/SettingsManager.cpp"));
+        QVERIFY(store.open(QIODevice::ReadOnly));
+        QVERIFY(QString::fromUtf8(store.readAll())
+                    .contains(QStringLiteral("kRoomTabsEnabled")));
+    }
+
     void statusDialogBehaviours()
     {
         const QString s = readQml("StatusDialog.qml");

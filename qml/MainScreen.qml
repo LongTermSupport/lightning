@@ -812,17 +812,30 @@ Item {
             }
         }
 
-        TimelinePane {
-            id: timelinePane
-            objectName: "timelinePane"
-            SplitView.fillWidth:  true
+        ColumnLayout {
+            id: timelineColumn
+            SplitView.fillWidth: true
             SplitView.minimumWidth: 320
-            onNewConversationRequested:
-                (mode, options) => roomsPanel.startConversation(mode, options)
-            onSearchAllRoomsRequested:
-                (query) => messageSearchDialog.openDialog(query)
-            onDiscoverAddressRequested: roomsPanel.openDiscover("address")
-            onDiscoverRoomsRequested: roomsPanel.openDiscover("browse")
+            spacing: 0
+
+            RoomTabBar {
+                id: roomTabBar
+                Layout.fillWidth: true
+                Layout.preferredHeight: implicitHeight
+            }
+
+            TimelinePane {
+                id: timelinePane
+                objectName: "timelinePane"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                onNewConversationRequested:
+                    (mode, options) => roomsPanel.startConversation(mode, options)
+                onSearchAllRoomsRequested:
+                    (query) => messageSearchDialog.openDialog(query)
+                onDiscoverAddressRequested: roomsPanel.openDiscover("address")
+                onDiscoverRoomsRequested: roomsPanel.openDiscover("browse")
+            }
         }
     }
 

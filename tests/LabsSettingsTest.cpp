@@ -361,6 +361,50 @@ private Q_SLOTS:
         QVERIFY(s.lastOpenedRoom(uidN(2)).isEmpty());
     }
 
+    void roomTabsAreOptInPerAccountAndGoWithTheRecord()
+    {
+        CountingSecretStore store;
+        SettingsManager s;
+        s.setSecretStore(&store);
+        save(s, uidN(1));
+        save(s, uidN(2));
+        QVERIFY(!s.roomTabsEnabled());
+        QSignalSpy enabled(&s, &SettingsManager::roomTabsEnabledChanged);
+        s.setRoomTabsEnabled(true);
+        QCOMPARE(enabled.count(), 1);
+        QVERIFY(s.roomTabsEnabled());
+        s.setRoomTabsEnabled(true);
+        QCOMPARE(enabled.count(), 1);
+
+        QVERIFY(s.roomTabEntries(uidN(1)).isEmpty());
+        QCOMPARE(s.roomTabActiveIndex(uidN(1)), -1);
+        const QStringList one{ QStringLiteral("!one:x"),
+                               QStringLiteral("!one:x") + QChar(0x1f)
+                                   + QStringLiteral("$e:x") };
+        const QStringList two{ QStringLiteral("!two:x") };
+        s.setRoomTabs(uidN(1), one, 1);
+        s.setRoomTabs(uidN(2), two, 0);
+        QCOMPARE(s.roomTabEntries(uidN(1)), one);
+        QCOMPARE(s.roomTabActiveIndex(uidN(1)), 1);
+        QCOMPARE(s.roomTabEntries(uidN(2)), two);
+        QCOMPARE(s.roomTabActiveIndex(uidN(2)), 0);
+        s.setRoomTabs(QStringLiteral("@nobody:one.example"), one, 0);
+        QVERIFY(s.roomTabEntries(QStringLiteral("@nobody:one.example")).isEmpty());
+
+        QVERIFY(s.clearSessionForAccount(uidN(1)));
+        QVERIFY(s.roomTabEntries(uidN(1)).isEmpty());
+        QCOMPARE(s.roomTabActiveIndex(uidN(1)), -1);
+        for (const QString &k : QSettings().allKeys())
+            QVERIFY2(!QSettings().value(k).toStringList().contains(
+                         QStringLiteral("!one:x")),
+                     qPrintable(k));
+        QCOMPARE(s.roomTabEntries(uidN(2)), two);
+        QCOMPARE(s.roomTabActiveIndex(uidN(2)), 0);
+        s.setRoomTabs(uidN(2), {}, 0);
+        QVERIFY(s.roomTabEntries(uidN(2)).isEmpty());
+        QCOMPARE(s.roomTabActiveIndex(uidN(2)), -1);
+    }
+
     void lastLiveAtReadsZeroUnlessSane()
     {
         CountingSecretStore store;
