@@ -95,6 +95,25 @@ impl OutgoingSource {
                 .map(|bytes| AttachmentSource::Data { bytes, filename }),
         }
     }
+
+    /// Resolves and sends on the timeline. Out of line so the callers' async
+    /// blocks hold one named future instead of two inlined ones — a generator
+    /// layout with both inlined overflowed rustc's depth limit.
+    async fn send_on(
+        self,
+        timeline: &Timeline,
+        mime: mime::Mime,
+        config: AttachmentConfig,
+    ) -> bool {
+        match self.resolve().await {
+            Some(source) => timeline
+                .send_attachment(source, mime, config)
+                .use_send_queue()
+                .await
+                .is_ok(),
+            None => false,
+        }
+    }
 }
 
 /// Build an m.mentions payload from MXID strings. Invalid ids are dropped.
@@ -2217,14 +2236,7 @@ impl TimelineRegistry {
         self.spawn_ordered(runtime, lane, async move {
             let config = attachment_config(info, thumbnail, caption, in_reply_to);
             unwedge_send_queue(&timeline);
-            let sent = match source.resolve().await {
-                Some(source) => timeline
-                    .send_attachment(source, mime, config)
-                    .use_send_queue()
-                    .await
-                    .is_ok(),
-                None => false,
-            };
+            let sent = source.send_on(&timeline, mime, config).await;
             if !registry.lifecycle_current(lifecycle) {
                 return;
             }
@@ -2406,14 +2418,7 @@ impl TimelineRegistry {
             let sent = if let Some(timeline) = timeline {
                 let config = attachment_config(info, thumbnail, caption, in_reply_to);
                 unwedge_send_queue(&timeline);
-                match source.resolve().await {
-                    Some(source) => timeline
-                        .send_attachment(source, mime, config)
-                        .use_send_queue()
-                        .await
-                        .is_ok(),
-                    None => false,
-                }
+                source.send_on(&timeline, mime, config).await
             } else {
                 false
             };
