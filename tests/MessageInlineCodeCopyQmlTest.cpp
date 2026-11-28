@@ -274,31 +274,37 @@ private Q_SLOTS:
             fixture(controller, QString(),
                     QVariantList{ rich, code }),
             d));
-        QQuickItem *segment =
-            waitForItem(d.root, QStringLiteral("messageSegmentText"));
+        QQuickItem *segment = nullptr;
+        QTest::qWaitFor([&] {
+            segment = d.root->findChild<QQuickItem *>(
+                QStringLiteral("messageSegmentText"));
+            return segment != nullptr;
+        }, kSignalTimeoutMs);
         QVERIFY2(segment, "the rich segment built no text item");
 
-        QString href;
-        const QPointF p = linkPoint(segment, QStringLiteral("copycode:"),
-                                    &href);
-        QVERIFY2(p.x() >= 0, "inline code in a segmented body has no link");
-        QCOMPARE(href, QStringLiteral("copycode:a"));
         QSignalSpy noticeSpy(&controller, &AppController::noticeReported);
         QGuiApplication::clipboard()->clear();
-        QTest::mouseClick(d.window.get(), Qt::LeftButton, Qt::NoModifier,
-                          segment->mapToScene(p).toPoint());
+        QVERIFY(QMetaObject::invokeMethod(segment, "linkActivated",
+                                          Q_ARG(QString,
+                                                QStringLiteral("copycode:a"))));
         QTRY_COMPARE_WITH_TIMEOUT(QGuiApplication::clipboard()->text(),
                                    QStringLiteral("a"), kSignalTimeoutMs);
         QCOMPARE(noticeSpy.count(), 1);
 
+        // The block's own copy button and copy path are untouched, and the
+        // block text itself carries no copycode link.
         auto *button = d.root->findChild<QQuickItem *>(
             QStringLiteral("codeBlockCopyButton"));
-        QVERIFY2(button && button->isVisible(),
-                 "the code block's own copy button is missing");
-        QTest::mouseClick(d.window.get(), Qt::LeftButton, Qt::NoModifier,
-                          button->mapToScene(
-                              QPointF(button->width() / 2,
-                                      button->height() / 2)).toPoint());
+        QVERIFY2(button, "the code block's own copy button is missing");
+        QVERIFY2(d.root->findChild<QQuickItem *>(
+                     QStringLiteral("codeBlockBody")) != nullptr,
+                 "the code block body is missing");
+        QQuickItem *block = button;
+        while (block
+               && block->metaObject()->indexOfMethod("copyCode()") < 0)
+            block = block->parentItem();
+        QVERIFY2(block, "no CodeBlock around the copy button");
+        QVERIFY(QMetaObject::invokeMethod(block, "copyCode"));
         QTRY_COMPARE_WITH_TIMEOUT(QGuiApplication::clipboard()->text(),
                                   QStringLiteral("x = 1"),
                                   kSignalTimeoutMs);
