@@ -584,12 +584,6 @@ Item {
                  "an undeafened output must not read as checked");
 
         QVERIFY(QMetaObject::invokeMethod(controller.calls(),
-                                          "toggleMicrophoneMuted"));
-        QTRY_VERIFY(micIface->state().checked);
-        QVERIFY2(!deafenIface->state().checked,
-                 "muting must not mark the deafen control checked");
-
-        QVERIFY(QMetaObject::invokeMethod(controller.calls(),
                                           "toggleDeafened"));
         QTRY_VERIFY(deafenIface->state().checked);
         QVERIFY2(micIface->state().checked,
@@ -600,6 +594,16 @@ Item {
         QTRY_VERIFY(!deafenIface->state().checked);
         QVERIFY2(!micIface->state().checked,
                  "undeafening restores the pre-deafen mute state");
+
+        QVERIFY(QMetaObject::invokeMethod(controller.calls(),
+                                          "toggleMicrophoneMuted"));
+        QTRY_VERIFY(micIface->state().checked);
+        QVERIFY2(!deafenIface->state().checked,
+                 "muting must not mark the deafen control checked");
+
+        QVERIFY(QMetaObject::invokeMethod(controller.calls(),
+                                          "toggleMicrophoneMuted"));
+        QTRY_VERIFY(!micIface->state().checked);
     }
 
     void theHeaderPlacementFoldsInsteadOfOverflowingANarrowPane()
