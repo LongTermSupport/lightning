@@ -886,6 +886,7 @@ Item {
         helper.text = value
         helper.selectAll()
         helper.copy()
+        if (typeof app !== "undefined" && typeof app.noteClipboardCopy === "function") app.noteClipboardCopy()
         helper.destroy()
     }
     readonly property bool inThreadPanel:

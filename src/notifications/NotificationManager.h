@@ -294,6 +294,14 @@ public:
     { return m_lastTrayPlatformSound; }
     QString lastTrayTitleForTest() const { return m_lastTrayTitle; }
     QString lastTrayBodyForTest() const { return m_lastTrayBody; }
+    QString lastDeliveredTitleForTest() const { return m_lastDeliveredTitle; }
+    QString lastDeliveredBodyForTest() const { return m_lastDeliveredBody; }
+    bool lastDeliveredHadAvatarForTest() const
+    { return m_lastDeliveredHadAvatar; }
+    QStringList lastDeliveredActionsForTest() const
+    { return m_lastDeliveredActions; }
+    bool lastDeliveredInlineReplyForTest() const
+    { return m_lastDeliveredInlineReply; }
     void setTrayCarriesSoundForTest(bool carries)
     { m_trayCarriesSoundOverride = carries ? 1 : 0; }
     int avatarWaitCountForTest() const
@@ -504,6 +512,11 @@ private:
     bool m_lastTrayPlatformSound = false;
     QString m_lastTrayTitle;
     QString m_lastTrayBody;
+    QString m_lastDeliveredTitle;
+    QString m_lastDeliveredBody;
+    bool m_lastDeliveredHadAvatar = false;
+    QStringList m_lastDeliveredActions;
+    bool m_lastDeliveredInlineReply = false;
     int m_trayCarriesSoundOverride = -1;
 
     static constexpr int kMaxPendingPayloads = 64;

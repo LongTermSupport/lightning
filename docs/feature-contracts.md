@@ -4076,19 +4076,39 @@ take resolves the current default. Samples are not checked.
 
 ### Local app lock
 
-Settings → Privacy & security → App lock stores a salted PBKDF2-SHA256 hash of
-a 4–12 digit passcode in the device settings file; the passcode itself is
-never stored, exported by settings sync, or written to logs. Enabling it
-locks on the next start and after the chosen idle time (1 minute to 1 hour,
-or never). The lock screen covers the window, gives the passcode field the
-focus, and suppresses message and generic desktop notifications while it is
-up; an active 1:1 or group call keeps running and keeps Mute and Leave on the
-lock screen. Picture-in-picture is hidden while locked.
+Settings → Privacy & security → App lock stores one OpenSSL scrypt verifier
+string (`scrypt$1$<log2N>$<r>$<p>$<salt>$<hash>`, N=2^17, r=8, p=1, 256 MiB
+maxmem, 32-byte `RAND_bytes` salt and 32-byte output) in the device settings
+file. The passcode itself is never stored, exported by settings sync, or
+written to logs; only the verifier may be read and malformed verifiers never
+unlock. The passcode is 6–128 arbitrary characters, NFC-normalised before
+hashing; every derivation runs on the global thread pool. Five failed
+verifications start an exponential back-off (30 s, 60 s, 120 s… capped at 15
+minutes), persisted across restarts; a successful verification clears it.
+`lockNow()` never clears the counter.
+
+Enabling the lock locks on the next start, after the chosen idle time (0, 1,
+5, 15, 30 or 60 minutes; any other value falls back to 5) and, with
+`lockWhenHidden`, when the main window is hidden or minimised. The lock screen
+covers the window, closes transient popups (draft-bearing dialogs are hidden
+and reopened), gives the passcode field the focus and gates every window
+shortcut except call mute/leave, lock and quit. While locked, message and
+generic desktop notifications are still delivered but always use the Private
+preview: no sender, room, body or avatar, and no inline-reply or mark-read
+action. A notification click raises the window on the lock screen and the
+target is applied only after a successful unlock. MPRIS metadata is Private
+and refreshed on both edges; the tray label is `Lightning` and its menu offers
+only `Unlock Lightning…` and `Quit`; the unread count is not treated as
+content and stays. Voice, audio and video playback pause on the locked edge
+and are not resumed automatically. A lock may clear the system clipboard only
+when its current content hashes to something Lightning put there, and only
+while `clearClipboard` is on. Picture-in-picture is hidden.
 
 The lock is not disk encryption. The account store, media caches and database
-stay readable to anything that can read the user's files, and the system
-clipboard is neither read nor cleared. A forgotten passcode cannot be
-recovered: the lock screen offers only a reset that signs out every account
-on this device and removes their local stores, after showing the account
-count. The warning must remain explicit — the reset must never be presented as
-recovering the passcode or preserving the local encryption identity.
+stay readable to anything that can read the user's files. A forgotten
+passcode cannot be recovered: the lock screen shows only the account count and
+requires the user to type the localised word `SIGN OUT` before a reset. The
+reset signs out every account on this device and removes their local stores;
+it reports a partial removal honestly and keeps the lock material when it
+cannot finish. The warning must never be presented as recovering the
+passcode or preserving the local encryption identity.

@@ -871,6 +871,9 @@ public:
     // recovery material, message bodies, room ids or paths.
     Q_INVOKABLE QString sessionDiagnosticsText() const;
     Q_INVOKABLE void copySessionDiagnostics();
+    // QML calls this after a text copy so the local lock may clear only
+    // content Lightning put on the clipboard.
+    Q_INVOKABLE void noteClipboardCopy();
 
     void retryDecryptionInCurrentRoom();
 

@@ -69,7 +69,7 @@ Window {
     onFillShareShownChanged: if (root.fillShareShown.length === 0) root.shareFills = false
     Shortcut {
         sequence: "Escape"
-        enabled: root.shareFillActive
+        enabled: (!app.appLock.locked) && (root.shareFillActive)
         onActivated: root.shareFills = false
     }
 

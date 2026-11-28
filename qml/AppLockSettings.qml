@@ -11,10 +11,12 @@ ColumnLayout {
     readonly property var lock: app.appLock
     property string editorMode: ""
     property string editorError: ""
+    property string pendingMode: ""
 
     function begin(mode) {
         editorMode = mode
         editorError = ""
+        pendingMode = ""
         currentField.text = ""
         newField.text = ""
         confirmField.text = ""
@@ -26,37 +28,45 @@ ColumnLayout {
     function end() {
         editorMode = ""
         editorError = ""
+        pendingMode = ""
         currentField.text = ""
         newField.text = ""
         confirmField.text = ""
     }
+    function errorFor(error) {
+        if (error === "wrong")
+            return qsTr("That passcode is not correct.")
+        if (error === "throttled")
+            return qsTr("Too many attempts. Try again in %1 seconds.")
+                .arg(section.lock.retryAfterSeconds)
+        if (error === "invalid_verifier")
+            return qsTr("The saved lock verifier is invalid. Use Forgot "
+                        + "passcode on the lock screen to reset Lightning.")
+        return error
+    }
     function save() {
         editorError = ""
         if (editorMode === "disable") {
-            if (!lock.disable(currentField.text))
-                editorError = qsTr("That passcode is not correct.")
-            else
-                end()
+            pendingMode = "disable"
+            lock.disable(currentField.text)
             return
         }
         if (newField.text !== confirmField.text) {
             editorError = qsTr("The two passcodes do not match.")
             return
         }
+        const problem = lock.passcodeProblem(newField.text)
+        if (problem.length > 0) {
+            editorError = problem
+            return
+        }
         if (editorMode === "enable") {
-            if (!lock.setPasscode(newField.text))
-                editorError = lock.passcodeProblem(newField.text)
-            else
-                end()
+            pendingMode = "enable"
+            lock.setPasscode(newField.text)
             return
         }
-        if (!lock.changePasscode(currentField.text, newField.text)) {
-            editorError = lock.passcodeProblem(newField.text).length > 0
-                ? lock.passcodeProblem(newField.text)
-                : qsTr("That passcode is not correct.")
-            return
-        }
-        end()
+        pendingMode = "change"
+        lock.changePasscode(currentField.text, newField.text)
     }
 
     Label {
@@ -89,6 +99,31 @@ ColumnLayout {
                              + "after the chosen idle time and when it starts.")
                       : qsTr("Require a passcode to view your chats after "
                              + "Lightning is idle or starts.")
+            }
+
+            SettingsCheckBox {
+                objectName: "appLockWhenHiddenCheck"
+                palette.windowText: AppTheme.stormText
+                text: qsTr("Lock when the window is hidden or minimized")
+                checked: section.lock.lockWhenHidden
+                onToggled: {
+                    section.lock.lockWhenHidden = checked
+                    checked = Qt.binding(function() {
+                        return section.lock.lockWhenHidden
+                    })
+                }
+            }
+            SettingsCheckBox {
+                objectName: "appLockClearClipboardCheck"
+                palette.windowText: AppTheme.stormText
+                text: qsTr("Clear clipboard content Lightning copied when locking")
+                checked: section.lock.clearClipboard
+                onToggled: {
+                    section.lock.clearClipboard = checked
+                    checked = Qt.binding(function() {
+                        return section.lock.clearClipboard
+                    })
+                }
             }
 
             RowLayout {
@@ -190,8 +225,8 @@ ColumnLayout {
                     visible: section.editorMode !== "enable"
                     placeholderText: qsTr("Current passcode")
                     echoMode: TextInput.Password
-                    maximumLength: 12
-                    inputMethodHints: Qt.ImhDigitsOnly | Qt.ImhSensitiveData
+                    maximumLength: 128
+                    inputMethodHints: Qt.ImhSensitiveData
                     onAccepted: section.save()
                     Accessible.name: qsTr("Current passcode")
                 }
@@ -201,10 +236,10 @@ ColumnLayout {
                     storm: true
                     Layout.fillWidth: true
                     visible: section.editorMode !== "disable"
-                    placeholderText: qsTr("New passcode (4–12 digits)")
+                    placeholderText: qsTr("New passcode (at least 6 characters)")
                     echoMode: TextInput.Password
-                    maximumLength: 12
-                    inputMethodHints: Qt.ImhDigitsOnly | Qt.ImhSensitiveData
+                    maximumLength: 128
+                    inputMethodHints: Qt.ImhSensitiveData
                     onAccepted: section.save()
                     Accessible.name: qsTr("New passcode")
                 }
@@ -216,8 +251,8 @@ ColumnLayout {
                     visible: section.editorMode !== "disable"
                     placeholderText: qsTr("Repeat the new passcode")
                     echoMode: TextInput.Password
-                    maximumLength: 12
-                    inputMethodHints: Qt.ImhDigitsOnly | Qt.ImhSensitiveData
+                    maximumLength: 128
+                    inputMethodHints: Qt.ImhSensitiveData
                     onAccepted: section.save()
                     Accessible.name: qsTr("Repeat the new passcode")
                 }
@@ -248,17 +283,43 @@ ColumnLayout {
                         text: section.editorMode === "enable" ? qsTr("Turn on")
                             : section.editorMode === "change" ? qsTr("Change")
                             : qsTr("Turn off")
+                        enabled: !section.lock.verifying
                         onClicked: section.save()
                     }
                 }
             }
 
+            Label {
+                objectName: "appLockThrottleHint"
+                Layout.fillWidth: true
+                visible: section.lock.retryAfterSeconds > 0
+                text: qsTr("Too many attempts. Try again in %1 seconds.")
+                    .arg(section.lock.retryAfterSeconds)
+                color: AppTheme.stormDanger
+                font.pixelSize: AppTheme.textMeta
+                wrapMode: Text.WordWrap
+            }
             SettingsHint {
                 objectName: "appLockHint"
-                text: qsTr("A lock hides the window and pauses notification "
-                           + "previews. It is not disk encryption: anyone who "
-                           + "can read your user account's files can read the "
-                           + "message store. The system clipboard is not cleared.")
+                text: qsTr("A lock hides the window and makes desktop "
+                           + "notifications private. It is not disk "
+                           + "encryption: anyone who can read your user "
+                           + "account's files can read the message store. "
+                           + "Forgotten passcodes cannot be recovered; "
+                           + "resetting signs out every account on this device "
+                           + "after you type the confirmation word.")
+            }
+            Connections {
+                target: section.lock
+                function onOperationFinished(op, ok, error) {
+                    if (op !== section.pendingMode)
+                        return
+                    section.pendingMode = ""
+                    if (ok)
+                        section.end()
+                    else
+                        section.editorError = section.errorFor(error)
+                }
             }
         }
     }

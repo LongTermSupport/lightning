@@ -172,6 +172,8 @@ ApplicationWindow {
     property int lastOnScreenVisibility: Window.Windowed
 
     onVisibilityChanged: {
+        app.appLock.setWindowHidden(window.visibility === Window.Hidden
+                                    || window.visibility === Window.Minimized)
         if (window.visibility !== Window.Hidden)
             window.hiddenByClose = false
         if (window.visibility === Window.Maximized
@@ -266,6 +268,7 @@ ApplicationWindow {
         }
     }
     Shortcut {
+        enabled: !app.appLock.locked
         objectName: "streamInfoShortcut"
         sequences: {
             var _rev = app.shortcuts.bindingRevision
@@ -276,6 +279,16 @@ ApplicationWindow {
     }
 
     Shortcut {
+        objectName: "appLockShortcut"
+        sequences: {
+            var _rev = app.shortcuts.bindingRevision
+            return [app.shortcuts.sequenceFor("app.lock")]
+        }
+        context: Qt.ApplicationShortcut
+        onActivated: app.appLock.lockNow()
+    }
+    Shortcut {
+        objectName: "appQuitShortcut"
         sequences: {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("app.quit")]
@@ -286,11 +299,12 @@ ApplicationWindow {
             Qt.quit()
         }
     }
+
     Shortcut {
         objectName: "macCloseWindowShortcut"
         sequences: [StandardKey.Close]
         context: Qt.WindowShortcut
-        enabled: Qt.platform.os === "osx"
+        enabled: (!app.appLock.locked) && (Qt.platform.os === "osx")
         onActivated: window.close()
     }
 
@@ -471,13 +485,14 @@ ApplicationWindow {
 
     Loader {
         id: pageLoader
+        objectName: "pageLoader"
         anchors.fill: parent
         anchors.bottomMargin: voiceDockFallback.visible
                               ? voiceDockFallback.height : 0
 
         Keys.onSpacePressed: (event) => window.toggleAudibleMedia(event)
-        visible: app.currentScreen !== 2
-        enabled: visible && !app.appLock.locked
+        visible: app.currentScreen !== 2 && !app.appLock.locked
+        enabled: visible
 
         function pickComponent() {
             var s = app.currentScreen
@@ -549,8 +564,8 @@ ApplicationWindow {
         Keys.onSpacePressed: (event) => window.toggleAudibleMedia(event)
         property bool warm: false
         active: warm || app.currentScreen === 2
-        visible: app.currentScreen === 2
-        enabled: !app.appLock.locked
+        visible: app.currentScreen === 2 && !app.appLock.locked
+        enabled: visible
         asynchronous: !visible
         z: 5
         sourceComponent: SettingsScreen {}
@@ -633,6 +648,7 @@ ApplicationWindow {
         z: 6
         atBottom: true
         shown: app.voicePlayback.active && app.settings.voicePlayerDocked
+               && !app.appLock.locked
                && (app.currentScreen === 2
                    || (app.currentScreen === 1
                        && !(window.voicePane
@@ -662,13 +678,14 @@ ApplicationWindow {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("media.focusPlayer")]
         }
-        enabled: app.voicePlayback.active
-                 && (app.currentScreen === 1 || app.currentScreen === 2)
+        enabled: (!app.appLock.locked) && (app.voicePlayback.active
+                 && (app.currentScreen === 1 || app.currentScreen === 2))
         onActivated: window.focusVoicePlayer()
     }
     VoiceMiniPlayer {
         id: voiceMiniPlayer
         anchors.fill: parent
+        visible: !app.appLock.locked
         z: 40
         hintProvider: function() {
             var pane = window.voicePane
@@ -682,7 +699,7 @@ ApplicationWindow {
 
     Shortcut {
         sequence: "Ctrl+Alt+Shift+D"
-        enabled: app.screenshotDemoActive
+        enabled: (!app.appLock.locked) && (app.screenshotDemoActive)
         onActivated: if (app.demo) app.demo.toggleControls()
     }
 
@@ -692,6 +709,7 @@ ApplicationWindow {
         zoomNotice.show()
     }
     Shortcut {
+        enabled: !app.appLock.locked
         sequences: {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("view.zoomIn"), "Ctrl++"]
@@ -699,6 +717,7 @@ ApplicationWindow {
         onActivated: window._adjustZoom(5)
     }
     Shortcut {
+        enabled: !app.appLock.locked
         sequences: {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("view.zoomOut")]
@@ -706,6 +725,7 @@ ApplicationWindow {
         onActivated: window._adjustZoom(-5)
     }
     Shortcut {
+        enabled: !app.appLock.locked
         sequences: {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("view.zoomReset")]
@@ -715,6 +735,7 @@ ApplicationWindow {
 
     Rectangle {
         id: zoomNotice
+        objectName: "zoomNotice"
         function show() { visible = true; zoomNoticeTimer.restart() }
         visible: false
         parent: Overlay.overlay
@@ -794,6 +815,7 @@ ApplicationWindow {
         id: softwareRendererNotice
         objectName: "softwareRendererNotice"
         visible: !!app && app.softwareRendererNoticeVisible === true
+                 && !app.appLock.locked
         readonly property string noticeContext:
             !!app && typeof app.softwareRendererNoticeContext === "string"
                 ? app.softwareRendererNoticeContext : "generic"
@@ -1014,7 +1036,51 @@ ApplicationWindow {
         }
     }
 
+    property var lockedPopupsToReopen: []
+
+    function closeTransientPopupsForLock() {
+        lockedPopupsToReopen = []
+        const overlay = Overlay.overlay
+        if (!overlay || !overlay.data)
+            return
+        const entries = overlay.data
+        for (var i = 0; i < entries.length; ++i) {
+            const obj = entries[i]
+            if (!obj || obj === appLockScreen || obj.visible !== true
+                    || typeof obj.close !== "function")
+                continue
+            if (obj.lockPreserveDraft === true) {
+                obj.visible = false
+                lockedPopupsToReopen.push(obj)
+            } else {
+                obj.close()
+            }
+        }
+    }
+    function reopenPopupsAfterUnlock() {
+        for (var i = 0; i < lockedPopupsToReopen.length; ++i) {
+            const obj = lockedPopupsToReopen[i]
+            if (obj)
+                obj.visible = true
+        }
+        lockedPopupsToReopen = []
+    }
+    Connections {
+        target: app.appLock
+        function onLockedChanged() {
+            if (app.appLock.locked) {
+                closeTransientPopupsForLock()
+                zoomNotice.visible = false
+                infoToast.visible = false
+                pinNotice.visible = false
+            } else {
+                reopenPopupsAfterUnlock()
+            }
+        }
+    }
+
     LockScreen {
+        id: appLockScreen
         objectName: "appLockScreen"
         parent: Overlay.overlay
         z: 10000

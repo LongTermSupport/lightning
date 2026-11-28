@@ -87,9 +87,9 @@ constexpr auto kStartInTray       = "shell/startInTray";
 constexpr auto kVerifyWarningDismissed = "security/verifyWarningDismissed";
 // Device-global local lock material. Deliberately NOT in the portable
 // settings schema: exporting it would move one machine's lock to another.
-constexpr auto kAppLockSalt         = "security/appLockSalt";
-constexpr auto kAppLockHash         = "security/appLockHash";
-constexpr auto kAppLockIterations   = "security/appLockIterations";
+constexpr auto kAppLockVerifier     = "security/appLockVerifier";
+constexpr auto kAppLockFailures     = "security/appLockFailures";
+constexpr auto kAppLockRetryAfter   = "security/appLockRetryAfterMs";
 constexpr auto kAppLockTimeout      = "security/appLockTimeoutMinutes";
 constexpr auto kMediaVolume         = "media/volume";
 constexpr auto kMediaPlaybackRate   = "media/playbackRate";
@@ -4079,34 +4079,34 @@ void SettingsManager::setVerificationWarningDismissed(bool v)
     Q_EMIT verificationWarningDismissedChanged();
 }
 
-QString SettingsManager::appLockSalt() const
+QString SettingsManager::appLockVerifier() const
 {
-    return m_store->value(kAppLockSalt).toString();
+    return m_store->value(kAppLockVerifier).toString();
 }
 
-void SettingsManager::setAppLockSalt(const QString &salt)
+void SettingsManager::setAppLockVerifier(const QString &verifier)
 {
-    m_store->setValue(kAppLockSalt, salt);
+    m_store->setValue(kAppLockVerifier, verifier);
 }
 
-QString SettingsManager::appLockHash() const
+int SettingsManager::appLockFailures() const
 {
-    return m_store->value(kAppLockHash).toString();
+    return qMax(0, m_store->value(kAppLockFailures, 0).toInt());
 }
 
-void SettingsManager::setAppLockHash(const QString &hash)
+void SettingsManager::setAppLockFailures(int failures)
 {
-    m_store->setValue(kAppLockHash, hash);
+    m_store->setValue(kAppLockFailures, qMax(0, failures));
 }
 
-int SettingsManager::appLockIterations() const
+qint64 SettingsManager::appLockRetryAfterMs() const
 {
-    return m_store->value(kAppLockIterations, 0).toInt();
+    return qMax<qint64>(0, m_store->value(kAppLockRetryAfter, 0).toLongLong());
 }
 
-void SettingsManager::setAppLockIterations(int iterations)
+void SettingsManager::setAppLockRetryAfterMs(qint64 epochMs)
 {
-    m_store->setValue(kAppLockIterations, iterations);
+    m_store->setValue(kAppLockRetryAfter, qMax<qint64>(0, epochMs));
 }
 
 int SettingsManager::appLockTimeoutMinutes() const

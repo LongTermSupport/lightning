@@ -740,12 +740,12 @@ public:
     bool verificationWarningDismissed() const;
     void setVerificationWarningDismissed(bool v);
     // Local app-lock material. The passcode itself is never stored.
-    QString appLockSalt() const;
-    void setAppLockSalt(const QString &salt);
-    QString appLockHash() const;
-    void setAppLockHash(const QString &hash);
-    int appLockIterations() const;
-    void setAppLockIterations(int iterations);
+    QString appLockVerifier() const;
+    void setAppLockVerifier(const QString &verifier);
+    int appLockFailures() const;
+    void setAppLockFailures(int failures);
+    qint64 appLockRetryAfterMs() const;
+    void setAppLockRetryAfterMs(qint64 epochMs);
     int appLockTimeoutMinutes() const;
     void setAppLockTimeoutMinutes(int minutes);
     QStringList dismissedSpaceBanners() const;

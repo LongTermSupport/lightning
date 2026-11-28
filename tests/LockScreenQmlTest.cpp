@@ -59,16 +59,30 @@ QtObject {
         property bool resetInProgress: false
         property string resetError: ""
         property bool resetCalled: false
+        property bool verifying: false
+        property string lastError: ""
+        property int retryAfterSeconds: 0
+        property int accountCount: 3
+        signal operationFinished(string op, bool ok, string error)
         function unlock(p) {
-            if (p === "1234") {
+            verifying = true
+            if (p === "secret1" || p === "1234") {
                 locked = false
-                return true
+                verifying = false
+                lastError = ""
+                operationFinished("unlock", true, "")
+                return
             }
             failedAttempts += 1
-            return false
+            verifying = false
+            lastError = "wrong"
+            operationFinished("unlock", false, "wrong")
         }
-        function accountCount() { return 3 }
-        function resetForForgottenPasscode() { resetCalled = true }
+        function resetForForgottenPasscode(confirmation) {
+            if (confirmation !== "SIGN OUT")
+                return
+            resetCalled = true
+        }
         function lockNow() { locked = true }
     }
     property var groupCall: QtObject {
@@ -190,6 +204,13 @@ ApplicationWindow {
         QVERIFY2(!text.contains(QStringLiteral("alice")),
                  "an account name was shown");
 
+        auto *confirm = item("lockResetConfirmField");
+        QVERIFY(confirm);
+        QVERIFY(!item("lockResetButton")->property("enabled").toBool());
+        confirm->setProperty("text", QStringLiteral("sign out"));
+        QVERIFY(!item("lockResetButton")->property("enabled").toBool());
+        confirm->setProperty("text", QStringLiteral("SIGN OUT"));
+        QVERIFY(item("lockResetButton")->property("enabled").toBool());
         click(item("lockResetButton"));
         QVERIFY(stub("stubLock")->property("resetCalled").toBool());
     }

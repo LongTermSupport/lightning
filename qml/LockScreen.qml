@@ -22,22 +22,27 @@ Item {
 
     property bool forgotMode: false
     property string errorText: ""
+    readonly property string confirmWord: qsTr("SIGN OUT")
 
     function resetPage() {
         forgotMode = false
         errorText = ""
         passcodeField.text = ""
+        resetConfirmField.text = ""
         passcodeField.forceActiveFocus()
     }
     function tryUnlock() {
         errorText = ""
-        if (app.appLock.unlock(passcodeField.text)) {
-            passcodeField.text = ""
-            return
-        }
-        passcodeField.text = ""
-        errorText = qsTr("That passcode is not correct.")
-        passcodeField.forceActiveFocus()
+        app.appLock.unlock(passcodeField.text)
+    }
+    function errorMessage() {
+        if (app.appLock.lastError === "throttled")
+            return qsTr("Too many attempts. Try again in %1 seconds.")
+                .arg(app.appLock.retryAfterSeconds)
+        if (app.appLock.lastError === "invalid_verifier")
+            return qsTr("The saved lock verifier is invalid. Use Forgot "
+                        + "passcode to reset Lightning.")
+        return errorText
     }
     function toggleMute() {
         if (groupLive)
@@ -65,6 +70,22 @@ Item {
         function onLockedChanged() {
             if (app.appLock.locked)
                 root.resetPage()
+        }
+        function onOperationFinished(op, ok, error) {
+            if (op !== "unlock")
+                return
+            passcodeField.text = ""
+            if (ok) {
+                root.errorText = ""
+            } else if (error === "throttled") {
+                root.errorText = ""
+            } else if (error === "invalid_verifier") {
+                root.errorText = qsTr("The saved lock verifier is invalid. "
+                                      + "Use Forgot passcode to reset Lightning.")
+            } else {
+                root.errorText = qsTr("That passcode is not correct.")
+            }
+            passcodeField.forceActiveFocus()
         }
     }
 
@@ -152,7 +173,7 @@ Item {
                     echoMode: TextInput.Password
                     passwordCharacter: "●"
                     inputMethodHints: Qt.ImhDigitsOnly | Qt.ImhSensitiveData
-                    maximumLength: 12
+                    maximumLength: 128
                     focus: root.visible && !root.forgotMode
                     onAccepted: root.tryUnlock()
                     onTextChanged: root.errorText = ""
@@ -168,8 +189,8 @@ Item {
                 objectName: "lockError"
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
-                visible: root.errorText.length > 0
-                text: root.errorText
+                visible: root.errorMessage().length > 0
+                text: root.errorMessage()
                 color: AppTheme.stormDanger
                 font.pixelSize: AppTheme.textMeta
                 wrapMode: Text.WordWrap
@@ -181,7 +202,8 @@ Item {
                 kind: "primary"
                 iconName: "lock_open"
                 text: qsTr("Unlock")
-                enabled: passcodeField.text.length > 0
+                busy: app.appLock.verifying
+                enabled: passcodeField.text.length > 0 && !app.appLock.verifying
                 onClicked: root.tryUnlock()
             }
             AppButton {
@@ -221,11 +243,21 @@ Item {
                            + "history, encryption keys and saved sign-ins "
                            + "from this device. Your accounts and Secure "
                            + "Backup on the server are not deleted.")
-                    .arg(app.appLock.accountCount())
+                    .arg(app.appLock.accountCount)
                 color: AppTheme.stormTextSecondary
                 font.pixelSize: AppTheme.textBody
                 lineHeight: AppTheme.lineHeightBody
                 lineHeightMode: Text.ProportionalHeight
+            }
+            AppTextField {
+                id: resetConfirmField
+                objectName: "lockResetConfirmField"
+                storm: true
+                Layout.fillWidth: true
+                placeholderText: qsTr("Type %1 to confirm").arg(root.confirmWord)
+                maximumLength: 32
+                onTextChanged: root.errorText = ""
+                Accessible.name: qsTr("Type the confirmation word")
             }
             Label {
                 objectName: "lockResetProgress"
@@ -251,8 +283,10 @@ Item {
                 kind: "danger"
                 iconName: "logout"
                 text: qsTr("Reset Lightning")
-                enabled: !app.appLock.resetInProgress
-                onClicked: app.appLock.resetForForgottenPasscode()
+                enabled: resetConfirmField.text === root.confirmWord
+                         && !app.appLock.resetInProgress
+                onClicked: app.appLock.resetForForgottenPasscode(
+                               resetConfirmField.text)
             }
             AppButton {
                 objectName: "lockCancelForgotButton"

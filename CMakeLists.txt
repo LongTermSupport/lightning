@@ -2282,7 +2282,7 @@ if(BUILD_TESTING)
         src/storage/PortableMode.cpp
     )
     target_include_directories(app-lock-test PRIVATE src)
-    target_link_libraries(app-lock-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(app-lock-test PRIVATE Qt6::Core Qt6::Gui Qt6::Test OpenSSL::Crypto)
     target_compile_definitions(app-lock-test PRIVATE
         LIGHTNING_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME app-lock COMMAND app-lock-test)
@@ -5015,6 +5015,7 @@ if(BUILD_TESTING)
             message-spoiler-selection-qml:MessageSpoilerSelectionQmlTest
             privacy-settings-qml:PrivacySettingsQmlTest
             lock-screen-qml:LockScreenQmlTest
+            main-lock-qml:MainLockQmlTest
             quick-switcher-keyboard-qml:QuickSwitcherKeyboardQmlTest
             room-info-keyboard-qml:RoomInfoKeyboardQmlTest
             room-list-classic-qml:RoomListClassicQmlTest
