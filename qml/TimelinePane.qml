@@ -66,6 +66,14 @@ Rectangle {
 
     property var currentRoom: ({})
     property int spacesTick: 0
+    property bool readerOpen: false
+
+    function openReaderMode() {
+        if (!app.timeline || app.timeline.count === 0 || root.readerOpen)
+            return
+        timeline.saveRoomPosition()
+        root.readerOpen = true
+    }
     Connections {
         target: (typeof app !== "undefined" && app) ? app.spaces : null
         ignoreUnknownSignals: true
@@ -129,6 +137,13 @@ Rectangle {
         }
         enabled: root.composerShortcutAvailable && !root.focusInOverlay
         onActivated: root.jumpToLatestAndCompose()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Alt+R"
+        enabled: app.currentScreen === 1 && app.currentRoomId !== ""
+                 && !root.focusInOverlay
+        onActivated: root.openReaderMode()
     }
 
     function focusComposerForTyping() {
@@ -1636,6 +1651,19 @@ Rectangle {
                             onTriggered: memberPanelButton.clicked()
                         }
                         AppMenuItem {
+                            objectName: "overflowRoomKnowledge"
+                            iconName: "bookmark"
+                            text: qsTr("Room knowledge…")
+                            onTriggered: roomKnowledgeDialog.openForRoom(
+                                             app.currentRoomId)
+                        }
+                        AppMenuItem {
+                            objectName: "overflowReaderMode"
+                            iconName: "description"
+                            text: qsTr("Reader mode")
+                            onTriggered: root.openReaderMode()
+                        }
+                        AppMenuItem {
                             objectName: "overflowRoomInfo"
                             visible: roomInfoButton.folded
                             iconName: "info"
@@ -1665,6 +1693,10 @@ Rectangle {
                     ChatBackgroundDialog {
                         id: roomChatBackgroundDialog
                         objectName: "roomChatBackgroundDialog"
+                    }
+                    RoomKnowledgeDialog {
+                        id: roomKnowledgeDialog
+                        objectName: "roomKnowledgeDialog"
                     }
                 }
             }
@@ -7523,6 +7555,30 @@ Rectangle {
             app.composer.addDroppedAttachments(drop.hasUrls ? drop.urls : [], key)
             messageComposer.focusStagedAttachmentSend()
             drop.accept(Qt.CopyAction)
+        }
+    }
+    ReaderModePane {
+        id: readerPane
+        objectName: "readerPane"
+        anchors.fill: parent
+        visible: root.readerOpen
+        z: 500
+        timeline: app.timeline
+        roomName: root.currentRoom.name || ""
+        onClosed: {
+            root.readerOpen = false
+            app.pagination.restoreScrollAnchor(app.currentRoomId)
+        }
+        onSpoilerToggleRequested: (eventId) => {
+            app.timeline.toggleSpoilers(eventId)
+            readerPane.reload()
+        }
+        onLinkActivated: (url) => {
+            if (url.indexOf("matrix:") === 0
+                    || url.indexOf("matrix.to/#/") !== -1)
+                app.openMatrixLink(url)
+            else
+                app.media.openWebUrl(url)
         }
     }
     Rectangle {

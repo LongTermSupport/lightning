@@ -4097,6 +4097,33 @@ live, and the server answers presence. Research and design: vault note
   the Privacy setting `readReceiptMode`.
 - Large emoji off renders an emoji-only message at the body size.
 
+### Decision register, knowledge pages, reader mode and media bookmarks (2026-11-28)
+
+- Room knowledge (`app.roomKnowledge`, `room-knowledge.json` under the
+  account's recorded root) stores ids, annotations and revision history only;
+  it never copies a source message's text. Every decision and page entry keeps
+  a matrix.to link to its source event, and `sourceState()` reports whether the
+  loaded timeline has that event, whether it was edited, and whether it is
+  redacted (an event not in the cache is reported as not known, not deleted).
+- A decision has a source event, owner, decision date and optional superseded
+  event. Editing appends a revision (at most 20 per record). It stays private
+  until Publish, which sends one plain-text `m.room.message` fallback
+  (Decision/Owner/Date/Source lines) through the normal text send; it is never
+  re-sent or edited automatically.
+- A knowledge page is local-only until the user declares it ready for sharing;
+  that declaration is stored and shown, but no page is synchronised or sent.
+  Copied page text carries the same matrix.to source links.
+- Reader mode (Ctrl+Alt+R, or the room menu) renders the loaded rows in
+  message order with the current edit text; spoilers keep the delegate's
+  `spoiler:toggle` link, links go through the app's link handlers, width and
+  line height are adjustable, and the overlay never changes the timeline
+  position, so closing returns to the same anchor.
+- Media timestamp bookmarks (`app.playback`) are private per account in
+  `media-bookmarks.json`: room/event ids, position, time and a short local
+  label only. Positions clamp to the clip duration, the store is bounded (200
+  total, 50 per event), a redacted or deleted clip forgets its bookmarks, and
+  sign-out deletes the file.
+
 ## Performance budgets
 
 Budgets are deterministic gates unless a measured baseline is given; a

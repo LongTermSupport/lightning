@@ -643,6 +643,8 @@ set(APP_SOURCES
     src/app/FollowUpController.cpp
     src/app/MeetingNotesController.h
     src/app/MeetingNotesController.cpp
+    src/app/RoomKnowledgeController.h
+    src/app/RoomKnowledgeController.cpp
     src/app/ForwardController.h
     src/app/ForwardController.cpp
     src/app/BulkRedactionController.h
@@ -1288,6 +1290,8 @@ set(APP_QML_FILES
     qml/SlashCommandPopup.qml
     qml/RoomUpgradeDialog.qml
     qml/EditHistoryDialog.qml
+    qml/RoomKnowledgeDialog.qml
+    qml/ReaderModePane.qml
     qml/EventSourceDialog.qml
     qml/StatusDialog.qml
     qml/SendLaterDialog.qml
@@ -3036,6 +3040,18 @@ if(BUILD_TESTING)
     target_link_libraries(rtl-composer-contract-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME rtl-composer-contract COMMAND rtl-composer-contract-test)
 
+    # Reader mode's keyboard targets, live width/line-height crops and
+    # empty-state wording, loaded from the real ReaderModePane.qml.
+    qt_add_executable(reader-mode-qml-test
+        tests/ReaderModeQmlTest.cpp
+    )
+    lightning_configure_qml_test(reader-mode-qml-test)
+    target_compile_definitions(reader-mode-qml-test PRIVATE
+        QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+    add_test(NAME reader-mode-qml COMMAND reader-mode-qml-test)
+    set_tests_properties(reader-mode-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # A text scan cannot catch a QML type that was never registered. This boots
     # a real AppController on the mock backend and loads the real
     # TimelinePane.qml through the "MatrixClient" module.
@@ -3993,6 +4009,17 @@ if(BUILD_TESTING)
     target_include_directories(reminders-controller-test PRIVATE src)
     target_link_libraries(reminders-controller-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME reminders-controller COMMAND reminders-controller-test)
+
+    qt_add_executable(room-knowledge-controller-test
+        tests/RoomKnowledgeControllerTest.cpp
+        src/app/RoomKnowledgeController.h
+        src/app/RoomKnowledgeController.cpp
+        src/matrix/MatrixClient.h
+        src/matrix/MatrixClient.cpp
+    )
+    target_include_directories(room-knowledge-controller-test PRIVATE src)
+    target_link_libraries(room-knowledge-controller-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME room-knowledge-controller COMMAND room-knowledge-controller-test)
 
     qt_add_executable(follow-up-controller-test
         tests/FollowUpControllerTest.cpp
@@ -6381,6 +6408,25 @@ if(BUILD_TESTING)
     target_include_directories(pagination-controller-test PRIVATE src)
     target_link_libraries(pagination-controller-test PRIVATE Qt6::Core Qt6::Qml Qt6::Test)
     add_test(NAME pagination-controller COMMAND pagination-controller-test)
+
+    # Reader mode extracts the loaded rows in message order with current edit
+    # text, redaction state and source links.
+    qt_add_executable(reader-mode-test
+        tests/ReaderModeTest.cpp
+        src/models/TimelineModel.h
+        src/models/TimelineModel.cpp
+        src/profile/UserProfileResolver.h
+        src/profile/UserProfileResolver.cpp
+        src/models/MessageHtml.h
+        src/models/MessageHtml.cpp
+        src/models/UserLookup.h
+        src/models/UserLookup.cpp
+        src/matrix/MatrixClient.h
+        src/matrix/MatrixClient.cpp
+    )
+    target_include_directories(reader-mode-test PRIVATE src)
+    target_link_libraries(reader-mode-test PRIVATE Qt6::Core Qt6::Qml Qt6::Test)
+    add_test(NAME reader-mode COMMAND reader-mode-test)
 
     # Wheel-scroll math: per-notch distance, coalescing, partial deltas,
     # reversal, pixel vs angle, clamping, cancellation.

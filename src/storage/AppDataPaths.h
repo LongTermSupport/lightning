@@ -84,6 +84,10 @@ QString savedMessageMetaFile(const QString &accountRootDir);
 
 QString meetingNotesFile(const QString &accountRootDir);
 
+QString mediaBookmarksFile(const QString &accountRootDir);
+
+QString roomKnowledgeFile(const QString &accountRootDir);
+
 enum class LegacyMove { Moved, Absent, Kept, Failed };
 
 // Moves an entry from the root derived from the user id to the recorded root

@@ -3316,6 +3316,45 @@ bool TimelineModel::canEditEvent(const QString &eventId) const
         && !event->undecryptable;
 }
 
+QVariantList TimelineModel::readerRows() const
+{
+    QVariantList out;
+    for (int row = 0; row < m_events.size(); ++row) {
+        const TimelineEvent &event = m_events.at(row);
+        if (event.isVirtual())
+            continue;
+        switch (event.type) {
+        case TimelineEvent::DateDivider:
+        case TimelineEvent::ReadMarker:
+        case TimelineEvent::TimelineStart:
+        case TimelineEvent::StateChange:
+        case TimelineEvent::CallEvent:
+            continue;
+        default:
+            break;
+        }
+        const QModelIndex idx = index(row);
+        const QString body = data(idx, BodyRole).toString();
+        const QString formatted = data(idx, FormattedBodyRole).toString();
+        if (body.isEmpty() && formatted.isEmpty())
+            continue;
+        out.append(QVariantMap{
+            { QStringLiteral("eventId"), event.eventId },
+            { QStringLiteral("sender"),
+              data(idx, SenderDisplayNameRole).toString() },
+            { QStringLiteral("timestampMs"),
+              event.timestamp.toMSecsSinceEpoch() },
+            { QStringLiteral("body"), body },
+            { QStringLiteral("formattedBody"), formatted },
+            { QStringLiteral("edited"), event.edited },
+            { QStringLiteral("redacted"), event.redacted },
+            { QStringLiteral("type"), static_cast<int>(event.type) },
+            { QStringLiteral("permalink"), messagePermalink(event.eventId) },
+        });
+    }
+    return out;
+}
+
 QVariantMap TimelineModel::messageDetails(const QString &eventId) const
 {
     const auto *event = eventForId(eventId);

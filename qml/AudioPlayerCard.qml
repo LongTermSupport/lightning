@@ -159,6 +159,28 @@ Rectangle {
         root.voice.play(root.eventId, root.roomId, root.mediaKey,
                         root.meta(ms))
     }
+    readonly property var bookmarks: {
+        // Re-evaluated when the controller's bookmark store changes.
+        var revision = app.playback.mediaBookmarksRevision
+        return root.roomId.length > 0 && root.eventId.length > 0
+            ? app.playback.mediaBookmarks(root.roomId, root.eventId) : []
+    }
+    function addBookmark() {
+        if (!root.isCurrent || root.liveDuration <= 0)
+            return
+        app.playback.addMediaBookmark(root.roomId, root.eventId,
+                                      root.voice.position,
+                                      root.voice.duration, "")
+    }
+    function jumpToBookmark(index) {
+        var ms = app.playback.mediaBookmarkPosition(
+                    root.roomId, root.eventId, index, root.liveDuration)
+        if (ms >= 0)
+            root.seekTo(ms)
+    }
+    function removeBookmark(index) {
+        app.playback.removeMediaBookmark(root.roomId, root.eventId, index)
+    }
     function setRate(rate) {
         if (root.isVoice)
             app.settings.voicePlaybackRate = rate
@@ -265,7 +287,7 @@ Rectangle {
         anchors.margins: 6
         anchors.leftMargin: root.inBubble ? 0 : 6
         anchors.rightMargin: root.inBubble ? 0 : 6
-        columns: 6
+        columns: 7
         columnSpacing: 8
         rowSpacing: 6
 
@@ -561,10 +583,85 @@ Rectangle {
             }
         }
         IconButton {
+            id: audioBookmarkButton
+            objectName: "audioBookmarkButton"
+            Layout.alignment: cardGrid.big ? Qt.AlignVCenter : Qt.AlignTop
+            Layout.row: cardGrid.ctlRow
+            Layout.column: 5
+            iconName: "bookmark"
+            iconSize: 15
+            implicitWidth: 24; implicitHeight: 24
+            visible: root.roomId.length > 0 && root.eventId.length > 0
+            enabled: root.isCurrent && root.liveDuration > 0
+            focusPolicy: Qt.TabFocus
+            Accessible.role: Accessible.Button
+            readonly property string actionLabel:
+                qsTr("Bookmarks, %1 saved").arg(root.bookmarks.length)
+            Accessible.name: actionLabel
+            ToolTip.text: qsTr("Bookmarks")
+            ToolTip.visible: hovered
+            ToolTip.delay: 600
+            property AppMenu bookmarkMenu: null
+            onClicked: {
+                if (!bookmarkMenu)
+                    bookmarkMenu = bookmarkMenuComponent.createObject(
+                                audioBookmarkButton)
+                bookmarkMenu.popup()
+            }
+            Keys.onReturnPressed: (event) => {
+                event.accepted = true
+                if (enabled) clicked()
+            }
+            Keys.onEnterPressed: (event) => {
+                event.accepted = true
+                if (enabled) clicked()
+            }
+            Component {
+                id: bookmarkMenuComponent
+                AppMenu {
+                    objectName: "audioBookmarkMenu"
+                    menuWidth: 220
+                    AppMenuItem {
+                        objectName: "audioAddBookmark"
+                        enabled: root.isCurrent && root.liveDuration > 0
+                        text: qsTr("Bookmark this position (%1)").arg(
+                                  root.formatPosition(root.livePosition))
+                        iconName: "bookmark"
+                        onTriggered: root.addBookmark()
+                    }
+                    AppMenuSeparator { visible: root.bookmarks.length > 0 }
+                    Repeater {
+                        model: root.bookmarks
+                        AppMenuItem {
+                            required property int index
+                            required property var modelData
+                            text: qsTr("Jump to %1").arg(
+                                      root.formatPosition(
+                                          modelData.positionMs))
+                            onTriggered: root.jumpToBookmark(index)
+                        }
+                    }
+                    AppMenuSeparator { visible: root.bookmarks.length > 0 }
+                    Repeater {
+                        model: root.bookmarks
+                        AppMenuItem {
+                            required property int index
+                            required property var modelData
+                            text: qsTr("Remove bookmark at %1").arg(
+                                      root.formatPosition(
+                                          modelData.positionMs))
+                            iconName: "delete"
+                            onTriggered: root.removeBookmark(index)
+                        }
+                    }
+                }
+            }
+        }
+        IconButton {
             objectName: "audioSaveButton"
             Layout.alignment: cardGrid.big ? Qt.AlignVCenter : Qt.AlignTop
             Layout.row: cardGrid.ctlRow
-            Layout.column: cardGrid.big ? 4 : 5 - cardGrid.colShift
+            Layout.column: 6
             iconName: "download"
             iconSize: 15
             implicitWidth: 24; implicitHeight: 24

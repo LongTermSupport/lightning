@@ -736,6 +736,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_reminders = std::make_unique<RemindersController>(this);
     m_roomCards->setReminders(m_reminders.get());
     m_followUps = std::make_unique<FollowUpController>(this);
+    m_roomKnowledge = std::make_unique<RoomKnowledgeController>(this);
     m_followUps->setRoomNameSource([this](const QString &roomId) {
         return m_client ? m_client->roomInfo(roomId).name : QString();
     });
@@ -1260,6 +1261,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 m_messageSearch->closeSavedSearches();
                 m_savedMessages->closeMetaStore();
                 m_meetingNotes->close();
+                m_roomKnowledge->close();
+                m_playback->closeMediaBookmarks();
                 m_notifications->clearPendingFor(QString());
                 m_inviteNotices.clear();
                 m_inviteNoticeTimer.stop();
@@ -2184,6 +2187,7 @@ true, ringSeconds, acceptOffered,
     connect(m_client.get(), &MatrixClient::eventRedacted, this,
             [this](const QString &roomId, const QString &eventId) {
         m_voicePlayback->handleRedaction(roomId, eventId);
+        m_playback->forgetMediaBookmarks(roomId, eventId);
         if (m_voicePlayback->active() && m_voicePlayback->roomId() == roomId) {
             QVariantList queue = m_voicePlayback->upNext();
             const auto before = queue.size();
@@ -2256,8 +2260,10 @@ true, ringSeconds, acceptOffered,
         const QString eventId = m_voicePlayback->eventId();
         const QString roomId = m_voicePlayback->roomId();
         if (m_timeline->isEventRedacted(roomId, eventId)
-            || m_thread->model()->isEventRedacted(roomId, eventId))
+            || m_thread->model()->isEventRedacted(roomId, eventId)) {
             m_voicePlayback->handleRedaction(roomId, eventId);
+            m_playback->forgetMediaBookmarks(roomId, eventId);
+        }
     };
     for (TimelineModel *model : { m_timeline.get(), m_thread->model() }) {
         connect(model, &QAbstractItemModel::dataChanged, this,
@@ -6921,6 +6927,11 @@ void AppController::onLoginSucceeded()
         matrix::app_data::savedMessageMetaFile(m_sessionAccountRoot));
     m_meetingNotes->openFor(
         matrix::app_data::meetingNotesFile(m_sessionAccountRoot));
+    m_roomKnowledge->setClient(m_client.get());
+    m_roomKnowledge->openFor(
+        matrix::app_data::roomKnowledgeFile(m_sessionAccountRoot));
+    m_playback->openMediaBookmarksFor(
+        matrix::app_data::mediaBookmarksFile(m_sessionAccountRoot));
     if (m_roomList) {
         const auto remembered = m_bridgeLabels.positiveLabels();
         for (auto it = remembered.constBegin(); it != remembered.constEnd();
@@ -7855,6 +7866,8 @@ constexpr AccountFileFn kAccountFiles[] = {
     &matrix::app_data::savedSearchesFile,
     &matrix::app_data::savedMessageMetaFile,
     &matrix::app_data::meetingNotesFile,
+    &matrix::app_data::mediaBookmarksFile,
+    &matrix::app_data::roomKnowledgeFile,
 };
 }
 
@@ -7883,6 +7896,8 @@ void AppController::removeSignedOutAccountFiles(const QString &userId)
     m_messageSearch->closeSavedSearches();
     m_savedMessages->closeMetaStore();
     m_meetingNotes->close();
+    m_roomKnowledge->close();
+    m_playback->closeMediaBookmarks();
     const QString recorded = accountRootFor(userId);
     int deleted = 0;
     int failed = 0;
@@ -8000,6 +8015,12 @@ bool AppController::removeAccountLocalStateFiles(
     if (m_meetingNotes->filePath()
         == matrix::app_data::meetingNotesFile(identity.accountRoot))
         m_meetingNotes->close();
+    if (m_playback->mediaBookmarksPath()
+        == matrix::app_data::mediaBookmarksFile(identity.accountRoot))
+        m_playback->closeMediaBookmarks();
+    if (m_roomKnowledge->filePath()
+        == matrix::app_data::roomKnowledgeFile(identity.accountRoot))
+        m_roomKnowledge->close();
     if (!BridgeLabelStore::removeStore(bridgeFile)) {
         qCWarning(lcApp) << "removing account bridge badge store FAILED"
                          << "slug=" << identity.slug;
