@@ -55,6 +55,7 @@ constexpr const char *kComponents[] = {
     "CallPipWindow",
     "CallDeviceMenu",
     "CallDeviceSettings",
+    "CallPreflightPanel",
     "CallQualitySettings",
     "NotificationRulesSettings",
     "AudioLevelBar",

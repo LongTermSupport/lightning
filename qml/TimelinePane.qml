@@ -1008,6 +1008,12 @@ Rectangle {
         parent: Overlay.overlay
     }
 
+    CallPreflightPanel {
+        id: callPreflightPanel
+        objectName: "callPreflightPanelHost"
+        roomId: app.currentRoomId
+    }
+
     JumpToDateDialog {
         id: jumpToDateDialog
         parent: Overlay.overlay
@@ -1610,6 +1616,9 @@ Rectangle {
                     CallFormatMenu {
                         id: callFormatMenu
                         roomId: app.currentRoomId
+                        onPreflightRequested: Qt.callLater(function () {
+                            callPreflightPanel.open()
+                        })
                     }
                     AppMenu {
                         id: roomHeaderOverflowMenu

@@ -1431,6 +1431,15 @@ OpenID token's expiry.
   form is parsed but never sent: matrix-sdk 0.18 cannot send sticky events),
   and a Jitsi widget, which is a room widget opened in the browser and not a
   call this app places, so the menu does not list it.
+- **Call preflight.** The call menu's "Check camera and microphone…" opens a
+  pre-join panel: the room's call lane and an on-demand homeserver discovery
+  read, the existing microphone level/loopback test and output test sound,
+  and a local camera preview. It never joins or publishes, and it changes no
+  call encryption or transport; the only traffic is the existing RTC service
+  discovery and room-state read. Closing the panel — or starting a call —
+  stops the microphone test, the tone and the camera capture. The preview
+  uses the call's direct/portal route selection, and a chosen camera that is
+  missing is refused rather than replaced by the default.
 - **Screen sharing per platform.** Linux goes through the xdg-desktop-portal,
   which owns its own picker and hands back a PipeWire node — Lightning
   enumerates nothing there. Windows and macOS have no such broker, so

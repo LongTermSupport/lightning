@@ -4417,6 +4417,9 @@ void AppController::enableCallMediaEngine()
                 });
         groupCamera->refreshCapability();
         m_groupCall->setCameraPortal(groupCamera);
+        auto *preflightCamera = new CameraPortal(this);
+        preflightCamera->refreshCapability();
+        m_audioTester->setCameraPortal(preflightCamera);
         qCInfo(lcApp) << "group-call media engine active (webrtcbin/SFU)";
     } else {
         qCInfo(lcApp) << "group-call media engine unavailable:" << sfuWhyNot;
