@@ -234,7 +234,8 @@ private Q_SLOTS:
         toggleFormat(&doc, 0, 0, QStringLiteral("heading"));
         QCOMPARE(doc.begin().blockFormat().headingLevel(), 0);
         const Composed c = compose(doc);
-        QCOMPARE(c.html, QStringLiteral("<p>Announcement</p>"));
+        // A plain paragraph is not formatting: no html is emitted at all.
+        QVERIFY(c.html.isEmpty());
         QCOMPARE(c.plainBody, QStringLiteral("Announcement"));
     }
 

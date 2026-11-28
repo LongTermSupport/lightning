@@ -2205,16 +2205,16 @@ Item {
                         ToolTip.delay: 500
                         onClicked: root.applyFormat("orderedlist")
                     }
-                    IconButton {
+                    AppButton {
                         objectName: "composerFormat_heading"
                         visible: !root.tightToolbarRow
-                        opacity: root.richMode ? 1 : 0.35
-                        implicitWidth: 28; implicitHeight: 28
-                        radius: AppTheme.radiusControl
-                        iconName: "format_size"
-                        iconSize: 18
+                        opacity: root.richMode ? 1 : 0
+                        Accessible.ignored: !root.richMode
+                        kind: "ghost"
+                        size: "sm"
+                        minWidth: 0
+                        text: "H1"
                         enabled: root.richMode && app.currentRoomId !== ""
-                        active: root.formatFlags["heading"] === 1
                         Accessible.name: qsTr("Heading")
                         ToolTip.text: Accessible.name
                         ToolTip.visible: hovered

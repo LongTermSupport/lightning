@@ -196,8 +196,9 @@ Dialog {
                     Accessible.name:
                         targetRow.addressLine === targetRow.visibleName
                         ? targetRow.visibleName
-                        : qsTr("%1 (%2)").arg(targetRow.visibleName,
-                                              targetRow.addressLine)
+                        : qsTr("%1 (%2)")
+                              .arg(targetRow.visibleName)
+                              .arg(targetRow.addressLine)
                     Accessible.onPressAction: forwardButton.clicked()
 
                     RowLayout {
