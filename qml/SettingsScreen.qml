@@ -687,6 +687,11 @@ Item {
           keywords: QT_TR_NOOP("video audio voice preload prefetch download size megabytes data disk instant play"),
           section: "privacy", breadcrumb: qsTr("Privacy & security · Media"),
           anchor: "videoPrefetchCheck" },
+        { title: qsTr("Use less data for media"),
+          keywords: QT_TR_NOOP("low bandwidth data metered mobile profile media "
+                         + "preview animated gif video preload save"),
+          section: "privacy", breadcrumb: qsTr("Privacy & security · Media"),
+          anchor: "lowBandwidthProfilePane" },
         { title: qsTr("Spoiler blur"),
           keywords: QT_TR_NOOP("spoiler blur hidden image video msc4193"),
           section: "privacy", breadcrumb: qsTr("Privacy & security · Media"),
@@ -1055,6 +1060,8 @@ Item {
               anchors: ["autoPreviewCheck"] },
             { label: qsTr("Media and downloads"),
               anchors: ["keepMediaOnDeviceCheck"] },
+            { label: qsTr("Storage on this device"),
+              anchors: ["storageDashboardPane"] },
             { label: qsTr("Encryption"),
               anchors: ["cryptoHealthSummary", "privacyStorageFactsCard"] },
             { label: qsTr("Recovery key"),
@@ -6761,6 +6768,11 @@ Item {
                                     }
                                 }
 
+                                LowBandwidthProfileCard {
+                                    objectName: "lowBandwidthProfileSection"
+                                    Layout.topMargin: AppTheme.spacing4
+                                }
+
                                 Label {
                                     font.pixelSize: AppTheme.textBody
                                     objectName: "spoilerBlurLabel"
@@ -9244,6 +9256,11 @@ Item {
                                     text: qsTr("E2EE status: %1").arg(app.crypto.statusString)
                                 }
                             }
+                        }
+
+                        StorageDashboardCard {
+                            objectName: "storageDashboardSection"
+                            Layout.fillWidth: true
                         }
 
                         SettingsCard {

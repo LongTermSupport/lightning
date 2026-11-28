@@ -97,6 +97,8 @@ constexpr auto kGifAutoplay         = "gif/autoplay";
 constexpr auto kGifSafeSearch       = "gif/safeSearch";
 constexpr auto kGifStoreRecent      = "gif/storeRecent";
 constexpr auto kVideoPrefetchEnabled = "media/videoPrefetchEnabled";
+constexpr auto kLowBandwidthMedia = "media/lowBandwidthMedia";
+constexpr auto kLowBandwidthMediaSnapshot = "media/lowBandwidthMediaSnapshot";
 constexpr auto kPrefetchDecoupledMarker = "media/prefetchDecoupledFromAnimation";
 constexpr auto kVideoPrefetchMaxMb  = "media/videoPrefetchMaxMb";
 constexpr auto kPauseOnDeviceLoss   = "media/pauseOnDeviceLoss";
@@ -3593,6 +3595,7 @@ void SettingsManager::setAutoLoadLinkPreviews(bool v)
     if (autoLoadLinkPreviews() == v)
         return;
     m_store->setValue(kPreviewsUnencrypted, v);
+    noteLowBandwidthChoice(QStringLiteral("autoLoadLinkPreviews"), v);
     Q_EMIT autoLoadLinkPreviewsChanged();
 }
 
@@ -3619,6 +3622,7 @@ void SettingsManager::setAnimateGifPreviews(bool v)
     if (animateGifPreviews() == v)
         return;
     m_store->setValue(kPreviewsAnimateGifs, v);
+    noteLowBandwidthChoice(QStringLiteral("animateGifPreviews"), v);
     Q_EMIT animateGifPreviewsChanged();
 }
 
@@ -3632,6 +3636,7 @@ void SettingsManager::setShowLinkMediaInline(bool v)
     if (showLinkMediaInline() == v)
         return;
     m_store->setValue(kPreviewsInlineMedia, v);
+    noteLowBandwidthChoice(QStringLiteral("showLinkMediaInline"), v);
     Q_EMIT showLinkMediaInlineChanged();
 }
 
@@ -4338,6 +4343,7 @@ void SettingsManager::setGifAutoplay(int mode)
     if (m_store->value(kGifAutoplay).isValid() && gifAutoplay() == clamped)
         return;
     m_store->setValue(kGifAutoplay, clamped);
+    noteLowBandwidthChoice(QStringLiteral("gifAutoplay"), clamped);
     Q_EMIT gifAutoplayChanged();
 }
 
@@ -4379,6 +4385,7 @@ void SettingsManager::setVideoPrefetchEnabled(bool v)
     if (videoPrefetchEnabled() == v)
         return;
     m_store->setValue(kVideoPrefetchEnabled, v);
+    noteLowBandwidthChoice(QStringLiteral("videoPrefetchEnabled"), v);
     Q_EMIT videoPrefetchEnabledChanged();
 }
 
@@ -4419,6 +4426,69 @@ void SettingsManager::setVoiceLevelVolume(bool v)
         return;
     m_store->setValue(kVoiceLevelVolume, v);
     Q_EMIT voiceLevelVolumeChanged();
+}
+
+bool SettingsManager::lowBandwidthMedia() const
+{
+    return m_store->value(kLowBandwidthMedia, false).toBool();
+}
+
+void SettingsManager::setLowBandwidthMedia(bool on)
+{
+    if (lowBandwidthMedia() == on)
+        return;
+    m_store->setValue(kLowBandwidthMedia, on);
+    if (on) {
+        QVariantMap snapshot;
+        snapshot.insert(QStringLiteral("autoLoadLinkPreviews"), autoLoadLinkPreviews());
+        snapshot.insert(QStringLiteral("showLinkMediaInline"), showLinkMediaInline());
+        snapshot.insert(QStringLiteral("animateGifPreviews"), animateGifPreviews());
+        snapshot.insert(QStringLiteral("gifAutoplay"), gifAutoplay());
+        snapshot.insert(QStringLiteral("videoPrefetchEnabled"), videoPrefetchEnabled());
+        m_store->setValue(kLowBandwidthMediaSnapshot, snapshot);
+        applyLowBandwidthProfile();
+    } else {
+        restoreLowBandwidthSnapshot();
+        m_store->remove(kLowBandwidthMediaSnapshot);
+    }
+    Q_EMIT lowBandwidthMediaChanged();
+}
+
+void SettingsManager::applyLowBandwidthProfile()
+{
+    m_lowBandwidthApplying = true;
+    setAutoLoadLinkPreviews(false);
+    setShowLinkMediaInline(false);
+    setAnimateGifPreviews(false);
+    setGifAutoplay(2);
+    setVideoPrefetchEnabled(false);
+    m_lowBandwidthApplying = false;
+}
+
+void SettingsManager::restoreLowBandwidthSnapshot()
+{
+    const QVariantMap snapshot = m_store->value(kLowBandwidthMediaSnapshot).toMap();
+    m_lowBandwidthApplying = true;
+    if (snapshot.contains(QStringLiteral("autoLoadLinkPreviews")))
+        setAutoLoadLinkPreviews(snapshot.value(QStringLiteral("autoLoadLinkPreviews")).toBool());
+    if (snapshot.contains(QStringLiteral("showLinkMediaInline")))
+        setShowLinkMediaInline(snapshot.value(QStringLiteral("showLinkMediaInline")).toBool());
+    if (snapshot.contains(QStringLiteral("animateGifPreviews")))
+        setAnimateGifPreviews(snapshot.value(QStringLiteral("animateGifPreviews")).toBool());
+    if (snapshot.contains(QStringLiteral("gifAutoplay")))
+        setGifAutoplay(snapshot.value(QStringLiteral("gifAutoplay")).toInt());
+    if (snapshot.contains(QStringLiteral("videoPrefetchEnabled")))
+        setVideoPrefetchEnabled(snapshot.value(QStringLiteral("videoPrefetchEnabled")).toBool());
+    m_lowBandwidthApplying = false;
+}
+
+void SettingsManager::noteLowBandwidthChoice(const QString &key, const QVariant &value)
+{
+    if (m_lowBandwidthApplying || !lowBandwidthMedia())
+        return;
+    QVariantMap snapshot = m_store->value(kLowBandwidthMediaSnapshot).toMap();
+    snapshot.insert(key, value);
+    m_store->setValue(kLowBandwidthMediaSnapshot, snapshot);
 }
 
 int SettingsManager::videoPrefetchMaxMb() const

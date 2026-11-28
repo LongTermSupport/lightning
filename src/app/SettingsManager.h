@@ -252,6 +252,9 @@ class SettingsManager : public QObject
     Q_PROPERTY(bool videoPrefetchEnabled READ videoPrefetchEnabled
                    WRITE setVideoPrefetchEnabled
                    NOTIFY videoPrefetchEnabledChanged)
+    Q_PROPERTY(bool lowBandwidthMedia READ lowBandwidthMedia
+                   WRITE setLowBandwidthMedia
+                   NOTIFY lowBandwidthMediaChanged)
     Q_PROPERTY(int videoPrefetchMaxMb READ videoPrefetchMaxMb
                    WRITE setVideoPrefetchMaxMb NOTIFY videoPrefetchMaxMbChanged)
     Q_PROPERTY(int videoPrefetchMinMb READ videoPrefetchMinMb CONSTANT)
@@ -771,6 +774,8 @@ public:
     bool storeRecentGifs() const;
     bool videoPrefetchEnabled() const;
     void setVideoPrefetchEnabled(bool v);
+    bool lowBandwidthMedia() const;
+    void setLowBandwidthMedia(bool v);
     int videoPrefetchMaxMb() const;
     void setVideoPrefetchMaxMb(int mb);
     // 0-100; how far a spoiler cover blurs its media.
@@ -1176,6 +1181,7 @@ Q_SIGNALS:
     void pauseOnDeviceLossChanged();
     void voiceSkipSilenceChanged();
     void voiceLevelVolumeChanged();
+    void lowBandwidthMediaChanged();
     void spoilerBlurStrengthChanged();
     void gifPreferredProviderChanged();
     void showRoomActivityChanged();
@@ -1252,6 +1258,10 @@ private:
     void migrateLegacySessionRecord();
     void migratePrefetchFromAnimation();
     void migrateComposerModeToMarkdown();
+    void applyLowBandwidthProfile();
+    void restoreLowBandwidthSnapshot();
+    void noteLowBandwidthChoice(const QString &key, const QVariant &value);
+    bool m_lowBandwidthApplying = false;
     QSet<QString> pendingSignInStorePaths();
     void dropPendingSignInsNaming(const QString &storePath);
     QString keyringInstallId();

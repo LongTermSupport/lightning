@@ -928,6 +928,8 @@ set(APP_SOURCES
     src/app/FileLauncher.cpp
     src/app/DownloadsController.h
     src/app/DownloadsController.cpp
+    src/app/StorageController.h
+    src/app/StorageController.cpp
     src/media/MediaBridge.h
     src/media/MediaBridge.cpp
     src/media/PlayableFileWriter.h
@@ -1371,6 +1373,8 @@ set(APP_QML_FILES
     qml/ChatBackgroundSettings.qml
     qml/SettingsBackupSection.qml
     qml/MediaPreviewSettings.qml
+    qml/LowBandwidthProfileCard.qml
+    qml/StorageDashboardCard.qml
     qml/NetworkRouteSettings.qml
     qml/ChatBackgroundDialog.qml
     qml/ThemedSurface.qml
@@ -5192,6 +5196,19 @@ if(BUILD_TESTING)
     set_tests_properties(settings-backup-section-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # The low-bandwidth media profile switch and the storage dashboard cards:
+    # the switch applies and restores the bundled media choices; the dashboard
+    # offers Clean only where deletion is safe.
+    qt_add_executable(settings-media-cards-qml-test
+        tests/SettingsMediaCardsQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(settings-media-cards-qml-test)
+    target_link_libraries(settings-media-cards-qml-test PRIVATE Qt6::Test)
+    add_test(NAME settings-media-cards-qml COMMAND settings-media-cards-qml-test)
+    set_tests_properties(settings-media-cards-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # Notifications page, account half: push-rule settings, the troubleshooter
     # and the real QML section against the real controller.
     qt_add_executable(push-rules-test
@@ -7486,6 +7503,16 @@ if(BUILD_TESTING)
     target_link_libraries(downloads-controller-test
         PRIVATE lightning-app-testlib Qt6::Test)
     add_test(NAME downloads-controller COMMAND downloads-controller-test)
+
+    # Storage dashboard: measured per-purpose byte totals, cleanup that frees
+    # only what the app may delete and never the account root or downloads.
+    qt_add_executable(storage-controller-test
+        tests/StorageControllerTest.cpp
+    )
+    target_include_directories(storage-controller-test PRIVATE src)
+    target_link_libraries(storage-controller-test
+        PRIVATE lightning-app-testlib Qt6::Test)
+    add_test(NAME storage-controller COMMAND storage-controller-test)
 
     # No QtQuick.Dialogs chooser in the QML tree; every chooser goes through
     # app.files; the downloads card offers Open only where allowed.
