@@ -68,12 +68,21 @@ FocusScope {
         audioTracks.length > 1 || subtitleTracks.length > 0
     // The FFmpeg backend emits no activeTracksChanged, neither for a pick nor
     // on load, so the menu reads the pick and re-reads on tracksChanged.
-    readonly property int shownAudioTrack: trackIntent.audio >= 0
-        ? trackIntent.audio
-        : (player && audioTracks.length > 0 ? player.activeAudioTrack : -1)
-    readonly property int shownSubtitleTrack: trackIntent.subtitle >= -1
-        ? trackIntent.subtitle
-        : (player && subtitleTracks.length >= 0 ? player.activeSubtitleTrack : -1)
+    // trackRevision makes it re-read once more after the reset's direct set.
+    readonly property int shownAudioTrack: {
+        var revision = trackRevision
+        return trackIntent.audio >= 0
+            ? trackIntent.audio
+            : (player && audioTracks.length > 0 ? player.activeAudioTrack : -1)
+    }
+    readonly property int shownSubtitleTrack: {
+        var revision = trackRevision
+        return trackIntent.subtitle >= -1
+            ? trackIntent.subtitle
+            : (player && subtitleTracks.length >= 0
+               ? player.activeSubtitleTrack : -1)
+    }
+    property int trackRevision: 0
     property int reapplyBudget: 0
     function reapplyTracks() {
         if (!player || player.mediaStatus === MediaPlayer.NoMedia
@@ -611,14 +620,16 @@ FocusScope {
                         bar.trackIntent.subtitle = modelData.index
                         bar.player.activeSubtitleTrack = modelData.index
                     } else if (modelData.kind === "reset") {
-                        // The intent falls back to "not picked", which is also
-                        // what rememberVideoTracks stores, so the pick is
-                        // forgotten and the container defaults take over.
+                        // "Not picked" is also what rememberVideoTracks
+                        // stores, so the pick is forgotten and the container
+                        // defaults take over. Clearing the intent first keeps
+                        // a notifying backend from re-applying the old pick.
                         bar.trackIntent.audio = -1
                         bar.trackIntent.subtitle = -2
                         if (bar.audioTracks.length > 1)
                             bar.player.activeAudioTrack = 0
                         bar.player.activeSubtitleTrack = -1
+                        ++bar.trackRevision
                     }
                     bar.reapplyTracks()
                 }
