@@ -558,6 +558,9 @@ private slots:
         openSection(QStringLiteral("shortcuts"));
         auto *card = item("shortcutPracticeCard");
         QVERIFY2(card, "the shortcut practice card is missing");
+        const auto stopPractice = qScopeGuard([&] {
+            QMetaObject::invokeMethod(card, "stop");
+        });
         auto *shortcuts = m_controller->shortcuts();
         QCOMPARE(shortcuts->sequenceFor(QStringLiteral("nav.quickSwitcher")),
                  QStringLiteral("Ctrl+K"));
@@ -600,6 +603,9 @@ private slots:
         openSection(QStringLiteral("shortcuts"));
         auto *card = item("shortcutPracticeCard");
         QVERIFY(card);
+        const auto stopPractice = qScopeGuard([&] {
+            QMetaObject::invokeMethod(card, "stop");
+        });
         QVERIFY(QMetaObject::invokeMethod(card, "start"));
         QTRY_VERIFY(card->hasActiveFocus());
         const QString expected = card->property("currentAction").toString();

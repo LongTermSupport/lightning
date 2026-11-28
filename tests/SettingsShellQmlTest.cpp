@@ -1995,7 +1995,25 @@ private slots:
     {
         openSection(QStringLiteral("layout"));
         auto *settings = m_controller->settings();
-        const int preset = settings->layoutPreset();
+        const int preset0 = settings->layoutPreset();
+        const int layout0 = settings->messageLayout();
+        const int spacing0 = settings->messageSpacing();
+        const bool collapse0 = settings->collapseEmbeds();
+        const int nav0 = settings->roomNavigationLayout();
+        const bool rail0 = settings->spacesRailVisible();
+        const bool list0 = settings->roomListVisible();
+        const bool pip0 = settings->callPictureInPicture();
+        const auto restore = qScopeGuard([&] {
+            settings->setMessageLayout(layout0);
+            settings->setMessageSpacing(spacing0);
+            settings->setCollapseEmbeds(collapse0);
+            settings->setRoomNavigationLayout(nav0);
+            settings->setSpacesRailVisible(rail0);
+            settings->setRoomListVisible(list0);
+            settings->setCallPictureInPicture(pip0);
+            settings->setLayoutPreset(preset0);
+            openSection(QStringLiteral("appearance"));
+        });
         settings->setLayoutPreset(SettingsManager::kLayoutPresetLightning);
         settings->setMessageLayout(1);
         settings->setMessageSpacing(SettingsManager::kSpacingRoomy);
@@ -2039,9 +2057,6 @@ private slots:
         QCoreApplication::processEvents();
         QCOMPARE(settings->roomListVisible(), true);
         QCOMPARE(settings->callPictureInPicture(), false);
-
-        settings->setLayoutPreset(preset);
-        openSection(QStringLiteral("appearance"));
     }
 
     void starterLayoutsAreFindableInSettingsSearch()
