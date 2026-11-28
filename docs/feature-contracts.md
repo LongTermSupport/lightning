@@ -2150,9 +2150,8 @@ advice) by `rust/src/profilefields.rs` and `ProfileFieldsManager`
   quality, undecryptable media and unsupported video codec. A local mute offers
   Unmute; a technical fault offers Copy diagnostics, never an action that
   pretends to fix someone else's device.
-- The copied report carries states, connection quality and packet-loss counters
-  only. It contains no display names, user or room ids, keys, tokens, SDP or
-  stream identifiers.
+- The copied report carries states and connection quality only. It contains no
+  display names, user or room ids, keys, tokens, SDP or stream identifiers.
 
 ### The hover action bar and the call popout (2026-09-05)
 
