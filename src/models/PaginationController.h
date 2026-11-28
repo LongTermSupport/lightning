@@ -282,6 +282,8 @@ private:
 
     NavigationPurpose m_navigationPurpose = NavigationPurpose::None;
     QString m_navigationEventId;
+    // A search hit can arrive before the target room's timeline exists.
+    bool m_navigationAwaitingReady = false;
     int m_navigationBatches = 0;
     QString m_highlightedEventId;
     QString m_navigationMessage;

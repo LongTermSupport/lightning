@@ -206,7 +206,10 @@ Rectangle {
 
     function activateResult(index) {
         var row = app.messageSearch.rowAt(index)
-        if (row.eventId) root.jumpToEventRequested(row.eventId)
+        if (!row.eventId)
+            return
+        root.closeRequested()
+        root.jumpToEventRequested(row.eventId)
     }
 
     ColumnLayout {
@@ -458,6 +461,20 @@ Rectangle {
                                 font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
                                 elide: Label.ElideMiddle
                             }
+                        }
+                    }
+                    TapHandler {
+                        acceptedButtons: Qt.RightButton
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                        onTapped: resultMenu.popup()
+                    }
+                    AppMenu {
+                        id: resultMenu
+                        objectName: "roomSearchResultMenu"
+                        AppMenuItem {
+                            objectName: "roomSearchResultViewInChat"
+                            text: qsTr("View in chat")
+                            onTriggered: root.activateResult(resultDelegate.index)
                         }
                     }
                 }

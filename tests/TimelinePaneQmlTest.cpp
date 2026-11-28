@@ -10848,6 +10848,119 @@ false);
         QCOMPARE(hint->property("text").toString(), localHint);
     }
 
+    void clickingASearchResultNotInTheLoadedTimelineShowsItInTheChat()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller,0).isEmpty());
+        const QString roomId = QStringLiteral("!general:mock.local");
+        const auto events = textFixture(roomId, 12, QStringLiteral("sr"),
+                                        QStringLiteral("recent body"));
+        TimelineEvent older;
+        older.eventId = QStringLiteral("$older-search-hit:mock.local");
+        older.itemId = QStringLiteral("uid-older-search-hit");
+        older.roomId = roomId;
+        older.sender = QStringLiteral("@alice:mock.local");
+        older.senderDisplayName = QStringLiteral("Alice");
+        older.body = QStringLiteral("needle zephyrine in an older message");
+        older.timestamp = events.first().timestamp.addSecs(-3600);
+        older.type = TimelineEvent::TextMessage;
+        older.status = TimelineEvent::Sent;
+
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QQuickItem *root = paneWithEvents(controller, engine, window, roomId,
+                                          events, 1, 600, &timeline);
+        QVERIFY(root != nullptr);
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        mock->setPaginationDelayForTest(0);
+        mock->setPaginationChunkForTest({ older });
+        mock->mockSearchResults = { QVariantMap{
+            { QStringLiteral("eventId"), older.eventId },
+            { QStringLiteral("roomId"), roomId },
+            { QStringLiteral("sender"), older.sender },
+            { QStringLiteral("senderDisplayName"), older.senderDisplayName },
+            { QStringLiteral("body"), older.body },
+            { QStringLiteral("msgtype"), QStringLiteral("m.text") },
+            { QStringLiteral("timestampMs"),
+              older.timestamp.toMSecsSinceEpoch() },
+        } };
+
+        // Below 581 px the search takes the whole pane, so a jump it does not
+        // dismiss is a jump nobody sees.
+        window.resize(560, 640);
+        root->setSize(QSizeF(560, 640));
+        QCoreApplication::processEvents();
+        QTest::qWait(60);
+
+        auto *panel = root->findChild<QQuickItem *>(
+            QStringLiteral("roomSearchPanel"));
+        QVERIFY(panel != nullptr);
+        panel->setProperty("preferredSource", QStringLiteral("server"));
+        QVERIFY(QMetaObject::invokeMethod(root, "toggleSearchPanel"));
+        QTRY_VERIFY(panel->isVisible());
+        QTRY_COMPARE(controller.messageSearch()->source(),
+                     QStringLiteral("server"));
+        auto *roomColumn = root->findChild<QQuickItem *>(
+            QStringLiteral("roomColumn"));
+        QVERIFY(roomColumn != nullptr);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            !roomColumn->isVisible(),
+            "the fixture is wide enough for search to sit beside the timeline",
+            2000);
+
+        controller.messageSearch()->setQuery(QStringLiteral("zephyrine"));
+        controller.messageSearch()->search();
+        QTRY_COMPARE(controller.messageSearch()->rowCount({}), 1);
+        QCOMPARE(controller.timeline()->rowForStableId(older.eventId), -1);
+
+        auto *list = panel->findChild<QQuickItem *>(
+            QStringLiteral("roomSearchResultsList"));
+        QVERIFY(list != nullptr);
+        QQuickItem *row = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(list, "itemAtIndex",
+                                          Q_RETURN_ARG(QQuickItem *, row),
+                                          Q_ARG(int, 0)));
+        QVERIFY(row != nullptr);
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier,
+                          row->mapToScene(QPointF(row->width() / 2,
+                                                 row->height() / 2)).toPoint());
+
+        QTRY_VERIFY2(!root->property("searchOpen").toBool(),
+                     "the search pane stayed over the message it was asked to show");
+        QTRY_VERIFY(roomColumn->isVisible());
+        QTRY_COMPARE_WITH_TIMEOUT(controller.pagination()->highlightedEventId(),
+                                  older.eventId, 5000);
+        QVERIFY(controller.timeline()->rowForStableId(older.eventId) >= 0);
+
+        // The row's context menu offers the same jump.
+        QVERIFY(root->setProperty("searchOpen", true));
+        QTRY_VERIFY(panel->isVisible());
+        QTRY_COMPARE(controller.messageSearch()->rowCount({}), 1);
+        row = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(list, "itemAtIndex",
+                                          Q_RETURN_ARG(QQuickItem *, row),
+                                          Q_ARG(int, 0)));
+        QVERIFY(row != nullptr);
+        QTest::mouseClick(&window, Qt::RightButton, Qt::NoModifier,
+                          row->mapToScene(QPointF(row->width() / 2,
+                                                 row->height() / 2)).toPoint());
+        QObject *menu = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (menu = root->findChild<QObject *>(
+                 QStringLiteral("roomSearchResultMenu"))) != nullptr
+                && menu->property("visible").toBool(), 2000);
+        auto *viewInChat = root->findChild<QObject *>(
+            QStringLiteral("roomSearchResultViewInChat"));
+        QVERIFY2(viewInChat, "the result has no View in chat item");
+        QCOMPARE(viewInChat->property("text").toString(),
+                 QStringLiteral("View in chat"));
+        QVERIFY(QMetaObject::invokeMethod(viewInChat, "triggered"));
+        QTRY_VERIFY2(!root->property("searchOpen").toBool(),
+                     "View in chat did not leave the search pane");
+    }
+
     void indexingThisRoomReachesTheBackend()
     {
         AppController controller(AppController::MockBackend);

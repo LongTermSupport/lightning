@@ -270,6 +270,20 @@ Dialog {
                         }
                     }
                 }
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    onTapped: resultMenu.popup()
+                }
+                AppMenu {
+                    id: resultMenu
+                    objectName: "globalSearchResultMenu"
+                    AppMenuItem {
+                        objectName: "globalSearchResultViewInChat"
+                        text: qsTr("View in chat")
+                        onTriggered: root.activateResult(resultRow.index)
+                    }
+                }
             }
 
             Item {
