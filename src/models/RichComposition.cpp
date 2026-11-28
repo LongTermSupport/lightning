@@ -305,11 +305,11 @@ void toggleFormat(QTextDocument *document, int selectionStart,
                        QTextCursor::KeepAnchor);
     if (!cursor.hasSelection()) {
         cursor.select(QTextCursor::WordUnderCursor);
-            if (!cursor.hasSelection() && format != QLatin1String("quote")
-                && format != QLatin1String("list")
-                && format != QLatin1String("orderedlist")
-                && format != QLatin1String("heading"))
-                return;
+        if (!cursor.hasSelection() && format != QLatin1String("quote")
+            && format != QLatin1String("list")
+            && format != QLatin1String("orderedlist")
+            && format != QLatin1String("heading"))
+            return;
     }
 
     const QVariantMap state =

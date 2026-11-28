@@ -1961,11 +1961,12 @@ QString MessageHtml::markDateTimeChips(const QString &safeHtml,
                 const QString zone =
                     offsetSeconds == 0
                         ? QStringLiteral("UTC")
-                        : QStringLiteral("%1%2:%3").arg(
-                              sign,
-                              QString::number(absolute / 3600),
-                              QString::number((absolute % 3600) / 60)
-                                  .rightJustified(2, QLatin1Char('0')));
+                        : QStringLiteral("%1%2:%3")
+                              .arg(sign,
+                                   QString::number(absolute / 3600)
+                                       .rightJustified(2, QLatin1Char('0')),
+                                   QString::number((absolute % 3600) / 60)
+                                       .rightJustified(2, QLatin1Char('0')));
                 hits.append({ i + match.capturedEnd(4),
                               QStringLiteral(
                                   "<span style=\"background-color:%1; "
