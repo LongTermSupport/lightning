@@ -30030,7 +30030,7 @@ Note: importing keys does not verify this session.</source>
     <message>
         <location line="+2"/>
         <source>Reply</source>
-        <translation></translation>
+        <translation>जवाब दें</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -30040,7 +30040,7 @@ Note: importing keys does not verify this session.</source>
     <message>
         <location line="+2"/>
         <source>Edit</source>
-        <translation></translation>
+        <translation>संपादित करें</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -30060,7 +30060,7 @@ Note: importing keys does not verify this session.</source>
     <message>
         <location line="+2"/>
         <source>Copy image</source>
-        <translation></translation>
+        <translation>इमेज कॉपी करें</translation>
     </message>
     <message>
         <location line="+2"/>

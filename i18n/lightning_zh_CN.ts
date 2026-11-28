@@ -10667,22 +10667,22 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location filename="../qml/IncomingCallPrompt.qml" line="+76"/>
         <source>This build can&apos;t join Matrix calls.</source>
-        <translation>This build can&apos;t join Matrix calls.</translation>
+        <translation>此版本无法加入 Matrix 通话。</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>Checking whether calling is available…</source>
-        <translation>Checking whether calling is available…</translation>
+        <translation>正在检查是否可以通话…</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>No MatrixRTC service on this homeserver.</source>
-        <translation>No MatrixRTC service on this homeserver.</translation>
+        <translation>此主服务器上没有 MatrixRTC 服务。</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>Couldn&apos;t check whether calling is available.</source>
-        <translation>Couldn&apos;t check whether calling is available.</translation>
+        <translation>无法检查是否可以通话。</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -10692,7 +10692,7 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+2"/>
         <source>Joining calls isn&apos;t supported yet in this build.</source>
-        <translation>Joining calls isn&apos;t supported yet in this build.</translation>
+        <translation>此版本尚不支持加入通话。</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -10722,12 +10722,12 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+3"/>
         <source>The caller&apos;s connection details didn&apos;t arrive.</source>
-        <translation>The caller&apos;s connection details didn&apos;t arrive.</translation>
+        <translation>未收到呼叫方的连接详情。</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>That call is no longer ringing.</source>
-        <translation>That call is no longer ringing.</translation>
+        <translation>该来电已停止响铃。</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -10737,7 +10737,7 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+2"/>
         <source>Couldn&apos;t answer this call.</source>
-        <translation>Couldn&apos;t answer this call.</translation>
+        <translation>无法接听此通话。</translation>
     </message>
     <message>
         <location line="+43"/>
@@ -10797,7 +10797,7 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+2"/>
         <source>You&apos;re already in this call.</source>
-        <translation>You&apos;re already in this call.</translation>
+        <translation>你已在此通话中。</translation>
     </message>
     <message>
         <location line="+10"/>
@@ -11828,7 +11828,7 @@ Signing out and signing in again is the only fix.</source>
         <location line="+248"/>
         <location line="+8"/>
         <source>Continue with %1</source>
-        <translation>Continue with %1</translation>
+        <translation>使用 %1 继续</translation>
     </message>
     <message>
         <location line="-255"/>
@@ -18695,7 +18695,7 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+2"/>
         <source>Checking whether calling is available…</source>
-        <translation>Checking whether calling is available…</translation>
+        <translation>正在检查是否可以通话…</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -29113,7 +29113,7 @@ Note: importing keys does not verify this session.</source>
         <location line="+6"/>
         <location line="+92"/>
         <source>This build can&apos;t join Matrix calls.</source>
-        <translation>This build can&apos;t join Matrix calls.</translation>
+        <translation>此版本无法加入 Matrix 通话。</translation>
     </message>
     <message>
         <location line="-90"/>
@@ -29907,7 +29907,7 @@ Note: importing keys does not verify this session.</source>
     <message>
         <location line="+2"/>
         <source>Reply in thread</source>
-        <translation></translation>
+        <translation>在话题中回复</translation>
     </message>
     <message>
         <location line="+2"/>

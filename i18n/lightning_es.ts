@@ -30035,7 +30035,7 @@ Nota: importar claves no verifica esta sesión.</translation>
     <message>
         <location line="+2"/>
         <source>Reply in thread</source>
-        <translation></translation>
+        <translation>Responder en el hilo</translation>
     </message>
     <message>
         <location line="+2"/>

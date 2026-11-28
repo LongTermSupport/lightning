@@ -3268,7 +3268,7 @@ EXIF orientation: %4</source>
     <message>
         <location line="+1"/>
         <source>%1 people declined</source>
-        <translation>%1من الأشخاص رفضوا</translation>
+        <translation>%1 من الأشخاص رفضوا</translation>
     </message>
     <message>
         <location line="+7"/>
@@ -3956,7 +3956,7 @@ EXIF orientation: %4</source>
     <message>
         <location line="+7"/>
         <source>%1 — slow</source>
-        <translation>%1— بطيء</translation>
+        <translation>%1 — بطيء</translation>
     </message>
     <message>
         <location line="+12"/>
@@ -4076,7 +4076,7 @@ EXIF orientation: %4</source>
     <message>
         <location line="+1"/>
         <source>%1 people in call</source>
-        <translation>%1من الأشخاص في المكالمة</translation>
+        <translation>%1 من الأشخاص في المكالمة</translation>
     </message>
     <message>
         <location line="+10"/>
@@ -4512,7 +4512,7 @@ EXIF orientation: %4</source>
     <message>
         <location filename="../qml/ChannelNavRow.qml" line="+23"/>
         <source>%1 — coming soon</source>
-        <translation>%1— قريبًا</translation>
+        <translation>%1 — قريبًا</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -8064,7 +8064,7 @@ Size: %3</source>
     <message>
         <location line="+11"/>
         <source>matrixrooms.info is a third-party directory: your homeserver sends it your search terms.</source>
-        <translation>matrixrooms.info دليل تابع لجهة خارجية: يرسل إليه خادومك المنزلي عبارات بحثك.</translation>
+        <translation>‏matrixrooms.info دليل تابع لجهة خارجية: يرسل إليه خادومك المنزلي عبارات بحثك.</translation>
     </message>
     <message numerus="yes">
         <location line="+13"/>
@@ -10066,7 +10066,7 @@ Signing out and signing in again is the only fix.</source>
         <location line="+61"/>
         <location line="+250"/>
         <source>xdg-desktop-portal is not running, so there is nobody to ask for global shortcuts.</source>
-        <translation>xdg-desktop-portal لا يعمل، لذا لا أحد يمكن طلب الاختصارات العامة منه.</translation>
+        <translation>‏xdg-desktop-portal لا يعمل، لذا لا أحد يمكن طلب الاختصارات العامة منه.</translation>
     </message>
     <message>
         <location line="-247"/>
@@ -11022,7 +11022,7 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+22"/>
         <source>%1 started a call.</source>
-        <translation>بدأ %1مكالمة.</translation>
+        <translation>بدأ %1 مكالمة.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -13248,12 +13248,12 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+2"/>
         <source>Stop ignoring %1 in every room</source>
-        <translation>توقف عن تجاهل %1في كل غرفة</translation>
+        <translation>توقف عن تجاهل %1 في كل غرفة</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>Ignore %1 in every room</source>
-        <translation>تجاهل %1في كل غرفة</translation>
+        <translation>تجاهل %1 في كل غرفة</translation>
     </message>
     <message>
         <location line="+20"/>
@@ -15651,7 +15651,7 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+1"/>
         <source>Spotify is not playing right now.</source>
-        <translation>Spotify لا يشغّل شيئًا الآن.</translation>
+        <translation>‏Spotify لا يشغّل شيئًا الآن.</translation>
     </message>
     <message>
         <location line="+20"/>
@@ -16846,7 +16846,7 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+1"/>
         <source>Lightning is allowed to show notifications.</source>
-        <translation>Lightning مسموح له بعرض الإشعارات.</translation>
+        <translation>‏Lightning مسموح له بعرض الإشعارات.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -16856,7 +16856,7 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+1"/>
         <source>Lightning is set not to show any desktop notification.</source>
-        <translation>Lightning مضبوط على عدم عرض أي إشعار على سطح المكتب.</translation>
+        <translation>‏Lightning مضبوط على عدم عرض أي إشعار على سطح المكتب.</translation>
     </message>
     <message>
         <location line="+5"/>
@@ -19160,7 +19160,7 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+0"/>
         <source>%1 people in call</source>
-        <translation>%1من الأشخاص في المكالمة</translation>
+        <translation>%1 من الأشخاص في المكالمة</translation>
     </message>
     <message>
         <location line="+32"/>
@@ -20363,7 +20363,7 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+1"/>
         <source>%1 members</source>
-        <translation>%1أعضاء</translation>
+        <translation>%1 أعضاء</translation>
     </message>
     <message>
         <location line="-11"/>
@@ -20944,7 +20944,7 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+17"/>
         <source>%1 (%2), %3</source>
-        <translation>%1(%2)، %3</translation>
+        <translation>%1 (%2)، %3</translation>
     </message>
     <message>
         <location line="-115"/>
@@ -21144,7 +21144,7 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+3"/>
         <source>Lightning is not allowed to write to that location. Choose another folder.</source>
-        <translation>Lightning غير مسموح له بالكتابة في ذلك الموقع. اختر مجلدًا آخر.</translation>
+        <translation>‏Lightning غير مسموح له بالكتابة في ذلك الموقع. اختر مجلدًا آخر.</translation>
     </message>
     <message>
         <location line="+3"/>
@@ -25934,7 +25934,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
     <message>
         <location line="+5"/>
         <source>“%1” is not installed on this computer, so Lightning is drawing %2 instead. Your choice is kept — install the font and it comes back.</source>
-        <translation>لم يتم تثبيت &quot;%1&quot; على هذا الكمبيوتر، لذا يقوم Lightning برسم %2بدلاً من ذلك. يتم الاحتفاظ باختيارك - قم بتثبيت الخط وسيعود.</translation>
+        <translation>لم يتم تثبيت &quot;%1&quot; على هذا الكمبيوتر، لذا يقوم Lightning برسم %2 بدلاً من ذلك. يتم الاحتفاظ باختيارك - قم بتثبيت الخط وسيعود.</translation>
     </message>
     <message>
         <location line="+24"/>
@@ -26009,7 +26009,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
     <message>
         <location line="+2"/>
         <source>Remove one of your loaded fonts first — Lightning keeps at most %1.</source>
-        <translation>قم بإزالة أحد الخطوط المحملة أولاً — يحتفظ Lightning بـ %1على الأكثر.</translation>
+        <translation>قم بإزالة أحد الخطوط المحملة أولاً — يحتفظ Lightning بـ %1 على الأكثر.</translation>
     </message>
     <message>
         <location line="+5"/>
@@ -26320,7 +26320,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
     <message>
         <location line="-66"/>
         <source>Conversation list width: %1 px</source>
-        <translation>عرض قائمة المحادثات: %1بكسل</translation>
+        <translation>عرض قائمة المحادثات: %1 بكسل</translation>
     </message>
     <message>
         <location line="+35"/>
@@ -26330,7 +26330,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
     <message>
         <location line="+38"/>
         <source>Side panel width: %1 px</source>
-        <translation>عرض اللوحة الجانبية: %1بكسل</translation>
+        <translation>عرض اللوحة الجانبية: %1 بكسل</translation>
     </message>
     <message>
         <location line="-3745"/>
@@ -26569,7 +26569,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
     <message>
         <location line="+1"/>
         <source>%1 images are hidden on this device for this account.</source>
-        <translation>%1الصور مخفية على هذا الجهاز لهذا الحساب.</translation>
+        <translation>%1 الصور مخفية على هذا الجهاز لهذا الحساب.</translation>
     </message>
     <message>
         <location line="+16"/>
@@ -27755,7 +27755,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
     <message>
         <location line="+23"/>
         <source>Nheko compact, customized. Your Lightning layout is kept and comes back when you switch.</source>
-        <translation>Nheko المضغوط، مُخصَّص. يُحفظ تخطيط Lightning الخاص بك ويعود عند التبديل.</translation>
+        <translation>‏Nheko المضغوط، مُخصَّص. يُحفظ تخطيط Lightning الخاص بك ويعود عند التبديل.</translation>
     </message>
     <message>
         <location line="+20"/>
@@ -29504,7 +29504,7 @@ Note: importing keys does not verify this session.</source>
     <message>
         <location line="+19"/>
         <source>Screen sharing needs GStreamer&apos;s %1 element, which isn&apos;t installed. Install the gst-plugins-good package and try again.</source>
-        <translation>تحتاج مشاركة الشاشة إلى عنصر %1الخاص بـ GStreamer، وهو غير مثبت. قم بتثبيت الحزمة gst-plugins-good وحاول مرة أخرى.</translation>
+        <translation>تحتاج مشاركة الشاشة إلى عنصر %1 الخاص بـ GStreamer، وهو غير مثبت. قم بتثبيت الحزمة gst-plugins-good وحاول مرة أخرى.</translation>
     </message>
     <message>
         <location line="+6"/>
@@ -30547,7 +30547,7 @@ Note: importing keys does not verify this session.</source>
     <message>
         <location line="+2"/>
         <source>Reply in thread</source>
-        <translation></translation>
+        <translation>الرد في الخيط</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -30683,17 +30683,17 @@ Note: importing keys does not verify this session.</source>
     <message>
         <location line="+7"/>
         <source>%1 is already used for %2. Two shortcuts on one key make Qt fire neither of them.</source>
-        <translation>%1مستخدم بالفعل لـ %2. هناك اختصاران على مفتاح واحد لا يؤديان إلى إطلاق Qt لأي منهما.</translation>
+        <translation>%1 مستخدم بالفعل لـ %2. هناك اختصاران على مفتاح واحد لا يؤديان إلى إطلاق Qt لأي منهما.</translation>
     </message>
     <message>
         <location line="+17"/>
         <source>%1 is already used for “%2”. Two shortcuts on one key make Qt fire neither of them.</source>
-        <translation>%1مستخدم بالفعل لـ &quot;%2&quot;. هناك اختصاران على مفتاح واحد لا يؤديان إلى إطلاق Qt لأي منهما.</translation>
+        <translation>%1 مستخدم بالفعل لـ &quot;%2&quot;. هناك اختصاران على مفتاح واحد لا يؤديان إلى إطلاق Qt لأي منهما.</translation>
     </message>
     <message>
         <location line="+72"/>
         <source>Also used for %1 — neither will work.</source>
-        <translation>يستخدم أيضًا لـ %1— ولن يعمل أي منهما.</translation>
+        <translation>يستخدم أيضًا لـ %1 — ولن يعمل أي منهما.</translation>
     </message>
     <message>
         <location line="+9"/>
@@ -30841,7 +30841,7 @@ Note: importing keys does not verify this session.</source>
     <message>
         <location line="+6"/>
         <source>Reset %1 to %2</source>
-        <translation>إعادة تعيين %1إلى %2</translation>
+        <translation>إعادة تعيين %1 إلى %2</translation>
     </message>
     <message>
         <location line="-121"/>
@@ -30944,27 +30944,27 @@ Note: importing keys does not verify this session.</source>
     <message>
         <location line="-139"/>
         <source>/%1 needs arguments: /%1 %2</source>
-        <translation>/%1 يحتاج إلى معاملات: /%1 %2</translation>
+        <translation>‏‎/%1 يحتاج إلى معاملات: ‎/%1 %2</translation>
     </message>
     <message>
         <location line="+4"/>
         <source>/%1 takes no arguments.</source>
-        <translation>/%1 لا يقبل وسائط.</translation>
+        <translation>‏‎/%1 لا يقبل وسائط.</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>/%1 is not available from here.</source>
-        <translation>/%1 غير متاح من هنا.</translation>
+        <translation>‏‎/%1 غير متاح من هنا.</translation>
     </message>
     <message>
         <location line="+73"/>
         <source>/join needs a room address (#room:server) or room id.</source>
-        <translation>/join يحتاج إلى عنوان غرفة (#room:server) أو معرّف غرفة.</translation>
+        <translation>‏‎/join يحتاج إلى عنوان غرفة (#room:server) أو معرّف غرفة.</translation>
     </message>
     <message>
         <location line="+10"/>
         <source>/%1 needs a user id (@user:server).</source>
-        <translation>/%1 يحتاج إلى معرّف مستخدم (@user:server).</translation>
+        <translation>‏‎/%1 يحتاج إلى معرّف مستخدم (@user:server).</translation>
     </message>
 </context>
 <context>
@@ -32317,7 +32317,7 @@ Current joined members: %5
     <message>
         <location line="+11"/>
         <source>%1 joined · %2 invited</source>
-        <translation>انضم %1· تمت دعوة %2</translation>
+        <translation>انضم %1 · تمت دعوة %2</translation>
     </message>
     <message>
         <location line="+16"/>
@@ -36479,12 +36479,12 @@ Proposed audience
     <message>
         <location line="+9"/>
         <source>%1 started a video call.</source>
-        <translation>بدأ %1مكالمة فيديو.</translation>
+        <translation>بدأ %1 مكالمة فيديو.</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>%1 started a call.</source>
-        <translation>بدأ %1مكالمة.</translation>
+        <translation>بدأ %1 مكالمة.</translation>
     </message>
     <message>
         <location line="+1362"/>
@@ -37855,7 +37855,7 @@ Proposed audience
     <message>
         <location line="+9"/>
         <source>Lightning is up to date.</source>
-        <translation>Lightning محدّث.</translation>
+        <translation>‏Lightning محدّث.</translation>
     </message>
     <message>
         <location line="+18"/>
@@ -37960,7 +37960,7 @@ Proposed audience
     <message>
         <location line="+16"/>
         <source>Lightning %1 is ready to install.</source>
-        <translation>Lightning %1 جاهز للتثبيت.</translation>
+        <translation>‏Lightning %1 جاهز للتثبيت.</translation>
     </message>
     <message>
         <location line="+34"/>
@@ -38646,7 +38646,7 @@ Proposed audience
     <message>
         <location line="+2"/>
         <source>Alt+arrow keys move it, Alt+Shift+arrow keys resize it.</source>
-        <translation>Alt+مفاتيح الأسهم لتحريكه، وAlt+Shift+مفاتيح الأسهم لتغيير حجمه.</translation>
+        <translation>‏Alt+مفاتيح الأسهم لتحريكه، وAlt+Shift+مفاتيح الأسهم لتغيير حجمه.</translation>
     </message>
     <message>
         <location line="+208"/>
@@ -39019,7 +39019,7 @@ Proposed audience
     <message>
         <location filename="../src/update/UpdateManager.cpp" line="+1058"/>
         <source>Lightning is installed for all users of this computer, so installing an update needs administrator approval, and Windows did not get it. Nothing was changed. Approve the prompt next time, or ask an administrator to install the update.</source>
-        <translation>Lightning مثبّت لجميع مستخدمي هذا الحاسوب، لذا يتطلب تثبيت التحديث موافقة مسؤول، ولم ينلها Windows. لم يتغيّر شيء. وافق على المطالبة في المرة القادمة، أو اطلب من مسؤول تثبيت التحديث.</translation>
+        <translation>‏Lightning مثبّت لجميع مستخدمي هذا الحاسوب، لذا يتطلب تثبيت التحديث موافقة مسؤول، ولم ينلها Windows. لم يتغيّر شيء. وافق على المطالبة في المرة القادمة، أو اطلب من مسؤول تثبيت التحديث.</translation>
     </message>
     <message>
         <location line="+8"/>
@@ -39107,7 +39107,7 @@ Proposed audience
     <message>
         <location line="+5"/>
         <source>Windows: open a visible diagnostic console.</source>
-        <translation>Windows: افتح وحدة تحكم تشخيصية مرئية.</translation>
+        <translation>‏Windows: افتح وحدة تحكم تشخيصية مرئية.</translation>
     </message>
     <message>
         <location line="+5"/>

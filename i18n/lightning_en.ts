@@ -28837,7 +28837,7 @@ Note: importing keys does not verify this session.</source>
         <location line="-505"/>
         <location line="+57"/>
         <source>Search fonts</source>
-        <translation></translation>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="-3603"/>

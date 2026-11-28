@@ -3184,7 +3184,7 @@ EXIF ওরিয়েন্টেশন: %4</translation>
     <message>
         <location line="+1"/>
         <source>%1 people declined</source>
-        <translation>%1লোক প্রত্যাখ্যান করেছে৷</translation>
+        <translation>%1 লোক প্রত্যাখ্যান করেছে৷</translation>
     </message>
     <message>
         <location line="+7"/>
@@ -3988,7 +3988,7 @@ EXIF ওরিয়েন্টেশন: %4</translation>
     <message>
         <location line="+1"/>
         <source>%1 people in call</source>
-        <translation>%1ব্যক্তি কলে আছেন</translation>
+        <translation>%1 ব্যক্তি কলে আছেন</translation>
     </message>
     <message>
         <location line="+10"/>
@@ -11880,7 +11880,7 @@ Signing out and signing in again is the only fix.</source>
         <location line="+248"/>
         <location line="+8"/>
         <source>Continue with %1</source>
-        <translation>%1দিয়ে চালিয়ে যান</translation>
+        <translation>%1 দিয়ে চালিয়ে যান</translation>
     </message>
     <message>
         <location line="-255"/>
@@ -13024,12 +13024,12 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+2"/>
         <source>Stop ignoring %1 in every room</source>
-        <translation>প্রতিটি রুমে %1উপেক্ষা করা বন্ধ করুন</translation>
+        <translation>প্রতিটি রুমে %1 উপেক্ষা করা বন্ধ করুন</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>Ignore %1 in every room</source>
-        <translation>প্রতিটি রুমে %1উপেক্ষা করুন</translation>
+        <translation>প্রতিটি রুমে %1 উপেক্ষা করুন</translation>
     </message>
     <message>
         <location line="+20"/>
@@ -18832,7 +18832,7 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+0"/>
         <source>%1 people in call</source>
-        <translation>%1ব্যক্তি কলে আছেন</translation>
+        <translation>%1 ব্যক্তি কলে আছেন</translation>
     </message>
     <message>
         <location line="+32"/>
@@ -20003,7 +20003,7 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+1"/>
         <source>%1 members</source>
-        <translation>%1সদস্য</translation>
+        <translation>%1 সদস্য</translation>
     </message>
     <message>
         <location line="-11"/>
@@ -26069,7 +26069,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
     <message>
         <location line="+1"/>
         <source>%1 images are hidden on this device for this account.</source>
-        <translation>এই অ্যাকাউন্টের জন্য এই ডিভাইসে %1ছবিগুলি লুকানো আছে৷</translation>
+        <translation>এই অ্যাকাউন্টের জন্য এই ডিভাইসে %1 ছবিগুলি লুকানো আছে৷</translation>
     </message>
     <message>
         <location line="+16"/>
@@ -28208,7 +28208,7 @@ Escape এবং Lightning নিজে ব্যবহার করে এম�
     <message>
         <location line="-1"/>
         <source>she/her, they/them</source>
-        <translation>she/her, they/them</translation>
+        <translation>সে/তার, তারা/তাদের</translation>
     </message>
     <message>
         <location line="+25"/>
@@ -28992,7 +28992,7 @@ Note: importing keys does not verify this session.</source>
     <message>
         <location line="+19"/>
         <source>Screen sharing needs GStreamer&apos;s %1 element, which isn&apos;t installed. Install the gst-plugins-good package and try again.</source>
-        <translation>স্ক্রীন শেয়ার করার জন্য GStreamer এর %1উপাদান প্রয়োজন, যা ইনস্টল করা নেই। gst-plugins-good প্যাকেজ ইনস্টল করুন এবং আবার চেষ্টা করুন।</translation>
+        <translation>স্ক্রীন শেয়ার করার জন্য GStreamer এর %1 উপাদান প্রয়োজন, যা ইনস্টল করা নেই। gst-plugins-good প্যাকেজ ইনস্টল করুন এবং আবার চেষ্টা করুন।</translation>
     </message>
     <message>
         <location line="+6"/>
@@ -30171,12 +30171,12 @@ Note: importing keys does not verify this session.</source>
     <message>
         <location line="+7"/>
         <source>%1 is already used for %2. Two shortcuts on one key make Qt fire neither of them.</source>
-        <translation>%1ইতিমধ্যেই %2এর জন্য ব্যবহার করা হয়েছে৷ একটি কীতে দুটি শর্টকাট Qt ফায়ার করে না।</translation>
+        <translation>%1 ইতিমধ্যেই %2এর জন্য ব্যবহার করা হয়েছে৷ একটি কীতে দুটি শর্টকাট Qt ফায়ার করে না।</translation>
     </message>
     <message>
         <location line="+17"/>
         <source>%1 is already used for “%2”. Two shortcuts on one key make Qt fire neither of them.</source>
-        <translation>%1ইতিমধ্যেই &quot;%2&quot; এর জন্য ব্যবহৃত হয়েছে৷ একটি কীতে দুটি শর্টকাট Qt ফায়ার করে না।</translation>
+        <translation>%1 ইতিমধ্যেই &quot;%2&quot; এর জন্য ব্যবহৃত হয়েছে৷ একটি কীতে দুটি শর্টকাট Qt ফায়ার করে না।</translation>
     </message>
     <message>
         <location line="+72"/>
@@ -31793,7 +31793,7 @@ Current joined members: %5
     <message>
         <location line="+11"/>
         <source>%1 joined · %2 invited</source>
-        <translation>%1যোগ দিয়েছেন · %2আমন্ত্রিত</translation>
+        <translation>%1 যোগ দিয়েছেন · %2 আমন্ত্রিত</translation>
     </message>
     <message>
         <location line="+16"/>
@@ -33528,7 +33528,7 @@ Proposed audience
     <message>
         <location line="+1"/>
         <source>Shared by %1</source>
-        <translation>%1দ্বারা ভাগ করা</translation>
+        <translation>%1 দ্বারা ভাগ করা</translation>
     </message>
     <message>
         <location line="+10"/>

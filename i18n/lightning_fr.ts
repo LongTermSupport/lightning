@@ -30035,7 +30035,7 @@ Remarque : importer des clés ne vérifie pas cette session.</translation>
     <message>
         <location line="+2"/>
         <source>Reply in thread</source>
-        <translation></translation>
+        <translation>Répondre dans un fil</translation>
     </message>
     <message>
         <location line="+2"/>
