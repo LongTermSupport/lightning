@@ -545,6 +545,7 @@ FocusScope {
         readonly property int rows:
             (bar.audioTracks.length > 1 ? bar.audioTracks.length + 1 : 0)
             + (bar.subtitleTracks.length > 0 ? bar.subtitleTracks.length + 2 : 0)
+            + (bar.hasTrackChoice ? 1 : 0)
         x: trackButton.mirrored ? 0 : Math.round(trackButton.width - width)
         y: -Math.max(height, rows * AppTheme.menuItemHeight + topPadding
                                 + bottomPadding) - 4
@@ -564,6 +565,8 @@ FocusScope {
                         rows.push({ kind: "subtitle", index: j,
                                     meta: bar.subtitleTracks[j] })
                 }
+                if (rows.length > 0)
+                    rows.push({ kind: "reset" })
                 return rows
             }
             AppMenuItem {
@@ -574,10 +577,14 @@ FocusScope {
                             : modelData.kind === "subtitle"
                               ? "videoSubtitleTrack" + modelData.index
                               : modelData.kind === "subtitleOff"
-                                ? "videoSubtitleOff" : "videoTracksHeading"
+                                ? "videoSubtitleOff"
+                              : modelData.kind === "reset"
+                                ? "videoTracksReset" : "videoTracksHeading"
                 enabled: !heading
                 text: heading ? modelData.label
                       : modelData.kind === "subtitleOff" ? qsTr("Off")
+                      : modelData.kind === "reset"
+                        ? qsTr("Reset to default")
                       : bar.trackLabel(modelData.meta, modelData.index)
                 iconName: {
                     if (!bar.player) return ""
@@ -603,6 +610,15 @@ FocusScope {
                     } else if (modelData.kind === "subtitle") {
                         bar.trackIntent.subtitle = modelData.index
                         bar.player.activeSubtitleTrack = modelData.index
+                    } else if (modelData.kind === "reset") {
+                        // The intent falls back to "not picked", which is also
+                        // what rememberVideoTracks stores, so the pick is
+                        // forgotten and the container defaults take over.
+                        bar.trackIntent.audio = -1
+                        bar.trackIntent.subtitle = -2
+                        if (bar.audioTracks.length > 1)
+                            bar.player.activeAudioTrack = 0
+                        bar.player.activeSubtitleTrack = -1
                     }
                     bar.reapplyTracks()
                 }
