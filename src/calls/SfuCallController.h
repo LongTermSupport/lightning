@@ -159,9 +159,9 @@ public:
     static QString formatCallHealthReport(const CallHealthInput &input);
     QVariantList callHealth() const { return m_callHealth; }
     Q_INVOKABLE QVariantList explainCallHealthForTest(
-        const QVariantMap &signals) const;
+        const QVariantMap &fields) const;
     Q_INVOKABLE QString formatCallHealthReportForTest(
-        const QVariantMap &signals) const;
+        const QVariantMap &fields) const;
     Q_INVOKABLE void refreshCallHealth();
     Q_INVOKABLE QString callHealthReport() const;
     void setScreenCastPortal(ScreenCastPortal *portal);

@@ -941,10 +941,10 @@ private Q_SLOTS:
     void callHealthNamesInjectedFailureStatesDistinctly()
     {
         SfuCallController controller;
-        QVariantMap signals;
-        signals.insert(QStringLiteral("active"), true);
-        signals.insert(QStringLiteral("microphoneMuted"), true);
-        signals.insert(QStringLiteral("peers"), QVariantList{
+        QVariantMap healthInput;
+        healthInput.insert(QStringLiteral("active"), true);
+        healthInput.insert(QStringLiteral("microphoneMuted"), true);
+        healthInput.insert(QStringLiteral("peers"), QVariantList{
             QVariantMap{{QStringLiteral("displayName"), QStringLiteral("Peer One")},
                         {QStringLiteral("connectionQuality"), QStringLiteral("poor")}},
             QVariantMap{{QStringLiteral("displayName"), QStringLiteral("Peer Two")},
@@ -956,7 +956,7 @@ private Q_SLOTS:
         QVERIFY2(QMetaObject::invokeMethod(
                      &controller, "explainCallHealthForTest",
                      Q_RETURN_ARG(QVariantList, rows),
-                     Q_ARG(QVariantMap, signals)),
+                     Q_ARG(QVariantMap, healthInput)),
                  "call health explanation is missing");
         const auto rowFor = [&rows](const QString &state) {
             for (const QVariant &value : rows) {
@@ -999,9 +999,9 @@ private Q_SLOTS:
     void callHealthDoesNotOfferUnmuteForSomeoneElsesMute()
     {
         SfuCallController controller;
-        QVariantMap signals;
-        signals.insert(QStringLiteral("active"), true);
-        signals.insert(QStringLiteral("peers"), QVariantList{
+        QVariantMap healthInput;
+        healthInput.insert(QStringLiteral("active"), true);
+        healthInput.insert(QStringLiteral("peers"), QVariantList{
             QVariantMap{{QStringLiteral("displayName"), QStringLiteral("Bob")},
                         {QStringLiteral("micKnown"), true},
                         {QStringLiteral("micMuted"), true}},
@@ -1010,7 +1010,7 @@ private Q_SLOTS:
         QVERIFY2(QMetaObject::invokeMethod(
                      &controller, "explainCallHealthForTest",
                      Q_RETURN_ARG(QVariantList, rows),
-                     Q_ARG(QVariantMap, signals)),
+                     Q_ARG(QVariantMap, healthInput)),
                  "call health explanation is missing");
         bool found = false;
         for (const QVariant &value : rows) {
@@ -1027,9 +1027,9 @@ private Q_SLOTS:
     void callHealthReportOmitsNamesAndIdentifiers()
     {
         SfuCallController controller;
-        QVariantMap signals;
-        signals.insert(QStringLiteral("active"), true);
-        signals.insert(QStringLiteral("peers"), QVariantList{
+        QVariantMap healthInput;
+        healthInput.insert(QStringLiteral("active"), true);
+        healthInput.insert(QStringLiteral("peers"), QVariantList{
             QVariantMap{{QStringLiteral("displayName"), QStringLiteral("Alice Secret")},
                         {QStringLiteral("mediaBlocked"), true},
                         {QStringLiteral("connectionQuality"), QStringLiteral("poor")}},
@@ -1038,7 +1038,7 @@ private Q_SLOTS:
         QVERIFY2(QMetaObject::invokeMethod(
                      &controller, "formatCallHealthReportForTest",
                      Q_RETURN_ARG(QString, report),
-                     Q_ARG(QVariantMap, signals)),
+                     Q_ARG(QVariantMap, healthInput)),
                  "call health report is missing");
         QVERIFY(!report.contains(QStringLiteral("Alice")));
         QVERIFY(!report.contains(QStringLiteral("Secret")));

@@ -6484,7 +6484,7 @@ QString SfuCallController::formatCallHealthReport(const CallHealthInput &in)
     else if (in.microphoneSilent)
         microphone = QStringLiteral("silent");
     QString out;
-    out += tr("Lightning call diagnostics") + QLatin1Char('\n');
+    out += tr("Lightning call diagnostics") + QLatin1String("\n");
     out += QStringLiteral("active: %1\n").arg(yesNo(in.active));
     out += QStringLiteral("reconnecting: %1\n").arg(yesNo(in.reconnecting));
     out += QStringLiteral("media_encrypted: %1\n")
@@ -6510,15 +6510,15 @@ QString SfuCallController::formatCallHealthReport(const CallHealthInput &in)
 }
 
 QVariantList SfuCallController::explainCallHealthForTest(
-    const QVariantMap &signals) const
+    const QVariantMap &fields) const
 {
-    return explainCallHealth(callHealthInputFromMap(signals));
+    return explainCallHealth(callHealthInputFromMap(fields));
 }
 
 QString SfuCallController::formatCallHealthReportForTest(
-    const QVariantMap &signals) const
+    const QVariantMap &fields) const
 {
-    return formatCallHealthReport(callHealthInputFromMap(signals));
+    return formatCallHealthReport(callHealthInputFromMap(fields));
 }
 
 SfuCallController::CallHealthInput SfuCallController::callHealthInput() const
