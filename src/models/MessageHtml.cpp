@@ -1,6 +1,8 @@
 #include "models/MessageHtml.h"
 
 #include <QColor>
+#include <QDate>
+#include <QDateTime>
 #include <QHash>
 #include <QLocale>
 #include <QRegularExpression>
