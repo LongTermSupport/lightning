@@ -639,6 +639,8 @@ set(APP_SOURCES
     src/app/RemindersController.cpp
     src/app/FollowUpController.h
     src/app/FollowUpController.cpp
+    src/app/MeetingNotesController.h
+    src/app/MeetingNotesController.cpp
     src/app/ForwardController.h
     src/app/ForwardController.cpp
     src/app/BulkRedactionController.h
@@ -1439,6 +1441,7 @@ set(APP_QML_FILES
     qml/UnifiedInboxSection.qml
     qml/CatchUpCard.qml
     qml/FollowUpsList.qml
+    qml/CallAgendaPanel.qml
     qml/LabsConcurrentAccountsCard.qml
     qml/TrustCard.qml
     qml/RecoveryKeyEntry.qml
@@ -3967,6 +3970,17 @@ if(BUILD_TESTING)
     target_link_libraries(follow-up-controller-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME follow-up-controller COMMAND follow-up-controller-test)
 
+    # Meeting notes: the local-first agenda and follow-ups attached to a
+    # call/room — persistence, explicit authors, bounds and plain-text export.
+    qt_add_executable(meeting-notes-controller-test
+        tests/MeetingNotesControllerTest.cpp
+        src/app/MeetingNotesController.h
+        src/app/MeetingNotesController.cpp
+    )
+    target_include_directories(meeting-notes-controller-test PRIVATE src)
+    target_link_libraries(meeting-notes-controller-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME meeting-notes-controller COMMAND meeting-notes-controller-test)
+
     qt_add_executable(quiet-hours-test
         tests/QuietHoursTest.cpp
         src/notifications/QuietHours.h
@@ -6066,6 +6080,18 @@ if(BUILD_TESTING)
     target_link_libraries(activity-center-panel-qml-test PRIVATE Qt6::Test)
     add_test(NAME activity-center-panel-qml COMMAND activity-center-panel-qml-test)
     set_tests_properties(activity-center-panel-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # The call stage's meeting-notes panel: the local agenda and follow-ups
+    # for the room the call is in — add, done, edit, export, nothing sent.
+    qt_add_executable(call-agenda-panel-qml-test
+        tests/CallAgendaPanelQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(call-agenda-panel-qml-test)
+    target_link_libraries(call-agenda-panel-qml-test PRIVATE Qt6::Test)
+    add_test(NAME call-agenda-panel-qml COMMAND call-agenda-panel-qml-test)
+    set_tests_properties(call-agenda-panel-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # Link previews: URL extraction with a scheme allow-list, GIF MIME, encrypted

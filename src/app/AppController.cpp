@@ -734,6 +734,17 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_followUps->setRoomNameSource([this](const QString &roomId) {
         return m_client ? m_client->roomInfo(roomId).name : QString();
     });
+    m_meetingNotes = std::make_unique<MeetingNotesController>(this);
+    m_meetingNotes->setRoomNameSource([this](const QString &roomId) {
+        return m_client ? m_client->roomInfo(roomId).name : QString();
+    });
+    m_meetingNotes->setAuthorSource([this] {
+        const QString uid = m_client ? m_client->currentUserId() : QString();
+        if (uid.isEmpty())
+            return uid;
+        const QString name = m_userProfiles->profile(uid).displayName;
+        return name.isEmpty() ? uid : name;
+    });
     m_activity->setPersonalThreadSource([this] {
         QHash<QString, ActivityModel::PersonalThread> byRoot;
         const auto at = [&byRoot](const QString &room, const QString &root,
@@ -1243,6 +1254,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 m_followUps->close();
                 m_messageSearch->closeSavedSearches();
                 m_savedMessages->closeMetaStore();
+                m_meetingNotes->close();
                 m_notifications->clearPendingFor(QString());
                 m_inviteNotices.clear();
                 m_inviteNoticeTimer.stop();
@@ -6900,6 +6912,8 @@ void AppController::onLoginSucceeded()
         matrix::app_data::savedSearchesFile(m_sessionAccountRoot));
     m_savedMessages->openMetaStore(
         matrix::app_data::savedMessageMetaFile(m_sessionAccountRoot));
+    m_meetingNotes->openFor(
+        matrix::app_data::meetingNotesFile(m_sessionAccountRoot));
     if (m_roomList) {
         const auto remembered = m_bridgeLabels.positiveLabels();
         for (auto it = remembered.constBegin(); it != remembered.constEnd();
@@ -7833,6 +7847,7 @@ constexpr AccountFileFn kAccountFiles[] = {
     &matrix::app_data::followUpsFile,
     &matrix::app_data::savedSearchesFile,
     &matrix::app_data::savedMessageMetaFile,
+    &matrix::app_data::meetingNotesFile,
 };
 }
 
@@ -7860,6 +7875,7 @@ void AppController::removeSignedOutAccountFiles(const QString &userId)
     m_followUps->close();
     m_messageSearch->closeSavedSearches();
     m_savedMessages->closeMetaStore();
+    m_meetingNotes->close();
     const QString recorded = accountRootFor(userId);
     int deleted = 0;
     int failed = 0;
@@ -7974,6 +7990,9 @@ bool AppController::removeAccountLocalStateFiles(
     if (m_savedMessages->metaStorePath()
         == matrix::app_data::savedMessageMetaFile(identity.accountRoot))
         m_savedMessages->closeMetaStore();
+    if (m_meetingNotes->filePath()
+        == matrix::app_data::meetingNotesFile(identity.accountRoot))
+        m_meetingNotes->close();
     if (!BridgeLabelStore::removeStore(bridgeFile)) {
         qCWarning(lcApp) << "removing account bridge badge store FAILED"
                          << "slug=" << identity.slug;

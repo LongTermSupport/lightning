@@ -1486,6 +1486,18 @@ OpenID token's expiry.
   that is missing is refused, never replaced by the default one (a portal camera
   is exempt: the portal picks it). Each gives a notice when it gives up.
 
+- **Meeting notes (agenda + follow-ups) are local-first and attached to the
+  room's call** (`MeetingNotesController`, `qml/CallAgendaPanel.qml` in the
+  call stage). The file under the account's recorded root (`kAccountFiles`)
+  holds, per room, agenda points and follow-up actions with their text, an
+  explicit author (the account's own name, recorded at add time), a done flag
+  and a time — at most 500 entries and 2000 characters, written atomically.
+  The controller holds no client and has no send path: nothing is recorded,
+  published or distributed automatically, and the one way out is the user's
+  own plain-text export. This is NOT a transcript or recording; a distributed
+  or collaborative agenda would be a separate feature with its own consent
+  and retention design.
+
 Live status, and do not inflate it: **audio, camera and screen share are
 live-confirmed** — against Element on Linux, and on a packaged Windows build
 (2026-08-27). An answered legacy 1:1 call is scripted-live PASS against Element

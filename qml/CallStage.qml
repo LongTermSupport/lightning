@@ -31,6 +31,9 @@ Rectangle {
     property bool collapsed: false
     signal collapseToggled()
 
+    // The meeting-notes panel (local agenda and follow-ups for this room).
+    property bool agendaOpen: false
+
     // ── Data layer ──
     // Models are bound directly, never copied into a JS array: reassigning an
     // array is a model reset, which would rebuild every tile (and its
@@ -519,6 +522,17 @@ Rectangle {
             }
 
             CallControlButton {
+                objectName: "callAgendaToggle"
+                iconName: "format_list_bulleted"
+                diameter: 30
+                glyphSize: 16
+                role: root.agendaOpen ? "active" : "neutral"
+                tooltip: root.agendaOpen ? qsTr("Hide meeting notes")
+                                         : qsTr("Meeting notes")
+                onClicked: root.agendaOpen = !root.agendaOpen
+            }
+
+            CallControlButton {
                 objectName: "callCollapseButton"
                 iconName: root.collapsed ? "expand_more" : "expand_less"
                 diameter: 30
@@ -574,6 +588,21 @@ Rectangle {
             Layout.fillHeight: true
             visible: !root.collapsed
             clip: true
+
+            // Local-first meeting notes for this room's call. Over the tiles,
+            // docked right; never in the full-screen window, whose surface is
+            // for the focused share only.
+            CallAgendaPanel {
+                objectName: "callAgendaPanel"
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.right: parent.right
+                anchors.margins: AppTheme.spacing8
+                width: 320
+                visible: root.agendaOpen && !root.fullScreenActive
+                roomId: app.groupCall.roomId
+                onCloseRequested: root.agendaOpen = false
+            }
 
             // Grid: every surface the same size, shares first. Stood down in
             // full screen so two tiles never compete for one routing key.

@@ -98,6 +98,7 @@
 #include "app/SavedMessagesController.h"
 #include "app/RemindersController.h"
 #include "app/FollowUpController.h"
+#include "app/MeetingNotesController.h"
 #include "app/RoomUpgradeController.h"
 #include "app/OpenRoomPermissions.h"
 #include "models/TimelineScrollController.h"
@@ -373,6 +374,7 @@ class AppController : public QObject
     Q_PROPERTY(SavedMessagesController* savedMessages READ savedMessages CONSTANT)
     Q_PROPERTY(RemindersController* reminders READ reminders CONSTANT)
     Q_PROPERTY(FollowUpController* followUps READ followUps CONSTANT)
+    Q_PROPERTY(MeetingNotesController* meetingNotes READ meetingNotes CONSTANT)
     Q_PROPERTY(bool quietHoursActive READ quietHoursActive NOTIFY quietHoursActiveChanged)
     Q_PROPERTY(RoomUpgradeController* roomUpgrade READ roomUpgrade CONSTANT)
     Q_PROPERTY(OpenRoomPermissions* openRoomPermissions
@@ -668,6 +670,7 @@ public:
     SavedMessagesController *savedMessages() const { return m_savedMessages.get(); }
     RemindersController *reminders() const { return m_reminders.get(); }
     FollowUpController *followUps() const { return m_followUps.get(); }
+    MeetingNotesController *meetingNotes() const { return m_meetingNotes.get(); }
     bool quietHoursActive() const { return m_quietHoursActive; }
     RoomUpgradeController *roomUpgrade() const { return m_roomUpgrade.get(); }
     OpenRoomPermissions *openRoomPermissions() const
@@ -1410,6 +1413,7 @@ private:
     std::unique_ptr<SavedMessagesController> m_savedMessages;
     std::unique_ptr<RemindersController> m_reminders;
     std::unique_ptr<FollowUpController> m_followUps;
+    std::unique_ptr<MeetingNotesController> m_meetingNotes;
     QTimer m_quietHoursTimer;
     bool m_quietHoursActive = false;
     void refreshQuietHours();

@@ -358,6 +358,13 @@ QString savedMessageMetaFile(const QString &accountRootDir)
     return accountRootDir + QLatin1String("/saved-message-meta.json");
 }
 
+QString meetingNotesFile(const QString &accountRootDir)
+{
+    if (accountRootDir.trimmed().isEmpty())
+        return {};
+    return accountRootDir + QLatin1String("/meeting-notes.json");
+}
+
 LegacyMove adoptLegacyEntry(const QString &legacyPath,
                             const QString &recordedPath)
 {
