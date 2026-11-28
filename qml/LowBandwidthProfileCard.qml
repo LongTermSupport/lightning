@@ -9,8 +9,8 @@ ColumnLayout {
     Layout.fillWidth: true
     spacing: AppTheme.spacing12
 
-    readonly property var settings: (typeof app !== "undefined" && app)
-                                    ? app.settings : null
+    readonly property var settings: (typeof app !== "undefined" && app
+                                     && app.settings) ? app.settings : null
     readonly property bool profileOn: root.settings
                                       ? root.settings.lowBandwidthMedia : false
 

@@ -9,8 +9,8 @@ ColumnLayout {
     Layout.fillWidth: true
     spacing: AppTheme.spacing8
 
-    readonly property var storage: (typeof app !== "undefined" && app)
-                                   ? app.storage : null
+    readonly property var storage: (typeof app !== "undefined" && app
+                                    && app.storage) ? app.storage : null
 
     function fmt(bytes) {
         if (!isFinite(bytes) || bytes <= 0)
@@ -92,6 +92,7 @@ ColumnLayout {
                           ? qsTr("Measuring…")
                           : qsTr("Sizes are measured on request; press Scan "
                                  + "again after using media.")
+                    Layout.preferredHeight: implicitHeight
                 }
                 AppButton {
                     objectName: "storageScanButton"
@@ -114,6 +115,7 @@ ColumnLayout {
                         spacing: 2
                         Label {
                             text: root.label(modelData.key)
+                            textFormat: Text.PlainText
                             color: AppTheme.stormText
                             font.pixelSize: AppTheme.textBody
                         }
@@ -129,6 +131,7 @@ ColumnLayout {
                     Label {
                         objectName: "storageBytes_" + modelData.key
                         text: root.fmt(modelData.bytes)
+                        textFormat: Text.PlainText
                         color: AppTheme.stormTextSecondary
                         font.pixelSize: AppTheme.textBody
                         horizontalAlignment: Text.AlignRight

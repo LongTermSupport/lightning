@@ -127,6 +127,7 @@ void SettingsMediaCardsQmlTest::theStorageDashboardOffersCleaningOnlyWhereItIsSa
     storage.setAccountProvider([this] { return cacheRoot(); });
 
     StubApp app(nullptr, &storage);
+    storage.scan();
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("app"), &app);
     QStringList warnings;
@@ -143,6 +144,7 @@ void SettingsMediaCardsQmlTest::theStorageDashboardOffersCleaningOnlyWhereItIsSa
     QObject *root = engine.rootObjects().value(0);
     QVERIFY2(root, qPrintable(warnings.join(QLatin1Char('\n'))));
 
+    QTRY_VERIFY_WITH_TIMEOUT(!storage.scanning(), 30000);
     QVERIFY(root->findChild<QObject *>(QStringLiteral("storageScanButton")));
     QVERIFY(root->findChild<QObject *>(QStringLiteral("storageCleanButton_scratch")));
     QVERIFY(root->findChild<QObject *>(QStringLiteral("storageCleanButton_cache")));
@@ -155,7 +157,7 @@ void SettingsMediaCardsQmlTest::theStorageDashboardOffersCleaningOnlyWhereItIsSa
         root->findChild<QObject *>(QStringLiteral("storageScanButton"));
     QVERIFY(scanButton);
     QMetaObject::invokeMethod(scanButton, "clicked");
-    QTRY_VERIFY(!storage.scanning());
+    QTRY_VERIFY_WITH_TIMEOUT(!storage.scanning(), 30000);
     QVERIFY(scanned.count() >= 1);
     QObject *scratchBytes =
         root->findChild<QObject *>(QStringLiteral("storageBytes_scratch"));

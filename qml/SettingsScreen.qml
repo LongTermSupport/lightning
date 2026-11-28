@@ -9197,6 +9197,11 @@ Item {
                         Layout.fillWidth: true
                         spacing: AppTheme.spacing12
 
+                        StorageDashboardCard {
+                            objectName: "storageDashboardSection"
+                            Layout.fillWidth: true
+                        }
+
                         SettingsCard {
                             objectName: "privacyStorageFactsCard"
                             ColumnLayout {
@@ -9256,11 +9261,6 @@ Item {
                                     text: qsTr("E2EE status: %1").arg(app.crypto.statusString)
                                 }
                             }
-                        }
-
-                        StorageDashboardCard {
-                            objectName: "storageDashboardSection"
-                            Layout.fillWidth: true
                         }
 
                         SettingsCard {
