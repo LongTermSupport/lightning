@@ -111,6 +111,7 @@ Item {
                     Layout.fillWidth: true
                     visible: viewScopeHost.narrowed
                     text: app.roomList ? app.roomList.scopeSummary : ""
+                    textFormat: Text.PlainText
                     elide: Text.ElideRight
                     color: AppTheme.textMuted
                     font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
@@ -166,6 +167,7 @@ Item {
                                  || qsTr("The open room"))
                             .arg(viewScopeHost.hiddenReason)
                           : ""
+                    textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
                     color: AppTheme.textMuted
                     font.pixelSize: AppTheme.scaled(AppTheme.textMeta)

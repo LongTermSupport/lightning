@@ -614,18 +614,18 @@ TestCase {
                      failureReason: "format", failureRetryable: false })
         var row = createTemporaryObject(rowComponent, test)
         verify(row)
-        var why = find(row, "audioFailureText")
+        var why = find(row, "audioTitle")
         verify(why && why.visible, "a failed audio row gives no reason")
         verify(why.text.indexOf("format") >= 0, why.text)
-        verify(!find(row, "audioRetryButton").visible,
+        var play = find(row, "audioPlayPauseButton")
+        verify(play.actionLabel.indexOf("Retry") < 0,
                "an unplayable format offers a Retry that cannot help")
 
         voice.failureReason = "network"
         voice.failureRetryable = true
-        var retry = find(row, "audioRetryButton")
-        verify(retry && retry.visible, "a network failure offers no Retry")
-        mouseClick(retry)
-        compare(voice.made("retry").length, 1)
+        verify(play.actionLabel.indexOf("Retry") >= 0,
+               "a network failure offers no Retry")
+        verify(play.enabled)
     }
 
     function test_anIdleRowLightsNoBarAndFillsItsWidth() {

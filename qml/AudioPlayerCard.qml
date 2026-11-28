@@ -379,20 +379,29 @@ Rectangle {
                 fill: true
                 focusPolicy: Qt.StrongFocus
                 implicitWidth: 30; implicitHeight: 30
-                iconName: root.fetchState === "fetching"
-                          ? "schedule"
-                          : (root.playing ? "pause" : "play_arrow")
+                iconName: root.fetchState === "failed"
+                          ? (root.failureRetryable ? "refresh" : "block")
+                          : root.fetchState === "fetching"
+                            ? "schedule"
+                            : (root.playing ? "pause" : "play_arrow")
                 iconSize: 17
                 enabled: root.fetchState !== "fetching"
+                         && !(root.fetchState === "failed" && !root.failureRetryable)
                 readonly property string what: root.isVoice
                     ? qsTr("voice message")
                     : (root.trackTitle || root.filename || qsTr("audio"))
-                readonly property string actionLabel: root.playing
-                    ? qsTr("Pause %1").arg(what) : qsTr("Play %1").arg(what)
+                readonly property string actionLabel: root.fetchState === "failed"
+                    ? (root.failureRetryable
+                       ? qsTr("Retry %1").arg(what)
+                       : qsTr("Cannot play %1").arg(what))
+                    : root.playing
+                      ? qsTr("Pause %1").arg(what) : qsTr("Play %1").arg(what)
                 Accessible.name: actionLabel
-                Accessible.description: root.isCurrent
-                    ? (root.playing ? qsTr("Playing") : qsTr("Paused"))
-                    : qsTr("%1 long").arg(root.formatDuration(root.liveDuration))
+                Accessible.description: root.fetchState === "failed"
+                    ? root.failureText
+                    : root.isCurrent
+                      ? (root.playing ? qsTr("Playing") : qsTr("Paused"))
+                      : qsTr("%1 long").arg(root.formatDuration(root.liveDuration))
                 property bool tipSuppressed: false
                 onHoveredChanged: if (!hovered) tipSuppressed = false
                 onClicked: {
@@ -423,7 +432,7 @@ Rectangle {
                 objectName: "audioTitle"
                 textFormat: Text.PlainText
                 text: root.fetchState === "failed"
-                      ? qsTr("This audio cannot be played")
+                      ? root.failureText
                       : root.isVoice ? qsTr("Voice message")
                                      : (root.trackTitle || root.filename
                                         || qsTr("Audio"))
@@ -431,31 +440,11 @@ Rectangle {
                        ? AppTheme.danger : AppTheme.text
                 font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
                 font.weight: AppTheme.weightStrong
-                elide: Label.ElideMiddle
+                elide: root.fetchState === "failed" ? Text.ElideNone
+                                                    : Text.ElideMiddle
+                wrapMode: root.fetchState === "failed" ? Text.WordWrap
+                                                       : Text.NoWrap
                 Layout.fillWidth: true
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: AppTheme.spacing6
-                visible: root.fetchState === "failed"
-                Label {
-                    objectName: "audioFailureText"
-                    Layout.fillWidth: true
-                    text: root.failureText
-                    textFormat: Text.PlainText
-                    wrapMode: Text.WordWrap
-                    color: root.readableInk(AppTheme.textMuted)
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta - 1)
-                }
-                AppButton {
-                    objectName: "audioRetryButton"
-                    visible: root.failureRetryable
-                    kind: "ghost"
-                    size: "sm"
-                    text: qsTr("Retry")
-                    onClicked: root.voice.retry()
-                }
             }
 
             Item {
