@@ -68,6 +68,11 @@ class VoicePlaybackController : public QObject
     Q_PROPERTY(bool loaded READ loaded NOTIFY loadedChanged)
     Q_PROPERTY(bool playing READ playing NOTIFY playingChanged)
     Q_PROPERTY(QString fetchState READ fetchState NOTIFY fetchStateChanged)
+    Q_PROPERTY(QString failureCategory READ failureCategory
+                   NOTIFY failureChanged)
+    Q_PROPERTY(QString failureReason READ failureReason NOTIFY failureChanged)
+    Q_PROPERTY(bool failureRetryable READ failureRetryable
+                   NOTIFY failureChanged)
     Q_PROPERTY(qint64 position READ position NOTIFY positionChanged)
     Q_PROPERTY(qint64 duration READ duration NOTIFY durationChanged)
     Q_PROPERTY(bool seekable READ seekable NOTIFY seekableChanged)
@@ -121,6 +126,9 @@ public:
     bool loaded() const { return m_loaded; }
     bool playing() const;
     QString fetchState() const { return m_fetchState; }
+    QString failureCategory() const { return m_failureCategory; }
+    QString failureReason() const { return m_failureReason; }
+    bool failureRetryable() const;
     qint64 position() const;
     qint64 duration() const;
     bool seekable() const;
@@ -148,6 +156,7 @@ public:
     Q_INVOKABLE void resume();
     Q_INVOKABLE void seek(qint64 positionMs);
     Q_INVOKABLE void stop();
+    Q_INVOKABLE void retry();
     void clearSession();
     Q_INVOKABLE bool playNext();
     Q_INVOKABLE void restart();
@@ -178,6 +187,7 @@ Q_SIGNALS:
     void loadedChanged();
     void playingChanged();
     void fetchStateChanged();
+    void failureChanged();
     void positionChanged();
     void durationChanged();
     void seekableChanged();
@@ -195,6 +205,9 @@ private:
     void playGated();
     void dropWaitingStart();
     void setFetchState(const QString &state);
+    void clearFailure();
+    void failWith(const QString &category);
+    static QString reasonForCategory(const QString &category);
     void setLoaded(bool loaded);
     void cancelFetch();
     void unpin();
@@ -202,7 +215,7 @@ private:
     void onAudibleOwnerChanged();
     void onToggleRequested(const QString &ownerKey);
     void onPlayableReady(const QString &cacheKey);
-    void onFetchFailed(const QString &cacheKey);
+    void onFetchFailed(const QString &cacheKey, const QString &category);
     void onMediaStatus(int status);
     void readMetadata();
     void applyPendingSeek();
@@ -233,6 +246,8 @@ private:
     qint64 m_declaredDurationMs = 0;
     bool m_loaded = false;
     QString m_fetchState = QStringLiteral("idle");
+    QString m_failureCategory;
+    QString m_failureReason;
     // The media key with an outstanding fetch, and the one pinned against LRU
     // eviction while the player holds its file open.
     QString m_fetchingKey;

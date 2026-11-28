@@ -460,6 +460,41 @@ private Q_SLOTS:
         vp->stop();
     }
 
+    void aFetchFailureSaysWhyAndAPermanentOneIsNotRetried()
+    {
+        AppController app(AppController::MockBackend);
+        FakeSecretStore secrets;
+        signIn(app, secrets);
+        auto *vp = app.voicePlayback();
+        auto *bridge = app.mediaBridge();
+        QVERIFY(vp && bridge);
+        installSources(vp);
+
+        vp->play(QStringLiteral("$missing"), kRoomA,
+                 QStringLiteral("mk-missing"),
+                 voiceMeta(QStringLiteral("Alice")));
+        QCOMPARE(vp->fetchState(), QStringLiteral("fetching"));
+        Q_EMIT bridge->mediaFetchFailed(QStringLiteral("full:mk-missing"),
+                                        QStringLiteral("not_found"));
+        QCOMPARE(vp->fetchState(), QStringLiteral("failed"));
+        QCOMPARE(vp->property("failureReason").toString(),
+                 QStringLiteral("unavailable"));
+        QCOMPARE(vp->property("failureRetryable").toBool(), false);
+        vp->togglePlayPause();
+        QCOMPARE(vp->fetchState(), QStringLiteral("failed"));
+
+        vp->play(QStringLiteral("$slow"), kRoomA, QStringLiteral("mk-slow"),
+                 voiceMeta(QStringLiteral("Alice")));
+        QCOMPARE(vp->fetchState(), QStringLiteral("fetching"));
+        Q_EMIT bridge->mediaFetchFailed(QStringLiteral("full:mk-slow"),
+                                        QStringLiteral("timeout"));
+        QCOMPARE(vp->property("failureReason").toString(),
+                 QStringLiteral("network"));
+        QCOMPARE(vp->property("failureRetryable").toBool(), true);
+        vp->togglePlayPause();
+        QCOMPARE(vp->fetchState(), QStringLiteral("fetching"));
+    }
+
     void onlyANaturalEndOfAVoiceMessageAdvances()
     {
         AppController app(AppController::MockBackend);

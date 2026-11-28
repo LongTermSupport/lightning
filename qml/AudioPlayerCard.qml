@@ -46,6 +46,31 @@ Rectangle {
     readonly property bool ready: root.isCurrent && root.voice.loaded
     readonly property string fetchState:
         root.isCurrent ? root.voice.fetchState : "idle"
+    readonly property string failureReason:
+        root.isCurrent ? (root.voice.failureReason || "") : ""
+    readonly property bool failureRetryable:
+        root.isCurrent && root.voice.failureRetryable === true
+    readonly property string failureText: {
+        switch (root.failureReason) {
+        case "network":
+            return qsTr("The audio could not be downloaded. Check the connection and try again.")
+        case "unavailable":
+            return qsTr("This audio is no longer available")
+        case "too_large":
+            return qsTr("This audio is too large to play here")
+        case "refused":
+            return qsTr("This audio was blocked for safety")
+        case "format":
+            return qsTr("This audio's format cannot be played on this device")
+        case "resource":
+            return qsTr("This audio could not be prepared on this device. Try again.")
+        case "audio":
+            return qsTr("The sound system is not ready, so the audio cannot start yet")
+        case "decoder":
+            return qsTr("This audio could not be decoded on this device")
+        }
+        return qsTr("This audio cannot be played")
+    }
     readonly property real livePosition:
         root.isCurrent ? root.voice.position : 0
     readonly property real liveDuration:
@@ -408,6 +433,29 @@ Rectangle {
                 font.weight: AppTheme.weightStrong
                 elide: Label.ElideMiddle
                 Layout.fillWidth: true
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: AppTheme.spacing6
+                visible: root.fetchState === "failed"
+                Label {
+                    objectName: "audioFailureText"
+                    Layout.fillWidth: true
+                    text: root.failureText
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: root.readableInk(AppTheme.textMuted)
+                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta - 1)
+                }
+                AppButton {
+                    objectName: "audioRetryButton"
+                    visible: root.failureRetryable
+                    kind: "ghost"
+                    size: "sm"
+                    text: qsTr("Retry")
+                    onClicked: root.voice.retry()
+                }
             }
 
             Item {
