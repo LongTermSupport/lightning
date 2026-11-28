@@ -20,13 +20,13 @@ public:
     void setQuery(const QString &query);
 
     QHash<int, QByteArray> roleNames() const override;
+    void setSourceModel(QAbstractItemModel *source) override;
 
 Q_SIGNALS:
     void queryChanged();
 
 protected:
     bool filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const override;
-    void setSourceModel(QAbstractItemModel *source) override;
 
 private:
     QString m_query;
