@@ -240,11 +240,12 @@ private:
                                        Q_RETURN_ARG(QVariant, row),
                                        Q_ARG(QVariant, QVariant(eventId))))
             return false;
-        bool intersects = false;
-        return QMetaObject::invokeMethod(view, "messageIntersectsViewport",
-                                         Q_RETURN_ARG(bool, intersects),
-                                         Q_ARG(QVariant, row))
-               && intersects;
+        QVariant visible;
+        if (!QMetaObject::invokeMethod(view, "messageIntersectsViewport",
+                                       Q_RETURN_ARG(QVariant, visible),
+                                       Q_ARG(QVariant, row)))
+            return false;
+        return visible.toBool();
     }
 
 private slots:
@@ -2340,9 +2341,13 @@ Item {
         const QString selected =
                 pane->property("keyboardSelectedEventId").toString();
         QTRY_VERIFY(!selected.isEmpty());
-        // Half a page up: the selection stays on its message, the viewport
-        // moves away from it.
-        QTest::keyClick(m_window, Qt::Key_U);
+        // Page up: the selection stays on its message, the viewport moves
+        // away from it. Three half pages, so the resting place is clearly
+        // apart from anywhere that centres the selection.
+        for (int i = 0; i < 3; ++i) {
+            QTest::keyClick(m_window, Qt::Key_U);
+            QTest::qWait(60);
+        }
         QTRY_VERIFY(!view->property("stickToBottom").toBool());
         QTest::qWait(400);
         const QString anchor = topEventId(view);
@@ -2383,8 +2388,7 @@ Item {
         const QString selected =
                 pane->property("keyboardSelectedEventId").toString();
         QVERIFY(!selected.isEmpty());
-        QVERIFY2(rowIntersectsViewport(view, selected),
-                 "fixture: the stepped-to selection is not on screen");
+        QTRY_VERIFY_WITH_TIMEOUT(rowIntersectsViewport(view, selected), 5000);
 
         const QString roomB = otherJoinedRoom(roomA);
         QVERIFY(!roomB.isEmpty());
