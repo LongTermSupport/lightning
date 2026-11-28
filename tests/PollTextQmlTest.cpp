@@ -222,6 +222,56 @@ class PollTextQmlTest : public QObject
         return false;
     }
 
+    struct ResponseRecorder : MockMatrixClient {
+        int calls = 0;
+        QStringList lastAnswers;
+        QString lastEventId;
+        QString lastThreadRoot;
+        void sendPollResponse(const QString &roomId, const QString &threadRootId,
+                              const QString &pollStartEventId,
+                              const QStringList &answerIds) override
+        {
+            Q_UNUSED(roomId);
+            ++calls;
+            lastThreadRoot = threadRootId;
+            lastEventId = pollStartEventId;
+            lastAnswers = answerIds;
+        }
+    };
+
+    struct ClientGuard {
+        AppController &a;
+        ~ClientGuard() { a.composer()->setClient(nullptr); }
+    };
+
+    void loadPollDelegate(QQmlApplicationEngine &engine, QQuickWindow &window,
+                          QQuickItem **root, AppController &app,
+                          ResponseRecorder &recorder, int maxSelections = 1)
+    {
+        app.composer()->setClient(&recorder);
+        QVariantMap fixture = pollFixture();
+        fixture.insert(QStringLiteral("pollMaxSelections"), maxSelections);
+        engine.rootContext()->setContextProperty(QStringLiteral("app"), &app);
+        engine.rootContext()->setContextProperty(QStringLiteral("model"),
+                                                 fixture);
+        QSignalSpy created(&engine, &QQmlApplicationEngine::objectCreated);
+        engine.loadFromModule(QStringLiteral("MatrixClient"),
+                              QStringLiteral("MessageDelegate"));
+        QVERIFY(!created.isEmpty() || created.wait(kSignalTimeoutMs));
+        *root = qobject_cast<QQuickItem *>(
+            created.at(0).at(0).value<QObject *>());
+        QVERIFY2(*root, "MessageDelegate did not load");
+        window.resize(720, 600);
+        (*root)->setParentItem(window.contentItem());
+        (*root)->setWidth(640);
+        window.show();
+        settle();
+        QQuickItem *card = findVisual(*root, QStringLiteral("pollCard"));
+        QVERIFY2(card && card->property("canVote").toBool(),
+                 "the mock composer must allow voting for this test to mean "
+                 "anything");
+    }
+
 private Q_SLOTS:
     void initTestCase()
     {
@@ -417,56 +467,6 @@ private Q_SLOTS:
         QVERIFY2(hint->isVisible(), "a refused pick gave no explanation");
         toggle("a1");
         QCOMPARE(own(), QStringList{QStringLiteral("a2")});
-    }
-
-    struct ResponseRecorder : MockMatrixClient {
-        int calls = 0;
-        QStringList lastAnswers;
-        QString lastEventId;
-        QString lastThreadRoot;
-        void sendPollResponse(const QString &roomId, const QString &threadRootId,
-                              const QString &pollStartEventId,
-                              const QStringList &answerIds) override
-        {
-            Q_UNUSED(roomId);
-            ++calls;
-            lastThreadRoot = threadRootId;
-            lastEventId = pollStartEventId;
-            lastAnswers = answerIds;
-        }
-    };
-
-    struct ClientGuard {
-        AppController &a;
-        ~ClientGuard() { a.composer()->setClient(nullptr); }
-    };
-
-    void loadPollDelegate(QQmlApplicationEngine &engine, QQuickWindow &window,
-                          QQuickItem **root, AppController &app,
-                          ResponseRecorder &recorder, int maxSelections = 1)
-    {
-        app.composer()->setClient(&recorder);
-        QVariantMap fixture = pollFixture();
-        fixture.insert(QStringLiteral("pollMaxSelections"), maxSelections);
-        engine.rootContext()->setContextProperty(QStringLiteral("app"), &app);
-        engine.rootContext()->setContextProperty(QStringLiteral("model"),
-                                                 fixture);
-        QSignalSpy created(&engine, &QQmlApplicationEngine::objectCreated);
-        engine.loadFromModule(QStringLiteral("MatrixClient"),
-                              QStringLiteral("MessageDelegate"));
-        QVERIFY(!created.isEmpty() || created.wait(kSignalTimeoutMs));
-        *root = qobject_cast<QQuickItem *>(
-            created.at(0).at(0).value<QObject *>());
-        QVERIFY2(*root, "MessageDelegate did not load");
-        window.resize(720, 600);
-        (*root)->setParentItem(window.contentItem());
-        (*root)->setWidth(640);
-        window.show();
-        settle();
-        QQuickItem *card = findVisual(*root, QStringLiteral("pollCard"));
-        QVERIFY2(card && card->property("canVote").toBool(),
-                 "the mock composer must allow voting for this test to mean "
-                 "anything");
     }
 
     void aPendingVoteIsCheckedAndAnnouncedBeforeTheEchoArrives()
