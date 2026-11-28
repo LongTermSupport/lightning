@@ -157,11 +157,9 @@ private Q_SLOTS:
         stubComp.setData(R"QML(
 import QtQuick
 QtObject {
-    property var settings: QtObject { property string clockTimeFormat: "hh:mm" }
+    property var settings: ({ clockTimeFormat: "hh:mm" })
     property var unifiedInbox: ListModel { }
-    property var accounts: QtObject {
-        property var knownUserIds: ["@alice:hs1.example", "@bob:hs2.example"]
-    }
+    property var accounts: ({ knownUserIds: ["@alice:hs1.example", "@bob:hs2.example"] })
     property bool liveAccountsLabsAvailable: true
     property bool liveAccountsActive: true
     property int liveAccountCount: 2
