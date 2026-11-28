@@ -152,7 +152,7 @@ void RoomKnowledgeController::load()
     if (!file.open(QIODevice::ReadOnly))
         return;
     if (file.size() > kMaxFileBytes) {
-        m_error = QStringLiteral("The knowledge file is too large.");
+        m_error = tr("The knowledge file is too large.");
         return;
     }
     const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
@@ -373,7 +373,7 @@ void RoomKnowledgeController::write()
     QDir().mkpath(QFileInfo(m_path).absolutePath());
     QSaveFile file(m_path);
     if (!file.open(QIODevice::WriteOnly)) {
-        m_error = QStringLiteral("The knowledge file could not be written.");
+        m_error = tr("The knowledge file could not be written.");
         return;
     }
     file.write(QJsonDocument(QJsonObject{
@@ -381,7 +381,7 @@ void RoomKnowledgeController::write()
         { QStringLiteral("decisions"), decisions },
         { QStringLiteral("pages"), pages } }).toJson(QJsonDocument::Compact));
     if (!file.commit())
-        m_error = QStringLiteral("The knowledge file could not be written.");
+        m_error = tr("The knowledge file could not be written.");
 }
 
 RoomKnowledgeController::Decision *RoomKnowledgeController::findDecision(
@@ -558,25 +558,25 @@ QString RoomKnowledgeController::captureDecision(
     const QString &supersedesEventId)
 {
     if (!m_loaded || m_path.isEmpty()) {
-        fail(QStringLiteral("No account is open."));
+        fail(tr("No account is open."));
         return {};
     }
     if (!validRoomId(roomId) || !validEventId(sourceEventId)) {
-        fail(QStringLiteral("A decision needs a room and a source message."));
+        fail(tr("A decision needs a room and a source message."));
         return {};
     }
     const QString cleanTitle = cleanText(title, kMaxTitleChars);
     const QString cleanOwner = cleanText(owner, kMaxOwnerChars);
     if (cleanTitle.isEmpty() || cleanOwner.isEmpty() || decidedAtMs <= 0) {
-        fail(QStringLiteral("A decision needs a title, an owner and a date."));
+        fail(tr("A decision needs a title, an owner and a date."));
         return {};
     }
     if (!supersedesEventId.isEmpty() && !validEventId(supersedesEventId)) {
-        fail(QStringLiteral("The superseded message is not an event id."));
+        fail(tr("The superseded message is not an event id."));
         return {};
     }
     if (m_decisions.size() >= kMaxDecisions) {
-        fail(QStringLiteral("The decision register is full."));
+        fail(tr("The decision register is full."));
         return {};
     }
     Decision decision;
@@ -609,11 +609,11 @@ bool RoomKnowledgeController::reviseDecision(const QString &id,
     const QString cleanTitle = cleanText(title, kMaxTitleChars);
     const QString cleanOwner = cleanText(owner, kMaxOwnerChars);
     if (cleanTitle.isEmpty() || cleanOwner.isEmpty() || decidedAtMs <= 0) {
-        fail(QStringLiteral("A decision needs a title, an owner and a date."));
+        fail(tr("A decision needs a title, an owner and a date."));
         return false;
     }
     if (!supersedesEventId.isEmpty() && !validEventId(supersedesEventId)) {
-        fail(QStringLiteral("The superseded message is not an event id."));
+        fail(tr("The superseded message is not an event id."));
         return false;
     }
     if (decision->title == cleanTitle && decision->owner == cleanOwner
@@ -671,15 +671,15 @@ bool RoomKnowledgeController::publishDecision(const QString &id)
     if (!decision)
         return false;
     if (decision->published) {
-        fail(QStringLiteral("This decision is already published."));
+        fail(tr("This decision is already published."));
         return false;
     }
     if (!m_client || !m_client->isLoggedIn()) {
-        fail(QStringLiteral("Publish needs a signed-in account."));
+        fail(tr("Publish needs a signed-in account."));
         return false;
     }
     if (!validRoomId(decision->roomId)) {
-        fail(QStringLiteral("A decision needs a room."));
+        fail(tr("A decision needs a room."));
         return false;
     }
     m_client->sendTextMessage(decision->roomId, decisionText(*decision));
@@ -727,20 +727,20 @@ QString RoomKnowledgeController::createPage(const QString &roomId,
                                             const QString &visibility)
 {
     if (!m_loaded || m_path.isEmpty()) {
-        fail(QStringLiteral("No account is open."));
+        fail(tr("No account is open."));
         return {};
     }
     if (!validRoomId(roomId)) {
-        fail(QStringLiteral("A knowledge page needs a room."));
+        fail(tr("A knowledge page needs a room."));
         return {};
     }
     const QString cleanTitle = cleanText(title, kMaxTitleChars);
     if (cleanTitle.isEmpty()) {
-        fail(QStringLiteral("A knowledge page needs a title."));
+        fail(tr("A knowledge page needs a title."));
         return {};
     }
     if (m_pages.size() >= kMaxPages) {
-        fail(QStringLiteral("The knowledge page list is full."));
+        fail(tr("The knowledge page list is full."));
         return {};
     }
     Page page;
@@ -796,11 +796,11 @@ bool RoomKnowledgeController::addPageEntry(const QString &pageId,
     if (!page)
         return false;
     if (!validEventId(sourceEventId)) {
-        fail(QStringLiteral("An entry needs a source message."));
+        fail(tr("An entry needs a source message."));
         return false;
     }
     if (page->entries.size() >= kMaxEntriesPerPage) {
-        fail(QStringLiteral("This knowledge page is full."));
+        fail(tr("This knowledge page is full."));
         return false;
     }
     PageEntry entry;
@@ -884,8 +884,8 @@ QString RoomKnowledgeController::pageText(const QString &id) const
         return {};
     QString text = QStringLiteral("# %1\n").arg(page->title);
     text += page->visibility == QLatin1String("shared")
-        ? QStringLiteral("Declared for sharing; not published.\n")
-        : QStringLiteral("Local only; not published.\n");
+        ? tr("Declared for sharing; not published.") + QLatin1Char('\n')
+        : tr("Local only; not published.") + QLatin1Char('\n');
     for (const PageEntry &entry : page->entries) {
         if (!entry.note.isEmpty())
             text += QStringLiteral("\n%1\n").arg(entry.note);

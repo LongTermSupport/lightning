@@ -193,6 +193,15 @@ Dialog {
             font.pixelSize: AppTheme.textMeta
             wrapMode: Text.WordWrap
         }
+        Label {
+            Layout.fillWidth: true
+            visible: text.length > 0
+            text: root.knowledge ? root.knowledge.error : ""
+            color: AppTheme.stormDanger
+            font.pixelSize: AppTheme.textMeta
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+        }
         SegmentedControl {
             objectName: "roomKnowledgeMode"
             storm: true
