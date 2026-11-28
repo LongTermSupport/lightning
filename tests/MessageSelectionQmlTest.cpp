@@ -203,6 +203,50 @@ private:
         return QPoint(int(std::min(p.x(), right)), int(p.y()));
     }
 
+    QString otherJoinedRoom(const QString &roomId) const
+    {
+        auto *rooms = m_controller->roomList();
+        for (int row = 0; row < rooms->rowCount(); ++row) {
+            const QString candidate = rooms->data(rooms->index(row),
+                                               RoomListModel::RoomIdRole).toString();
+            const auto result = rooms->findRoom(candidate);
+            if (result.value(QStringLiteral("membership")).toString()
+                    == QStringLiteral("joined")
+                && !result.value(QStringLiteral("isSpace")).toBool()
+                && candidate != roomId)
+                return candidate;
+        }
+        return QString();
+    }
+
+    static QString topEventId(QQuickItem *view)
+    {
+        QVariant row;
+        if (!QMetaObject::invokeMethod(view, "viewRowAtPhysicalTop",
+                                       Q_RETURN_ARG(QVariant, row)))
+            return QString();
+        QVariant eventId;
+        if (!QMetaObject::invokeMethod(view, "eventIdAtViewRow",
+                                       Q_RETURN_ARG(QVariant, eventId),
+                                       Q_ARG(QVariant, row)))
+            return QString();
+        return eventId.toString();
+    }
+
+    static bool rowIntersectsViewport(QQuickItem *view, const QString &eventId)
+    {
+        QVariant row;
+        if (!QMetaObject::invokeMethod(view, "viewRowForStableId",
+                                       Q_RETURN_ARG(QVariant, row),
+                                       Q_ARG(QVariant, QVariant(eventId))))
+            return false;
+        bool intersects = false;
+        return QMetaObject::invokeMethod(view, "messageIntersectsViewport",
+                                         Q_RETURN_ARG(bool, intersects),
+                                         Q_ARG(QVariant, row))
+               && intersects;
+    }
+
 private slots:
     void initTestCase()
     {
@@ -2279,6 +2323,80 @@ Item {
         QCOMPARE(item("timelineListView")->property("keyboardSelectedEventId")
                      .toString(), previous);
         QTRY_COMPARE(itemsNamed(QStringLiteral("keyboardMessageSelection")).size(), 1);
+    }
+
+    void aSelectionScrolledAwayFromRestoresThePreviousViewport()
+    {
+        m_controller->settings()->setConversationReturnMode(2);
+        openJoinedRoom();
+        const QString roomA = m_controller->currentRoomId();
+        auto *pane = item("timelinePane");
+        auto *view = item("timelineListView");
+        QVERIFY(pane);
+        QVERIFY(view);
+        QTest::keyClick(m_window, Qt::Key_Space,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(view->hasActiveFocus());
+        const QString selected =
+                pane->property("keyboardSelectedEventId").toString();
+        QTRY_VERIFY(!selected.isEmpty());
+        // Half a page up: the selection stays on its message, the viewport
+        // moves away from it.
+        QTest::keyClick(m_window, Qt::Key_U);
+        QTRY_VERIFY(!view->property("stickToBottom").toBool());
+        QTest::qWait(400);
+        const QString anchor = topEventId(view);
+        QVERIFY(!anchor.isEmpty());
+        QVERIFY2(anchor != selected,
+                 "fixture: the page move did not leave the selection behind");
+        QVERIFY(!rowIntersectsViewport(view, selected));
+
+        const QString roomB = otherJoinedRoom(roomA);
+        QVERIFY(!roomB.isEmpty());
+        m_controller->openRoom(roomB);
+        QTRY_COMPARE(m_controller->currentRoomId(), roomB);
+        QTest::qWait(300);
+        m_controller->openRoom(roomA);
+        QTRY_COMPARE(m_controller->currentRoomId(), roomA);
+        QTRY_COMPARE_WITH_TIMEOUT(topEventId(view), anchor, 10000);
+        // The selection is still the resume point; it just no longer owns the
+        // landing place.
+        QTRY_COMPARE(pane->property("resumeSelectedEventId").toString(),
+                     selected);
+    }
+
+    void aSelectionStillOnScreenIsRestoredOnReturn()
+    {
+        m_controller->settings()->setConversationReturnMode(2);
+        m_controller->settings()->setShowSelectionOnReturn(true);
+        openJoinedRoom();
+        const QString roomA = m_controller->currentRoomId();
+        auto *pane = item("timelinePane");
+        auto *view = item("timelineListView");
+        QVERIFY(pane);
+        QVERIFY(view);
+        QTest::keyClick(m_window, Qt::Key_Space,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(view->hasActiveFocus());
+        QTRY_VERIFY(!pane->property("keyboardSelectedEventId").toString().isEmpty());
+        QTest::keyClick(m_window, Qt::Key_K);
+        const QString selected =
+                pane->property("keyboardSelectedEventId").toString();
+        QVERIFY(!selected.isEmpty());
+        QVERIFY2(rowIntersectsViewport(view, selected),
+                 "fixture: the stepped-to selection is not on screen");
+
+        const QString roomB = otherJoinedRoom(roomA);
+        QVERIFY(!roomB.isEmpty());
+        m_controller->openRoom(roomB);
+        QTRY_COMPARE(m_controller->currentRoomId(), roomB);
+        QTest::qWait(300);
+        m_controller->openRoom(roomA);
+        QTRY_COMPARE(m_controller->currentRoomId(), roomA);
+        QTRY_COMPARE_WITH_TIMEOUT(
+                    pane->property("keyboardSelectedEventId").toString(),
+                    selected, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(rowIntersectsViewport(view, selected), 10000);
     }
 
     void onlyTheSelectedRowInstantiatesTheSelectionOutline()
