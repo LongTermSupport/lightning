@@ -3939,9 +3939,12 @@ live, and the server answers presence. Research and design: vault note
   (default, unchanged behaviour: the saved anchor, or the live edge when the
   reader left following it), 1 Latest messages, 2 Selected message when
   available. `PaginationController::restoreConversation(room, mode)`; mode 2
-  lands on the saved selection through the same bounded Restore walk, centred
-  unless the selection IS the saved anchor (then the anchor's offset), and an
-  unreachable selection falls back to the previous position, never silently to
+  lands on the saved selection only when it was on screen when the reader left
+  the room (`PaginationController::setSelectionOnScreen`, recorded by the
+  timeline from its cached viewport state at the leave), through the same
+  bounded Restore walk, centred unless the selection IS the saved anchor (then
+  the anchor's offset); a selection the reader had scrolled away from, and an
+  unreachable one, falls back to the previous position, never silently to
   latest. An explicit target (link, notification, search hit, reply jump)
   still wins: those are Reply navigations and the passive restore is dropped
   once the reader or a newer jump owns the view.
