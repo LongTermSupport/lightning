@@ -4053,12 +4053,7 @@ Item {
             property var action: null
             property bool askReason: false
             property alias reasonText: reasonField.text
-            onOpened: {
-                if (destructiveConfirm.askReason)
-                    reasonField.forceActiveFocus()
-                else
-                    confirmCancelButton.forceActiveFocus()
-            }
+            onOpened: confirmCancelButton.forceActiveFocus()
             title: destructiveConfirm.heading
             contentItem: ColumnLayout {
                 spacing: AppTheme.spacing12

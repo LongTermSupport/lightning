@@ -670,7 +670,8 @@ private Q_SLOTS:
             root, "confirmDestructive", Q_ARG(QVariant, QStringLiteral("t")),
             Q_ARG(QVariant, QStringLiteral("b")),
             Q_ARG(QVariant, QStringLiteral("Go")),
-            Q_ARG(QVariant, QVariant::fromValue(fn))));
+            Q_ARG(QVariant, QVariant::fromValue(fn)),
+            Q_ARG(QVariant, QVariant::fromValue(false))));
         settle();
         QQuickItem *accept = findVisual(window.contentItem(),
                                         QStringLiteral("messageDestructiveConfirmAccept"));
