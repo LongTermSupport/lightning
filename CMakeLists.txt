@@ -5649,6 +5649,17 @@ if(BUILD_TESTING)
     set_tests_properties(message-selection-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # Deleting a message: the confirmation's optional reason reaches the
+    # redaction call, an empty field sends none.
+    qt_add_executable(redact-reason-qml-test
+        tests/RedactReasonQmlTest.cpp
+    )
+    lightning_configure_qml_test(redact-reason-qml-test)
+    target_include_directories(redact-reason-qml-test PRIVATE src)
+    add_test(NAME redact-reason-qml COMMAND redact-reason-qml-test)
+    set_tests_properties(redact-reason-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # Thread style: inline (Nheko-like) interleaving, tags, thread filters and
     # the narrowed composer; thread panel shortcode completion, double-click
     # reply and selection shortcuts.

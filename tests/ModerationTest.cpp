@@ -318,7 +318,8 @@ private Q_SLOTS:
         const QString fnBody = src.mid(fnOpen, fnClose - fnOpen + 1);
         const int redactions = fnBody.count(QStringLiteral("redactEvent("));
         QVERIFY2(redactions >= 1, "deleteThisMessage() no longer redacts");
-        QCOMPARE(fnBody.count(QStringLiteral("function() { root.timelineModel.redactEvent(")),
+        QCOMPARE(fnBody.count(QStringLiteral(
+                     "function(reason) { root.timelineModel.redactEvent(id, reason) }")),
                  redactions);
         QCOMPARE(fnBody.count(QStringLiteral("confirmDestructive(")), redactions);
         QVERIFY2(src.contains(QStringLiteral(
