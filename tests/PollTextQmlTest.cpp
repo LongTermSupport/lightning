@@ -248,6 +248,9 @@ class PollTextQmlTest : public QObject
                           QQuickItem **root, AppController &app,
                           ResponseRecorder &recorder, int maxSelections = 1)
     {
+        // The mock only answers polls in its demo mode; the recorder keeps
+        // the responses out of any timeline by overriding the call itself.
+        recorder.setScreenshotDemoMode(true);
         app.composer()->setClient(&recorder);
         QVariantMap fixture = pollFixture();
         fixture.insert(QStringLiteral("pollMaxSelections"), maxSelections);

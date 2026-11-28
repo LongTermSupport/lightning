@@ -313,7 +313,9 @@ private slots:
 
     QQuickItem *scopeChip(const QString &scopeValue) const
     {
-        const auto all = switcher()->findChildren<QQuickItem *>();
+        // The popup's visual content hangs off the window's overlay, not the
+        // popup object's child list.
+        const auto all = m_root->findChildren<QQuickItem *>();
         for (QQuickItem *chip : all) {
             const QVariantMap md = chip->property("modelData").toMap();
             if (md.value(QStringLiteral("value")).toString() == scopeValue)

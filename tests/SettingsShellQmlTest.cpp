@@ -1596,10 +1596,13 @@ private slots:
         auto *accountNav = item("settingsNavRow_account");
         QVERIFY(layoutNav && accountNav);
 
+        search->setProperty("text", QString());
+        QCoreApplication::processEvents();
         search->setProperty("text", QStringLiteral("sarasas"));
         QCoreApplication::processEvents();
-        QTRY_VERIFY(layoutNav->isVisible());
-        QVERIFY(!accountNav->isVisible());
+        QTRY_VERIFY2(layoutNav->isVisible() && !accountNav->isVisible(),
+                     "the unaccented query did not reach the accented "
+                     "translated keywords");
         search->setProperty("text", QString());
         QCoreApplication::processEvents();
     }

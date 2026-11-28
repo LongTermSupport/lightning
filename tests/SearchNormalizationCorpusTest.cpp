@@ -14,16 +14,14 @@
 
 namespace {
 const QString cafeComposed = QStringLiteral("Caf\u00e9 Z\u00fcrich");
-const QString cafeDecomposed = QString::fromUtf8(
-    "Cafe\xcc\x81 Zu\xcc\x88rich");
-const QString salamMarked = QString::fromUtf8(
-    "\xd8\xb3\xd9\x8e\xd9\x84\xd8\xa7\xd9\x85");
-const QString salamBare = QString::fromUtf8("\xd8\xb3\xd9\x84\xd8\xa7\xd9\x85");
-const QString kaamMarked = QString::fromUtf8(
-    "\xe0\xa4\x95\xe0\xa4\xbe\xe0\xa4\xae");
-const QString kaamBare = QString::fromUtf8("\xe0\xa4\x95\xe0\xa4\xae");
-const QString lithuanianKeywords = QString::fromUtf8(
-    "s\xc4\x85ra\xc5\xa1as \xc5\xa1onas");
+const QString cafeDecomposed = QStringLiteral("Cafe\u0301 Zu\u0308rich");
+const QString salamMarked = QStringLiteral(
+    "\u0633\u064e\u0644\u0627\u0645");
+const QString salamBare = QStringLiteral("\u0633\u0644\u0627\u0645");
+const QString kaamMarked = QStringLiteral("\u0915\u093e\u092e");
+const QString kaamBare = QStringLiteral("\u0915\u092e");
+const QString lithuanianKeywords = QStringLiteral(
+    "s\u0105ra\u0161as \u0161onas");
 }
 
 class SearchNormalizationCorpusTest : public QObject
