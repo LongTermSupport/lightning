@@ -1097,6 +1097,8 @@ Rectangle {
                         objectName: "threadRootBody"
                         readOnly: true
                         selectByMouse: !panel.rootHasHiddenSpoiler
+                        // Read-only TextEdit defaults this off; without it Shift+arrows cannot select.
+                        selectByKeyboard: !panel.rootHasHiddenSpoiler
                         selectionColor: AppTheme.textSelection
                         selectedTextColor: AppTheme.text
                         textFormat: panel.rootIsPlaceholder ? Text.PlainText

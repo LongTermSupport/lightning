@@ -844,6 +844,7 @@ private Q_SLOTS:
         QVERIFY(body);
         QTRY_VERIFY(body->isVisible());
         QTRY_COMPARE(body->property("selectByMouse").toBool(), !spoiler);
+        QTRY_COMPARE(body->property("selectByKeyboard").toBool(), !spoiler);
 
         const QPoint from = body->mapToScene(QPointF(2, 8)).toPoint();
         const QPoint to = body->mapToScene(QPointF(120, 8)).toPoint();
@@ -856,6 +857,12 @@ private Q_SLOTS:
         if (spoiler) {
             QVERIFY2(body->property("selectedText").toString().isEmpty(),
                      "dragging selected a covered spoiler");
+            body->forceActiveFocus(Qt::TabFocusReason);
+            QTRY_VERIFY(body->hasActiveFocus());
+            for (int i = 0; i < 5; ++i)
+                QTest::keyClick(&window, Qt::Key_Right, Qt::ShiftModifier);
+            QVERIFY2(body->property("selectedText").toString().isEmpty(),
+                     "Shift+arrows selected a covered spoiler");
         } else {
             QTRY_VERIFY2(body->property("selectedText").toString()
                              .contains(QStringLiteral("visible")),
