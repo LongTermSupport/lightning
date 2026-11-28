@@ -2377,6 +2377,22 @@ Item {
                                             !app.settings.reducedMotion
                                     }
                                     AppSwitch {
+                                        objectName: "settingsSearchInlineFocusMode_" + resultRow.index
+                                        visible: resultRow.modelData.control === "focusMode"
+                                        checked: app.settings.focusMode
+                                        Accessible.name: qsTr("Focus mode")
+                                        onToggled: app.settings.focusMode =
+                                            !app.settings.focusMode
+                                    }
+                                    AppSwitch {
+                                        objectName: "settingsSearchInlineLowVision_" + resultRow.index
+                                        visible: resultRow.modelData.control === "lowVision"
+                                        checked: app.settings.lowVision
+                                        Accessible.name: qsTr("Low vision preset")
+                                        onToggled: app.settings.lowVision =
+                                            !app.settings.lowVision
+                                    }
+                                    AppSwitch {
                                         objectName: "settingsSearchInlineSmoothScrolling_" + resultRow.index
                                         visible: resultRow.modelData.control === "smoothScrolling"
                                         checked: app.settings.smoothScrolling
