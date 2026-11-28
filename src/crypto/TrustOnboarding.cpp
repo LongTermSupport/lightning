@@ -57,7 +57,7 @@ void TrustOnboarding::setStore(LoadStore load, SaveStore save)
         m_load = std::move(load);
     if (save)
         m_save = std::move(save);
-    load();
+    this->load();
 }
 
 void TrustOnboarding::load()

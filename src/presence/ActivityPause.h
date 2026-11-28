@@ -66,6 +66,7 @@ public:
     {
         m_load = std::move(load);
         m_save = std::move(save);
+        this->load();
     }
 
     Q_INVOKABLE void pauseFor(int minutes, const QStringList &scopes);

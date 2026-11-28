@@ -33,6 +33,7 @@
 #include "crypto/CryptoHealthModel.h"
 #include "crypto/CryptoManager.h"
 #include "crypto/TrustOnboarding.h"
+#include "privacy/PrivacyOverview.h"
 #include "crypto/QrImageProvider.h"
 #include "app/AboutController.h"
 #include "app/PolicyListController.h"
