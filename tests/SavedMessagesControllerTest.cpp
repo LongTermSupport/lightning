@@ -52,10 +52,11 @@ public:
                                        { QStringLiteral("editUnreadable"), editUnreadable },
                                    });
     }
-    void fail(const QString &eventId)
+    void fail(const QString &eventId, bool retryable = false)
     {
         Q_EMIT eventSourceReceived(QStringLiteral("!room:example.org"), eventId, false, {},
-                                   QVariantMap{{QStringLiteral("opId"), opFor.value(eventId)}});
+                                   QVariantMap{{QStringLiteral("opId"), opFor.value(eventId)},
+                                               {QStringLiteral("retryable"), retryable}});
     }
     void answerAll(int from = 0)
     {
@@ -905,6 +906,57 @@ private Q_SLOTS:
         QCOMPARE(QSet<QString>(client.requested.cbegin(), client.requested.cend()).size(), 100);
         QCOMPARE(saved.property("unsearchedCount").toInt(), 0);
         QVERIFY(!saved.property("searchLoading").toBool());
+    }
+
+    void aTransientLookupFailureOffersRetryAndIsNotReportedAsRedacted()
+    {
+        SavedFakeClient client;
+        client.useOps = true;
+        SavedMessagesController saved;
+        saved.setClient(&client);
+        const QString room = QStringLiteral("!room:example.org");
+        const QString event = QStringLiteral("$1");
+        Q_EMIT client.accountPrefRead(client.lastType, true,
+                                      savedList({savedRef(room, event, 9)}));
+        saved.resolveVisible();
+        client.fail(event, true);
+        const QVariantMap failed = entryFor(saved, event);
+        QVERIFY2(failed.value(QStringLiteral("failed")).toBool(),
+                 "a transport failure must be retryable, not read as redacted");
+        QVERIFY(failed.value(QStringLiteral("resolved")).toBool());
+        QVERIFY(!failed.value(QStringLiteral("available")).toBool());
+
+        const int before = client.requested.size();
+        QVERIFY(QMetaObject::invokeMethod(&saved, "retryPreview", Q_ARG(QString, room),
+                                          Q_ARG(QString, event)));
+        QCOMPARE(client.requested.size(), before + 1);
+        QVERIFY(!entryFor(saved, event).value(QStringLiteral("failed")).toBool());
+        client.answer(event, client.opFor.value(event), QStringLiteral("now readable"));
+        QCOMPARE(entryFor(saved, event).value(QStringLiteral("preview")).toString(),
+                 QStringLiteral("now readable"));
+        QVERIFY(!entryFor(saved, event).value(QStringLiteral("failed")).toBool());
+    }
+
+    void aPermanentLookupFailureIsUnavailableAndIsNotRetried()
+    {
+        SavedFakeClient client;
+        client.useOps = true;
+        SavedMessagesController saved;
+        saved.setClient(&client);
+        const QString room = QStringLiteral("!room:example.org");
+        const QString event = QStringLiteral("$1");
+        Q_EMIT client.accountPrefRead(client.lastType, true,
+                                      savedList({savedRef(room, event, 9)}));
+        saved.resolveVisible();
+        client.fail(event, false);
+        const QVariantMap gone = entryFor(saved, event);
+        QVERIFY(!gone.value(QStringLiteral("failed")).toBool());
+        QVERIFY(gone.value(QStringLiteral("resolved")).toBool());
+        QVERIFY(!gone.value(QStringLiteral("available")).toBool());
+        const int before = client.requested.size();
+        QVERIFY(QMetaObject::invokeMethod(&saved, "retryPreview", Q_ARG(QString, room),
+                                          Q_ARG(QString, event)));
+        QCOMPARE(client.requested.size(), before);
     }
 };
 

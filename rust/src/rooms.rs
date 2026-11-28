@@ -114,6 +114,13 @@ pub(crate) fn classify_send_error(err: &matrix_sdk::Error) -> &'static str {
     }
 }
 
+/// Whether an event-source lookup may succeed on a retry. Only a transport
+/// failure or a rate limit is worth repeating; a refusal (not found,
+/// forbidden) is the event being gone or inaccessible, not a hiccup.
+pub(crate) fn event_source_retryable(category: &str) -> bool {
+    matches!(category, "network" | "rate_limited")
+}
+
 pub(crate) fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.len() < 12 {
         return None;
@@ -4613,12 +4620,18 @@ pub(crate) fn request_event_source(
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        let Ok(event) = loaded else {
-            enqueue(&events, json!({
-                "type": "event_source", "lifecycle": lifecycle, "op_id": op_id,
-                "room_id": room_id, "event_id": event_id, "ok": false,
-            }));
-            return;
+        let event = match loaded {
+            Ok(event) => event,
+            Err(error) => {
+                let category = classify_send_error(&error);
+                enqueue(&events, json!({
+                    "type": "event_source", "lifecycle": lifecycle, "op_id": op_id,
+                    "room_id": room_id, "event_id": event_id, "ok": false,
+                    "category": category,
+                    "retryable": event_source_retryable(category),
+                }));
+                return;
+            }
         };
         let mut options = RelationsOptions::default();
         options.include_relations =
@@ -7273,6 +7286,17 @@ mod tests {
         assert_eq!(classify_send_error(&send_error(413, ErrorKind::TooLarge)), "unknown");
         assert_eq!(classify_send_error(&send_error(400, ErrorKind::BadJson)), "unknown");
         assert_eq!(classify_send_error(&matrix_sdk::Error::InsufficientData), "unknown");
+    }
+
+    #[test]
+    fn only_a_transient_lookup_failure_offers_a_retry() {
+        use matrix_sdk::ruma::api::error::ErrorKind;
+        assert!(event_source_retryable(classify_send_error(&matrix_sdk::Error::Timeout)));
+        assert!(event_source_retryable(
+            classify_send_error(&send_error(429, ErrorKind::LimitExceeded(Default::default())))));
+        assert!(!event_source_retryable(classify_send_error(&send_error(404, ErrorKind::NotFound))));
+        assert!(!event_source_retryable(classify_send_error(&send_error(403, ErrorKind::Forbidden))));
+        assert!(!event_source_retryable(classify_send_error(&matrix_sdk::Error::InsufficientData)));
     }
 
     #[test]

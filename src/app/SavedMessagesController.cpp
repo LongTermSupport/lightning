@@ -1058,7 +1058,8 @@ void SavedMessagesController::receiveSource(const QString &roomId,
         Ref &ref = m_refs[i];
         ref.op = 0;
         ref.resolved = true;
-        ref.failed = false;
+        // A redaction is final; only a transient lookup failure may be retried.
+        ref.failed = !ok && meta.value(QStringLiteral("retryable")).toBool();
         ref.available = false;
         ref.preview.clear();
         ref.sender.clear();
