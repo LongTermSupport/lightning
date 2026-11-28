@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QQmlComponent>
+#include <QQmlExpression>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
