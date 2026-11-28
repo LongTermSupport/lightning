@@ -5545,6 +5545,17 @@ if(BUILD_TESTING)
     set_tests_properties(convo-ux-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # The message row's screen-reader reading: one predictable name (author,
+    # time, content, status) and an announcement on keyboard selection.
+    qt_add_executable(message-row-a11y-qml-test
+        tests/MessageRowA11yQmlTest.cpp
+    )
+    lightning_configure_qml_test(message-row-a11y-qml-test)
+    target_include_directories(message-row-a11y-qml-test PRIVATE src)
+    add_test(NAME message-row-a11y-qml COMMAND message-row-a11y-qml-test)
+    set_tests_properties(message-row-a11y-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # Room information with hostile-sized room state (break-it s03 rerun).
     qt_add_executable(room-info-overflow-qml-test
         tests/RoomInfoOverflowQmlTest.cpp
