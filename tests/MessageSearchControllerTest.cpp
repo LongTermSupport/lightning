@@ -8,8 +8,11 @@
 #include "models/MessageSearchController.h"
 #include "profile/UserProfileResolver.h"
 
+#include <QFile>
+#include <QSet>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <algorithm>
@@ -86,6 +89,33 @@ private:
     quint64 m_fakeOp = 2000000;
 };
 
+class RecordingLocalSearchClient final : public MockMatrixClient
+{
+    Q_OBJECT
+public:
+    QString lastRoom;
+    QString lastQuery;
+    QVariantList rows;
+    int calls = 0;
+
+    quint64 localSearch(const QString &query, const QString &roomId,
+                        int, int) override
+    {
+        lastRoom = roomId;
+        lastQuery = query;
+        ++calls;
+        const quint64 op = ++m_fakeOp;
+        const QVariantList answer = rows;
+        QTimer::singleShot(0, this, [this, op, answer] {
+            Q_EMIT localSearchFinished(op, true, QString(), 3, answer);
+        });
+        return op;
+    }
+
+private:
+    quint64 m_fakeOp = 4000000;
+};
+
 class EndlessServerClient final : public MockMatrixClient
 {
     Q_OBJECT
@@ -111,6 +141,18 @@ public:
 private:
     quint64 m_fakeOp = 3000000;
 };
+TimelineEvent linkedMessage(const QString &eventId, const QString &body,
+                           qint64 tsMs)
+{
+    TimelineEvent event;
+    event.eventId = eventId;
+    event.sender = QStringLiteral("@bob:mock.local");
+    event.senderDisplayName = QStringLiteral("Bob");
+    event.body = body;
+    event.timestamp = QDateTime::fromMSecsSinceEpoch(tsMs);
+    return event;
+}
+
 class DeepIndexClient final : public MockMatrixClient
 {
     Q_OBJECT
@@ -189,6 +231,178 @@ private Q_SLOTS:
         QSettings settings;
         settings.clear();
         settings.sync();
+    }
+
+    void aSavedViewRestoresItsScopeAndFiltersAfterRestart()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("saved-searches.json"));
+        RecordingLocalSearchClient first;
+        QVERIFY(login(first));
+        {
+            MessageSearchController saved;
+            saved.setDebounceMs(0);
+            saved.setClient(&first);
+            saved.openSavedSearches(path);
+            saved.setSource(QStringLiteral("local"));
+            saved.setRoomId(QStringLiteral("!general:mock.local"));
+            saved.setQuery(QStringLiteral("needle"));
+            saved.setFilters({
+                { QStringLiteral("contentTypes"),
+                  QStringList{ QStringLiteral("image") } },
+                { QStringLiteral("afterMs"), qint64(123) },
+                { QStringLiteral("pinnedMode"), QStringLiteral("pinned") },
+            });
+            QVERIFY(saved.saveSearchView(QStringLiteral("Weekly review")));
+        }
+        RecordingLocalSearchClient second;
+        QVERIFY(login(second));
+        MessageSearchController reopened;
+        reopened.setDebounceMs(0);
+        reopened.setClient(&second);
+        reopened.openSavedSearches(path);
+        QCOMPARE(reopened.savedViews().size(), 1);
+        QVERIFY(reopened.applySearchView(QStringLiteral("Weekly review")));
+        QCOMPARE(reopened.query(), QStringLiteral("needle"));
+        QCOMPARE(reopened.roomId(), QStringLiteral("!general:mock.local"));
+        QCOMPARE(reopened.source(), QStringLiteral("local"));
+        QCOMPARE(reopened.filters().value(QStringLiteral("contentTypes"))
+                     .toStringList(),
+                 QStringList{ QStringLiteral("image") });
+        QCOMPARE(reopened.filters().value(QStringLiteral("afterMs"))
+                     .toLongLong(),
+                 qint64(123));
+        QTRY_COMPARE(second.lastRoom, QStringLiteral("!general:mock.local"));
+        QCOMPARE(second.lastQuery, QStringLiteral("needle"));
+    }
+
+    void aSavedViewKeepsItsExactRoomScopeWhenThatRoomIsGone()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("saved-searches.json"));
+        RecordingLocalSearchClient client;
+        QVERIFY(login(client));
+        MessageSearchController model;
+        model.setDebounceMs(0);
+        model.setClient(&client);
+        model.openSavedSearches(path);
+        model.setSource(QStringLiteral("local"));
+        model.setRoomId(QStringLiteral("!left:mock.local"));
+        model.setQuery(QStringLiteral("decision"));
+        QVERIFY(model.saveSearchView(QStringLiteral("Left room")));
+        QVERIFY(model.applySearchView(QStringLiteral("Left room")));
+        QCOMPARE(model.roomId(), QStringLiteral("!left:mock.local"));
+        QTRY_COMPARE(client.lastRoom, QStringLiteral("!left:mock.local"));
+        QVERIFY2(client.lastRoom != QString(),
+                 "an unavailable room scope was silently widened to all rooms");
+    }
+
+    void aSavedViewFromAnotherAccountIsRefused()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("saved-searches.json"));
+        RecordingLocalSearchClient alice;
+        QVERIFY(login(alice));
+        {
+            MessageSearchController model;
+            model.setClient(&alice);
+            model.openSavedSearches(path);
+            model.setSource(QStringLiteral("local"));
+            model.setQuery(QStringLiteral("private plan"));
+            QVERIFY(model.saveSearchView(QStringLiteral("Private")));
+        }
+        RecordingLocalSearchClient bob;
+        QSignalSpy loggedIn(&bob, &MatrixClient::loginSucceeded);
+        bob.login(QStringLiteral("https://mock.local"),
+                  QStringLiteral("bob"), QStringLiteral("x"));
+        QVERIFY(loggedIn.wait(kSignalTimeoutMs));
+        bob.startSync();
+        MessageSearchController other;
+        other.setClient(&bob);
+        other.openSavedSearches(path);
+        QVERIFY(!other.savedViewsLoaded());
+        QVERIFY(other.savedViewsError().contains(QStringLiteral("another account")));
+        QVERIFY(!other.applySearchView(QStringLiteral("Private")));
+        QCOMPARE(other.query(), QString());
+        QCOMPARE(bob.calls, 0);
+    }
+
+    void backlinksKeepOnlyExactIndexedPermalinksToVisibleRooms()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        const QString room = QStringLiteral("!general:mock.local");
+        const QString target = QStringLiteral("$target:mock.local");
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$plain"),
+            QStringLiteral("see https://matrix.to/#/!general:mock.local/$target:mock.local"),
+            1700000001000));
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$encoded"),
+            QStringLiteral("see https://matrix.to/#/%21general%3Amock.local/%24target%3Amock.local?via=mock.local"),
+            1700000002000));
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$otherEvent"),
+            QStringLiteral("see https://matrix.to/#/!general:mock.local/$other:mock.local"),
+            1700000003000));
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$bareId"),
+            QStringLiteral("the id $target:mock.local without a link"),
+            1700000004000));
+        client.appendEventForTest(QStringLiteral("!secret:mock.local"),
+                                  linkedMessage(
+            QStringLiteral("$secret"),
+            QStringLiteral("https://matrix.to/#/!general:mock.local/$target:mock.local"),
+            1700000005000));
+
+        MessageSearchController model;
+        model.setClient(&client);
+        model.findBacklinks(room, target);
+        QTRY_COMPARE(model.backlinkState(), QStringLiteral("results"));
+        QCOMPARE(model.backlinks().size(), 2);
+        QSet<QString> events;
+        for (const QVariant &value : model.backlinks())
+            events.insert(value.toMap().value(QStringLiteral("eventId")).toString());
+        QVERIFY(events.contains(QStringLiteral("$plain")));
+        QVERIFY(events.contains(QStringLiteral("$encoded")));
+        QVERIFY(!events.contains(QStringLiteral("$secret")));
+        QVERIFY(!events.contains(QStringLiteral("$bareId")));
+        QCOMPARE(model.backlinkRoomId(), room);
+        QCOMPARE(model.backlinkEventId(), target);
+    }
+
+    void aBacklinkDisappearsWhenItsMessageOrTheTargetIsRedacted()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        const QString room = QStringLiteral("!general:mock.local");
+        const QString target = QStringLiteral("$target:mock.local");
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$one"),
+            QStringLiteral("https://matrix.to/#/!general:mock.local/$target:mock.local"),
+            1700000001000));
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$two"),
+            QStringLiteral("https://matrix.to/#/!general:mock.local/$target:mock.local"),
+            1700000002000));
+        MessageSearchController model;
+        model.setClient(&client);
+        model.findBacklinks(room, target);
+        QTRY_COMPARE(model.backlinkState(), QStringLiteral("results"));
+        QCOMPARE(model.backlinks().size(), 2);
+
+        Q_EMIT client.eventRedacted(room, QStringLiteral("$one"));
+        QCOMPARE(model.backlinks().size(), 1);
+        QCOMPARE(model.backlinks().first().toMap()
+                     .value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$two"));
+
+        Q_EMIT client.eventRedacted(room, target);
+        QCOMPARE(model.backlinks().size(), 0);
+        QCOMPARE(model.backlinkState(), QStringLiteral("idle"));
     }
 
     void debouncedQueryPopulatesWithRoomNames()

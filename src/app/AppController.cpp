@@ -1241,6 +1241,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 m_gif->closeStarredStore();
                 m_reminders->close();
                 m_followUps->close();
+                m_messageSearch->closeSavedSearches();
                 m_savedMessages->closeMetaStore();
                 m_notifications->clearPendingFor(QString());
                 m_inviteNotices.clear();
@@ -6895,6 +6896,8 @@ void AppController::onLoginSucceeded()
         matrix::app_data::bridgeLabelsFile(m_sessionAccountRoot));
     m_reminders->openFor(matrix::app_data::remindersFile(m_sessionAccountRoot));
     m_followUps->openFor(matrix::app_data::followUpsFile(m_sessionAccountRoot));
+    m_messageSearch->openSavedSearches(
+        matrix::app_data::savedSearchesFile(m_sessionAccountRoot));
     m_savedMessages->openMetaStore(
         matrix::app_data::savedMessageMetaFile(m_sessionAccountRoot));
     if (m_roomList) {
@@ -7828,6 +7831,7 @@ constexpr AccountFileFn kAccountFiles[] = {
     &matrix::app_data::personalBackgroundsDir,
     &matrix::app_data::remindersFile,
     &matrix::app_data::followUpsFile,
+    &matrix::app_data::savedSearchesFile,
     &matrix::app_data::savedMessageMetaFile,
 };
 }
@@ -7854,6 +7858,7 @@ void AppController::removeSignedOutAccountFiles(const QString &userId)
     m_gif->closeStarredStore(); // never delete a directory still "open"
     m_reminders->close();
     m_followUps->close();
+    m_messageSearch->closeSavedSearches();
     m_savedMessages->closeMetaStore();
     const QString recorded = accountRootFor(userId);
     int deleted = 0;
@@ -7963,6 +7968,9 @@ bool AppController::removeAccountLocalStateFiles(
     if (m_followUps->filePath()
         == matrix::app_data::followUpsFile(identity.accountRoot))
         m_followUps->close();
+    if (m_messageSearch->savedSearchesPath()
+        == matrix::app_data::savedSearchesFile(identity.accountRoot))
+        m_messageSearch->closeSavedSearches();
     if (m_savedMessages->metaStorePath()
         == matrix::app_data::savedMessageMetaFile(identity.accountRoot))
         m_savedMessages->closeMetaStore();

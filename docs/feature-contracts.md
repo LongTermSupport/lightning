@@ -1206,6 +1206,17 @@ device survives; version 1 needs no migration. If, within the session, a
 reread brings back one of the last 100 references this device removed (same
 save time), the hub says another device restored it instead of hiding it.
 
+**Tags, collections and notes (2026-11-28).** A saved reference may carry
+device-local collection names (at most 10 per reference, 40 characters each)
+and one personal note (at most 2,000 characters), stored in
+`saved-message-meta.json` under the account's recorded root, 0600 and deleted
+with the account. They never enter the account-data event, so another device
+does not receive them; the local metadata is kept when the server list changes
+(re-adding a reference restores its tags and note) and is removed when the user
+clears both fields. A redacted or unavailable message keeps the user's own note
+and clears any resolved preview; nothing auto-copies message text into a note.
+A user-created collection filter only narrows the shown references.
+
 ### E2EE
 
 - SDK-owned encrypted sending/receiving and persistent crypto store
@@ -2368,6 +2379,24 @@ above. The event cache this index duplicates is unchanged.)
   index-write failure walks only that room; "Cancel indexing" stops the
   walk at the next page and survives switching rooms. An index-all walk that
   ends capped is not marked done and is not re-queued.
+
+**Saved searches.** A named view stores the query, the exact room scope (empty
+for all rooms), the visible source (indexed or server) and the filter map in
+`saved-searches.json` under the account's recorded root, 0600, at most 50 views
+and 64 KiB. Applying a view restores that scope; a room that is no longer
+available keeps its exact room id, so an empty result can never become an
+all-rooms one, and a file belonging to another signed-in user is refused. The
+index's newest-first order and the server's own result order are kept, so a
+view has no separate sort choice.
+
+**Backlinks.** "References to this message" asks the local index for the
+newest 500 messages containing the target event id, then keeps only rows whose
+body carries a `matrix.to` permalink to that exact room and event and whose room
+the client can still see. Nothing is written and no server search is used. A
+redacted referring message leaves the list immediately (and its index row is
+removed); a redacted target ends the list. Messages whose link exists only in
+`formatted_body`, or whose permalink is outside the newest 500 matches, are not
+found (the dialog says the newest references only).
 
 Live-validated against a real homeserver, including a Megolm-encrypted message
 this client sent and then found.

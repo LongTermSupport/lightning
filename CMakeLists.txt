@@ -1285,6 +1285,7 @@ set(APP_QML_FILES
     qml/ShareTargetDialog.qml
     qml/ActivityCenterPanel.qml
     qml/SavedMessagesPanel.qml
+    qml/MessageBacklinksDialog.qml
     qml/AnchoredPopup.qml
     qml/PopupResizeGrip.qml
     qml/EmojiPicker.qml
