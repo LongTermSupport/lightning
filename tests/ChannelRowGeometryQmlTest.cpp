@@ -8,6 +8,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QDir>
+#include <QSet>
 #include <QQmlExpression>
 #include <QImage>
 #include <QScopeGuard>
@@ -15,6 +16,7 @@
 #include <QScopeGuard>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 
 namespace {
@@ -32,6 +34,29 @@ QColor asColor(const QVariant &v)
 {
     return v.metaType() == QMetaType::fromType<QColor>() ? v.value<QColor>()
                                                          : QColor(v.toString());
+}
+
+double lstar(const QColor &c)
+{
+    auto lin = [](double v) {
+        return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+    };
+    const double y = 0.2126 * lin(c.redF()) + 0.7152 * lin(c.greenF())
+                     + 0.0722 * lin(c.blueF());
+    return y <= 0.008856 ? y * 903.3 : 116.0 * std::cbrt(y) - 16.0;
+}
+
+double contrastOf(const QColor &a, const QColor &b)
+{
+    auto lum = [](const QColor &c) {
+        auto lin = [](double v) {
+            return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * lin(c.redF()) + 0.7152 * lin(c.greenF())
+               + 0.0722 * lin(c.blueF());
+    };
+    const double la = lum(a), lb = lum(b);
+    return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
 }
 
 }
@@ -1793,6 +1818,42 @@ true));
                 QCOMPARE(ink, themeValue(h.root, QStringLiteral("AppTheme.channelText"))
                                   .value<QColor>());
         }
+    }
+
+    void readRoomNamesAreDimmerThanUnreadOnEveryTheme()
+    {
+        Harness h;
+        QVERIFY(build(h, QStringLiteral(R"(
+        ChannelDelegate { width: 300; roomId: "!r:example.org"; channelName: "x" })")));
+        QSet<QString> palettes;
+        QStringList failures;
+        int checked = 0;
+        for (int mode = 1; mode <= 11; ++mode) {
+            QCOMPARE(themeValue(h.root, QStringLiteral("AppTheme.mode = %1; AppTheme.mode")
+                                            .arg(mode)).toInt(), mode);
+            const auto c = [&](const char *token) {
+                return asColor(themeValue(h.root, QStringLiteral("AppTheme.")
+                                                      + QLatin1String(token)));
+            };
+            const QColor list = c("roomList");
+            const QColor unread = c("roomNameUnread");
+            palettes.insert(list.name() + unread.name());
+            QCOMPARE(c("channelTextUnread"), unread);
+            for (const char *token : { "roomName", "channelText" }) {
+                const QColor read = c(token);
+                const double ratio = contrastOf(read, list);
+                const double gap = std::abs(lstar(read) - lstar(unread));
+                ++checked;
+                if (ratio < 4.5 || gap < 17.5)
+                    failures << QStringLiteral("theme %1 %2 %3 on %4: %5:1, %6 L* from unread %7")
+                                    .arg(mode).arg(QLatin1String(token), read.name(), list.name())
+                                    .arg(ratio, 0, 'f', 2).arg(gap, 0, 'f', 1)
+                                    .arg(unread.name());
+            }
+        }
+        QCOMPARE(palettes.size(), 11);
+        QCOMPARE(checked, 22);
+        QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QStringLiteral("\n"))));
     }
 
     void theThemePreviewDrawsAnUnreadRoomInBothLayouts()
