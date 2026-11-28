@@ -119,6 +119,9 @@ constexpr auto kTimelineMessageActions = "timeline/messageActions";
 constexpr auto kLargeEmoji          = "timeline/largeEmoji";
 constexpr auto kJumpToNewestOnSend  = "timeline/jumpToNewestOnSend";
 constexpr auto kReducedMotion       = "ui/reducedMotion";
+constexpr auto kFocusMode           = "ui/focusMode";
+constexpr auto kLowVision           = "ui/lowVision";
+constexpr auto kLowVisionPrior      = "ui/lowVisionPrior";
 constexpr auto kHighContrast        = "ui/highContrast";
 constexpr auto kUnderlineLinks      = "ui/underlineLinks";
 constexpr auto kNameColorCorrection = "ui/nameColorCorrection";
@@ -757,6 +760,8 @@ void SettingsManager::setActiveAccountUserId(const QString &userId)
     Q_EMIT uiFontChanged();
     Q_EMIT monoFontChanged();
     Q_EMIT reducedMotionChanged();
+    Q_EMIT focusModeChanged();
+    Q_EMIT lowVisionChanged();
     Q_EMIT highContrastChanged();
     Q_EMIT underlineLinksChanged();
     Q_EMIT nameColorCorrectionChanged();
@@ -4597,6 +4602,52 @@ void SettingsManager::setReducedMotion(bool v)
         return;
     setAppearanceValue(kReducedMotion, v);
     Q_EMIT reducedMotionChanged();
+}
+
+bool SettingsManager::focusMode() const
+{
+    return appearanceValue(kFocusMode, false).toBool();
+}
+
+void SettingsManager::setFocusMode(bool v)
+{
+    if (focusMode() == v)
+        return;
+    setAppearanceValue(kFocusMode, v);
+    Q_EMIT focusModeChanged();
+}
+
+bool SettingsManager::lowVision() const
+{
+    return appearanceValue(kLowVision, false).toBool();
+}
+
+void SettingsManager::setLowVision(bool on)
+{
+    if (lowVision() == on)
+        return;
+    if (on) {
+        const QVariantMap prior{
+            { QStringLiteral("textScale"), textScale() },
+            { QStringLiteral("highContrast"), highContrast() },
+            { QStringLiteral("underlineLinks"), underlineLinks() },
+        };
+        setAppearanceValue(kLowVisionPrior, prior);
+        setTextScale(kMaxTextScale);
+        setHighContrast(true);
+        setUnderlineLinks(true);
+    } else {
+        const QVariantMap prior =
+            appearanceValue(kLowVisionPrior, QVariantMap()).toMap();
+        setTextScale(prior.value(QStringLiteral("textScale"), 100).toInt());
+        setHighContrast(
+            prior.value(QStringLiteral("highContrast"), false).toBool());
+        setUnderlineLinks(
+            prior.value(QStringLiteral("underlineLinks"), false).toBool());
+        setAppearanceValue(kLowVisionPrior, QVariantMap());
+    }
+    setAppearanceValue(kLowVision, on);
+    Q_EMIT lowVisionChanged();
 }
 
 bool SettingsManager::highContrast() const

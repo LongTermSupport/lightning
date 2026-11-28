@@ -6038,6 +6038,17 @@ if(BUILD_TESTING)
     set_tests_properties(notification-glue PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # Cognitive focus mode: message cards held and summed on exit, calls and
+    # security notices still delivered, the user's own switches untouched.
+    qt_add_executable(focus-mode-test
+        tests/FocusModeTest.cpp
+    )
+    lightning_configure_qml_test(focus-mode-test)
+    target_include_directories(focus-mode-test PRIVATE src)
+    add_test(NAME focus-mode COMMAND focus-mode-test)
+    set_tests_properties(focus-mode PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # The Activity Center panel: keyboard and accessible opening, the
     # bidi-isolated accessible name, custom-emoji reactions, and the keyword
     # editor's move to Settings.

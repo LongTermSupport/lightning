@@ -292,6 +292,10 @@ class SettingsManager : public QObject
                    WRITE setJumpToNewestOnSend NOTIFY jumpToNewestOnSendChanged)
     Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion
                    NOTIFY reducedMotionChanged)
+    Q_PROPERTY(bool focusMode READ focusMode WRITE setFocusMode
+                   NOTIFY focusModeChanged)
+    Q_PROPERTY(bool lowVision READ lowVision WRITE setLowVision
+                   NOTIFY lowVisionChanged)
 
     Q_PROPERTY(bool highContrast READ highContrast WRITE setHighContrast
                    NOTIFY highContrastChanged)
@@ -872,6 +876,10 @@ public:
     void setMicrophoneGain(int percent);
 
     void setReducedMotion(bool v);
+    bool focusMode() const;
+    void setFocusMode(bool v);
+    bool lowVision() const;
+    void setLowVision(bool on);
 
     static constexpr int kClockFormatSystem = 0;
     static constexpr int kClockFormat12Hour = 1;
@@ -1160,6 +1168,8 @@ Q_SIGNALS:
     void largeEmojiChanged();
     void jumpToNewestOnSendChanged();
     void reducedMotionChanged();
+    void focusModeChanged();
+    void lowVisionChanged();
     void highContrastChanged();
     void underlineLinksChanged();
     void nameColorCorrectionChanged();

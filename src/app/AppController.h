@@ -1412,6 +1412,11 @@ private:
     std::unique_ptr<FollowUpController> m_followUps;
     QTimer m_quietHoursTimer;
     bool m_quietHoursActive = false;
+    struct {
+        bool valid = false;
+        bool roomListVisible = true;
+        bool railVisible = true;
+    } m_focusPanelsPrior;
     void refreshQuietHours();
     std::unique_ptr<RoomUpgradeController> m_roomUpgrade;
     std::unique_ptr<OpenRoomPermissions> m_openRoomPermissions;

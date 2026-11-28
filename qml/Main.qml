@@ -347,7 +347,8 @@ ApplicationWindow {
     Binding {
         target: AppTheme
         property: "reducedMotion"
-        value: app.settings ? app.settings.reducedMotion : false
+        value: app.settings ? (app.settings.reducedMotion
+                              || app.settings.focusMode) : false
     }
     Binding {
         target: app.composer

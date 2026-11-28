@@ -280,6 +280,20 @@ Item {
           section: "appearance",
           breadcrumb: qsTr("Appearance · Accessibility"),
           anchor: "highContrastCheck" },
+        { title: qsTr("Low vision preset"),
+          keywords: QT_TR_NOOP("low vision accessibility large text scale contrast "
+                         + "underlined links focus ring grayscale colour blind"),
+          section: "appearance",
+          breadcrumb: qsTr("Appearance · Accessibility"),
+          control: "lowVision",
+          anchor: "lowVisionCheck" },
+        { title: qsTr("Focus mode"),
+          keywords: QT_TR_NOOP("focus mode calm distraction concentration one conversation "
+                         + "pause notifications reduce motion accessibility"),
+          section: "appearance",
+          breadcrumb: qsTr("Appearance · Accessibility"),
+          control: "focusMode",
+          anchor: "focusModeCheck" },
         { title: qsTr("Always underline links"),
           keywords: QT_TR_NOOP("underline links mentions accessibility colour blind"),
           section: "appearance",
@@ -4019,6 +4033,23 @@ Item {
                                 }
                                 SettingsCheckBox {
                                     palette.windowText: AppTheme.stormText
+                                    objectName: "lowVisionCheck"
+                                    text: qsTr("Low vision preset")
+                                    checked: app.settings.lowVision
+                                    onToggled: app.settings.lowVision = checked
+                                    Accessible.description: qsTr(
+                                        "Largest message text, stronger "
+                                        + "contrast and underlined links in "
+                                        + "one switch")
+                                }
+                                SettingsHint {
+                                    text: qsTr("Sets the message text to its largest size, turns on "
+                                               + "Increase contrast and Always underline links, and "
+                                               + "makes the keyboard's focus ring thicker. Turning "
+                                               + "it off puts the three back the way they were.")
+                                }
+                                SettingsCheckBox {
+                                    palette.windowText: AppTheme.stormText
                                     objectName: "highContrastCheck"
                                     text: qsTr("Increase contrast")
                                     checked: app.settings.highContrast
@@ -4084,6 +4115,24 @@ Item {
                                     text: qsTr("Some clients let people colour their profile "
                                                + "card and name. When off, profiles use your "
                                                + "theme only.")
+                                }
+                                SettingsCheckBox {
+                                    palette.windowText: AppTheme.stormText
+                                    objectName: "focusModeCheck"
+                                    text: qsTr("Focus mode")
+                                    checked: app.settings.focusMode
+                                    onToggled: app.settings.focusMode = checked
+                                    Accessible.description: qsTr(
+                                        "Calm the window and pause message "
+                                        + "notifications while you work")
+                                }
+                                SettingsHint {
+                                    text: qsTr("Pauses message notifications until you turn "
+                                               + "this off (one summary then), hides the "
+                                               + "conversation list and the Spaces rail, and "
+                                               + "reduces motion. Calls and security prompts "
+                                               + "still come through. Your previous switches "
+                                               + "are restored.")
                                 }
                             }
                         }
