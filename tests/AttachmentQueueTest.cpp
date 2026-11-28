@@ -1334,12 +1334,15 @@ private Q_SLOTS:
         auto *queue = composer.attachments();
         QCOMPARE(renameOne(queue, 0, QStringLiteral("sunset")), QString());
 
-        composer.prepareAttachmentsForSchedule(
+        const QVariantMap prepared = composer.prepareAttachmentsForSchedule(
             QStringLiteral("!room:example.org"), QString(), {});
         QCOMPARE(client.lastScheduledName, QStringLiteral("sunset.jpg"));
+        const QVariantList media = prepared.value(QStringLiteral("media")).toList();
+        QCOMPARE(media.size(), 1);
 
         Q_EMIT client.attachmentQueueFinished(
-            client.lastOpId, QStringLiteral("!room:example.org"), false,
+            media.first().toMap().value(QStringLiteral("op")).toULongLong(),
+            QStringLiteral("!room:example.org"), false,
             QStringLiteral("rejected"));
         QCOMPARE(queue->data(queue->index(0, 0),
                              AttachmentQueueModel::StateRole).toString(),
