@@ -10924,17 +10924,35 @@ false);
                                           Q_RETURN_ARG(QQuickItem *, row),
                                           Q_ARG(int, 0)));
         QVERIFY(row != nullptr);
+        QSignalSpy jumps(panel, SIGNAL(jumpToEventRequested(QString)));
         const int landingsBefore =
             timeline->property("diagNavigationLandings").toInt();
         QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier,
                           row->mapToScene(QPointF(row->width() / 2,
                                                  row->height() / 2)).toPoint());
 
+        QCOMPARE(jumps.count(), 1);
+        QCOMPARE(jumps.first().at(0).toString(), older.eventId);
         QTRY_VERIFY2(!root->property("searchOpen").toBool(),
                      "the search pane stayed over the message it was asked to show");
         QTRY_VERIFY(roomColumn->isVisible());
-        QTRY_VERIFY_WITH_TIMEOUT(
-            controller.timeline()->rowForStableId(older.eventId) >= 0, 5000);
+        const bool arrived = QTest::qWaitFor([&] {
+            return controller.timeline()->rowForStableId(older.eventId) >= 0;
+        }, 5000);
+        QVERIFY2(arrived,
+                 qPrintable(QStringLiteral(
+                     "jumps=%1 navigating=%2 message=%3 busy=%4 more=%5 "
+                     "paginate=%6 paginating=%7 failed=%8 context=%9 rows=%10")
+                     .arg(jumps.count())
+                     .arg(controller.pagination()->navigating())
+                     .arg(controller.pagination()->navigationMessage())
+                     .arg(controller.pagination()->busy())
+                     .arg(controller.pagination()->moreHistory())
+                     .arg(mock->canPaginate(roomId))
+                     .arg(mock->paginating(roomId))
+                     .arg(mock->paginationFailed(roomId))
+                     .arg(int(controller.eventContext()->state()))
+                     .arg(controller.timeline()->rowCount())));
         QTRY_VERIFY_WITH_TIMEOUT(
             timeline->property("diagNavigationLandings").toInt()
                 > landingsBefore, 5000);
