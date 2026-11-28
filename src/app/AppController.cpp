@@ -734,6 +734,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_followUps->setRoomNameSource([this](const QString &roomId) {
         return m_client ? m_client->roomInfo(roomId).name : QString();
     });
+    m_automation = std::make_unique<AutomationRulesController>(this);
+    m_automation->setFollowUps(m_followUps.get());
     m_activity->setPersonalThreadSource([this] {
         QHash<QString, ActivityModel::PersonalThread> byRoot;
         const auto at = [&byRoot](const QString &room, const QString &root,
@@ -1239,6 +1241,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 m_gif->closeStarredStore();
                 m_reminders->close();
                 m_followUps->close();
+                m_automation->close();
+                m_savedMessages->setReadStatePath({});
                 m_notifications->clearPendingFor(QString());
                 m_inviteNotices.clear();
                 m_inviteNoticeTimer.stop();
@@ -5048,6 +5052,16 @@ void AppController::handleLiveEvent(const QString &composedRoomId,
         && (event.backlog ? m_notifiedEventIds.contains(event.eventId)
                           : !m_notifiedEventIds.insert(event.eventId)))
         return;
+    if (m_automation
+        && (event.type == TimelineEvent::TextMessage
+            || event.type == TimelineEvent::Emote
+            || event.type == TimelineEvent::Notice)
+        && !event.redacted) {
+        const QString rootId = event.threadRootId.isEmpty() && fromThread
+            ? MatrixClient::threadTimelineRootId(composedRoomId)
+            : event.threadRootId;
+        m_automation->observe(roomId, event.eventId, rootId, event.body);
+    }
     if (m_presence && event.sender != m_client->currentUserId())
         m_presence->noteActivity(event.sender);
     if (event.sender == m_client->currentUserId())
@@ -6869,6 +6883,10 @@ void AppController::onLoginSucceeded()
         matrix::app_data::bridgeLabelsFile(m_sessionAccountRoot));
     m_reminders->openFor(matrix::app_data::remindersFile(m_sessionAccountRoot));
     m_followUps->openFor(matrix::app_data::followUpsFile(m_sessionAccountRoot));
+    m_automation->openFor(
+        matrix::app_data::automationRulesFile(m_sessionAccountRoot));
+    m_savedMessages->setReadStatePath(
+        matrix::app_data::readingShelfFile(m_sessionAccountRoot));
     if (m_roomList) {
         const auto remembered = m_bridgeLabels.positiveLabels();
         for (auto it = remembered.constBegin(); it != remembered.constEnd();
@@ -7800,6 +7818,8 @@ constexpr AccountFileFn kAccountFiles[] = {
     &matrix::app_data::personalBackgroundsDir,
     &matrix::app_data::remindersFile,
     &matrix::app_data::followUpsFile,
+    &matrix::app_data::readingShelfFile,
+    &matrix::app_data::automationRulesFile,
 };
 }
 
@@ -7825,6 +7845,8 @@ void AppController::removeSignedOutAccountFiles(const QString &userId)
     m_gif->closeStarredStore(); // never delete a directory still "open"
     m_reminders->close();
     m_followUps->close();
+    m_automation->close();
+    m_savedMessages->setReadStatePath({});
     const QString recorded = accountRootFor(userId);
     int deleted = 0;
     int failed = 0;

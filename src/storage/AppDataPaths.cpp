@@ -344,6 +344,20 @@ QString followUpsFile(const QString &accountRootDir)
     return accountRootDir + QLatin1String("/follow-ups.json");
 }
 
+QString readingShelfFile(const QString &accountRootDir)
+{
+    if (accountRootDir.trimmed().isEmpty())
+        return {};
+    return accountRootDir + QLatin1String("/reading-shelf.json");
+}
+
+QString automationRulesFile(const QString &accountRootDir)
+{
+    if (accountRootDir.trimmed().isEmpty())
+        return {};
+    return accountRootDir + QLatin1String("/automation-rules.json");
+}
+
 LegacyMove adoptLegacyEntry(const QString &legacyPath,
                             const QString &recordedPath)
 {

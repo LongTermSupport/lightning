@@ -9,6 +9,7 @@ Popup {
     signal discoverRequested(string startMode)
     signal globalSearchRequested(string query)
     signal savedMessagesRequested()
+    signal automationRequested()
     signal threadsRequested()
     signal returnToRoomRequested()
     signal focusFallbackRequested()
@@ -117,6 +118,16 @@ Popup {
                 keywords: "saved bookmark messages",
                 enabled: !!app.savedMessages,
                 run: function() { switcher.savedMessagesRequested() }
+            })
+        actions.push({
+                kind: "action", id: "automation-rules",
+                label: qsTr("Automation rules"),
+                subtitle: app.automation ? qsTr("Preview and manage local rules")
+                                         : qsTr("Available after signing in"),
+                iconName: "bolt",
+                keywords: "automation rules local follow up",
+                enabled: !!app.automation,
+                run: function() { switcher.automationRequested() }
             })
         actions.push({
                 kind: "action", id: "threads-activity",
