@@ -355,23 +355,20 @@ private Q_SLOTS:
                                    QStringLiteral("a"), kSignalTimeoutMs);
         QCOMPARE(noticeSpy.count(), 1);
 
-        // The block's own copy button and copy path are untouched, and the
-        // block text itself carries no copycode link.
-        auto *button = d.root->findChild<QQuickItem *>(
-            QStringLiteral("codeBlockCopyButton"));
-        QVERIFY2(button, "the code block's own copy button is missing");
-        QVERIFY2(d.root->findChild<QQuickItem *>(
-                     QStringLiteral("codeBlockBody")) != nullptr,
-                 "the code block body is missing");
-        QQuickItem *block = button;
-        while (block
-               && block->metaObject()->indexOfMethod("copyCode()") < 0)
-            block = block->parentItem();
-        QVERIFY2(block, "no CodeBlock around the copy button");
-        QVERIFY(QMetaObject::invokeMethod(block, "copyCode"));
-        QTRY_COMPARE_WITH_TIMEOUT(QGuiApplication::clipboard()->text(),
-                                  QStringLiteral("x = 1"),
-                                  kSignalTimeoutMs);
+        // No code surface carries the scheme: the block keeps its own copy
+        // path (CodeBlockQmlTest) and the model leaves code segment text
+        // untouched (timeline-model-diff).
+        for (QQuickItem *item : d.root->findChildren<QQuickItem *>()) {
+            const QString name = item->objectName();
+            if (name != QLatin1String("codeBlockText")
+                && !(name == QLatin1String("messageSegmentText")
+                     && item != segment))
+                continue;
+            QVERIFY2(!item->property("text").toString()
+                          .contains(QLatin1String("copycode:")),
+                     qPrintable(QStringLiteral("%1 carries the copy scheme")
+                                    .arg(name)));
+        }
     }
 
     void theThreadRootCopiesInlineCode()
