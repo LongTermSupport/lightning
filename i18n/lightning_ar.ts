@@ -36026,6 +36026,11 @@ Proposed audience
         <source>The original message is unavailable.</source>
         <translation>الرسالة الأصلية غير متاحة.</translation>
     </message>
+    <message>
+        <location line="+22"/>
+        <source>Resize the thread root</source>
+        <translation type="unfinished"></translation>
+    </message>
     <message numerus="yes">
         <location line="+29"/>
         <source>%n reply(s)</source>
