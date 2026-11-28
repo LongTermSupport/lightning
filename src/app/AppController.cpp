@@ -4035,6 +4035,8 @@ TimelineModel *AppController::timeline() const { return m_timeline.get(); }
 QAbstractItemModel *AppController::timelineView() const
 { return m_timelineView.get(); }
 MessageComposer *AppController::composer() const { return m_composer.get(); }
+
+QObject *AppController::scratchpad() const { return m_scratchpad.get(); }
 QObject *AppController::richComposer() const { return m_richComposer.get(); }
 QObject *AppController::backup() const { return m_backup.get(); }
 QObject *AppController::accountPrefs() const { return m_accountPrefs.get(); }

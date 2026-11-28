@@ -584,7 +584,7 @@ public:
     TimelineModel *timeline() const;
     QAbstractItemModel *timelineView() const;
     MessageComposer *composer() const;
-    QObject *scratchpad() const { return m_scratchpad.get(); }
+    QObject *scratchpad() const;
     QObject *richComposer() const;
     MentionSuggestionModel *mentionSuggestions() const
     { return m_mentionSuggestions.get(); }
@@ -1343,6 +1343,8 @@ private:
     std::unique_ptr<class RichComposerBridge> m_richComposer;
     std::unique_ptr<DraftStore> m_draftStore;
     std::unique_ptr<class ScratchpadController> m_scratchpad;
+    // A unique_ptr of an incomplete type must not be dereferenced inline in
+    // this header; the accessor lives in the .cpp.
     std::unique_ptr<MentionSuggestionModel> m_mentionSuggestions;
     std::unique_ptr<EmojiCatalog> m_emojiCatalog;
     std::unique_ptr<NotificationManager> m_notifications;
