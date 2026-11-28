@@ -1465,6 +1465,62 @@ ApplicationWindow {
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(!rooms->property("compact").toBool(), kTimeoutMs);
     }
+
+    void theScopeSummaryNamesTheFiltersThatHideRooms()
+    {
+        Fixture f;
+        QVERIFY(load(f, kPresenter, 320, 400));
+        RoomListModel *model = f.controller->roomList();
+        QTRY_VERIFY_WITH_TIMEOUT(model->rowCount() >= 3, kTimeoutMs);
+        QVERIFY(model->property("scopeSummary").toString().isEmpty());
+        const QString shown = model->data(model->index(0, 0),
+                                          RoomListModel::RoomIdRole).toString();
+        QVERIFY(!shown.isEmpty());
+
+        model->setSearchQuery(QStringLiteral("zz-no-room-matches-this"));
+        QTRY_COMPARE_WITH_TIMEOUT(model->rowCount(), 0, kTimeoutMs);
+        const QString summary = model->property("scopeSummary").toString();
+        QVERIFY2(summary.contains(QStringLiteral("Account")), qPrintable(summary));
+        QVERIFY2(summary.contains(QStringLiteral("zz-no-room-matches-this")),
+                 qPrintable(summary));
+
+        QString reason;
+        QVERIFY(QMetaObject::invokeMethod(model, "filterReasonFor",
+                                          Q_RETURN_ARG(QString, reason),
+                                          Q_ARG(QString, shown)));
+        QVERIFY2(!reason.isEmpty(), "a hidden known room offered no reason");
+
+        QVERIFY(QMetaObject::invokeMethod(model, "clearViewFilters"));
+        QTRY_VERIFY_WITH_TIMEOUT(model->rowCount() >= 3, kTimeoutMs);
+        QVERIFY(model->property("scopeSummary").toString().isEmpty());
+    }
+
+    void anOpenRoomHiddenByTheViewOffersAReasonAndAReveal()
+    {
+        Fixture f;
+        QVERIFY(load(f, kPresenter, 320, 400));
+        RoomListModel *model = f.controller->roomList();
+        QTRY_VERIFY_WITH_TIMEOUT(model->rowCount() >= 3, kTimeoutMs);
+        const QString id = model->data(model->index(0, 0),
+                                       RoomListModel::RoomIdRole).toString();
+        f.item->setProperty("currentRoomId", id);
+        model->setSearchQuery(QStringLiteral("zz-no-room-matches-this"));
+        QTRY_COMPARE_WITH_TIMEOUT(model->rowCount(), 0, kTimeoutMs);
+
+        auto *hint = byName(f.item.get(), QStringLiteral("roomListHiddenRoomHint"));
+        QVERIFY2(hint, "the hidden open room has no explanation");
+        QTRY_VERIFY_WITH_TIMEOUT(hint->isVisible(), kTimeoutMs);
+        QVERIFY(hint->property("text").toString().contains(
+            QStringLiteral("search"), Qt::CaseInsensitive));
+        auto *reveal = byName(f.item.get(), QStringLiteral("roomListRevealHiddenRoom"));
+        QVERIFY(reveal && reveal->isVisible());
+        const QPoint point = reveal->mapToScene(
+            QPointF(reveal->width() / 2, reveal->height() / 2)).toPoint();
+        QTest::mouseClick(&f.window, Qt::LeftButton, Qt::NoModifier, point);
+        QTRY_VERIFY_WITH_TIMEOUT(model->searchQuery().isEmpty(), kTimeoutMs);
+        QTRY_VERIFY_WITH_TIMEOUT(model->rowCount() >= 3, kTimeoutMs);
+        QTRY_VERIFY_WITH_TIMEOUT(!hint->isVisible(), kTimeoutMs);
+    }
 };
 
 QTEST_MAIN(RoomListClassicQmlTest)

@@ -22,6 +22,8 @@ class RoomListModel : public QAbstractListModel
     Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY searchQueryChanged)
     Q_PROPERTY(quint64 filterGeneration READ filterGeneration NOTIFY filterGenerationChanged)
     Q_PROPERTY(int filterMode READ filterMode WRITE setFilterMode NOTIFY filterModeChanged)
+    Q_PROPERTY(QVariantList scopeFilters READ scopeFilters NOTIFY filterScopeChanged)
+    Q_PROPERTY(QString scopeSummary READ scopeSummary NOTIFY filterScopeChanged)
     // False on a backend that cannot write room tags; the action is then not
     // offered, since a device-local favourite would disagree with other
     // clients.
@@ -125,6 +127,11 @@ public:
     quint64 filterGeneration() const { return m_filterGeneration; }
     int filterMode() const { return m_filterMode; }
     void setFilterMode(int mode);
+    QVariantList scopeFilters() const;
+    QString scopeSummary() const;
+    Q_INVOKABLE QString filterReasonFor(const QString &roomId) const;
+    Q_INVOKABLE bool revealRoom(const QString &roomId);
+    Q_INVOKABLE void clearViewFilters();
     void setPinnedRoomId(const QString &roomId);
     void setCallRoomId(const QString &roomId);
     QString callRoomId() const { return m_callRoomId; }
@@ -170,8 +177,12 @@ private Q_SLOTS:
 
 private:
     QString effectiveAvatarUrl(const RoomInfo &room) const;
+    bool matchesSearch(const RoomInfo &r) const;
+    bool matchesSpace(const RoomInfo &r) const;
+    bool matchesCategory(const RoomInfo &r) const;
     bool passesScopeFilter(const RoomInfo &r) const;
     bool passesFilter(const RoomInfo &r) const;
+    static QString filterModeLabel(int mode);
     bool openRoomListsAsUnread() const;
     QList<RoomInfo> desiredRooms(const QList<RoomInfo> &all,
                                  const QSet<QString> &superseded);
@@ -237,6 +248,7 @@ Q_SIGNALS:
     void searchQueryChanged();
     void filterGenerationChanged();
     void filterModeChanged();
+    void filterScopeChanged();
     void roomFavouritesSupportedChanged();
     void favouritesBoundaryRoomIdChanged();
     void unreadTotalsChanged();

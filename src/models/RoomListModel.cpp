@@ -34,6 +34,7 @@ RoomListModel::RoomListModel(QObject *parent)
         ++m_filterGeneration;
         Q_EMIT searchQueryChanged();
         Q_EMIT filterGenerationChanged();
+        Q_EMIT filterScopeChanged();
         m_hold.release();
         reconcileRooms();
     });
@@ -154,6 +155,7 @@ void RoomListModel::setSpaceManager(SpaceManager *spaces)
         connect(m_spaces, &SpaceManager::activeSpaceIdChanged, this, [this] {
             ++m_filterGeneration;
             Q_EMIT filterGenerationChanged();
+            Q_EMIT filterScopeChanged();
             m_hold.release();
             reconcileRooms();
         });
@@ -408,18 +410,22 @@ QString RoomListModel::effectiveAvatarUrl(const RoomInfo &room) const
     return m_directAvatars->avatarFor(room);
 }
 
-bool RoomListModel::passesScopeFilter(const RoomInfo &r) const
+bool RoomListModel::matchesSearch(const RoomInfo &r) const
 {
-    if (r.isSpace && r.membership == RoomInfo::Joined) return false;
-    if (!m_searchQuery.isEmpty()) {
-        const QString needle = textfold::fold(m_searchQuery);
-        if (!textfold::fold(r.name).contains(needle)
-            && !textfold::fold(r.canonicalAlias).contains(needle))
-            return false;
-    }
-    if (!m_spaces) return true;
+    if (m_searchQuery.isEmpty())
+        return true;
+    const QString needle = textfold::fold(m_searchQuery);
+    return textfold::fold(r.name).contains(needle)
+        || textfold::fold(r.canonicalAlias).contains(needle);
+}
+
+bool RoomListModel::matchesSpace(const RoomInfo &r) const
+{
+    if (!m_spaces)
+        return true;
     const QString active = m_spaces->activeSpaceId();
-    if (active.isEmpty()) return true;
+    if (active.isEmpty())
+        return true;
     if (r.isDirect) {
         if (!SpaceManager::isRealSpaceId(active))
             return true;
@@ -431,34 +437,190 @@ bool RoomListModel::passesScopeFilter(const RoomInfo &r) const
     return m_spaces->includesRoom(active, r.id);
 }
 
-bool RoomListModel::passesFilter(const RoomInfo &r) const
+bool RoomListModel::matchesCategory(const RoomInfo &r) const
 {
-    if (!passesScopeFilter(r))
-        return false;
     if (r.isArchived != (m_filterMode == kArchivedFilter))
         return false;
-    if (m_filterMode != 0 && r.membership != RoomInfo::Invited) {
+    if (m_filterMode == 0 || r.membership == RoomInfo::Invited)
+        return true;
+    switch (m_filterMode) {
+    case 1:
+        return r.isDirect;
+    case 2:
+        return !r.isDirect;
+    case 4:
+        return r.isFavourite;
+    case 3:
+        return roomunread::listsAsUnread(r, notificationModeOf(r.id))
+            || r.id == m_unreadKeepId;
+    default:
+        return true;
+    }
+}
+
+bool RoomListModel::passesScopeFilter(const RoomInfo &r) const
+{
+    if (r.isSpace && r.membership == RoomInfo::Joined) return false;
+    return matchesSearch(r) && matchesSpace(r);
+}
+
+bool RoomListModel::passesFilter(const RoomInfo &r) const
+{
+    return passesScopeFilter(r) && matchesCategory(r);
+}
+
+QString RoomListModel::filterModeLabel(int mode)
+{
+    switch (mode) {
+    case 1: return tr("People");
+    case 2: return tr("Rooms");
+    case 3: return tr("Unread");
+    case 4: return tr("Favourites");
+    case 5: return tr("Archived");
+    default: return tr("All rooms");
+    }
+}
+
+QVariantList RoomListModel::scopeFilters() const
+{
+    const QString active = m_spaces ? m_spaces->activeSpaceId() : QString();
+    const bool narrowed = !active.isEmpty() || m_filterMode != 0
+        || !m_searchQuery.isEmpty();
+    if (!narrowed)
+        return {};
+    QVariantList out;
+    const QString account = m_client ? m_client->currentUserId() : QString();
+    if (!account.isEmpty())
+        out.append(QVariantMap{
+            { QStringLiteral("kind"), QStringLiteral("account") },
+            { QStringLiteral("label"), tr("Account: %1").arg(account) },
+        });
+    if (!active.isEmpty()) {
+        const bool orphans = active == SpaceManager::orphansId();
+        const QString name = m_spaces ? m_spaces->spaceName(active) : QString();
+        out.append(QVariantMap{
+            { QStringLiteral("kind"), QStringLiteral("space") },
+            { QStringLiteral("label"), orphans ? tr("Not in a Space")
+                : name.isEmpty() ? tr("Space") : tr("Space: %1").arg(name) },
+        });
+    }
+    if (m_filterMode != 0) {
+        out.append(QVariantMap{
+            { QStringLiteral("kind"), QStringLiteral("category") },
+            { QStringLiteral("label"), filterModeLabel(m_filterMode) },
+        });
+    }
+    if (!m_searchQuery.isEmpty()) {
+        out.append(QVariantMap{
+            { QStringLiteral("kind"), QStringLiteral("query") },
+            { QStringLiteral("label"), tr("Search: %1").arg(m_searchQuery) },
+        });
+    }
+    return out;
+}
+
+QString RoomListModel::scopeSummary() const
+{
+    QStringList parts;
+    const QVariantList filters = scopeFilters();
+    for (const QVariant &entry : filters)
+        parts.append(entry.toMap().value(QStringLiteral("label")).toString());
+    return parts.join(QStringLiteral(" \u2192 "));
+}
+
+QString RoomListModel::filterReasonFor(const QString &roomId) const
+{
+    if (!m_client || roomId.isEmpty())
+        return {};
+    for (const RoomInfo &r : m_client->rooms()) {
+        if (r.id != roomId)
+            continue;
+        if (passesFilter(r))
+            return {};
+        if (r.isSpace && r.membership == RoomInfo::Joined)
+            return tr("Spaces are shown on the Space rail.");
+        if (!matchesSearch(r))
+            return tr("Its name does not match the search.");
+        if (!matchesSpace(r))
+            return tr("It is not in the Space you are viewing.");
+        if (r.isArchived != (m_filterMode == kArchivedFilter))
+            return r.isArchived ? tr("It is archived.") : tr("It is not archived.");
         switch (m_filterMode) {
         case 1:
-            if (!r.isDirect) return false;
-            break;
+            return tr("It is not a direct message.");
         case 2:
-            if (r.isDirect) return false;
-            break;
-        case 4:
-            if (!r.isFavourite) return false;
-            break;
+            return tr("It is a direct message.");
         case 3:
-            if (!roomunread::listsAsUnread(r, notificationModeOf(r.id))) {
-                if (r.id != m_unreadKeepId)
-                    return false;
-            }
-            break;
+            return tr("It has no unread messages.");
+        case 4:
+            return tr("It is not a favourite.");
         default:
+            return tr("It is hidden by the current filters.");
+        }
+    }
+    return {};
+}
+
+bool RoomListModel::revealRoom(const QString &roomId)
+{
+    if (!m_client || roomId.isEmpty())
+        return false;
+    RoomInfo found;
+    bool haveFound = false;
+    for (const RoomInfo &r : m_client->rooms()) {
+        if (r.id == roomId) {
+            found = r;
+            haveFound = true;
             break;
         }
     }
-    return true;
+    if (!haveFound || passesFilter(found))
+        return false;
+    if (found.isSpace && found.membership == RoomInfo::Joined)
+        return false;
+    bool changed = false;
+    if (!matchesSearch(found)) {
+        m_searchDebounce.stop();
+        m_pendingSearchQuery.clear();
+        m_searchQuery.clear();
+        ++m_filterGeneration;
+        Q_EMIT searchQueryChanged();
+        Q_EMIT filterGenerationChanged();
+        changed = true;
+    }
+    if (!matchesSpace(found) && m_spaces)
+        m_spaces->setActiveSpaceId(QString());
+    if (found.isArchived != (m_filterMode == kArchivedFilter))
+        setFilterMode(found.isArchived ? kArchivedFilter : 0);
+    else if (!matchesCategory(found))
+        setFilterMode(0);
+    if (changed) {
+        Q_EMIT filterScopeChanged();
+        m_hold.release();
+        reconcileRooms();
+    }
+    return passesFilter(found);
+}
+
+void RoomListModel::clearViewFilters()
+{
+    if (m_filterMode != 0)
+        setFilterMode(0);
+    if (m_searchQuery.isEmpty() && m_pendingSearchQuery.isEmpty())
+        return;
+    m_searchDebounce.stop();
+    m_pendingSearchQuery.clear();
+    if (m_searchQuery.isEmpty()) {
+        Q_EMIT filterScopeChanged();
+        return;
+    }
+    m_searchQuery.clear();
+    ++m_filterGeneration;
+    Q_EMIT searchQueryChanged();
+    Q_EMIT filterGenerationChanged();
+    Q_EMIT filterScopeChanged();
+    m_hold.release();
+    reconcileRooms();
 }
 
 void RoomListModel::setFilterMode(int mode)
@@ -474,6 +636,7 @@ void RoomListModel::setFilterMode(int mode)
     m_hold.release();
     reconcileRooms();
     Q_EMIT filterModeChanged();
+    Q_EMIT filterScopeChanged();
 }
 
 bool RoomListModel::openRoomListsAsUnread() const
