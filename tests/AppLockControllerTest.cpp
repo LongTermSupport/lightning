@@ -16,6 +16,14 @@ namespace {
 
 QString nfc(const char *utf8) { return QString::fromUtf8(utf8); }
 
+QStringList *g_capturedMessages = nullptr;
+
+void captureMessage(QtMsgType, const QMessageLogContext &, const QString &text)
+{
+    if (g_capturedMessages)
+        g_capturedMessages->append(text);
+}
+
 }
 
 class AppLockControllerTest : public QObject
@@ -482,18 +490,13 @@ private Q_SLOTS:
         AppLockController lock(store.get());
         enable(lock, QStringLiteral("secret1"));
         QStringList messages;
+        g_capturedMessages = &messages;
         const QtMessageHandler previous = qInstallMessageHandler(
-            [](QtMsgType, const QMessageLogContext &, const QString &text) {
-                Q_UNUSED(text);
-            });
-        qInstallMessageHandler(previous);
-        const QtMessageHandler capture = qInstallMessageHandler(
-            [&messages](QtMsgType, const QMessageLogContext &,
-                        const QString &text) { messages << text; });
+            captureMessage);
         lock.lockNow();
         QVERIFY(!run(lock, QStringLiteral("unlock"),
                      [&] { lock.unlock(QStringLiteral("wrong-pass")); }));
-        qInstallMessageHandler(capture);
+        g_capturedMessages = nullptr;
         QVERIFY2(messages.contains(QStringLiteral(
                      "app lock: locked reason=manual")),
                  qPrintable(messages.join(QLatin1Char('\n'))));
