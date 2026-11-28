@@ -45,9 +45,11 @@ public:
     void emitPage(const QVariantList &rows, bool done,
                   const QString &stopReason = QStringLiteral("start"))
     {
+        // The walk delivers newest first; the controller reverses it.
         Q_EMIT roomExportPage(m_op, kRoom, rows, rows.size(), rows.size(), 0,
                               done, stopReason, false, 0);
     }
+    quint64 op() const { return m_op; }
     void emitMediaFailed()
     {
         Q_EMIT mediaFailed(m_fetchOp, QString(), 0, QStringLiteral("network"));
@@ -201,10 +203,12 @@ private Q_SLOTS:
 
         QCOMPARE(controller.start(htmlJob(target)), QString());
         QCOMPARE(client.starts(), 1);
-        client.emitPage({ textRow(QStringLiteral("$m1"),
-                                  QStringLiteral("SECRET-BODY")),
-                          imageRow(QStringLiteral("$m2"),
-                                   QStringLiteral("$media")) },
+        // Newest first, as the walk sends them: the image is newer, so the
+        // text row is written before the attachment fetch is issued.
+        client.emitPage({ imageRow(QStringLiteral("$m2"),
+                                   QStringLiteral("$media")),
+                          textRow(QStringLiteral("$m1"),
+                                  QStringLiteral("SECRET-BODY")) },
                         true);
         QTRY_VERIFY_WITH_TIMEOUT(client.fetches() >= 1, kTimeoutMs);
         QVERIFY(controller.busy());
@@ -281,7 +285,7 @@ private Q_SLOTS:
         const QString target = outDir.filePath(QStringLiteral("room.html"));
 
         QCOMPARE(controller.start(htmlJob(target)), QString());
-        Q_EMIT client.roomExportFailed(client.starts(), kRoom,
+        Q_EMIT client.roomExportFailed(client.op(), kRoom,
                                        QStringLiteral("network"));
         QVERIFY(!controller.busy());
         const QString journal = journalFile();
