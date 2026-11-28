@@ -5648,12 +5648,15 @@ pub unsafe extern "C" fn mx_rust_backup_action(
             let encryption = client.encryption();
             let recovery = encryption.recovery();
             let backups = encryption.backups();
+            let mut before_change = false;
             let result: Result<Option<String>, String> = match action.as_str() {
-                "enable" => recovery
-                    .enable()
-                    .await
-                    .map(Some)
-                    .map_err(|e| e.to_string()),
+                "enable" => match recovery.enable().await {
+                    Ok(key) => Ok(Some(key)),
+                    Err(err) => {
+                        before_change = crate::recovery::setup_failed_before_change(&err);
+                        Err(err.to_string())
+                    }
+                },
                 "create_backup" => recovery
                     .enable_backup()
                     .await
@@ -5680,7 +5683,7 @@ pub unsafe extern "C" fn mx_rust_backup_action(
                 return;
             }
             if let Some(marker) = marker {
-                marker.finish();
+                marker.finish_on(result.is_ok() || before_change);
             }
             match result {
                 Ok(key) => enqueue(
