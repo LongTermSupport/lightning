@@ -493,7 +493,10 @@ impl ThreadTally {
 
     fn edit_root(&mut self, root: &EventId, edit: RootEdit) -> bool {
         if self.roots.get(root).is_some_and(|record| record.redacted)
-            || self.root_edits.get(root).is_some_and(|known| known.ts > edit.ts)
+            || self
+                .root_edits
+                .get(root)
+                .is_some_and(|known| (known.ts, &known.edit_id) > (edit.ts, &edit.edit_id))
         {
             return false;
         }
@@ -4214,7 +4217,7 @@ async fn look_up_root(
             let (ts, edit_id) = valid_root_edit(&record, &event, encryption.as_deref())?;
             Some((ts, edit_id, event))
         })
-        .max_by_key(|(ts, _, _)| *ts);
+        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     let edit = match best {
         Some((ts, edit_id, event)) => TimelineItemContent::from_event(room, event)
             .await
