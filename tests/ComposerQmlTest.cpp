@@ -738,8 +738,9 @@ private slots:
         field->setProperty("text", QStringLiteral("Bob"));
         QCoreApplication::processEvents();
         QVERIFY(QMetaObject::invokeMethod(picker, "insertSnippet"));
+        // The leading command slash is doubled so Send treats it literally.
         QTRY_COMPARE(composer->text(),
-                     QStringLiteral("/me says hi to Bob\nsecond line \u2014 RTL: "
+                     QStringLiteral("//me says hi to Bob\nsecond line \u2014 RTL: "
                                     "\u0627\u0644\u0633\u0644\u0627\u0645"));
         composer->clear();
         m_controller->setCurrentRoomId(QString());
