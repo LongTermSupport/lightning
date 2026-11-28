@@ -15004,14 +15004,6 @@ pub(crate) fn raw_event_preview_line(
             .join(" ")
     }
 
-    if raw
-        .get_field::<serde_json::Value>("unsigned")
-        .ok()
-        .flatten()
-        .is_some_and(|unsigned| unsigned.get("redacted_because").is_some())
-    {
-        return String::new();
-    }
     let Ok(deserialized) = raw.deserialize() else {
         return String::new();
     };
