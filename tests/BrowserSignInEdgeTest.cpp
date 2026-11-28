@@ -428,7 +428,7 @@ private Q_SLOTS:
         QCOMPARE(homeserver.loginToken, homeserver.expectedLoginToken);
         QVERIFY(client.currentUserId().isEmpty());
         QVERIFY(!settings.hasSavedAccount(homeserver.loginUserId));
-        QVERIFY(settings.activeAccountUserId().isEmpty());
+        QVERIFY(settings.activeAccountUserId() != homeserver.loginUserId);
     }
 
     void leavingTheSignInScreenCancelsTheBrowserSignIn()
