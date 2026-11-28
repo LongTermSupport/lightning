@@ -112,7 +112,7 @@ public:
     QString lastScheduledName;
     quint64 prepareScheduledMedia(const QString &, const QString &,
                                   const QString &, const QByteArray &,
-                                  const QString &, const QString &filename,
+                                  const QString &filename, const QString &,
                                   const QString &caption, int, int, qint64, bool,
                                   bool, const QByteArray &, int, int,
                                   const QString &) override

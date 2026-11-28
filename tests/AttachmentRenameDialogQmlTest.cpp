@@ -49,7 +49,9 @@ class AttachmentRenameDialogQmlTest : public QObject
     }
     QVariant eval(const QString &js)
     {
-        QQmlExpression ex(qmlContext(dialog), dialog, js);
+        // The ids live in the dialog component's context, which its
+        // contentItem was made in.
+        QQmlExpression ex(qmlContext(content()), dialog, js);
         const QVariant v = ex.evaluate();
         if (ex.hasError())
             qWarning("%s", qPrintable(ex.error().toString()));
@@ -94,6 +96,7 @@ class AttachmentRenameDialogQmlTest : public QObject
         QVERIFY(f.open(QIODevice::WriteOnly));
         f.write(QByteArray("bytes"));
         f.close();
+        app->composer()->setRoomId(QStringLiteral("!rename:mock.local"));
         app->composer()->addAttachment(QUrl::fromLocalFile(f.fileName()));
         QCOMPARE(queue()->rowCount(), 1);
         openDialog(0, QStringLiteral("IMG_0001.jpg"));
