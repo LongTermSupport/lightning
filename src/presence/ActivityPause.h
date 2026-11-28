@@ -93,5 +93,4 @@ private:
     QStringList m_scopeIds;
     QVariantMap m_before;
     QTimer m_timer;
-    bool m_loaded = false;
 };

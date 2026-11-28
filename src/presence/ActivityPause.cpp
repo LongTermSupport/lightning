@@ -61,8 +61,9 @@ void ActivityPause::setPresence(PresenceManager *presence)
     if (m_presence == presence)
         return;
     m_presence = presence;
-    if (m_settings && !m_loaded)
-        load();
+    // A status-scope pause applied before the presence manager existed has to
+    // reach it now.
+    load();
 }
 
 qint64 ActivityPause::now() const
@@ -79,7 +80,6 @@ void ActivityPause::load()
 {
     if (!m_settings || !m_load)
         return;
-    m_loaded = true;
     const QVariantMap state = m_load();
     const qint64 until = state.value(QStringLiteral("untilMs")).toLongLong();
     m_scopeIds.clear();
