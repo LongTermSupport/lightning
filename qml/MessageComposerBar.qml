@@ -60,7 +60,9 @@ Item {
                    ? a.displayName : ""
         return (name.length > 0 ? name + " · " : "")
                + (app.accounts.activeUserId || "")
-    }    readonly property bool compactToolbarRow: root.width > 0 && root.width < 420
+    }
+
+    readonly property bool compactToolbarRow: root.width > 0 && root.width < 420
     readonly property bool tightToolbarRow: root.width > 0 && root.width < 360
 
     // A voice recording is in progress. Derived from app.voiceOwner, never
