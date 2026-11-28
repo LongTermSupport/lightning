@@ -5022,6 +5022,10 @@ if(BUILD_TESTING)
     add_test(NAME control-label-ink-qml-2x COMMAND control-label-ink-qml-test)
     set_tests_properties(control-label-ink-qml-2x PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LIGHTNING_DISABLE_MPRIS=1;QT_SCALE_FACTOR=2")
+    add_test(NAME room-row-menu-keyboard-qml-zoom80 COMMAND room-row-menu-keyboard-qml-test
+        everyRoomMenuSeparatorDrawsItsLine hiddenRoomMenuRowsTakeNoSpace)
+    set_tests_properties(room-row-menu-keyboard-qml-zoom80 PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LIGHTNING_DISABLE_MPRIS=1;QT_SCALE_FACTOR=0.8")
     # ...and the source contracts, which read QML/C++ as text.
     foreach(_t
             app-shell-contract:AppShellContractTest

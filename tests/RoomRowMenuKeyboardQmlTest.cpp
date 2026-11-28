@@ -4,6 +4,7 @@
 #include "i18n/LocalizationManager.h"
 
 #include <QGuiApplication>
+#include <QImage>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -103,6 +104,7 @@ ApplicationWindow {
     visible: true
     RoomActionsMenu { id: m; objectName: "menu"; roomId: "!r:x"; roomName: "Room" }
     function openIt() { m.popup(w.contentItem, 40, 40) }
+    function openAt(dy) { m.popup(w.contentItem, 40, 40 + dy) }
 }
 )QML";
 
@@ -634,6 +636,133 @@ Item {
         const QString after = label->property("text").toString();
         AppLocale::instance()->setToday(QDate::currentDate());
         QCOMPARE(after, QStringLiteral("Yesterday"));
+    }
+
+    void hiddenRoomMenuRowsTakeNoSpace()
+    {
+        QQmlEngine engine;
+        std::unique_ptr<QObject> app;
+        QVERIFY(makeApp(engine, kMenuApp, app));
+        QQmlComponent c(&engine);
+        c.setData(QByteArray(kMenuScene), QUrl(QStringLiteral("qrc:/menugaps.qml")));
+        std::unique_ptr<QObject> root(c.create());
+        QVERIFY2(root, qPrintable(c.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *menu = root->findChild<QObject *>(QStringLiteral("menu"));
+        QVERIFY(menu);
+
+        int hiddenSeen = 0;
+        int pairsChecked = 0;
+        for (const bool unread : { true, false }) {
+            menu->setProperty("isUnread", unread);
+            QMetaObject::invokeMethod(root.get(), "openIt");
+            QTRY_VERIFY(menu->property("opened").toBool());
+            QCoreApplication::processEvents();
+            const int count = menu->property("count").toInt();
+            QQuickItem *prev = nullptr;
+            const char *hiddenName = unread ? "roomMarkUnreadItem" : "roomMarkReadItem";
+            bool hiddenFound = false;
+            for (int i = 0; i < count; ++i) {
+                QQuickItem *row = nullptr;
+                QMetaObject::invokeMethod(menu, "itemAt",
+                                          Q_RETURN_ARG(QQuickItem *, row),
+                                          Q_ARG(int, i));
+                QVERIFY(row);
+                if (!row->isVisible()) {
+                    QVERIFY2(row->height() == 0,
+                             qPrintable(QStringLiteral("hidden row %1 ('%2') is %3px tall")
+                                            .arg(i).arg(row->objectName())
+                                            .arg(row->height())));
+                    ++hiddenSeen;
+                    if (row->objectName() == QLatin1String(hiddenName))
+                        hiddenFound = true;
+                    continue;
+                }
+                if (prev) {
+                    const qreal gap = row->y() - (prev->y() + prev->height());
+                    QVERIFY2(qAbs(gap) < 0.5,
+                             qPrintable(QStringLiteral("%1px between '%2' and '%3' (unread=%4)")
+                                            .arg(gap).arg(prev->objectName(),
+                                                          row->objectName())
+                                            .arg(unread)));
+                    ++pairsChecked;
+                }
+                prev = row;
+            }
+            QVERIFY2(hiddenFound, hiddenName);
+            QMetaObject::invokeMethod(menu, "close");
+            QTRY_VERIFY(!menu->property("opened").toBool());
+        }
+        QVERIFY2(hiddenSeen >= 2, qPrintable(QString::number(hiddenSeen)));
+        QVERIFY2(pairsChecked >= 16, qPrintable(QString::number(pairsChecked)));
+    }
+
+    void everyRoomMenuSeparatorDrawsItsLine()
+    {
+        QQmlEngine engine;
+        std::unique_ptr<QObject> app;
+        QVERIFY(makeApp(engine, kMenuApp, app));
+        QQmlComponent c(&engine);
+        c.setData(QByteArray(kMenuScene), QUrl(QStringLiteral("qrc:/menulines.qml")));
+        std::unique_ptr<QObject> root(c.create());
+        QVERIFY2(root, qPrintable(c.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *menu = root->findChild<QObject *>(QStringLiteral("menu"));
+        QVERIFY(menu);
+        menu->setProperty("isUnread", false);
+
+        const auto close = [](QRgb a, QRgb b) {
+            return qAbs(qRed(a) - qRed(b)) <= 2 && qAbs(qGreen(a) - qGreen(b)) <= 2
+                && qAbs(qBlue(a) - qBlue(b)) <= 2;
+        };
+        int checked = 0;
+        QStringList missing;
+        for (int offset = 0; offset < 5; ++offset) {
+            QMetaObject::invokeMethod(root.get(), "openAt", Q_ARG(QVariant, offset));
+            QTRY_VERIFY(menu->property("opened").toBool());
+            QCoreApplication::processEvents();
+            QList<QQuickItem *> lines;
+            const int count = menu->property("count").toInt();
+            for (int i = 0; i < count; ++i) {
+                QQuickItem *row = nullptr;
+                QMetaObject::invokeMethod(menu, "itemAt",
+                                          Q_RETURN_ARG(QQuickItem *, row),
+                                          Q_ARG(int, i));
+                if (row && row->isVisible() && row->inherits("QQuickMenuSeparator"))
+                    lines << row->property("contentItem").value<QQuickItem *>();
+            }
+            QCOMPARE(lines.size(), 3);
+            QQuickWindow *win = lines.first()->window();
+            QVERIFY(win);
+            const QImage shot = win->grabWindow();
+            const qreal dpr = shot.devicePixelRatio();
+            QVERIFY(!shot.isNull());
+            for (QQuickItem *line : lines) {
+                const QRgb ink = line->property("color").value<QColor>().rgb();
+                const QRectF r = line->mapRectToScene(
+                    QRectF(0, 0, line->width(), line->height()));
+                const int x = int(r.center().x() * dpr);
+                const int above = int((r.top() - 4) * dpr);
+                QVERIFY2(!close(shot.pixel(x, above), ink),
+                         "the separator ink is the panel colour; the check cannot see a line");
+                bool drawn = false;
+                for (int y = int(r.top() * dpr) - 1; y <= int(r.bottom() * dpr) + 1; ++y)
+                    if (y >= 0 && y < shot.height() && close(shot.pixel(x, y), ink))
+                        drawn = true;
+                ++checked;
+                if (!drawn)
+                    missing << QStringLiteral("offset %1, line at %2 (dpr %3)")
+                                   .arg(offset).arg(r.top()).arg(dpr);
+            }
+            QMetaObject::invokeMethod(menu, "close");
+            QTRY_VERIFY(!menu->property("opened").toBool());
+        }
+        QCOMPARE(checked, 15);
+        QVERIFY2(missing.isEmpty(),
+                 qPrintable(QStringLiteral("separator lines not drawn:\n  %1")
+                                .arg(missing.join(QStringLiteral("\n  ")))));
     }
 };
 
