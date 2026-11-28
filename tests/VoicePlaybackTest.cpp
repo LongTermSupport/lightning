@@ -41,6 +41,7 @@
 #include <QHash>
 #include <QAudioOutput>
 #include <QMediaPlayer>
+#include <QAudioDevice>
 #include <QMediaDevices>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
