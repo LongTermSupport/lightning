@@ -6,8 +6,10 @@
 #include <QQmlEngine>
 #include <QQmlExpression>
 #include <QQuickItem>
+#include <QQuickTextDocument>
 #include <QQuickWindow>
 #include <QTemporaryDir>
+#include <QTextDocument>
 
 #include "app/AppController.h"
 #include "app/SettingsManager.h"
@@ -269,6 +271,46 @@ ApplicationWindow {
                  qPrintable(QStringLiteral("badge %1,%2 %3x%4 overlaps the field %5,%6 %7x%8")
                                 .arg(b.x()).arg(b.y()).arg(b.width()).arg(b.height())
                                 .arg(e.x()).arg(e.y()).arg(e.width()).arg(e.height())));
+    }
+
+    void mixedDirectionParagraphsKeepTheirOwnDirection_data()
+    {
+        QTest::addColumn<QString>("mode");
+        QTest::newRow("markdown") << QStringLiteral("markdown");
+        QTest::newRow("rich") << QStringLiteral("rich");
+    }
+
+    void mixedDirectionParagraphsKeepTheirOwnDirection()
+    {
+        QFETCH(QString, mode);
+        m_controller->settings()->setComposerMode(mode);
+        openThreadPanel();
+        auto *editor = item(mode == QLatin1String("rich")
+                                ? "threadRichInput" : "threadComposerInput");
+        QVERIFY(editor);
+        auto *quickDoc =
+            editor->property("textDocument").value<QQuickTextDocument *>();
+        QVERIFY(quickDoc);
+        QTextDocument *doc = quickDoc->textDocument();
+        QVERIFY(doc);
+
+        const QString arabic =
+            QString::fromUtf8("\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7");
+        m_controller->thread()->setText(
+            QStringLiteral("Hello world\n\n") + arabic
+            + QStringLiteral(" !room:example.org"));
+        QTRY_VERIFY2(doc->blockCount() >= 2,
+                     "the thread composer never took the text");
+        QCOMPARE(doc->firstBlock().textDirection(), Qt::LeftToRight);
+        QVERIFY2(doc->lastBlock().textDirection() == Qt::RightToLeft,
+                 qPrintable(QStringLiteral(
+                     "the Arabic paragraph was laid out %1")
+                     .arg(doc->lastBlock().textDirection() == Qt::LeftToRight
+                              ? QStringLiteral("left to right")
+                              : QStringLiteral("in no direction"))));
+        QVERIFY(doc->lastBlock().text().contains(arabic));
+        QVERIFY(doc->lastBlock().text().contains(
+            QStringLiteral("!room:example.org")));
     }
 
     void withVimOffEscapeStillClosesThePanel()

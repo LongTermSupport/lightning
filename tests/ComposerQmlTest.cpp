@@ -3119,6 +3119,47 @@ private slots:
         QVERIFY2(clipped.isEmpty(), qPrintable(clipped.join(QLatin1Char('\n'))));
     }
 
+    void mixedDirectionParagraphsKeepTheirOwnDirection_data()
+    {
+        modeColumn();
+    }
+
+    void mixedDirectionParagraphsKeepTheirOwnDirection()
+    {
+        QFETCH(QString, mode);
+        auto *settings = m_controller->findChild<SettingsManager *>();
+        QVERIFY(settings);
+        ModeScope scope{ settings, settings->composerMode(),
+                         m_controller->composer() };
+        auto *editor = editorFor(mode);
+        QVERIFY(editor);
+        auto *quickDoc =
+            editor->property("textDocument").value<QQuickTextDocument *>();
+        QVERIFY(quickDoc);
+        QTextDocument *doc = quickDoc->textDocument();
+        QVERIFY(doc);
+
+        const QString arabic =
+            QString::fromUtf8("\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7");
+        m_controller->composer()->setText(
+            QStringLiteral("Hello world\n\n") + arabic
+            + QStringLiteral(" !room:example.org"));
+        QTRY_VERIFY2(doc->blockCount() >= 2,
+                     "the composer never took the text");
+        QCOMPARE(doc->firstBlock().textDirection(), Qt::LeftToRight);
+        QVERIFY2(doc->lastBlock().textDirection() == Qt::RightToLeft,
+                 qPrintable(QStringLiteral(
+                     "the Arabic paragraph was laid out %1")
+                     .arg(doc->lastBlock().textDirection() == Qt::LeftToRight
+                              ? QStringLiteral("left to right")
+                              : QStringLiteral("in no direction"))));
+        QVERIFY2(doc->lastBlock().text().contains(arabic)
+                     && doc->lastBlock().text().contains(
+                         QStringLiteral("!room:example.org")),
+                 qPrintable(QStringLiteral("the last paragraph became '%1'")
+                                .arg(doc->lastBlock().text())));
+    }
+
 private:
     struct ModeScope {
         SettingsManager *settings;
