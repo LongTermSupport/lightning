@@ -608,14 +608,6 @@ Rectangle {
                                 audioBookmarkButton)
                 bookmarkMenu.popup()
             }
-            Keys.onReturnPressed: (event) => {
-                event.accepted = true
-                if (enabled) clicked()
-            }
-            Keys.onEnterPressed: (event) => {
-                event.accepted = true
-                if (enabled) clicked()
-            }
             Component {
                 id: bookmarkMenuComponent
                 AppMenu {

@@ -244,8 +244,9 @@ private Q_SLOTS:
                 room, QStringLiteral("$voice%1:example.org").arg(extra));
         }
         QCOMPARE(total, MediaPlaybackController::kMaxMediaBookmarks);
+        QCOMPARE(c.mediaBookmarkCount(room, event), 0);
         QCOMPARE(c.mediaBookmarkCount(
-                     room, QStringLiteral("$voice0:example.org")), 0);
+                     room, QStringLiteral("$voice0:example.org")), 40);
     }
 
     void aSavedBookmarkHoldsIdsTimesAndALabelOnly()

@@ -108,14 +108,18 @@ private Q_SLOTS:
         auto *widthSlider = pane->findChild<QQuickItem *>(
             QStringLiteral("readerWidthSlider"));
         QVERIFY(widthSlider);
-        QCOMPARE(QQmlProperty(widthSlider, QStringLiteral("Accessible.name"))
-                     .read().toString(),
+        QAccessibleInterface *widthIface =
+            QAccessible::queryAccessibleInterface(widthSlider);
+        QVERIFY(widthIface);
+        QCOMPARE(widthIface->text(QAccessible::Name),
                  QStringLiteral("Reader text width"));
         auto *lineSlider = pane->findChild<QQuickItem *>(
             QStringLiteral("readerLineHeightSlider"));
         QVERIFY(lineSlider);
-        QCOMPARE(QQmlProperty(lineSlider, QStringLiteral("Accessible.name"))
-                     .read().toString(),
+        QAccessibleInterface *lineIface =
+            QAccessible::queryAccessibleInterface(lineSlider);
+        QVERIFY(lineIface);
+        QCOMPARE(lineIface->text(QAccessible::Name),
                  QStringLiteral("Reader line height"));
     }
 
