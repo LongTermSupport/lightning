@@ -384,6 +384,8 @@ void RoomExportController::beginWriting()
         options.scope = QStringLiteral("date-range");
         break;
     }
+    options.termination = m_job.range == Range::Loaded
+        ? QStringLiteral("loaded") : m_stopReason;
     options.rangeDescription = rangeDescription(m_job, m_stopReason);
     const bool textAllowed =
         !options.encrypted || options.allowEncryptedPlaintext;

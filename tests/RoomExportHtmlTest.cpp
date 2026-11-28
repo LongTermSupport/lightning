@@ -929,6 +929,77 @@ private Q_SLOTS:
         QVERIFY(!controller.start(job).isEmpty());
         QVERIFY(!controller.busy());
     }
+
+    void theFooterCarriesACoverageReceipt()
+    {
+        roomexport::Options options = plainRoom();
+        const QList<TimelineEvent> events{
+            image(QStringLiteral("$ok"), QStringLiteral("ok.png"),
+                  QStringLiteral("image/png"), 1000),
+        };
+        const QString page = html(events, options,
+            QHash<QString, roomexport::Attachment>{
+                { QStringLiteral("$ok"), embedded(pngBytes()) } });
+        const qsizetype at =
+            page.indexOf(QStringLiteral("<section class=\"coverage\">"));
+        QVERIFY2(at > 0, "the HTML export ends with a coverage receipt");
+        QVERIFY(page.mid(at).contains(QStringLiteral("Attachments embedded: 1")));
+    }
+
+    void theFooterReportsWhyTheWalkStoppedAndWhatWasOmitted()
+    {
+        roomexport::Options options = plainRoom();
+        options.scope = QStringLiteral("from-beginning");
+        options.rangeDescription = QStringLiteral("every message from the start of the room");
+        options.termination = QStringLiteral("cap");
+        options.reachesStartOfRoom = false;
+        options.undecryptableCount = 1;
+        options.editsUnresolved = 2;
+
+        roomexport::Attachment over;
+        over.state = roomexport::AttachmentState::OverLimit;
+        roomexport::Attachment failed;
+        failed.state = roomexport::AttachmentState::Failed;
+        roomexport::Attachment svg;
+        svg.state = roomexport::AttachmentState::Svg;
+        const QHash<QString, roomexport::Attachment> attachments{
+            { QStringLiteral("$ok"), embedded(pngBytes()) },
+            { QStringLiteral("$over"), over },
+            { QStringLiteral("$failed"), failed },
+            { QStringLiteral("$svg"), svg },
+        };
+        const QList<TimelineEvent> events{
+            image(QStringLiteral("$ok"), QStringLiteral("ok.png"),
+                  QStringLiteral("image/png"), 1000),
+            image(QStringLiteral("$over"), QStringLiteral("big.png"),
+                  QStringLiteral("image/png"), 2000),
+            image(QStringLiteral("$failed"), QStringLiteral("gone.png"),
+                  QStringLiteral("image/png"), 3000),
+            image(QStringLiteral("$svg"), QStringLiteral("evil.svg"),
+                  QStringLiteral("image/svg+xml"), 4000),
+        };
+        const QString page = html(events, options, attachments);
+        const qsizetype footer = page.indexOf(QStringLiteral("<section class=\"coverage\">"));
+        QVERIFY2(footer > 0, "the footer must carry the coverage receipt");
+        const QString receipt = page.mid(footer);
+        QVERIFY2(receipt.contains(QStringLiteral("100,000-message cap")),
+                 qPrintable(receipt));
+        QVERIFY(receipt.contains(QStringLiteral("Attachments embedded: 1")));
+        QVERIFY(receipt.contains(QStringLiteral("over the size limit: 1")));
+        QVERIFY(receipt.contains(QStringLiteral("download failed: 1")));
+        QVERIFY(receipt.contains(QStringLiteral("SVG refused: 1")));
+        QVERIFY(receipt.contains(QStringLiteral("Not decrypted: 1")));
+        QVERIFY(receipt.contains(QStringLiteral("Edits not applied: 2")));
+        QVERIFY2(!receipt.contains(QStringLiteral("Complete:")),
+                 "a capped export must not be labelled complete");
+
+        options.termination = QStringLiteral("start");
+        options.reachesStartOfRoom = true;
+        const QString complete = html(events, options, attachments);
+        const QString completeReceipt =
+            complete.mid(complete.indexOf(QStringLiteral("<section class=\"coverage\">")));
+        QVERIFY(completeReceipt.contains(QStringLiteral("Complete:")));
+    }
 };
 
 QTEST_MAIN(RoomExportHtmlTest)
