@@ -460,6 +460,24 @@ private Q_SLOTS:
         teardown();
     }
 
+    void anUndisclosedPollDoesNotClaimAnonymousVotes()
+    {
+        setup();
+        QQuickItem *vote = findVisual(content, QStringLiteral("pollPreviewVoteLine"));
+        QVERIFY(vote);
+        QVERIFY2(!vote->property("text").toString().contains(
+                     QStringLiteral("anonymous"), Qt::CaseInsensitive),
+                 "an undisclosed poll claimed anonymous votes");
+        eval(QStringLiteral("undisclosedSwitch.checked = true"));
+        settle(50);
+        QVERIFY(vote->property("text").toString().contains(
+                    QStringLiteral("hidden"), Qt::CaseInsensitive));
+        QVERIFY2(!vote->property("text").toString().contains(
+                     QStringLiteral("anonymous"), Qt::CaseInsensitive),
+                 "an undisclosed poll claimed anonymous votes");
+        teardown();
+    }
+
     void datePollIdsEncodeTheLocalDateAndMinuteOfDay()
     {
         setup();

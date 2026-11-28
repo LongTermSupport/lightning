@@ -831,7 +831,7 @@ Dialog {
                             Label {
                                 objectName: "pollPreviewVoteLine"
                                 text: undisclosedSwitch.checked
-                                      ? qsTr("0 votes · anonymous")
+                                      ? qsTr("0 votes · results hidden until the poll ends")
                                       : qsTr("0 votes")
                                 color: AppTheme.stormTextMuted
                                 font.pixelSize: AppTheme.textMeta

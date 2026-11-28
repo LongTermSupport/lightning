@@ -1748,7 +1748,9 @@ most failure branches are **NOT TESTED**. The full inventory is at the end of
   `ltdt1.<local-midnight-ms>.<minute-of-day>`; a time left empty is minute 0
   and reads as a date only. The optional close time has no protocol field, so
   the dialog appends `Closes <local date and time>` to the question text,
-  which also reaches the plain-text fallback. There is no ranked choice.
+  which also reaches the plain-text fallback. There is no ranked choice. An
+  undisclosed poll hides the tallies, not who voted; the preview does not
+  call it anonymous.
 - **Mark all rooms read automatically (2026-11-05).** Off (default) / 15 /
   30 / 60 minutes / custom 5..1440, a device setting. `AutoMarkReadController`
   runs one pass per interval for the active account only, through
