@@ -206,7 +206,9 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
   account, and the composer drops unsaved text when the session it belongs
   to signs out, so a switch from an inbox row cannot carry text into another
   account. With live accounts switched off, a user with two or more saved
-  accounts sees one line pointing at Settings > Labs. Live: NOT TESTED.
+  accounts sees one line pointing at Settings > Labs. With them on and another
+  account running, an empty inbox keeps the heading and says no new activity
+  has arrived, so the section stays discoverable. Live: NOT TESTED.
 - **Warm account adoption (2026-10-27, review-gated).** Switching to a pinned
   account whose host is Running, past its initial sync, not being removed and
   with custody settled (no keyring write of its sign-in or live token write
@@ -491,8 +493,9 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
     dialog or changing accounts clears the query. Encrypted placeholders do
     not expose hidden previews through search.
     Ctrl+F (the rebindable `room.find` key) or typing while the list has focus
-    moves into the field; Escape clears a non-empty query first and only then
-    closes the dialog; Down moves from the field to the list.
+    moves into the field; Down moves from the field to the first result and
+    Enter opens it; Escape from a result returns to the field, Escape in the
+    field clears a non-empty query, and only then does Escape close the dialog.
   * **Activity Favourites** is a star toggle beside the search field, shown
     only where the room list offers Favourites (`roomFavouritesSupported`). It
     intersects the category tab, the thread scope and the search with rooms
