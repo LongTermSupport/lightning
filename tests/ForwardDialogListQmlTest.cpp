@@ -255,27 +255,46 @@ void verifyRows(QQuickItem *list, qreal rowHeight, int expectedCount,
                 const QString &when)
 {
     const qreal spacing = list->property("spacing").toReal();
+    const qreal contentY = list->property("contentY").toReal();
+    const qreal viewport = list->height();
     const QList<Row> rows = rowsOf(list);
     QVERIFY2(!rows.isEmpty(), qPrintable(when + QStringLiteral(": no delegates")));
 
-    for (int i = 0; i < rows.size(); ++i) {
-        const Row &row = rows.at(i);
+    // Offscreen delegates are the view's buffer: it may release one of them
+    // between two it keeps, which is invisible. Rows the viewport can show
+    // must be one horizontal run: contiguous model indices, one spacing
+    // apart, never overlapping.
+    QList<Row> shown;
+    for (const Row &row : rows) {
         QVERIFY2(row.height == rowHeight,
                  qPrintable(QStringLiteral("%1: %2 is %3 high, not %4 — a "
                                            "filtered room is still a delegate")
                                 .arg(when, row.roomId)
                                 .arg(row.height)
                                 .arg(rowHeight)));
-        if (i == 0)
-            continue;
-        const Row &previous = rows.at(i - 1);
+        if (row.y + row.height > contentY + 0.5
+            && row.y < contentY + viewport - 0.5)
+            shown.append(row);
+    }
+    QVERIFY2(!shown.isEmpty(),
+             qPrintable(when + QStringLiteral(": no row intersects the viewport")));
+
+    QStringList created;
+    for (const Row &row : rows)
+        created << QString::number(row.index);
+
+    for (int i = 1; i < shown.size(); ++i) {
+        const Row &previous = shown.at(i - 1);
+        const Row &row = shown.at(i);
         QVERIFY2(row.index == previous.index + 1,
                  qPrintable(QStringLiteral("%1: delegate %2 has index %3 after "
-                                           "%4 at index %5 — rows were skipped")
+                                           "%4 at index %5 — rows were skipped "
+                                           "(created indices %6)")
                                 .arg(when, row.roomId)
                                 .arg(row.index)
                                 .arg(previous.roomId)
-                                .arg(previous.index)));
+                                .arg(previous.index)
+                                .arg(created.join(u','))));
         const qreal gap = row.y - (previous.y + previous.height);
         QVERIFY2(qAbs(gap - spacing) < 0.01,
                  qPrintable(QStringLiteral("%1: %2 follows %3 with a %4 px gap, "
