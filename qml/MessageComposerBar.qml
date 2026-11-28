@@ -1142,6 +1142,26 @@ Item {
             app.composer.sendVoiceMessage(filePath, mime, durationMs,
                                           waveform)
         }
+        function onRecovered(filePath, mime, durationMs, waveform, reason) {
+            // An interrupted take is never sent on its own: it becomes a
+            // preview the user must send or discard.
+            app.endVoiceRecording()
+            root.voiceWantsPreview = false
+            root.discardPendingVoice()
+            root.pendingVoice = { filePath: filePath, mime: mime,
+                                  durationMs: durationMs,
+                                  waveform: waveform }
+            root.attachmentNotice = reason === "disconnect"
+                ? qsTr("The microphone was disconnected. The recording was kept — review it below.")
+                : qsTr("The recording reached the maximum length and was kept — review it below.")
+            noticeTimer.restart()
+        }
+        function onCapApproaching() {
+            root.attachmentNotice =
+                qsTr("Approaching the %1-minute recording limit; the recording will stop and be kept for review.")
+                    .arg(Math.round(app.voiceRecorder.maxDurationMs / 60000))
+            noticeTimer.restart()
+        }
         function onFailed(message) {
             app.endVoiceRecording()
             root.voiceWantsPreview = false

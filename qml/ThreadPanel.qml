@@ -3274,6 +3274,28 @@ Rectangle {
             }
             app.thread.sendVoiceMessage(filePath, mime, durationMs, waveform)
         }
+        function onRecovered(filePath, mime, durationMs, waveform, reason) {
+            app.endVoiceRecording()
+            if (panel.threadPostBlocked) {
+                app.discardPreparedVoice(filePath)
+                return
+            }
+            panel.voiceWantsPreview = false
+            panel.discardPendingVoice()
+            panel.pendingVoice = { filePath: filePath, mime: mime,
+                                   durationMs: durationMs,
+                                   waveform: waveform }
+            panel.attachmentNotice = reason === "disconnect"
+                ? qsTr("The microphone was disconnected. The recording was kept — review it below.")
+                : qsTr("The recording reached the maximum length and was kept — review it below.")
+            threadNoticeTimer.restart()
+        }
+        function onCapApproaching() {
+            panel.attachmentNotice =
+                qsTr("Approaching the %1-minute recording limit; the recording will stop and be kept for review.")
+                    .arg(Math.round(app.voiceRecorder.maxDurationMs / 60000))
+            threadNoticeTimer.restart()
+        }
         function onFailed(message) {
             app.endVoiceRecording()
             panel.voiceWantsPreview = false
