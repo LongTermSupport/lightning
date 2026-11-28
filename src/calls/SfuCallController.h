@@ -641,6 +641,7 @@ private:
                                     bool viaPortal = false);
     void applyScreenSharePauseToTrack();
     void applyShareAudioMuteState();
+    void clearScreenSharePaused();
     bool populateLinuxDisplaySources();
     static QVariantList
     windowShareRows(const QList<lightning::wincap::WindowInfo> &windows);

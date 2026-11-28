@@ -1457,7 +1457,7 @@ void SfuCallController::startDemoCall(const QString &roomId,
     m_micMuted = false;
     m_cameraOn = false;
     m_screenSharing = false;
-    m_screenSharePaused = false;
+    clearScreenSharePaused();
     setState(State::Connected);
     Q_EMIT mediaStateChanged();
     Q_EMIT participantsChanged();
@@ -1472,7 +1472,7 @@ void SfuCallController::endDemoCall()
         m_participantModel->applyParticipants({});
     rebuildShareModel();
     m_screenSharing = false;
-    m_screenSharePaused = false;
+    clearScreenSharePaused();
     m_cameraOn = false;
     m_roomId.clear();
     setState(State::Idle);
@@ -1785,7 +1785,7 @@ bool SfuCallController::join(const QString &roomId, bool withVideo)
     m_cameraFellBack = false;
     m_cameraFellBackToPortal = false;
     m_screenSharing = false;
-    m_screenSharePaused = false;
+    clearScreenSharePaused();
     m_handRaised = false;
     m_handReactionId.clear();
     m_handOp = 0;
@@ -2512,7 +2512,7 @@ void SfuCallController::suspendSfuSession()
         qCInfo(lcSfuCall) << "screen share ended by the reconnect (a portal "
                              "share cannot be resumed)";
         m_screenSharing = false;
-        m_screenSharePaused = false;
+        clearScreenSharePaused();
         shareAudioShareEnded();
         if (m_portal)
             m_portal->cancel();
@@ -2774,7 +2774,7 @@ void SfuCallController::onSfuJoined(const QString &identity,
         publishTracks();
         if (rejoin && m_screenSharing && m_shareSourceReusable) {
             m_screenSharing = false;
-            m_screenSharePaused = false;
+            clearScreenSharePaused();
             if (!startScreenShare(m_shareNodeId, -1, m_shareWindowHandle,
                                   m_shareCaptureRect)) {
                 qCWarning(lcSfuCall)
@@ -3253,7 +3253,7 @@ void SfuCallController::onEnginePublishFailed(const QString &cid,
                                               m_cameraPortalReportedCamera);
     } else if (cid == m_screenCid) {
         m_screenSharing = false;
-        m_screenSharePaused = false;
+        clearScreenSharePaused();
         unpublishTrack(m_screenCid);
         if (!m_shareAudioCid.isEmpty())
             unpublishTrack(m_shareAudioCid);
@@ -4551,7 +4551,7 @@ void SfuCallController::teardown(State finalState, const QString &error)
     m_cameraFellBack = false;
     m_cameraFellBackToPortal = false;
     m_screenSharing = false;
-    m_screenSharePaused = false;
+    clearScreenSharePaused();
     shareAudioShareEnded();
     m_handRaised = false;
     m_handReactionId.clear();
@@ -4874,7 +4874,7 @@ bool SfuCallController::startScreenShareWithTarget(int pipewireNodeId, int pipew
     m_shareNodeId = pipewireNodeId;
     m_shareWindowHandle = windowHandle;
     m_shareCaptureRect = captureRect;
-    m_screenSharePaused = false;
+    clearScreenSharePaused();
     m_shareBoundary.clear();
     m_sharePointerIncluded = false;
 #if defined(Q_OS_WIN)
@@ -5474,16 +5474,29 @@ void SfuCallController::applyScreenSharePauseToTrack()
 #endif
 }
 
+void SfuCallController::clearScreenSharePaused()
+{
+    m_screenSharePaused = false;
+#ifdef HAVE_LIGHTNING_WEBRTC
+    if (!m_engine.isNull())
+        m_engine->setScreenShareVideoPaused(false);
+#endif
+}
+
 void SfuCallController::setScreenSharePaused(bool paused)
 {
     if (!m_screenSharing) {
-        m_screenSharePaused = false;
+        clearScreenSharePaused();
         return;
     }
     if (m_screenSharePaused == paused)
         return;
     m_screenSharePaused = paused;
     qCInfo(lcSfuCall) << "screen share paused=" << paused;
+#ifdef HAVE_LIGHTNING_WEBRTC
+    if (!m_engine.isNull())
+        m_engine->setScreenShareVideoPaused(paused);
+#endif
     applyScreenSharePauseToTrack();
     applyShareAudioMuteState();
     Q_EMIT mediaStateChanged();
@@ -5498,7 +5511,7 @@ void SfuCallController::stopScreenShare()
 {
 #ifdef HAVE_LIGHTNING_WEBRTC
     withdrawNotice(std::exchange(m_shareNotice, {}));
-    m_screenSharePaused = false;
+    clearScreenSharePaused();
     if (screenShareStarting()) {
         qCInfo(lcSfuCall) << "screen share start cancelled";
         m_portal->cancel();
@@ -5516,7 +5529,7 @@ void SfuCallController::stopScreenShare()
         m_shareAudioCid.clear();
     }
     m_screenSharing = false;
-    m_screenSharePaused = false;
+    clearScreenSharePaused();
     shareAudioShareEnded();
     if (m_portal)
         m_portal->cancel();

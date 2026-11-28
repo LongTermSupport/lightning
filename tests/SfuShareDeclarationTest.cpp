@@ -593,6 +593,32 @@ private slots:
         engine.stop();
     }
 
+    void aPauseClosesTheLocalVideoGateAndResumeOpensIt()
+    {
+        useHardware(false);
+        DeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+
+        QVERIFY(call.startScreenShare(0));
+        QTRY_VERIFY_WITH_TIMEOUT(!client.calls.isEmpty(), 10000);
+        QVERIFY(!engine.shareVideoGateClosedForTest());
+        call.setScreenSharePaused(true);
+        QVERIFY2(engine.shareVideoGateClosedForTest(),
+                 "paused screen pixels were still reaching the encoder");
+        call.setScreenSharePaused(false);
+        QVERIFY2(!engine.shareVideoGateClosedForTest(),
+                 "resume left the local video gate closed");
+        call.stopScreenShare();
+        QVERIFY(!engine.shareVideoGateClosedForTest());
+        engine.stop();
+    }
+
     void sequentialSendersPastTheRingCapStillGetTheirKeys()
     {
         KeyedCall f;
