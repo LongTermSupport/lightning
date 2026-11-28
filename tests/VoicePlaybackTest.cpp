@@ -1523,8 +1523,8 @@ Item {
         QVERIFY2(!vp->pausedForCall(),
                  "the device loss was recorded as a call pause");
         const QAudioDevice fallback = QMediaDevices::defaultAudioOutput();
-        QCOMPARE(vp->newOutputName().isEmpty(), !fallback.isValid());
-        if (fallback.isValid())
+        QCOMPARE(vp->newOutputName().isEmpty(), fallback.isNull());
+        if (!fallback.isNull())
             QCOMPARE(vp->newOutputName(), fallback.description());
 
         vp->resume();
