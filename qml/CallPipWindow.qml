@@ -20,6 +20,7 @@ Window {
 
     readonly property bool wanted:
         root.callLive && root.stageState && root.stageState.pictureInPicture
+        && !app.appLock.locked
 
     readonly property int shareRow: {
         if (!root.shareModel || !root.stageState)

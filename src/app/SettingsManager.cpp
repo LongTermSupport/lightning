@@ -85,6 +85,12 @@ constexpr auto kWindowGeometry    = "shell/windowGeometry";
 constexpr auto kWindowMaximized   = "shell/windowMaximized";
 constexpr auto kStartInTray       = "shell/startInTray";
 constexpr auto kVerifyWarningDismissed = "security/verifyWarningDismissed";
+// Device-global local lock material. Deliberately NOT in the portable
+// settings schema: exporting it would move one machine's lock to another.
+constexpr auto kAppLockSalt         = "security/appLockSalt";
+constexpr auto kAppLockHash         = "security/appLockHash";
+constexpr auto kAppLockIterations   = "security/appLockIterations";
+constexpr auto kAppLockTimeout      = "security/appLockTimeoutMinutes";
 constexpr auto kMediaVolume         = "media/volume";
 constexpr auto kMediaPlaybackRate   = "media/playbackRate";
 constexpr auto kVoiceMiniPlayerCorner = "media/miniPlayerCorner";
@@ -4071,6 +4077,46 @@ void SettingsManager::setVerificationWarningDismissed(bool v)
         return;
     m_store->setValue(accountKey(slug, kVerifyWarningDismissed), v);
     Q_EMIT verificationWarningDismissedChanged();
+}
+
+QString SettingsManager::appLockSalt() const
+{
+    return m_store->value(kAppLockSalt).toString();
+}
+
+void SettingsManager::setAppLockSalt(const QString &salt)
+{
+    m_store->setValue(kAppLockSalt, salt);
+}
+
+QString SettingsManager::appLockHash() const
+{
+    return m_store->value(kAppLockHash).toString();
+}
+
+void SettingsManager::setAppLockHash(const QString &hash)
+{
+    m_store->setValue(kAppLockHash, hash);
+}
+
+int SettingsManager::appLockIterations() const
+{
+    return m_store->value(kAppLockIterations, 0).toInt();
+}
+
+void SettingsManager::setAppLockIterations(int iterations)
+{
+    m_store->setValue(kAppLockIterations, iterations);
+}
+
+int SettingsManager::appLockTimeoutMinutes() const
+{
+    return m_store->value(kAppLockTimeout, 5).toInt();
+}
+
+void SettingsManager::setAppLockTimeoutMinutes(int minutes)
+{
+    m_store->setValue(kAppLockTimeout, minutes);
 }
 
 QStringList SettingsManager::dismissedSpaceBanners() const

@@ -514,9 +514,24 @@ QString NotificationManager::routableThreadRootId(const QString &roomId,
     return MatrixClient::threadTimelineRootId(roomId);
 }
 
+void NotificationManager::setAppLocked(bool locked)
+{
+    if (m_appLocked == locked)
+        return;
+    m_appLocked = locked;
+    if (!locked)
+        return;
+    withdrawEverywhere([](const QVariantMap &payload) {
+        return !payload.value(QStringLiteral("eventId")).toString().isEmpty()
+            || !payload.value(QStringLiteral("group")).toString().isEmpty();
+    });
+}
+
 void NotificationManager::processEvent(const TimelineEvent &event,
                                        const Context &context)
 {
+    if (m_appLocked)
+        return;
     // An edit that refreshed its card is that card's one Notify.
     if (event.isEdit && refreshFromEdit(event, context))
         return;
@@ -625,7 +640,7 @@ void NotificationManager::releaseCatchUpHolds()
 void NotificationManager::processDecrypted(const TimelineEvent &event,
                                            const Context &context)
 {
-    if (event.eventId.isEmpty() || event.undecryptable)
+    if (m_appLocked || event.eventId.isEmpty() || event.undecryptable)
         return;
     const bool refreshed = event.isEdit && refreshFromEdit(event, context);
     const auto live =
@@ -1039,6 +1054,8 @@ void NotificationManager::showGeneric(const QString &title,
                                       const QString &eventId,
                                       const QString &threadRootId)
 {
+    if (m_appLocked)
+        return;
     ++m_genericNoticeCount;
     QVariantMap payload;
     payload.insert(QStringLiteral("roomId"), roomId);

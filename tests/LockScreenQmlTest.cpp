@@ -1,0 +1,231 @@
+#include <QtTest/QtTest>
+
+#include <QQmlApplicationEngine>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickWindow>
+
+namespace {
+void settle()
+{
+    for (int i = 0; i < 6; ++i) {
+        QCoreApplication::processEvents();
+        QTest::qWait(20);
+    }
+}
+}
+
+class LockScreenQmlTest : public QObject
+{
+    Q_OBJECT
+
+    QQmlApplicationEngine *m_engine = nullptr;
+    QObject *m_app = nullptr;
+    QQuickWindow *m_window = nullptr;
+    QObject *m_lock = nullptr;
+
+    QQuickItem *item(const char *name) const
+    {
+        return m_window ? m_window->findChild<QQuickItem *>(
+                              QLatin1String(name)) : nullptr;
+    }
+    QObject *stub(const char *name) const
+    {
+        return m_app ? m_app->findChild<QObject *>(QLatin1String(name))
+                     : nullptr;
+    }
+    static void click(QQuickItem *button)
+    {
+        QVERIFY(button);
+        QVERIFY(QMetaObject::invokeMethod(button, "click"));
+    }
+
+private Q_SLOTS:
+    void init()
+    {
+        m_engine = new QQmlApplicationEngine;
+        QQmlComponent stubComponent(m_engine);
+        stubComponent.setData(R"QML(
+import QtQuick
+QtObject {
+    objectName: "stubApp"
+    property var appLock: QtObject {
+        objectName: "stubLock"
+        property bool locked: true
+        property bool enabled: true
+        property int timeoutMinutes: 5
+        property int failedAttempts: 0
+        property bool resetInProgress: false
+        property string resetError: ""
+        property bool resetCalled: false
+        function unlock(p) {
+            if (p === "1234") {
+                locked = false
+                return true
+            }
+            failedAttempts += 1
+            return false
+        }
+        function accountCount() { return 3 }
+        function resetForForgottenPasscode() { resetCalled = true }
+        function lockNow() { locked = true }
+    }
+    property var groupCall: QtObject {
+        objectName: "stubGroupCall"
+        property bool active: false
+        property bool microphoneMuted: false
+        property int muteCalls: 0
+        property int leaveCalls: 0
+        function toggleMicrophoneMuted() {
+            microphoneMuted = !microphoneMuted
+            muteCalls += 1
+        }
+        function leave() { leaveCalls += 1 }
+    }
+    property var calls: QtObject {
+        objectName: "stubCalls"
+        property int state: 0
+        property bool microphoneMuted: false
+        property int muteCalls: 0
+        property int hangupCalls: 0
+        function toggleMicrophoneMuted() {
+            microphoneMuted = !microphoneMuted
+            muteCalls += 1
+        }
+        function hangup() { hangupCalls += 1 }
+    }
+}
+)QML", QUrl());
+        m_app = stubComponent.create();
+        QVERIFY2(m_app, qPrintable(stubComponent.errorString()));
+        m_app->setParent(m_engine);
+        m_engine->rootContext()->setContextProperty("app", m_app);
+
+        QQmlComponent sceneComponent(m_engine);
+        sceneComponent.setData(R"QML(
+import QtQuick
+import QtQuick.Controls
+import MatrixClient
+ApplicationWindow {
+    visible: true
+    width: 800
+    height: 600
+    Rectangle {
+        objectName: "behindContent"
+        anchors.fill: parent
+        color: "red"
+    }
+    LockScreen { objectName: "testLockScreen" }
+}
+)QML", QUrl());
+        m_window = qobject_cast<QQuickWindow *>(sceneComponent.create());
+        QVERIFY2(m_window, qPrintable(sceneComponent.errorString()));
+        m_lock = m_window->findChild<QObject *>(QStringLiteral("testLockScreen"));
+        QVERIFY(m_lock);
+        m_window->requestActivate();
+        settle();
+    }
+
+    void cleanup()
+    {
+        delete m_window;
+        m_window = nullptr;
+        delete m_engine;
+        m_engine = nullptr;
+        m_app = nullptr;
+        m_lock = nullptr;
+    }
+
+    void theLockCoversTheWindowAndTakesFocus()
+    {
+        auto *screen = item("testLockScreen");
+        QVERIFY(screen);
+        QVERIFY(screen->isVisible());
+        QVERIFY(screen->z() >= 1000);
+        QVERIFY(item("lockPasscodeField"));
+        QVERIFY(item("lockPasscodeField")->hasActiveFocus());
+        QVERIFY(item("lockPasscodeField")->property("echoMode").toInt() == 2);
+    }
+
+    void aWrongPasscodeShowsAnErrorAndStaysLocked()
+    {
+        auto *field = item("lockPasscodeField");
+        auto *error = item("lockError");
+        QVERIFY(field);
+        QVERIFY(error);
+        field->setProperty("text", QStringLiteral("0000"));
+        click(item("lockUnlockButton"));
+        settle();
+        QVERIFY(m_lock->property("visible").toBool());
+        QVERIFY(error->isVisible());
+        QVERIFY2(error->property("text").toString().contains(
+                     QStringLiteral("not correct")),
+                 qPrintable(error->property("text").toString()));
+        QCOMPARE(field->property("text").toString(), QString());
+    }
+
+    void theCorrectPasscodeUnlocksAndHidesTheLock()
+    {
+        auto *field = item("lockPasscodeField");
+        QVERIFY(field);
+        field->setProperty("text", QStringLiteral("1234"));
+        click(item("lockUnlockButton"));
+        settle();
+        QVERIFY(!m_lock->property("visible").toBool());
+        QVERIFY(!item("testLockScreen")->isVisible());
+    }
+
+    void forgotShowsOnlyTheAccountCountAndCanReset()
+    {
+        click(item("lockForgotButton"));
+        settle();
+        auto *warning = item("lockForgotWarning");
+        QVERIFY(warning);
+        QVERIFY(warning->isVisible());
+        const QString text = warning->property("text").toString();
+        QVERIFY2(text.contains(QStringLiteral("3 accounts")),
+                 qPrintable(text));
+        QVERIFY2(!text.contains(QLatin1Char('@')), "an account id was shown");
+        QVERIFY2(!text.contains(QStringLiteral("alice")),
+                 "an account name was shown");
+
+        click(item("lockResetButton"));
+        QVERIFY(stub("stubLock")->property("resetCalled").toBool());
+    }
+
+    void anActiveGroupCallKeepsMuteAndLeaveOnTheLock()
+    {
+        auto *group = stub("stubGroupCall");
+        group->setProperty("active", true);
+        settle();
+        auto *card = item("lockCallCard");
+        QVERIFY(card);
+        QVERIFY(card->isVisible());
+
+        click(item("lockCallMuteButton"));
+        QCOMPARE(group->property("muteCalls").toInt(), 1);
+        QVERIFY(group->property("microphoneMuted").toBool());
+        QCOMPARE(item("lockCallMuteButton")->property("text").toString(),
+                 QStringLiteral("Unmute"));
+
+        click(item("lockCallLeaveButton"));
+        QCOMPARE(group->property("leaveCalls").toInt(), 1);
+    }
+
+    void anActiveOneToOneCallKeepsMuteAndLeaveOnTheLock()
+    {
+        auto *calls = stub("stubCalls");
+        calls->setProperty("state", 4); // CallController.Active
+        settle();
+        QVERIFY(item("lockCallCard")->isVisible());
+
+        click(item("lockCallMuteButton"));
+        QCOMPARE(calls->property("muteCalls").toInt(), 1);
+        click(item("lockCallLeaveButton"));
+        QCOMPARE(calls->property("hangupCalls").toInt(), 1);
+    }
+};
+
+QTEST_MAIN(LockScreenQmlTest)
+#include "LockScreenQmlTest.moc"

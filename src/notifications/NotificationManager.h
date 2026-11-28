@@ -157,6 +157,10 @@ public:
     /// a chime the player then cannot play falls back to the desktop's sound
     /// (without it a refusal by the player could be the policy, not a fault).
     void setSoundAllowedCheck(std::function<bool()> check);
+    // A locked app keeps no message preview or generic card on the desktop.
+    // Incoming call cards stay so the call can still be answered.
+    void setAppLocked(bool locked);
+    bool appLocked() const { return m_appLocked; }
     bool desktopInhibited() const
     { return m_daemonInhibited || m_bannersOff; }
     bool inlineReplySupported() const { return m_inlineReply; }
@@ -635,6 +639,7 @@ private:
     QList<Card> m_avatarWaits;
     QTimer m_avatarWaitTimer;
 
+    bool m_appLocked = false;
     bool m_liveAccountsMode = false;
     bool m_accountLabelsShown = false;
     int m_hostCardIntervalMs = 2000;

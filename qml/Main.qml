@@ -49,9 +49,11 @@ ApplicationWindow {
             return qsTr("(%1 unread, %2 ●) ").arg(rooms).arg(mentions)
         return qsTr("(%1 unread) ").arg(rooms)
     }
-    title: (app.screenshotDemoActive && (!app.demo || app.demo.controlsVisible))
-           ? qsTr("Lightning — Screenshot Demo")
-           : unreadTitleSuffix + qsTr("Lightning %1").arg(app.appVersion)
+    title: app.appLock.locked
+           ? qsTr("Lightning — Locked")
+           : (app.screenshotDemoActive && (!app.demo || app.demo.controlsVisible))
+             ? qsTr("Lightning — Screenshot Demo")
+             : unreadTitleSuffix + qsTr("Lightning %1").arg(app.appVersion)
 
     color: AppTheme.background
 
@@ -475,7 +477,7 @@ ApplicationWindow {
 
         Keys.onSpacePressed: (event) => window.toggleAudibleMedia(event)
         visible: app.currentScreen !== 2
-        enabled: visible
+        enabled: visible && !app.appLock.locked
 
         function pickComponent() {
             var s = app.currentScreen
@@ -548,6 +550,7 @@ ApplicationWindow {
         property bool warm: false
         active: warm || app.currentScreen === 2
         visible: app.currentScreen === 2
+        enabled: !app.appLock.locked
         asynchronous: !visible
         z: 5
         sourceComponent: SettingsScreen {}
@@ -1011,6 +1014,12 @@ ApplicationWindow {
         }
     }
 
+    LockScreen {
+        objectName: "appLockScreen"
+        parent: Overlay.overlay
+        z: 10000
+    }
+
     VerificationDialog {
         id: verificationDialog
         objectName: "verificationDialog"
@@ -1185,6 +1194,8 @@ ApplicationWindow {
         || window.visibility === Window.Minimized
     function syncAutomaticPip() {
         if (!app.settings || !app.settings.callPictureInPicture)
+            return
+        if (app.appLock.locked)
             return
         var state = app.groupCall ? app.groupCall.stageState : null
         if (!state)

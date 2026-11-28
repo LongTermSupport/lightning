@@ -566,6 +566,17 @@ Item {
           breadcrumb: qsTr("Notifications · Account notification rules"),
           anchor: "troubleshooterRunButton" },
 
+        { title: qsTr("App lock"),
+          keywords: QT_TR_NOOP("app lock passcode pin unlock idle timeout "
+                         + "screen privacy"),
+          section: "privacy",
+          breadcrumb: qsTr("Privacy & security · App lock"),
+          anchor: "appLockState" },
+        { title: qsTr("Lock now"),
+          keywords: QT_TR_NOOP("app lock passcode lock screen now"),
+          section: "privacy",
+          breadcrumb: qsTr("Privacy & security · App lock"),
+          anchor: "appLockState" },
         { title: qsTr("Only exchange messages with verified devices"),
           keywords: QT_TR_NOOP("invisible crypto msc4153 cross-signed verified "
                          + "device trust insecure exclude encryption"),
@@ -5885,6 +5896,11 @@ Item {
                             wrapMode: Text.WordWrap
                             lineHeight: AppTheme.lineHeightBody
                             lineHeightMode: Text.ProportionalHeight
+                        }
+
+                        AppLockSettings {
+                            objectName: "appLockSettingsSection"
+                            Layout.fillWidth: true
                         }
 
                         Label {

@@ -739,6 +739,15 @@ public:
     static constexpr int sidePanelMaxWidth() { return kSidePanelMaxWidth; }
     bool verificationWarningDismissed() const;
     void setVerificationWarningDismissed(bool v);
+    // Local app-lock material. The passcode itself is never stored.
+    QString appLockSalt() const;
+    void setAppLockSalt(const QString &salt);
+    QString appLockHash() const;
+    void setAppLockHash(const QString &hash);
+    int appLockIterations() const;
+    void setAppLockIterations(int iterations);
+    int appLockTimeoutMinutes() const;
+    void setAppLockTimeoutMinutes(int minutes);
     QStringList dismissedSpaceBanners() const;
     Q_INVOKABLE void dismissSpaceBanner(const QString &spaceId);
     void setSharePresence(bool v);

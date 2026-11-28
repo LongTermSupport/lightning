@@ -4073,3 +4073,22 @@ until that exact device id returns, and a same-name device is never used.
 A voice message uses the default input selected at the start of that take.
 Losing that input's device id interrupts and discards the take. Starting another
 take resolves the current default. Samples are not checked.
+
+### Local app lock
+
+Settings → Privacy & security → App lock stores a salted PBKDF2-SHA256 hash of
+a 4–12 digit passcode in the device settings file; the passcode itself is
+never stored, exported by settings sync, or written to logs. Enabling it
+locks on the next start and after the chosen idle time (1 minute to 1 hour,
+or never). The lock screen covers the window, gives the passcode field the
+focus, and suppresses message and generic desktop notifications while it is
+up; an active 1:1 or group call keeps running and keeps Mute and Leave on the
+lock screen. Picture-in-picture is hidden while locked.
+
+The lock is not disk encryption. The account store, media caches and database
+stay readable to anything that can read the user's files, and the system
+clipboard is neither read nor cleared. A forgotten passcode cannot be
+recovered: the lock screen offers only a reset that signs out every account
+on this device and removes their local stores, after showing the account
+count. The warning must remain explicit — the reset must never be presented as
+recovering the passcode or preserving the local encryption identity.

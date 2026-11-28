@@ -130,6 +130,7 @@ private Q_SLOTS:
     void aMissedCallSurvivesTheReadWalk();
     void twoRoomsOfBalloonsOpenNeitherByGuess();
     void aDeliveredMessageAsksForAttention();
+    void aLockedAppRaisesNoMessageOrGenericCard();
     void anEmptyAccountKeepsTodaysPayloadsEvictionAndTombstones();
     void clearPendingIsExactlyTheForegroundAccountsClear();
     void everyOpenNamesItsAccountFirst();
@@ -2594,6 +2595,24 @@ void NotificationManagerTest::twoRoomsOfBalloonsOpenNeitherByGuess()
     QVERIFY(QMetaObject::invokeMethod(&manager, "onFallbackMessageClicked"));
     QCOMPARE(opened.count(), 2);
     QCOMPARE(opened.at(1).at(0).toString(), QStringLiteral("!a:x"));
+}
+
+void NotificationManagerTest::aLockedAppRaisesNoMessageOrGenericCard()
+{
+    NotificationManager manager;
+    QSignalSpy delivered(&manager, &NotificationManager::messageDelivered);
+    const int genericBefore = manager.genericNoticeCountForTest();
+
+    manager.setAppLocked(true);
+    manager.processEvent(incomingText(), baseContext());
+    manager.showGeneric(QStringLiteral("Room invitation"),
+                        QStringLiteral("You were invited"));
+    QCOMPARE(delivered.count(), 0);
+    QCOMPARE(manager.genericNoticeCountForTest(), genericBefore);
+
+    manager.setAppLocked(false);
+    manager.processEvent(incomingText(), baseContext());
+    QCOMPARE(delivered.count(), 1);
 }
 
 void NotificationManagerTest::aDeliveredMessageAsksForAttention()

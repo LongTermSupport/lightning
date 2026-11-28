@@ -432,6 +432,24 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_mentionSuggestions = std::make_unique<MentionSuggestionModel>(this);
     m_emojiCatalog = std::make_unique<EmojiCatalog>(m_settings.get(), this);
     m_notifications= std::make_unique<NotificationManager>(this);
+    m_appLock = std::make_unique<AppLockController>(m_settings.get(), this);
+    m_appLock->setAccountSource([this] {
+        QStringList ids = m_accounts ? m_accounts->knownUserIds() : QStringList{};
+        const QString active = m_settings->activeAccountUserId();
+        ids.removeAll(active);
+        if (!active.isEmpty())
+            ids.append(active);
+        return ids;
+    });
+    m_appLock->setAccountRemover([this](const QString &userId) {
+        removeAccount(userId);
+    });
+    m_notifications->setAppLocked(m_appLock->locked());
+    connect(m_appLock.get(), &AppLockController::lockedChanged, this, [this] {
+        m_notifications->setAppLocked(m_appLock->locked());
+        refreshTrayAccountLabel();
+        refreshTrayUnread();
+    });
     m_media        = std::make_unique<MediaManager>(this);
     m_crypto       = std::make_unique<CryptoManager>(this);
     m_cryptoHealth = std::make_unique<CryptoHealthModel>(this);
@@ -6996,6 +7014,10 @@ void AppController::refreshTrayAccountLabel()
 {
     if (!m_tray.enabled())
         return;
+    if (m_appLock && m_appLock->locked()) {
+        m_tray.setAccountLabel(QString());
+        return;
+    }
     const QString displayName = m_accounts && !m_lastSessionUserId.isEmpty()
         ? m_accounts->account(m_lastSessionUserId)
               .value(QStringLiteral("displayName")).toString()
@@ -7031,6 +7053,10 @@ void AppController::refreshTrayUnread()
                 m_settings->activeAccountUserId());
         total += others.mentions;
         anyUnread = anyUnread || others.accountsWithActivity > 0;
+    }
+    if (m_appLock && m_appLock->locked()) {
+        total = 0;
+        anyUnread = false;
     }
     if (m_tray.enabled())
         m_tray.setUnread(total, anyUnread);
