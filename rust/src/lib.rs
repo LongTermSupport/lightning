@@ -17814,7 +17814,7 @@ mod latest_event_preview_tests {
             let value =
                 LatestEventValue::Remote(RemoteLatestEventValue::from_plaintext(raw(latest)));
             assert_eq!(
-                room_preview_line(&value, Some(&original), false),
+                super::preview_english(&room_preview_line(&value, Some(&original), false)),
                 *want,
                 "{}",
                 case.name

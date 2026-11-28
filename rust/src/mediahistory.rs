@@ -609,7 +609,8 @@ mod tests {
         assert_eq!(scanned.entries[0].body, "answer https://fixture.invalid/actual");
 
         let mut quote_only = event;
-        quote_only["content"]["body"] = json!("> <@ann:example.org> only https://fixture.invalid/quoted");
+        quote_only["content"]["body"] =
+            json!("> <@ann:example.org> only https://fixture.invalid/quoted\n\n");
         assert!(classify(&quote_only).entries.is_empty());
     }
 

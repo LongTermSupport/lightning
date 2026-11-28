@@ -1767,6 +1767,16 @@ async fn timeline_matches_derived_fixtures() {
                 .filter(|edit| edit["room_id"] == FIXTURE_ROOM)
                 .cloned(),
         );
+        // Live sync delivers in server order; the corpus arrays are backward-walk order.
+        events.sort_by(|a, b| {
+            let ts = |v: &serde_json::Value| {
+                v.get("origin_server_ts").and_then(serde_json::Value::as_u64).unwrap_or(0)
+            };
+            let id = |v: &serde_json::Value| {
+                v.get("event_id").and_then(serde_json::Value::as_str).unwrap_or("")
+            };
+            ts(a).cmp(&ts(b)).then_with(|| id(a).cmp(id(b)))
+        });
         sync_room(&client, FIXTURE_ROOM, events, "1").await;
         let timeline = build_in_room(&client, FIXTURE_ROOM).await;
         let row = row(&timeline, ORIGINAL).await;

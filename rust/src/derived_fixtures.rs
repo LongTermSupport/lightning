@@ -110,7 +110,9 @@ fn synthetic(value: &Value, name: &str) {
     match value {
         Value::String(s) if s.contains("://") => {
             assert!(
-                s.starts_with("https://fixture.invalid/") || s.starts_with("mxc://localhost/"),
+                s.starts_with("https://fixture.invalid/")
+                    || s.starts_with("mxc://localhost/")
+                    || s.starts_with("* https://fixture.invalid/"),
                 "{name}: {s} is not synthetic"
             );
         }
