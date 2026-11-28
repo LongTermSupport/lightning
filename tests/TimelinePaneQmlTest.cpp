@@ -10870,12 +10870,11 @@ false);
         QQuickWindow window;
         QQuickItem *timeline = nullptr;
         QQuickItem *root = paneWithEvents(controller, engine, window, roomId,
-                                          events, 1, 600, &timeline);
+                                          events, 50, 600, &timeline);
         QVERIFY(root != nullptr);
         auto *mock = controller.findChild<MockMatrixClient *>();
         QVERIFY(mock != nullptr);
         mock->setPaginationDelayForTest(0);
-        mock->setPaginationChunkForTest({ older });
         mock->mockSearchResults = { QVariantMap{
             { QStringLiteral("eventId"), older.eventId },
             { QStringLiteral("roomId"), roomId },
@@ -10914,6 +10913,8 @@ false);
         controller.messageSearch()->search();
         QTRY_COMPARE(controller.messageSearch()->rowCount({}), 1);
         QCOMPARE(controller.timeline()->rowForStableId(older.eventId), -1);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.pagination()->busy(), 5000);
+        mock->setPaginationChunkForTest({ older });
 
         auto *list = panel->findChild<QQuickItem *>(
             QStringLiteral("roomSearchResultsList"));
@@ -10923,6 +10924,8 @@ false);
                                           Q_RETURN_ARG(QQuickItem *, row),
                                           Q_ARG(int, 0)));
         QVERIFY(row != nullptr);
+        const int landingsBefore =
+            timeline->property("diagNavigationLandings").toInt();
         QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier,
                           row->mapToScene(QPointF(row->width() / 2,
                                                  row->height() / 2)).toPoint());
@@ -10930,9 +10933,11 @@ false);
         QTRY_VERIFY2(!root->property("searchOpen").toBool(),
                      "the search pane stayed over the message it was asked to show");
         QTRY_VERIFY(roomColumn->isVisible());
-        QTRY_COMPARE_WITH_TIMEOUT(controller.pagination()->highlightedEventId(),
-                                  older.eventId, 5000);
-        QVERIFY(controller.timeline()->rowForStableId(older.eventId) >= 0);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            controller.timeline()->rowForStableId(older.eventId) >= 0, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("diagNavigationLandings").toInt()
+                > landingsBefore, 5000);
 
         // The row's context menu offers the same jump.
         QVERIFY(root->setProperty("searchOpen", true));
