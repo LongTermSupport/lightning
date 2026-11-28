@@ -2842,7 +2842,8 @@ Item {
                                             qsTr("This removes the message for everyone in the "
                                                  + "room. It cannot be undone."),
                                             qsTr("Delete"),
-                                            function() { root.timelineModel.redactEvent(id) })
+                                            function(reason) { root.timelineModel.redactEvent(id, reason) },
+                                            true)
                                     }
                                 }
                             }
@@ -3916,7 +3917,8 @@ Item {
                 qsTr("This removes the message for everyone in the "
                      + "room. It cannot be undone."),
                 qsTr("Delete"),
-                function() { root.timelineModel.redactEvent(id) })
+                function(reason) { root.timelineModel.redactEvent(id, reason) },
+                true)
             return
         }
         root.confirmDestructive(
@@ -3925,7 +3927,8 @@ Item {
                  + "room. It cannot be undone.")
                 .arg(model.senderDisplayName || model.sender || ""),
             qsTr("Remove"),
-            function() { root.timelineModel.redactEvent(id) })
+            function(reason) { root.timelineModel.redactEvent(id, reason) },
+            true)
     }
     function copyDragSelection() {
         if (!root.inDragSelection)
@@ -4021,13 +4024,15 @@ Item {
         return false
     }
     property var confirmDialogItem: null
-    function confirmDestructive(title, body, acceptText, action) {
+    function confirmDestructive(title, body, acceptText, action, askReason) {
         if (!confirmDialogItem)
             confirmDialogItem = confirmDialogComponent.createObject(root)
         confirmDialogItem.heading = title
         confirmDialogItem.body = body
         confirmDialogItem.acceptText = acceptText
         confirmDialogItem.action = action
+        confirmDialogItem.askReason = askReason === true
+        confirmDialogItem.reasonText = ""
         confirmDialogItem.open()
     }
     Component {
@@ -4046,7 +4051,14 @@ Item {
             property string body: ""
             property string acceptText: ""
             property var action: null
-            onOpened: confirmCancelButton.forceActiveFocus()
+            property bool askReason: false
+            property alias reasonText: reasonField.text
+            onOpened: {
+                if (destructiveConfirm.askReason)
+                    reasonField.forceActiveFocus()
+                else
+                    confirmCancelButton.forceActiveFocus()
+            }
             title: destructiveConfirm.heading
             contentItem: ColumnLayout {
                 spacing: AppTheme.spacing12
@@ -4056,6 +4068,15 @@ Item {
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
                     text: destructiveConfirm.body
+                }
+                AppTextField {
+                    id: reasonField
+                    objectName: "messageRedactionReason"
+                    visible: destructiveConfirm.askReason
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: visible ? implicitHeight : 0
+                    placeholderText: qsTr("Reason (optional)")
+                    Accessible.name: qsTr("Reason for deleting messages")
                 }
                 RowLayout {
                     Layout.fillWidth: true
@@ -4073,9 +4094,11 @@ Item {
                         kind: "dangerPrimary"
                         text: destructiveConfirm.acceptText
                         onClicked: {
+                            var reason = destructiveConfirm.askReason
+                                         ? reasonField.text.trim() : ""
                             destructiveConfirm.close()
                             if (destructiveConfirm.action)
-                                destructiveConfirm.action()
+                                destructiveConfirm.action(reason)
                         }
                     }
                 }
