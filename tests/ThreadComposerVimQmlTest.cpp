@@ -9,6 +9,7 @@
 #include <QQuickTextDocument>
 #include <QQuickWindow>
 #include <QTemporaryDir>
+#include <QTextBlock>
 #include <QTextDocument>
 
 #include "app/AppController.h"

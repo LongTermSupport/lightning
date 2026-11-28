@@ -28,6 +28,7 @@
 #include <QQuickItem>
 #include <QQuickTextDocument>
 #include <QQuickWindow>
+#include <QTextBlock>
 #include <QTextDocument>
 
 #include "app/AppController.h"
