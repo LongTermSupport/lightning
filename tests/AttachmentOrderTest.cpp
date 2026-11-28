@@ -79,7 +79,6 @@ public:
         lastOpId = nextOp++;
         return lastOpId;
     }
-    QString lastFilename;
     QString lastReplyTo;
     QString lastCaption;
     int videoSends = 0;
