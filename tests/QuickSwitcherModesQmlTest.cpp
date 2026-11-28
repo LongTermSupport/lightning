@@ -9,6 +9,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QTemporaryDir>
+#include <QScopeGuard>
 #include <QTranslator>
 
 #include "app/AppController.h"
@@ -366,6 +367,45 @@ private slots:
         QVERIFY(content.contains(QStringLiteral("app.openRoom(r.roomId)")));
         QVERIFY(!content.contains(QStringLiteral("acceptInvite")));
         QVERIFY(!content.contains(QStringLiteral("qsTr(\"Files\")")));
+    }
+
+    void commandRowsShowTheUsersActualBinding()
+    {
+        auto *shortcuts = m_controller->shortcuts();
+        const auto restore = qScopeGuard([&] {
+            shortcuts->resetToDefault(QStringLiteral("nav.messageSearch"));
+        });
+        QCOMPARE(shortcuts->setBinding(QStringLiteral("nav.messageSearch"),
+                                       QStringLiteral("Ctrl+Alt+M")), QString());
+
+        QMetaObject::invokeMethod(m_root, "openCommand");
+        QTRY_VERIFY(switcher()->property("commandMode").toBool());
+        QTRY_VERIFY(commandCount() > 0);
+
+        int row = -1;
+        QString subtitle;
+        const QVariantList rows =
+            switcher()->property("commandRows").value<QVariantList>();
+        for (int i = 0; i < rows.size(); ++i) {
+            const QVariantMap map = rows.at(i).toMap();
+            if (map.value(QStringLiteral("actionId")).toString()
+                    == QLatin1String("search-messages")) {
+                row = i;
+                subtitle = map.value(QStringLiteral("subtitle")).toString();
+            }
+        }
+        QVERIFY2(row >= 0, "the search-messages command row is missing");
+        QVERIFY2(!subtitle.contains(QStringLiteral("Ctrl+Shift+F")),
+                 qPrintable(subtitle));
+        QCOMPARE(rows.at(row).toMap().value(QStringLiteral("sequence")).toString(),
+                 QStringLiteral("Ctrl+Alt+M"));
+
+        auto *keys = commandRow(row)->findChild<QQuickItem *>(
+            QStringLiteral("commandRowKeys"));
+        QVERIFY2(keys, "the command row shows no key cap");
+        QCOMPARE(keys->property("keys").toString(), QStringLiteral("Ctrl+Alt+M"));
+        QTRY_VERIFY(keys->isVisible());
+        closeSwitcher();
     }
 };
 

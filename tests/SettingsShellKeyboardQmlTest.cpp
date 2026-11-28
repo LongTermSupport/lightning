@@ -552,6 +552,73 @@ private slots:
                      "the Menu key opened nothing");
         QMetaObject::invokeMethod(menu, "close");
     }
+
+    void practicePromptsARealBindingAndClaimsItWithoutRunningIt()
+    {
+        openSection(QStringLiteral("shortcuts"));
+        auto *card = item("shortcutPracticeCard");
+        QVERIFY2(card, "the shortcut practice card is missing");
+        auto *shortcuts = m_controller->shortcuts();
+        QCOMPARE(shortcuts->sequenceFor(QStringLiteral("nav.quickSwitcher")),
+                 QStringLiteral("Ctrl+K"));
+
+        QVERIFY(QMetaObject::invokeMethod(card, "start"));
+        QTRY_VERIFY(card->property("practicing").toBool());
+        QTRY_VERIFY(card->hasActiveFocus());
+        const QString target = QStringLiteral("nav.quickSwitcher");
+        bool cycled = false;
+        for (int i = 0; i < 12; ++i) {
+            if (card->property("currentAction").toString() == target) {
+                cycled = true;
+                break;
+            }
+            QVERIFY(QMetaObject::invokeMethod(card, "nextPractice"));
+        }
+        QVERIFY2(cycled, "the practice prompts never reach nav.quickSwitcher");
+
+        auto *prompt = item("shortcutPracticePrompt");
+        QVERIFY2(prompt && prompt->isVisible(),
+                 "the practice prompt is not shown while practising");
+        QVERIFY(prompt->property("text").toString().contains(
+            QStringLiteral("Open the quick switcher")));
+
+        QTest::keyClick(m_window, Qt::Key_K, Qt::ControlModifier);
+        QCoreApplication::processEvents();
+        QCOMPARE(card->property("practiceOutcome").toString(),
+                 QStringLiteral("correct"));
+        QVERIFY2(!item("quickSwitcherField"),
+                 "Ctrl+K ran the quick switcher while it was being practised");
+        QCOMPARE(int(m_controller->currentScreen()),
+                 int(AppController::SettingsScreen));
+
+        QVERIFY(QMetaObject::invokeMethod(card, "stop"));
+        QCoreApplication::processEvents();
+    }
+
+    void practiceReportsAWrongPressAndRunsNothing()
+    {
+        openSection(QStringLiteral("shortcuts"));
+        auto *card = item("shortcutPracticeCard");
+        QVERIFY(card);
+        QVERIFY(QMetaObject::invokeMethod(card, "start"));
+        QTRY_VERIFY(card->hasActiveFocus());
+        const QString expected = card->property("currentAction").toString();
+        QVERIFY2(expected != QLatin1String("nav.commandMode"),
+                 "this case assumes the prompt target is not Ctrl+J's neighbour");
+
+        QTest::keyClick(m_window, Qt::Key_J, Qt::ControlModifier);
+        QCoreApplication::processEvents();
+        QCOMPARE(card->property("practiceOutcome").toString(),
+                 QStringLiteral("wrong"));
+        QCOMPARE(int(m_controller->currentScreen()),
+                 int(AppController::SettingsScreen));
+        QCOMPARE(item("settingsScreenRoot")->property("section").toString(),
+                 QStringLiteral("shortcuts"));
+
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QCoreApplication::processEvents();
+        QCOMPARE(card->property("practicing").toBool(), false);
+    }
 };
 
 QTEST_MAIN(SettingsShellKeyboardQmlTest)
