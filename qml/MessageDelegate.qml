@@ -852,6 +852,10 @@ Item {
                 root.timelineModel.toggleSpoilers(model.eventId)
             return
         }
+        if (link.indexOf("copycode:") === 0) {
+            root.copyInlineCode(decodeURIComponent(link.substring(9)))
+            return
+        }
         var linkUser = link.indexOf("mention:") === 0
             ? link.substring(8) : app.userIdFromMatrixLink(link)
         if (linkUser.length > 0) {
@@ -887,6 +891,11 @@ Item {
         helper.selectAll()
         helper.copy()
         helper.destroy()
+    }
+    function copyInlineCode(code) {
+        if (!code || code.length === 0) return
+        root.copyToClipboard(code)
+        app.noticeReported(qsTr("Copied"))
     }
     readonly property bool inThreadPanel:
         root.timelineView && root.timelineView.threadContext === true

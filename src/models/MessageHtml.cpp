@@ -1440,6 +1440,134 @@ QString MessageHtml::plainTextConcealingSpoilers(
     return out.trimmed();
 }
 
+namespace {
+
+QString tagNameAt(const QString &html, qsizetype lt, qsizetype gt,
+                  bool *closing)
+{
+    qsizetype k = lt + 1;
+    *closing = k < gt && html[k] == QLatin1Char('/');
+    if (*closing)
+        ++k;
+    qsizetype e = k;
+    while (e < gt && html[e].isLetterOrNumber())
+        ++e;
+    return html.mid(k, e - k);
+}
+
+// The visible text of a code run: a tag contributes no glyph except <br>,
+// which is the line break Qt paints; entities decode to what is shown.
+QString codeRunPlainText(const QString &inner)
+{
+    QString out;
+    qsizetype i = 0;
+    const qsizetype n = inner.size();
+    while (i < n) {
+        const qsizetype lt = inner.indexOf(QLatin1Char('<'), i);
+        if (lt < 0) {
+            out += QStringView(inner).mid(i);
+            break;
+        }
+        out += QStringView(inner).mid(i, lt - i);
+        const qsizetype gt = inner.indexOf(QLatin1Char('>'), lt);
+        if (gt < 0) {
+            out += QStringView(inner).mid(lt);
+            break;
+        }
+        bool closing = true;
+        if (tagNameAt(inner, lt, gt, &closing) == QLatin1String("br"))
+            out += QLatin1Char('\n');
+        i = gt + 1;
+    }
+    return decodeEntities(out);
+}
+
+}
+
+QString MessageHtml::markInlineCodeCopies(const QString &safeHtml)
+{
+    if (!safeHtml.contains(QLatin1String("<code")))
+        return safeHtml;
+
+    QString out;
+    out.reserve(safeHtml.size() + 32);
+    int preDepth = 0;
+    int anchorDepth = 0;
+    qsizetype i = 0;
+    const qsizetype n = safeHtml.size();
+    while (i < n) {
+        const qsizetype lt = safeHtml.indexOf(QLatin1Char('<'), i);
+        if (lt < 0) {
+            out += QStringView(safeHtml).mid(i);
+            break;
+        }
+        out += QStringView(safeHtml).mid(i, lt - i);
+        const qsizetype gt = safeHtml.indexOf(QLatin1Char('>'), lt);
+        if (gt < 0) {
+            out += QStringView(safeHtml).mid(lt);
+            break;
+        }
+        bool closing = true;
+        const QString name = tagNameAt(safeHtml, lt, gt, &closing);
+        const qsizetype afterTag = gt + 1;
+        if (name == QLatin1String("pre")) {
+            preDepth = qMax(0, preDepth + (closing ? -1 : 1));
+        } else if (name == QLatin1String("a")) {
+            anchorDepth = qMax(0, anchorDepth + (closing ? -1 : 1));
+        } else if (name == QLatin1String("code") && !closing && preDepth == 0
+                   && anchorDepth == 0) {
+            int depth = 1;
+            qsizetype closeLt = -1;
+            qsizetype closeGt = -1;
+            qsizetype scan = afterTag;
+            while (scan < n) {
+                const qsizetype s = safeHtml.indexOf(QLatin1Char('<'), scan);
+                if (s < 0)
+                    break;
+                const qsizetype g = safeHtml.indexOf(QLatin1Char('>'), s);
+                if (g < 0)
+                    break;
+                bool innerClosing = true;
+                const QString innerName = tagNameAt(safeHtml, s, g,
+                                                    &innerClosing);
+                // An anchor or a pre inside the run would end up nested in
+                // the copy link, which Qt's parser would break apart; leave
+                // such a run unlinked.
+                if (innerName == QLatin1String("a")
+                    || innerName == QLatin1String("pre"))
+                    break;
+                if (innerName == QLatin1String("code")) {
+                    depth += innerClosing ? -1 : 1;
+                    if (depth == 0) {
+                        closeLt = s;
+                        closeGt = g;
+                        break;
+                    }
+                }
+                scan = g + 1;
+            }
+            const qsizetype runEnd =
+                closeLt < 0 ? afterTag : closeGt + 1;
+            if (closeLt > afterTag) {
+                const QString text = codeRunPlainText(
+                    safeHtml.mid(afterTag, closeLt - afterTag));
+                if (!text.isEmpty()) {
+                    out += QStringLiteral("<a href=\"copycode:")
+                        + QString::fromUtf8(QUrl::toPercentEncoding(text))
+                        + QStringLiteral("\" style=\"text-decoration:none\">");
+                    out += QStringView(safeHtml).mid(lt, runEnd - lt);
+                    out += QStringLiteral("</a>");
+                    i = runEnd;
+                    continue;
+                }
+            }
+        }
+        out += QStringView(safeHtml).mid(lt, afterTag - lt);
+        i = afterTag;
+    }
+    return out;
+}
+
 std::function<double(const QString &source)> MessageHtml::rememberingAspect(
     std::function<QSize(const QString &source)> sizeOf)
 {

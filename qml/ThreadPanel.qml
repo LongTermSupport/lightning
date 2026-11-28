@@ -141,6 +141,10 @@ Rectangle {
             app.thread.model.toggleSpoilers(rootData.eventId || "")
             return
         }
+        if (link.indexOf("copycode:") === 0) {
+            panel.copyInlineCode(decodeURIComponent(link.substring(9)))
+            return
+        }
         var linkUser = link.indexOf("mention:") === 0
             ? link.substring(8) : app.userIdFromMatrixLink(link)
         if (linkUser.length > 0) {
@@ -158,6 +162,20 @@ Rectangle {
             return
         }
         app.media.openWebUrl(link)
+    }
+    function copyInlineCode(code) {
+        if (!code || code.length === 0) return
+        clipboardRelay.text = code
+        clipboardRelay.selectAll()
+        clipboardRelay.copy()
+        clipboardRelay.text = ""
+        app.noticeReported(qsTr("Copied"))
+    }
+    TextEdit {
+        id: clipboardRelay
+        visible: false
+        width: 0
+        height: 0
     }
 
     readonly property string panelRoomId:

@@ -1567,9 +1567,10 @@ QVariant TimelineModel::data(const QModelIndex &index, int role) const
         if (memo != m_sanitizedHtmlCache.constEnd()) {
             // Resolved on every read, never stored resolved: the edit path
             // reads the memo back, and a local image:// source baked in would
-            // be sent to the room.
+            // be sent to the room. The copy links are display-only too.
             return MessageHtml::resolveInlineImages(
-                memo.value(), m_inlineImageResolver,
+                MessageHtml::markInlineCodeCopies(memo.value()),
+                m_inlineImageResolver,
                 [this](const QString &source) { return inlineImageAspect(source); });
         }
         QList<QPair<QString, QString>> deps;
@@ -1597,7 +1598,8 @@ QVariant TimelineModel::data(const QModelIndex &index, int role) const
         if (sanitized.contains(QLatin1String("data-mx-emoticon")))
             m_hasInlineEmoji = true;
         return MessageHtml::resolveInlineImages(
-            sanitized, m_inlineImageResolver,
+            MessageHtml::markInlineCodeCopies(sanitized),
+            m_inlineImageResolver,
             [this](const QString &source) { return inlineImageAspect(source); });
     }
     case MessageSegmentsRole: {
@@ -1640,7 +1642,10 @@ QVariant TimelineModel::data(const QModelIndex &index, int role) const
                 QVariantMap m;
                 m.insert(QStringLiteral("kind"),
                          static_cast<int>(segment.kind));
-                m.insert(QStringLiteral("text"), segment.text);
+                m.insert(QStringLiteral("text"),
+                         segment.kind == MessageHtml::SegmentKind::RichText
+                             ? MessageHtml::markInlineCodeCopies(segment.text)
+                             : segment.text);
                 m.insert(QStringLiteral("language"), segment.language);
                 out.append(m);
             }
@@ -3516,7 +3521,8 @@ QString TimelineModel::renderHtml(const QString &html) const
                                   m_spoilerCoverColor},
         false);
     return MessageHtml::resolveInlineImages(
-        sanitized, m_inlineImageResolver,
+        MessageHtml::markInlineCodeCopies(sanitized),
+        m_inlineImageResolver,
         [this](const QString &source) { return inlineImageAspect(source); });
 }
 

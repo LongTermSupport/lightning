@@ -3187,6 +3187,19 @@ if(BUILD_TESTING)
     set_tests_properties(message-copy-selection-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # Clicking inline `code` copies it via the internal copycode: link: the
+    # clipboard text, the "Copied" notice, no copy on a selection drag, code
+    # blocks left to their own copy button, and the thread root.
+    qt_add_executable(message-inline-code-copy-qml-test
+        tests/MessageInlineCodeCopyQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(message-inline-code-copy-qml-test)
+    target_link_libraries(message-inline-code-copy-qml-test PRIVATE Qt6::Test)
+    add_test(NAME message-inline-code-copy-qml COMMAND message-inline-code-copy-qml-test)
+    set_tests_properties(message-inline-code-copy-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     qt_add_executable(link-preview-qml-test
         tests/LinkPreviewQmlTest.cpp
         ${APP_LIB_SOURCES}

@@ -251,6 +251,7 @@ private Q_SLOTS:
     void markVisibleAsReadNeverSendsARoomReceiptForAThread();
     void copiedMessagesMaskCoveredSpoilersAndSkipUncaptionedMedia();
     void editHistorySanitizerKeepsSpoilersCovered();
+    void inlineCodeInTheBodyRoleBecomesACopyLink();
 
 private:
     QString openThreadModel();
@@ -3306,6 +3307,45 @@ void TimelineModelDiffTest::anImageGridRowHostsItsMembersReceipts()
     QCOMPARE(gridIndices(m_model), (QList<int>{ -1, -1, -1 }));
     QCOMPARE(readers(2), QStringList{ kBob });
     QCOMPARE(readers(0), QStringList{});
+}
+
+void TimelineModelDiffTest::inlineCodeInTheBodyRoleBecomesACopyLink()
+{
+    TimelineEvent inlineOnly = makeEvent(QStringLiteral("$inline"),
+                                         QStringLiteral("run x & y now"));
+    inlineOnly.formattedBody =
+        QStringLiteral("run <code>x &amp; y</code> now");
+    TimelineEvent mixed = makeEvent(QStringLiteral("$mixed"),
+                                    QStringLiteral("see `a` and a block"));
+    mixed.formattedBody = QStringLiteral(
+        "see <code>a</code><pre><code>x = 1\ny = 2</code></pre>");
+    m_client->mirror = { inlineOnly, mixed };
+    Q_EMIT m_client->timelineReset(kRoom);
+    QCOMPARE(m_model->rowCount(), 2);
+
+    const QString wrapped = QStringLiteral(
+        "run <a href=\"copycode:x%20%26%20y\" "
+        "style=\"text-decoration:none\"><code>x &amp; y</code></a> now");
+    QCOMPARE(m_model->data(m_model->index(0),
+                           TimelineModel::FormattedBodyRole).toString(),
+             wrapped);
+    QCOMPARE(m_model->data(m_model->index(0),
+                           TimelineModel::FormattedBodyRole).toString(),
+             wrapped);
+
+    const QVariantList segments =
+        m_model->data(m_model->index(1),
+                      TimelineModel::MessageSegmentsRole).toList();
+    QCOMPARE(segments.size(), 2);
+    QVERIFY(segments.at(0).toMap().value(QStringLiteral("text")).toString()
+                .contains(QStringLiteral(
+                    "<a href=\"copycode:a\" "
+                    "style=\"text-decoration:none\"><code>a</code></a>")));
+    QCOMPARE(segments.at(1).toMap().value(QStringLiteral("text")).toString(),
+             QStringLiteral("x = 1\ny = 2"));
+
+    QVERIFY(!m_model->sanitizedHtmlForEvent(QStringLiteral("$inline"))
+                 .contains(QStringLiteral("copycode:")));
 }
 
 QTEST_GUILESS_MAIN(TimelineModelDiffTest)
