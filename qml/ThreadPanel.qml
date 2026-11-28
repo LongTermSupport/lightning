@@ -116,15 +116,36 @@ Rectangle {
     function refreshRoot() { rootData = app.thread.rootInfo() }
     readonly property bool rootCollapsed: app.settings.threadRootCollapsed === true
     // A long root grows to this, then scrolls: it must never be cut off unreadable.
-    // The user's per-mille share of the panel (threadRootBodyHeight, dragged on
-    // threadRootResizeHandle) is bounded so the replies keep a usable area; 400
-    // is the default nobody has dragged away from.
-    readonly property real rootBodyMinHeight: AppTheme.scaled(60)
+    // 260px is the header, composer and a minimal reply list.
+    readonly property real rootBodyReplyBound:
+        Math.max(AppTheme.scaled(60), height - AppTheme.scaled(260))
+    readonly property real rootBodyContentHeight: rootBody.implicitHeight
+    readonly property real rootBodyHeightFloor:
+        Math.min(rootBodyContentHeight,
+                 Math.min(AppTheme.scaled(120), rootBodyReplyBound))
+    readonly property real rootBodyHeightCeiling:
+        Math.min(rootBodyContentHeight, rootBodyReplyBound)
     readonly property real rootBodyMaxHeight: {
-        var byRatio = Math.round(height * app.settings.threadRootBodyHeight / 1000)
-        var replyBound = Math.max(rootBodyMinHeight,
-                                  height - AppTheme.scaled(260))
-        return Math.max(AppTheme.scaled(120), Math.min(byRatio, replyBound))
+        if (height <= 0)
+            return 0
+        var wanted = Math.round(height * app.settings.threadRootBodyHeight / 1000)
+        return Math.max(rootBodyHeightFloor,
+                        Math.min(wanted, rootBodyHeightCeiling))
+    }
+    // The height the body is drawn at, so a drag starts where the user sees it.
+    readonly property real rootBodyDrawnHeight:
+        Math.min(rootBodyContentHeight, rootBodyMaxHeight)
+    readonly property int rootBodyDrawnShare: height > 0
+        ? Math.round(rootBodyDrawnHeight / height * 1000) : 400
+    // Stores the share of the height the body actually gets, bounded by the
+    // replies and by the root's own content.
+    function applyRootBodyHeight(px) {
+        if (height <= 0)
+            return
+        var wanted = Math.max(rootBodyHeightFloor,
+                              Math.min(px, rootBodyHeightCeiling))
+        app.settings.threadRootBodyHeight =
+            Math.max(1, Math.round(wanted / height * 1000))
     }
     function setRootCollapsed(collapsed) {
         app.settings.threadRootCollapsed = collapsed
@@ -1166,36 +1187,30 @@ Rectangle {
                 target: null
                 grabPermissions: PointerHandler.CanTakeOverFromItems
                                  | PointerHandler.CanTakeOverFromHandlersOfDifferentType
-                property real pressPerMille: -1
+                property real pressHeight: -1
                 onActiveChanged:
-                    pressPerMille = active ? app.settings.threadRootBodyHeight : -1
+                    pressHeight = active ? panel.rootBodyDrawnHeight : -1
                 onTranslationChanged: {
-                    if (!active || pressPerMille < 0)
+                    if (!active || pressHeight < 0)
                         return
-                    app.settings.threadRootBodyHeight =
-                        Math.round(pressPerMille
-                                   - activeTranslation.y / panel.height * 1000)
+                    panel.applyRootBodyHeight(pressHeight - activeTranslation.y)
                 }
             }
             TapHandler {
                 acceptedButtons: Qt.LeftButton
                 onDoubleTapped:
-                    app.settings.threadRootBodyHeight =
-                        app.settings.threadRootBodyHeightDefault
+                    panel.applyRootBodyHeight(Math.round(panel.height * 0.4))
             }
             Keys.onPressed: (event) => {
-                var step = Math.round(
-                    AppTheme.scaled(24) / panel.height * 1000)
+                var step = AppTheme.scaled(24)
                 if (event.key === Qt.Key_Up) {
-                    app.settings.threadRootBodyHeight += step
+                    panel.applyRootBodyHeight(panel.rootBodyDrawnHeight + step)
                 } else if (event.key === Qt.Key_Down) {
-                    app.settings.threadRootBodyHeight -= step
+                    panel.applyRootBodyHeight(panel.rootBodyDrawnHeight - step)
                 } else if (event.key === Qt.Key_Home) {
-                    app.settings.threadRootBodyHeight =
-                        app.settings.threadRootBodyHeightMin
+                    panel.applyRootBodyHeight(panel.rootBodyHeightFloor)
                 } else if (event.key === Qt.Key_End) {
-                    app.settings.threadRootBodyHeight =
-                        app.settings.threadRootBodyHeightMax
+                    panel.applyRootBodyHeight(panel.rootBodyHeightCeiling)
                 } else {
                     return
                 }

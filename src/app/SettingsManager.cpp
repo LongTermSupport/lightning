@@ -4395,8 +4395,6 @@ void SettingsManager::setThreadRootCollapsed(bool collapsed)
     Q_EMIT threadRootCollapsedChanged();
 }
 
-// Per-mille of the panel height the thread root body may take; 400 keeps the
-// historical 40% cap for anyone who never dragged it.
 int SettingsManager::threadRootBodyHeight() const
 {
     bool ok = false;
