@@ -5,25 +5,43 @@
 #include <QTemporaryDir>
 
 #include "app/SettingsManager.h"
+#include "matrix/MockMatrixClient.h"
 #include "presence/ActivityPause.h"
 #include "presence/PresenceManager.h"
+#include "storage/AppDataPaths.h"
 
 namespace {
 
 constexpr qint64 kMinute = 60 * 1000;
+const QString kUserA = QStringLiteral("@alice:example.org");
+const QString kUserB = QStringLiteral("@bob:example.org");
+
+QString accountPauseKey(const QString &userId)
+{
+    return QStringLiteral("accounts/")
+        + matrix::app_data::safeUserSlug(userId)
+        + QStringLiteral("/activityPause");
+}
 
 struct Fixture {
     qint64 nowMs = 1'700'000'000'000;
-    QVariantMap store;
+    MockMatrixClient client;
     SettingsManager settings;
     ActivityPause pause;
+    PresenceManager presence;
 
     Fixture()
     {
+        settings.upsertAccountRecord(kUserA, QStringLiteral("https://example.org"),
+                                     QStringLiteral("DEVA"));
+        settings.upsertAccountRecord(kUserB, QStringLiteral("https://example.org"),
+                                     QStringLiteral("DEVB"));
+        settings.setActiveAccountUserId(kUserA);
+        presence.setClient(&client);
+        presence.setSettings(&settings);
         pause.setClockForTest([this] { return nowMs; });
-        pause.setStoreForTest([this] { return store; },
-                              [this](const QVariantMap &state) { store = state; });
         pause.setSettings(&settings);
+        pause.setPresence(&presence);
     }
 
     void seedSharing()
@@ -33,6 +51,14 @@ struct Fixture {
         settings.setGameActivityEnabled(true);
         settings.setMusicActivityEnabled(true);
         settings.setReadReceiptMode(0);
+    }
+
+    // The app detaches the old session (which clears PresenceManager) before
+    // it activates the next account.
+    void switchTo(const QString &userId)
+    {
+        presence.setClient(nullptr);
+        settings.setActiveAccountUserId(userId);
     }
 };
 
@@ -120,16 +146,17 @@ private Q_SLOTS:
 
     void thePauseSurvivesARestartAndExpiresWhileClosed()
     {
-        QVariantMap store;
         qint64 nowMs = 1'700'000'000'000;
         {
             SettingsManager settings;
+            settings.upsertAccountRecord(
+                kUserA, QStringLiteral("https://example.org"),
+                QStringLiteral("DEVA"));
+            settings.setActiveAccountUserId(kUserA);
             settings.setSharePresence(true);
             settings.setSendTypingNotifications(true);
             ActivityPause pause;
             pause.setClockForTest([&] { return nowMs; });
-            pause.setStoreForTest([&] { return store; },
-                                  [&](const QVariantMap &s) { store = s; });
             pause.setSettings(&settings);
             pause.pauseFor(60, { QStringLiteral("presence"),
                                  QStringLiteral("typing") });
@@ -140,10 +167,9 @@ private Q_SLOTS:
         SettingsManager settings;
         QVERIFY(!settings.sharePresence());
         QVERIFY(!settings.sendTypingNotifications());
+        QCOMPARE(settings.userId(), kUserA);
         ActivityPause resumed;
         resumed.setClockForTest([&] { return nowMs; });
-        resumed.setStoreForTest([&] { return store; },
-                                [&](const QVariantMap &s) { store = s; });
         resumed.setSettings(&settings);
         QVERIFY(resumed.active());
         QVERIFY(!settings.sharePresence());
@@ -178,22 +204,19 @@ private Q_SLOTS:
     void aCustomStatusIsWithdrawnAndRestored()
     {
         Fixture f;
-        PresenceManager presence;
-        presence.setSettings(&f.settings);
-        f.pause.setPresence(&presence);
-        presence.setOwnStatus(QString::fromUtf8("\xF0\x9F\x8C\x99"),
-                              QStringLiteral("in a meeting"), 0);
-        QVERIFY(!presence.ownStatusText().isEmpty());
+        f.presence.setOwnStatus(QString::fromUtf8("\xF0\x9F\x8C\x99"),
+                                QStringLiteral("in a meeting"), 0);
+        QVERIFY(!f.presence.ownStatusText().isEmpty());
 
         f.pause.pauseFor(15, { QStringLiteral("status") });
-        QVERIFY(presence.ownStatusText().isEmpty());
-        QVERIFY(presence.ownStatusEmoji().isEmpty());
+        QVERIFY(f.presence.ownStatusText().isEmpty());
+        QVERIFY(f.presence.ownStatusEmoji().isEmpty());
 
         f.nowMs += 16 * kMinute;
         f.pause.checkExpiry();
-        QCOMPARE(presence.ownStatusEmoji(),
+        QCOMPARE(f.presence.ownStatusEmoji(),
                  QString::fromUtf8("\xF0\x9F\x8C\x99"));
-        QVERIFY(presence.ownStatusText().contains(
+        QVERIFY(f.presence.ownStatusText().contains(
             QStringLiteral("in a meeting")));
     }
 
@@ -237,26 +260,107 @@ private Q_SLOTS:
         QVERIFY(f.settings.sendTypingNotifications());
     }
 
-    void anExpiredStoreIsRestoredAtLoad()
+    void anExpiredDeviceRecordIsRestoredAtLoad()
     {
         qint64 nowMs = 1'700'000'000'000;
-        QVariantMap store{
-            { QStringLiteral("untilMs"), nowMs - 1000 },
-            { QStringLiteral("scopes"),
-              QStringList{ QStringLiteral("presence") } },
-            { QStringLiteral("before"),
-              QVariantMap{ { QStringLiteral("presence"), true } } },
-        };
         SettingsManager settings;
+        settings.upsertAccountRecord(kUserA, QStringLiteral("https://example.org"),
+                                     QStringLiteral("DEVA"));
+        settings.setActiveAccountUserId(kUserA);
         settings.setSharePresence(false);
+        QSettings().setValue(
+            QStringLiteral("activityPause/device"),
+            QVariantMap{
+                { QStringLiteral("untilMs"), nowMs - 1000 },
+                { QStringLiteral("scopes"),
+                  QStringList{ QStringLiteral("presence") } },
+                { QStringLiteral("before"),
+                  QVariantMap{ { QStringLiteral("presence"), true } } },
+            });
         ActivityPause pause;
         pause.setClockForTest([&] { return nowMs; });
-        pause.setStoreForTest([&] { return store; },
-                              [&](const QVariantMap &s) { store = s; });
         pause.setSettings(&settings);
         QVERIFY(!pause.active());
         QVERIFY(settings.sharePresence());
-        QVERIFY(store.isEmpty());
+        QVERIFY(!QSettings().contains(QStringLiteral("activityPause/device")));
+    }
+
+    void aStatusPauseIsScopedToItsAccountAcrossASwitch()
+    {
+        Fixture f;
+        f.presence.setOwnStatus(QString::fromUtf8("\xF0\x9F\x8C\x99"),
+                                QStringLiteral("A is away"), 0);
+        f.pause.pauseFor(60, { QStringLiteral("status") });
+        QVERIFY(f.presence.ownStatusText().isEmpty());
+        QVERIFY(f.settings.ownPresenceStatus().isEmpty());
+        QVERIFY(QSettings().contains(accountPauseKey(kUserA)));
+
+        f.switchTo(kUserB);
+        f.presence.setOwnStatus(QString::fromUtf8("\xE2\x8F\xB0"),
+                                QStringLiteral("B is free"), 0);
+        const QString bStatus = f.presence.ownStatusText();
+        QVERIFY(bStatus.contains(QStringLiteral("B is free")));
+
+        f.nowMs += 61 * kMinute;
+        f.pause.checkExpiry();
+        QCOMPARE(f.presence.ownStatusText(), bStatus);
+        QCOMPARE(f.settings.ownPresenceStatus().value(QStringLiteral("text"))
+                     .toString(),
+                 QStringLiteral("B is free"));
+        QVERIFY(QSettings().contains(accountPauseKey(kUserA)));
+
+        f.switchTo(kUserA);
+        QVERIFY(f.presence.ownStatusText().contains(
+            QStringLiteral("A is away")));
+        QCOMPARE(f.settings.ownPresenceStatus().value(QStringLiteral("text"))
+                     .toString(),
+                 QStringLiteral("A is away"));
+        QVERIFY(!QSettings().contains(accountPauseKey(kUserA)));
+
+        f.settings.setActiveAccountUserId(kUserB);
+        QCOMPARE(f.settings.ownPresenceStatus().value(QStringLiteral("text"))
+                     .toString(),
+                 QStringLiteral("B is free"));
+    }
+
+    void anExpiredStatusPauseWaitsForThePresenceManager()
+    {
+        qint64 nowMs = 1'700'000'000'000;
+        SettingsManager settings;
+        settings.upsertAccountRecord(kUserA, QStringLiteral("https://example.org"),
+                                     QStringLiteral("DEVA"));
+        settings.setActiveAccountUserId(kUserA);
+        QSettings().setValue(
+            accountPauseKey(kUserA),
+            QVariantMap{
+                { QStringLiteral("untilMs"), nowMs - 1000 },
+                { QStringLiteral("statusBefore"),
+                  QVariantMap{
+                      { QStringLiteral("emoji"),
+                        QString::fromUtf8("\xF0\x9F\x8C\x99") },
+                      { QStringLiteral("text"),
+                        QStringLiteral("offline status") },
+                      { QStringLiteral("expiresAtMs"), 0 },
+                  } },
+            });
+
+        ActivityPause pause;
+        pause.setClockForTest([&] { return nowMs; });
+        pause.setSettings(&settings);
+        QVERIFY(!pause.active());
+        QVERIFY(!pause.pausesStatus());
+        QVERIFY(QSettings().contains(accountPauseKey(kUserA)));
+        QVERIFY(settings.ownPresenceStatus().isEmpty());
+
+        PresenceManager presence;
+        presence.setSettings(&settings);
+        pause.setPresence(&presence);
+        QVERIFY(presence.ownStatusText().contains(
+            QStringLiteral("offline status")));
+        QCOMPARE(settings.ownPresenceStatus().value(QStringLiteral("text"))
+                     .toString(),
+                 QStringLiteral("offline status"));
+        QVERIFY(!QSettings().contains(accountPauseKey(kUserA)));
     }
 };
 

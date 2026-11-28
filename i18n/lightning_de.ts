@@ -333,7 +333,7 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
         <translation>Verbunden</translation>
     </message>
     <message>
-        <location line="+252"/>
+        <location line="+257"/>
         <source>Accounts</source>
         <translation>Konten</translation>
     </message>
@@ -968,6 +968,57 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
     </message>
 </context>
 <context>
+    <name>ActivityPause</name>
+    <message>
+        <location filename="../src/presence/ActivityPause.cpp" line="+393"/>
+        <source>online status</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>typing notices</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>game and music activity</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>public read receipts</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>this account&apos;s status message</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Nothing is paused.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Paused: %1.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <location line="+9"/>
+        <source>Resumes automatically in %n minute(s).</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Matrix presence is account-wide and cannot be limited to one room. Presence, typing, receipts and game/music are device settings and are paused for this device. A custom status is paused only for the account it was started on. Anyone who can see your presence may read it; private read receipts still reach your own devices and the homeserver.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>AddWidgetDialog</name>
     <message>
         <location filename="../qml/AddWidgetDialog.qml" line="+13"/>
@@ -1105,7 +1156,7 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
     <name>AppController</name>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+433"/>
-        <location filename="../src/app/AppController.cpp" line="+6578"/>
+        <location filename="../src/app/AppController.cpp" line="+6596"/>
         <location line="+25"/>
         <location line="+532"/>
         <location line="+454"/>
@@ -1113,7 +1164,7 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
         <translation>Lightning kann die gespeicherten Anmeldungen dieses Geräts gerade nicht lesen – der System-Schlüsselbund ist gesperrt oder nicht verfügbar. Entsperre ihn und versuche es erneut.</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-6957"/>
+        <location filename="../src/app/AppController.cpp" line="-6963"/>
         <location line="+2806"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
@@ -1186,13 +1237,13 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
     <message>
         <location line="+1"/>
         <location line="+44"/>
-        <location line="+4299"/>
+        <location line="+4305"/>
         <location line="+947"/>
         <source>Not connected</source>
         <translation>Nicht verbunden</translation>
     </message>
     <message>
-        <location line="-5287"/>
+        <location line="-5293"/>
         <source>Connecting…</source>
         <translation>Verbindet …</translation>
     </message>
@@ -1248,24 +1299,24 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
     </message>
     <message>
         <location line="+4"/>
-        <location line="+3125"/>
+        <location line="+3131"/>
         <location line="+9"/>
         <source>Lightning could not read the selected file.</source>
         <translation>Lightning konnte die ausgewählte Datei nicht lesen.</translation>
     </message>
     <message>
-        <location line="-3131"/>
+        <location line="-3137"/>
         <source>A room-key import is already in progress.</source>
         <translation>Ein Raumschlüssel-Import läuft bereits.</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+4094"/>
+        <location line="+4100"/>
         <source>Not signed in.</source>
         <translation>Nicht angemeldet.</translation>
     </message>
     <message>
-        <location line="-4092"/>
+        <location line="-4098"/>
         <source>Room-key import failed.</source>
         <translation>Der Raumschlüssel-Import ist fehlgeschlagen.</translation>
     </message>
@@ -1275,7 +1326,7 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
         <translation>Diese Benachrichtigung gehörte zu einem anderen Konto, daher wurde nichts gesendet. Wechsle zu diesem Konto zurück und versuche es erneut.</translation>
     </message>
     <message>
-        <location line="+674"/>
+        <location line="+678"/>
         <source>Calls aren&apos;t available while this account uses a proxy.</source>
         <translation>Anrufe sind nicht verfügbar, solange dieses Konto einen Proxy verwendet.</translation>
     </message>
@@ -1341,7 +1392,7 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
     </message>
     <message>
         <location line="+8"/>
-        <location line="+1861"/>
+        <location line="+1863"/>
         <location line="+41"/>
         <location line="+201"/>
         <source>This build has no Rust SDK backend.</source>
@@ -1778,7 +1829,7 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
 <context>
     <name>AppTheme</name>
     <message>
-        <location filename="../qml/AppTheme.qml" line="+623"/>
+        <location filename="../qml/AppTheme.qml" line="+639"/>
         <source>Storm</source>
         <translation>Storm</translation>
     </message>
@@ -8590,7 +8641,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
     </message>
     <message>
         <location line="+4"/>
-        <location filename="../src/models/TimelineModel.cpp" line="+2886"/>
+        <location filename="../src/models/TimelineModel.cpp" line="+3104"/>
         <source>Voice message</source>
         <translation>Sprachnachricht</translation>
     </message>
@@ -13339,7 +13390,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Sprachaufnahme ist nicht verfügbar.</translation>
     </message>
     <message>
-        <location line="+693"/>
+        <location line="+699"/>
         <location line="+33"/>
         <source>Add link</source>
         <translation>Link hinzufügen</translation>
@@ -13842,7 +13893,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
 <context>
     <name>MessageDelegate</name>
     <message>
-        <location filename="../qml/MessageDelegate.qml" line="+459"/>
+        <location filename="../qml/MessageDelegate.qml" line="+461"/>
         <source>%1 B</source>
         <translation>%1 B</translation>
     </message>
@@ -13858,52 +13909,53 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
     </message>
     <message>
         <location line="+19"/>
-        <location line="+580"/>
+        <location line="+606"/>
         <source>Sticker</source>
         <translation>Sticker</translation>
     </message>
     <message>
-        <location line="-579"/>
+        <location line="-605"/>
         <location line="+57"/>
-        <location line="+519"/>
-        <location line="+4418"/>
+        <location line="+545"/>
+        <location line="+4673"/>
         <location line="+1066"/>
         <location line="+93"/>
         <source>Video</source>
         <translation>Video</translation>
     </message>
     <message>
-        <location line="-6151"/>
+        <location line="-6432"/>
         <source>Voice message</source>
         <translation>Sprachnachricht</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+574"/>
+        <location line="+600"/>
         <source>Audio</source>
         <translation>Audio</translation>
     </message>
     <message>
-        <location line="-572"/>
-        <location line="+570"/>
-        <location line="+3871"/>
+        <location line="-598"/>
+        <location line="+596"/>
+        <location line="+3872"/>
         <location line="+405"/>
-        <location line="+518"/>
+        <location line="+772"/>
         <source>GIF</source>
         <translation>GIF</translation>
     </message>
     <message>
-        <location line="-5364"/>
+        <location line="-5645"/>
         <location line="+53"/>
-        <location line="+516"/>
-        <location line="+4420"/>
+        <location line="+542"/>
+        <location line="+4474"/>
+        <location line="+201"/>
         <source>Image</source>
         <translation>Bild</translation>
     </message>
     <message>
-        <location line="-4988"/>
-        <location line="+572"/>
-        <location line="+4521"/>
+        <location line="-5269"/>
+        <location line="+598"/>
+        <location line="+4776"/>
         <location line="+1270"/>
         <location line="+2"/>
         <location line="+29"/>
@@ -13911,7 +13963,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Datei</translation>
     </message>
     <message>
-        <location line="-6393"/>
+        <location line="-6674"/>
         <source>Attachment</source>
         <translation>Anhang</translation>
     </message>
@@ -13921,7 +13973,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Link</translation>
     </message>
     <message numerus="yes">
-        <location line="+502"/>
+        <location line="+528"/>
         <source>%n image(s)</source>
         <translation>
             <numerusform>%n Bild</numerusform>
@@ -13968,12 +14020,12 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
     </message>
     <message>
         <location line="+14"/>
-        <location line="+1092"/>
+        <location line="+1093"/>
         <source>Retry decryption</source>
         <translation>Entschlüsselung erneut versuchen</translation>
     </message>
     <message>
-        <location line="-893"/>
+        <location line="-894"/>
         <location line="+159"/>
         <source>Avatar for %1</source>
         <translation>Avatar von %1</translation>
@@ -14016,13 +14068,14 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
     </message>
     <message>
         <location line="+91"/>
-        <location line="+982"/>
+        <location line="+983"/>
         <location line="+1168"/>
+        <location line="+1419"/>
         <source>Reply</source>
         <translation>Antworten</translation>
     </message>
     <message>
-        <location line="-2137"/>
+        <location line="-3557"/>
         <source>Original message removed</source>
         <translation>Ursprüngliche Nachricht entfernt</translation>
     </message>
@@ -14032,7 +14085,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>(ursprüngliche Nachricht nicht geladen)</translation>
     </message>
     <message numerus="yes">
-        <location line="+129"/>
+        <location line="+130"/>
         <source>%n message(s) deleted</source>
         <comment>collapsed run of redactions</comment>
         <translation>
@@ -14148,12 +14201,12 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
     <message>
         <location line="+14"/>
         <location line="+2504"/>
-        <location line="+1033"/>
+        <location line="+1287"/>
         <source>Retry</source>
         <translation>Wiederholen</translation>
     </message>
     <message>
-        <location line="-3520"/>
+        <location line="-3774"/>
         <location line="+1264"/>
         <source>Cancel</source>
         <translation>Abbrechen</translation>
@@ -14192,21 +14245,24 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
     </message>
     <message>
         <location line="+16"/>
+        <location line="+2603"/>
         <source>React to message</source>
         <translation>Auf Nachricht reagieren</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="-2599"/>
+        <location line="+2600"/>
         <source>React</source>
         <translation>Reagieren</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="-2577"/>
+        <location line="+2590"/>
         <source>Reply to message</source>
         <translation>Auf Nachricht antworten</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="-2565"/>
         <location line="+4"/>
         <location line="+1156"/>
         <source>Reply in thread</source>
@@ -14225,16 +14281,18 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
     </message>
     <message>
         <location line="-1134"/>
+        <location line="+2532"/>
         <source>More message actions</source>
         <translation>Weitere Nachrichtenaktionen</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="-2528"/>
+        <location line="+2529"/>
         <source>More</source>
         <translation>Mehr</translation>
     </message>
     <message>
-        <location line="+135"/>
+        <location line="-2394"/>
         <source>%1 and %2</source>
         <translation>%1 und %2</translation>
     </message>
@@ -14506,7 +14564,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Nachricht melden</translation>
     </message>
     <message>
-        <location line="+1318"/>
+        <location line="+1572"/>
         <source>Remove from the GIF picker</source>
         <translation>Aus der GIF-Auswahl entfernen</translation>
     </message>
@@ -14551,19 +14609,19 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Noch keine Position empfangen.</translation>
     </message>
     <message>
-        <location line="-4347"/>
+        <location line="-4601"/>
         <location line="+1074"/>
         <location line="+826"/>
         <source>Delete</source>
         <translation>Löschen</translation>
     </message>
     <message>
-        <location line="-2798"/>
+        <location line="-2799"/>
         <source>Open this thread</source>
         <translation>Diesen Thread öffnen</translation>
     </message>
     <message numerus="yes">
-        <location line="+1338"/>
+        <location line="+1339"/>
         <source>%1 and %n other(s)</source>
         <translation>
             <numerusform>%1 und %n weitere Person</numerusform>
@@ -14737,7 +14795,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Vorschau nicht verfügbar</translation>
     </message>
     <message>
-        <location line="+363"/>
+        <location line="+617"/>
         <location line="+1049"/>
         <location line="+306"/>
         <source>Download %1</source>
@@ -17379,6 +17437,242 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
     </message>
 </context>
 <context>
+    <name>PrivacyOverview</name>
+    <message>
+        <location filename="../src/privacy/PrivacyOverview.cpp" line="+58"/>
+        <source>Link previews</source>
+        <translation type="unfinished">Linkvorschauen</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+14"/>
+        <location line="+15"/>
+        <source>The linked website</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-27"/>
+        <source>Automatically load previews in unencrypted rooms</source>
+        <translation type="unfinished">Vorschauen in unverschlüsselten Räumen automatisch laden</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>When a message contains a link, this device asks the linked site for a title and a preview image.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Links are not fetched. This device shows the address until you open the link yourself.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Link previews in encrypted rooms</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Load previews in encrypted rooms</source>
+        <translation type="unfinished">Vorschauen in verschlüsselten Räumen laden</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Links in encrypted rooms are fetched too. The message stays encrypted on the Matrix side, but the linked site learns that a preview was requested.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Links in encrypted rooms are not fetched; no request reaches the linked site.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Media embedded in links</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Show images and videos from links inline</source>
+        <translation type="unfinished">Bilder und Videos aus Links direkt anzeigen</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Images and videos embedded in a link are loaded from the linked site when they are shown.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Embedded link media is not loaded from the linked site.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>GIF search</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Preferred GIF provider</source>
+        <translation type="unfinished">Bevorzugter GIF-Anbieter</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Only the words you type in the GIF picker are sent to %1. Your Matrix id, rooms and messages are not sent.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <location line="+3"/>
+        <source>Read receipts</source>
+        <translation type="unfinished">Lesebestätigungen</translation>
+    </message>
+    <message>
+        <location line="-2"/>
+        <location line="+16"/>
+        <location line="+13"/>
+        <location line="+14"/>
+        <location line="+14"/>
+        <source>Your Matrix homeserver</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-51"/>
+        <source>Read receipts go to your Matrix homeserver for your own devices only. Other members do not see them, but the server still receives the receipt.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Read receipts go to your Matrix homeserver and are shared with the room, so other members can see that you read a message.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Typing notices</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Let others see when I am typing</source>
+        <translation type="unfinished">Anderen zeigen, wenn ich tippe</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Typing notices go to your Matrix homeserver and are shared with the room you are typing in.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>No typing notices are sent.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Online status</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Share my online status</source>
+        <translation type="unfinished">Meinen Online-Status teilen</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Your online status is published account-wide to your Matrix homeserver. Rooms cannot be excluded; anyone who can see your presence may read it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>No presence is published; other users see you as offline.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Game activity</source>
+        <translation type="unfinished">Spielaktivität</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Share the game I am playing</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>The name of the game you are playing is published in your Matrix presence status. It is account-wide, not limited to a room.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Game activity is not detected or published.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Music activity</source>
+        <translation type="unfinished">Musikaktivität</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Share what I am listening to</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>The track you are listening to is published in your Matrix presence status. It is account-wide, not limited to a room.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Music activity is not detected or published.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Message search index</source>
+        <translation type="unfinished">Nachrichten-Suchindex</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+14"/>
+        <source>This device only</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-12"/>
+        <source>Index older messages in the background</source>
+        <translation type="unfinished">Ältere Nachrichten im Hintergrund indizieren</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>The search index stays in this account&apos;s local store on this device. It is never uploaded.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>No search index is built in the background. Message text stays only where it already is.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Downloaded media</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Keep downloaded media on this device</source>
+        <translation type="unfinished">Heruntergeladene Medien auf diesem Gerät behalten</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Downloaded media stays in this device&apos;s cache. It is not uploaded anywhere.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Downloaded media is removed after viewing and is not kept on this device.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>PrivateImageRepublishDialog</name>
     <message>
         <location filename="../qml/PrivateImageRepublishDialog.qml" line="+42"/>
@@ -18242,7 +18536,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Befehle</translation>
     </message>
     <message>
-        <location filename="../src/models/QuickSwitcherModel.cpp" line="+211"/>
+        <location filename="../src/models/QuickSwitcherModel.cpp" line="+224"/>
         <source>Invitation</source>
         <translation>Einladung</translation>
     </message>
@@ -24879,13 +25173,13 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
         <location line="+5"/>
         <location line="+868"/>
         <location line="+896"/>
-        <location line="+6920"/>
+        <location line="+7340"/>
         <location line="+509"/>
         <source>Sessions</source>
         <translation>Sitzungen</translation>
     </message>
     <message>
-        <location line="-9279"/>
+        <location line="-9699"/>
         <location line="+1634"/>
         <location line="+4298"/>
         <source>Automatically load previews in unencrypted rooms</source>
@@ -25013,12 +25307,12 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
     </message>
     <message>
         <location line="+3"/>
-        <location line="+8391"/>
+        <location line="+8811"/>
         <source>Security status</source>
         <translation>Sicherheitsstatus</translation>
     </message>
     <message>
-        <location line="-8390"/>
+        <location line="-8810"/>
         <source>e2ee encryption status cross-signing backup</source>
         <translation>e2ee verschlüsselung status cross-signing backup</translation>
     </message>
@@ -25032,12 +25326,12 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
     </message>
     <message>
         <location line="-5178"/>
-        <location line="+9735"/>
+        <location line="+10155"/>
         <source>Recovery key or passphrase</source>
         <translation>Wiederherstellungsschlüssel oder Passphrase</translation>
     </message>
     <message>
-        <location line="-9734"/>
+        <location line="-10154"/>
         <source>recovery key passphrase backup restore</source>
         <translation>wiederherstellungsschlüssel passphrase backup wiederherstellen</translation>
     </message>
@@ -25051,12 +25345,12 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
     </message>
     <message>
         <location line="-11"/>
-        <location line="+9745"/>
+        <location line="+10165"/>
         <source>Import room keys</source>
         <translation>Raumschlüssel importieren</translation>
     </message>
     <message>
-        <location line="-9744"/>
+        <location line="-10164"/>
         <source>import room keys export</source>
         <translation>raumschlüssel importieren exportieren</translation>
     </message>
@@ -25072,12 +25366,12 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
     </message>
     <message>
         <location line="+4"/>
-        <location line="+9960"/>
+        <location line="+10380"/>
         <source>Danger Zone</source>
         <translation>Gefahrenzone</translation>
     </message>
     <message>
-        <location line="-9959"/>
+        <location line="-10379"/>
         <source>reset danger local session</source>
         <translation>zurücksetzen gefahr lokale sitzung</translation>
     </message>
@@ -25088,46 +25382,47 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
     </message>
     <message>
         <location line="+3"/>
-        <location line="+9513"/>
+        <location line="+9933"/>
         <source>Current session</source>
         <translation>Aktuelle Sitzung</translation>
     </message>
     <message>
-        <location line="-9512"/>
+        <location line="-9932"/>
         <source>device id session status</source>
         <translation>geräte-id sitzung status</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+8715"/>
+        <location line="+9135"/>
         <source>Sign in another device</source>
         <translation>Weiteres Gerät anmelden</translation>
     </message>
     <message>
-        <location line="-8714"/>
+        <location line="-9134"/>
         <source>qr code scan sign in another device phone link msc4108 login</source>
         <translation>qr-code scannen weiteres gerät anmelden handy link msc4108 login</translation>
     </message>
     <message>
         <location line="+5"/>
-        <location line="+9558"/>
+        <location line="+8425"/>
+        <location line="+1553"/>
         <source>Verify this session</source>
         <translation>Diese Sitzung verifizieren</translation>
     </message>
     <message>
-        <location line="-9557"/>
+        <location line="-9977"/>
         <source>verify verification sas cross-signing</source>
         <translation>verifizieren verifizierung sas cross-signing</translation>
     </message>
     <message>
         <location line="+4"/>
         <location line="+6890"/>
-        <location line="+3158"/>
+        <location line="+3578"/>
         <source>Microphone noise suppression</source>
         <translation>Mikrofon-Rauschunterdrückung</translation>
     </message>
     <message>
-        <location line="-10047"/>
+        <location line="-10467"/>
         <source>noise suppression cancellation microphone background webrtc rnnoise deepfilternet denoise</source>
         <translation>rauschunterdrückung geräuschunterdrückung mikrofon hintergrund webrtc rnnoise deepfilternet entrauschen</translation>
     </message>
@@ -25142,12 +25437,12 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
         <location line="+4"/>
         <location line="+837"/>
         <location line="+949"/>
-        <location line="+8217"/>
+        <location line="+8637"/>
         <source>Labs</source>
         <translation>Labor</translation>
     </message>
     <message>
-        <location line="-10027"/>
+        <location line="-10447"/>
         <source>Run several accounts at once</source>
         <translation>Mehrere Konten gleichzeitig nutzen</translation>
     </message>
@@ -25158,23 +25453,23 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
     </message>
     <message>
         <location line="+4"/>
-        <location line="+10088"/>
+        <location line="+10508"/>
         <source>Game activity</source>
         <translation>Spielaktivität</translation>
     </message>
     <message>
-        <location line="-10087"/>
+        <location line="-10507"/>
         <source>playing game status steam presence activity</source>
         <translation>spielt spiel status steam präsenz aktivität</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+10094"/>
+        <location line="+10514"/>
         <source>Music activity</source>
         <translation>Musikaktivität</translation>
     </message>
     <message>
-        <location line="-10093"/>
+        <location line="-10513"/>
         <source>listening music spotify song status presence activity</source>
         <translation>hören musik spotify song status präsenz aktivität</translation>
     </message>
@@ -25210,12 +25505,12 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
     </message>
     <message>
         <location line="+3"/>
-        <location line="+10125"/>
+        <location line="+10545"/>
         <source>Refresh current room</source>
         <translation>Aktuellen Raum aktualisieren</translation>
     </message>
     <message>
-        <location line="-10124"/>
+        <location line="-10544"/>
         <source>refresh reload timeline</source>
         <translation>aktualisieren neu laden zeitleiste</translation>
     </message>
@@ -25255,12 +25550,12 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
         <location line="+826"/>
         <location line="+987"/>
         <location line="+11"/>
-        <location line="+8332"/>
+        <location line="+8752"/>
         <source>About</source>
         <translation>Über</translation>
     </message>
     <message>
-        <location line="-10157"/>
+        <location line="-10577"/>
         <source>about version license</source>
         <translation>über version lizenz</translation>
     </message>
@@ -25294,30 +25589,30 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
     </message>
     <message>
         <location line="+48"/>
-        <location line="+9139"/>
+        <location line="+9559"/>
         <location line="+100"/>
         <source>Verified</source>
         <translation>Verifiziert</translation>
     </message>
     <message>
-        <location line="-9238"/>
-        <location line="+9240"/>
+        <location line="-9658"/>
+        <location line="+9660"/>
         <source>Not verified</source>
         <translation>Nicht verifiziert</translation>
     </message>
     <message>
-        <location line="-9239"/>
+        <location line="-9659"/>
         <source>Cross-signing unavailable</source>
         <translation>Cross-Signing nicht verfügbar</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+8376"/>
+        <location line="+8796"/>
         <source>Unknown</source>
         <translation>Unbekannt</translation>
     </message>
     <message>
-        <location line="-8369"/>
+        <location line="-8789"/>
         <source>unknown</source>
         <translation>unbekannt</translation>
     </message>
@@ -25491,12 +25786,12 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
     </message>
     <message>
         <location line="+2"/>
-        <location line="+9373"/>
+        <location line="+9793"/>
         <source>Recovery key</source>
         <translation>Wiederherstellungsschlüssel</translation>
     </message>
     <message>
-        <location line="-9176"/>
+        <location line="-9596"/>
         <source>Confirm</source>
         <translation>Bestätigen</translation>
     </message>
@@ -25504,12 +25799,12 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
         <location line="+48"/>
         <location line="+6885"/>
         <location line="+183"/>
-        <location line="+1388"/>
+        <location line="+1808"/>
         <source>Cancel</source>
         <translation>Abbrechen</translation>
     </message>
     <message>
-        <location line="-8240"/>
+        <location line="-8660"/>
         <source>Collapse %1</source>
         <translation>%1 einklappen</translation>
     </message>
@@ -25570,12 +25865,13 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
         <location line="+1"/>
         <location line="+6272"/>
         <location line="+370"/>
-        <location line="+1968"/>
+        <location line="+879"/>
+        <location line="+1509"/>
         <source>Clear</source>
         <translation>Leeren</translation>
     </message>
     <message>
-        <location line="-8600"/>
+        <location line="-9020"/>
         <source>Remove every provider GIF you&apos;ve saved on this device? GIFs you saved out of chats are unaffected. This cannot be undone.</source>
         <translation>Alle Anbieter-GIF-Dateien entfernen, die du auf diesem Gerät gespeichert hast? GIF-Dateien, die du aus Chats gespeichert hast, bleiben unberührt. Das lässt sich nicht rückgängig machen.</translation>
     </message>
@@ -26362,11 +26658,12 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
         <location line="+1"/>
         <location line="+3232"/>
         <location line="+209"/>
+        <location line="+1573"/>
         <source>Off</source>
         <translation>Aus</translation>
     </message>
     <message>
-        <location line="-3436"/>
+        <location line="-5009"/>
         <source>How strongly sender name colours are adjusted to stay readable</source>
         <translation>Wie stark Absendernamen-Farben angepasst werden, damit sie lesbar bleiben</translation>
     </message>
@@ -28105,7 +28402,152 @@ Escape und einige Tasten, die Lightning selbst verwendet, sind reserviert. Eine 
         <translation>Start</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="+35"/>
+        <source>What leaves this device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>A policy view of this client&apos;s network egress. It names the kind of recipient, never your rooms, accounts or links.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+30"/>
+        <source>On this device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>On request</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>On</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+26"/>
+        <source>Recipient: %1 · Control: %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>Get set up on this device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+77"/>
+        <source>Verifying this session and having a usable backup are separate. Neither step is marked done until the encryption state says so, and a finished screen is not trust.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <source>Pause activity sharing</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>For a meeting or a screen share: stop the selected activity for a set time without changing your long-term preferences.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Presence, typing, receipts and game/music are device settings, so a pause covers this device. A custom status is paused only for the account it was started on and comes back when you return to that account.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+22"/>
+        <source>Nothing is paused.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Online status</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Typing</source>
+        <translation type="unfinished">Tippen</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Game and music</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Public receipts</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Pause for 1 hour</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>15 minutes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+22"/>
+        <source>Resume now</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+25"/>
+        <source>Workspace label</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>A local name and colour for this account&apos;s workspace, shown when you switch. It is a label, not another account: it does not isolate data and moves no secret or draft between accounts.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>e.g. Work</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>No colour</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Bolt</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Green</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Violet</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Orange</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Red</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Blue</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+38"/>
         <source>Secret backend: %1</source>
         <translation>Geheimnis-Backend: %1</translation>
     </message>
@@ -28495,7 +28937,8 @@ Escape und einige Tasten, die Lightning selbst verwendet, sind reserviert. Eine 
         <translation>Cross-Signing und Wiederherstellung einrichten …</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-927"/>
+        <location line="+928"/>
         <source>Set up recovery and backup</source>
         <translation>Wiederherstellung und Backup einrichten</translation>
     </message>
@@ -28741,14 +29184,14 @@ Hinweis: Der Import von Schlüsseln verifiziert diese Sitzung nicht.</translatio
         <translation>Die Verifizierung begründet Vertrauen in diese Sitzung. Sicheres Backup und Raumschlüssel-Importe liefern Entschlüsselungsschlüssel für den Nachrichtenverlauf. Das sind getrennte Vorgänge.</translation>
     </message>
     <message>
-        <location line="-10578"/>
-        <location line="+10611"/>
+        <location line="-10998"/>
+        <location line="+11031"/>
         <source>Hide</source>
         <translation>Ausblenden</translation>
     </message>
     <message>
-        <location line="-10613"/>
-        <location line="+10613"/>
+        <location line="-11033"/>
+        <location line="+11033"/>
         <source>Show</source>
         <translation>Anzeigen</translation>
     </message>
@@ -28843,7 +29286,7 @@ Hinweis: Der Import von Schlüsseln verifiziert diese Sitzung nicht.</translatio
         <translation>Lizenz: GPL-3.0-or-later</translation>
     </message>
     <message>
-        <location line="-10692"/>
+        <location line="-11112"/>
         <location line="+3815"/>
         <source>Disable cursor blinking</source>
         <translation>Blinken des Textcursors deaktivieren</translation>
@@ -34486,12 +34929,12 @@ Vorgeschlagene Zielgruppe
         <location line="+1"/>
         <location line="+12"/>
         <location line="+252"/>
-        <location line="+262"/>
+        <location line="+269"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-526"/>
+        <location line="-533"/>
         <source>Storm looks good now</source>
         <translation>Storm sieht jetzt gut aus</translation>
     </message>
@@ -34544,19 +34987,19 @@ Vorgeschlagene Zielgruppe
     </message>
     <message>
         <location line="+1"/>
-        <location line="+1116"/>
+        <location line="+1123"/>
         <source>Creative Studio</source>
         <translation>Kreativstudio</translation>
     </message>
     <message>
-        <location line="-1109"/>
-        <location line="+581"/>
+        <location line="-1116"/>
+        <location line="+588"/>
         <location line="+382"/>
         <source>Sam</source>
         <translation>Sam</translation>
     </message>
     <message>
-        <location line="-963"/>
+        <location line="-970"/>
         <source>Robin</source>
         <translation>Robin</translation>
     </message>
@@ -34576,7 +35019,7 @@ Vorgeschlagene Zielgruppe
         <translation>Favoriten</translation>
     </message>
     <message>
-        <location line="+261"/>
+        <location line="+268"/>
         <source>Call in progress</source>
         <translation>Anruf läuft</translation>
     </message>
@@ -35063,13 +35506,13 @@ Vorgeschlagene Zielgruppe
 <context>
     <name>ThreadPanel</name>
     <message>
-        <location filename="../qml/ThreadPanel.qml" line="+446"/>
+        <location filename="../qml/ThreadPanel.qml" line="+453"/>
         <location line="+48"/>
         <source>Mark this thread read</source>
         <translation>Diesen Thread als gelesen markieren</translation>
     </message>
     <message>
-        <location line="+1412"/>
+        <location line="+1420"/>
         <source>Jump to the newest reply</source>
         <translation>Zur neuesten Antwort springen</translation>
     </message>
@@ -35082,7 +35525,7 @@ Vorgeschlagene Zielgruppe
         </translation>
     </message>
     <message>
-        <location line="-1867"/>
+        <location line="-1882"/>
         <source>This room has been replaced.</source>
         <translation>Dieser Raum wurde ersetzt.</translation>
     </message>
@@ -35092,7 +35535,7 @@ Vorgeschlagene Zielgruppe
         <translation>Du hast keine Berechtigung, in diesem Raum zu schreiben.</translation>
     </message>
     <message>
-        <location line="+160"/>
+        <location line="+167"/>
         <source>Yesterday</source>
         <translation>Gestern</translation>
     </message>
@@ -35360,7 +35803,7 @@ Vorgeschlagene Zielgruppe
         <translation>Noch keine Antworten. Beginne unten die Unterhaltung.</translation>
     </message>
     <message>
-        <location line="+600"/>
+        <location line="+608"/>
         <source>Loading older replies…</source>
         <translation>Ältere Antworten werden geladen …</translation>
     </message>
@@ -35709,7 +36152,7 @@ Vorgeschlagene Zielgruppe
 <context>
     <name>TimelineModel</name>
     <message>
-        <location filename="../src/models/TimelineModel.cpp" line="-1710"/>
+        <location filename="../src/models/TimelineModel.cpp" line="-1743"/>
         <source>%1 changed their display name from “%2” to “%3” and changed their avatar.</source>
         <translation>%1 hat den Anzeigenamen von „%2“ in „%3“ geändert und den Avatar geändert.</translation>
     </message>
@@ -35759,7 +36202,7 @@ Vorgeschlagene Zielgruppe
         <translation>%1 hat einen Anruf gestartet.</translation>
     </message>
     <message>
-        <location line="+1362"/>
+        <location line="+1395"/>
         <source>%1 is typing…</source>
         <translation>%1 schreibt …</translation>
     </message>
@@ -35791,7 +36234,7 @@ Vorgeschlagene Zielgruppe
     </message>
     <message>
         <location line="+21"/>
-        <location filename="../qml/TimelinePane.qml" line="+7135"/>
+        <location filename="../qml/TimelinePane.qml" line="+7153"/>
         <source>Remove</source>
         <translation>Entfernen</translation>
     </message>
@@ -35835,8 +36278,8 @@ Vorgeschlagene Zielgruppe
     </message>
     <message>
         <location line="+29"/>
-        <location filename="../qml/TimelinePane.qml" line="-5918"/>
-        <location line="+5426"/>
+        <location filename="../qml/TimelinePane.qml" line="-5936"/>
+        <location line="+5444"/>
         <source>Space</source>
         <translation>Space</translation>
     </message>
@@ -35860,8 +36303,8 @@ Vorgeschlagene Zielgruppe
     </message>
     <message>
         <location filename="../qml/SpaceLobby.qml" line="+142"/>
-        <location filename="../qml/TimelinePane.qml" line="-6266"/>
-        <location line="+6910"/>
+        <location filename="../qml/TimelinePane.qml" line="-6284"/>
+        <location line="+6928"/>
         <source>Room</source>
         <translation>Raum</translation>
     </message>
@@ -35915,7 +36358,7 @@ Vorgeschlagene Zielgruppe
         <translation>%1 auswählen</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-6503"/>
+        <location filename="../qml/TimelinePane.qml" line="-6521"/>
         <source>Seen by 1 person</source>
         <translation>Von 1 Person gesehen</translation>
     </message>
@@ -36041,12 +36484,12 @@ Vorgeschlagene Zielgruppe
     <message>
         <location line="+16"/>
         <location line="+2"/>
-        <location line="+3869"/>
+        <location line="+3887"/>
         <source>Room information</source>
         <translation>Rauminformationen</translation>
     </message>
     <message>
-        <location line="-3858"/>
+        <location line="-3876"/>
         <location line="+1"/>
         <source>More room actions</source>
         <translation>Weitere Raumaktionen</translation>
@@ -36262,7 +36705,7 @@ Vorgeschlagene Zielgruppe
         <translation>Die Suche konnte nicht abgeschlossen werden.</translation>
     </message>
     <message>
-        <location line="+2765"/>
+        <location line="+2783"/>
         <location line="+27"/>
         <location line="+466"/>
         <source>Loading older messages…</source>
@@ -36666,7 +37109,7 @@ Vorgeschlagene Zielgruppe
         <translation>Dateien zum Anhängen hier ablegen</translation>
     </message>
     <message>
-        <location line="-5473"/>
+        <location line="-5491"/>
         <source>Join space</source>
         <translation>Space beitreten</translation>
     </message>
@@ -36702,7 +37145,7 @@ Vorgeschlagene Zielgruppe
 <context>
     <name>TrayIcon</name>
     <message>
-        <location filename="../src/app/TrayIcon.cpp" line="+214"/>
+        <location filename="../src/app/TrayIcon.cpp" line="+256"/>
         <location line="+18"/>
         <source>Show Lightning</source>
         <translation>Lightning anzeigen</translation>
@@ -36779,6 +37222,49 @@ Vorgeschlagene Zielgruppe
         <location line="+1"/>
         <source>%1/%2</source>
         <translation>%1/%2</translation>
+    </message>
+</context>
+<context>
+    <name>TrustOnboarding</name>
+    <message>
+        <location filename="../src/crypto/TrustOnboarding.cpp" line="+141"/>
+        <source>Setup complete</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Step 1 of 2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Step 2 of 2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>This backend does not support end-to-end encryption.</source>
+        <translation type="unfinished">Dieses Backend unterstützt keine Ende-zu-Ende-Verschlüsselung.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Checking this session&apos;s encryption state…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>This session is verified and secure backup is ready.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>This session is not verified. Verify it from another signed-in session or with your recovery key.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>This session is verified, but secure backup is not ready. Restore it with your recovery key or create a new one.</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>

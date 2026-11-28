@@ -1,6 +1,7 @@
 #include "crypto/TrustOnboarding.h"
 
 #include "crypto/CryptoHealthModel.h"
+#include "storage/AppDataPaths.h"
 
 #include <QDateTime>
 #include <QSettings>
@@ -9,10 +10,11 @@ namespace {
 
 QString storeKey(const QString &userId)
 {
-    QString safe = userId;
-    safe.replace(QLatin1Char('/'), QLatin1Char('_'));
-    safe.replace(QLatin1Char('\\'), QLatin1Char('_'));
-    return QStringLiteral("trustOnboarding/") + safe;
+    const QString slug = matrix::app_data::safeUserSlug(userId.trimmed());
+    if (slug.isEmpty())
+        return {};
+    return QStringLiteral("accounts/") + slug
+        + QStringLiteral("/trustOnboarding");
 }
 
 }
@@ -21,11 +23,16 @@ TrustOnboarding::TrustOnboarding(QObject *parent)
     : QObject(parent)
 {
     m_load = [](const QString &userId) {
-        return QSettings().value(storeKey(userId)).toMap();
+        const QString key = storeKey(userId);
+        return key.isEmpty() ? QVariantMap{}
+                             : QSettings().value(key).toMap();
     };
     m_save = [](const QString &userId, const QVariantMap &state) {
+        const QString key = storeKey(userId);
+        if (key.isEmpty())
+            return;
         QSettings settings;
-        settings.setValue(storeKey(userId), state);
+        settings.setValue(key, state);
         settings.sync();
     };
 }

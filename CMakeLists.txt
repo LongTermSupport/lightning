@@ -4920,10 +4920,12 @@ if(BUILD_TESTING)
         src/crypto/TrustOnboarding.cpp
         src/crypto/CryptoHealthModel.h
         src/crypto/CryptoHealthModel.cpp
+        src/storage/AppDataPaths.cpp
+        src/storage/PortableMode.cpp
     )
     target_include_directories(trust-onboarding-test PRIVATE src)
     target_link_libraries(trust-onboarding-test PRIVATE
-        Qt6::Core Qt6::Qml Qt6::Test)
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Test)
     add_test(NAME trust-onboarding COMMAND trust-onboarding-test)
 
     # Temporary activity-sharing pause: scoped settings changes, exact restore,
@@ -4960,10 +4962,18 @@ if(BUILD_TESTING)
         tests/WorkspacePresetsTest.cpp
         src/accounts/WorkspacePresets.h
         src/accounts/WorkspacePresets.cpp
+        src/crypto/TrustOnboarding.h
+        src/crypto/TrustOnboarding.cpp
+        src/crypto/CryptoHealthModel.h
+        src/crypto/CryptoHealthModel.cpp
+        src/app/SettingsManager.h
+        src/app/SettingsManager.cpp
+        src/storage/AppDataPaths.cpp
+        src/storage/PortableMode.cpp
     )
     target_include_directories(workspace-presets-test PRIVATE src)
     target_link_libraries(workspace-presets-test PRIVATE
-        Qt6::Core Qt6::Qml Qt6::Test)
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Test)
     add_test(NAME workspace-presets COMMAND workspace-presets-test)
 
     # m.location (MSC3488) and live beacons (MSC3672).

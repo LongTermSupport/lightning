@@ -1,14 +1,26 @@
 #include "accounts/WorkspacePresets.h"
 
+#include "storage/AppDataPaths.h"
+
 #include <QSettings>
 
 namespace {
 
-constexpr auto kStoreKey = "workspaces";
+constexpr auto kAccountsGroup = "accounts";
+constexpr auto kPresetKey = "workspacePreset";
 
 QString cleanName(const QString &name)
 {
     return name.simplified().left(32);
+}
+
+QString presetKey(const QString &userId)
+{
+    const QString slug = matrix::app_data::safeUserSlug(userId.trimmed());
+    if (slug.isEmpty())
+        return {};
+    return QLatin1String(kAccountsGroup) + QLatin1Char('/') + slug
+        + QLatin1Char('/') + QLatin1String(kPresetKey);
 }
 
 }
@@ -16,13 +28,6 @@ QString cleanName(const QString &name)
 WorkspacePresets::WorkspacePresets(QObject *parent)
     : QObject(parent)
 {
-    m_load = [] { return QSettings().value(QLatin1String(kStoreKey)).toMap(); };
-    m_save = [](const QVariantMap &state) {
-        QSettings settings;
-        settings.setValue(QLatin1String(kStoreKey), state);
-        settings.sync();
-    };
-    reload();
 }
 
 QStringList WorkspacePresets::allowedAccents()
@@ -32,22 +37,10 @@ QStringList WorkspacePresets::allowedAccents()
              QStringLiteral("red"), QStringLiteral("blue") };
 }
 
-void WorkspacePresets::reload()
-{
-    m_entries = m_load ? m_load() : QVariantMap();
-    Q_EMIT changed();
-}
-
-void WorkspacePresets::persist()
-{
-    if (m_save)
-        m_save(m_entries);
-    Q_EMIT changed();
-}
-
 QVariantMap WorkspacePresets::presetFor(const QString &userId) const
 {
-    return m_entries.value(userId.trimmed()).toMap();
+    const QString key = presetKey(userId);
+    return key.isEmpty() ? QVariantMap{} : QSettings().value(key).toMap();
 }
 
 QString WorkspacePresets::displayNameFor(const QString &userId) const
@@ -63,42 +56,58 @@ QString WorkspacePresets::accentFor(const QString &userId) const
 QVariantList WorkspacePresets::presets() const
 {
     QVariantList out;
-    for (auto it = m_entries.cbegin(); it != m_entries.cend(); ++it) {
-        const QVariantMap value = it.value().toMap();
+    QSettings store;
+    store.beginGroup(QLatin1String(kAccountsGroup));
+    const QStringList slugs = store.childGroups();
+    for (const QString &slug : slugs) {
+        const QVariantMap value =
+            store.value(slug + QLatin1Char('/') + QLatin1String(kPresetKey)).toMap();
+        const QString userId = value.value(QStringLiteral("userId")).toString();
+        if (userId.isEmpty())
+            continue;
         out.append(QVariantMap{
-            { QStringLiteral("userId"), it.key() },
+            { QStringLiteral("userId"), userId },
             { QStringLiteral("name"), value.value(QStringLiteral("name")) },
             { QStringLiteral("accent"), value.value(QStringLiteral("accent")) },
         });
     }
+    store.endGroup();
     return out;
 }
 
 void WorkspacePresets::setPreset(const QString &userId, const QString &name,
                                  const QString &accent)
 {
-    const QString id = userId.trimmed();
-    if (id.isEmpty())
+    const QString uid = userId.trimmed();
+    const QString key = presetKey(uid);
+    if (key.isEmpty())
         return;
     const QString cleanAccent = accent.trimmed();
-    if (!cleanAccent.isEmpty()
-        && !allowedAccents().contains(cleanAccent))
+    if (!cleanAccent.isEmpty() && !allowedAccents().contains(cleanAccent))
         return;
     const QString clean = cleanName(name);
+    QSettings store;
     if (clean.isEmpty() && cleanAccent.isEmpty()) {
-        m_entries.remove(id);
-        persist();
+        store.remove(key);
+        Q_EMIT changed();
         return;
     }
-    m_entries.insert(id, QVariantMap{
+    store.setValue(key, QVariantMap{
+        { QStringLiteral("userId"), uid },
         { QStringLiteral("name"), clean },
         { QStringLiteral("accent"), cleanAccent },
     });
-    persist();
+    Q_EMIT changed();
 }
 
 void WorkspacePresets::clearPreset(const QString &userId)
 {
-    if (m_entries.remove(userId.trimmed()) > 0)
-        persist();
+    const QString key = presetKey(userId);
+    if (key.isEmpty())
+        return;
+    QSettings store;
+    if (!store.contains(key))
+        return;
+    store.remove(key);
+    Q_EMIT changed();
 }

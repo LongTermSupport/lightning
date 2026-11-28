@@ -7,13 +7,10 @@
 #include <QVariantMap>
 #include <QtQmlIntegration/qqmlintegration.h>
 
-#include <functional>
-#include <utility>
-
 // A local name and colour for one account's workspace. It is a label on this
 // device: it creates no account, isolates no data and moves no secret or
-// draft. A preset is keyed by the Matrix user id so a switch selects the
-// other account's cue.
+// draft. The record lives under the account's own settings group, so removing
+// the account removes the label with it.
 class WorkspacePresets : public QObject
 {
     Q_OBJECT
@@ -31,14 +28,6 @@ public:
     Q_INVOKABLE QString accentFor(const QString &userId) const;
     Q_INVOKABLE QVariantMap presetFor(const QString &userId) const;
 
-    void setStoreForTest(std::function<QVariantMap()> load,
-                         std::function<void(const QVariantMap &)> save)
-    {
-        m_load = std::move(load);
-        m_save = std::move(save);
-        reload();
-    }
-
     Q_INVOKABLE void setPreset(const QString &userId, const QString &name,
                                const QString &accent);
     Q_INVOKABLE void clearPreset(const QString &userId);
@@ -47,12 +36,4 @@ public:
 
 Q_SIGNALS:
     void changed();
-
-private:
-    void reload();
-    void persist();
-
-    std::function<QVariantMap()> m_load;
-    std::function<void(const QVariantMap &)> m_save;
-    QVariantMap m_entries;
 };

@@ -9228,6 +9228,21 @@ Item {
                                                + "long-term preferences.")
                                 }
                                 Label {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("Presence, typing, receipts and "
+                                               + "game/music are device settings, "
+                                               + "so a pause covers this device. "
+                                               + "A custom status is paused only "
+                                               + "for the account it was started "
+                                               + "on and comes back when you "
+                                               + "return to that account.")
+                                }
+                                Label {
                                     objectName: "activityPauseState"
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap

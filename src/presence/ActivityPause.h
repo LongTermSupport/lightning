@@ -12,10 +12,10 @@
 class PresenceManager;
 class SettingsManager;
 
-// A scoped, timed stop on activity sharing. The settings it overrides are
-// saved first and restored only when the pause is still the one holding them:
-// a value the user changed meanwhile wins, and a feature that was off before
-// the pause is never switched on by its expiry.
+// A scoped, timed stop on activity sharing. Presence, typing, receipts and
+// game/music are device settings, so their pause is one device record. A
+// custom status is stored per account: a pause started on one account never
+// clears or restores another account's status.
 class ActivityPause : public QObject
 {
     Q_OBJECT
@@ -49,25 +49,19 @@ public:
     void setPresence(PresenceManager *presence);
 
     bool active() const;
-    qint64 untilMs() const { return m_untilMs; }
+    qint64 untilMs() const;
     QString scopeText() const;
     QString remainingText() const;
     QString audienceText() const;
-    bool pausesPresence() const { return (m_scopes & Presence) != 0; }
-    bool pausesTyping() const { return (m_scopes & Typing) != 0; }
-    bool pausesActivity() const { return (m_scopes & Activity) != 0; }
-    bool pausesReceipts() const { return (m_scopes & Receipts) != 0; }
-    bool pausesStatus() const { return (m_scopes & Status) != 0; }
-    QStringList scopes() const { return m_scopeIds; }
+    bool pausesPresence() const { return (m_deviceScopes & Presence) != 0; }
+    bool pausesTyping() const { return (m_deviceScopes & Typing) != 0; }
+    bool pausesActivity() const { return (m_deviceScopes & Activity) != 0; }
+    bool pausesReceipts() const { return (m_deviceScopes & Receipts) != 0; }
+    bool pausesStatus() const;
+    QStringList scopes() const;
 
-    void setClockForTest(std::function<qint64()> clock) { m_clock = std::move(clock); }
-    void setStoreForTest(std::function<QVariantMap()> load,
-                         std::function<void(const QVariantMap &)> save)
-    {
-        m_load = std::move(load);
-        m_save = std::move(save);
-        this->load();
-    }
+    void setClockForTest(std::function<qint64()> clock)
+    { m_clock = std::move(clock); }
 
     Q_INVOKABLE void pauseFor(int minutes, const QStringList &scopes);
     Q_INVOKABLE void resumeNow();
@@ -78,19 +72,24 @@ Q_SIGNALS:
 
 private:
     qint64 now() const;
+    QString currentUserId() const;
     void load();
-    void save() const;
-    void apply();
-    void restore();
+    void armTimer();
+    void applyDevice();
+    void restoreDevice();
+    void applyStatus();
+    void restoreStatus();
+    void clearStatus();
+    bool statusBelongsToCurrentAccount() const;
 
     SettingsManager *m_settings = nullptr;
     PresenceManager *m_presence = nullptr;
     std::function<qint64()> m_clock;
-    std::function<QVariantMap()> m_load;
-    std::function<void(const QVariantMap &)> m_save;
-    qint64 m_untilMs = 0;
-    int m_scopes = 0;
-    QStringList m_scopeIds;
-    QVariantMap m_before;
+    qint64 m_deviceUntilMs = 0;
+    int m_deviceScopes = 0;
+    QVariantMap m_deviceBefore;
+    qint64 m_statusUntilMs = 0;
+    QVariantMap m_statusBefore;
+    QString m_statusUserId;
     QTimer m_timer;
 };

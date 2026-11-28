@@ -5,6 +5,9 @@
 #include <QTemporaryDir>
 
 #include "accounts/WorkspacePresets.h"
+#include "app/SettingsManager.h"
+#include "crypto/TrustOnboarding.h"
+#include "storage/AppDataPaths.h"
 
 class WorkspacePresetsTest : public QObject
 {
@@ -163,15 +166,16 @@ private Q_SLOTS:
         QCOMPARE(after.value(sessionKey), before.value(sessionKey));
         QCOMPARE(after.value(draftKey), before.value(draftKey));
         QCOMPARE(after.value(accessKey), before.value(accessKey));
+        const QString presetKey =
+            QStringLiteral("accounts/")
+            + matrix::app_data::safeUserSlug(QStringLiteral("@a:example.org"))
+            + QStringLiteral("/workspacePreset");
         for (const QString &key : after.allKeys()) {
             if (before.contains(key))
                 continue;
-            QVERIFY2(key == QLatin1String("workspaces")
-                         || key.startsWith(QStringLiteral("workspaces/")),
-                     qPrintable(key));
+            QVERIFY2(key == presetKey, qPrintable(key));
         }
-        QVERIFY(!after.allKeys().contains(
-            QStringLiteral("workspaces/@a:example.org/secret")));
+        QVERIFY(after.contains(presetKey));
     }
 
     void theCueFollowsTheSelectedAccount()
@@ -190,6 +194,54 @@ private Q_SLOTS:
         active = QStringLiteral("@me:example.org");
         QCOMPARE(presets.displayNameFor(active), QStringLiteral("Personal"));
         QCOMPARE(presets.accentFor(active), QStringLiteral("violet"));
+    }
+
+    void removingTheAccountRemovesItsWorkspaceLabel()
+    {
+        const QString user = QStringLiteral("@work:example.org");
+        const QString key = QStringLiteral("accounts/")
+            + matrix::app_data::safeUserSlug(user)
+            + QStringLiteral("/workspacePreset");
+        SettingsManager settings;
+        QVERIFY(settings.upsertAccountRecord(
+            user, QStringLiteral("https://example.org"),
+            QStringLiteral("DEVWORK")));
+        settings.setActiveAccountUserId(user);
+        WorkspacePresets presets;
+        presets.setPreset(user, QStringLiteral("Work"),
+                          QStringLiteral("green"));
+        QCOMPARE(presets.displayNameFor(user), QStringLiteral("Work"));
+        QVERIFY(QSettings().contains(key));
+
+        QVERIFY(settings.clearSessionForAccount(user));
+        WorkspacePresets after;
+        QVERIFY(after.displayNameFor(user).isEmpty());
+        QVERIFY(!QSettings().contains(key));
+    }
+
+    void removingTheAccountRemovesTrustOnboardingProgress()
+    {
+        const QString user = QStringLiteral("@work:example.org");
+        const QString key = QStringLiteral("accounts/")
+            + matrix::app_data::safeUserSlug(user)
+            + QStringLiteral("/trustOnboarding");
+        SettingsManager settings;
+        QVERIFY(settings.upsertAccountRecord(
+            user, QStringLiteral("https://example.org"),
+            QStringLiteral("DEVWORK")));
+        settings.setActiveAccountUserId(user);
+
+        TrustOnboarding onboarding;
+        onboarding.setUserId(user);
+        onboarding.begin();
+        QVERIFY(onboarding.started());
+        QVERIFY(QSettings().contains(key));
+
+        QVERIFY(settings.clearSessionForAccount(user));
+        TrustOnboarding after;
+        after.setUserId(user);
+        QVERIFY(!after.started());
+        QVERIFY(!QSettings().contains(key));
     }
 
     void allowedAccentsAreStable()
