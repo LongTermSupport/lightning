@@ -118,6 +118,7 @@ constexpr auto kTimelineReadReceipts = "timeline/readReceipts";
 constexpr auto kTimelineMessageActions = "timeline/messageActions";
 constexpr auto kLargeEmoji          = "timeline/largeEmoji";
 constexpr auto kJumpToNewestOnSend  = "timeline/jumpToNewestOnSend";
+constexpr auto kImageViewerBlackBackground = "ui/imageViewerBlackBackground";
 constexpr auto kReducedMotion       = "ui/reducedMotion";
 constexpr auto kHighContrast        = "ui/highContrast";
 constexpr auto kUnderlineLinks      = "ui/underlineLinks";
@@ -778,6 +779,7 @@ void SettingsManager::setActiveAccountUserId(const QString &userId)
     Q_EMIT timelineMessageActionsChanged();
     Q_EMIT largeEmojiChanged();
     Q_EMIT jumpToNewestOnSendChanged();
+    Q_EMIT imageViewerBlackBackgroundChanged();
     Q_EMIT hiddenComposerButtonsChanged();
     Q_EMIT clockFormatChanged();
     Q_EMIT microphoneGainChanged();
@@ -4584,6 +4586,19 @@ void SettingsManager::setJumpToNewestOnSend(bool v)
         return;
     setAppearanceValue(kJumpToNewestOnSend, v);
     Q_EMIT jumpToNewestOnSendChanged();
+}
+
+bool SettingsManager::imageViewerBlackBackground() const
+{
+    return appearanceValue(kImageViewerBlackBackground, false).toBool();
+}
+
+void SettingsManager::setImageViewerBlackBackground(bool v)
+{
+    if (imageViewerBlackBackground() == v)
+        return;
+    setAppearanceValue(kImageViewerBlackBackground, v);
+    Q_EMIT imageViewerBlackBackgroundChanged();
 }
 
 bool SettingsManager::reducedMotion() const

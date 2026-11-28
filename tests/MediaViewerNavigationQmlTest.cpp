@@ -3,6 +3,9 @@
 
 #include <cmath>
 
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QMimeData>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -12,6 +15,7 @@
 #include <QSignalSpy>
 
 #include "app/AppController.h"
+#include "app/SettingsManager.h"
 #include "auth/AuthManager.h"
 #include "matrix/MockMatrixClient.h"
 #include "models/TimelineModel.h"
@@ -137,6 +141,14 @@ ApplicationWindow {
         var m = menuObject()
         if (m)
             m.close()
+    }
+    function backgroundIsBlack() {
+        return !!viewer.background
+            && Qt.colorEqual(viewer.background.color, "#000000")
+    }
+    function noticeText() {
+        var label = findNamed(viewer.contentItem, "imageViewerSaveNotice")
+        return label ? label.text : ""
     }
 }
 )QML";
@@ -420,6 +432,102 @@ private Q_SLOTS:
         QVERIFY2(!call("isOpen").toBool(),
                  "Escape did not close the viewer, and the decision to take "
                  "click-to-close off the picture rests on it");
+    }
+
+    void ctrlCCopiesTheDisplayedImage()
+    {
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        mock->setSupportsMediaBridgeForTest(true);
+        const auto restore = qScopeGuard(
+            [mock] { mock->setSupportsMediaBridgeForTest(false); });
+        const QString mxc = QStringLiteral("mxc://mock.local/viewer-copy");
+        const QByteArray png = pngfixture::blackRgb(8, 8);
+        mock->setAvatarBytesForTest(mxc, png, QStringLiteral("image/png"));
+        QVariantMap entry = historyEntry(QString());
+        entry.insert(QStringLiteral("mxc"), mxc);
+        QVERIFY(QMetaObject::invokeMethod(
+            m_root, "openAt", Q_ARG(QVariant, QVariant(QVariantList{entry})),
+            Q_ARG(QVariant, QVariant(0))));
+        QVERIFY(call("isOpen").toBool());
+
+        QGuiApplication::clipboard()->setText(QStringLiteral("untouched"));
+        QSignalSpy copied(m_controller, &AppController::copyImageFinished);
+        QTest::keyClick(m_window, Qt::Key_C, Qt::ControlModifier);
+        QTRY_COMPARE(copied.count(), 1);
+        QCOMPARE(copied.at(0).at(0).toBool(), true);
+        const QMimeData *clip = QGuiApplication::clipboard()->mimeData();
+        QVERIFY(clip);
+        QCOMPARE(clip->data(QStringLiteral("image/png")), png);
+        QTRY_COMPARE(call("noticeText").toString(), QStringLiteral("Copied"));
+    }
+
+    void theBackgroundTogglePersistsAndSwitchesToBlack()
+    {
+        auto *settings = m_controller->settings();
+        QVERIFY(settings);
+        const bool old =
+            settings->property("imageViewerBlackBackground").toBool();
+        const auto restore = qScopeGuard([settings, old] {
+            settings->setProperty("imageViewerBlackBackground", old);
+        });
+        settings->setProperty("imageViewerBlackBackground", false);
+        QVERIFY(QMetaObject::invokeMethod(
+            m_root, "openAt",
+            Q_ARG(QVariant, QVariant(QVariantList{
+                                historyEntry(QStringLiteral("$bg"))})),
+            Q_ARG(QVariant, QVariant(0))));
+        QVERIFY(call("isOpen").toBool());
+        QVERIFY(!call("backgroundIsBlack").toBool());
+
+        QQuickItem *button = m_window->findChild<QQuickItem *>(
+            QStringLiteral("viewerBackgroundButton"));
+        QVERIFY2(button, "the viewer has no background toggle");
+        QMetaObject::invokeMethod(button, "click");
+        QTRY_VERIFY(call("backgroundIsBlack").toBool());
+        QCOMPARE(settings->property("imageViewerBlackBackground").toBool(),
+                 true);
+
+        SettingsManager restored;
+        QCOMPARE(restored.property("imageViewerBlackBackground").toBool(),
+                 true);
+
+        QMetaObject::invokeMethod(m_root, "close");
+        QTRY_VERIFY(!call("isOpen").toBool());
+        QVERIFY(QMetaObject::invokeMethod(
+            m_root, "openAt",
+            Q_ARG(QVariant, QVariant(QVariantList{
+                                historyEntry(QStringLiteral("$bg"))})),
+            Q_ARG(QVariant, QVariant(0))));
+        QVERIFY(call("backgroundIsBlack").toBool());
+    }
+
+    void theLoadingSpinnerWaitsBeforeItShows()
+    {
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        mock->setSupportsMediaBridgeForTest(true);
+        const auto restore = qScopeGuard([mock] {
+            mock->setSupportsMediaBridgeForTest(false);
+            mock->setLoggedInForTest(true);
+        });
+        // A signed-out fetch is parked, so this item never finishes loading.
+        mock->setLoggedInForTest(false);
+        const QVariantList slow = {
+            historyEntry(QStringLiteral("$viewer-slow")) };
+        QVERIFY(QMetaObject::invokeMethod(
+            m_root, "openAt", Q_ARG(QVariant, QVariant(slow)),
+            Q_ARG(QVariant, QVariant(0))));
+        QVERIFY(call("isOpen").toBool());
+        QQuickItem *spinner = m_window->findChild<QQuickItem *>(
+            QStringLiteral("viewerSpinner"));
+        QVERIFY2(spinner, "the viewer has no loading spinner");
+        QVERIFY2(!spinner->isVisible(),
+                 "the spinner appeared before the 400 ms delay");
+        QTest::qWait(150);
+        QVERIFY2(!spinner->isVisible(),
+                 "the spinner appeared before the 400 ms delay");
+        QTRY_VERIFY_WITH_TIMEOUT(spinner->isVisible(), 2000);
     }
 
     void homeEndAndPageKeysNavigate()

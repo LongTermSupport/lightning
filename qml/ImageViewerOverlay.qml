@@ -24,6 +24,11 @@ Popup {
         else
             app.downloads.download(key, name, mime)
     }
+    function copyCurrent() {
+        if (viewer.actionKey.length === 0 || !app.mediaBridge.supported)
+            return
+        app.copyImageToClipboard(viewer.actionKey)
+    }
     objectName: "imageViewerOverlay"
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -94,6 +99,7 @@ Popup {
     // The viewer is explicit intent: animations play unless Animated images is
     // Don't play (MotionPolicy), Reduce motion and Play on hover included.
     readonly property bool animateGifs: MotionPolicy.allowed
+    readonly property bool solidBackground: app.settings.imageViewerBlackBackground
 
     function coveredSpoiler(entry) {
         return !!entry && entry.spoiler === true
@@ -361,6 +367,17 @@ Popup {
         }
     }
 
+    Connections {
+        target: app
+        function onCopyImageFinished(ok, message) {
+            if (!viewer.opened)
+                return
+            saveNotice.text = ok ? qsTr("Copied") : message
+            saveNotice.ok = ok
+            saveNoticeTimer.restart()
+        }
+    }
+
     AppMenu {
         id: viewerMenu
         objectName: "imageViewerContextMenu"
@@ -395,7 +412,7 @@ Popup {
     }
 
     background: Rectangle {
-        color: AppTheme.scrimSurface
+        color: viewer.solidBackground ? "#000000" : AppTheme.scrimSurface
     }
 
     contentItem: FocusScope {
@@ -420,6 +437,10 @@ Popup {
                 event.accepted = true
             } else if (event.key === Qt.Key_F) {
                 viewer.fitView()
+                event.accepted = true
+            } else if (event.key === Qt.Key_C
+                       && (event.modifiers & Qt.ControlModifier)) {
+                viewer.copyCurrent()
                 event.accepted = true
             } else if (event.key === Qt.Key_Home) {
                 viewer.showAt(0)
@@ -616,6 +637,7 @@ Popup {
 
             Item {
                 id: viewerSpinner
+                objectName: "viewerSpinner"
                 anchors.centerIn: parent
                 implicitWidth: 34
                 implicitHeight: 34
@@ -627,7 +649,26 @@ Popup {
                          && viewer.animatedSource === "")
                         || staticImage.status === Image.Loading
                         || animatedImage.status === Image.Loading)
-                visible: running
+                property bool delayElapsed: false
+                visible: running && delayElapsed
+                function restartDelay() {
+                    delayElapsed = false
+                    if (running)
+                        delayTimer.restart()
+                    else
+                        delayTimer.stop()
+                }
+                onRunningChanged: restartDelay()
+                Timer {
+                    id: delayTimer
+                    interval: 400
+                    onTriggered: viewerSpinner.delayElapsed = viewerSpinner.running
+                }
+                Connections {
+                    target: viewer
+                    function onCurrentIndexChanged() { viewerSpinner.restartDelay() }
+                    function onClosed() { viewerSpinner.restartDelay() }
+                }
                 Rectangle {
                     anchors.fill: parent
                     radius: width / 2
@@ -1031,6 +1072,44 @@ Popup {
                         font.weight: AppTheme.weightBold
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
+                    }
+                }
+                Rectangle {
+                    width: 1; height: 22
+                    color: AppTheme.scrimBorder
+                    Layout.leftMargin: 4
+                    Layout.rightMargin: 4
+                }
+                AbstractButton {
+                    id: backgroundButton
+                    objectName: "viewerBackgroundButton"
+                    implicitWidth: 34; implicitHeight: 32
+                    focusPolicy: Qt.TabFocus
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Toggle solid black background")
+                    ToolTip.text: viewer.solidBackground
+                                  ? qsTr("Use dimmed background")
+                                  : qsTr("Use solid black background")
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 600
+                    onClicked: app.settings.imageViewerBlackBackground =
+                               !viewer.solidBackground
+                    background: Rectangle {
+                        radius: AppTheme.radiusSm
+                        color: backgroundButton.hovered
+                               ? AppTheme.scrimSurfaceRaised : "transparent"
+                        border.width: backgroundButton.visualFocus ? 2 : 0
+                        border.color: AppTheme.focusRing
+                    }
+                    contentItem: Item {
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 16; height: 16; radius: 8
+                            color: viewer.solidBackground
+                                   ? "#000000" : AppTheme.scrimSurface
+                            border.width: 1
+                            border.color: AppTheme.scrimInkMuted
+                        }
                     }
                 }
                 Rectangle {

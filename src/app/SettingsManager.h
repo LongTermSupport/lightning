@@ -290,6 +290,9 @@ class SettingsManager : public QObject
                    NOTIFY largeEmojiChanged)
     Q_PROPERTY(bool jumpToNewestOnSend READ jumpToNewestOnSend
                    WRITE setJumpToNewestOnSend NOTIFY jumpToNewestOnSendChanged)
+    Q_PROPERTY(bool imageViewerBlackBackground READ imageViewerBlackBackground
+                   WRITE setImageViewerBlackBackground
+                   NOTIFY imageViewerBlackBackgroundChanged)
     Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion
                    NOTIFY reducedMotionChanged)
 
@@ -796,6 +799,8 @@ public:
     void setLargeEmoji(bool v);
     bool jumpToNewestOnSend() const;
     void setJumpToNewestOnSend(bool v);
+    bool imageViewerBlackBackground() const;
+    void setImageViewerBlackBackground(bool v);
     bool reducedMotion() const;
     bool highContrast() const;
     void setHighContrast(bool v);
@@ -1159,6 +1164,7 @@ Q_SIGNALS:
     void timelineMessageActionsChanged();
     void largeEmojiChanged();
     void jumpToNewestOnSendChanged();
+    void imageViewerBlackBackgroundChanged();
     void reducedMotionChanged();
     void highContrastChanged();
     void underlineLinksChanged();
