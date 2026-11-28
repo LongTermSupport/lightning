@@ -777,6 +777,9 @@ private:
         QString remoteIceUfrag;
         bool iceRestarting = false;
         QList<QString> restartCandidates;
+        // mid -> offered encodings of a video section answered inactive because
+        // this build knows the codecs but cannot decode any of them.
+        QHash<QString, QStringList> declinedVideoSections;
     };
 
     Peer &peerFor(Target target)
@@ -787,6 +790,7 @@ private:
     bool ensurePeer(Target target);
     void destroyPeer(Peer &peer);
     void applyIceTo(Peer &peer);
+    void declineUndecodableVideoSections(Peer &peer);
     void renegotiatePublisher();
     void releasePublishedFd(const QString &cid);
     void awaitPublishTeardowns();

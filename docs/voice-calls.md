@@ -1544,9 +1544,13 @@ runtime; `libgstrtp` and `libgstvpx` are already required in every package, so
 nothing was added to a required-plugin list. The table of chains is
 `src/calls/ReceiveVideoCodecs.h`.
 
-* **AV1 is never answered, in any room.** livekit-client refuses to encrypt it,
+* **AV1 is never received, in any room.** livekit-client refuses to encrypt it,
   so an encrypted room cannot carry it, and an unencrypted one has the VP8
-  backup. No AV1 chain exists in the tree; none was ever run.
+  backup. No AV1 chain exists in the tree; none was ever run. A video section
+  that offers only codecs this build knows but cannot decode (AV1, or VP9 on an
+  unencrypted call) is answered `inactive` rather than refused, so the rest of
+  the subscriber session and the tile naming the codec survive. A section whose
+  codecs include one this build can receive is answered as before.
 * **livekit-client encrypts a VP9 frame whole**, with no clear header bytes
   (`FrameKind::VideoWhole`). VP8 keeps 3 or 10 and H.264 its NAL headers.
 * **`rtpvp9depay` joins a picture's spatial layers into one buffer, and each

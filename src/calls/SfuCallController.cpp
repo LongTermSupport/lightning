@@ -6054,7 +6054,8 @@ void SfuCallController::rebuildModels()
                 qCWarning(lcSfuCall)
                     << "call diagnosis: a video track is published only in"
                     << codec << "which this build cannot decode; it will not"
-                    << "be shown. track=" << key;
+                    << "be shown. track=" << key
+                    << "encrypted=" << m_roomEncrypted;
             }
         }
 
@@ -6135,8 +6136,15 @@ void SfuCallController::rebuildShareModel()
         } else {
             share.shareId = share.trackKey;
         }
-        if (share.shareId.isEmpty())
+        if (share.shareId.isEmpty()) {
+            if (!qEnvironmentVariableIsEmpty("LIGHTNING_CALL_TRACE")) {
+                qCInfo(lcSfuCall)
+                    << "call diagnosis: a screen share is announced but no "
+                       "track key was found, so no tile is built. identity="
+                    << share.ownerIdentity;
+            }
             continue;
+        }
         shares.append(share);
     }
     m_shareModel->applyShares(shares);

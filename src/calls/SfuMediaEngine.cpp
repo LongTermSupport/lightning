@@ -174,6 +174,54 @@ QString sdpCodecSummary(const QString &sdp)
     return out.isEmpty() ? QStringLiteral("<none>") : out;
 }
 
+struct OfferedVideoSection {
+    QString mid;
+    QStringList encodings;
+};
+
+QList<OfferedVideoSection> offeredVideoSections(GstSDPMessage *message)
+{
+    QList<OfferedVideoSection> out;
+    const guint medias = gst_sdp_message_medias_len(message);
+    for (guint i = 0; i < medias; ++i) {
+        const GstSDPMedia *media = gst_sdp_message_get_media(message, i);
+        if (!media || qstrcmp(gst_sdp_media_get_media(media), "video") != 0)
+            continue;
+        OfferedVideoSection section;
+        if (const gchar *mid =
+                gst_sdp_media_get_attribute_val(media, "mid")) {
+            section.mid = QString::fromUtf8(mid);
+        }
+        const guint formats = gst_sdp_media_formats_len(media);
+        for (guint f = 0; f < formats; ++f) {
+            const gchar *pt = gst_sdp_media_get_format(media, f);
+            if (!pt)
+                continue;
+            const guint attributes = gst_sdp_media_attributes_len(media);
+            for (guint a = 0; a < attributes; ++a) {
+                const GstSDPAttribute *attribute =
+                    gst_sdp_media_get_attribute(media, a);
+                if (!attribute || qstrcmp(attribute->key, "rtpmap") != 0)
+                    continue;
+                const QStringList parts =
+                    QString::fromUtf8(attribute->value ? attribute->value : "")
+                        .split(QLatin1Char(' '), Qt::SkipEmptyParts);
+                if (parts.size() < 2
+                    || parts.at(0) != QLatin1String(pt)) {
+                    continue;
+                }
+                const QString encoding =
+                    parts.at(1).section(QLatin1Char('/'), 0, 0).toUpper();
+                if (!encoding.isEmpty())
+                    section.encodings << encoding;
+            }
+        }
+        section.encodings.removeDuplicates();
+        out.append(section);
+    }
+    return out;
+}
+
 qint64 monotonicMs()
 {
     static QElapsedTimer timer = [] {
@@ -7227,6 +7275,52 @@ void SfuMediaEngine::applyRemoteDescription(Target target, const QString &kind,
         m_kindForSsrc = kinds;
     }
 
+    if (target == Target::Subscriber && kind == QLatin1String("offer")) {
+        QStringList receivable;
+        for (const auto &codec :
+             receivableVideoCodecs(m_encryptionRequired.load())) {
+            receivable << codec.encoding;
+        }
+        static const QSet<QString> known{
+            QStringLiteral("VP8"), QStringLiteral("VP9"),
+            QStringLiteral("H264"), QStringLiteral("AV1")};
+        peer.declinedVideoSections.clear();
+        for (const OfferedVideoSection &section :
+             offeredVideoSections(message)) {
+            bool anyReceivable = false;
+            bool anyKnown = false;
+            for (const QString &encoding : section.encodings) {
+                anyReceivable = anyReceivable || receivable.contains(encoding);
+                anyKnown = anyKnown || known.contains(encoding);
+            }
+            if (anyReceivable)
+                continue;
+            const QString offered = section.encodings.isEmpty()
+                ? QStringLiteral("<none>")
+                : section.encodings.join(QLatin1Char(','));
+            if (anyKnown) {
+                peer.declinedVideoSections.insert(section.mid,
+                                                  section.encodings);
+                if (!qEnvironmentVariableIsEmpty("LIGHTNING_CALL_TRACE")) {
+                    qCInfo(lcSfuMedia)
+                        << "call diagnosis: video section mid=" << section.mid
+                        << "offers only" << offered
+                        << "which this build cannot decode; answering it "
+                           "inactive so the rest of the call survives."
+                        << "encrypted=" << m_encryptionRequired.load();
+                }
+            } else if (!qEnvironmentVariableIsEmpty("LIGHTNING_CALL_TRACE")) {
+                qCInfo(lcSfuMedia)
+                    << "call diagnosis: video section mid=" << section.mid
+                    << "offers codecs this build does not know:" << offered
+                    << "— the answer will be refused."
+                    << "encrypted=" << m_encryptionRequired.load();
+            }
+        }
+    } else if (target == Target::Subscriber) {
+        peer.declinedVideoSections.clear();
+    }
+
     const GstWebRTCSDPType type = (kind == QLatin1String("offer"))
         ? GST_WEBRTC_SDP_TYPE_OFFER
         : GST_WEBRTC_SDP_TYPE_ANSWER;
@@ -7323,6 +7417,8 @@ void SfuMediaEngine::onRemoteDescriptionSet(GstPromise *promise, void *userData)
                                       line.toUtf8().constData());
         }
         if (offer) {
+            if (target == Target::Subscriber)
+                engine->declineUndecodableVideoSections(peer);
             auto *ctx = promiseCtxNew(engine, peer.webrtc, target == Target::Publisher);
             ctx->generation = generation;
             ctx->iceRestart = iceRestart;
@@ -7338,6 +7434,54 @@ void SfuMediaEngine::onRemoteDescriptionSet(GstPromise *promise, void *userData)
                 engine->renegotiatePublisher();
         }
     });
+}
+
+void SfuMediaEngine::declineUndecodableVideoSections(Peer &peer)
+{
+    if (peer.declinedVideoSections.isEmpty())
+        return;
+    GArray *transceivers = nullptr;
+    g_signal_emit_by_name(peer.webrtc, "get-transceivers", &transceivers);
+    if (!transceivers)
+        return;
+    for (guint i = 0; i < transceivers->len; ++i) {
+        auto *transceiver =
+            g_array_index(transceivers, GstWebRTCRTPTransceiver *, i);
+        if (!transceiver)
+            continue;
+        gchar *mid = nullptr;
+        g_object_get(transceiver, "mid", &mid, nullptr);
+        const QString id = QString::fromUtf8(mid ? mid : "");
+        g_free(mid);
+        const auto declined = peer.declinedVideoSections.constFind(id);
+        if (declined == peer.declinedVideoSections.cend())
+            continue;
+        QStringList capsList;
+        for (const QString &encoding : declined.value()) {
+            capsList << QStringLiteral("application/x-rtp,media=video,"
+                                       "encoding-name=%1,clock-rate=90000")
+                            .arg(encoding);
+        }
+        if (!capsList.isEmpty()) {
+            GstCaps *caps = gst_caps_from_string(
+                capsList.join(QLatin1Char(';')).toUtf8().constData());
+            if (caps) {
+                g_object_set(transceiver, "codec-preferences", caps, nullptr);
+                gst_caps_unref(caps);
+            }
+        }
+        // The answer still names the offered codec so the offer is accepted,
+        // but inactive means the SFU sends none of it.
+        g_object_set(transceiver, "direction",
+                     GST_WEBRTC_RTP_TRANSCEIVER_DIRECTION_INACTIVE, nullptr);
+        if (!qEnvironmentVariableIsEmpty("LIGHTNING_CALL_TRACE")) {
+            qCInfo(lcSfuMedia)
+                << "call diagnosis: video section mid=" << id
+                << "answered inactive; offered only"
+                << declined.value().join(QLatin1Char(','));
+        }
+    }
+    g_array_unref(transceivers);
 }
 
 void SfuMediaEngine::applyRemoteCandidate(Target target,

@@ -8,6 +8,7 @@
 
 #include <QLoggingCategory>
 #include <atomic>
+#include <utility>
 #include <QSignalSpy>
 #include <QtTest/QtTest>
 
@@ -71,6 +72,39 @@ QVariantMap sfuRow(const QString &identity, const QString &sid,
     if (disconnected)
         row.insert(QStringLiteral("state"), QStringLiteral("disconnected"));
     return row;
+}
+
+// A LiveKit subscriber offer whose only video payload is AV1.
+QString av1OnlySubscriberOffer()
+{
+    const QString transport = QStringLiteral(
+        "c=IN IP4 0.0.0.0\r\n"
+        "a=ice-ufrag:abcd\r\na=ice-pwd:0123456789012345678901234\r\n"
+        "a=setup:actpass\r\n");
+    return QStringLiteral(
+        "v=0\r\n"
+        "o=- 1 1 IN IP4 0.0.0.0\r\n"
+        "s=-\r\nt=0 0\r\n"
+        "a=group:BUNDLE 0 1 2\r\n"
+        "a=fingerprint:sha-256 %1\r\n"
+        "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n")
+        .arg(QStringList(32, QStringLiteral("AB")).join(QLatin1Char(':')))
+        + transport + QStringLiteral(
+        "a=mid:0\r\na=sctp-port:5000\r\n"
+        "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n")
+        + transport + QStringLiteral(
+        "a=mid:1\r\na=sendonly\r\na=rtcp-mux\r\n"
+        "a=rtpmap:111 opus/48000/2\r\n"
+        "a=ssrc:1000 cname:a\r\n"
+        "a=ssrc:1000 msid:PA_b|TR_audio TR_audio\r\n"
+        "a=msid:PA_b|TR_audio TR_audio\r\n"
+        "m=video 9 UDP/TLS/RTP/SAVPF 45\r\n")
+        + transport + QStringLiteral(
+        "a=mid:2\r\na=sendonly\r\na=rtcp-mux\r\n"
+        "a=rtpmap:45 AV1/90000\r\n"
+        "a=ssrc:2000 cname:b\r\n"
+        "a=ssrc:2000 msid:PA_b|TR_av1 TR_av1\r\n"
+        "a=msid:PA_b|TR_av1 TR_av1\r\n");
 }
 
 // A connected call with a real engine, an RTC membership view and keys
@@ -572,6 +606,55 @@ private slots:
                                    QStringLiteral("PA_0")});
         QCOMPARE(engine.receiveNameCountForTest(), 2);
         QVERIFY(engine.recvCryptorFor(QStringLiteral("PA_0"))->hasKey(0));
+    }
+
+    void anAv1OnlyOfferKeepsTheShareEntryAndItsNotice()
+    {
+        KeyedCall f;
+        QVariantMap track;
+        track.insert(QStringLiteral("source"), QStringLiteral("screen_share"));
+        track.insert(QStringLiteral("kind"), QStringLiteral("video"));
+        track.insert(QStringLiteral("sid"), QStringLiteral("TR_av1"));
+        track.insert(QStringLiteral("muted"), false);
+        QVariantList codecs;
+        codecs << QStringLiteral("video/AV1");
+        track.insert(QStringLiteral("codecs"), codecs);
+        QVariantList tracks;
+        tracks << track;
+        QVariantMap sharer;
+        sharer.insert(QStringLiteral("identity"), QStringLiteral("@bob:x:BDEV"));
+        sharer.insert(QStringLiteral("sid"), QStringLiteral("PA_bob"));
+        sharer.insert(QStringLiteral("tracks"), tracks);
+        f.call.ingestParticipantsForTest({sharer});
+        QCOMPARE(f.call.shareModel()->rowCount(), 1);
+        QCOMPARE(f.call.unsupportedVideoCodec(QStringLiteral("TR_av1")),
+                 QStringLiteral("AV1"));
+
+        f.engine.setTestSourceMode(true);
+        f.engine.start();
+        QSignalSpy failed(&f.engine, &SfuMediaEngine::failed);
+        QSignalSpy local(&f.engine, &SfuMediaEngine::localDescription);
+        f.engine.applyRemoteDescription(SfuMediaEngine::Target::Subscriber,
+                                        QStringLiteral("offer"),
+                                        av1OnlySubscriberOffer());
+        QString answer;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                for (const auto &emitted : std::as_const(local)) {
+                    if (emitted.at(1).toString() == QLatin1String("answer"))
+                        answer = emitted.at(2).toString();
+                }
+                return !answer.isEmpty() || !failed.isEmpty();
+            }(), 5000);
+        QCOMPARE(failed.count(), 0);
+        QVERIFY2(!answer.isEmpty(),
+                 "an AV1-only offer never produced an answer");
+        QVERIFY2(answer.contains(QLatin1String("a=inactive")),
+                 qPrintable(answer));
+        QCOMPARE(f.call.shareModel()->rowCount(), 1);
+        QCOMPARE(f.call.unsupportedVideoCodec(QStringLiteral("TR_av1")),
+                 QStringLiteral("AV1"));
+        f.engine.stop();
     }
 
     void receiveRingTraceCountsRingsAndAliases()
