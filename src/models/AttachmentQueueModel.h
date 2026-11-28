@@ -47,6 +47,7 @@ public:
         RetryableRole,
         SpoilerRole,
         SpoilerAllowedRole,
+        AltDescriptionRole,
     };
 
     struct Entry {
@@ -81,6 +82,9 @@ public:
         int posterHeight = 0;
         qint64 durationMs = 0;
         QString caption;
+        // The screen-reader description the author wrote for this image; sent
+        // as the caption when the composer has no text of its own.
+        QString altDescription;
         QString replyToEventId;
         QString threadRootId;
         bool spoiler = false;
@@ -143,6 +147,8 @@ public:
     Q_INVOKABLE void clearAll();
     Q_INVOKABLE void retryAt(int row);
     Q_INVOKABLE void setSpoilerAt(int row, bool spoiler);
+    Q_INVOKABLE QString altDescriptionAt(int row) const;
+    Q_INVOKABLE void setAltDescriptionAt(int row, const QString &text);
     bool spoilerAllowed(const Entry &entry) const;
     // A large image renders on a worker: the result is {pending, request} and
     // imageEditRendered delivers the real one.

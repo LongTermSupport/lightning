@@ -464,7 +464,9 @@ QVariantMap MessageComposer::prepareAttachmentsForSchedule(
                       ? QFileInfo(entry.localPath).fileName() : entry.fileName },
                 { QStringLiteral("threadRootId"), entry.threadRootId },
                 { QStringLiteral("replyToEventId"), entry.replyToEventId },
-                { QStringLiteral("caption"), entry.caption },
+                { QStringLiteral("caption"),
+                  entry.caption.isEmpty() && !entry.altDescription.isEmpty()
+                      ? entry.altDescription : entry.caption },
             });
         }
         m_preparingForSchedule = false;
@@ -522,7 +524,11 @@ void MessageComposer::dispatchEntry(AttachmentQueueModel::Entry &entry,
     if (entry.state != QLatin1String("queued") || !entry.sendRequested
         || entry.posterPending)
         return;
-    const QString caption = entry.caption;
+    // An authored accessible description travels as the caption when the
+    // composer carries no text of its own; the filename is never replaced.
+    const QString caption =
+        entry.caption.isEmpty() && !entry.altDescription.isEmpty()
+            ? entry.altDescription : entry.caption;
     quint64 opId = 0;
     QString sendPath;
     QByteArray sendData;

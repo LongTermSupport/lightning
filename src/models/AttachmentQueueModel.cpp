@@ -1249,6 +1249,24 @@ void AttachmentQueueModel::setSpoilerAt(int row, bool spoiler)
     updateEntry(row);
 }
 
+QString AttachmentQueueModel::altDescriptionAt(int row) const
+{
+    if (row < 0 || row >= m_entries.size())
+        return {};
+    return m_entries.at(row).altDescription;
+}
+
+void AttachmentQueueModel::setAltDescriptionAt(int row, const QString &text)
+{
+    if (row < 0 || row >= m_entries.size())
+        return;
+    Entry &entry = m_entries[row];
+    if (entry.altDescription == text)
+        return;
+    entry.altDescription = text;
+    updateEntry(row);
+}
+
 void AttachmentQueueModel::retryAt(int row)
 {
     if (row < 0 || row >= m_entries.size())
@@ -1317,6 +1335,7 @@ QVariant AttachmentQueueModel::data(const QModelIndex &index, int role) const
     case RetryableRole: return e.retryable;
     case SpoilerRole:   return e.spoiler;
     case SpoilerAllowedRole: return spoilerAllowed(e);
+    case AltDescriptionRole: return e.altDescription;
     default:            return {};
     }
 }
@@ -1336,6 +1355,7 @@ QHash<int, QByteArray> AttachmentQueueModel::roleNames() const
         { RetryableRole, "retryable" },
         { SpoilerRole,   "spoiler" },
         { SpoilerAllowedRole, "spoilerAllowed" },
+        { AltDescriptionRole, "altDescription" },
     };
 }
 

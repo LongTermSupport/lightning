@@ -945,6 +945,54 @@ private Q_SLOTS:
         QCOMPARE(decoded.pixelColor(3, 3), QColor(Qt::red));
     }
 
+    void anAccessibleDescriptionBecomesTheCaptionWhenNoTextIsTyped()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        QTemporaryDir dir;
+        composer.addAttachment(QUrl::fromLocalFile(
+            writeFile(dir, QStringLiteral("login.png"), decodablePng())));
+        auto *queue = composer.attachments();
+        QString readBack;
+        QVERIFY(QMetaObject::invokeMethod(
+            queue, "setAltDescriptionAt",
+            Q_ARG(int, 0),
+            Q_ARG(QString, QStringLiteral("A screenshot of the sign-in screen"))));
+        QVERIFY(QMetaObject::invokeMethod(
+            queue, "altDescriptionAt", Q_RETURN_ARG(QString, readBack),
+            Q_ARG(int, 0)));
+        QCOMPARE(readBack, QStringLiteral("A screenshot of the sign-in screen"));
+
+        composer.send();
+        QCOMPARE(client.fileSends, 1);
+        QCOMPARE(client.lastCaption, QStringLiteral("A screenshot of the sign-in screen"));
+        QVERIFY(client.lastFilePath.endsWith(QStringLiteral("login.png")));
+        QCOMPARE(composer.text(), QString());
+    }
+
+    void typedTextStillWinsOverTheDescription()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        composer.setSendTextAsCaption(true);
+        QTemporaryDir dir;
+        composer.addAttachment(QUrl::fromLocalFile(
+            writeFile(dir, QStringLiteral("login.png"), decodablePng())));
+        auto *queue = composer.attachments();
+        QVERIFY(QMetaObject::invokeMethod(
+            queue, "setAltDescriptionAt",
+            Q_ARG(int, 0),
+            Q_ARG(QString, QStringLiteral("A screenshot of the sign-in screen"))));
+        composer.setText(QStringLiteral("look at this"));
+        composer.send();
+        QCOMPARE(client.fileSends, 1);
+        QCOMPARE(client.lastCaption, QStringLiteral("look at this"));
+    }
+
     void editedImageKeepsThreadCaptionAndReplyRouting()
     {
         FakeClient client;
