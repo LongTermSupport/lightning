@@ -9,6 +9,7 @@ Popup {
     signal discoverRequested(string startMode)
     signal globalSearchRequested(string query)
     signal savedMessagesRequested()
+    signal scratchpadRequested()
     signal threadsRequested()
     signal returnToRoomRequested()
     signal focusFallbackRequested()
@@ -117,6 +118,15 @@ Popup {
                 keywords: "saved bookmark messages",
                 enabled: !!app.savedMessages,
                 run: function() { switcher.savedMessagesRequested() }
+            })
+        actions.push({
+                kind: "action", id: "scratchpad",
+                label: qsTr("Private scratchpad"),
+                subtitle: qsTr("Your own notes, kept on this device"),
+                iconName: "draft",
+                keywords: "scratchpad notes private unsent draft",
+                enabled: app.loggedIn,
+                run: function() { switcher.scratchpadRequested() }
             })
         actions.push({
                 kind: "action", id: "threads-activity",

@@ -343,6 +343,9 @@ class AppController : public QObject
     Q_PROPERTY(QObject* scheduledSends READ scheduledSends CONSTANT)
     Q_PROPERTY(QObject* activity READ activity CONSTANT)
     Q_PROPERTY(QObject* mediaHistory READ mediaHistory CONSTANT)
+    // The account's private scratchpad (DraftStore); the room-draft methods
+    // are plain members, so QML reaches only the scratchpad surface.
+    Q_PROPERTY(QObject* scratchpad READ scratchpad CONSTANT)
     Q_PROPERTY(CryptoBootstrapModel* cryptoBootstrap READ cryptoBootstrap CONSTANT)
     Q_PROPERTY(QVariantList sessionDevices READ sessionDevices NOTIFY sessionDevicesChanged)
     Q_PROPERTY(bool idleTrimBlocked MEMBER m_idleTrimBlocked)
@@ -582,6 +585,7 @@ public:
     TimelineModel *timeline() const;
     QAbstractItemModel *timelineView() const;
     MessageComposer *composer() const;
+    QObject *scratchpad() const { return m_draftStore.get(); }
     QObject *richComposer() const;
     MentionSuggestionModel *mentionSuggestions() const
     { return m_mentionSuggestions.get(); }

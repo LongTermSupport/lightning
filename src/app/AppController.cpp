@@ -428,6 +428,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     }
     m_draftStore   = std::make_unique<DraftStore>(this);
     m_draftStore->setSettings(m_settings.get());
+    m_draftStore->setComposer(m_composer.get());
     m_composer->setDraftStore(m_draftStore.get());
     m_mentionSuggestions = std::make_unique<MentionSuggestionModel>(this);
     m_emojiCatalog = std::make_unique<EmojiCatalog>(m_settings.get(), this);

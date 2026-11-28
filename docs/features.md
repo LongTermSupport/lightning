@@ -8,7 +8,9 @@ that file and the source win.
 **Messaging.** Live SDK timelines with replies, edits, reactions, redactions,
 mentions, typing indicators and read receipts, shown as clickable avatar chips.
 Pinned messages, polls (MSC3381), drafts that survive a room switch, and
-`@room` where your power level allows. Forward several messages to several
+`@room` where your power level allows. A private scratchpad keeps unsent
+notes on your device for the account; moving a note makes it that room's
+draft, which you review before sending. Forward several messages to several
 rooms at once and be told which copies failed. Search prefers a local index
 kept on your computer, which covers encrypted rooms as well, and offers the
 homeserver's search as an explicit choice where the server can read the room;
