@@ -151,7 +151,8 @@ class CreatePollDialogKeysTest : public QObject
                          " LayoutMirroring.childrenInherit: %1;"
                          " CreatePollDialog { id: d } }")
                          .arg(mirrored ? QStringLiteral("true")
-                                       : QStringLiteral("false")),
+                                       : QStringLiteral("false"))
+                         .toUtf8(),
                      QUrl());
         windowObj.reset(comp.create());
         QVERIFY2(windowObj, qPrintable(comp.errorString()));
