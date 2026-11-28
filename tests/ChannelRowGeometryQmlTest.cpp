@@ -17,6 +17,25 @@
 #include <algorithm>
 #include <memory>
 
+namespace {
+
+QVariant themeValue(QObject *scope, const QString &js)
+{
+    QQmlExpression e(qmlContext(scope), nullptr, js);
+    const QVariant v = e.evaluate();
+    if (e.hasError())
+        qWarning("%s", qPrintable(e.error().toString()));
+    return v;
+}
+
+QColor asColor(const QVariant &v)
+{
+    return v.metaType() == QMetaType::fromType<QColor>() ? v.value<QColor>()
+                                                         : QColor(v.toString());
+}
+
+}
+
 class ChannelRowGeometryQmlTest : public QObject
 {
     Q_OBJECT
@@ -154,6 +173,7 @@ Item {
     int fxWidth = 300;
     QString fxJoinRule;
     QString fxColorKey = QStringLiteral("!r:x");
+    bool fxRawUnread = false;
 
     struct ClassicRow {
         QStringList warnings;
@@ -233,7 +253,7 @@ Item {
                           inviterUserId: "@bk010:x"
                           identityColorKey: "%11"; network: ""; networkLabel: "%8"
                           category: "conversation"; memberCount: 3
-                          joinRule: "%10" }
+                          joinRule: "%10"; rawUnread: %12 }
         }
         delegate: RoomDelegate { width: %9 }
     }
@@ -241,7 +261,8 @@ Item {
 )").arg(unread).arg(highlight).arg(kind)
          .arg(membership, direct ? QStringLiteral("true") : QStringLiteral("false"),
               inviter)
-         .arg(fxName, fxNetworkLabel).arg(fxWidth).arg(fxJoinRule, fxColorKey);
+         .arg(fxName, fxNetworkLabel).arg(fxWidth).arg(fxJoinRule, fxColorKey)
+         .arg(fxRawUnread ? QStringLiteral("true") : QStringLiteral("false"));
         component.setData(source.toUtf8(),
                           QUrl(QStringLiteral("qrc:/classicrow.qml")));
         if (!component.errors().isEmpty()) {
@@ -1715,6 +1736,115 @@ true));
             QVERIFY(img.save(QDir(dir).filePath(
                 manage ? QStringLiteral("lobby-after-manager.png")
                        : QStringLiteral("lobby-after-member.png"))));
+        }
+    }
+
+    void anUnreadRoomNameWearsTheUnreadInkInEveryLayout()
+    {
+        const QColor mark(QStringLiteral("#A0FF98"));
+        const QString custom = QStringLiteral(
+            "AppTheme.customBase = 5;"
+            "AppTheme.customOverrides = ({ roomNameUnread: '#A0FF98' });"
+            "AppTheme.mode = 12; AppTheme.mode");
+
+        for (const bool unread : { true, false }) {
+            fxRawUnread = unread;
+            ClassicRow h;
+            const bool built = buildClassicRow(h, 0, 0, 0);
+            fxRawUnread = false;
+            QVERIFY(built);
+            QCOMPARE(themeValue(h.row, custom).toInt(), 12);
+            QCoreApplication::processEvents();
+            auto *name = h.row->findChild<QQuickItem *>(QStringLiteral("roomNameLabel"));
+            QVERIFY(name);
+            const QColor ink = name->property("color").value<QColor>();
+            if (unread)
+                QCOMPARE(ink, mark);
+            else
+                QCOMPARE(ink, themeValue(h.row, QStringLiteral("AppTheme.roomName"))
+                                  .value<QColor>());
+            QVERIFY2(unread == (ink == mark), unread ? "classic unread" : "classic read");
+        }
+
+        for (const bool unread : { true, false }) {
+            Harness h;
+            QVERIFY(build(h, QStringLiteral(R"(
+        ChannelDelegate {
+            width: 300
+            roomId: "!room:example.org"
+            channelName: "general"
+            rawUnread: %1
+        })").arg(unread ? QStringLiteral("true") : QStringLiteral("false"))));
+            QCOMPARE(themeValue(h.root, custom).toInt(), 12);
+            QCoreApplication::processEvents();
+            QQuickItem *row = h.item();
+            QVERIFY(row);
+            auto *loader = row->findChild<QQuickItem *>(QStringLiteral("channelNameLoader"));
+            QVERIFY(loader);
+            auto *name = loader->property("item").value<QQuickItem *>();
+            QVERIFY(name);
+            const QColor ink = name->property("color").value<QColor>();
+            if (unread)
+                QVERIFY2(ink == mark,
+                         qPrintable(QStringLiteral("an unread channel is %1, not the "
+                                                   "unread room name colour %2")
+                                        .arg(ink.name(), mark.name())));
+            else
+                QCOMPARE(ink, themeValue(h.root, QStringLiteral("AppTheme.channelText"))
+                                  .value<QColor>());
+        }
+    }
+
+    void theThemePreviewDrawsAnUnreadRoomInBothLayouts()
+    {
+        for (const bool channels : { false, true }) {
+            QQmlEngine engine;
+            QQmlComponent c(&engine);
+            c.setData(QStringLiteral(R"(
+import QtQuick
+import MatrixClient
+Item {
+    width: 1000
+    height: 640
+    ThemePreviewDemo {
+        objectName: "demo"
+        anchors.fill: parent
+        pal: AppTheme.paletteForTheme(5)
+        channels: %1
+    }
+}
+)").arg(channels ? QStringLiteral("true") : QStringLiteral("false")).toUtf8(),
+                      QUrl(QStringLiteral("qrc:/previewunread.qml")));
+            std::unique_ptr<QObject> owner(c.create());
+            QVERIFY2(owner, qPrintable(c.errorString()));
+            auto *root = qobject_cast<QQuickItem *>(owner.get());
+            QQuickWindow window;
+            window.resize(1000, 640);
+            root->setParentItem(window.contentItem());
+            window.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&window));
+            const QColor want = asColor(themeValue(root, QStringLiteral(
+                "AppTheme.paletteForTheme(5).roomNameUnread")));
+            const QColor read = asColor(themeValue(root, QStringLiteral(
+                channels ? "AppTheme.paletteForTheme(5).channelText"
+                         : "AppTheme.paletteForTheme(5).roomName")));
+            QVERIFY(want.isValid() && want != read);
+            int drawn = 0;
+            QList<QQuickItem *> stack{ root };
+            while (!stack.isEmpty()) {
+                QQuickItem *it = stack.takeLast();
+                stack << it->childItems();
+                if (!it->property("isThemeRegion").toBool() || !it->isVisible()
+                        || it->property("role").toString() != QLatin1String("roomNameUnread"))
+                    continue;
+                QQuickItem *text = it->parentItem();
+                QCOMPARE(text->property("color").value<QColor>(), want);
+                QCOMPARE(int(text->property("font").value<QFont>().weight()),
+                         int(QFont::Bold));
+                ++drawn;
+            }
+            QVERIFY2(drawn > 0, channels ? "the Channels preview draws no unread room"
+                                         : "the Classic preview draws no unread room");
         }
     }
 };

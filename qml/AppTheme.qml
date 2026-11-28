@@ -843,7 +843,7 @@ QtObject {
     readonly property color channelText:
         _p.channelText !== undefined ? _p.channelText : textSecondary
     readonly property color channelTextUnread:
-        _p.channelTextUnread !== undefined ? _p.channelTextUnread : text
+        _p.channelTextUnread !== undefined ? _p.channelTextUnread : roomNameUnread
     readonly property color channelSelected:
         _p.channelSelected !== undefined ? _p.channelSelected : selected
     readonly property color channelSelectedText:
