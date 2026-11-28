@@ -961,6 +961,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_locked_keyring_keeps_a_fresh_unsent_attachment_available() {
+        let store = Store::new("pending-no-key");
+        plaintext_store_with(&store.0, true).await;
+        set_key(18, &store.0, None, false);
+        let plain = SqliteStoreConfig::new(&store.0);
+        let (media, active) = open_media(&store.0, &plain).await.unwrap();
+        assert_eq!(active, Active::Legacy);
+        let OpenedMedia::Sqlite(media) = media else { panic!("the old store was not opened") };
+        assert_eq!(media.get_media_content(&request(URI)).await.unwrap().as_deref(), Some(MARKER));
+        assert!(!store.0.join(DIR_NAME).exists(), "an encrypted store was created without a key");
+        forget(18, &store.0);
+    }
+
+    #[tokio::test]
     async fn media_is_encrypted_at_rest_and_survives_a_restart() {
         let store = Store::new("at-rest");
         let plain = SqliteStoreConfig::new(&store.0);
