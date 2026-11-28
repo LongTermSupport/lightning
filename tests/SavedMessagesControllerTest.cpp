@@ -172,8 +172,14 @@ private Q_SLOTS:
         const QByteArray local = file.readAll();
         QVERIFY(local.contains("Project Alpha"));
         QVERIFY(local.contains("launch date"));
-        QCOMPARE(QFileInfo(saved.metaStorePath()).permissions(),
+        QCOMPARE(file.permissions() & (QFileDevice::ReadOwner
+                                       | QFileDevice::WriteOwner),
                  QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        QCOMPARE(file.permissions() & (QFileDevice::ReadGroup
+                                       | QFileDevice::WriteGroup
+                                       | QFileDevice::ReadOther
+                                       | QFileDevice::WriteOther),
+                 QFileDevice::Permissions{});
     }
 
     void collectionsSurviveAnotherDeviceDroppingAndReaddingTheReference()

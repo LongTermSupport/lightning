@@ -325,8 +325,12 @@ bool SavedMessagesController::writeMeta()
         m_metaError = tr("Saved message tags and notes could not be saved.");
         return false;
     }
-    QFile::setPermissions(m_metaPath,
-                          QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    QFile stored(m_metaPath);
+    if (!stored.setPermissions(QFileDevice::ReadOwner
+                               | QFileDevice::WriteOwner)) {
+        m_metaError = tr("Saved message tags and notes could not be saved.");
+        return false;
+    }
     m_metaError.clear();
     return true;
 }

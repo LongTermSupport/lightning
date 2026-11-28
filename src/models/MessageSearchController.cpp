@@ -831,8 +831,12 @@ bool MessageSearchController::writeSavedViews()
         setSavedViewsError(tr("Saved searches could not be saved."));
         return false;
     }
-    QFile::setPermissions(m_savedSearchesPath,
-                          QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    QFile stored(m_savedSearchesPath);
+    if (!stored.setPermissions(QFileDevice::ReadOwner
+                               | QFileDevice::WriteOwner)) {
+        setSavedViewsError(tr("Saved searches could not be saved."));
+        return false;
+    }
     return true;
 }
 
