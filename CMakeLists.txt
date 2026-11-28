@@ -5612,6 +5612,18 @@ if(BUILD_TESTING)
     set_tests_properties(composer-focus-shortcut-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # Runtime keyboard accessibility gate: compose, reply, edit, search,
+    # navigation, Settings and a call join/leave complete with key events
+    # alone on the real shell.
+    qt_add_executable(keyboard-journey-qml-test
+        tests/KeyboardJourneyQmlTest.cpp
+    )
+    lightning_configure_qml_test(keyboard-journey-qml-test)
+    target_include_directories(keyboard-journey-qml-test PRIVATE src)
+    add_test(NAME keyboard-journey-qml COMMAND keyboard-journey-qml-test)
+    set_tests_properties(keyboard-journey-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # Vim-style composer editing: Esc order, Normal mode never types, edits
     # and undo through the real TextArea, Enter sends.
     qt_add_executable(composer-vim-qml-test
