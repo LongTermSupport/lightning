@@ -10865,6 +10865,8 @@ Item {
                                         color: AppTheme.stormText
                                         font.weight: AppTheme.weightStrong
                                         wrapMode: Text.WordWrap
+                                        lineHeight: AppTheme.lineHeightBody
+                                        lineHeightMode: Text.ProportionalHeight
                                     }
                                     Label {
                                         Layout.fillWidth: true
