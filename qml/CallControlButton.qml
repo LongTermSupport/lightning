@@ -22,6 +22,8 @@ AbstractButton {
 
     Accessible.role: Accessible.Button
     Accessible.name: tooltip
+    // The toggled state must reach screen readers without the tooltip wording
+    Accessible.checked: root.role === "active"
 
     readonly property color _fill: {
         if (!root.enabled)
