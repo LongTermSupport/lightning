@@ -7461,6 +7461,9 @@ Item {
                 return sum
             }
             property var pendingSelection: null
+            // A vote with no echo yet: "sending" until the tally confirms it or
+            // the expiry says it may not have arrived, never a silent revert.
+            property bool votePendingFailed: false
             property bool capHintShown: false
             function echoedSelection() {
                 var ids = []
@@ -7472,6 +7475,9 @@ Item {
                 return pendingSelection !== null
                        ? pendingSelection.slice() : echoedSelection()
             }
+            function iChose(answerId) {
+                return ownSelection().indexOf(answerId) >= 0
+            }
             function sameSet(a, b) {
                 if (a.length !== b.length) return false
                 for (var i = 0; i < a.length; ++i)
@@ -7480,13 +7486,17 @@ Item {
             }
             onPollAnswersChanged: {
                 if (pendingSelection !== null
-                        && sameSet(echoedSelection(), pendingSelection))
+                        && sameSet(echoedSelection(), pendingSelection)) {
                     pendingSelection = null
+                    votePendingFailed = false
+                }
             }
             Timer {
                 id: pendingExpiry
+                objectName: "pollPendingExpiryTimer"
                 interval: 8000
-                onTriggered: pollCard.pendingSelection = null
+                onTriggered: if (pollCard.pendingSelection !== null)
+                                 pollCard.votePendingFailed = true
             }
             Timer {
                 id: capHintTimer
@@ -7514,8 +7524,19 @@ Item {
                                 ? [] : [answerId]
                 }
                 pendingSelection = selection
+                votePendingFailed = false
                 pendingExpiry.restart()
                 app.composer.votePoll(eventId, selection, pollThreadRoot)
+            }
+            function retryVote() {
+                if (!canVote || pendingSelection === null
+                        || pendingSelection.length === 0) return
+                var eventId = root.eventIdForActions()
+                if (!eventId || eventId === "") return
+                votePendingFailed = false
+                pendingExpiry.restart()
+                app.composer.votePoll(eventId, pendingSelection.slice(),
+                                      pollThreadRoot)
             }
 
             implicitWidth: 420
@@ -7589,7 +7610,7 @@ Item {
                                                   .arg(voteCount)
                             : (modelData.text || "")
                         Accessible.checkable: pollCard.canVote
-                        Accessible.checked: modelData.byMe === true
+                        Accessible.checked: pollCard.iChose(modelData.id)
                         onClicked: pollCard.toggleAnswer(modelData.id)
                         Keys.onReturnPressed: pollCard.toggleAnswer(modelData.id)
                         Keys.onSpacePressed: pollCard.toggleAnswer(modelData.id)
@@ -7611,15 +7632,15 @@ Item {
                                     width: 16; height: 16
                                     radius: pollCard.multiSelect
                                             ? AppTheme.radiusSm / 2 : 8
-                                    color: modelData.byMe === true
+                                    color: pollCard.iChose(modelData.id)
                                            ? AppTheme.accent : "transparent"
                                     border.width: 1
-                                    border.color: modelData.byMe === true
+                                    border.color: pollCard.iChose(modelData.id)
                                                   ? AppTheme.accent
                                                   : AppTheme.borderStrong
                                     Icon {
                                         anchors.centerIn: parent
-                                        visible: modelData.byMe === true
+                                        visible: pollCard.iChose(modelData.id)
                                         name: "check"
                                         size: 11
                                         color: AppTheme.accentText
@@ -7638,7 +7659,7 @@ Item {
                                 Label {
                                     visible: pollCard.showCounts
                                     text: answerRow.voteCount
-                                    color: modelData.byMe === true
+                                    color: pollCard.iChose(modelData.id)
                                            ? AppTheme.accent : AppTheme.textMuted
                                     font.pixelSize: AppTheme.scaled(12)
                                     font.weight: Font.Medium
@@ -7660,7 +7681,7 @@ Item {
                                                       parent.width * answerRow.voteShare)
                                            : 0
                                     radius: height / 2
-                                    color: modelData.byMe === true
+                                    color: pollCard.iChose(modelData.id)
                                            ? AppTheme.accent : AppTheme.accentSoft
                                     Behavior on width {
                                         enabled: !AppTheme.reducedMotion
@@ -7672,6 +7693,39 @@ Item {
                                 }
                             }
                         }
+                    }
+                }
+
+                Label {
+                    objectName: "pollVotePending"
+                    visible: pollCard.canVote && pollCard.pendingSelection !== null
+                             && !pollCard.votePendingFailed && !pollCard.pollEnded
+                    text: qsTr("Recording your vote…")
+                    color: AppTheme.textMuted
+                    font.pixelSize: AppTheme.scaled(11)
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                }
+
+                RowLayout {
+                    visible: pollCard.canVote && pollCard.votePendingFailed
+                             && !pollCard.pollEnded
+                    spacing: 6
+                    Layout.fillWidth: true
+                    Label {
+                        objectName: "pollVoteFailed"
+                        text: qsTr("Your vote may not have been sent.")
+                        color: AppTheme.warning
+                        font.pixelSize: AppTheme.scaled(11)
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                    }
+                    AppButton {
+                        objectName: "pollVoteRetry"
+                        storm: true
+                        text: qsTr("Retry")
+                        Accessible.name: qsTr("Retry sending your vote")
+                        onClicked: pollCard.retryVote()
                     }
                 }
 

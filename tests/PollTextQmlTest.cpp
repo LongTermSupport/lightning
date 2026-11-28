@@ -419,6 +419,160 @@ private Q_SLOTS:
         QCOMPARE(own(), QStringList{QStringLiteral("a2")});
     }
 
+    struct ResponseRecorder : MockMatrixClient {
+        int calls = 0;
+        QStringList lastAnswers;
+        QString lastEventId;
+        QString lastThreadRoot;
+        void sendPollResponse(const QString &roomId, const QString &threadRootId,
+                              const QString &pollStartEventId,
+                              const QStringList &answerIds) override
+        {
+            Q_UNUSED(roomId);
+            ++calls;
+            lastThreadRoot = threadRootId;
+            lastEventId = pollStartEventId;
+            lastAnswers = answerIds;
+        }
+    };
+
+    struct ClientGuard {
+        AppController &a;
+        ~ClientGuard() { a.composer()->setClient(nullptr); }
+    };
+
+    void loadPollDelegate(QQmlApplicationEngine &engine, QQuickWindow &window,
+                          QQuickItem **root, AppController &app,
+                          ResponseRecorder &recorder, int maxSelections = 1)
+    {
+        app.composer()->setClient(&recorder);
+        QVariantMap fixture = pollFixture();
+        fixture.insert(QStringLiteral("pollMaxSelections"), maxSelections);
+        engine.rootContext()->setContextProperty(QStringLiteral("app"), &app);
+        engine.rootContext()->setContextProperty(QStringLiteral("model"),
+                                                 fixture);
+        QSignalSpy created(&engine, &QQmlApplicationEngine::objectCreated);
+        engine.loadFromModule(QStringLiteral("MatrixClient"),
+                              QStringLiteral("MessageDelegate"));
+        QVERIFY(!created.isEmpty() || created.wait(kSignalTimeoutMs));
+        *root = qobject_cast<QQuickItem *>(
+            created.at(0).at(0).value<QObject *>());
+        QVERIFY2(*root, "MessageDelegate did not load");
+        window.resize(720, 600);
+        (*root)->setParentItem(window.contentItem());
+        (*root)->setWidth(640);
+        window.show();
+        settle();
+        QQuickItem *card = findVisual(*root, QStringLiteral("pollCard"));
+        QVERIFY2(card && card->property("canVote").toBool(),
+                 "the mock composer must allow voting for this test to mean "
+                 "anything");
+    }
+
+    void aPendingVoteIsCheckedAndAnnouncedBeforeTheEchoArrives()
+    {
+        AppController app(AppController::MockBackend);
+        ClientGuard guard{app};
+        Q_UNUSED(guard);
+        ResponseRecorder recorder;
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *root = nullptr;
+        loadPollDelegate(engine, window, &root, app, recorder);
+        if (!root)
+            return;
+
+        QQuickItem *card = findVisual(root, QStringLiteral("pollCard"));
+        QVERIFY(QMetaObject::invokeMethod(
+            card, "toggleAnswer", Q_ARG(QVariant, QStringLiteral("a1"))));
+
+        QQuickItem *a1 = nullptr;
+        QList<QQuickItem *> answerRows;
+        findAllVisual(root, QStringLiteral("pollAnswer"), answerRows);
+        for (QQuickItem *row : std::as_const(answerRows)) {
+            const QVariantMap md = row->property("modelData").toMap();
+            QQmlExpression ex(qmlContext(row), row,
+                              QStringLiteral("Accessible.checked"));
+            if (md.value(QStringLiteral("id")).toString() == QLatin1String("a1")) {
+                a1 = row;
+            } else {
+                QVERIFY2(!ex.hasError(),
+                         qPrintable(ex.error().toString()));
+                QVERIFY2(!ex.evaluate().toBool(),
+                         "an unselected answer reads as checked");
+            }
+        }
+        QVERIFY2(a1, "no a1 poll answer row");
+        QQmlExpression ex(qmlContext(a1), a1, QStringLiteral("Accessible.checked"));
+        QVERIFY2(!ex.hasError(), qPrintable(ex.error().toString()));
+        QVERIFY2(ex.evaluate().toBool(),
+                 "the pending vote is not Accessible.checked before the echo");
+
+        QQuickItem *pending = findVisual(root, QStringLiteral("pollVotePending"));
+        QVERIFY2(pending && pending->isVisible(),
+                 "a pending vote showed no submitting state");
+
+        // The served tally must not change: the vote is not counted yet.
+        QVariant own;
+        QMetaObject::invokeMethod(card, "ownSelection",
+                                  Q_RETURN_ARG(QVariant, own));
+        QCOMPARE(own.toStringList(), QStringList{QStringLiteral("a1")});
+        QCOMPARE(recorder.calls, 1);
+        QCOMPARE(recorder.lastAnswers, QStringList{QStringLiteral("a1")});
+    }
+
+    void aTimedOutVoteKeepsTheRequestedChoiceAndOffersARetry()
+    {
+        AppController app(AppController::MockBackend);
+        ClientGuard guard{app};
+        Q_UNUSED(guard);
+        ResponseRecorder recorder;
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *root = nullptr;
+        loadPollDelegate(engine, window, &root, app, recorder);
+        if (!root)
+            return;
+
+        QQuickItem *card = findVisual(root, QStringLiteral("pollCard"));
+        QVERIFY(QMetaObject::invokeMethod(
+            card, "toggleAnswer", Q_ARG(QVariant, QStringLiteral("a1"))));
+
+        auto *timer = card->findChild<QObject *>(
+            QStringLiteral("pollPendingExpiryTimer"));
+        QVERIFY2(timer, "no pollPendingExpiryTimer");
+        QVERIFY(QMetaObject::invokeMethod(timer, "trigger"));
+        settle();
+
+        QQuickItem *failed = findVisual(root, QStringLiteral("pollVoteFailed"));
+        QVERIFY2(failed && failed->isVisible(),
+                 "a timed-out vote became indistinguishable from an "
+                 "unselected one");
+        QQuickItem *retry = findVisual(root, QStringLiteral("pollVoteRetry"));
+        QVERIFY2(retry && retry->isVisible(), "a timed-out vote offered no retry");
+
+        // The requested choice stays the reported state, not an empty one.
+        QList<QQuickItem *> answerRows;
+        findAllVisual(root, QStringLiteral("pollAnswer"), answerRows);
+        for (QQuickItem *row : std::as_const(answerRows)) {
+            const QVariantMap md = row->property("modelData").toMap();
+            QQmlExpression ex(qmlContext(row), row,
+                              QStringLiteral("Accessible.checked"));
+            QCOMPARE(ex.evaluate().toBool(),
+                     md.value(QStringLiteral("id")).toString()
+                         == QLatin1String("a1"));
+        }
+
+        const int before = recorder.calls;
+        QVERIFY(QMetaObject::invokeMethod(card, "retryVote"));
+        QCOMPARE(recorder.calls, before + 1);
+        QCOMPARE(recorder.lastAnswers, QStringList{QStringLiteral("a1")});
+        QQuickItem *pending = findVisual(root, QStringLiteral("pollVotePending"));
+        QVERIFY2(pending && pending->isVisible(),
+                 "a retried vote did not go back to the submitting state");
+        QVERIFY(!findVisual(root, QStringLiteral("pollVoteFailed"))->isVisible());
+    }
+
     void aPollRowNeverRaisesALinkPreview()
     {
         struct PreviewClient : MockMatrixClient {
