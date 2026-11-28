@@ -655,12 +655,14 @@ private Q_SLOTS:
         QCOMPARE(composer.text(), QStringLiteral("secret child reply"));
         QCOMPARE(composer.sendThreadRootId(), QStringLiteral("$root"));
         QCOMPARE(composer.replyingToEventId(), QStringLiteral("$child"));
+        QCOMPARE(store.load(kEncryptedRoom)
+                     .value(QStringLiteral("text"))
+                     .toString(),
+                 QStringLiteral("secret child reply"));
+        QVERIFY(settings.roomDraft(kEncryptedRoom).isEmpty());
 
         store.clearMemoryDrafts();
-        composer.setRoomId(kPlainRoom);
-        composer.setRoomId(kEncryptedRoom);
-        QVERIFY(composer.text().isEmpty());
-        QVERIFY(composer.sendThreadRootId().isEmpty());
+        QVERIFY(store.load(kEncryptedRoom).isEmpty());
     }
 
     void mentionInsertionRearmsTheDraftDebounce()
