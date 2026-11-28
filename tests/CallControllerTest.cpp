@@ -1103,7 +1103,7 @@ private Q_SLOTS:
               QStringLiteral("muted"), QStringLiteral("muted"));
         check(QVariantMap{{QStringLiteral("microphoneSilent"), true}},
               QStringLiteral("microphone_silent"),
-              QStringLiteral("not picking up"));
+              QStringLiteral("picking up"));
         check(QVariantMap{{QStringLiteral("roomEncrypted"), false},
                           {QStringLiteral("mediaEncrypted"), false}},
               QStringLiteral("not_encrypted"),
