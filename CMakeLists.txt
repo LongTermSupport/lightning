@@ -2272,6 +2272,8 @@ if(BUILD_TESTING)
         tests/SettingsSessionTest.cpp
         src/app/SettingsManager.h
         src/app/SettingsManager.cpp
+        src/settings/SettingsPortable.h
+        src/settings/SettingsPortable.cpp
         src/media/MediaVisibilityStore.h
         src/media/MediaVisibilityStore.cpp
         src/storage/SecretStore.h
@@ -2279,7 +2281,7 @@ if(BUILD_TESTING)
         src/storage/PortableMode.cpp
     )
     target_include_directories(settings-session-test PRIVATE src)
-    target_link_libraries(settings-session-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(settings-session-test PRIVATE Qt6::Core Qt6::Gui Qt6::Test)
     # The preview-default case reads docs/privacy.md: the code default and the
     # published promise must move together.
     target_compile_definitions(settings-session-test PRIVATE
