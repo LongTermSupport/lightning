@@ -909,10 +909,10 @@ QVariantMap SettingsSyncController::applyImport()
         }
     }
 
-    const QList<Change> changed = diff(before, parsed.doc.settings);
-    const int changedCount = int(changed.size());
+    const QList<Change> appliedChanges = diff(before, parsed.doc.settings);
+    const int changedCount = int(appliedChanges.size());
     QVariantMap undoSettings;
-    for (const Change &c : changed)
+    for (const Change &c : appliedChanges)
         undoSettings.insert(c.name, c.from);
 
     m_applying = true;
