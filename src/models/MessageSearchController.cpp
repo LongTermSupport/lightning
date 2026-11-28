@@ -210,7 +210,10 @@ void MessageSearchController::setClient(MatrixClient *client)
     Q_EMIT indexingChanged();
     m_backgroundIndex.stop();
     m_backgroundIndexSpent = false;
-    m_backlinkOp = 0;
+    m_backlinkOps.clear();
+    m_backlinkPending = 0;
+    m_backlinkAnyOk = false;
+    m_backlinkRaw.clear();
     m_backlinkRoomId.clear();
     m_backlinkEventId.clear();
     m_backlinkState = QStringLiteral("idle");
@@ -823,6 +826,7 @@ bool MessageSearchController::writeSavedViews()
     }
     QSaveFile file(m_savedSearchesPath);
     if (!file.open(QIODevice::WriteOnly)
+        || !file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)
         || file.write(payload) != payload.size() || !file.commit()) {
         setSavedViewsError(tr("Saved searches could not be saved."));
         return false;
@@ -972,45 +976,66 @@ void MessageSearchController::findBacklinks(const QString &roomId,
     m_backlinkEventId = eventId;
     m_backlinks.clear();
     m_backlinksTruncated = false;
-    m_backlinkOp = 0;
+    m_backlinkOps.clear();
+    m_backlinkPending = 0;
+    m_backlinkAnyOk = false;
+    m_backlinkRaw.clear();
     if (!m_client || !localAvailable() || eventId.size() < m_minLocalChars) {
         m_backlinkState = QStringLiteral("unavailable");
         Q_EMIT backlinksChanged();
         return;
     }
+    // Raw permalinks and links whose ids are percent-encoded do not share a
+    // token, so both forms are asked for and merged.
+    QStringList queries{ eventId };
+    const QString encoded =
+        QString::fromLatin1(QUrl::toPercentEncoding(eventId));
+    if (encoded != eventId)
+        queries.append(encoded);
     m_backlinkState = QStringLiteral("loading");
     Q_EMIT backlinksChanged();
-    const quint64 op = m_client->localSearch(eventId, QString(),
-                                             kMaxBacklinkRows, 0);
-    if (op == 0) {
+    for (const QString &query : std::as_const(queries)) {
+        const quint64 op = m_client->localSearch(query, QString(),
+                                                 kMaxBacklinkRows, 0);
+        if (op == 0)
+            continue;
+        m_backlinkOps.insert(op);
+        ++m_backlinkPending;
+    }
+    if (m_backlinkPending == 0) {
         m_backlinkState = QStringLiteral("error");
         Q_EMIT backlinksChanged();
-        return;
     }
-    m_backlinkOp = op;
 }
 
 void MessageSearchController::onBacklinkSearchFinished(
     quint64 opId, bool ok, const QString &category, int minChars,
     const QVariantList &results)
 {
-    if (opId == 0 || opId != m_backlinkOp)
+    if (opId == 0)
         return;
     Q_UNUSED(category);
-    m_backlinkOp = 0;
     if (minChars > 0 && minChars != m_minLocalChars) {
         m_minLocalChars = minChars;
         Q_EMIT stateChanged();
     }
-    if (!ok) {
+    m_backlinkPending = qMax(0, m_backlinkPending - 1);
+    if (ok) {
+        m_backlinkAnyOk = true;
+        m_backlinksTruncated = m_backlinksTruncated
+            || results.size() >= kMaxBacklinkRows;
+        m_backlinkRaw.append(results);
+    }
+    if (m_backlinkPending > 0)
+        return;
+    if (!m_backlinkAnyOk) {
         m_backlinkState = QStringLiteral("error");
         Q_EMIT backlinksChanged();
         return;
     }
-    m_backlinksTruncated = results.size() >= kMaxBacklinkRows;
     QVariantList out;
     QSet<QString> seen;
-    for (const QVariant &value : results) {
+    for (const QVariant &value : std::as_const(m_backlinkRaw)) {
         QVariantMap row = value.toMap();
         const QString roomId = row.value(QStringLiteral("roomId")).toString();
         const QString eventId = row.value(QStringLiteral("eventId")).toString();
@@ -1039,7 +1064,10 @@ void MessageSearchController::onBacklinkSearchFinished(
 
 void MessageSearchController::clearBacklinks()
 {
-    m_backlinkOp = 0;
+    m_backlinkOps.clear();
+    m_backlinkPending = 0;
+    m_backlinkAnyOk = false;
+    m_backlinkRaw.clear();
     m_backlinkRoomId.clear();
     m_backlinkEventId.clear();
     m_backlinkState = QStringLiteral("idle");
@@ -1052,7 +1080,7 @@ void MessageSearchController::onLocalSearchFinished(
     quint64 opId, bool ok, const QString &category, int minChars,
     const QVariantList &results)
 {
-    if (opId != 0 && opId == m_backlinkOp) {
+    if (opId != 0 && m_backlinkOps.remove(opId)) {
         onBacklinkSearchFinished(opId, ok, category, minChars, results);
         return;
     }

@@ -322,7 +322,10 @@ private:
     QString m_backlinkState = QStringLiteral("idle");
     QVariantList m_backlinks;
     bool m_backlinksTruncated = false;
-    quint64 m_backlinkOp = 0;
+    QSet<quint64> m_backlinkOps;
+    int m_backlinkPending = 0;
+    bool m_backlinkAnyOk = false;
+    QVariantList m_backlinkRaw;
     QTimer m_backgroundIndex;
     /// Once per sign-in lifecycle: set when the background pass was asked
     /// for, or when this lifecycle must not ask (the index was cleared).

@@ -320,6 +320,7 @@ bool SavedMessagesController::writeMeta()
     }
     QSaveFile file(m_metaPath);
     if (!file.open(QIODevice::WriteOnly)
+        || !file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)
         || file.write(payload) != payload.size() || !file.commit()) {
         m_metaError = tr("Saved message tags and notes could not be saved.");
         return false;
