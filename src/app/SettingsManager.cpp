@@ -176,6 +176,7 @@ constexpr auto kAccountSyncToken    = "syncToken";
 constexpr auto kAccountStoreSlug    = "storeSlug";
 constexpr auto kAccountIndexAllOffer = "indexAllOffer";
 constexpr auto kAccountLastRoom = "lastRoom";
+constexpr auto kAccountLastRooms = "lastRoomByScope";
 constexpr auto kAccountKeepRunning  = "keepRunning";
 constexpr auto kAccountLastLiveAt   = "lastLiveAt";
 constexpr auto kAccountNetworkRoute = "networkRoute";
@@ -656,6 +657,43 @@ void SettingsManager::setLastOpenedRoom(const QString &userId,
         m_store->remove(key);
     else
         m_store->setValue(key, roomId);
+    m_store->sync();
+}
+
+QString SettingsManager::lastOpenedRoomInScope(const QString &userId,
+                                               const QString &scopeId) const
+{
+    const QString slug = slugForSavedAccount(userId);
+    if (slug.isEmpty())
+        return {};
+    return m_store->value(accountKey(slug, kAccountLastRooms))
+        .toMap()
+        .value(scopeId)
+        .toString();
+}
+
+void SettingsManager::setLastOpenedRoomInScope(const QString &userId,
+                                               const QString &scopeId,
+                                               const QString &roomId)
+{
+    const QString slug = slugForSavedAccount(userId);
+    if (slug.isEmpty())
+        return;
+    const QString key = accountKey(slug, kAccountLastRooms);
+    QVariantMap rooms = m_store->value(key).toMap();
+    if (roomId.isEmpty()) {
+        if (!rooms.contains(scopeId))
+            return;
+        rooms.remove(scopeId);
+    } else {
+        if (rooms.value(scopeId).toString() == roomId)
+            return;
+        rooms.insert(scopeId, roomId);
+    }
+    if (rooms.isEmpty())
+        m_store->remove(key);
+    else
+        m_store->setValue(key, rooms);
     m_store->sync();
 }
 

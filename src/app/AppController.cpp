@@ -1345,6 +1345,10 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 if (wanted != rooms.cend()) {
                     const QString target = std::exchange(m_restoreRoomId, {});
                     qCInfo(lcApp) << "reopening the last room for this account";
+                    // A restore must not claim the room for whatever Space
+                    // scope happens to be active.
+                    const QScopedValueRollback restoring(
+                        m_reopeningRestoredRoom, true);
                     openRoom(target);
                 }
             }
@@ -4612,8 +4616,14 @@ void AppController::setCurrentRoomId(const QString &roomId)
         m_restoreRoomId.clear();
         if (!m_accountSwitching)
             m_quickSwitcher->noteVisited(roomId);
-        if (m_settings && m_client && !m_accountSwitching && !m_screenshotDemo)
-            m_settings->setLastOpenedRoom(m_client->currentUserId(), roomId);
+        if (m_settings && m_client && !m_accountSwitching && !m_screenshotDemo) {
+            const QString uid = m_client->currentUserId();
+            m_settings->setLastOpenedRoom(uid, roomId);
+            if (!m_reopeningRestoredRoom)
+                m_settings->setLastOpenedRoomInScope(
+                    uid, m_spaces ? m_spaces->activeSpaceId() : QString(),
+                    roomId);
+        }
     }
     if (!m_roomHistoryNavigating)
         m_roomHistory.visit(roomId);
@@ -5323,6 +5333,34 @@ void AppController::openSpaceHome(const QString &spaceId)
         m_spaces->setActiveSpaceId(spaceId);
     if (!m_currentRoomId.isEmpty())
         setCurrentRoomId(QString());
+}
+
+void AppController::openSpace(const QString &spaceId)
+{
+    if (!m_spaces)
+        return;
+    if (m_spaces->activeSpaceId() == spaceId) {
+        // The active tile pressed again keeps today's behaviour: an overview
+        // for Home and real Spaces, nothing for the pseudo selections.
+        if (spaceId.isEmpty() || SpaceManager::isRealSpaceId(spaceId))
+            openSpaceHome(spaceId);
+        return;
+    }
+    m_spaces->setActiveSpaceId(spaceId);
+    const QString remembered =
+        m_settings && m_client && !m_accountSwitching && !m_screenshotDemo
+            ? m_settings->lastOpenedRoomInScope(m_client->currentUserId(),
+                                                spaceId)
+            : QString();
+    if (!remembered.isEmpty()) {
+        const RoomInfo info = m_client->roomInfo(remembered);
+        if (!info.id.isEmpty() && info.membership == RoomInfo::Joined) {
+            openRoom(remembered);
+            return;
+        }
+    }
+    if (SpaceManager::isRealSpaceId(spaceId))
+        openSpaceHome(spaceId);
 }
 
 void AppController::setSpaceMuted(const QString &spaceId, bool mute)
