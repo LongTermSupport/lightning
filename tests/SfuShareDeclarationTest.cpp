@@ -33,6 +33,11 @@ public:
     {
         calls << QStringLiteral("backup:") + cid + QLatin1Char('+') + backupCid;
     }
+    void sfuMuteTrack(const QString &sid, bool muted) override
+    {
+        mutes.append(qMakePair(sid, muted));
+    }
+    QList<QPair<QString, bool>> mutes;
     void sfuLocalDescriptionFor(quint64, int, const QString &kind,
                                 const QString &target, const QString &) override
     {
@@ -437,6 +442,150 @@ private slots:
                                  10000);
         QVERIFY2(client.calls.first().startsWith(QLatin1String("add:")),
                  qPrintable(client.calls.join(QLatin1Char(' '))));
+        engine.stop();
+    }
+
+    void aPortalShareReportsTheNegotiatedPointerAndBoundary_data()
+    {
+        QTest::addColumn<uint>("cursorMode");
+        QTest::addColumn<uint>("sourceType");
+        QTest::addColumn<bool>("pointer");
+        QTest::addColumn<QString>("boundary");
+        QTest::newRow("embedded monitor")
+            << uint(ScreenCastPortal::EmbeddedCursor)
+            << uint(ScreenCastPortal::Monitor) << true
+            << QStringLiteral("display");
+        QTest::newRow("hidden window")
+            << uint(ScreenCastPortal::HiddenCursor)
+            << uint(ScreenCastPortal::Window) << false
+            << QStringLiteral("window");
+        QTest::newRow("metadata monitor")
+            << uint(ScreenCastPortal::MetadataCursor)
+            << uint(ScreenCastPortal::Monitor) << false
+            << QStringLiteral("display");
+        QTest::newRow("unknown source")
+            << uint(ScreenCastPortal::EmbeddedCursor) << 0u << true
+            << QString();
+    }
+
+    void aPortalShareReportsTheNegotiatedPointerAndBoundary()
+    {
+        QFETCH(uint, cursorMode);
+        QFETCH(uint, sourceType);
+        QFETCH(bool, pointer);
+        QFETCH(QString, boundary);
+        useHardware(false);
+        DeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        ScreenCastPortal portal;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setScreenCastPortal(&portal);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+
+        QVERIFY(!call.screenSharePointerVisible());
+        QVERIFY(call.screenShareBoundary().isEmpty());
+        portal.setNegotiatedForTest(cursorMode, sourceType);
+        Q_EMIT portal.ready(0, -1, std::nullopt);
+        QVERIFY(call.screenSharing());
+        QCOMPARE(call.screenSharePointerVisible(), pointer);
+        QCOMPARE(call.screenShareBoundary(), boundary);
+
+        call.stopScreenShare();
+        QVERIFY(!call.screenSharePointerVisible());
+        QVERIFY(call.screenShareBoundary().isEmpty());
+        engine.stop();
+    }
+
+    void aDirectDisplayShareSaysThePointerIsInThePicture()
+    {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+        QSKIP("the display-rectangle capture is the X11 lane");
+#else
+        useHardware(false);
+        DeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+
+        QVERIFY(call.startScreenShare(0, -1, 0, QRect(10, 20, 640, 480)));
+        QVERIFY(call.screenSharePointerVisible());
+        QCOMPARE(call.screenShareBoundary(), QStringLiteral("display"));
+        call.stopScreenShare();
+
+        QVERIFY(call.startScreenShare(-1, -1, 0x1234, {}));
+        QVERIFY2(!call.screenSharePointerVisible(),
+                 "a window capture has no pointer in it");
+        QCOMPARE(call.screenShareBoundary(), QStringLiteral("window"));
+        call.stopScreenShare();
+        QVERIFY(!call.screenSharePointerVisible());
+        engine.stop();
+#endif
+    }
+
+    void aPauseMutesThePublishedShotAndResumeUnmutes()
+    {
+        useHardware(false);
+        DeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+
+        QVERIFY(call.startScreenShare(0));
+        QTRY_VERIFY_WITH_TIMEOUT(!client.calls.isEmpty(), 10000);
+        const QString cid = client.calls.first().mid(4);
+        Q_EMIT client.sfuTrackPublished(cid, QStringLiteral("TR_SCREEN"));
+
+        QSignalSpy changed(&call, &SfuCallController::mediaStateChanged);
+        call.setScreenSharePaused(true);
+        QVERIFY(call.screenSharePaused());
+        QVERIFY(changed.size() > 0);
+        QCOMPARE(client.mutes.last(),
+                 qMakePair(QStringLiteral("TR_SCREEN"), true));
+
+        call.setScreenSharePaused(false);
+        QVERIFY(!call.screenSharePaused());
+        QCOMPARE(client.mutes.last(),
+                 qMakePair(QStringLiteral("TR_SCREEN"), false));
+
+        call.setScreenSharePaused(true);
+        call.stopScreenShare();
+        QVERIFY(!call.screenSharePaused());
+        engine.stop();
+    }
+
+    void aPauseBeforeTheTrackIsPublishedStillSilencesIt()
+    {
+        useHardware(false);
+        DeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+
+        QVERIFY(call.startScreenShare(0));
+        QTRY_VERIFY_WITH_TIMEOUT(!client.calls.isEmpty(), 10000);
+        const QString cid = client.calls.first().mid(4);
+        call.setScreenSharePaused(true);
+        QVERIFY(client.mutes.isEmpty());
+        Q_EMIT client.sfuTrackPublished(cid, QStringLiteral("TR_SCREEN"));
+        QCOMPARE(client.mutes.last(),
+                 qMakePair(QStringLiteral("TR_SCREEN"), true));
+        call.stopScreenShare();
         engine.stop();
     }
 

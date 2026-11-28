@@ -59,6 +59,12 @@ class SfuCallController : public QObject
     Q_PROPERTY(bool screenSharing READ screenSharing NOTIFY mediaStateChanged)
     Q_PROPERTY(bool screenShareStarting READ screenShareStarting
                    NOTIFY mediaStateChanged)
+    Q_PROPERTY(bool screenSharePaused READ screenSharePaused
+                   NOTIFY mediaStateChanged)
+    Q_PROPERTY(bool screenSharePointerVisible READ screenSharePointerVisible
+                   NOTIFY mediaStateChanged)
+    Q_PROPERTY(QString screenShareBoundary READ screenShareBoundary
+                   NOTIFY mediaStateChanged)
     Q_PROPERTY(bool shareAudioEnabled READ shareAudioEnabled
                    WRITE setShareAudioEnabled NOTIFY mediaStateChanged)
     Q_PROPERTY(bool shareAudioSupported READ shareAudioSupported
@@ -167,6 +173,10 @@ public:
     bool cameraOn() const { return m_cameraOn; }
     bool screenSharing() const { return m_screenSharing; }
     bool screenShareStarting() const;
+    bool screenSharePaused() const { return m_screenSharePaused; }
+    bool screenSharePointerVisible() const;
+    /// "window" or "display"; empty while nothing is being shared.
+    QString screenShareBoundary() const;
     bool shareAudioEnabled() const { return m_shareAudioMode != 0; }
     void setShareAudioEnabled(bool on);
     bool shareAudioSupported() const;
@@ -352,6 +362,8 @@ public:
                                       quint64 windowHandle = 0,
                                       const QRect &captureRect = {});
     Q_INVOKABLE void stopScreenShare();
+    Q_INVOKABLE void toggleScreenSharePaused();
+    Q_INVOKABLE void setScreenSharePaused(bool paused);
     void applyShareQualityToLiveShare();
     Q_INVOKABLE void setHandRaised(bool raised);
     Q_INVOKABLE void toggleHandRaised();
@@ -625,7 +637,10 @@ private Q_SLOTS:
 
 private:
     bool startScreenShareWithTarget(int nodeId, int pipewireFd, quint64 windowHandle,
-                                    const QRect &captureRect, std::optional<quint64> serial);
+                                    const QRect &captureRect, std::optional<quint64> serial,
+                                    bool viaPortal = false);
+    void applyScreenSharePauseToTrack();
+    void applyShareAudioMuteState();
     bool populateLinuxDisplaySources();
     static QVariantList
     windowShareRows(const QList<lightning::wincap::WindowInfo> &windows);
@@ -667,6 +682,9 @@ private:
     int m_shareNodeId = -1;
     quint64 m_shareWindowHandle = 0;
     QRect m_shareCaptureRect;
+    bool m_screenSharePaused = false;
+    bool m_sharePointerIncluded = false;
+    QString m_shareBoundary;
     bool m_transportEverConnected = false;
     QHash<int, QString> m_transportStates;
     bool m_resumeSnapshotPending = false;

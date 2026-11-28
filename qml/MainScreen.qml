@@ -255,6 +255,16 @@ Item {
                 app.groupCall.requestScreenShare()
         }
     }
+    Shortcut {
+        sequences: {
+            var _rev = app.shortcuts.bindingRevision
+            return [app.shortcuts.sequenceFor("call.toggleScreenSharePause")]
+        }
+        onActivated: {
+            if (app.groupCall.active && app.groupCall.screenSharing)
+                app.groupCall.toggleScreenSharePaused()
+        }
+    }
 
     Shortcut {
         sequences: {

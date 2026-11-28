@@ -315,6 +315,20 @@ Rectangle {
                             app.groupCall.requestScreenShare()
                     }
                 }
+                CallControlButton {
+                    objectName: "callBarSharePauseButton"
+                    visible: app.groupCall.screenSharing
+                    iconName: app.groupCall.screenSharePaused
+                              ? "play_arrow" : "pause"
+                    role: app.groupCall.screenSharePaused
+                          ? "active" : "neutral"
+                    diameter: root.controlDiameter
+                    glyphSize: root.controlGlyph
+                    tooltip: app.groupCall.screenSharePaused
+                             ? qsTr("Resume sharing the screen")
+                             : qsTr("Pause sharing the screen")
+                    onClicked: app.groupCall.toggleScreenSharePaused()
+                }
                 AbstractButton {
                     id: shareChevron
                     objectName: "callBarShareOptionsChevron"
