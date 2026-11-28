@@ -463,10 +463,10 @@ Rectangle {
                             }
                         }
                     }
-                    TapHandler {
+                    MouseArea {
+                        anchors.fill: parent
                         acceptedButtons: Qt.RightButton
-                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                        onTapped: resultMenu.popup()
+                        onClicked: resultMenu.popup()
                     }
                     AppMenu {
                         id: resultMenu

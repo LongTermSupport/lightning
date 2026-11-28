@@ -10973,12 +10973,11 @@ false);
         QTest::mouseClick(&window, Qt::RightButton, Qt::NoModifier,
                           row->mapToScene(QPointF(row->width() / 2,
                                                  row->height() / 2)).toPoint());
-        QObject *menu = nullptr;
-        QTRY_VERIFY_WITH_TIMEOUT(
-            (menu = root->findChild<QObject *>(
-                 QStringLiteral("roomSearchResultMenu"))) != nullptr
-                && menu->property("visible").toBool(), 2000);
-        auto *viewInChat = root->findChild<QObject *>(
+        QObject *menu = row->findChild<QObject *>(
+            QStringLiteral("roomSearchResultMenu"));
+        QVERIFY2(menu, "the result row has no context menu");
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("opened").toBool(), 2000);
+        auto *viewInChat = menu->findChild<QObject *>(
             QStringLiteral("roomSearchResultViewInChat"));
         QVERIFY2(viewInChat, "the result has no View in chat item");
         QCOMPARE(viewInChat->property("text").toString(),
