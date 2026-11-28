@@ -10870,7 +10870,7 @@ false);
         QQuickWindow window;
         QQuickItem *timeline = nullptr;
         QQuickItem *root = paneWithEvents(controller, engine, window, roomId,
-                                          events, 50, 600, &timeline);
+                                          events, 0, 600, &timeline);
         QVERIFY(root != nullptr);
         auto *mock = controller.findChild<MockMatrixClient *>();
         QVERIFY(mock != nullptr);
@@ -10913,6 +10913,10 @@ false);
         controller.messageSearch()->search();
         QTRY_COMPARE(controller.messageSearch()->rowCount({}), 1);
         QCOMPARE(controller.timeline()->rowForStableId(older.eventId), -1);
+        // Re-arm history while the timeline is hidden behind the search pane,
+        // so the room's own fill cannot spend the pages before the jump.
+        mock->resetTimelineForTest(roomId, events, 8);
+        QCoreApplication::processEvents();
         QTRY_VERIFY_WITH_TIMEOUT(!controller.pagination()->busy(), 5000);
         mock->setPaginationChunkForTest({ older });
 
