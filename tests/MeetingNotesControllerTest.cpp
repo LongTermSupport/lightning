@@ -122,7 +122,8 @@ private Q_SLOTS:
 
         MeetingNotesController c;
         c.openFor(dir.filePath(QStringLiteral("meeting-notes.json")));
-        const QString longText(kMaxTextLength + 1, QLatin1Char('x'));
+        const QString longText(MeetingNotesController::kMaxTextLength + 1,
+                               QLatin1Char('x'));
         QCOMPARE(c.add(kRoom, QStringLiteral("agenda"), QStringLiteral("  ")),
                  QString());
         QCOMPARE(c.add(kRoom, QStringLiteral("agenda"), longText), QString());
