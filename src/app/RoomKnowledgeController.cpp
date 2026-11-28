@@ -299,9 +299,9 @@ void RoomKnowledgeController::write()
     QJsonArray decisions;
     for (const Decision &decision : std::as_const(m_decisions)) {
         QJsonArray revisions;
-        const int first =
-            std::max(0, decision.revisions.size() - kMaxRevisions);
-        for (int i = first; i < decision.revisions.size(); ++i) {
+        const qsizetype first =
+            std::max<qsizetype>(0, decision.revisions.size() - kMaxRevisions);
+        for (qsizetype i = first; i < decision.revisions.size(); ++i) {
             const Revision &revision = decision.revisions.at(i);
             QJsonObject ro{ { QStringLiteral("at"), double(revision.atMs) },
                             { QStringLiteral("title"), revision.title },
@@ -333,8 +333,9 @@ void RoomKnowledgeController::write()
     QJsonArray pages;
     for (const Page &page : std::as_const(m_pages)) {
         QJsonArray revisions;
-        const int first = std::max(0, page.revisions.size() - kMaxRevisions);
-        for (int i = first; i < page.revisions.size(); ++i) {
+        const qsizetype first =
+            std::max<qsizetype>(0, page.revisions.size() - kMaxRevisions);
+        for (qsizetype i = first; i < page.revisions.size(); ++i) {
             const Revision &revision = page.revisions.at(i);
             revisions.append(QJsonObject{
                 { QStringLiteral("at"), double(revision.atMs) },
@@ -344,9 +345,9 @@ void RoomKnowledgeController::write()
         QJsonArray entries;
         for (const PageEntry &entry : page.entries) {
             QJsonArray entryRevisions;
-            const int entryFirst =
-                std::max(0, entry.revisions.size() - kMaxRevisions);
-            for (int i = entryFirst; i < entry.revisions.size(); ++i) {
+            const qsizetype entryFirst =
+                std::max<qsizetype>(0, entry.revisions.size() - kMaxRevisions);
+            for (qsizetype i = entryFirst; i < entry.revisions.size(); ++i) {
                 entryRevisions.append(QJsonObject{
                     { QStringLiteral("at"),
                       double(entry.revisions.at(i).atMs) },
