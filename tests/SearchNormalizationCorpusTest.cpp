@@ -8,6 +8,8 @@
 #include <QQmlEngine>
 #include <QUrl>
 
+#include <memory>
+
 #include "models/TextFold.h"
 
 namespace {
