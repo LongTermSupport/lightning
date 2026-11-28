@@ -2338,20 +2338,27 @@ Item {
         QTest::keyClick(m_window, Qt::Key_Space,
                         Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_VERIFY(view->hasActiveFocus());
+        QTRY_VERIFY(!view->property("enteringMessageNavigation").toBool());
         const QString selected =
                 pane->property("keyboardSelectedEventId").toString();
         QTRY_VERIFY(!selected.isEmpty());
+        const qreal liveY = view->property("contentY").toReal();
         // Page up: the selection stays on its message, the viewport moves
-        // away from it. Three half pages, so the resting place is clearly
-        // apart from anywhere that centres the selection.
+        // away from it. Three half pages put the resting place well apart
+        // from anywhere that centres the selection.
         for (int i = 0; i < 3; ++i) {
             QTest::keyClick(m_window, Qt::Key_U);
             QTest::qWait(60);
         }
         QTRY_VERIFY(!view->property("stickToBottom").toBool());
         QTest::qWait(400);
+        const qreal leftY = view->property("contentY").toReal();
         const QString anchor = topEventId(view);
-        QVERIFY(!anchor.isEmpty());
+        QVERIFY2(leftY > liveY + view->height() * 0.25,
+                 qPrintable(QStringLiteral("fixture: the reader only moved "
+                                          "%1 px of %2 px per half page")
+                                .arg(leftY - liveY)
+                                .arg(view->height() * 0.5)));
         QVERIFY2(anchor != selected,
                  "fixture: the page move did not leave the selection behind");
         QVERIFY(!rowIntersectsViewport(view, selected));
@@ -2363,9 +2370,22 @@ Item {
         QTest::qWait(300);
         m_controller->openRoom(roomA);
         QTRY_COMPARE(m_controller->currentRoomId(), roomA);
-        QTRY_COMPARE_WITH_TIMEOUT(topEventId(view), anchor, 10000);
-        // The selection is still the resume point; it just no longer owns the
-        // landing place.
+        qreal settledY = view->property("contentY").toReal();
+        for (int i = 0; i < 100 && qAbs(settledY - leftY) >= 10; ++i) {
+            QTest::qWait(100);
+            settledY = view->property("contentY").toReal();
+        }
+        QVERIFY2(qAbs(settledY - leftY) < 10,
+                 qPrintable(QStringLiteral("the reader returned to y=%1 "
+                                          "instead of the saved y=%2 "
+                                          "(live y=%3, anchor row=%4, "
+                                          "selection=%5, stick=%6)")
+                                .arg(settledY).arg(leftY).arg(liveY)
+                                .arg(anchor, selected)
+                                .arg(view->property("stickToBottom")
+                                         .toBool())));
+        // The selection is still the resume point; it just no longer owns
+        // the landing place.
         QTRY_COMPARE(pane->property("resumeSelectedEventId").toString(),
                      selected);
     }
@@ -2392,11 +2412,19 @@ Item {
 
         const QString roomB = otherJoinedRoom(roomA);
         QVERIFY(!roomB.isEmpty());
+        QSignalSpy located(m_controller->pagination(),
+                           &PaginationController::targetLocated);
         m_controller->openRoom(roomB);
         QTRY_COMPARE(m_controller->currentRoomId(), roomB);
         QTest::qWait(300);
         m_controller->openRoom(roomA);
         QTRY_COMPARE(m_controller->currentRoomId(), roomA);
+        // Mode 2 lands on the selection itself, with no offset of its own
+        // (centred), never on the viewport anchor or at latest.
+        QTRY_VERIFY(!located.isEmpty());
+        QCOMPARE(located.last().at(0).toInt(),
+                 m_controller->timeline()->rowForStableId(selected));
+        QVERIFY(qIsNaN(located.last().at(1).toReal()));
         QTRY_COMPARE_WITH_TIMEOUT(
                     pane->property("keyboardSelectedEventId").toString(),
                     selected, 10000);
