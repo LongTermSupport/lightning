@@ -79,28 +79,29 @@ private Q_SLOTS:
         QVERIFY2(root, qPrintable(warnings.join(QLatin1Char('\n'))));
 
         QVariant result;
+        const QVariant accountRow = QVariantMap{
+            { QStringLiteral("scope"), QStringLiteral("account") },
+            { QStringLiteral("restarts"), false } };
+        const QVariant deviceRow = QVariantMap{
+            { QStringLiteral("scope"), QStringLiteral("device") },
+            { QStringLiteral("restarts"), true } };
+        const QVariant plainRow = QVariantMap{
+            { QStringLiteral("restarts"), false } };
         QVERIFY2(QMetaObject::invokeMethod(
                      root, "scopeText", Q_RETURN_ARG(QVariant, result),
-                     Q_ARG(QVariant,
-                           QVariantMap{
-                               { QStringLiteral("scope"),
-                                 QStringLiteral("account") },
-                               { QStringLiteral("restarts"), false } })),
+                     Q_ARG(QVariant, accountRow)),
                  "the import preview has no per-row scope text");
         QCOMPARE(result.toString(), QStringLiteral(" · synced to your account"));
 
         QVERIFY(QMetaObject::invokeMethod(
             root, "scopeText", Q_RETURN_ARG(QVariant, result),
-            Q_ARG(QVariant,
-                  QVariantMap{ { QStringLiteral("scope"),
-                                 QStringLiteral("device") },
-                               { QStringLiteral("restarts"), true } })));
+            Q_ARG(QVariant, deviceRow)));
         QCOMPARE(result.toString(),
                  QStringLiteral(" · this device only · takes effect after restart"));
 
         QVERIFY(QMetaObject::invokeMethod(
             root, "scopeText", Q_RETURN_ARG(QVariant, result),
-            Q_ARG(QVariant, QVariantMap{ { QStringLiteral("restarts"), false } })));
+            Q_ARG(QVariant, plainRow)));
         QCOMPARE(result.toString(), QString());
     }
 };
