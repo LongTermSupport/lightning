@@ -27,6 +27,7 @@ class SettingsSyncController : public QObject
     Q_PROPERTY(int pendingCount READ pendingCount NOTIFY changed)
     Q_PROPERTY(int choiceDiffering READ choiceDiffering NOTIFY changed)
     Q_PROPERTY(QStringList conflicts READ conflicts NOTIFY changed)
+    Q_PROPERTY(QVariantList conflictDetails READ conflictDetails NOTIFY changed)
     // "" until "Turn off and remove" is used, then "pending", "confirmed" or "failed".
     Q_PROPERTY(QString removal READ removal NOTIFY changed)
 
@@ -46,6 +47,7 @@ public:
     int pendingCount() const { return int(m_state.pending.size()); }
     int choiceDiffering() const { return int(m_choiceDiffering); }
     QStringList conflicts() const { return m_conflicts; }
+    QVariantList conflictDetails() const { return m_conflictDetails; }
     QString removal() const;
 
     Q_INVOKABLE void setSyncEnabled(bool on);
@@ -53,6 +55,7 @@ public:
     Q_INVOKABLE void chooseUploadMine();
     Q_INVOKABLE void removeFromServer();
     Q_INVOKABLE void acknowledgeConflicts();
+    Q_INVOKABLE bool restoreConflict(const QString &name);
 
     Q_INVOKABLE QString exportSettings(const QUrl &file);
     Q_INVOKABLE QVariantMap previewImport(const QUrl &file);
@@ -117,6 +120,7 @@ private:
     QString m_error;
     qint64 m_lastSyncedMs = 0;
     QStringList m_conflicts;
+    QVariantList m_conflictDetails;
     QString m_userKey;
 
     // In-flight work. A generation bump (account change, sign-out, switch

@@ -82,6 +82,12 @@ pub(crate) fn removal_confirmed(blob: Option<&Value>, switch_on: bool) -> bool {
     !switch_on && blob.is_none_or(|b| b.as_object().is_some_and(|o| o.is_empty()))
 }
 
+/// A stale blob is cleared for good only when the emptying PUT succeeded and
+/// the read-back succeeded and found nothing; a failed read is not a clear.
+pub(crate) fn stale_put_cleanup_confirmed(cleaned: bool, read_ok: bool, blob: Option<&Value>) -> bool {
+    cleaned && read_ok && removal_confirmed(blob, false)
+}
+
 pub(crate) fn check_blob(content: &Value) -> Result<(), &'static str> {
     let Some(object) = content.as_object() else {
         return Err("invalid_content");
@@ -170,7 +176,12 @@ pub(crate) fn write(bridge: &RustClient, op_id: u64, kind: u32, content_json: St
                     // it went off, empty what was just written. A narrower window
                     // remains (docs/feature-contracts.md).
                     if !read_switch(&client).await.unwrap_or(true) {
-                        let _ = put(&client, BLOB_TYPE, &json!({})).await;
+                        let cleaned = put(&client, BLOB_TYPE, &json!({})).await.is_ok();
+                        let verified = read_server(&client, BLOB_TYPE).await;
+                        let blob = verified.as_ref().ok().and_then(|b| b.as_ref());
+                        if !stale_put_cleanup_confirmed(cleaned, verified.is_ok(), blob) {
+                            return Err("sync_disabled_after_write".to_owned());
+                        }
                         return Err("sync_disabled".to_owned());
                     }
                     Ok(())
@@ -268,6 +279,16 @@ mod tests {
         assert!(!removal_confirmed(Some(&json!({})), true));
         assert!(!removal_confirmed(Some(&json!({ "version": 1, "settings": {} })), false));
         assert!(!removal_confirmed(Some(&Value::Null), false));
+    }
+
+    #[test]
+    fn a_stale_blob_counts_as_cleared_only_when_the_clear_can_be_read_back() {
+        assert!(stale_put_cleanup_confirmed(true, true, None));
+        assert!(stale_put_cleanup_confirmed(true, true, Some(&json!({}))));
+        assert!(!stale_put_cleanup_confirmed(false, true, None));
+        assert!(!stale_put_cleanup_confirmed(true, false, None));
+        assert!(!stale_put_cleanup_confirmed(true, true, Some(&Value::Null)));
+        assert!(!stale_put_cleanup_confirmed(true, true, Some(&json!({ "version": 1 }))));
     }
 
     #[test]

@@ -316,6 +316,76 @@ private Q_SLOTS:
         QVERIFY(r.sync.conflicts().isEmpty());
     }
 
+    void aLostChoiceShowsBothValuesAndCanBePutBack()
+    {
+        Rig r;
+        r.settleOn({ { "textScale", 100 } });
+        r.settings.setTextScale(110);
+        QTRY_VERIFY(r.client.reads.size() >= 2);
+        r.answerRead("present", blobOf({ { "textScale", 135 } }, kT0 + 5000), 1);
+        QCOMPARE(r.settings.textScale(), 135);
+        QCOMPARE(r.sync.conflicts().size(), 1);
+
+        const QVariantList details = r.sync.property("conflictDetails").toList();
+        QCOMPARE(details.size(), 1);
+        const QVariantMap row = details.first().toMap();
+        QCOMPARE(row.value("name").toString(), QStringLiteral("textScale"));
+        QCOMPARE(row.value("local").toInt(), 110);
+        QCOMPARE(row.value("server").toInt(), 135);
+        QCOMPARE(row.value("scope").toString(), QStringLiteral("account"));
+        QVERIFY(row.value("label").toString().contains(QStringLiteral("Text scale")));
+
+        r.sync.setClockForTesting(kT0 + 6000);
+        bool ok = false;
+        QVERIFY(QMetaObject::invokeMethod(&r.sync, "restoreConflict",
+                                          Q_RETURN_ARG(bool, ok),
+                                          Q_ARG(QString, QStringLiteral("textScale"))));
+        QVERIFY(ok);
+        QCOMPARE(r.settings.textScale(), 110);
+        QVERIFY(r.sync.property("conflictDetails").toList().isEmpty());
+        QVERIFY(r.sync.conflicts().isEmpty());
+
+        const int reads = r.client.reads.size();
+        QTRY_COMPARE(r.client.reads.size(), reads + 1);
+        r.answerRead("present", blobOf({ { "textScale", 135 } }, kT0 + 5000), 1);
+        const QList<Write> w = r.client.writesOf(0);
+        QCOMPARE(w.size(), 1);
+        QCOMPARE(settingsOf(w.first()).value("textScale").toObject().value("v").toInt(), 110);
+    }
+
+    void anExportOnlySettingCannotBeRestoredThroughSync()
+    {
+        Rig r;
+        r.settleOn({});
+        bool ok = true;
+        QVERIFY(QMetaObject::invokeMethod(&r.sync, "restoreConflict",
+                                          Q_RETURN_ARG(bool, ok),
+                                          Q_ARG(QString, QStringLiteral("strictDeviceTrust"))));
+        QVERIFY(!ok);
+        QCOMPARE(r.settings.strictDeviceTrust(), false);
+        QVERIFY(r.client.writesOf(0).isEmpty());
+    }
+
+    void aNewerSchemaRefusesALostChoiceRestore()
+    {
+        Rig r;
+        r.settleOn({ { "textScale", 100 } });
+        r.settings.setTextScale(110);
+        QTRY_VERIFY(r.client.reads.size() >= 2);
+        const QString newer = QStringLiteral("{\"version\":2,\"settings\":{\"textScale\":{\"v\":135,\"t\":%1}}}")
+                                  .arg(kT0 + 5000);
+        r.answerRead("present", newer, 1);
+        QCOMPARE(r.settings.textScale(), 135);
+        QCOMPARE(r.sync.property("conflictDetails").toList().size(), 1);
+        bool ok = true;
+        QVERIFY(QMetaObject::invokeMethod(&r.sync, "restoreConflict",
+                                          Q_RETURN_ARG(bool, ok),
+                                          Q_ARG(QString, QStringLiteral("textScale"))));
+        QVERIFY(!ok);
+        QCOMPARE(r.settings.textScale(), 135);
+        QVERIFY(r.client.writesOf(0).isEmpty());
+    }
+
     void anotherDevicesChangeArrivesWithoutARestart()
     {
         Rig r;
@@ -353,6 +423,27 @@ private Q_SLOTS:
         r.answerWrite(false, QStringLiteral("sync_disabled"));
         QVERIFY(!r.sync.enabled());
         QCOMPARE(r.sync.state(), QStringLiteral("off"));
+        QCOMPARE(removalOf(r.sync), QString());
+    }
+
+    void aStalePutAfterTurnOffIsClearedAndOnlyThenReportedRemoved()
+    {
+        Rig r;
+        r.settleOn({ { "textScale", 130 } });
+        r.settings.setReducedMotion(true);
+        QTRY_VERIFY(r.client.reads.size() >= 2);
+        r.answerRead("present", blobOf({ { "textScale", 130 } }, kT0 - 5000), 1);
+        QCOMPARE(r.client.writesOf(0).size(), 1);
+
+        r.answerWrite(false, QStringLiteral("sync_disabled_after_write"));
+        QVERIFY(!r.sync.enabled());
+        QCOMPARE(removalOf(r.sync), QStringLiteral("pending"));
+        QCOMPARE(r.client.writesOf(1).size(), 1);
+        r.answerWrite();
+        QCOMPARE(r.client.writesOf(2).size(), 1);
+        QCOMPARE(removalOf(r.sync), QStringLiteral("pending"));
+        r.answerWrite();
+        QCOMPARE(removalOf(r.sync), QStringLiteral("confirmed"));
     }
 
     void disablingKeepsLocalSettingsAndRemovingClearsTheServer()

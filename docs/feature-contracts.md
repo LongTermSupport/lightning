@@ -3615,7 +3615,9 @@ homeserver URL, window geometry or dismissal flag, and the tests assert it.
   that passed its switch check can still land after another device's "Turn off
   and remove"; the writer re-reads the switch after its PUT and empties the blob
   again when it went off, which narrows the window to the gap between that
-  re-read and its PUT's effect, it does not close it. Likewise two devices
+  re-read and its PUT's effect, it does not close it. If that emptying cannot
+  be verified, the client reports the removal as pending and retries it; it
+  never claims the blob is gone. Likewise two devices
   writing the blob at once can lose one edit; the loser re-asserts it on its
   next read (a key the server holds older than this device last synced is
   pushed back).

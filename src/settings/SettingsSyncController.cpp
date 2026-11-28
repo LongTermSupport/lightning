@@ -18,6 +18,8 @@
 #include <QSaveFile>
 #include <QSet>
 
+#include <utility>
+
 using namespace settingsport;
 
 Q_LOGGING_CATEGORY(lcSettingsSync, "lightning.settingssync")
@@ -128,6 +130,16 @@ QString enumText(const QString &name, const QVariant &v)
         }
     }
     return {};
+}
+
+QString valueText(const QString &name, const QVariant &v)
+{
+    const QString e = enumText(name, v);
+    if (!e.isEmpty())
+        return e;
+    if (v.typeId() == QMetaType::Bool)
+        return v.toBool() ? QObject::tr("On") : QObject::tr("Off");
+    return v.toString();
 }
 
 }
@@ -262,6 +274,7 @@ void SettingsSyncController::resetForAccount()
     m_readOnly = false;
     m_error.clear();
     m_conflicts.clear();
+    m_conflictDetails.clear();
     m_state = State();
     m_hasBaseline = false;
     m_lastSyncedMs = 0;
@@ -466,6 +479,8 @@ void SettingsSyncController::onRead(quint64 opId, bool ok, const QString &catego
         m_hasBaseline = false;
         m_choiceNeeded = false;
         m_state = State();
+        m_conflicts.clear();
+        m_conflictDetails.clear();
         if (had)
             persistState();
         Q_EMIT changed();
@@ -536,10 +551,29 @@ void SettingsSyncController::applyMerge(const MergeResult &r, const ParsedBlob &
             qCWarning(lcSettingsSync) << "settings sync could not apply" << failed.size() << "value(s)";
         qCInfo(lcSettingsSync) << "settings sync applied" << r.applyLocal.size() << "value(s) from the account";
     }
-    for (const QString &n : r.lostLocal) {
-        const QString label = labelFor(n);
+    for (const settingsport::LostChoice &c : r.lostChoices) {
+        const QString label = labelFor(c.name);
         if (!m_conflicts.contains(label))
             m_conflicts.append(label);
+        QVariantMap row;
+        row.insert(QStringLiteral("name"), c.name);
+        row.insert(QStringLiteral("label"), label);
+        row.insert(QStringLiteral("scope"), QStringLiteral("account"));
+        row.insert(QStringLiteral("local"), c.local);
+        row.insert(QStringLiteral("server"), c.server);
+        row.insert(QStringLiteral("localText"), valueText(c.name, c.local));
+        row.insert(QStringLiteral("serverText"), valueText(c.name, c.server));
+        row.insert(QStringLiteral("serverTs"), c.serverTs);
+        bool replaced = false;
+        for (int i = 0; i < m_conflictDetails.size(); ++i) {
+            if (m_conflictDetails.at(i).toMap().value(QStringLiteral("name")).toString() == c.name) {
+                m_conflictDetails[i] = row;
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced)
+            m_conflictDetails.append(row);
     }
     m_state = r.afterApply;
 
@@ -597,8 +631,27 @@ void SettingsSyncController::onWritten(quint64 opId, int kind, bool ok, const QS
                 m_enabled = false;
                 m_hasBaseline = false;
                 m_state = State();
+                m_conflicts.clear();
+                m_conflictDetails.clear();
                 persistState();
                 Q_EMIT changed();
+                return;
+            }
+            if (category == QLatin1String("sync_disabled_after_write")) {
+                // The switch went off after our PUT and the clear could not be
+                // verified: report a removal so it is retried, never assumed.
+                m_enabled = false;
+                m_switchKnown = true;
+                m_hasBaseline = false;
+                m_choiceNeeded = false;
+                m_state = State();
+                m_conflicts.clear();
+                m_conflictDetails.clear();
+                persistState();
+                m_removalAttempts = 0;
+                setRemoval(Removal::Pending);
+                Q_EMIT changed();
+                tryRemove();
                 return;
             }
             failWith(category);
@@ -643,6 +696,7 @@ void SettingsSyncController::onWritten(quint64 opId, int kind, bool ok, const QS
         m_choiceNeeded = false;
         m_state = State();
         m_conflicts.clear();
+        m_conflictDetails.clear();
         persistState();
         if (m_afterSwitch == AfterSwitch::Clear) {
             m_switchGen = m_gen;
@@ -701,10 +755,47 @@ void SettingsSyncController::chooseUploadMine()
 
 void SettingsSyncController::acknowledgeConflicts()
 {
-    if (m_conflicts.isEmpty())
+    if (m_conflicts.isEmpty() && m_conflictDetails.isEmpty())
         return;
     m_conflicts.clear();
+    m_conflictDetails.clear();
     Q_EMIT changed();
+}
+
+bool SettingsSyncController::restoreConflict(const QString &name)
+{
+    if (!m_settings || m_readOnly)
+        return false;
+    const settingsport::Field *field = settingsport::find(name);
+    if (!field || !(field->flags & settingsport::Sync))
+        return false;
+    QVariant local;
+    bool found = false;
+    for (const QVariant &entry : std::as_const(m_conflictDetails)) {
+        const QVariantMap row = entry.toMap();
+        if (row.value(QStringLiteral("name")).toString() != name)
+            continue;
+        local = row.value(QStringLiteral("local"));
+        found = true;
+        break;
+    }
+    if (!found || !local.isValid())
+        return false;
+    m_applying = true;
+    const QStringList failed = writeSettings(m_settings.data(), QVariantMap{ { name, local } });
+    m_applying = false;
+    if (!failed.isEmpty())
+        return false;
+    m_state = settingsport::detectLocalChanges(localView(), m_state, nowMs());
+    for (int i = m_conflictDetails.size() - 1; i >= 0; --i) {
+        if (m_conflictDetails.at(i).toMap().value(QStringLiteral("name")).toString() == name)
+            m_conflictDetails.removeAt(i);
+    }
+    m_conflicts.removeAll(labelFor(name));
+    persistState();
+    Q_EMIT changed();
+    onLocalTouched();
+    return true;
 }
 
 QString SettingsSyncController::labelFor(const QString &name) const
