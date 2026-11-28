@@ -8,6 +8,7 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTranslator>
 
@@ -309,6 +310,63 @@ private slots:
         checkHintExamplesWork(2);
     }
 
+    QQuickItem *scopeChip(const QString &scopeValue) const
+    {
+        const auto all = switcher()->findChildren<QQuickItem *>();
+        for (QQuickItem *chip : all) {
+            const QVariantMap md = chip->property("modelData").toMap();
+            if (md.value(QStringLiteral("value")).toString() == scopeValue)
+                return chip;
+        }
+        return nullptr;
+    }
+
+    void commandScopeListsOnlyPeopleAndActivatesTheDm()
+    {
+        const QString before = m_controller->property("currentRoomId").toString();
+        QMetaObject::invokeMethod(m_root, "openCommand");
+        QTRY_VERIFY(switcher()->property("commandMode").toBool());
+        QTRY_VERIFY(commandCount() > 0);
+
+        QQuickItem *people = scopeChip(QStringLiteral("people"));
+        QVERIFY2(people, "no People scope chip");
+        QQmlExpression checked(qmlContext(people), people,
+                               QStringLiteral("Accessible.checked"));
+        QVERIFY2(!checked.hasError(), qPrintable(checked.error().toString()));
+        QVERIFY2(!checked.evaluate().toBool(),
+                 "the People scope reads as selected before it is chosen");
+        QVERIFY(testsupport::clickWhenSettled(m_window, people));
+
+        QTRY_COMPARE(switcher()->property("commandScope").toString(),
+                     QStringLiteral("people"));
+        QVERIFY2(checked.evaluate().toBool(),
+                 "the selected People scope is not Accessible.checked");
+        const QVariantList rows =
+            switcher()->property("commandRows").value<QVariantList>();
+        QVERIFY2(rows.size() >= 2, qPrintable(QString::number(rows.size())
+                                              + " people rows"));
+        QStringList ids;
+        for (const QVariant &row : rows) {
+            const QVariantMap map = row.toMap();
+            QVERIFY2(map.value(QStringLiteral("kind")).toString()
+                         == QLatin1String("entity")
+                         && map.value(QStringLiteral("category")).toString()
+                                == QLatin1String("dm"),
+                     qPrintable(map.value(QStringLiteral("name")).toString()
+                                + " leaked into the People scope"));
+            ids << map.value(QStringLiteral("roomId")).toString();
+        }
+        QVERIFY(ids.contains(QStringLiteral("!dm-maya:lightning.example")));
+
+        field()->forceActiveFocus();
+        QTest::keyClick(m_window, Qt::Key_Return);
+        QTRY_VERIFY(!switcher()->property("visible").toBool());
+        QTRY_COMPARE(m_controller->property("currentRoomId").toString(),
+                     ids.first());
+        if (!before.isEmpty())
+            m_controller->openRoom(before);
+    }
+
     void switchExampleIsOfferedAndWorksWithAnotherAccount()
     {
         m_controller->settings()->saveSession(
@@ -348,6 +406,42 @@ private slots:
         checkHintExamplesWork(2);
         QCoreApplication::removeTranslator(&de);
         m_engine->retranslate();
+    }
+
+    void anArabicMarkedActionMatchesItsBareQuery()
+    {
+        struct ArabicStub : QTranslator {
+            QString translate(const char *context, const char *source,
+                              const char *, int) const override
+            {
+                if (qstrcmp(context, "QuickSwitcher") == 0
+                    && qstrcmp(source, "Open Settings") == 0)
+                    return QStringLiteral(
+                        "\u0627\u0641\u0652\u062a\u062d \u0627\u0644\u0625\u0639"
+                        "\u062f\u0627\u062f\u0627\u062a\u064c");
+                return {};
+            }
+            bool isEmpty() const override { return false; }
+        } stub;
+        QVERIFY(QCoreApplication::installTranslator(&stub));
+        auto cleanup = qScopeGuard([&] {
+            QCoreApplication::removeTranslator(&stub);
+        });
+        m_engine->retranslate();
+
+        QMetaObject::invokeMethod(m_root, "openCommand");
+        QTRY_VERIFY(switcher()->property("commandMode").toBool());
+        QTRY_VERIFY(commandCount() > 0);
+        // The bare word without the sukun and tanwin marks must find the
+        // marked label.
+        QVERIFY(rowsFor(QStringLiteral("\u0627\u0641\u062a\u062d")) >= 1);
+        QVERIFY(rowsFor(QStringLiteral(
+                    "\u0627\u0641\u062a\u062d \u0627\u0644\u0625\u0639"
+                    "\u062f\u0627\u062f\u0627\u062a")) >= 1);
+        QVERIFY(rowsFor(QStringLiteral("settings")) >= 1);
+        QVERIFY2(rowsFor(QStringLiteral("zzzz")) == 0, "no query should not match");
+        field()->setProperty("text", QString());
+        closeSwitcher();
     }
 
     void escapeDismissesTheModal()
