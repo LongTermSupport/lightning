@@ -5898,11 +5898,6 @@ Item {
                             lineHeightMode: Text.ProportionalHeight
                         }
 
-                        AppLockSettings {
-                            objectName: "appLockSettingsSection"
-                            Layout.fillWidth: true
-                        }
-
                         Label {
                             text: qsTr("Device trust")
                             color: AppTheme.settingsHeading
@@ -6342,6 +6337,11 @@ Item {
                                                + "all your clients.")
                                 }
                             }
+                        }
+
+                        AppLockSettings {
+                            objectName: "appLockSettingsSection"
+                            Layout.fillWidth: true
                         }
 
                         // The local message index stores decrypted message text
