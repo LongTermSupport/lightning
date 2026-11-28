@@ -98,21 +98,24 @@ impl OutgoingSource {
 
     /// Resolves and sends on the timeline. Out of line so the callers' async
     /// blocks hold one named future instead of two inlined ones — a generator
-    /// layout with both inlined overflowed rustc's depth limit.
+    /// layout with both inlined overflowed rustc's depth limit. Unwedges here,
+    /// immediately before the queue-backed send.
     async fn send_on(
         self,
         timeline: &Timeline,
         mime: mime::Mime,
         config: AttachmentConfig,
     ) -> bool {
-        match self.resolve().await {
-            Some(source) => timeline
-                .send_attachment(source, mime, config)
-                .use_send_queue()
-                .await
-                .is_ok(),
-            None => false,
-        }
+        let source = match self.resolve().await {
+            Some(source) => source,
+            None => return false,
+        };
+        unwedge_send_queue(timeline);
+        timeline
+            .send_attachment(source, mime, config)
+            .use_send_queue()
+            .await
+            .is_ok()
     }
 }
 
@@ -2235,7 +2238,6 @@ impl TimelineRegistry {
         let lane = send_lane_key(&room_id, "");
         self.spawn_ordered(runtime, lane, async move {
             let config = attachment_config(info, thumbnail, caption, in_reply_to);
-            unwedge_send_queue(&timeline);
             let sent = source.send_on(&timeline, mime, config).await;
             if !registry.lifecycle_current(lifecycle) {
                 return;
@@ -2417,7 +2419,6 @@ impl TimelineRegistry {
             };
             let sent = if let Some(timeline) = timeline {
                 let config = attachment_config(info, thumbnail, caption, in_reply_to);
-                unwedge_send_queue(&timeline);
                 source.send_on(&timeline, mime, config).await
             } else {
                 false
@@ -8156,11 +8157,12 @@ mod tests {
     /// Splits on braces as well as semicolons (a block's tail expression has no
     /// `;`) and requires the unwedge in the immediately preceding statement,
     /// so builder chains split by rustfmt still match and a neighbour's unwedge
-    /// cannot satisfy another send. Mutation-checked per site: this catches 11
-    /// of the 12 `unwedge_send_queue` calls; `retry_send`'s is covered by
+    /// cannot satisfy another send. Mutation-checked per site: this catches 10
+    /// of the 11 `unwedge_send_queue` calls; `retry_send`'s is covered by
     /// `retry_send_re_enables_before_unwedging` (its "send" is
     /// `handle.unwedge()`). `Timeline::redact` is absent because Lightning uses
-    /// `Room::redact`, which bypasses the queue.
+    /// `Room::redact`, which bypasses the queue. The room and thread
+    /// attachment sends share one site inside `OutgoingSource::send_on`.
     #[test]
     fn every_queue_backed_send_unwedges_the_room_first() {
         let source = include_str!("timeline.rs");
@@ -8213,8 +8215,8 @@ mod tests {
             );
         }
         assert_eq!(
-            sends, 11,
-            "expected 11 queue-backed sends in timeline.rs; found {sends}. \
+            sends, 10,
+            "expected 10 queue-backed sends in timeline.rs; found {sends}. \
              If a send was added or removed, update this number AND confirm \
              every site is still guarded."
         );
