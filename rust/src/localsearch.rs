@@ -431,10 +431,13 @@ impl SearchIndex {
             .execute("INSERT OR IGNORE INTO redacted(event_id) VALUES (?1)", params![event_id])
             .map_err(|e| format!("cannot record a redaction: {e}"))?;
         if added > 0 {
+            // A WITHOUT ROWID LIMIT scans in event_id order, so the new row
+            // must be excluded or a low-sorting id deletes its own tombstone.
             let _ = self.conn.execute(
                 "DELETE FROM redacted WHERE event_id IN (
-                     SELECT event_id FROM redacted LIMIT max(0, (SELECT count(*) FROM redacted) - ?1))",
-                params![MAX_REDACTED],
+                     SELECT event_id FROM redacted WHERE event_id <> ?1
+                     ORDER BY event_id LIMIT max(0, (SELECT count(*) FROM redacted) - ?2))",
+                params![event_id, MAX_REDACTED],
             );
         }
         Ok(())
@@ -2205,6 +2208,35 @@ mod tests {
         ix.upsert_named("$other", "!r:x", "@a:x", "Ann", "keepme text", "m.text", 3, None).unwrap();
         ix.remove_event("$unrelated").unwrap();
         assert!(ix.contains("$other").unwrap());
+    }
+
+    #[test]
+    fn a_redaction_added_at_the_cap_is_not_evicted_by_its_own_pruning() {
+        let ix = index();
+        ix.conn.execute_batch("BEGIN").unwrap();
+        {
+            let mut insert = ix
+                .conn
+                .prepare("INSERT INTO redacted(event_id) VALUES (?1)")
+                .unwrap();
+            for n in 0..MAX_REDACTED {
+                insert.execute(params![format!("$z{n:06}")]).unwrap();
+            }
+        }
+        ix.conn.execute_batch("COMMIT").unwrap();
+
+        // Sorts before every filled id, so an unordered LIMIT deletes it first.
+        let fresh = "$0fresh";
+        ix.remove_event(fresh).unwrap();
+        assert!(
+            ix.redacted_among(&[fresh.to_owned()]).unwrap().contains(fresh),
+            "a fresh redaction was evicted by its own pruning"
+        );
+        let rows: i64 = ix
+            .conn
+            .query_row("SELECT count(*) FROM redacted", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, MAX_REDACTED, "the redaction list left its bound");
     }
 
     #[test]
