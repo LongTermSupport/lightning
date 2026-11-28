@@ -129,8 +129,6 @@ private Q_SLOTS:
         QCOMPARE(c.add(kRoom, QStringLiteral("agenda"), longText), QString());
         QCOMPARE(c.add(kRoom, QStringLiteral("todo"), QStringLiteral("x")),
                  QString());
-        QCOMPARE(c.add(kOther, QStringLiteral("agenda"), QStringLiteral("x")),
-                 QString());
         QCOMPARE(c.add(kRoom + QStringLiteral("\x1f" "thread"),
                        QStringLiteral("agenda"), QStringLiteral("x")),
                  QString());
@@ -140,15 +138,17 @@ private Q_SLOTS:
                        QStringLiteral("  spaced  ")).isEmpty());
         QVERIFY(!c.add(kRoom, QStringLiteral("agenda"),
                        QStringLiteral("blank")).isEmpty());
+        QVERIFY(!c.add(kOther, QStringLiteral("agenda"),
+                       QStringLiteral("another room")).isEmpty());
         // Trimmed before the length check, so the boundary is on clean text.
-        QCOMPARE(c.entries().size(), 2);
+        QCOMPARE(c.entries().size(), 3);
         QCOMPARE(c.entries().constFirst().text, QStringLiteral("spaced"));
 
         const QString id = c.entries().constFirst().id;
         c.setText(kRoom, QStringLiteral("nope"), QStringLiteral("x"));
         c.setText(kRoom, id, longText);
         QCOMPARE(c.entries().constFirst().text, QStringLiteral("spaced"));
-        QCOMPARE(c.entries().size(), 1);
+        QCOMPARE(c.entries().size(), 3);
 
         c.close();
         QCOMPARE(c.add(kRoom, QStringLiteral("agenda"), QStringLiteral("x")),

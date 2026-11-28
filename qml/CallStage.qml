@@ -32,6 +32,10 @@ Rectangle {
     signal collapseToggled()
 
     // The meeting-notes panel (local agenda and follow-ups for this room).
+    // Below this width the 320 px panel would cover most of the stage, so the
+    // affordance stays out of the header too (the row is already crowded
+    // there).
+    readonly property bool agendaAvailable: root.width >= 700
     property bool agendaOpen: false
 
     // ── Data layer ──
@@ -526,6 +530,7 @@ Rectangle {
                 iconName: "format_list_bulleted"
                 diameter: 30
                 glyphSize: 16
+                visible: root.agendaAvailable
                 role: root.agendaOpen ? "active" : "neutral"
                 tooltip: root.agendaOpen ? qsTr("Hide meeting notes")
                                          : qsTr("Meeting notes")
@@ -600,6 +605,7 @@ Rectangle {
                 anchors.margins: AppTheme.spacing8
                 width: 320
                 visible: root.agendaOpen && !root.fullScreenActive
+                         && root.agendaAvailable
                 roomId: app.groupCall.roomId
                 onCloseRequested: root.agendaOpen = false
             }

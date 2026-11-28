@@ -33,12 +33,12 @@ private:
         QStringList warnings;
     };
 
-    bool make(Fixture &f)
+    bool make(Fixture &f, const QString &fileName)
     {
         f.engine = std::make_unique<QQmlApplicationEngine>();
         f.notes = std::make_unique<MeetingNotesController>();
         f.notes->setAuthorSource([] { return QStringLiteral("Alice"); });
-        f.notes->openFor(m_home.filePath(QStringLiteral("meeting-notes.json")));
+        f.notes->openFor(m_home.filePath(fileName));
         connect(f.engine.get(), &QQmlEngine::warnings, this,
                 [&f](const QList<QQmlError> &errors) {
                     for (const auto &e : errors)
@@ -147,7 +147,7 @@ private Q_SLOTS:
     void thePanelFeedsTheRealController()
     {
         Fixture f;
-        QVERIFY(make(f));
+        QVERIFY(make(f, QStringLiteral("meeting-notes.json")));
         // The room binding landed: the controller is scoped to the call's room.
         QTRY_COMPARE(f.notes->currentRoomId(),
                      QStringLiteral("!room:example.org"));
@@ -197,7 +197,7 @@ private Q_SLOTS:
     void thePanelEditsAndExportsTheNotes()
     {
         Fixture f;
-        QVERIFY(make(f));
+        QVERIFY(make(f, QStringLiteral("meeting-notes-edit.json")));
         QCOMPARE(f.notes->add(QStringLiteral("!room:example.org"),
                               QStringLiteral("agenda"),
                               QStringLiteral("Welcome")),
@@ -256,5 +256,5 @@ private Q_SLOTS:
     }
 };
 
-QTEST_GUILESS_MAIN(CallAgendaPanelQmlTest)
+QTEST_MAIN(CallAgendaPanelQmlTest)
 #include "CallAgendaPanelQmlTest.moc"
