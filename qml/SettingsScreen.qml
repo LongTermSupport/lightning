@@ -4625,6 +4625,8 @@ Item {
                                                 Layout.fillWidth: true
                                                 wrapMode: Text.WordWrap
                                                 textFormat: Text.PlainText
+                                                lineHeight: AppTheme.lineHeightBody
+                                                lineHeightMode: Text.ProportionalHeight
                                                 color: AppTheme.stormTextMuted
                                                 font.pixelSize: AppTheme.settingsHintSize
                                                 text: modelData.changes
@@ -4640,6 +4642,8 @@ Item {
                                         Layout.fillWidth: true
                                         wrapMode: Text.WordWrap
                                         textFormat: Text.PlainText
+                                        lineHeight: AppTheme.lineHeightBody
+                                        lineHeightMode: Text.ProportionalHeight
                                         color: AppTheme.stormTextSecondary
                                         font.pixelSize: AppTheme.settingsHintSize
                                         text: qsTr("%1 applied. The controls above "
@@ -5874,7 +5878,9 @@ Item {
                             function start() {
                                 practicing = true
                                 practiceOutcome = ""
-                                Qt.callLater(forceActiveFocus)
+                                Qt.callLater(function() {
+                                    practiceSink.forceActiveFocus()
+                                })
                             }
                             function stop() {
                                 practicing = false
@@ -5907,14 +5913,31 @@ Item {
                                         pressed.length > 0 ? "wrong" : "none"
                                 return true
                             }
-                            Keys.onShortcutOverride: (event) => {
-                                if (practiceCard.practicing)
+                            Item {
+                                id: practiceSink
+                                objectName: "shortcutPracticeSink"
+                                width: 0
+                                height: 0
+                                focus: false
+                                activeFocusOnTab: false
+                                Keys.onShortcutOverride: (event) => {
+                                    if (practiceCard.practicing)
+                                        event.accepted = true
+                                }
+                                Keys.onPressed: (event) => {
+                                    if (!practiceCard.practicing)
+                                        return
                                     event.accepted = true
-                            }
-                            Keys.onPressed: (event) => {
-                                if (practiceCard.practicePress(event.key,
-                                                               event.modifiers))
-                                    event.accepted = true
+                                    if (event.isAutoRepeat)
+                                        return
+                                    if (practiceCard.practicePress(
+                                            event.key, event.modifiers))
+                                        event.accepted = true
+                                }
+                                onActiveFocusChanged: {
+                                    if (!activeFocus && practiceCard.practicing)
+                                        practiceCard.stop()
+                                }
                             }
                             ColumnLayout {
                                 width: parent.width
@@ -5951,6 +5974,8 @@ Item {
                                         Layout.fillWidth: true
                                         wrapMode: Text.WordWrap
                                         textFormat: Text.PlainText
+                                        lineHeight: AppTheme.lineHeightBody
+                                        lineHeightMode: Text.ProportionalHeight
                                         color: AppTheme.stormText
                                         font.pixelSize: AppTheme.settingsOptionSize
                                         text: qsTr("Press: %1  (%2)").arg(
@@ -5965,6 +5990,8 @@ Item {
                                         Layout.fillWidth: true
                                         wrapMode: Text.WordWrap
                                         textFormat: Text.PlainText
+                                        lineHeight: AppTheme.lineHeightBody
+                                        lineHeightMode: Text.ProportionalHeight
                                         color: practiceCard.practiceOutcome
                                                === "correct"
                                                    ? AppTheme.stormTextSecondary

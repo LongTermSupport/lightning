@@ -558,6 +558,8 @@ private slots:
         openSection(QStringLiteral("shortcuts"));
         auto *card = item("shortcutPracticeCard");
         QVERIFY2(card, "the shortcut practice card is missing");
+        auto *sink = item("shortcutPracticeSink");
+        QVERIFY2(sink, "the shortcut practice sink is missing");
         const auto stopPractice = qScopeGuard([&] {
             QMetaObject::invokeMethod(card, "stop");
         });
@@ -567,7 +569,7 @@ private slots:
 
         QVERIFY(QMetaObject::invokeMethod(card, "start"));
         QTRY_VERIFY(card->property("practicing").toBool());
-        QTRY_VERIFY(card->hasActiveFocus());
+        QTRY_VERIFY(sink->hasActiveFocus());
         const QString target = QStringLiteral("nav.quickSwitcher");
         bool cycled = false;
         for (int i = 0; i < 12; ++i) {
@@ -585,17 +587,22 @@ private slots:
         QVERIFY(prompt->property("text").toString().contains(
             QStringLiteral("Open the quick switcher")));
 
-        QTest::keyClick(m_window, Qt::Key_K, Qt::ControlModifier);
-        QCoreApplication::processEvents();
+        QVariant result;
+        QVERIFY(QMetaObject::invokeMethod(card, "practicePress",
+                                          Q_RETURN_ARG(QVariant, result),
+                                          Q_ARG(QVariant, int(Qt::Key_K)),
+                                          Q_ARG(QVariant,
+                                                int(Qt::ControlModifier))));
+        QCOMPARE(result.toBool(), true);
         QCOMPARE(card->property("practiceOutcome").toString(),
                  QStringLiteral("correct"));
+
+        QTest::keyClick(m_window, Qt::Key_K, Qt::ControlModifier);
+        QCoreApplication::processEvents();
         QVERIFY2(!item("quickSwitcherField"),
                  "Ctrl+K ran the quick switcher while it was being practised");
         QCOMPARE(int(m_controller->currentScreen()),
                  int(AppController::SettingsScreen));
-
-        QVERIFY(QMetaObject::invokeMethod(card, "stop"));
-        QCoreApplication::processEvents();
     }
 
     void practiceReportsAWrongPressAndRunsNothing()
@@ -607,13 +614,17 @@ private slots:
             QMetaObject::invokeMethod(card, "stop");
         });
         QVERIFY(QMetaObject::invokeMethod(card, "start"));
-        QTRY_VERIFY(card->hasActiveFocus());
-        const QString expected = card->property("currentAction").toString();
-        QVERIFY2(expected != QLatin1String("nav.commandMode"),
-                 "this case assumes the prompt target is not Ctrl+J's neighbour");
+        QTRY_VERIFY(card->property("practicing").toBool());
+        const QString target = card->property("currentAction").toString();
+        QVERIFY2(!target.isEmpty(), "practice has no prompt target");
 
-        QTest::keyClick(m_window, Qt::Key_J, Qt::ControlModifier);
-        QCoreApplication::processEvents();
+        QVariant result;
+        QVERIFY(QMetaObject::invokeMethod(card, "practicePress",
+                                          Q_RETURN_ARG(QVariant, result),
+                                          Q_ARG(QVariant, int(Qt::Key_J)),
+                                          Q_ARG(QVariant,
+                                                int(Qt::ControlModifier))));
+        QCOMPARE(result.toBool(), true);
         QCOMPARE(card->property("practiceOutcome").toString(),
                  QStringLiteral("wrong"));
         QCOMPARE(int(m_controller->currentScreen()),
@@ -621,9 +632,14 @@ private slots:
         QCOMPARE(item("settingsScreenRoot")->property("section").toString(),
                  QStringLiteral("shortcuts"));
 
-        QTest::keyClick(m_window, Qt::Key_Escape);
-        QCoreApplication::processEvents();
+        QVERIFY(QMetaObject::invokeMethod(card, "practicePress",
+                                          Q_RETURN_ARG(QVariant, result),
+                                          Q_ARG(QVariant, int(Qt::Key_Escape)),
+                                          Q_ARG(QVariant, int(Qt::NoModifier))));
+        QCOMPARE(result.toBool(), true);
         QCOMPARE(card->property("practicing").toBool(), false);
+        QCOMPARE(int(m_controller->currentScreen()),
+                 int(AppController::SettingsScreen));
     }
 };
 

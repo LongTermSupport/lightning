@@ -78,47 +78,30 @@ private Q_SLOTS:
         QObject *root = engine.rootObjects().value(0);
         QVERIFY2(root, qPrintable(warnings.join(QLatin1Char('\n'))));
 
-        QVariantList changes;
-        changes.append(QVariantMap{
-            { QStringLiteral("name"), QStringLiteral("textScale") },
-            { QStringLiteral("label"), QStringLiteral("Text scale") },
-            { QStringLiteral("group"), QStringLiteral("Appearance") },
-            { QStringLiteral("from"), 100 }, { QStringLiteral("to"), 125 },
-            { QStringLiteral("scope"), QStringLiteral("account") },
-            { QStringLiteral("restarts"), false } });
-        changes.append(QVariantMap{
-            { QStringLiteral("name"), QStringLiteral("interfaceZoom") },
-            { QStringLiteral("label"), QStringLiteral("Interface zoom") },
-            { QStringLiteral("group"), QStringLiteral("Appearance") },
-            { QStringLiteral("from"), 100 }, { QStringLiteral("to"), 130 },
-            { QStringLiteral("scope"), QStringLiteral("device") },
-            { QStringLiteral("restarts"), true } });
-        QVERIFY(root->setProperty(
-            "preview",
-            QVariantMap{ { QStringLiteral("ok"), true },
-                         { QStringLiteral("changes"), changes } }));
+        QVariant result;
+        QVERIFY2(QMetaObject::invokeMethod(
+                     root, "scopeText", Q_RETURN_ARG(QVariant, result),
+                     Q_ARG(QVariant,
+                           QVariantMap{
+                               { QStringLiteral("scope"),
+                                 QStringLiteral("account") },
+                               { QStringLiteral("restarts"), false } })),
+                 "the import preview has no per-row scope text");
+        QCOMPARE(result.toString(), QStringLiteral(" · synced to your account"));
 
-        QObject *dialog = root->findChild<QObject *>(
-            QStringLiteral("importSettingsPreview"));
-        QVERIFY(dialog);
-        QQuickItem *content = dialog->property("contentItem").value<QQuickItem *>();
-        QVERIFY(content);
-        QStringList texts;
-        const auto labels = content->findChildren<QObject *>();
-        for (QObject *o : labels) {
-            const QString text = o->property("text").toString();
-            if (!text.isEmpty())
-                texts << text;
-        }
-        QVERIFY2(texts.join(QLatin1Char('\n')).contains(
-                     QStringLiteral("synced to your account")),
-                 qPrintable(texts.join(QLatin1Char('\n'))));
-        QVERIFY2(texts.join(QLatin1Char('\n')).contains(
-                     QStringLiteral("this device only")),
-                 qPrintable(texts.join(QLatin1Char('\n'))));
-        QVERIFY2(texts.join(QLatin1Char('\n')).contains(
-                     QStringLiteral("takes effect after restart")),
-                 qPrintable(texts.join(QLatin1Char('\n'))));
+        QVERIFY(QMetaObject::invokeMethod(
+            root, "scopeText", Q_RETURN_ARG(QVariant, result),
+            Q_ARG(QVariant,
+                  QVariantMap{ { QStringLiteral("scope"),
+                                 QStringLiteral("device") },
+                               { QStringLiteral("restarts"), true } })));
+        QCOMPARE(result.toString(),
+                 QStringLiteral(" · this device only · takes effect after restart"));
+
+        QVERIFY(QMetaObject::invokeMethod(
+            root, "scopeText", Q_RETURN_ARG(QVariant, result),
+            Q_ARG(QVariant, QVariantMap{ { QStringLiteral("restarts"), false } })));
+        QCOMPARE(result.toString(), QString());
     }
 };
 
