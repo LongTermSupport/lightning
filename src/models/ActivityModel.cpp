@@ -476,6 +476,11 @@ QVariantMap ActivityModel::entryAt(int row) const
 
 bool ActivityModel::isSeen(const Entry &e) const
 {
+    // A dm row is derived from the room's unread state on every start and is
+    // not persisted, so the persisted bell marker cannot speak for it: only
+    // opening or reading the room does.
+    if (e.kind == QLatin1String("dm"))
+        return e.seenMark;
     return e.seenMark
         || (e.timestampMs > 0 && e.timestampMs <= m_seenLoadedUpToMs);
 }
