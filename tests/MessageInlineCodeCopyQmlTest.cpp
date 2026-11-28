@@ -255,9 +255,78 @@ private Q_SLOTS:
         QCOMPARE(noticeSpy.count(), 0);
     }
 
+    // The hand-written fixture MessageSpoilerSelectionQmlTest drives the
+    // segmented path with; the roleNames-loop fixture does not build it.
+    static QVariantMap segmentsFixture(const QVariantList &segments)
+    {
+        QVariantMap f;
+        f.insert(QStringLiteral("isVirtual"), false);
+        f.insert(QStringLiteral("isStateActivity"), false);
+        f.insert(QStringLiteral("isCallEvent"), false);
+        f.insert(QStringLiteral("stateGroupEntries"), QVariantList{});
+        f.insert(QStringLiteral("showSenderIdentity"), false);
+        f.insert(QStringLiteral("eventId"), QStringLiteral("$inline"));
+        f.insert(QStringLiteral("itemId"), QStringLiteral("uid-inline"));
+        f.insert(QStringLiteral("sender"), QStringLiteral("@a:mock.local"));
+        f.insert(QStringLiteral("senderDisplayName"), QStringLiteral("A"));
+        f.insert(QStringLiteral("senderInitials"), QStringLiteral("A"));
+        f.insert(QStringLiteral("body"), QStringLiteral("see a and a block"));
+        f.insert(QStringLiteral("formattedBody"), QStringLiteral(
+            "see <a href=\"copycode:a\" style=\"text-decoration:none\">"
+            "<code>a</code></a>"));
+        f.insert(QStringLiteral("eventType"), 0);
+        f.insert(QStringLiteral("status"), 0);
+        f.insert(QStringLiteral("isOwn"), false);
+        f.insert(QStringLiteral("timestamp"), QDateTime::currentDateTimeUtc());
+        f.insert(QStringLiteral("redacted"), false);
+        f.insert(QStringLiteral("edited"), false);
+        f.insert(QStringLiteral("isEncrypted"), false);
+        f.insert(QStringLiteral("isDecrypted"), true);
+        f.insert(QStringLiteral("undecryptable"), false);
+        f.insert(QStringLiteral("errorKind"), QString{});
+        f.insert(QStringLiteral("isImage"), false);
+        f.insert(QStringLiteral("isFile"), false);
+        f.insert(QStringLiteral("isVideo"), false);
+        f.insert(QStringLiteral("isAudio"), false);
+        f.insert(QStringLiteral("isSticker"), false);
+        f.insert(QStringLiteral("mediaIsVoice"), false);
+        f.insert(QStringLiteral("mediaDurationMs"), 0);
+        f.insert(QStringLiteral("mediaWidth"), 0);
+        f.insert(QStringLiteral("mediaHeight"), 0);
+        f.insert(QStringLiteral("mediaSize"), 0);
+        f.insert(QStringLiteral("mediaSourceAvailable"), false);
+        f.insert(QStringLiteral("mediaMimetype"), QString{});
+        f.insert(QStringLiteral("reactions"), QVariantList{});
+        f.insert(QStringLiteral("replyToEventId"), QString{});
+        f.insert(QStringLiteral("isThreadRoot"), false);
+        f.insert(QStringLiteral("mentionsMe"), false);
+        f.insert(QStringLiteral("mentionsRoom"), false);
+        f.insert(QStringLiteral("isLocalEcho"), false);
+        f.insert(QStringLiteral("readReceipts"), QVariantList{});
+        f.insert(QStringLiteral("readReceiptsTotal"), 0);
+        f.insert(QStringLiteral("sentReceipt"), false);
+        f.insert(QStringLiteral("messageSegments"), segments);
+        return f;
+    }
+
+    static QQuickItem *findVisual(QQuickItem *parent, const QString &name)
+    {
+        if (!parent)
+            return nullptr;
+        for (QQuickItem *child : parent->childItems()) {
+            if (child->objectName() == name)
+                return child;
+            if (QQuickItem *hit = findVisual(child, name))
+                return hit;
+        }
+        return nullptr;
+    }
+
     void aCodeBlockKeepsItsOwnCopyButtonOutOfTheCopyScheme()
     {
         AppController controller(AppController::MockBackend);
+        QVERIFY(controller.settings());
+        controller.settings()->setMessageLayout(0);
         QVariantMap rich;
         rich.insert(QStringLiteral("kind"), 0);
         rich.insert(QStringLiteral("text"), QStringLiteral(
@@ -271,15 +340,10 @@ private Q_SLOTS:
         Delegate d;
         QVERIFY(createDelegate(
             controller,
-            fixture(controller, QString(),
-                    QVariantList{ rich, code }),
+            segmentsFixture(QVariantList{ rich, code }),
             d));
-        QQuickItem *segment = nullptr;
-        QTest::qWaitFor([&] {
-            segment = d.root->findChild<QQuickItem *>(
-                QStringLiteral("messageSegmentText"));
-            return segment != nullptr;
-        }, kSignalTimeoutMs);
+        QQuickItem *segment = findVisual(d.root,
+                                         QStringLiteral("messageSegmentText"));
         QVERIFY2(segment, "the rich segment built no text item");
 
         QSignalSpy noticeSpy(&controller, &AppController::noticeReported);
