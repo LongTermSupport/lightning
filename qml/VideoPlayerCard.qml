@@ -378,6 +378,12 @@ FocusScope {
         target: output.videoSink ? output.videoSink : null
         function onVideoFrameChanged(frame) {
             root.pictureSeen = true
+            // A frame that arrives late is still a picture; take the notice
+            // back rather than leave it over a working video.
+            if (root.failureReason === "noPicture") {
+                root.failureReason = ""
+                root.fetchState = "idle"
+            }
         }
     }
 
