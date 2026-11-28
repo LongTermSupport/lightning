@@ -123,7 +123,7 @@ Dialog {
             Label {
                 text: qsTr("Discard this poll draft?")
                 color: AppTheme.stormText
-                font.pixelSize: AppTheme.scaled(AppTheme.textSubtitle)
+                font.pixelSize: AppTheme.textSubtitle
                 font.weight: AppTheme.weightStrong
             }
             RowLayout {
@@ -177,7 +177,7 @@ Dialog {
                 text: qsTr("Create a poll")
                 color: AppTheme.stormText
                 font.family: AppTheme.menuFont
-                font.pixelSize: AppTheme.scaled(AppTheme.textTitle)
+                font.pixelSize: AppTheme.textTitle
                 font.weight: AppTheme.weightBold
                 Layout.fillWidth: true
                 elide: Label.ElideRight
@@ -373,7 +373,7 @@ Dialog {
                             Label {
                                 text: qsTr("Add answer")
                                 color: AppTheme.stormLink
-                                font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                                font.pixelSize: AppTheme.textBody
                                 font.weight: AppTheme.weightStrong
                             }
                         }
@@ -412,7 +412,7 @@ Dialog {
                                     objectName: "pollUndisclosedLabel"
                                     text: qsTr("Hide results until the poll ends")
                                     color: AppTheme.stormText
-                                    font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                                    font.pixelSize: AppTheme.textBody
                                     Layout.fillWidth: true
                                     lineHeight: AppTheme.lineHeightBody
                                     lineHeightMode: Text.ProportionalHeight
@@ -421,7 +421,7 @@ Dialog {
                                 Label {
                                     text: qsTr("Voters see the tallies only after you end the poll.")
                                     color: AppTheme.stormTextMuted
-                                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                    font.pixelSize: AppTheme.textMeta
                                     Layout.fillWidth: true
                                     lineHeight: AppTheme.lineHeightBody
                                     lineHeightMode: Text.ProportionalHeight
@@ -443,7 +443,7 @@ Dialog {
                                 objectName: "pollMultipleLabel"
                                 text: qsTr("Allow choosing multiple answers")
                                 color: AppTheme.stormText
-                                font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                                font.pixelSize: AppTheme.textBody
                                 Layout.fillWidth: true
                                 lineHeight: AppTheme.lineHeightBody
                                 lineHeightMode: Text.ProportionalHeight
@@ -495,7 +495,7 @@ Dialog {
                                 textFormat: Text.PlainText
                                 color: questionField.text.trim().length > 0
                                        ? AppTheme.stormText : AppTheme.stormTextMuted
-                                font.pixelSize: AppTheme.scaled(AppTheme.textSubtitle)
+                                font.pixelSize: AppTheme.textSubtitle
                                 font.weight: AppTheme.weightBold
                                 lineHeight: AppTheme.lineHeightBody
                                 lineHeightMode: Text.ProportionalHeight
@@ -531,7 +531,7 @@ Dialog {
                                             textFormat: Text.PlainText
                                             color: previewOption.first
                                                    ? AppTheme.stormText : AppTheme.stormTextSecondary
-                                            font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                                            font.pixelSize: AppTheme.textBody
                                             wrapMode: Text.Wrap
                                         }
                                     }
@@ -541,7 +541,7 @@ Dialog {
                                     visible: root.previewAnswers.length === 0
                                     text: qsTr("Options appear here as you type them.")
                                     color: AppTheme.stormTextMuted
-                                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                    font.pixelSize: AppTheme.textMeta
                                     lineHeight: AppTheme.lineHeightBody
                                     lineHeightMode: Text.ProportionalHeight
                                     wrapMode: Text.WordWrap
@@ -557,7 +557,7 @@ Dialog {
                                       ? qsTr("0 votes · anonymous")
                                       : qsTr("0 votes")
                                 color: AppTheme.stormTextMuted
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                             }
                         }
                     }
