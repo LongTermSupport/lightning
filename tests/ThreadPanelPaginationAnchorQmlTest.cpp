@@ -829,15 +829,15 @@ private Q_SLOTS:
         data.insert(QStringLiteral("loaded"), true);
         data.insert(QStringLiteral("redacted"), false);
         data.insert(QStringLiteral("undecryptable"), false);
-        data.insert(QStringLiteral("body"), QStringLiteral("visible the-butler-did-it"));
+        data.insert(QStringLiteral("body"), QStringLiteral("visiblewords the-butler-did-it"));
         data.insert(QStringLiteral("formattedBody"),
                     spoiler
                     ? QStringLiteral(
-                          "visible <a href=\"spoiler:toggle\" "
+                          "visiblewords <a href=\"spoiler:toggle\" "
                           "style=\"text-decoration:none\"><span "
                           "style=\"background-color:#333333;color:#333333\">"
                           "the-butler-did-it</span></a>")
-                    : QStringLiteral("visible the-butler-did-it"));
+                    : QStringLiteral("visiblewords the-butler-did-it"));
         QVERIFY(root->setProperty("rootData", data));
         auto *body = root->findChild<QQuickItem *>(
             QStringLiteral("threadRootBody"));
@@ -846,8 +846,19 @@ private Q_SLOTS:
         QTRY_COMPARE(body->property("selectByMouse").toBool(), !spoiler);
         QTRY_COMPARE(body->property("selectByKeyboard").toBool(), !spoiler);
 
+        if (spoiler) {
+            body->forceActiveFocus(Qt::TabFocusReason);
+            QTRY_VERIFY(body->hasActiveFocus());
+            for (int i = 0; i < 5; ++i)
+                QTest::keyClick(&window, Qt::Key_Right, Qt::ShiftModifier);
+            QVERIFY2(body->property("selectedText").toString().isEmpty(),
+                     "Shift+arrows selected a covered spoiler");
+        }
+
+        // Release inside the first word: a release over the spoiler link
+        // toggles it instead, which is the link's own click behaviour.
         const QPoint from = body->mapToScene(QPointF(2, 8)).toPoint();
-        const QPoint to = body->mapToScene(QPointF(120, 8)).toPoint();
+        const QPoint to = body->mapToScene(QPointF(60, 8)).toPoint();
         QTest::mousePress(&window, Qt::LeftButton, {}, from);
         for (int x = from.x(); x <= to.x(); x += 10) {
             QTest::mouseMove(&window, QPoint(x, from.y()));
@@ -857,12 +868,6 @@ private Q_SLOTS:
         if (spoiler) {
             QVERIFY2(body->property("selectedText").toString().isEmpty(),
                      "dragging selected a covered spoiler");
-            body->forceActiveFocus(Qt::TabFocusReason);
-            QTRY_VERIFY(body->hasActiveFocus());
-            for (int i = 0; i < 5; ++i)
-                QTest::keyClick(&window, Qt::Key_Right, Qt::ShiftModifier);
-            QVERIFY2(body->property("selectedText").toString().isEmpty(),
-                     "Shift+arrows selected a covered spoiler");
         } else {
             QTRY_VERIFY2(body->property("selectedText").toString()
                              .contains(QStringLiteral("visible")),
