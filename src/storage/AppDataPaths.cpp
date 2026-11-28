@@ -344,6 +344,20 @@ QString followUpsFile(const QString &accountRootDir)
     return accountRootDir + QLatin1String("/follow-ups.json");
 }
 
+QString savedSearchesFile(const QString &accountRootDir)
+{
+    if (accountRootDir.trimmed().isEmpty())
+        return {};
+    return accountRootDir + QLatin1String("/saved-searches.json");
+}
+
+QString savedMessageMetaFile(const QString &accountRootDir)
+{
+    if (accountRootDir.trimmed().isEmpty())
+        return {};
+    return accountRootDir + QLatin1String("/saved-message-meta.json");
+}
+
 LegacyMove adoptLegacyEntry(const QString &legacyPath,
                             const QString &recordedPath)
 {

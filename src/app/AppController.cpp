@@ -1241,6 +1241,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 m_gif->closeStarredStore();
                 m_reminders->close();
                 m_followUps->close();
+                m_savedMessages->closeMetaStore();
                 m_notifications->clearPendingFor(QString());
                 m_inviteNotices.clear();
                 m_inviteNoticeTimer.stop();
@@ -6894,6 +6895,8 @@ void AppController::onLoginSucceeded()
         matrix::app_data::bridgeLabelsFile(m_sessionAccountRoot));
     m_reminders->openFor(matrix::app_data::remindersFile(m_sessionAccountRoot));
     m_followUps->openFor(matrix::app_data::followUpsFile(m_sessionAccountRoot));
+    m_savedMessages->openMetaStore(
+        matrix::app_data::savedMessageMetaFile(m_sessionAccountRoot));
     if (m_roomList) {
         const auto remembered = m_bridgeLabels.positiveLabels();
         for (auto it = remembered.constBegin(); it != remembered.constEnd();
@@ -7825,6 +7828,7 @@ constexpr AccountFileFn kAccountFiles[] = {
     &matrix::app_data::personalBackgroundsDir,
     &matrix::app_data::remindersFile,
     &matrix::app_data::followUpsFile,
+    &matrix::app_data::savedMessageMetaFile,
 };
 }
 
@@ -7850,6 +7854,7 @@ void AppController::removeSignedOutAccountFiles(const QString &userId)
     m_gif->closeStarredStore(); // never delete a directory still "open"
     m_reminders->close();
     m_followUps->close();
+    m_savedMessages->closeMetaStore();
     const QString recorded = accountRootFor(userId);
     int deleted = 0;
     int failed = 0;
@@ -7958,6 +7963,9 @@ bool AppController::removeAccountLocalStateFiles(
     if (m_followUps->filePath()
         == matrix::app_data::followUpsFile(identity.accountRoot))
         m_followUps->close();
+    if (m_savedMessages->metaStorePath()
+        == matrix::app_data::savedMessageMetaFile(identity.accountRoot))
+        m_savedMessages->closeMetaStore();
     if (!BridgeLabelStore::removeStore(bridgeFile)) {
         qCWarning(lcApp) << "removing account bridge badge store FAILED"
                          << "slug=" << identity.slug;

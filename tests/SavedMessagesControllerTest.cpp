@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QtTest/QtTest>
 
 class SavedFakeClient final : public MatrixClient
@@ -130,6 +131,142 @@ class SavedMessagesControllerTest : public QObject
 {
     Q_OBJECT
 private Q_SLOTS:
+    void collectionsAndNotesAreLocalAndNeverJoinAccountData()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        SavedFakeClient client;
+        SavedMessagesController saved;
+        saved.openMetaStore(dir.filePath(QStringLiteral("saved-message-meta.json")));
+        saved.setClient(&client);
+        Q_EMIT client.accountPrefRead(client.lastType, true, manyRefs(1));
+        QVERIFY(saved.isSaved(QStringLiteral("!room:example.org"),
+                              QStringLiteral("$0")));
+        QVERIFY(saved.setCollectionsFor(QStringLiteral("!room:example.org"),
+                                        QStringLiteral("$0"),
+                                        { QStringLiteral("Project Alpha") }));
+        QVERIFY(saved.setNoteFor(QStringLiteral("!room:example.org"),
+                                 QStringLiteral("$0"),
+                                 QStringLiteral("Ask about the launch date")));
+        QCOMPARE(saved.collectionsFor(QStringLiteral("!room:example.org"),
+                                      QStringLiteral("$0")),
+                 QStringList{ QStringLiteral("Project Alpha") });
+        QCOMPARE(saved.noteFor(QStringLiteral("!room:example.org"),
+                               QStringLiteral("$0")),
+                 QStringLiteral("Ask about the launch date"));
+        const QVariantMap row = entryFor(saved, QStringLiteral("$0"));
+        QCOMPARE(row.value(QStringLiteral("collections")).toStringList(),
+                 QStringList{ QStringLiteral("Project Alpha") });
+        QCOMPARE(row.value(QStringLiteral("note")).toString(),
+                 QStringLiteral("Ask about the launch date"));
+
+        const QString accountData =
+            QString::fromUtf8(QJsonDocument(
+                QJsonObject::fromVariantMap(client.lastWrite))
+                .toJson(QJsonDocument::Compact));
+        QVERIFY(!accountData.contains(QStringLiteral("Project Alpha")));
+        QVERIFY(!accountData.contains(QStringLiteral("launch date")));
+
+        QFile file(saved.metaStorePath());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray local = file.readAll();
+        QVERIFY(local.contains("Project Alpha"));
+        QVERIFY(local.contains("launch date"));
+        QCOMPARE(QFileInfo(saved.metaStorePath()).permissions(),
+                 QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    }
+
+    void collectionsSurviveAnotherDeviceDroppingAndReaddingTheReference()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        SavedFakeClient client;
+        SavedMessagesController saved;
+        saved.openMetaStore(dir.filePath(QStringLiteral("saved-message-meta.json")));
+        saved.setClient(&client);
+        const auto one = manyRefs(1);
+        Q_EMIT client.accountPrefRead(client.lastType, true, one);
+        QVERIFY(saved.setCollectionsFor(QStringLiteral("!room:example.org"),
+                                        QStringLiteral("$0"),
+                                        { QStringLiteral("Reading") }));
+        QVERIFY(saved.setNoteFor(QStringLiteral("!room:example.org"),
+                                 QStringLiteral("$0"),
+                                 QStringLiteral("keep me")));
+        Q_EMIT client.accountPrefRead(client.lastType, true, savedList({}));
+        QVERIFY(saved.entries().isEmpty());
+        Q_EMIT client.accountPrefRead(client.lastType, true, one);
+        QCOMPARE(saved.entries().size(), 1);
+        QCOMPARE(entryFor(saved, QStringLiteral("$0"))
+                     .value(QStringLiteral("collections")).toStringList(),
+                 QStringList{ QStringLiteral("Reading") });
+        QCOMPARE(entryFor(saved, QStringLiteral("$0"))
+                     .value(QStringLiteral("note")).toString(),
+                 QStringLiteral("keep me"));
+    }
+
+    void aRedactedSavedMessageKeepsItsNoteAndDropsItsPreview()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        SavedFakeClient client;
+        SavedMessagesController saved;
+        saved.openMetaStore(dir.filePath(QStringLiteral("saved-message-meta.json")));
+        saved.setClient(&client);
+        Q_EMIT client.accountPrefRead(client.lastType, true, manyRefs(1));
+        QVERIFY(saved.setNoteFor(QStringLiteral("!room:example.org"),
+                                 QStringLiteral("$0"),
+                                 QStringLiteral("my own words")));
+        Q_EMIT client.eventRedacted(QStringLiteral("!room:example.org"),
+                                    QStringLiteral("$0"));
+        const QVariantMap row = entryFor(saved, QStringLiteral("$0"));
+        QCOMPARE(row.value(QStringLiteral("note")).toString(),
+                 QStringLiteral("my own words"));
+        QCOMPARE(row.value(QStringLiteral("available")).toBool(), false);
+        QCOMPARE(row.value(QStringLiteral("resolved")).toBool(), true);
+    }
+
+    void collectionFilterNarrowsTheListAndNothingElse()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        SavedFakeClient client;
+        SavedMessagesController saved;
+        saved.openMetaStore(dir.filePath(QStringLiteral("saved-message-meta.json")));
+        saved.setClient(&client);
+        Q_EMIT client.accountPrefRead(client.lastType, true, manyRefs(2));
+        QVERIFY(saved.setCollectionsFor(QStringLiteral("!room:example.org"),
+                                        QStringLiteral("$0"),
+                                        { QStringLiteral("Reading") }));
+        QCOMPARE(saved.entries().size(), 2);
+        QCOMPARE(saved.collectionNames(), QStringList{ QStringLiteral("Reading") });
+        saved.setCollectionFilter(QStringLiteral("Reading"));
+        QCOMPARE(saved.entries().size(), 1);
+        QCOMPARE(saved.entries().first().toMap()
+                     .value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$0"));
+        saved.clearFilters();
+        QCOMPARE(saved.entries().size(), 2);
+        QVERIFY(saved.collectionFilter().isEmpty());
+    }
+
+    void collectionsCannotAttachToAMessageThatIsNotSaved()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        SavedFakeClient client;
+        SavedMessagesController saved;
+        saved.openMetaStore(dir.filePath(QStringLiteral("saved-message-meta.json")));
+        saved.setClient(&client);
+        Q_EMIT client.accountPrefRead(client.lastType, true, manyRefs(1));
+        QVERIFY(!saved.setCollectionsFor(QStringLiteral("!room:example.org"),
+                                         QStringLiteral("$missing"),
+                                         { QStringLiteral("Reading") }));
+        QVERIFY(!saved.setNoteFor(QStringLiteral("!room:example.org"),
+                                  QStringLiteral("$missing"),
+                                  QStringLiteral("x")));
+        QVERIFY(saved.collectionNames().isEmpty());
+    }
+
     void nearCapacityFeedbackUsesBothLimits()
     {
         SavedFakeClient client;
