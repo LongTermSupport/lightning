@@ -1165,6 +1165,13 @@ for _needle in ("LC_BUILD_VERSION", "LSMinimumSystemVersion",
                 "declared deployment floor"):
     check(_needle in _macos_validator,
           f"the macOS validator lost the bundled-minos audit ({_needle})")
+check("minos_fits_floor" in _macos_validator,
+      "the macOS validator uses the shared deployment-floor comparison")
+_floor_helper = _strip_shell_comments(_read("scripts", "macos-floor.sh"))
+check("minos_fits_floor()" in _floor_helper,
+      "the deployment-floor comparison stays in a helper the test can run")
+check("test-macos-floor.sh" in _read(".gitlab-ci.yml"),
+      "config-tests runs the deployment-floor comparison test")
 
 # --- one .rpm for Fedora and openSUSE Tumbleweed -----------------------------
 #

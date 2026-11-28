@@ -4,6 +4,8 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./scripts/lib.sh
 source "$SCRIPT_DIR/lib.sh"
+# shellcheck source=./macos-floor.sh
+source "$SCRIPT_DIR/macos-floor.sh"
 
 # Structural validation of the assembled Lightning.app: well-formed,
 # self-contained, arm64 and runnable here. It does not prove distributability;
@@ -58,7 +60,6 @@ printf '  bundle: %s %s\n' "$BUNDLE_ID" "$BUNDLE_VERSION"
 # LSMinimumSystemVersion is derived from the linked Qt frameworks' minos, so a
 # bundled binary built for a NEWER macOS than the bundle claims can only appear
 # if bundling leaked one in; that binary would not load on the claimed floor.
-version_le() { [[ "$(printf '%s\n' "$1" "$2" | sort -V | head -1)" == "$1" ]]; }
 FLOOR="$(plist_get LSMinimumSystemVersion || true)"
 [[ -n "$FLOOR" ]] || die "no LSMinimumSystemVersion to audit against"
 over_floor=0
@@ -69,7 +70,7 @@ while IFS= read -r macho; do
     minos="$(otool -l "$macho" 2>/dev/null \
         | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')" || true
     [[ -n "$minos" ]] || continue
-    if ! version_le "$FLOOR" "$minos"; then
+    if ! minos_fits_floor "$FLOOR" "$minos"; then
         printf '  built for a newer macOS than LSMinimumSystemVersion %s: ' \
             "$FLOOR" >&2
         printf '%s (minos %s)\n' "${macho#"$APP_DIR"/}" "$minos" >&2
