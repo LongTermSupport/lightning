@@ -27,6 +27,7 @@ class SettingsSyncController : public QObject
     Q_PROPERTY(int pendingCount READ pendingCount NOTIFY changed)
     Q_PROPERTY(int choiceDiffering READ choiceDiffering NOTIFY changed)
     Q_PROPERTY(QStringList conflicts READ conflicts NOTIFY changed)
+    Q_PROPERTY(bool canUndoImport READ canUndoImport NOTIFY changed)
     // "" until "Turn off and remove" is used, then "pending", "confirmed" or "failed".
     Q_PROPERTY(QString removal READ removal NOTIFY changed)
 
@@ -47,12 +48,17 @@ public:
     int choiceDiffering() const { return int(m_choiceDiffering); }
     QStringList conflicts() const { return m_conflicts; }
     QString removal() const;
+    bool canUndoImport() const
+    {
+        return !m_undoSettings.isEmpty() || !m_undoShortcuts.isEmpty();
+    }
 
     Q_INVOKABLE void setSyncEnabled(bool on);
     Q_INVOKABLE void chooseAdoptServer();
     Q_INVOKABLE void chooseUploadMine();
     Q_INVOKABLE void removeFromServer();
     Q_INVOKABLE void acknowledgeConflicts();
+    Q_INVOKABLE bool undoLastImport();
 
     Q_INVOKABLE QString exportSettings(const QUrl &file);
     Q_INVOKABLE QVariantMap previewImport(const QUrl &file);
@@ -148,4 +154,7 @@ private:
 
     bool m_haveImport = false;
     settingsport::ParseResult m_import;
+    // What applyImport changed, so the import can be undone once.
+    QVariantMap m_undoSettings;
+    QMap<QString, QString> m_undoShortcuts;
 };
