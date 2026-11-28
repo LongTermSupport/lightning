@@ -40,9 +40,7 @@ Item {
 
     property bool toolbarExpanded: false
 
-    readonly property bool compactInputRow: root.width > 0 && root.width < 460
-
-    readonly property bool compactToolbarRow: root.width > 0 && root.width < 420
+    readonly property bool compactInputRow: root.width > 0 && root.width < 460    readonly property bool compactToolbarRow: root.width > 0 && root.width < 420
     readonly property bool tightToolbarRow: root.width > 0 && root.width < 360
 
     // A voice recording is in progress. Derived from app.voiceOwner, never
@@ -2186,6 +2184,22 @@ Item {
                         ToolTip.visible: hovered
                         ToolTip.delay: 500
                         onClicked: root.applyFormat("orderedlist")
+                    }
+                    IconButton {
+                        objectName: "composerFormat_heading"
+                        visible: !root.tightToolbarRow
+                        opacity: root.richMode ? 1 : 0.35
+                        implicitWidth: 28; implicitHeight: 28
+                        radius: AppTheme.radiusControl
+                        iconName: "format_size"
+                        iconSize: 18
+                        enabled: root.richMode && app.currentRoomId !== ""
+                        active: root.formatFlags["heading"] === 1
+                        Accessible.name: qsTr("Heading")
+                        ToolTip.text: Accessible.name
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 500
+                        onClicked: root.applyFormat("heading")
                     }
                     AppButton {
                         objectName: "composerModeToggle"
