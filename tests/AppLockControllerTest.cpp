@@ -58,6 +58,18 @@ private Q_SLOTS:
         QVERIFY2(restarted.locked(), "a stored passcode must lock on next start");
     }
 
+    void deriveMatchesPublishedPbkdf2Sha256Vectors()
+    {
+        QCOMPARE(AppLockController::derive(
+                     QStringLiteral("password"), QByteArray("salt"), 1).toHex(),
+                 QByteArray("120fb6cffcf8b32c43e7225256c4f837"
+                            "a86548c92ccc35480805987cb70be17b"));
+        QCOMPARE(AppLockController::derive(
+                     QStringLiteral("password"), QByteArray("salt"), 2).toHex(),
+                 QByteArray("ae4d0c95af6b46d32d0adff928f06dd0"
+                            "2a303f8ef3c251dfd6e2d85a95474c43"));
+    }
+
     void onlyAHashAndSaltAreStored()
     {
         const QString passcode = QStringLiteral("9753");

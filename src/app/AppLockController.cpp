@@ -5,7 +5,7 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QEvent>
-#include <QPasswordDigestor>
+#include <QMessageAuthenticationCode>
 #include <QRandomGenerator>
 
 #include <algorithm>
@@ -81,9 +81,31 @@ bool AppLockController::enabled() const
 QByteArray AppLockController::derive(const QString &passcode,
                                      const QByteArray &salt, int iterations)
 {
-    return QPasswordDigestor::deriveKeyPbkdf2(
-        QCryptographicHash::Sha256, passcode.toUtf8(), salt,
-        std::max(1, iterations), 32);
+    // PBKDF2-HMAC-SHA256 (RFC 8018) over QtCore's HMAC, since
+    // QPasswordDigestor lives in QtNetwork.
+    static constexpr int kLength = 32;
+    const QByteArray key = passcode.toUtf8();
+    const int rounds = std::max(1, iterations);
+    QByteArray result;
+    result.reserve(kLength);
+    for (quint32 block = 1; result.size() < kLength; ++block) {
+        QByteArray input = salt;
+        input.append(char((block >> 24) & 0xff));
+        input.append(char((block >> 16) & 0xff));
+        input.append(char((block >> 8) & 0xff));
+        input.append(char(block & 0xff));
+        QByteArray u = QMessageAuthenticationCode::hash(
+            input, key, QCryptographicHash::Sha256);
+        QByteArray t = u;
+        for (int i = 1; i < rounds; ++i) {
+            u = QMessageAuthenticationCode::hash(
+                u, key, QCryptographicHash::Sha256);
+            for (qsizetype j = 0; j < t.size(); ++j)
+                t[j] = char(t.at(j) ^ u.at(j));
+        }
+        result.append(t);
+    }
+    return result.left(kLength);
 }
 
 QString AppLockController::passcodeProblem(const QString &passcode) const
