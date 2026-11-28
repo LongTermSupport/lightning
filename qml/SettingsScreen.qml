@@ -9053,10 +9053,13 @@ Item {
                                             Label {
                                                 Layout.fillWidth: true
                                                 text: modelData.title
+                                                textFormat: Text.PlainText
                                                 color: AppTheme.stormText
                                                 font.pixelSize: AppTheme.settingsOptionSize
                                                 font.weight: AppTheme.weightMedium
                                                 wrapMode: Text.WordWrap
+                                                lineHeight: AppTheme.lineHeightBody
+                                                lineHeightMode: Text.ProportionalHeight
                                             }
                                             Label {
                                                 objectName: "privacyFlowState_"
@@ -9083,15 +9086,19 @@ Item {
                                             color: AppTheme.stormTextMuted
                                             font.pixelSize: AppTheme.settingsHintSize
                                             text: modelData.summary
+                                            textFormat: Text.PlainText
                                         }
                                         Label {
                                             Layout.fillWidth: true
                                             wrapMode: Text.WordWrap
                                             color: AppTheme.stormTextMuted
                                             font.pixelSize: AppTheme.settingsHintSize
+                                            lineHeight: AppTheme.lineHeightBody
+                                            lineHeightMode: Text.ProportionalHeight
                                             text: qsTr("Recipient: %1 · Control: %2")
                                                   .arg(modelData.destination)
                                                   .arg(modelData.control)
+                                            textFormat: Text.PlainText
                                         }
                                     }
                                 }
@@ -9116,6 +9123,7 @@ Item {
                                     Layout.fillWidth: true
                                     text: app.trustOnboarding
                                           ? app.trustOnboarding.remainingText : ""
+                                    textFormat: Text.PlainText
                                     color: AppTheme.stormTextMuted
                                     font.pixelSize: AppTheme.settingsHintSize
                                 }
@@ -9131,6 +9139,7 @@ Item {
                                            : AppTheme.stormText
                                     text: app.trustOnboarding
                                           ? app.trustOnboarding.statusText : ""
+                                    textFormat: Text.PlainText
                                 }
                                 RowLayout {
                                     spacing: AppTheme.spacing8
@@ -9222,6 +9231,8 @@ Item {
                                     objectName: "activityPauseState"
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
                                     color: app.activityPause
                                            && app.activityPause.active
                                            ? AppTheme.bolt : AppTheme.stormText
@@ -9231,6 +9242,7 @@ Item {
                                             + " "
                                             + app.activityPause.remainingText
                                           : qsTr("Nothing is paused.")
+                                    textFormat: Text.PlainText
                                 }
                                 RowLayout {
                                     visible: !(app.activityPause
@@ -9324,6 +9336,7 @@ Item {
                                     font.pixelSize: AppTheme.settingsHintSize
                                     text: app.activityPause
                                           ? app.activityPause.audienceText : ""
+                                    textFormat: Text.PlainText
                                 }
                             }
                         }

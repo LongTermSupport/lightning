@@ -27,9 +27,9 @@ public:
 
     QVariantList presets() const;
     int accentCount() const { return 6; }
-    QString displayNameFor(const QString &userId) const;
-    QString accentFor(const QString &userId) const;
-    QVariantMap presetFor(const QString &userId) const;
+    Q_INVOKABLE QString displayNameFor(const QString &userId) const;
+    Q_INVOKABLE QString accentFor(const QString &userId) const;
+    Q_INVOKABLE QVariantMap presetFor(const QString &userId) const;
 
     void setStoreForTest(std::function<QVariantMap()> load,
                          std::function<void(const QVariantMap &)> save)

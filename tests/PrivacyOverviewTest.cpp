@@ -164,6 +164,7 @@ private Q_SLOTS:
                     .value(QStringLiteral("summary")).toString()
                 != presenceBefore);
 
+        settings.setSharePresence(true);
         const QString gameBefore =
             row(QStringLiteral("game-activity"))
                 .value(QStringLiteral("summary")).toString();
@@ -171,6 +172,7 @@ private Q_SLOTS:
         QVERIFY(row(QStringLiteral("game-activity"))
                     .value(QStringLiteral("summary")).toString() != gameBefore);
 
+        settings.setSharePresence(true);
         const QString musicBefore =
             row(QStringLiteral("music-activity"))
                 .value(QStringLiteral("summary")).toString();
