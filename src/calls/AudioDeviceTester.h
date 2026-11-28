@@ -181,6 +181,7 @@ private:
     bool m_cameraPreviewRunning = false;
     bool m_cameraPreviewPending = false;
     QString m_cameraError;
+    bool m_cameraPortalRoute = false;
     quint64 m_cameraGeneration = 0;
     int m_cameraFrames = 0;
     QTimer m_limitTimer;

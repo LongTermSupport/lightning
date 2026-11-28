@@ -908,6 +908,7 @@ bool AudioDeviceTester::startCameraSession(int portalFd)
     m_cameraSession = session;
     const quint64 generation = ++m_cameraGeneration;
     m_cameraFrames = 0;
+    m_cameraPortalRoute = portalFd >= 0;
     setCameraError(QString());
     setCameraPreviewState(false, true);
     Relay::CameraPlan plan;
@@ -1267,7 +1268,8 @@ void AudioDeviceTester::onCameraStarted(quint64 generation)
     if (generation != m_cameraGeneration)
         return;
     setCameraPreviewState(true, false);
-    m_cameraFirstFrameTimer.start(8000);
+    // A portal camera can take seconds longer to open than a direct device.
+    m_cameraFirstFrameTimer.start(m_cameraPortalRoute ? 15000 : 8000);
 }
 
 void AudioDeviceTester::onCameraFailed(quint64 generation,
