@@ -945,16 +945,19 @@ void ThreadController::dispatchEntry(AttachmentQueueModel::Entry &entry,
             entry.width, entry.height, entry.replyToEventId);
     } else if (entry.isVideo) {
         opId = m_client->sendThreadVideo(
-            roomId, rootEventId, entry.localPath, entry.mime, entry.caption,
-            entry.width, entry.height, entry.durationMs, entry.poster,
-            entry.posterWidth, entry.posterHeight, entry.replyToEventId);
+            roomId, rootEventId, entry.localPath,
+            AttachmentQueueModel::outgoingName(entry, sendPath), entry.mime,
+            entry.caption, entry.width, entry.height, entry.durationMs,
+            entry.poster, entry.posterWidth, entry.posterHeight,
+            entry.replyToEventId);
     } else if (entry.isSvg) {
         opId = 0;
     } else {
         opId = m_client->sendThreadAttachment(
-            roomId, rootEventId, sendPath, entry.mime, entry.caption,
-            entry.width, entry.height, entry.animated, entry.durationMs,
-            entry.replyToEventId);
+            roomId, rootEventId, sendPath,
+            AttachmentQueueModel::outgoingName(entry, sendPath), entry.mime,
+            entry.caption, entry.width, entry.height, entry.animated,
+            entry.durationMs, entry.replyToEventId);
     }
     if (opId == 0) {
         ImageSendPrep::discard(strippedSub);

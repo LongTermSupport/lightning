@@ -10,6 +10,7 @@ import "VimEditing.js" as VimEditing
 Item {
     id: root
     AttachmentImageEditDialog { id: attachmentImageEditor }
+    AttachmentRenameDialog { id: attachmentRenameDialog }
     AttachmentReviewDialogs { id: attachmentReview; onArchiveStaged: root.focusStagedAttachmentSend() }
     focus: false
     property bool composerExpanded: false
@@ -1795,6 +1796,21 @@ Item {
                                 ToolTip.delay: 500
                                 ToolTip.text: model.error || ""
                             }
+                        }
+                        IconButton {
+                            visible: model.state !== "dispatching"
+                                     && model.state !== "sent"
+                            implicitWidth: 20; implicitHeight: 20
+                            radius: AppTheme.radiusSm
+                            iconName: "edit_square"
+                            iconSize: 14
+                            Accessible.name: qsTr("Rename %1").arg(model.fileName)
+                            ToolTip.text: Accessible.name
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 500
+                            onClicked: attachmentRenameDialog.openFor(
+                                           app.composer.attachments, index,
+                                           model.fileName)
                         }
                         IconButton {
                             visible: model.isImage && model.state === "queued"

@@ -10105,6 +10105,7 @@ pub unsafe extern "C" fn mx_rust_timeline_send_attachment(
     ptr: *mut c_void,
     room_id: *const c_char,
     local_path: *const c_char,
+    filename: *const c_char,
     mime: *const c_char,
     caption: *const c_char,
     width: u64,
@@ -10119,12 +10120,14 @@ pub unsafe extern "C" fn mx_rust_timeline_send_attachment(
         let in_reply_to = unsafe { reply_target_arg(in_reply_to) }?;
         let room_id = unsafe { cstr_arg(room_id) }?;
         let local_path = unsafe { cstr_arg(local_path) }?;
+        let filename = unsafe { cstr_arg(filename) }?;
         let mime = unsafe { cstr_arg(mime) }?;
         let caption = unsafe { cstr_arg(caption) }?;
         rooms::send_attachment_path(
             bridge,
             room_id,
             local_path,
+            filename,
             mime,
             caption,
             width,
@@ -10143,6 +10146,7 @@ pub unsafe extern "C" fn mx_rust_timeline_send_video(
     ptr: *mut c_void,
     room_id: *const c_char,
     local_path: *const c_char,
+    filename: *const c_char,
     mime: *const c_char,
     caption: *const c_char,
     width: u64,
@@ -10160,12 +10164,13 @@ pub unsafe extern "C" fn mx_rust_timeline_send_video(
         let in_reply_to = unsafe { reply_target_arg(in_reply_to) }?;
         let room_id = unsafe { cstr_arg(room_id) }?;
         let local_path = unsafe { cstr_arg(local_path) }?;
+        let filename = unsafe { cstr_arg(filename) }?;
         let mime = unsafe { cstr_arg(mime) }?;
         let caption = unsafe { cstr_arg(caption) }?;
         let poster = unsafe { poster_arg(thumb_data, thumb_len, thumb_width, thumb_height) };
         rooms::send_video_path(
-            bridge, room_id, local_path, mime, caption, width, height,
-            duration_ms, poster, in_reply_to, op_id,
+            bridge, room_id, local_path, filename, mime, caption, width,
+            height, duration_ms, poster, in_reply_to, op_id,
         )
         .map(|_| String::new())
     })
@@ -10335,6 +10340,7 @@ pub unsafe extern "C" fn mx_rust_thread_send_video(
     room_id: *const c_char,
     root_event_id: *const c_char,
     local_path: *const c_char,
+    filename: *const c_char,
     mime: *const c_char,
     caption: *const c_char,
     width: u64,
@@ -10353,12 +10359,13 @@ pub unsafe extern "C" fn mx_rust_thread_send_video(
         let room_id = unsafe { cstr_arg(room_id) }?;
         let root = unsafe { cstr_arg(root_event_id) }?;
         let local_path = unsafe { cstr_arg(local_path) }?;
+        let filename = unsafe { cstr_arg(filename) }?;
         let mime = unsafe { cstr_arg(mime) }?;
         let caption = unsafe { cstr_arg(caption) }?;
         let poster = unsafe { poster_arg(thumb_data, thumb_len, thumb_width, thumb_height) };
         rooms::send_thread_video_path(
-            bridge, room_id, root, local_path, mime, caption, width, height,
-            duration_ms, poster, in_reply_to, op_id,
+            bridge, room_id, root, local_path, filename, mime, caption,
+            width, height, duration_ms, poster, in_reply_to, op_id,
         )
         .map(|_| String::new())
     })
@@ -10476,6 +10483,7 @@ pub unsafe extern "C" fn mx_rust_thread_send_attachment(
     room_id: *const c_char,
     root_event_id: *const c_char,
     local_path: *const c_char,
+    filename: *const c_char,
     mime: *const c_char,
     caption: *const c_char,
     width: u64,
@@ -10491,11 +10499,12 @@ pub unsafe extern "C" fn mx_rust_thread_send_attachment(
         let room_id = unsafe { cstr_arg(room_id) }?;
         let root = unsafe { cstr_arg(root_event_id) }?;
         let local_path = unsafe { cstr_arg(local_path) }?;
+        let filename = unsafe { cstr_arg(filename) }?;
         let mime = unsafe { cstr_arg(mime) }?;
         let caption = unsafe { cstr_arg(caption) }?;
         rooms::send_thread_attachment_path(
-            bridge, room_id, root, local_path, mime, caption, width, height,
-            animated != 0, duration_ms, in_reply_to, op_id,
+            bridge, room_id, root, local_path, filename, mime, caption,
+            width, height, animated != 0, duration_ms, in_reply_to, op_id,
         )
         .map(|_| String::new())
     })

@@ -66,6 +66,37 @@ use serde_json::json;
 
 use crate::enqueue;
 
+/// What an outgoing attachment send starts from. The SDK derives a File
+/// source's name from the path, so an edited outgoing name is carried by
+/// reading the file inside the send task and using the SDK's Data source —
+/// which reads File sources in full anyway, so this adds no memory.
+pub(crate) enum OutgoingSource {
+    Plain(AttachmentSource),
+    FileNamed {
+        path: std::path::PathBuf,
+        filename: String,
+    },
+}
+
+impl From<AttachmentSource> for OutgoingSource {
+    fn from(source: AttachmentSource) -> Self {
+        Self::Plain(source)
+    }
+}
+
+impl OutgoingSource {
+    /// None when a named file could not be read; the send reports failed.
+    async fn resolve(self) -> Option<AttachmentSource> {
+        match self {
+            Self::Plain(source) => Some(source),
+            Self::FileNamed { path, filename } => tokio::fs::read(&path)
+                .await
+                .ok()
+                .map(|bytes| AttachmentSource::Data { bytes, filename }),
+        }
+    }
+}
+
 /// Build an m.mentions payload from MXID strings. Invalid ids are dropped.
 ///
 /// ALWAYS returns a value, and an empty one is not the same as none: an
@@ -2165,7 +2196,7 @@ impl TimelineRegistry {
         self: &Arc<Self>,
         runtime: &tokio::runtime::Runtime,
         room_id: String,
-        source: AttachmentSource,
+        source: impl Into<OutgoingSource>,
         mime_str: String,
         caption: Option<String>,
         info: Option<AttachmentInfo>,
@@ -2179,16 +2210,21 @@ impl TimelineRegistry {
         let mime: mime::Mime = mime_str
             .parse()
             .map_err(|_| "Unsupported attachment MIME type.".to_owned())?;
+        let source: OutgoingSource = source.into();
         let registry = Arc::clone(self);
         let events = Arc::clone(&self.events);
         let lane = send_lane_key(&room_id, "");
         self.spawn_ordered(runtime, lane, async move {
             let config = attachment_config(info, thumbnail, caption, in_reply_to);
             unwedge_send_queue(&timeline);
-            let result = timeline
-                .send_attachment(source, mime, config)
-                .use_send_queue()
-                .await;
+            let sent = match source.resolve().await {
+                Some(source) => timeline
+                    .send_attachment(source, mime, config)
+                    .use_send_queue()
+                    .await
+                    .is_ok(),
+                None => false,
+            };
             if !registry.lifecycle_current(lifecycle) {
                 return;
             }
@@ -2200,8 +2236,8 @@ impl TimelineRegistry {
                     "room_id": room_id,
                     "room_generation": room_gen,
                     "lifecycle": lifecycle,
-                    "ok": result.is_ok(),
-                    "category": if result.is_ok() { "" } else { "rejected" },
+                    "ok": sent,
+                    "category": if sent { "" } else { "rejected" },
                 }),
             );
         });
@@ -2336,7 +2372,7 @@ impl TimelineRegistry {
         client: Client,
         room_id: String,
         root_event_id: String,
-        source: AttachmentSource,
+        source: impl Into<OutgoingSource>,
         mime_str: String,
         caption: Option<String>,
         info: Option<AttachmentInfo>,
@@ -2347,6 +2383,7 @@ impl TimelineRegistry {
         let mime: mime::Mime = mime_str
             .parse()
             .map_err(|_| "Unsupported attachment MIME type.".to_owned())?;
+        let source: OutgoingSource = source.into();
         let events = Arc::clone(&self.events);
         let lifecycle = self.lifecycle_gen.load(Ordering::SeqCst);
         let registry = Arc::clone(self);
@@ -2369,11 +2406,14 @@ impl TimelineRegistry {
             let sent = if let Some(timeline) = timeline {
                 let config = attachment_config(info, thumbnail, caption, in_reply_to);
                 unwedge_send_queue(&timeline);
-                timeline
-                    .send_attachment(source, mime, config)
-                    .use_send_queue()
-                    .await
-                    .is_ok()
+                match source.resolve().await {
+                    Some(source) => timeline
+                        .send_attachment(source, mime, config)
+                        .use_send_queue()
+                        .await
+                        .is_ok(),
+                    None => false,
+                }
             } else {
                 false
             };

@@ -588,14 +588,15 @@ void MessageComposer::dispatchEntry(AttachmentQueueModel::Entry &entry,
                 entry.width, entry.height, entry.replyToEventId);
         else if (entry.isVideo)
             opId = m_client->sendThreadVideo(
-                roomId, root, entry.localPath, entry.mime, caption,
-                entry.width, entry.height, entry.durationMs, entry.poster,
-                entry.posterWidth, entry.posterHeight, entry.replyToEventId);
+                roomId, root, entry.localPath, AttachmentQueueModel::outgoingName(entry, sendPath),
+                entry.mime, caption, entry.width, entry.height,
+                entry.durationMs, entry.poster, entry.posterWidth,
+                entry.posterHeight, entry.replyToEventId);
         else
             opId = m_client->sendThreadAttachment(
-                roomId, root, sendPath, entry.mime, caption, entry.width,
-                entry.height, entry.animated, entry.durationMs,
-                entry.replyToEventId);
+                roomId, root, sendPath, AttachmentQueueModel::outgoingName(entry, sendPath),
+                entry.mime, caption, entry.width, entry.height,
+                entry.animated, entry.durationMs, entry.replyToEventId);
     } else if (entry.localPath.isEmpty() && !caption.isEmpty()
                && !entry.replyToEventId.isEmpty()) {
         opId = m_client->sendCaptionedAttachmentBytes(
@@ -611,7 +612,8 @@ void MessageComposer::dispatchEntry(AttachmentQueueModel::Entry &entry,
                                              entry.width, entry.height,
                                              entry.replyToEventId);
     } else if (entry.isVideo) {
-        opId = m_client->sendVideo(roomId, entry.localPath, entry.mime,
+        opId = m_client->sendVideo(roomId, entry.localPath,
+                                   AttachmentQueueModel::outgoingName(entry, sendPath), entry.mime,
                                    caption, entry.width, entry.height,
                                    entry.durationMs, entry.poster,
                                    entry.posterWidth, entry.posterHeight,
@@ -620,6 +622,7 @@ void MessageComposer::dispatchEntry(AttachmentQueueModel::Entry &entry,
         opId = 0;
     } else {
         opId = m_client->sendAttachment(roomId, sendPath,
+                                        AttachmentQueueModel::outgoingName(entry, sendPath),
                                         entry.mime, caption, entry.width,
                                         entry.height, entry.animated,
                                         entry.durationMs,

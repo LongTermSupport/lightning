@@ -8,6 +8,7 @@ import "VimEditing.js" as VimEditing
 Rectangle {
     id: panel
     AttachmentImageEditDialog { id: threadImageEditor }
+    AttachmentRenameDialog { id: threadRenameDialog }
     property bool composerExpanded: false
     // Forum view state: this panel only, never stored or shared; a room change clears it.
     property string forumSort: "activity"
@@ -2280,6 +2281,21 @@ Rectangle {
                                                          && threadChipErrorHover.hovered
                                         ToolTip.delay: 300
                                     }
+                                }
+                                IconButton {
+                                    visible: model.state !== "dispatching"
+                                             && model.state !== "sent"
+                                    implicitWidth: 20; implicitHeight: 20
+                                    radius: AppTheme.radiusSm
+                                    iconName: "edit_square"
+                                    iconSize: 14
+                                    Accessible.name: qsTr("Rename %1").arg(model.fileName)
+                                    ToolTip.text: Accessible.name
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 500
+                                    onClicked: threadRenameDialog.openFor(
+                                                   app.thread.attachments, index,
+                                                   model.fileName)
                                 }
                                 IconButton {
                                     visible: model.isImage && model.state !== "dispatching"

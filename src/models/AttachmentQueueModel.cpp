@@ -456,6 +456,72 @@ void AttachmentQueueModel::setPosterRequestHook(PosterRequestHook hook)
     m_posterHook = std::move(hook);
 }
 
+QString AttachmentQueueModel::outgoingName(const Entry &entry,
+                                           const QString &sendPath)
+{
+    return entry.fileName.isEmpty()
+        ? QFileInfo(sendPath.isEmpty() ? entry.localPath : sendPath).fileName()
+        : entry.fileName;
+}
+
+QString AttachmentQueueModel::renameAt(int row, const QString &baseName)
+{
+    if (row < 0 || row >= m_entries.size())
+        return tr("The attachment is no longer available.");
+    Entry &entry = m_entries[row];
+    if (entry.state == QLatin1String("dispatching"))
+        return tr("The attachment is already being sent.");
+    QString base = matrix::presentable_name::withoutFormatCharacters(baseName);
+    for (QChar &c : base) {
+        if (c.category() == QChar::Other_Control || c.unicode() == 0x7F)
+            c = QLatin1Char(' ');
+    }
+    base = base.simplified();
+    if (base.isEmpty())
+        return tr("The name cannot be empty.");
+    static const QString forbidden = QStringLiteral("/\\:*?\"<>|");
+    for (const QChar c : forbidden) {
+        if (base.contains(c))
+            return tr("The name cannot contain %1.").arg(forbidden);
+    }
+    const QString extension = QFileInfo(entry.fileName).suffix();
+    const QString newName = extension.isEmpty()
+        ? base : base + QLatin1Char('.') + extension;
+    if (newName.toUtf8().size() > 255)
+        return tr("The name is too long; 255 bytes at most.");
+    // A reserved device name followed by any extension is one on Windows,
+    // judged on the stem before the first dot.
+    static const QSet<QString> reserved = {
+        QStringLiteral("CON"), QStringLiteral("PRN"),
+        QStringLiteral("AUX"), QStringLiteral("NUL"),
+        QStringLiteral("COM1"), QStringLiteral("COM2"), QStringLiteral("COM3"),
+        QStringLiteral("COM4"), QStringLiteral("COM5"), QStringLiteral("COM6"),
+        QStringLiteral("COM7"), QStringLiteral("COM8"), QStringLiteral("COM9"),
+        QStringLiteral("LPT1"), QStringLiteral("LPT2"), QStringLiteral("LPT3"),
+        QStringLiteral("LPT4"), QStringLiteral("LPT5"), QStringLiteral("LPT6"),
+        QStringLiteral("LPT7"), QStringLiteral("LPT8"), QStringLiteral("LPT9"),
+    };
+    if (reserved.contains(newName.section(QLatin1Char('.'), 0, 0).toUpper()))
+        return tr("That name is reserved on some systems; choose another.");
+    if (newName == entry.fileName)
+        return {};
+    entry.fileName = newName;
+    updateEntry(row);
+    return {};
+}
+
+QString AttachmentQueueModel::originalBaseNameAt(int row) const
+{
+    if (row < 0 || row >= m_entries.size())
+        return {};
+    const Entry &entry = m_entries.at(row);
+    const QString source = entry.sourcePath.isEmpty()
+        ? entry.localPath : entry.sourcePath;
+    const QString name = source.isEmpty()
+        ? entry.fileName : QFileInfo(source).fileName();
+    return QFileInfo(name).completeBaseName();
+}
+
 void AttachmentQueueModel::startPosterJob(int row)
 {
     if (row < 0 || row >= m_entries.size())

@@ -101,14 +101,14 @@ public:
     QStringList sends;
     quint64 next = 600;
     quint64 sendThreadAttachment(const QString &, const QString &, const QString &,
-                                 const QString &mime, const QString &, int, int, bool,
+                                 const QString &, const QString &mime, const QString &, int, int, bool,
                                  qint64, const QString &) override
     {
         sends << mime;
         return ++next;
     }
     quint64 sendThreadVideo(const QString &, const QString &, const QString &,
-                            const QString &mime, const QString &, int, int, qint64,
+                            const QString &, const QString &mime, const QString &, int, int, qint64,
                             const QByteArray &, int, int, const QString &) override
     {
         sends << mime;

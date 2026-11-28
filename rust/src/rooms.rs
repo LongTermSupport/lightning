@@ -5386,11 +5386,32 @@ pub(crate) fn send_thread_voice_path(
     )
 }
 
+/// The source a path send goes out as: the SDK's own File source unless the
+/// caller edited the outgoing name away from the path's own.
+pub(crate) fn attachment_source_for(
+    path: &str,
+    filename: &str,
+) -> crate::timeline::OutgoingSource {
+    use crate::timeline::OutgoingSource;
+    if filename.is_empty()
+        || std::path::Path::new(path).file_name()
+            == Some(std::ffi::OsStr::new(filename))
+    {
+        OutgoingSource::Plain(AttachmentSource::File(std::path::PathBuf::from(path)))
+    } else {
+        OutgoingSource::FileNamed {
+            path: std::path::PathBuf::from(path),
+            filename: filename.to_owned(),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn send_video_path(
     bridge: &RustClient,
     room_id: String,
     path: String,
+    filename: String,
     mime: String,
     caption: String,
     width: u64,
@@ -5414,7 +5435,7 @@ pub(crate) fn send_video_path(
     bridge.timelines.send_attachment(
         &bridge.runtime,
         room_id,
-        AttachmentSource::File(std::path::PathBuf::from(path)),
+        attachment_source_for(&path, &filename),
         mime,
         caption,
         info,
@@ -5430,6 +5451,7 @@ pub(crate) fn send_thread_video_path(
     room_id: String,
     root_event_id: String,
     path: String,
+    filename: String,
     mime: String,
     caption: String,
     width: u64,
@@ -5458,7 +5480,7 @@ pub(crate) fn send_thread_video_path(
         client,
         room_id,
         root_event_id,
-        AttachmentSource::File(std::path::PathBuf::from(path)),
+        attachment_source_for(&path, &filename),
         mime,
         caption,
         info,
@@ -5473,6 +5495,7 @@ pub(crate) fn send_attachment_path(
     bridge: &RustClient,
     room_id: String,
     path: String,
+    filename: String,
     mime: String,
     caption: String,
     width: u64,
@@ -5496,7 +5519,7 @@ pub(crate) fn send_attachment_path(
     bridge.timelines.send_attachment(
         &bridge.runtime,
         room_id,
-        AttachmentSource::File(std::path::PathBuf::from(path)),
+        attachment_source_for(&path, &filename),
         mime,
         caption,
         info,
@@ -5598,6 +5621,7 @@ pub(crate) fn send_thread_attachment_path(
     room_id: String,
     root_event_id: String,
     path: String,
+    filename: String,
     mime: String,
     caption: String,
     width: u64,
@@ -5626,7 +5650,7 @@ pub(crate) fn send_thread_attachment_path(
         client,
         room_id,
         root_event_id,
-        AttachmentSource::File(std::path::PathBuf::from(path)),
+        attachment_source_for(&path, &filename),
         mime,
         caption,
         info,
@@ -6240,6 +6264,50 @@ mod tests {
                 "{name} does not pass its caption on"
             );
         }
+    }
+
+    #[test]
+    fn the_path_sends_carry_an_explicit_name_to_the_timeline() {
+        let source = include_str!("rooms.rs");
+        for name in [
+            "pub(crate) fn send_attachment_path(",
+            "pub(crate) fn send_thread_attachment_path(",
+            "pub(crate) fn send_video_path(",
+            "pub(crate) fn send_thread_video_path(",
+        ] {
+            let body = source
+                .split(name)
+                .nth(1)
+                .unwrap_or_else(|| panic!("{name} is gone"))
+                .split("\n}\n")
+                .next()
+                .unwrap();
+            assert!(
+                body.contains("filename: String,"),
+                "{name} takes no outgoing name"
+            );
+            assert!(
+                body.contains("attachment_source_for(&path, &filename)"),
+                "{name} does not hand its outgoing name to the timeline"
+            );
+        }
+    }
+
+    #[test]
+    fn a_path_send_keeps_the_file_source_until_the_name_is_edited() {
+        use crate::timeline::OutgoingSource;
+        assert!(matches!(
+            attachment_source_for("/tmp/report.pdf", ""),
+            OutgoingSource::Plain(_)
+        ));
+        assert!(matches!(
+            attachment_source_for("/tmp/report.pdf", "report.pdf"),
+            OutgoingSource::Plain(_)
+        ));
+        assert!(matches!(
+            attachment_source_for("/tmp/report.pdf", "holiday.pdf"),
+            OutgoingSource::FileNamed { .. }
+        ));
     }
 
     #[test]
