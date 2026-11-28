@@ -1453,14 +1453,13 @@ async fn a_root_edit_timestamp_tie_takes_the_larger_event_id() {
     let server = MatrixMockServer::new().await;
     let client = threaded_client(&server).await;
     let mut root = message("$root", "original", 1000);
-    root["unsigned"] = json!({"m.relations": {"m.replace":
-        edit("$a-bundled", "$root", "bundled loses", 1500)}});
     sync(
         &client,
         vec![
             message("$before", "before", 500),
             root.clone(),
-            edit("$z-cached", "$root", "cached wins", 1500),
+            edit("$z-late", "$root", "larger id wins", 1500),
+            edit("$a-early", "$root", "smaller id loses", 1500),
         ],
         "1",
     )
@@ -1472,7 +1471,7 @@ async fn a_root_edit_timestamp_tie_takes_the_larger_event_id() {
         .mount()
         .await;
     let (events, task) = open_list(&client).await;
-    listed_preview(&events, "cached wins").await;
+    listed_preview(&events, "larger id wins").await;
     task.abort();
 }
 
