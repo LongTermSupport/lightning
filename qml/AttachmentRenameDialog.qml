@@ -93,6 +93,7 @@ AppDialog {
         }
 
         Label {
+            id: renameError
             objectName: "attachmentRenameError"
             Layout.fillWidth: true
             visible: root.errorText.length > 0

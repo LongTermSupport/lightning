@@ -116,7 +116,7 @@ private Q_SLOTS:
         QCOMPARE(eval(QStringLiteral("extension")).toString(),
                  QStringLiteral("jpg"));
 
-        QVERIFY(eval(QStringLiteral("nameField.text = 'sunset'")).toBool());
+        QVERIFY(eval(QStringLiteral("nameField.text = 'sunset'; true")).toBool());
         QMetaObject::invokeMethod(dialog, "save");
         settle();
         QVERIFY(!dialog->property("opened").toBool());
@@ -129,15 +129,13 @@ private Q_SLOTS:
     void aRefusalKeepsTheDialogOpenWithTheError()
     {
         setup();
-        QVERIFY(eval(QStringLiteral("nameField.text = 'a/b'")).toBool());
+        QVERIFY(eval(QStringLiteral("nameField.text = 'a/b'; true")).toBool());
         QMetaObject::invokeMethod(dialog, "save");
         settle();
         QVERIFY2(dialog->property("opened").toBool(),
                  "a refused rename closed the dialog");
-        QVERIFY(eval(QStringLiteral("attachmentRenameError.visible")).toBool());
-        QVERIFY(!eval(QStringLiteral("attachmentRenameError.text"))
-                     .toString()
-                     .isEmpty());
+        QVERIFY(eval(QStringLiteral("renameError.visible")).toBool());
+        QVERIFY(!eval(QStringLiteral("renameError.text")).toString().isEmpty());
         QCOMPARE(fileNameRole(), QStringLiteral("IMG_0001.jpg"));
         teardown();
     }
@@ -147,6 +145,14 @@ private Q_SLOTS:
         setup();
         QCOMPARE(eval(QStringLiteral("originalBase")).toString(),
                  QStringLiteral("IMG_0001"));
+        // Rename away from the source name first.
+        QVERIFY(eval(QStringLiteral("nameField.text = 'sunset'; true")).toBool());
+        QMetaObject::invokeMethod(dialog, "save");
+        settle();
+        QVERIFY(!dialog->property("opened").toBool());
+        QCOMPARE(fileNameRole(), QStringLiteral("sunset.jpg"));
+
+        openDialog(0, QStringLiteral("sunset.jpg"));
         QQuickItem *reset = findVisual(
             content(), QStringLiteral("attachmentRenameResetButton"));
         QVERIFY(reset);
