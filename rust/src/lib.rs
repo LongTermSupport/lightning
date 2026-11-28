@@ -1,4 +1,8 @@
 
+// The send tasks' generator layouts recurse past the default 128 when they
+// hold the resolved attachment source beside the SDK's send futures.
+#![recursion_limit = "256"]
+
 use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
     ffi::{c_char, c_uchar, CStr, CString},
