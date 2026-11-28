@@ -1991,6 +1991,75 @@ private slots:
         openSection(QStringLiteral("appearance"));
     }
 
+    void aStarterLayoutChangesOnlyItsPresentationKeysAndRevertRestoresThem()
+    {
+        openSection(QStringLiteral("layout"));
+        auto *settings = m_controller->settings();
+        const int preset = settings->layoutPreset();
+        settings->setLayoutPreset(SettingsManager::kLayoutPresetLightning);
+        settings->setMessageLayout(1);
+        settings->setMessageSpacing(SettingsManager::kSpacingRoomy);
+        settings->setCollapseEmbeds(false);
+        settings->setRoomNavigationLayout(0);
+        settings->setSpacesRailVisible(false);
+        settings->setRoomListVisible(true);
+        settings->setCallPictureInPicture(false);
+        const bool previewsBefore = settings->autoLoadLinkPreviews();
+        const bool presenceBefore = settings->sharePresence();
+        const bool strictBefore = settings->strictDeviceTrust();
+        QCoreApplication::processEvents();
+
+        QVERIFY(item("starterLayoutsCard"));
+        auto *compact = item("starterLayoutButton_compactChat");
+        QVERIFY2(compact, "the starter layout buttons are missing");
+        clickItem(compact);
+        QCoreApplication::processEvents();
+        QCOMPARE(settings->messageLayout(), 2);
+        QCOMPARE(settings->messageSpacing(), SettingsManager::kSpacingCompact);
+        QCOMPARE(settings->collapseEmbeds(), true);
+        QCOMPARE(settings->autoLoadLinkPreviews(), previewsBefore);
+        QCOMPARE(settings->sharePresence(), presenceBefore);
+        QCOMPARE(settings->strictDeviceTrust(), strictBefore);
+        QVERIFY(item("starterLayoutRevertButton")->isVisible());
+
+        clickItem(item("starterLayoutRevertButton"));
+        QCoreApplication::processEvents();
+        QCOMPARE(settings->messageLayout(), 1);
+        QCOMPARE(settings->messageSpacing(), SettingsManager::kSpacingRoomy);
+        QCOMPARE(settings->collapseEmbeds(), false);
+        QVERIFY(!item("starterLayoutRevertButton")->isVisible());
+
+        clickItem(item("starterLayoutButton_calls"));
+        QCoreApplication::processEvents();
+        QCOMPARE(settings->roomListVisible(), false);
+        QCOMPARE(settings->callPictureInPicture(), true);
+        QCOMPARE(settings->messageLayout(), 1);
+        QCOMPARE(settings->collapseEmbeds(), false);
+        clickItem(item("starterLayoutRevertButton"));
+        QCoreApplication::processEvents();
+        QCOMPARE(settings->roomListVisible(), true);
+        QCOMPARE(settings->callPictureInPicture(), false);
+
+        settings->setLayoutPreset(preset);
+        openSection(QStringLiteral("appearance"));
+    }
+
+    void starterLayoutsAreFindableInSettingsSearch()
+    {
+        auto *screen = item("settingsScreenRoot");
+        auto *search = item("settingsSearchField");
+        QVERIFY(screen && search);
+        search->setProperty("text", QStringLiteral("starter layout"));
+        QCoreApplication::processEvents();
+        bool found = false;
+        for (const QVariant &hit : screen->property("matchedSearchResults").toList())
+            found = found || hit.toMap().value(QStringLiteral("anchor")).toString()
+                                 == QStringLiteral("starterLayoutsCard");
+        search->setProperty("text", QString());
+        QCoreApplication::processEvents();
+        QVERIFY2(found, "searching Settings for \"starter layout\" finds nothing");
+    }
+
     static QQuickItem *findByText(QQuickItem *parent, const QString &text)
     {
         if (!parent)
