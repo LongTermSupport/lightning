@@ -23,8 +23,10 @@ AppDialog {
     padding: AppTheme.spacing16
 
     function openFor(model, index, currentName) {
+        if (queue) queue.modelAboutToBeReset.disconnect(trayReset)
         queue = model
         row = index
+        queue.modelAboutToBeReset.connect(trayReset)
         errorText = ""
         const dot = currentName.lastIndexOf(".")
         extension = dot > 0 ? currentName.slice(dot + 1) : ""
@@ -33,6 +35,12 @@ AppDialog {
         open()
         nameField.forceActiveFocus()
         nameField.selectAll()
+    }
+    // A room or thread switch swaps the tray out; the row would then name
+    // another tray's entry.
+    function trayReset() {
+        row = -1
+        close()
     }
     function save() {
         if (!queue || row < 0) {
@@ -53,6 +61,7 @@ AppDialog {
     }
 
     onClosed: {
+        if (queue) queue.modelAboutToBeReset.disconnect(trayReset)
         queue = null
         row = -1
         errorText = ""
