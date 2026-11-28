@@ -168,6 +168,7 @@ Dialog {
                         spacing: 0
                         Label {
                             text: modelData.name
+                            textFormat: Text.PlainText
                             color: AppTheme.stormText
                             font.weight: AppTheme.weightStrong
                             elide: Label.ElideRight
@@ -175,6 +176,7 @@ Dialog {
                         }
                         Label {
                             text: qsTr("Contains “%1”").arg(modelData.contains)
+                            textFormat: Text.PlainText
                             color: AppTheme.stormTextMuted
                             font.pixelSize: AppTheme.textMeta
                             elide: Label.ElideRight
@@ -282,6 +284,7 @@ Dialog {
                       .arg(modelData.action === "waiting"
                            ? qsTr("Waiting") : qsTr("Needs reply"))
                       .arg(modelData.roomId)
+                textFormat: Text.PlainText
                 color: AppTheme.stormTextMuted
                 font.pixelSize: AppTheme.textMeta
                 elide: Label.ElideRight

@@ -332,6 +332,7 @@ void SavedMessagesController::setClient(MatrixClient *client)
         Ref &ref = m_refs[i];
         ref.preview.clear();
         ref.sender.clear();
+        ref.linkUrl.clear();
         ref.available = false;
         ref.resolved = true;
         const QString id = key(roomId, eventId);

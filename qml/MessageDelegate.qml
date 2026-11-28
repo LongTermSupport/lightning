@@ -5197,8 +5197,8 @@ Item {
                             minWidth: 0
                             Accessible.name: qsTr("Load a link preview from this site")
                             Layout.alignment: Qt.AlignVCenter
-                            onClicked: app.linkPreviews.requestPreviewForEvent(
-                                           root.previewRoomId, root.actionKey)
+                            onClicked: app.linkPreviews.requestPreview(
+                                           root.previewOwnerKey)
                         }
                         AppButton {
                             objectName: "issueContextOpenButton"

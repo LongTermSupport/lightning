@@ -104,7 +104,7 @@ Card classify(const QUrl &url)
     if (host == QLatin1String("gitlab.com")) {
         // /group/sub/repo/-/issues/N or /-/merge_requests/N
         const int dash = int(segments.indexOf(QStringLiteral("-")));
-        if (dash < 2 || dash + 2 != segments.size())
+        if (dash < 2 || dash + 3 != segments.size())
             return {};
         QStringList trimmed = segments;
         trimmed.removeAt(dash);
