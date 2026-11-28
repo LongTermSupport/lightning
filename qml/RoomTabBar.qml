@@ -99,6 +99,7 @@ Rectangle {
                 anchors.rightMargin: AppTheme.spacing4
                 anchors.verticalCenter: parent.verticalCenter
                 text: tabItem.label
+                textFormat: Text.PlainText
                 elide: Text.ElideRight
                 color: tabItem.current ? AppTheme.textPrimary
                                        : AppTheme.textSecondary

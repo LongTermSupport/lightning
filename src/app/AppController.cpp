@@ -7237,12 +7237,13 @@ void AppController::onLoggedOut()
     m_playback->forgetResumePositions();
     m_stagedImages.clear();
     m_imageCrop.clearSession();
-    if (!m_accountSwitching) {
+    if (!m_accountSwitching && (!m_roomTabs.isEmpty()
+                                || (m_settings && m_settings->roomTabsEnabled()))) {
         m_roomTabs.clear();
         m_restoreThreadRootId.clear();
+        Q_EMIT roomTabsChanged();
     }
     Q_EMIT currentRoomIdChanged();
-    Q_EMIT roomTabsChanged();
     if (m_accountSwitching) {
         m_pendingRemovalUserId.clear();
         m_pendingRemovalIdentity = {};
@@ -7421,9 +7422,12 @@ void AppController::clearCrossAccountCaches()
         m_spaces->abandonPendingChildOps();
     resetSessionNotificationState();
     m_roomHistory.clear();
-    m_roomTabs.clear();
-    m_restoreThreadRootId.clear();
-    Q_EMIT roomTabsChanged();
+    if (!m_roomTabs.isEmpty()
+        || (m_settings && m_settings->roomTabsEnabled())) {
+        m_roomTabs.clear();
+        m_restoreThreadRootId.clear();
+        Q_EMIT roomTabsChanged();
+    }
     if (m_draftStore)
         m_draftStore->clearMemoryDrafts();
     m_composer->discardAllAttachments();
