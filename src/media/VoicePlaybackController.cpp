@@ -921,7 +921,8 @@ QString VoicePlaybackController::reasonForCategory(const QString &category)
         || category == QLatin1String("forbidden")
         || category == QLatin1String("refused"))
         return QStringLiteral("refused");
-    if (category == QLatin1String("resource"))
+    if (category == QLatin1String("resource")
+        || category == QLatin1String("unavailable"))
         return QStringLiteral("resource");
     if (category == QLatin1String("audio"))
         return QStringLiteral("audio");

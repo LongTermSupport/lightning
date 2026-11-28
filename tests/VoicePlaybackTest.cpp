@@ -493,6 +493,15 @@ private Q_SLOTS:
         QCOMPARE(vp->property("failureRetryable").toBool(), true);
         vp->togglePlayPause();
         QCOMPARE(vp->fetchState(), QStringLiteral("fetching"));
+
+        vp->play(QStringLiteral("$gone"), kRoomA, QStringLiteral("mk-gone"),
+                 voiceMeta(QStringLiteral("Alice")));
+        QCOMPARE(vp->fetchState(), QStringLiteral("fetching"));
+        Q_EMIT bridge->mediaFetchFailed(QStringLiteral("full:mk-gone"),
+                                        QStringLiteral("unavailable"));
+        QCOMPARE(vp->property("failureReason").toString(),
+                 QStringLiteral("resource"));
+        QCOMPARE(vp->property("failureRetryable").toBool(), true);
     }
 
     void onlyANaturalEndOfAVoiceMessageAdvances()
