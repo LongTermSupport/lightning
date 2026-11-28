@@ -421,8 +421,8 @@ private Q_SLOTS:
                  "a refused poll retired the draft");
         QCOMPARE(recorder.calls, 1);
         QCOMPARE(recorder.question, QStringLiteral("Lunch?"));
-        QCOMPARE(recorder.answers,
-                 QStringList{QStringLiteral("red"), QStringLiteral("blue")});
+        QStringList redBlue{QStringLiteral("red"), QStringLiteral("blue")};
+        QCOMPARE(recorder.answers, redBlue);
         QCOMPARE(eval(QStringLiteral("questionField.text")).toString(),
                  QStringLiteral("Lunch?"));
         QCOMPARE(eval(QStringLiteral("answerTexts().join('|')")).toString(),
