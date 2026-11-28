@@ -4396,7 +4396,12 @@ mod tests {
             .build()
             .await;
         crate::optprobe::settle(&client).await;
-        server.mock_get_master_signing_key().error500().mount().await;
+        server
+            .mock_get_master_signing_key()
+            .expect_any_access_token()
+            .error500()
+            .mount()
+            .await;
         let ty = GlobalAccountDataEventType::from("m.cross_signing.master");
 
         let answer = tokio::time::timeout(
