@@ -124,6 +124,36 @@ private Q_SLOTS:
         QCOMPARE(model.lastError(), QStringLiteral("server said no"));
     }
 
+    void aRedactedMessageLeavesTheMediaBrowser()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        MediaHistoryModel model;
+        model.setClient(&client);
+        const QString room = QStringLiteral("!r:example.org");
+        model.setRoomId(room);
+        Q_EMIT client.mediaHistoryPage(
+            0, room,
+            { keyedEntry(QStringLiteral("$m1"), QStringLiteral("image")),
+              keyedEntry(QStringLiteral("$m2"), QStringLiteral("image")) },
+            2, 2, 0, true, false);
+        QCOMPARE(model.rowCount(), 2);
+
+        Q_EMIT client.eventRedacted(
+            QStringLiteral("!other:example.org"), QStringLiteral("$m1"));
+        QCOMPARE(model.rowCount(), 2);
+
+        Q_EMIT client.eventRedacted(room, QStringLiteral("$m1"));
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.data(model.index(0, 0), MediaHistoryModel::EventIdRole)
+                     .toString(),
+                 QStringLiteral("$m2"));
+        QVERIFY(!model.imageEntries().isEmpty());
+        for (const QVariant &value : model.imageEntries())
+            QVERIFY(value.toMap().value(QStringLiteral("eventId")).toString()
+                    != QStringLiteral("$m1"));
+    }
+
     void unreadableHistoryIsCountedAndSurfaced()
     {
         MockMatrixClient client;

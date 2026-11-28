@@ -254,8 +254,49 @@ void MessageComposer::setClient(MatrixClient *client)
             Q_EMIT roomIdChanged();
             updateCanSend();
         });
+        connect(m_client, &MatrixClient::eventRedacted, this,
+                &MessageComposer::onEventRedacted);
+        // The Rust SDK never signals a redaction: it rewrites the cached row.
+        connect(m_client, &MatrixClient::eventChangedAt, this,
+                [this](const QString &, int, const TimelineEvent &event) {
+                    if (event.redacted)
+                        dropRemovedTarget(event.eventId);
+                });
     }
     updateCanSend();
+}
+
+void MessageComposer::onEventRedacted(const QString &roomId,
+                                      const QString &eventId)
+{
+    if (eventId.isEmpty() || roomId != m_roomId)
+        return;
+    dropRemovedTarget(eventId);
+}
+
+void MessageComposer::dropRemovedTarget(const QString &eventId)
+{
+    if (eventId.isEmpty())
+        return;
+    if (m_editingEventId == eventId) {
+        // Cancelling restores the pre-edit draft, so the redacted text is not
+        // left in the editor either. That draft may itself reply to the
+        // removed event; the checks below run on the restored state.
+        cancelReplyOrEdit();
+    }
+    if (m_replyingToEventId == eventId) {
+        m_replyingToEventId.clear();
+        m_replyingToSender.clear();
+        m_replyingToPreview.clear();
+        m_replyingToMediaKey.clear();
+        Q_EMIT replyStateChanged();
+        // The durable draft must not keep the removed excerpt.
+        saveDraftNow();
+    }
+    if (m_threadRootId == eventId && !m_threadPreview.isEmpty()) {
+        m_threadPreview.clear();
+        Q_EMIT threadStateChanged();
+    }
 }
 
 bool MessageComposer::attachmentsSupported() const

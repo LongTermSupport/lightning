@@ -2512,6 +2512,9 @@ void TimelineModel::onEventRedacted(const QString &roomId, const QString &eventI
     const auto idx = index(row);
     Q_EMIT dataChanged(idx, idx, { BodyRole, RedactedRole, ReactionsRole });
     emitPresentationGroupingChanged(row - 1, row + 1);
+    // A row quoting the removed event must drop the excerpt it cached and
+    // re-read its reply roles; otherwise the quoted text outlives the removal.
+    refreshQuotesOfRepliesTo({eventId});
 }
 
 void TimelineModel::onReactionsChanged(const QString &roomId, const QString &eventId)
@@ -3033,10 +3036,16 @@ void TimelineModel::refreshQuotesOfRepliesTo(const QSet<QString> &inserted)
                                ReplyToRedactedRole, ReplyToKindRole,
                                ReplyToCountRole };
     for (int row = 0; row < m_events.size(); ++row) {
-        const TimelineEvent &e = m_events.at(row);
+        TimelineEvent &e = m_events[row];
         if (e.replyToEventId.isEmpty() || !inserted.contains(e.replyToEventId))
             continue;
         const auto *target = eventForId(e.replyToEventId);
+        if (target && target->redacted) {
+            // The removed text must not outlive the redaction in memory.
+            e.replyToPreview.clear();
+            e.replyToMediaKey.clear();
+            e.replyToKind.clear();
+        }
         if (target && !target->redacted
             && (!e.replyToPreview.isEmpty() || !e.replyToSender.isEmpty()
                 || !e.replyToSenderId.isEmpty() || !e.replyToKind.isEmpty())) {

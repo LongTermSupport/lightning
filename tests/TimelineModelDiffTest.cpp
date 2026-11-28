@@ -174,6 +174,7 @@ private Q_SLOTS:
     void replyPreviewsOfASpoilerConcealIt();
     void aQuoteWithNoEmbeddedDetailsIsReadFromTheLoadedTarget();
     void aQuoteFollowsItsTargetWhenTheTargetChanges();
+    void aRedactedTargetDropsTheQuoteAndItsCachedExcerpt();
     void aQuoteOfASpoilerShowsNoThumbnail();
     void hiddenActivityKeepsSecurityChangesAndTheirDateVisible();
     void realCountExcludesVirtualRows();
@@ -2175,6 +2176,43 @@ void TimelineModelDiffTest::aQuoteFollowsItsTargetWhenTheTargetChanges()
                 .toString().isEmpty());
     QVERIFY(m_model->data(ownIndex, TimelineModel::ReplyToKindRole)
                 .toString().isEmpty());
+}
+
+void TimelineModelDiffTest::aRedactedTargetDropsTheQuoteAndItsCachedExcerpt()
+{
+    auto target = makeEvent(QStringLiteral("$t"), QStringLiteral("removed words"));
+    auto reply = makeEvent(QStringLiteral("$r"), QStringLiteral("answer"));
+    reply.replyToEventId = target.eventId;
+    reply.replyToPreview = QStringLiteral("embedded copy");
+    m_client->mirror = { target, reply };
+    Q_EMIT m_client->timelineReset(kRoom);
+    const auto rowOf = [&](const QString &id) {
+        for (int i = 0; i < m_model->rowCount(); ++i) {
+            if (m_model->eventIdAt(i) == id)
+                return i;
+        }
+        return -1;
+    };
+    QVERIFY(rowOf(target.eventId) >= 0);
+    const int replyRow = rowOf(reply.eventId);
+
+    QSignalSpy changed(m_model, &QAbstractItemModel::dataChanged);
+    Q_EMIT m_client->eventRedacted(kRoom, target.eventId);
+
+    bool replyReread = false;
+    for (const auto &args : changed) {
+        if (args.at(0).value<QModelIndex>().row() != replyRow)
+            continue;
+        if (args.at(2).value<QList<int>>().contains(
+                TimelineModel::ReplyToPreviewRole))
+            replyReread = true;
+    }
+    QVERIFY2(replyReread, "the quote was not re-read when its target was "
+                          "redacted");
+    QVERIFY(m_model->data(m_model->index(replyRow),
+                          TimelineModel::ReplyToPreviewRole).toString().isEmpty());
+    QVERIFY(m_model->data(m_model->index(replyRow),
+                          TimelineModel::ReplyToRedactedRole).toBool());
 }
 
 void TimelineModelDiffTest::aQuoteOfASpoilerShowsNoThumbnail()

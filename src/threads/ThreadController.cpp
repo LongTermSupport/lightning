@@ -261,6 +261,8 @@ void ThreadController::setClient(MatrixClient *client)
                         && m_model.rowForStableId(m_rootEventId) < 0)
                         Q_EMIT rootInfoChanged();
                 });
+        connect(m_client, &MatrixClient::eventRedacted, this,
+                &ThreadController::onEventRedacted);
         connect(m_client, &MatrixClient::roomsChanged, this,
                 &ThreadController::refreshRoomThreadUnread);
         connect(m_client, &MatrixClient::roomUpdated, this,
@@ -1158,6 +1160,15 @@ void ThreadController::cancelReply()
     m_replyToSender.clear();
     m_replyToPreview.clear();
     Q_EMIT replyStateChanged();
+}
+
+void ThreadController::onEventRedacted(const QString &roomId,
+                                       const QString &eventId)
+{
+    if (eventId.isEmpty() || roomId != m_roomId)
+        return;
+    if (m_replyToEventId == eventId)
+        cancelReply();
 }
 
 QStringList ThreadController::participants() const
