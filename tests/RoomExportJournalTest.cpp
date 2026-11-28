@@ -233,9 +233,9 @@ private Q_SLOTS:
         // No message content may reach the checkpoint.
         const QByteArray raw = QJsonDocument(QJsonObject{
             { QStringLiteral("entries"), entries } }).toJson();
-        QVERIFY(!raw.contains("SECRET-BODY"));
-        QVERIFY(!raw.contains("a photo"));
-        QVERIFY(!raw.contains(QStringLiteral("$media")));
+        QVERIFY(!raw.contains(QByteArrayLiteral("SECRET-BODY")));
+        QVERIFY(!raw.contains(QByteArrayLiteral("a photo")));
+        QVERIFY(!raw.contains(QByteArrayLiteral("$media")));
 
         const QFileDevice::Permissions mode =
             QFileInfo(journal).permissions();
