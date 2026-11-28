@@ -575,12 +575,20 @@ Dialog {
             wrapMode: Text.Wrap
         }
 
-        RowLayout {
+        GridLayout {
+            id: pollActions
             Layout.fillWidth: true
             Layout.topMargin: AppTheme.spacing8
-            spacing: AppTheme.spacing8
-            Item { Layout.fillWidth: true }
+            columnSpacing: AppTheme.spacing8
+            rowSpacing: AppTheme.spacing8
+            // Large text on a narrow window cannot fit both buttons on one row.
+            readonly property bool stacked: cancelPollButton.implicitWidth + submitPollButton.implicitWidth
+                                            + columnSpacing > width
+            columns: stacked ? 1 : 3
+            Item { Layout.fillWidth: true; visible: !pollActions.stacked }
             AppButton {
+                id: cancelPollButton
+                Layout.fillWidth: pollActions.stacked
                 storm: true
                 objectName: "createPollCancelButton"
                 text: qsTr("Cancel")
@@ -588,6 +596,8 @@ Dialog {
                 onClicked: root.maybeClose()
             }
             AppButton {
+                id: submitPollButton
+                Layout.fillWidth: pollActions.stacked
                 storm: true
                 objectName: "createPollSubmitButton"
                 kind: "primary"
