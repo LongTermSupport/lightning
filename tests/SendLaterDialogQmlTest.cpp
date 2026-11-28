@@ -192,6 +192,48 @@ private slots:
         clearPending();
     }
 
+    void theListShowsEveryConversationAndARepeatStaysLocal()
+    {
+        QVariantMap first;
+        first.insert(QStringLiteral("roomId"), QStringLiteral("!one:test"));
+        first.insert(QStringLiteral("body"), QStringLiteral("first room"));
+        QVariantMap second;
+        second.insert(QStringLiteral("roomId"), QStringLiteral("!two:test"));
+        second.insert(QStringLiteral("body"), QStringLiteral("second room"));
+        QVERIFY(!scheduler()->schedule(
+                     first, QDateTime::currentMSecsSinceEpoch() + 3600 * 1000)
+                     .isEmpty());
+        QVERIFY(!scheduler()->schedule(
+                     second, QDateTime::currentMSecsSinceEpoch() + 7200 * 1000)
+                     .isEmpty());
+
+        openFor({});
+        QObject *list = m_window->findChild<QObject *>(
+            QStringLiteral("sendLaterPendingList"));
+        QVERIFY(list);
+        QTRY_COMPARE(list->property("count").toInt(), 2);
+        QCOMPARE(m_dialog->property("listedPending").toList().size(), 2);
+        closeDialog();
+
+        openFor(message(QStringLiteral("repeat me")));
+        m_dialog->setProperty("repeatChoice", QStringLiteral("weekly"));
+        QVERIFY(QMetaObject::invokeMethod(m_dialog, "submit"));
+        QCoreApplication::processEvents();
+        bool found = false;
+        for (const QVariant &value : scheduler()->property("pending").toList()) {
+            const QVariantMap row = value.toMap();
+            if (row.value(QStringLiteral("body")).toString()
+                != QStringLiteral("repeat me"))
+                continue;
+            found = true;
+            QCOMPARE(row.value(QStringLiteral("repeat")).toString(),
+                     QStringLiteral("weekly"));
+            QCOMPARE(row.value(QStringLiteral("mode")).toString(),
+                     QStringLiteral("local"));
+        }
+        QVERIFY(found);
+    }
+
     void returnInTheDateFieldSchedules()
     {
         openCustom(QStringLiteral("date field"));

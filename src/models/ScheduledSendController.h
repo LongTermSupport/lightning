@@ -80,6 +80,10 @@ public:
 
     static constexpr qint64 kServerRetireGraceMs = 60 * 1000;
     static constexpr int kMaxEntries = 64;
+    // Next wall-clock occurrence at or after nowMs. addDays keeps the local
+    // time across a DST change; missed occurrences are skipped, never replayed.
+    static qint64 nextOccurrence(qint64 sendAtMs, const QString &repeat,
+                                 qint64 nowMs);
     void setRetryPolicy(qint64 delayMs, int maxTransientFailures)
     {
         m_retryDelayMs = delayMs;
@@ -109,6 +113,7 @@ private:
         quint64 sendOp = 0;
         bool cancelRequested = false;
         bool resubmitAfterCancel = false;
+        QString repeat;
         qint64 nextSendAtMs = -1;
         bool hasNextText = false;
         QString nextBody;
@@ -138,6 +143,7 @@ private:
     void submitServer(Entry &e);
     void beginServerCancel(Entry &e);
     void applyDeferredChanges(Entry &e);
+    bool advanceRepeat(Entry &e);
     void becomeLocal(Entry &e);
     void clearAll();
     QVariantMap bodySpecFor(const Entry &e) const;

@@ -276,6 +276,8 @@ Item {
         return app.scheduledSends.pendingForRoom(app.currentRoomId).length
     }
     SendLaterDialog { id: sendLaterDialog }
+    SnippetPicker { id: snippetPicker; composer: root }
+    DraftShelfDialog { id: draftShelfDialog }
     function openScheduledList() {
         sendLaterDialog.openFor({})
     }
@@ -1419,6 +1421,15 @@ Item {
         enabled: app.currentScreen === 1 && app.currentRoomId !== ""
         onActivated: root.openAttachFiles()
     }
+    Shortcut {
+        sequences: {
+            var _rev = app.shortcuts.bindingRevision
+            return [app.shortcuts.sequenceFor("composer.snippets")]
+        }
+        enabled: app.currentScreen === 1 && app.currentRoomId !== ""
+                 && app.snippets !== null
+        onActivated: snippetPicker.openPicker()
+    }
 
     readonly property int editLastMessageScanRows: 200
     function composerIsEmpty() {
@@ -1829,6 +1840,49 @@ Item {
                         }
                     }
                 }
+            }
+        }
+
+        RowLayout {
+            objectName: "composerUndoSend"
+            visible: app.composer.undoPending
+            Layout.fillWidth: true
+            Layout.leftMargin: AppTheme.spacing4
+            Layout.rightMargin: AppTheme.spacing4
+            spacing: AppTheme.spacing8
+            Label {
+                Layout.fillWidth: true
+                text: {
+                    var seconds = Math.max(1,
+                        Math.ceil(app.composer.undoRemainingMs / 1000))
+                    var where = app.composer.undoRoomId !== ""
+                                && app.composer.undoRoomId !== app.currentRoomId
+                                ? qsTr("Sending to another conversation in %1 s.")
+                                : qsTr("Sending in %1 s.")
+                    return where.arg(seconds)
+                }
+                color: AppTheme.stormTextSecondary
+                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                wrapMode: Text.WordWrap
+                Accessible.name: text
+            }
+            AppButton {
+                objectName: "composerUndoButton"
+                storm: true
+                kind: "secondary"
+                size: "sm"
+                text: qsTr("Undo")
+                Accessible.name: qsTr("Undo sending this message")
+                onClicked: app.composer.undoPendingSend()
+            }
+            AppButton {
+                objectName: "composerSendNowButton"
+                storm: true
+                kind: "ghost"
+                size: "sm"
+                text: qsTr("Send now")
+                Accessible.name: qsTr("Send this message now")
+                onClicked: app.composer.sendPendingNow()
             }
         }
 
@@ -3305,6 +3359,20 @@ Item {
             text: qsTr("Send later…")
             enabled: app.composer.canSend
             onTriggered: root.openSendLater()
+        }
+        AppMenuItem {
+            objectName: "composerDraftShelfMenuItem"
+            iconName: "description"
+            text: qsTr("Draft shelf…")
+            enabled: app.currentRoomId !== "" && app.drafts !== null
+            onTriggered: draftShelfDialog.openShelf()
+        }
+        AppMenuItem {
+            objectName: "composerSnippetsMenuItem"
+            iconName: "bookmark"
+            text: qsTr("Insert snippet…")
+            enabled: app.currentRoomId !== "" && app.snippets !== null
+            onTriggered: snippetPicker.openPicker()
         }
         AppMenuItem {
             objectName: "composerScheduledListMenuItem"

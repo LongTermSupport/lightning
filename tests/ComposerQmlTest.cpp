@@ -32,6 +32,7 @@
 
 #include "app/AppController.h"
 #include "app/RoomInfoController.h"
+#include "app/SnippetStore.h"
 #include "app/SettingsManager.h"
 #include "matrix/MockMatrixClient.h"
 #include "models/AttachmentQueueModel.h"
@@ -663,6 +664,84 @@ private slots:
         QCOMPARE(ordered->opacity(), 0.0);
         QVERIFY(!ordered->isEnabled());
         bar->setProperty("toolbarExpanded", false);
+        m_controller->setCurrentRoomId(QString());
+    }
+
+    void undoHoldsTheTextAndCanTakeItBackFromTheBanner()
+    {
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        auto *composer = m_controller->composer();
+        composer->setUndoSendSeconds(3);
+        const auto restoreDelay = qScopeGuard([&] {
+            composer->setUndoSendSeconds(0);
+        });
+        composer->setText(QStringLiteral("sent too soon"));
+        composer->send();
+        QVERIFY(composer->undoPending());
+        QVERIFY(composer->text().isEmpty());
+        auto *banner = item("composerUndoSend");
+        QVERIFY(banner);
+        QTRY_VERIFY(banner->isVisible());
+        auto *undo = item("composerUndoButton");
+        QVERIFY(undo);
+        QMetaObject::invokeMethod(undo, "click");
+        QVERIFY(!composer->undoPending());
+        QCOMPARE(composer->text(), QStringLiteral("sent too soon"));
+        QTRY_VERIFY(!banner->isVisible());
+        composer->clear();
+        m_controller->setCurrentRoomId(QString());
+    }
+
+    void aSnippetInsertsPlainMultilinePlaceholderTextWithoutSending()
+    {
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        auto *composer = m_controller->composer();
+        composer->clear();
+        // Snippet storage is account-scoped, so sign the mock in.
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        if (!mock->isLoggedIn()) {
+            QSignalSpy spy(mock, &MatrixClient::loginSucceeded);
+            mock->login(QStringLiteral("https://mock.local"),
+                        QStringLiteral("alice"), QStringLiteral("x"));
+            QVERIFY(spy.wait(4000));
+            QTest::qWait(50);
+        }
+        if (auto *settings = m_controller->settings()) {
+            settings->saveSession(QStringLiteral("https://mock.local"),
+                                  QStringLiteral("@alice:mock.local"),
+                                  QStringLiteral("DEVICE"),
+                                  QStringLiteral("token-fixture"));
+        }
+        auto *snippets = qobject_cast<SnippetStore *>(m_controller->snippets());
+        QVERIFY(snippets);
+        const QString id = snippets->saveSnippet(
+            QString(), QStringLiteral("Intro"),
+            QStringLiteral("/me says hi to {{who}}\nsecond line \u2014 RTL: "
+                           "\u0627\u0644\u0633\u0644\u0627\u0645"));
+        QVERIFY(!id.isEmpty());
+        const auto removeSnippet = qScopeGuard([&] {
+            snippets->removeSnippet(id);
+        });
+
+        QObject *picker = m_root->findChild<QObject *>(
+            QStringLiteral("snippetPicker"));
+        QVERIFY(picker);
+        QVERIFY(QMetaObject::invokeMethod(picker, "openPicker"));
+        QTRY_VERIFY(picker->property("visible").toBool());
+        QVariantList rows = snippets->snippets();
+        QCOMPARE(rows.size(), 1);
+        picker->setProperty("selected", rows.first());
+        QCoreApplication::processEvents();
+        QQuickItem *field = item("snippetPlaceholder_who");
+        QVERIFY(field);
+        field->setProperty("text", QStringLiteral("Bob"));
+        QCoreApplication::processEvents();
+        QVERIFY(QMetaObject::invokeMethod(picker, "insertSnippet"));
+        QTRY_COMPARE(composer->text(),
+                     QStringLiteral("/me says hi to Bob\nsecond line \u2014 RTL: "
+                                    "\u0627\u0644\u0633\u0644\u0627\u0645"));
+        composer->clear();
         m_controller->setCurrentRoomId(QString());
     }
 

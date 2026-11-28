@@ -3,6 +3,7 @@
 #include <QHash>
 #include <QObject>
 #include <QString>
+#include <QVariantList>
 #include <QVariantMap>
 
 class MatrixClient;
@@ -15,9 +16,14 @@ class SettingsManager;
 // is never persisted; a room whose encryption state is unknown counts as
 // encrypted. Drafts hold text, mentions and the reply target only, and are
 // never logged.
+//
+// The most recent replacements of a draft are kept as bounded versions in the
+// same account scope, so an accidental overwrite can be undone. History of an
+// encrypted-room draft is memory-only for the same reason as the draft.
 class DraftStore : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(QVariantList shelf READ shelf NOTIFY changed)
 
 public:
     explicit DraftStore(QObject *parent = nullptr);
@@ -30,14 +36,34 @@ public:
     QVariantMap load(const QString &draftKey) const;
     void clear(const QString &draftKey);
 
-    void clearMemoryDrafts() { m_memory.clear(); }
+    // Replaced bodies of this draft, newest first. Each has text, reply target
+    // and updatedAt.
+    Q_INVOKABLE QVariantList versions(const QString &draftKey) const;
+    Q_INVOKABLE bool restoreVersion(const QString &draftKey, int versionIndex);
+    Q_INVOKABLE void clearVersions(const QString &draftKey);
+    // Room and thread drafts with a saved body, most recently edited first.
+    QVariantList shelf() const;
+
+    void clearMemoryDrafts();
 
     static bool draftIsEmpty(const QVariantMap &draft);
 
+    static constexpr int kMaxVersions = 5;
+
+Q_SIGNALS:
+    void changed();
+
 private:
     bool persistAllowed(const QString &realRoomId) const;
+    QVariantList loadHistory(const QString &draftKey) const;
+    void saveHistory(const QString &draftKey, const QString &realRoomId,
+                     const QVariantList &history);
+    static QVariantMap contentOf(const QVariantMap &draft);
+    static QVariantMap versionOf(const QVariantMap &content, qint64 updatedAt);
+    static QString historyKey(const QString &draftKey);
 
     SettingsManager *m_settings = nullptr;
     MatrixClient *m_client = nullptr;
     QHash<QString, QVariantMap> m_memory;
+    QHash<QString, QVariantList> m_history;
 };

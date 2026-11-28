@@ -340,6 +340,8 @@ class SettingsManager : public QObject
     Q_PROPERTY(bool enterInsertsNewline READ enterInsertsNewline
                    WRITE setEnterInsertsNewline
                    NOTIFY enterInsertsNewlineChanged)
+    Q_PROPERTY(int undoSendSeconds READ undoSendSeconds
+                   WRITE setUndoSendSeconds NOTIFY undoSendSecondsChanged)
     Q_PROPERTY(bool vimComposer READ vimComposer WRITE setVimComposer
                    NOTIFY vimComposerChanged)
     Q_PROPERTY(QString composerMode READ composerMode WRITE setComposerMode
@@ -624,6 +626,10 @@ public:
 
     QVariantMap roomDraft(const QString &draftKey) const;
     void setRoomDraft(const QString &draftKey, const QVariantMap &draft);
+    // Saved room/thread drafts for the active account, in last-saved order.
+    QVariantList roomDrafts() const;
+    QVariantList localSnippets() const;
+    void setLocalSnippets(const QVariantList &snippets);
 
     Q_INVOKABLE QSize knownVideoDimensions(const QString &mediaKey) const;
     void setKnownVideoDimensions(const QString &mediaKey, int width,
@@ -882,6 +888,9 @@ public:
 
     bool enterInsertsNewline() const;
     void setEnterInsertsNewline(bool v);
+    // 0 turns the local undo grace period off.
+    int undoSendSeconds() const;
+    void setUndoSendSeconds(int seconds);
     bool vimComposer() const;
     void setVimComposer(bool enabled);
     QString composerMode() const;
@@ -1183,6 +1192,7 @@ Q_SIGNALS:
     void callShareVolumeChanged(const QString &userId, int percent);
     void clockFormatChanged();
     void enterInsertsNewlineChanged();
+    void undoSendSecondsChanged();
     void vimComposerChanged();
     void composerModeChanged();
     void spellCheckEnabledChanged();

@@ -3,6 +3,7 @@
 #include "app/ConversationController.h"
 #include "app/RoomDiscoveryController.h"
 #include "app/DraftStore.h"
+#include "app/SnippetStore.h"
 #include "app/ForwardController.h"
 #include "app/BulkRedactionController.h"
 #include "app/ModerationController.h"
@@ -341,6 +342,8 @@ class AppController : public QObject
     Q_PROPERTY(QObject* backup READ backup CONSTANT)
     Q_PROPERTY(QObject* accountPrefs READ accountPrefs CONSTANT)
     Q_PROPERTY(QObject* scheduledSends READ scheduledSends CONSTANT)
+    Q_PROPERTY(QObject* drafts READ drafts CONSTANT)
+    Q_PROPERTY(QObject* snippets READ snippets CONSTANT)
     Q_PROPERTY(QObject* activity READ activity CONSTANT)
     Q_PROPERTY(QObject* mediaHistory READ mediaHistory CONSTANT)
     Q_PROPERTY(CryptoBootstrapModel* cryptoBootstrap READ cryptoBootstrap CONSTANT)
@@ -597,6 +600,8 @@ public:
     QObject *backup() const;
     QObject *accountPrefs() const;
     QObject *scheduledSends() const;
+    QObject *drafts() const { return m_draftStore.get(); }
+    QObject *snippets() const { return m_snippets.get(); }
     QObject *activity() const;
     QObject *mediaHistory() const;
     CryptoBootstrapModel *cryptoBootstrap() const
@@ -1339,6 +1344,7 @@ private:
     std::unique_ptr<MessageComposer> m_composer;
     std::unique_ptr<class RichComposerBridge> m_richComposer;
     std::unique_ptr<DraftStore> m_draftStore;
+    std::unique_ptr<SnippetStore> m_snippets;
     std::unique_ptr<MentionSuggestionModel> m_mentionSuggestions;
     std::unique_ptr<EmojiCatalog> m_emojiCatalog;
     std::unique_ptr<NotificationManager> m_notifications;

@@ -159,7 +159,10 @@ void ScheduledSendController::setClient(MatrixClient *client)
                 continue;
             e.sendOp = 0;
             if (ok) {
-                m_entries.removeAt(i);
+                if (advanceRepeat(e))
+                    armTimer();
+                else
+                    m_entries.removeAt(i);
             } else if ((category == QLatin1String("network")
                         || category == QLatin1String("rate_limited"))
                        && ++e.transientFailures < m_maxTransientFailures) {
@@ -316,6 +319,37 @@ bool ScheduledSendController::busy(const Entry &e) const
         || e.status == QLatin1String("sending");
 }
 
+qint64 ScheduledSendController::nextOccurrence(qint64 sendAtMs,
+                                               const QString &repeat,
+                                               qint64 nowMs)
+{
+    if (repeat != QLatin1String("daily")
+        && repeat != QLatin1String("weekly"))
+        return sendAtMs;
+    QDateTime at = QDateTime::fromMSecsSinceEpoch(sendAtMs);
+    const int days = repeat == QLatin1String("weekly") ? 7 : 1;
+    do {
+        at = at.addDays(days);
+    } while (at.toMSecsSinceEpoch() <= nowMs);
+    return at.toMSecsSinceEpoch();
+}
+
+bool ScheduledSendController::advanceRepeat(Entry &e)
+{
+    if (e.repeat != QLatin1String("daily")
+        && e.repeat != QLatin1String("weekly"))
+        return false;
+    e.sendAtMs = nextOccurrence(e.sendAtMs, e.repeat,
+                                QDateTime::currentMSecsSinceEpoch());
+    e.status = QStringLiteral("pending");
+    e.error.clear();
+    e.txnId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    e.transientFailures = 0;
+    e.retryAtMs = 0;
+    e.sendOp = 0;
+    return true;
+}
+
 QVariantMap ScheduledSendController::toMap(const Entry &e) const
 {
     QString roomName;
@@ -329,6 +363,7 @@ QVariantMap ScheduledSendController::toMap(const Entry &e) const
         { QStringLiteral("html"), e.html },
         { QStringLiteral("sendAtMs"), e.sendAtMs },
         { QStringLiteral("mode"), e.mode },
+        { QStringLiteral("repeat"), e.repeat },
         { QStringLiteral("status"), e.status },
         { QStringLiteral("busy"), busy(e) },
         { QStringLiteral("error"), e.error },
@@ -408,6 +443,7 @@ void ScheduledSendController::persist()
         m.insert(QStringLiteral("txnId"), e.txnId);
         m.insert(QStringLiteral("retryAtMs"), e.retryAtMs);
         m.insert(QStringLiteral("transientFailures"), e.transientFailures);
+        m.insert(QStringLiteral("repeat"), e.repeat);
         if (!e.content.isEmpty())
             m.insert(QStringLiteral("content"), e.content);
         rows.append(m);
@@ -443,6 +479,16 @@ void ScheduledSendController::load()
         e.txnId = m.value(QStringLiteral("txnId"), e.id).toString();
         e.retryAtMs = m.value(QStringLiteral("retryAtMs")).toLongLong();
         e.transientFailures = m.value(QStringLiteral("transientFailures")).toInt();
+        e.repeat = m.value(QStringLiteral("repeat")).toString();
+        if (e.repeat != QLatin1String("daily")
+            && e.repeat != QLatin1String("weekly"))
+            e.repeat.clear();
+        if (!e.repeat.isEmpty()) {
+            // A repeating entry is always local: a server-held delay cannot be
+            // listed or rescheduled after delivery.
+            e.mode = QStringLiteral("local");
+            e.delayId.clear();
+        }
         if (e.id.isEmpty() || e.roomId.isEmpty()
             || (e.mediaName.isEmpty() ? e.body.isEmpty() : e.content.isEmpty()))
             continue;
@@ -504,6 +550,13 @@ QString ScheduledSendController::schedule(const QVariantMap &message,
     const QString roomId = message.value(QStringLiteral("roomId")).toString();
     const QString body = message.value(QStringLiteral("body")).toString().trimmed();
     const QVariantList media = message.value(QStringLiteral("media")).toList();
+    QString repeat = message.value(QStringLiteral("repeat")).toString();
+    if (repeat != QLatin1String("daily") && repeat != QLatin1String("weekly"))
+        repeat.clear();
+    // A repeating attachment would re-send the same file on every occurrence;
+    // only text has a reviewable repeated schedule.
+    if (!repeat.isEmpty() && !media.isEmpty())
+        return {};
     if (roomId.isEmpty() || (body.isEmpty() && media.isEmpty()))
         return {};
     // Attachments are already uploading, so refusing here would lose them: a
@@ -523,6 +576,11 @@ QString ScheduledSendController::schedule(const QVariantMap &message,
         e.prepareOp = m.value(QStringLiteral("op")).toULongLong();
         e.mediaName = m.value(QStringLiteral("fileName")).toString();
         e.body = m.value(QStringLiteral("caption")).toString();
+        e.repeat = repeat;
+        if (!repeat.isEmpty()) {
+            e.mode = QStringLiteral("local");
+            e.isVolatile = roomIsEncrypted(roomId);
+        }
         if (e.prepareOp == 0)
             continue;
         if (e.mediaName.isEmpty())
@@ -539,6 +597,13 @@ QString ScheduledSendController::schedule(const QVariantMap &message,
         e.body = body;
         e.html = message.value(QStringLiteral("html")).toString();
         e.mentionIds = message.value(QStringLiteral("mentionIds")).toStringList();
+        e.repeat = repeat;
+        if (!repeat.isEmpty()) {
+            // The server holds one delayed event with no handle after delivery,
+            // so it cannot carry the next occurrence.
+            e.mode = QStringLiteral("local");
+            e.isVolatile = roomIsEncrypted(roomId);
+        }
         m_entries.append(e);
         if (e.mode == QLatin1String("server"))
             submitServer(m_entries.last());
@@ -671,8 +736,11 @@ void ScheduledSendController::sendNow(const QString &id)
     }
     if (e->mode == QLatin1String("server"))
         becomeLocal(*e);
+    // Send now is this occurrence; it does not silently start a new series.
+    e->repeat.clear();
     e->status = QStringLiteral("pending");
     e->error.clear();
+    persist();
     dispatchLocal(*e);
 }
 
@@ -874,7 +942,10 @@ void ScheduledSendController::dispatchLocal(Entry &e)
     else
         m_client->sendTextMessage(e.roomId, e.body, e.mentionIds, spec);
     const QString id = e.id;
-    m_entries.removeIf([&id](const Entry &x) { return x.id == id; });
+    const int remaining = indexOf(id);
+    if (remaining >= 0 && !advanceRepeat(m_entries[remaining]))
+        m_entries.removeAt(remaining);
     persist();
+    armTimer();
     Q_EMIT pendingChanged();
 }

@@ -894,6 +894,52 @@ private:
 
     RecordingClient *m_client = nullptr;
     MessageComposer *m_composer = nullptr;
+
+    void aHeldSendWaitsAndUndoKeepsTheText()
+    {
+        m_composer->setUndoSendSeconds(5);
+        m_composer->setText(QStringLiteral("typo"));
+        m_composer->send();
+        QCOMPARE(m_client->sends.size(), 0);
+        QVERIFY(m_composer->undoPending());
+        QVERIFY(m_composer->text().isEmpty());
+        QCOMPARE(m_composer->undoRoomId(), kRoom);
+        QVERIFY(m_composer->undoRemainingMs() > 0);
+
+        m_composer->undoPendingSend();
+        QVERIFY(!m_composer->undoPending());
+        QCOMPARE(m_composer->text(), QStringLiteral("typo"));
+        QCOMPARE(m_client->sends.size(), 0);
+    }
+
+    void aHeldSendLeavesOnceWhenTheGraceEnds()
+    {
+        m_composer->setUndoSendSeconds(1);
+        m_composer->setText(QStringLiteral("sent after the pause"));
+        m_composer->send();
+        QCOMPARE(m_client->sends.size(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(m_client->sends.size(), 1, 3000);
+        QVERIFY(!m_composer->undoPending());
+        QCOMPARE(m_client->sends.first().body,
+                 QStringLiteral("sent after the pause"));
+        m_composer->undoPendingSend();
+        m_composer->sendPendingNow();
+        QCOMPARE(m_client->sends.size(), 1);
+    }
+
+    void sendNowDispatchesTheHeldMessageOnce()
+    {
+        m_composer->setUndoSendSeconds(10);
+        m_composer->setText(QStringLiteral("no waiting"));
+        m_composer->send();
+        QCOMPARE(m_client->sends.size(), 0);
+        m_composer->sendPendingNow();
+        QCOMPARE(m_client->sends.size(), 1);
+        QVERIFY(!m_composer->undoPending());
+        m_composer->sendPendingNow();
+        QCOMPARE(m_client->sends.size(), 1);
+    }
+
 };
 
 QTEST_MAIN(SlashCommandComposerTest)
