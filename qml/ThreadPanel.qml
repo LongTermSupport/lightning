@@ -116,8 +116,16 @@ Rectangle {
     function refreshRoot() { rootData = app.thread.rootInfo() }
     readonly property bool rootCollapsed: app.settings.threadRootCollapsed === true
     // A long root grows to this, then scrolls: it must never be cut off unreadable.
-    readonly property real rootBodyMaxHeight:
-        Math.max(AppTheme.scaled(120), Math.round(height * 0.4))
+    // The user's per-mille share of the panel (threadRootBodyHeight, dragged on
+    // threadRootResizeHandle) is bounded so the replies keep a usable area; 400
+    // is the default nobody has dragged away from.
+    readonly property real rootBodyMinHeight: AppTheme.scaled(60)
+    readonly property real rootBodyMaxHeight: {
+        var byRatio = Math.round(height * app.settings.threadRootBodyHeight / 1000)
+        var replyBound = Math.max(rootBodyMinHeight,
+                                  height - AppTheme.scaled(260))
+        return Math.max(AppTheme.scaled(120), Math.min(byRatio, replyBound))
+    }
     function setRootCollapsed(collapsed) {
         app.settings.threadRootCollapsed = collapsed
     }
@@ -1131,6 +1139,85 @@ Rectangle {
                     font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
                     font.italic: true
                 }
+            }
+        }
+
+        // Vertical splitter between the root card and the replies; dragging it
+        // up grows the root body's height share.
+        Item {
+            id: rootResizeHandle
+            objectName: "threadRootResizeHandle"
+            Layout.fillWidth: true
+            Layout.preferredHeight: AppTheme.scaled(10)
+            Layout.leftMargin: AppTheme.spacing12
+            Layout.rightMargin: AppTheme.spacing12
+            visible: app.thread.active
+                     && app.thread.state === ThreadController.Ready
+                     && panel.rootData.loaded === true && !panel.rootCollapsed
+            activeFocusOnTab: visible
+            Accessible.role: Accessible.Separator
+            Accessible.name: qsTr("Resize the thread root")
+            HoverHandler {
+                id: rootResizeHover
+                cursorShape: Qt.SplitVCursor
+            }
+            DragHandler {
+                id: rootResizeDrag
+                target: null
+                grabPermissions: PointerHandler.CanTakeOverFromItems
+                                 | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+                property real pressPerMille: -1
+                onActiveChanged:
+                    pressPerMille = active ? app.settings.threadRootBodyHeight : -1
+                onTranslationChanged: {
+                    if (!active || pressPerMille < 0)
+                        return
+                    app.settings.threadRootBodyHeight =
+                        Math.round(pressPerMille
+                                   - activeTranslation.y / panel.height * 1000)
+                }
+            }
+            TapHandler {
+                acceptedButtons: Qt.LeftButton
+                onDoubleTapped:
+                    app.settings.threadRootBodyHeight =
+                        app.settings.threadRootBodyHeightDefault
+            }
+            Keys.onPressed: (event) => {
+                var step = Math.round(
+                    AppTheme.scaled(24) / panel.height * 1000)
+                if (event.key === Qt.Key_Up) {
+                    app.settings.threadRootBodyHeight += step
+                } else if (event.key === Qt.Key_Down) {
+                    app.settings.threadRootBodyHeight -= step
+                } else if (event.key === Qt.Key_Home) {
+                    app.settings.threadRootBodyHeight =
+                        app.settings.threadRootBodyHeightMin
+                } else if (event.key === Qt.Key_End) {
+                    app.settings.threadRootBodyHeight =
+                        app.settings.threadRootBodyHeightMax
+                } else {
+                    return
+                }
+                event.accepted = true
+            }
+            Rectangle {
+                objectName: "threadRootResizeLine"
+                y: (parent.height - height) / 2
+                width: parent.width
+                height: 1
+                color: rootResizeDrag.active ? AppTheme.accent
+                     : rootResizeHover.hovered ? AppTheme.borderStrong
+                                               : AppTheme.border
+                Behavior on color { ColorAnimation { duration: 90 } }
+            }
+            Rectangle {
+                objectName: "threadRootResizeFocusRing"
+                visible: rootResizeHandle.activeFocus
+                anchors.fill: parent
+                color: "transparent"
+                border.width: 1
+                border.color: AppTheme.focusRing
             }
         }
 

@@ -312,6 +312,11 @@ class SettingsManager : public QObject
                    WRITE setHideThreadReplies NOTIFY hideThreadRepliesChanged)
     Q_PROPERTY(bool threadRootCollapsed READ threadRootCollapsed
                    WRITE setThreadRootCollapsed NOTIFY threadRootCollapsedChanged)
+    Q_PROPERTY(int threadRootBodyHeight READ threadRootBodyHeight
+                   WRITE setThreadRootBodyHeight NOTIFY threadRootBodyHeightChanged)
+    Q_PROPERTY(int threadRootBodyHeightDefault READ threadRootBodyHeightDefault CONSTANT)
+    Q_PROPERTY(int threadRootBodyHeightMin READ threadRootBodyHeightMin CONSTANT)
+    Q_PROPERTY(int threadRootBodyHeightMax READ threadRootBodyHeightMax CONSTANT)
 
     Q_PROPERTY(int conversationReturnMode READ conversationReturnMode
                    WRITE setConversationReturnMode
@@ -826,6 +831,21 @@ public:
     void setHideThreadReplies(bool hide);
     bool threadRootCollapsed() const;
     void setThreadRootCollapsed(bool collapsed);
+    // Per-mille of the thread panel's height the root body may take.
+    static constexpr int kThreadRootBodyHeightDefault = 400;
+    static constexpr int kThreadRootBodyHeightMin = 100;
+    static constexpr int kThreadRootBodyHeightMax = 800;
+    int threadRootBodyHeight() const;
+    void setThreadRootBodyHeight(int perMille);
+    static constexpr int threadRootBodyHeightDefault() {
+        return kThreadRootBodyHeightDefault;
+    }
+    static constexpr int threadRootBodyHeightMin() {
+        return kThreadRootBodyHeightMin;
+    }
+    static constexpr int threadRootBodyHeightMax() {
+        return kThreadRootBodyHeightMax;
+    }
     bool smoothScrolling() const;
     void setSmoothScrolling(bool v);
     static constexpr int kReturnPrevious = 0;
@@ -1170,6 +1190,7 @@ Q_SIGNALS:
     void callFormatChanged();
     void hideThreadRepliesChanged();
     void threadRootCollapsedChanged();
+    void threadRootBodyHeightChanged();
     void smoothScrollingChanged();
     void conversationReturnModeChanged();
     void showSelectionOnReturnChanged();
