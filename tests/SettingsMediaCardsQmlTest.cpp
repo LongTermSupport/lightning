@@ -92,8 +92,10 @@ void SettingsMediaCardsQmlTest::theLowBandwidthProfileSwitchAppliesAndRestoresTh
     QObject *pane = root->findChild<QObject *>(QStringLiteral("lowBandwidthProfilePane"));
     QVERIFY(pane);
     QCOMPARE(pane->property("visible").toBool(), true);
-    QVERIFY(!root->findChild<QObject *>(QStringLiteral("lowBandwidthProfileScopeHint"))
-                 ->property("text").toString().isEmpty());
+    QObject *scopeHint =
+        root->findChild<QObject *>(QStringLiteral("lowBandwidthProfileScopeHint"));
+    QVERIFY(scopeHint);
+    QVERIFY(!scopeHint->property("text").toString().isEmpty());
 
     QVERIFY(QMetaObject::invokeMethod(root, "setProfile",
                                       Q_ARG(QVariant, QVariant(true))));

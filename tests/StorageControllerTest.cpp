@@ -11,6 +11,8 @@
 #include <QThreadPool>
 #include <QtTest>
 
+#include <memory>
+
 #ifdef Q_OS_UNIX
 #include <sys/time.h>
 #endif
@@ -67,7 +69,7 @@ private:
             + QStringLiteral("/MatrixClientTests/StorageControllerTest");
     }
     QTemporaryDir m_configHome;
-    QTemporaryDir m_scratch;
+    std::unique_ptr<QTemporaryDir> m_scratch;
 };
 
 void StorageControllerTest::initTestCase()
@@ -83,14 +85,14 @@ void StorageControllerTest::init()
     QDir(cacheRoot()).removeRecursively();
     QVERIFY(QDir().mkpath(cacheRoot()));
     // Every test scans or cleans; never measure the shared system temp dir.
-    m_scratch = QTemporaryDir();
-    QVERIFY(m_scratch.isValid());
-    lightning::portable::setMediaScratchRootOverrideForTest(m_scratch.path());
+    m_scratch = std::make_unique<QTemporaryDir>();
+    QVERIFY(m_scratch->isValid());
+    lightning::portable::setMediaScratchRootOverrideForTest(m_scratch->path());
 }
 
 void StorageControllerTest::scanMeasuresEveryPurposeSeparately()
 {
-    const QString scratch = m_scratch.path();
+    const QString scratch = m_scratch->path();
     QVERIFY(QDir(scratch + QStringLiteral("/lightning-stripped-a")).mkpath("."));
     writeFile(scratch + QStringLiteral("/lightning-stripped-a/f.bin"), 120);
 
@@ -105,8 +107,8 @@ void StorageControllerTest::scanMeasuresEveryPurposeSeparately()
     writeFile(downloads.path() + QStringLiteral("holiday.jpg"), 555);
 
     StorageController controller;
-    controller.setAccountProvider([account] { return account.path(); });
-    controller.setDownloadsProvider([downloads] { return downloads.path(); });
+    controller.setAccountProvider([&account] { return account.path(); });
+    controller.setDownloadsProvider([&downloads] { return downloads.path(); });
 
     QSignalSpy done(&controller, &StorageController::categoriesChanged);
     controller.scan();
@@ -115,15 +117,15 @@ void StorageControllerTest::scanMeasuresEveryPurposeSeparately()
 
     const QVariantList categories = controller.categories();
     QCOMPARE(categories.size(), 5);
-    const auto scratch = categoryOf(categories, QStringLiteral("scratch"));
-    QCOMPARE(scratch.value("bytes").toLongLong(), 120);
-    QCOMPARE(scratch.value("cleanable").toBool(), true);
-    const auto cache = categoryOf(categories, QStringLiteral("cache"));
-    QCOMPARE(cache.value("bytes").toLongLong(), 300);
-    QCOMPARE(cache.value("cleanable").toBool(), true);
-    const auto updates = categoryOf(categories, QStringLiteral("updates"));
-    QCOMPARE(updates.value("bytes").toLongLong(), 700);
-    QCOMPARE(updates.value("cleanable").toBool(), false);
+    const QVariantMap scratchRow = categoryOf(categories, QStringLiteral("scratch"));
+    QCOMPARE(scratchRow.value("bytes").toLongLong(), 120);
+    QCOMPARE(scratchRow.value("cleanable").toBool(), true);
+    const QVariantMap cacheRow = categoryOf(categories, QStringLiteral("cache"));
+    QCOMPARE(cacheRow.value("bytes").toLongLong(), 300);
+    QCOMPARE(cacheRow.value("cleanable").toBool(), true);
+    const QVariantMap updatesRow = categoryOf(categories, QStringLiteral("updates"));
+    QCOMPARE(updatesRow.value("bytes").toLongLong(), 700);
+    QCOMPARE(updatesRow.value("cleanable").toBool(), false);
     const auto accountRow = categoryOf(categories, QStringLiteral("account"));
     QCOMPARE(accountRow.value("bytes").toLongLong(), 4096);
     QCOMPARE(accountRow.value("cleanable").toBool(), false);
@@ -135,7 +137,7 @@ void StorageControllerTest::scanMeasuresEveryPurposeSeparately()
 void StorageControllerTest::cleanupScratchFreesStaleLeftoversAndKeepsLiveAndFreshOnes()
 {
 #ifdef Q_OS_UNIX
-    const QString scratch = m_scratch.path();
+    const QString scratch = m_scratch->path();
 
     const QString stale = scratch + QStringLiteral("/lightning-stripped-dead");
     QVERIFY(QDir(stale).mkpath("."));
@@ -214,8 +216,8 @@ void StorageControllerTest::cleanupRefusesWhatNothingHereMayDelete()
     writeFile(cacheRoot() + QStringLiteral("/updates/a.bin"), 700);
 
     StorageController controller;
-    controller.setAccountProvider([account] { return account.path(); });
-    controller.setDownloadsProvider([downloads] { return downloads.path(); });
+    controller.setAccountProvider([&account] { return account.path(); });
+    controller.setDownloadsProvider([&downloads] { return downloads.path(); });
 
     QSignalSpy cleaned(&controller, &StorageController::cleaned);
     for (const QString &key : {QStringLiteral("account"), QStringLiteral("downloads"),
