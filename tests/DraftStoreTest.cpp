@@ -532,6 +532,303 @@ private Q_SLOTS:
                      .toString(),
                  QStringLiteral("alice draft"));
     }
+
+    void replyThreadRootSurvivesTheDraftRoundTrip()
+    {
+        DraftFakeSecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        activateAccount(settings, QStringLiteral("@alice:mock.local"));
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        DraftStore store;
+        store.setSettings(&settings);
+        store.setClient(&client);
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setDraftStore(&store);
+
+        composer.setRoomId(kPlainRoom);
+        composer.beginReply(QStringLiteral("$child"), QStringLiteral("Bob"),
+                            QStringLiteral("in a thread"), QString(),
+                            QStringLiteral("$root"));
+        composer.setText(QStringLiteral("child reply draft"));
+        QCOMPARE(composer.sendThreadRootId(), QStringLiteral("$root"));
+        composer.setRoomId(QString());
+        composer.setRoomId(kPlainRoom);
+        QCOMPARE(composer.replyingToEventId(), QStringLiteral("$child"));
+        QCOMPARE(composer.sendThreadRootId(), QStringLiteral("$root"));
+        QVariantMap composed = composer.composedMessage();
+        QCOMPARE(composed.value(QStringLiteral("threadRootId")).toString(),
+                 QStringLiteral("$root"));
+        QCOMPARE(composed.value(QStringLiteral("replyToEventId")).toString(),
+                 QStringLiteral("$child"));
+
+        // A reply to the thread root is the thread itself: no separate reply.
+        composer.beginReply(QStringLiteral("$root"), QStringLiteral("Bob"),
+                            QStringLiteral("root"), QString(),
+                            QStringLiteral("$root"));
+        composer.setRoomId(QString());
+        composer.setRoomId(kPlainRoom);
+        QCOMPARE(composer.sendThreadRootId(), QStringLiteral("$root"));
+        QVariantMap rootComposed = composer.composedMessage();
+        QCOMPARE(rootComposed.value(QStringLiteral("threadRootId")).toString(),
+                 QStringLiteral("$root"));
+        QVERIFY(rootComposed.value(QStringLiteral("replyToEventId"))
+                    .toString()
+                    .isEmpty());
+
+        // An ordinary reply restores as an ordinary reply, not a thread send.
+        composer.beginReply(QStringLiteral("$plain"), QStringLiteral("Bob"),
+                            QStringLiteral("hi"));
+        composer.setRoomId(QString());
+        composer.setRoomId(kPlainRoom);
+        QCOMPARE(composer.replyingToEventId(), QStringLiteral("$plain"));
+        QVERIFY(composer.sendThreadRootId().isEmpty());
+        QVERIFY(composer.composedMessage()
+                    .value(QStringLiteral("threadRootId"))
+                    .toString()
+                    .isEmpty());
+
+        // Cancelling clears the routing without dropping the text.
+        composer.beginReply(QStringLiteral("$child"), QStringLiteral("Bob"),
+                            QStringLiteral("x"), QString(),
+                            QStringLiteral("$root"));
+        composer.cancelReplyOrEdit();
+        QVERIFY(!composer.isReplying());
+        QVERIFY(composer.sendThreadRootId().isEmpty());
+        QCOMPARE(composer.text(), QStringLiteral("child reply draft"));
+    }
+
+    void replyThreadRootRestoresFailClosed()
+    {
+        DraftFakeSecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        activateAccount(settings, QStringLiteral("@alice:mock.local"));
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        DraftStore store;
+        store.setSettings(&settings);
+        store.setClient(&client);
+
+        // Routing metadata without a target is meaningless and must not turn
+        // the restored composer into a thread send.
+        QVariantMap orphan;
+        orphan.insert(QStringLiteral("text"), QStringLiteral("orphan draft"));
+        orphan.insert(QStringLiteral("replyThreadRootId"),
+                      QStringLiteral("$root"));
+        store.save(kPlainRoom, kPlainRoom, orphan);
+
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setDraftStore(&store);
+        composer.setRoomId(kPlainRoom);
+        QCOMPARE(composer.text(), QStringLiteral("orphan draft"));
+        QVERIFY(composer.replyingToEventId().isEmpty());
+        QVERIFY(composer.sendThreadRootId().isEmpty());
+    }
+
+    void encryptedReplyThreadRootStaysInMemory()
+    {
+        DraftFakeSecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        activateAccount(settings, QStringLiteral("@alice:mock.local"));
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        DraftStore store;
+        store.setSettings(&settings);
+        store.setClient(&client);
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setDraftStore(&store);
+
+        composer.setRoomId(kEncryptedRoom);
+        composer.beginReply(QStringLiteral("$child"), QStringLiteral("Bob"),
+                            QStringLiteral("x"), QString(),
+                            QStringLiteral("$root"));
+        composer.setText(QStringLiteral("secret child reply"));
+        composer.setRoomId(kPlainRoom);
+        QVERIFY(settings.roomDraft(kEncryptedRoom).isEmpty());
+        composer.setRoomId(kEncryptedRoom);
+        QCOMPARE(composer.text(), QStringLiteral("secret child reply"));
+        QCOMPARE(composer.sendThreadRootId(), QStringLiteral("$root"));
+        QCOMPARE(composer.replyingToEventId(), QStringLiteral("$child"));
+
+        store.clearMemoryDrafts();
+        composer.setRoomId(kPlainRoom);
+        composer.setRoomId(kEncryptedRoom);
+        QVERIFY(composer.text().isEmpty());
+        QVERIFY(composer.sendThreadRootId().isEmpty());
+    }
+
+    void mentionInsertionRearmsTheDraftDebounce()
+    {
+        DraftFakeSecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        activateAccount(settings, QStringLiteral("@alice:mock.local"));
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        DraftStore store;
+        store.setSettings(&settings);
+        store.setClient(&client);
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setDraftStore(&store);
+
+        composer.setRoomId(kPlainRoom);
+        composer.setText(QStringLiteral("hi @bo"));
+        QTest::qWait(1300);
+        QCOMPARE(store.load(kPlainRoom)
+                     .value(QStringLiteral("text"))
+                     .toString(),
+                 QStringLiteral("hi @bo"));
+
+        // No typing follows the pick, so only the insertion can rearm the save.
+        composer.insertMention(QStringLiteral("@bob:mock.local"),
+                               QStringLiteral("Bob"), 3, 6);
+        QCOMPARE(composer.text(), QStringLiteral("hi @Bob "));
+        QTest::qWait(1300);
+        QCOMPARE(store.load(kPlainRoom)
+                     .value(QStringLiteral("text"))
+                     .toString(),
+                 QStringLiteral("hi @Bob "));
+    }
+
+    void encryptedMentionInsertionUpdatesMemoryOnly()
+    {
+        DraftFakeSecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        activateAccount(settings, QStringLiteral("@alice:mock.local"));
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        DraftStore store;
+        store.setSettings(&settings);
+        store.setClient(&client);
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setDraftStore(&store);
+
+        composer.setRoomId(kEncryptedRoom);
+        composer.setText(QStringLiteral("hi @bo"));
+        QTest::qWait(1300);
+        composer.insertMention(QStringLiteral("@bob:mock.local"),
+                               QStringLiteral("Bob"), 3, 6);
+        QTest::qWait(1300);
+        QCOMPARE(store.load(kEncryptedRoom)
+                     .value(QStringLiteral("text"))
+                     .toString(),
+                 QStringLiteral("hi @Bob "));
+        QVERIFY(settings.roomDraft(kEncryptedRoom).isEmpty());
+    }
+
+    void threadDraftRoundTripKeepsRelationAndMentions()
+    {
+        DraftFakeSecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        activateAccount(settings, QStringLiteral("@alice:mock.local"));
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        DraftStore store;
+        store.setSettings(&settings);
+        store.setClient(&client);
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setDraftStore(&store);
+
+        composer.setRoomId(kPlainRoom);
+        composer.setThreadTargetRootId(QStringLiteral("$rootA"));
+        composer.beginReply(QStringLiteral("$child"), QStringLiteral("Bob"),
+                            QStringLiteral("x"));
+        composer.setText(QStringLiteral("hi @bo"));
+        composer.insertMention(QStringLiteral("@bob:mock.local"),
+                               QStringLiteral("Bob"), 3, 6);
+        QCOMPARE(composer.text(), QStringLiteral("hi @Bob "));
+        QCOMPARE(composer.sendThreadRootId(), QStringLiteral("$rootA"));
+
+        composer.setThreadTargetRootId(QStringLiteral("$rootB"));
+        QVERIFY(composer.text().isEmpty());
+        QVERIFY(composer.mentionRanges().isEmpty());
+        composer.setThreadTargetRootId(QStringLiteral("$rootA"));
+        QCOMPARE(composer.text(), QStringLiteral("hi @Bob "));
+        QCOMPARE(composer.replyingToEventId(), QStringLiteral("$child"));
+        QCOMPARE(composer.sendThreadRootId(), QStringLiteral("$rootA"));
+        QCOMPARE(composer.mentionRanges().size(), 1);
+
+        // Cancelling the reply keeps the text and the mention in the thread.
+        composer.cancelReplyOrEdit();
+        QVERIFY(!composer.isReplying());
+        QCOMPARE(composer.sendThreadRootId(), QStringLiteral("$rootA"));
+        QCOMPARE(composer.text(), QStringLiteral("hi @Bob "));
+        QCOMPARE(composer.mentionRanges().size(), 1);
+    }
+
+    void startingAReplyFromAnEditRestoresThePreEditDraft()
+    {
+        DraftFakeSecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        activateAccount(settings, QStringLiteral("@alice:mock.local"));
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        DraftStore store;
+        store.setSettings(&settings);
+        store.setClient(&client);
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setDraftStore(&store);
+
+        composer.setRoomId(kPlainRoom);
+        composer.setText(QStringLiteral("compose draft"));
+        composer.beginEdit(QStringLiteral("$edited"),
+                           QStringLiteral("old message body"));
+        QCOMPARE(composer.text(), QStringLiteral("old message body"));
+
+        composer.beginReply(QStringLiteral("$child"), QStringLiteral("Bob"),
+                            QStringLiteral("hi"), QString(),
+                            QStringLiteral("$root"));
+        QCOMPARE(composer.text(), QStringLiteral("compose draft"));
+        QVERIFY(!composer.isEditing());
+        QCOMPARE(composer.replyingToEventId(), QStringLiteral("$child"));
+        QCOMPARE(composer.sendThreadRootId(), QStringLiteral("$root"));
+
+        composer.setRoomId(QString());
+        QCOMPARE(store.load(kPlainRoom)
+                     .value(QStringLiteral("text"))
+                     .toString(),
+                 QStringLiteral("compose draft"));
+    }
+
+    void startingAThreadReplyFromAnEditRestoresThePreEditDraft()
+    {
+        DraftFakeSecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        activateAccount(settings, QStringLiteral("@alice:mock.local"));
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        DraftStore store;
+        store.setSettings(&settings);
+        store.setClient(&client);
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setDraftStore(&store);
+
+        composer.setRoomId(kPlainRoom);
+        composer.setText(QStringLiteral("compose draft"));
+        composer.beginEdit(QStringLiteral("$edited"),
+                           QStringLiteral("old message body"));
+        composer.beginThreadReply(QStringLiteral("$root"),
+                                  QStringLiteral("preview"));
+        QCOMPARE(composer.text(), QStringLiteral("compose draft"));
+        QVERIFY(composer.inThread());
+        QVERIFY(!composer.isEditing());
+        QVERIFY(!composer.isReplying());
+    }
 };
 
 QTEST_MAIN(DraftStoreTest)

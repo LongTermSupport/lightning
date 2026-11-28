@@ -13,8 +13,8 @@ class SettingsManager;
 // Drafts in unencrypted rooms persist (account-scoped QSettings, bounded LRU).
 // Drafts in encrypted rooms are memory-only, because encrypted-room plaintext
 // is never persisted; a room whose encryption state is unknown counts as
-// encrypted. Drafts hold text, mentions and the reply target only, and are
-// never logged.
+// encrypted. Drafts hold text, mentions, the reply target and its thread root,
+// and are never logged.
 class DraftStore : public QObject
 {
     Q_OBJECT

@@ -1183,6 +1183,48 @@ private slots:
         input->setProperty("text", QString());
     }
 
+    void aReplyStartedFromAnEditKeepsThePreEditDraft()
+    {
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        if (!mock->isLoggedIn()) {
+            QSignalSpy spy(mock, &MatrixClient::loginSucceeded);
+            mock->login(QStringLiteral("https://mock.local"),
+                        QStringLiteral("alice"), QStringLiteral("x"));
+            QVERIFY(spy.wait(4000));
+            QTest::qWait(50);
+        }
+        if (auto *settings = m_controller->settings()) {
+            settings->saveSession(QStringLiteral("https://mock.local"),
+                                  QStringLiteral("@alice:mock.local"),
+                                  QStringLiteral("DEVICE"),
+                                  QStringLiteral("token-fixture"));
+        }
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        auto *composer = m_controller->composer();
+        auto *input = item("composerInput");
+        QVERIFY(input);
+        input->setProperty("text", QStringLiteral("compose draft"));
+        QTest::qWait(30);
+        composer->beginEdit(QStringLiteral("$edited"),
+                            QStringLiteral("old message body"));
+        QTest::qWait(30);
+        QCOMPARE(input->property("text").toString(),
+                 QStringLiteral("old message body"));
+
+        composer->beginReply(QStringLiteral("$child"), QStringLiteral("Bob"),
+                             QStringLiteral("hi"));
+        QTest::qWait(30);
+        QCOMPARE(input->property("text").toString(),
+                 QStringLiteral("compose draft"));
+        QVERIFY(composer->isReplying());
+        QVERIFY(!composer->isEditing());
+
+        composer->cancelReplyOrEdit();
+        input->setProperty("text", QString());
+        QTest::qWait(1200);
+    }
+
     void startingAReplyGivesTheComposerTheKeyboard()
     {
         m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));

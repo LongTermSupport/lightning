@@ -92,6 +92,9 @@ void MessageComposer::saveDraftNow()
         if (!m_replyingToMediaKey.isEmpty())
             draft.insert(QStringLiteral("replyToMediaKey"),
                          m_replyingToMediaKey);
+        if (!m_replyThreadRootId.isEmpty())
+            draft.insert(QStringLiteral("replyThreadRootId"),
+                         m_replyThreadRootId);
     }
     if (!m_mentionRefs.isEmpty()) {
         QVariantList refs;
@@ -164,10 +167,17 @@ void MessageComposer::restoreDraft()
         draft.value(QStringLiteral("replyToPreview")).toString();
     m_replyingToMediaKey =
         draft.value(QStringLiteral("replyToMediaKey")).toString();
+    const QString replyRoot = m_replyingToEventId.isEmpty()
+        ? QString()
+        : draft.value(QStringLiteral("replyThreadRootId")).toString();
+    const bool replyRootChanged = replyRoot != m_replyThreadRootId;
+    m_replyThreadRootId = replyRoot;
     m_restoringDraft = false;
     Q_EMIT textChanged();
     Q_EMIT mentionRangesChanged();
     Q_EMIT replyStateChanged();
+    if (replyRootChanged)
+        Q_EMIT threadStateChanged();
     updateCanSend();
 }
 
@@ -1990,6 +2000,8 @@ int MessageComposer::insertMention(const QString &userId,
     Q_EMIT mentionRangesChanged();
     updateCanSend();
     refreshTypingState();
+    if (m_drafts && !m_restoringDraft && !m_roomId.isEmpty())
+        m_draftDebounce.start();
     return res.cursorPos;
 }
 
@@ -1999,6 +2011,9 @@ void MessageComposer::beginReply(const QString &eventId,
                                   const QString &mediaKey,
                                   const QString &threadRootId)
 {
+    // A reply must never adopt the edited body as its draft text.
+    if (!m_editingEventId.isEmpty())
+        cancelReplyOrEdit();
     m_editingEventId.clear();
     m_editSeedText.clear();
     m_editSeedHtml.clear();
@@ -2130,6 +2145,8 @@ void MessageComposer::beginEdit(const QString &eventId,
 void MessageComposer::beginThreadReply(const QString &rootEventId,
                                         const QString &preview)
 {
+    if (!m_editingEventId.isEmpty())
+        cancelReplyOrEdit();
     m_editingEventId.clear();
     m_editSeedText.clear();
     m_editSeedHtml.clear();
