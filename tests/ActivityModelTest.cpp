@@ -492,6 +492,33 @@ private Q_SLOTS:
         QCOMPARE(h.model.unseenCount(), 1);
 
         h.model.markAllSeen();
+        QCOMPARE(h.model.count(), 1);
+        QCOMPARE(h.row(0).value(QStringLiteral("seen")).toBool(), false);
+        QCOMPARE(h.model.unseenCount(), 1);
+    }
+    void aReadDirectMessageRoomClearsItsStillUnreadRow()
+    {
+        Harness h(QVariantMap{ { QStringLiteral("seenUpToMs"), 20000 } });
+        const QString dm = QStringLiteral("!dm:mock.local");
+        RoomInfo r;
+        r.id = dm;
+        r.name = QStringLiteral("Ninkasi");
+        r.isDirect = true;
+        r.directUserId = QStringLiteral("@ninkasi:mock.local");
+        r.lastMessagePreview = QStringLiteral("still waiting");
+        r.raiseActivity(QDateTime::fromMSecsSinceEpoch(5000));
+        r.unreadCount = 4;
+        h.model.setUnseenOnly(true);
+        h.client.roomSet = { h.fresh(r) };
+        Q_EMIT h.client.roomsChanged();
+        QCOMPARE(h.model.count(), 1);
+        h.model.markAllSeen();
+        QCOMPARE(h.model.count(), 1);
+        QCOMPARE(h.model.unseenCount(), 1);
+
+        r.unreadCount = 0;
+        h.client.roomSet = { h.fresh(r) };
+        Q_EMIT h.client.roomsChanged();
         QCOMPARE(h.model.count(), 0);
         QCOMPARE(h.model.unseenCount(), 0);
     }

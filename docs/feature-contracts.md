@@ -502,7 +502,9 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
     carrying `m.favourite`, follows tag changes live, never changes the badge
     or seen state, and resets on account change. The dialog carries no gear or
     account controls; its header is Mark all seen, the options menu (read-row
-    cutoff) and Close, which are all specific to Activity.
+    cutoff) and Close, which are all specific to Activity. Mark all seen does
+    not hide a direct-message row while its room still reports unread; reading
+    the room clears it.
   * **Sort order, in plain words.** Activity rows are newest first by
     timestamp in every tab; unread rows are never hidden by the read-row
     cutoff, but they are not moved to the top. The room list's "All" (the

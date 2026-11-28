@@ -533,10 +533,22 @@ int ActivityModel::unseenCount() const
     return n;
 }
 
+bool ActivityModel::roomStillUnread(const QString &roomId) const
+{
+    if (!m_client || roomId.isEmpty())
+        return false;
+    const RoomInfo info = m_client->roomInfo(roomId);
+    return info.id == roomId
+        && (info.unreadCount > 0 || info.highlightCount > 0
+            || info.hasUnreadMessages || info.markedUnread);
+}
+
 void ActivityModel::markAllSeen()
 {
     qint64 newest = m_seenUpToMs;
     for (Entry &e : m_entries) {
+        if (e.kind == QLatin1String("dm") && roomStillUnread(e.roomId))
+            continue;
         e.seenMark = true;
         newest = std::max(newest, e.timestampMs);
     }
