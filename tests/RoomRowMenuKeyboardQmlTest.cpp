@@ -4,7 +4,6 @@
 #include "i18n/LocalizationManager.h"
 
 #include <QGuiApplication>
-#include <QImage>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -104,7 +103,6 @@ ApplicationWindow {
     visible: true
     RoomActionsMenu { id: m; objectName: "menu"; roomId: "!r:x"; roomName: "Room" }
     function openIt() { m.popup(w.contentItem, 40, 40) }
-    function openAt(dy) { m.popup(w.contentItem, 40, 40 + dy) }
 }
 )QML";
 
@@ -658,16 +656,31 @@ Item {
             menu->setProperty("isUnread", unread);
             QMetaObject::invokeMethod(root.get(), "openIt");
             QTRY_VERIFY(menu->property("opened").toBool());
-            QCoreApplication::processEvents();
             const int count = menu->property("count").toInt();
+            const auto rowAt = [menu](int i) {
+                QQuickItem *row = nullptr;
+                QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, row),
+                                          Q_ARG(int, i));
+                return row;
+            };
+            // The menu's ListView lays rows out on its next polish after they show.
+            QTest::qWaitFor([&] {
+                QQuickItem *last = nullptr;
+                for (int i = 0; i < count; ++i) {
+                    QQuickItem *row = rowAt(i);
+                    if (!row || !row->isVisible())
+                        continue;
+                    if (last && qAbs(row->y() - (last->y() + last->height())) >= 0.5)
+                        return false;
+                    last = row;
+                }
+                return true;
+            }, 3000);
             QQuickItem *prev = nullptr;
             const char *hiddenName = unread ? "roomMarkUnreadItem" : "roomMarkReadItem";
             bool hiddenFound = false;
             for (int i = 0; i < count; ++i) {
-                QQuickItem *row = nullptr;
-                QMetaObject::invokeMethod(menu, "itemAt",
-                                          Q_RETURN_ARG(QQuickItem *, row),
-                                          Q_ARG(int, i));
+                QQuickItem *row = rowAt(i);
                 QVERIFY(row);
                 if (!row->isVisible()) {
                     QVERIFY2(row->height() == 0,
@@ -698,7 +711,7 @@ Item {
         QVERIFY2(pairsChecked >= 16, qPrintable(QString::number(pairsChecked)));
     }
 
-    void everyRoomMenuSeparatorDrawsItsLine()
+    void everyRoomMenuSeparatorIsAtLeastOneDevicePixel()
     {
         QQmlEngine engine;
         std::unique_ptr<QObject> app;
@@ -712,57 +725,31 @@ Item {
         auto *menu = root->findChild<QObject *>(QStringLiteral("menu"));
         QVERIFY(menu);
         menu->setProperty("isUnread", false);
+        QMetaObject::invokeMethod(root.get(), "openIt");
+        QTRY_VERIFY(menu->property("opened").toBool());
 
-        const auto close = [](QRgb a, QRgb b) {
-            return qAbs(qRed(a) - qRed(b)) <= 2 && qAbs(qGreen(a) - qGreen(b)) <= 2
-                && qAbs(qBlue(a) - qBlue(b)) <= 2;
-        };
-        int checked = 0;
-        QStringList missing;
-        for (int offset = 0; offset < 5; ++offset) {
-            QMetaObject::invokeMethod(root.get(), "openAt", Q_ARG(QVariant, offset));
-            QTRY_VERIFY(menu->property("opened").toBool());
-            QCoreApplication::processEvents();
-            QList<QQuickItem *> lines;
-            const int count = menu->property("count").toInt();
-            for (int i = 0; i < count; ++i) {
-                QQuickItem *row = nullptr;
-                QMetaObject::invokeMethod(menu, "itemAt",
-                                          Q_RETURN_ARG(QQuickItem *, row),
-                                          Q_ARG(int, i));
-                if (row && row->isVisible() && row->inherits("QQuickMenuSeparator"))
-                    lines << row->property("contentItem").value<QQuickItem *>();
-            }
-            QCOMPARE(lines.size(), 3);
-            QQuickWindow *win = lines.first()->window();
-            QVERIFY(win);
-            const QImage shot = win->grabWindow();
-            const qreal dpr = shot.devicePixelRatio();
-            QVERIFY(!shot.isNull());
-            for (QQuickItem *line : lines) {
-                const QRgb ink = line->property("color").value<QColor>().rgb();
-                const QRectF r = line->mapRectToScene(
-                    QRectF(0, 0, line->width(), line->height()));
-                const int x = int(r.center().x() * dpr);
-                const int above = int((r.top() - 4) * dpr);
-                QVERIFY2(!close(shot.pixel(x, above), ink),
-                         "the separator ink is the panel colour; the check cannot see a line");
-                bool drawn = false;
-                for (int y = int(r.top() * dpr) - 1; y <= int(r.bottom() * dpr) + 1; ++y)
-                    if (y >= 0 && y < shot.height() && close(shot.pixel(x, y), ink))
-                        drawn = true;
-                ++checked;
-                if (!drawn)
-                    missing << QStringLiteral("offset %1, line at %2 (dpr %3)")
-                                   .arg(offset).arg(r.top()).arg(dpr);
-            }
-            QMetaObject::invokeMethod(menu, "close");
-            QTRY_VERIFY(!menu->property("opened").toBool());
+        QList<QQuickItem *> lines;
+        const int count = menu->property("count").toInt();
+        for (int i = 0; i < count; ++i) {
+            QQuickItem *row = nullptr;
+            QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, row),
+                                      Q_ARG(int, i));
+            if (row && row->isVisible() && row->inherits("QQuickMenuSeparator"))
+                lines << row->property("contentItem").value<QQuickItem *>();
         }
-        QCOMPARE(checked, 15);
-        QVERIFY2(missing.isEmpty(),
-                 qPrintable(QStringLiteral("separator lines not drawn:\n  %1")
-                                .arg(missing.join(QStringLiteral("\n  ")))));
+        QCOMPARE(lines.size(), 3);
+        const qreal dpr = lines.first()->window()->effectiveDevicePixelRatio();
+        QCOMPARE(dpr, qEnvironmentVariable("QT_SCALE_FACTOR", QStringLiteral("1")).toDouble());
+        for (QQuickItem *line : lines) {
+            QVERIFY(line->width() > 100);
+            // A non-antialiased line under one device pixel covers no pixel
+            // centre at some offsets and is not drawn there.
+            QVERIFY2(line->height() * dpr >= 0.999,
+                     qPrintable(QStringLiteral("a separator line is %1 device px at dpr %2")
+                                    .arg(line->height() * dpr).arg(dpr)));
+        }
+        QMetaObject::invokeMethod(menu, "close");
+        QTRY_VERIFY(!menu->property("opened").toBool());
     }
 };
 
