@@ -578,6 +578,12 @@ mod tests {
                     rows.extend(walk.consume(event, encrypted));
                 }
             }
+            if case.original_redacted() {
+                assert_eq!(rows.len(), 1, "{}", case.name);
+                assert_eq!(rows[0].event_id, ORIGINAL, "{}", case.name);
+                assert_eq!(rows[0].kind, "redacted", "{}", case.name);
+                continue;
+            }
             let want = case.content_for(Projection::Export);
             assert_eq!(rows.len(), usize::from(want.is_some()), "{}", case.name);
             if let Some(content) = want {

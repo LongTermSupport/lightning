@@ -253,6 +253,15 @@ pub(crate) fn classify(value: &Value) -> Scanned {
 /// `encrypted`: whether this event arrived encrypted.
 pub(crate) fn classify_with_edits(value: &Value, encrypted: bool, edits: &mut PendingEdits) -> Scanned {
     let mut out = Scanned::default();
+    // The marker, not empty content: a server that redacts without stripping
+    // the body is still serving a deleted message.
+    if value
+        .get("unsigned")
+        .and_then(|unsigned| unsigned.get("redacted_because"))
+        .is_some()
+    {
+        return out;
+    }
     let type_str = value.get("type").and_then(|v| v.as_str()).unwrap_or("");
     if type_str == "m.room.encrypted" {
         out.undecryptable = true;
@@ -337,11 +346,15 @@ pub(crate) fn classify_with_edits(value: &Value, encrypted: bool, edits: &mut Pe
             .and_then(|v| v.as_str())
             .unwrap_or("m.text")
     };
-    let body = content
+    let raw_body = content
         .get("body")
         .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_owned();
+        .unwrap_or_default();
+    let body = if matches!(msgtype, "m.text" | "m.notice" | "m.emote") {
+        crate::timeline::strip_reply_fallback(raw_body).to_owned()
+    } else {
+        raw_body.to_owned()
+    };
 
     if let Some(kind) = media_kind(msgtype, content) {
         let info = content.get("info");
@@ -558,6 +571,46 @@ mod tests {
         }));
         assert!(scanned.entries.is_empty());
         assert!(!scanned.undecryptable);
+    }
+
+    #[test]
+    fn a_redaction_marker_hides_a_body_a_server_left_in_place() {
+        let mut image = image_event(false);
+        image["unsigned"] = json!({"redacted_because": {
+            "type": "m.room.redaction", "event_id": "$r", "sender": "@a:example.org",
+            "origin_server_ts": 2, "content": {"redacts": "$1"},
+        }});
+        let scanned = classify(&image);
+        assert!(scanned.entries.is_empty());
+        assert_eq!(scanned.attachment, None);
+
+        let mut text = image_event(false);
+        text["content"] = json!({"msgtype": "m.text", "body": "see https://fixture.invalid/leak"});
+        text["unsigned"] = image["unsigned"].clone();
+        assert!(classify(&text).entries.is_empty());
+    }
+
+    #[test]
+    fn a_reply_fallback_does_not_add_quoted_links_to_media_history() {
+        let event = json!({
+            "type": "m.room.message",
+            "event_id": "$reply",
+            "sender": "@a:example.org",
+            "origin_server_ts": 3,
+            "content": {
+                "msgtype": "m.text",
+                "body": "> <@ann:example.org> quoted https://fixture.invalid/quoted\n\nanswer https://fixture.invalid/actual",
+                "m.relates_to": {"m.in_reply_to": {"event_id": "$parent"}},
+            },
+        });
+        let scanned = classify(&event);
+        assert_eq!(scanned.entries.len(), 1);
+        assert_eq!(scanned.entries[0].url, "https://fixture.invalid/actual");
+        assert_eq!(scanned.entries[0].body, "answer https://fixture.invalid/actual");
+
+        let mut quote_only = event;
+        quote_only["content"]["body"] = json!("> <@ann:example.org> only https://fixture.invalid/quoted");
+        assert!(classify(&quote_only).entries.is_empty());
     }
 
     fn edit_event(id: &str, target: &str, sender: &str, new_body: &str) -> Value {

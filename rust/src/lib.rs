@@ -15004,6 +15004,14 @@ pub(crate) fn raw_event_preview_line(
             .join(" ")
     }
 
+    if raw
+        .get_field::<serde_json::Value>("unsigned")
+        .ok()
+        .flatten()
+        .is_some_and(|unsigned| unsigned.get("redacted_because").is_some())
+    {
+        return String::new();
+    }
     let Ok(deserialized) = raw.deserialize() else {
         return String::new();
     };
@@ -17769,6 +17777,57 @@ mod latest_event_preview_tests {
             .expect("valid fixture event"),
         ));
         assert_eq!(latest_event_preview_text(&value), "");
+    }
+
+    #[test]
+    fn a_redaction_marker_hides_a_body_the_server_left_in_place() {
+        let value = LatestEventValue::Remote(RemoteLatestEventValue::from_plaintext(
+            Raw::from_json_string(
+                json!({
+                    "content": { "msgtype": "m.text", "body": "never meant to stay" },
+                    "type": "m.room.message",
+                    "event_id": "$preview-redacted",
+                    "origin_server_ts": 42,
+                    "sender": "@alice:example.org",
+                    "unsigned": { "redacted_because": {
+                        "type": "m.room.redaction", "event_id": "$r",
+                        "sender": "@alice:example.org", "origin_server_ts": 43,
+                        "content": { "redacts": "$preview-redacted" },
+                    }},
+                })
+                .to_string(),
+            )
+            .expect("valid fixture event"),
+        ));
+        assert_eq!(latest_event_preview_text(&value), "");
+    }
+
+    #[test]
+    fn notification_previews_match_the_shared_corpus() {
+        use super::room_preview_line;
+        use crate::derived_fixtures::scenarios;
+        use matrix_sdk::deserialized_responses::TimelineEvent;
+
+        let raw = |value: &serde_json::Value| {
+            Raw::from_json_string(value.to_string()).expect("corpus event is raw JSON")
+        };
+        for case in scenarios() {
+            let Some(want) = &case.notification else { continue };
+            let Some(original) = &case.original else { continue };
+            let latest = case
+                .selected_edit()
+                .and_then(|id| case.edits.iter().find(|e| e["event_id"] == id))
+                .unwrap_or(original);
+            let original = TimelineEvent::from_plaintext(raw(original));
+            let value =
+                LatestEventValue::Remote(RemoteLatestEventValue::from_plaintext(raw(latest)));
+            assert_eq!(
+                room_preview_line(&value, Some(&original), false),
+                *want,
+                "{}",
+                case.name
+            );
+        }
     }
 
     #[test]

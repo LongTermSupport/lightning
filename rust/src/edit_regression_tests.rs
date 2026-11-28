@@ -1696,3 +1696,94 @@ async fn a_plaintext_edit_of_an_encrypted_message_is_not_in_its_edit_history() {
         .map(|row| row["body"].as_str().unwrap()).collect();
     assert_eq!(bodies, ["original words"]);
 }
+
+async fn cached_in_room(client: &Client, room: &str, ids: &[String]) {
+    let room = client
+        .get_room(&matrix_sdk::ruma::RoomId::parse(room).unwrap())
+        .unwrap();
+    let (cache, _handles) = room.event_cache().await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    for id in ids {
+        let id = matrix_sdk::ruma::EventId::parse(id).unwrap();
+        while cache.find_event(&id).await.unwrap().is_none() {
+            assert!(Instant::now() < deadline, "{id} never reached the event cache");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+}
+
+async fn sync_room(client: &Client, room: &str, events: Vec<serde_json::Value>, pos: &str) {
+    let ids: Vec<String> = events
+        .iter()
+        .filter(|v| v.get("state_key").is_none())
+        .filter_map(|v| v["event_id"].as_str().map(str::to_owned))
+        .collect();
+    let mut response = v5::Response::new(pos.to_owned());
+    let mut body = v5::response::Room::default();
+    body.timeline = events
+        .into_iter()
+        .map(|v| Raw::from_json_string(v.to_string()).unwrap())
+        .collect();
+    response
+        .rooms
+        .insert(matrix_sdk::ruma::RoomId::parse(room).unwrap(), body);
+    client
+        .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+        .await
+        .unwrap();
+    cached_in_room(client, room, &ids).await;
+}
+
+async fn build_in_room(client: &Client, room: &str) -> Timeline {
+    TimelineBuilder::new(
+        &client
+            .get_room(&matrix_sdk::ruma::RoomId::parse(room).unwrap())
+            .unwrap(),
+    )
+    .event_filter(lightning_event_filter)
+    .with_focus(TimelineFocus::Live {
+        hide_threaded_events: true,
+    })
+    .build()
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn timeline_matches_derived_fixtures() {
+    use crate::derived_fixtures::{scenarios, Projection, ORIGINAL, ROOM as FIXTURE_ROOM};
+
+    let server = MatrixMockServer::new().await;
+    for case in scenarios().iter().filter(|case| case.timeline) {
+        let client = server.client_builder().build().await;
+        client.event_cache().subscribe().unwrap();
+        let mut events = Vec::new();
+        if let Some(original) = &case.original {
+            events.push(original.clone());
+        }
+        events.extend(
+            case.edits
+                .iter()
+                .filter(|edit| edit["room_id"] == FIXTURE_ROOM)
+                .cloned(),
+        );
+        sync_room(&client, FIXTURE_ROOM, events, "1").await;
+        let timeline = build_in_room(&client, FIXTURE_ROOM).await;
+        let row = row(&timeline, ORIGINAL).await;
+        if case.original_redacted() {
+            assert_eq!(row["redacted"], true, "{}: {row}", case.name);
+            assert_eq!(row["body"], "", "{}: {row}", case.name);
+        } else {
+            let want = case
+                .content_for(Projection::Timeline)
+                .unwrap_or_else(|| panic!("{}: no expected timeline content", case.name));
+            assert_eq!(row["body"], want["body"], "{}: {row}", case.name);
+            assert_eq!(
+                row["edited"],
+                case.selected_edit().is_some(),
+                "{}: {row}",
+                case.name
+            );
+        }
+    }
+}
