@@ -567,6 +567,14 @@ private:
         return root;
     }
 
+    // Sender grouping compares dates; keep the six events off a midnight boundary.
+    static int secondsToYesterdayNoon()
+    {
+        const QDateTime noon(QDate::currentDate().addDays(-1), QTime(12, 0),
+                             QTimeZone::UTC);
+        return static_cast<int>(QDateTime::currentDateTimeUtc().secsTo(noon));
+    }
+
     static QList<TimelineEvent> textFixture(const QString &roomId, int count,
                                             const QString &prefix,
                                             const QString &body,
@@ -8236,7 +8244,8 @@ kFilteredPages + 6);
 
         const QString roomId = QStringLiteral("!general:mock.local");
         auto events = textFixture(roomId, 6, QStringLiteral("edge"),
-                                  QStringLiteral("boundary"));
+                                  QStringLiteral("boundary"),
+                                  secondsToYesterdayNoon());
         if (group) {
             for (int i = 1; i < events.size(); i += 2) {
                 events[i].sender = QStringLiteral("@bob:mock.local");
@@ -8317,7 +8326,8 @@ kFilteredPages + 6);
 
         const QString roomId = QStringLiteral("!general:mock.local");
         auto events = textFixture(roomId, 6, QStringLiteral("hband"),
-                                  QStringLiteral("hover band"));
+                                  QStringLiteral("hover band"),
+                                  secondsToYesterdayNoon());
         if (group) {
             for (int i = 1; i < events.size(); i += 2) {
                 events[i].sender = QStringLiteral("@bob:mock.local");
@@ -8364,16 +8374,19 @@ kFilteredPages + 6);
         const int last = qCeil(top) + gap + 2;
         for (int y = first; y <= last; ++y) {
             QTest::mouseMove(&window, QPoint(x, y));
-            QCoreApplication::processEvents();
             const bool inLower = y >= top;
             const QString want = inLower ? lowerKey : upperKey;
-            const QString got = timeline->property("hoveredActionsKey").toString();
-            QVERIFY2(got == want && (!inLower || lowerHover->property("hovered").toBool()),
-                     qPrintable(QStringLiteral(
-                         "y=%1 (row top %2, gap %3): hovered key '%4', want '%5' "
-                         "(lower '%6' hovered=%7)")
-                         .arg(y).arg(top).arg(gap).arg(got, want, lowerKey)
-                         .arg(lowerHover->property("hovered").toBool())));
+            QTRY_VERIFY2_WITH_TIMEOUT(
+                timeline->property("hoveredActionsKey").toString() == want
+                    && (!inLower || lowerHover->property("hovered").toBool()),
+                qPrintable(QStringLiteral(
+                    "y=%1 (row top %2, gap %3): hovered key '%4', want '%5' "
+                    "(lower '%6' hovered=%7)")
+                    .arg(y).arg(top).arg(gap)
+                    .arg(timeline->property("hoveredActionsKey").toString(),
+                         want, lowerKey)
+                    .arg(lowerHover->property("hovered").toBool())),
+                1000);
         }
 
         // The hovered row is the row the gestures land on, at the boundary
