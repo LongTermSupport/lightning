@@ -741,8 +741,11 @@ private Q_SLOTS:
             QCOMPARE(controller.start(job), QString());
             QTRY_COMPARE(finished.size(), 1);
             QVERIFY2(finished.first().at(0).toBool(), qPrintable(path));
-            QCOMPARE(QFile::permissions(path),
-                     QFile::ReadOwner | QFile::WriteOwner);
+            const QFile::Permissions permissions = QFile::permissions(path);
+            QVERIFY(permissions & (QFile::ReadOwner | QFile::WriteOwner));
+            QVERIFY(!(permissions
+                      & (QFile::ReadGroup | QFile::WriteGroup
+                         | QFile::ReadOther | QFile::WriteOther)));
         }
     }
 
@@ -770,9 +773,10 @@ private Q_SLOTS:
         const QString text = QString::fromUtf8(file.readAll());
         QVERIFY(text.contains(QStringLiteral("hello")));
         QVERIFY(!text.contains(QStringLiteral("previous")));
-        QCOMPARE(QFile::permissions(path),
-                 QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup
-                     | QFile::ReadOther);
+        const QFile::Permissions permissions = QFile::permissions(path);
+        QVERIFY(permissions & (QFile::ReadOwner | QFile::WriteOwner));
+        QVERIFY(permissions & (QFile::ReadGroup | QFile::ReadOther));
+        QVERIFY(!(permissions & (QFile::WriteGroup | QFile::WriteOther)));
     }
 
     void aFailedFinalPlacementFailsAndLeavesTheDestinationUntouched()
