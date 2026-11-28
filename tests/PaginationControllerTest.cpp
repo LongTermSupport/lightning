@@ -1497,7 +1497,6 @@ private Q_SLOTS:
     void aJumpBeforeTheTimelineIsReadyRunsWhenItArrives()
     {
         FakeClient client;
-        client.timelineActive = false;
         TimelineModel model;
         model.setClient(&client);
         model.setRoomId(kRoomA);
@@ -1507,14 +1506,22 @@ private Q_SLOTS:
         controller.setRoomId(kRoomA);
         QSignalSpy located(&controller, &PaginationController::targetLocated);
 
+        // The room's initial fill has already finished, so nothing but the
+        // jump itself can fetch the target.
+        Q_EMIT client.paginationStateChanged(kRoomA);
+        QCOMPARE(client.loadOlderCalls, 1);
+        client.beginLoading(kRoomA);
+        client.completeBatch(kRoomA, 1, false);
+        client.timelineActive = false;
+
         const QString targetId = QStringLiteral("$not-loaded-yet:example.org");
         controller.jumpToEvent(targetId);
         QVERIFY(controller.navigating());
-        QCOMPARE(client.loadOlderCalls, 0);
+        QCOMPARE(client.loadOlderCalls, 1);
 
         client.timelineActive = true;
         Q_EMIT client.paginationStateChanged(kRoomA);
-        QCOMPARE(client.loadOlderCalls, 1);
+        QCOMPARE(client.loadOlderCalls, 2);
         client.beginLoading(kRoomA);
         client.completeEvents(kRoomA, { makeEvent(targetId) }, false);
 
