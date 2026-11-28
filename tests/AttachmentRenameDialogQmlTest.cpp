@@ -94,9 +94,8 @@ class AttachmentRenameDialogQmlTest : public QObject
         QVERIFY(f.open(QIODevice::WriteOnly));
         f.write(QByteArray("bytes"));
         f.close();
-        QCOMPARE(app->composer()->addAttachment(
-                     QUrl::fromLocalFile(f.fileName())),
-                 QString());
+        app->composer()->addAttachment(QUrl::fromLocalFile(f.fileName()));
+        QCOMPARE(queue()->rowCount(), 1);
         openDialog(0, QStringLiteral("IMG_0001.jpg"));
     }
     void teardown()

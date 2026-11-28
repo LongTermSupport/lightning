@@ -1261,9 +1261,13 @@ private Q_SLOTS:
         QCOMPARE(queue->data(queue->index(0, 0),
                              AttachmentQueueModel::FileNameRole).toString(),
                  QStringLiteral("sunset.jpg"));
-        QCOMPARE(queue->originalBaseNameAt(0), QStringLiteral("IMG_0001"));
+        QString original;
+        QMetaObject::invokeMethod(queue, "originalBaseNameAt",
+                                  Q_RETURN_ARG(QString, original),
+                                  Q_ARG(int, 0));
+        QCOMPARE(original, QStringLiteral("IMG_0001"));
 
-        QCOMPARE(renameOne(queue, 0, queue->originalBaseNameAt(0)), QString());
+        QCOMPARE(renameOne(queue, 0, original), QString());
         QCOMPARE(queue->data(queue->index(0, 0),
                              AttachmentQueueModel::FileNameRole).toString(),
                  QStringLiteral("IMG_0001.jpg"));
