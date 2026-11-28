@@ -10,6 +10,7 @@
 #include "profile/UserProfileResolver.h"
 
 #include <QCoreApplication>
+#include <QColor>
 #include <QRegularExpression>
 #include <QUrl>
 #include <QVariantMap>
@@ -2178,6 +2179,31 @@ QString TimelineModel::markRoomMention(const QString &safeHtml,
     if (!hexColor.match(fill).hasMatch() || !hexColor.match(ink).hasMatch())
         return MessageHtml::markRoomMention(safeHtml, m_mentionAccentColor);
     return MessageHtml::markRoomMention(safeHtml, ink, fill);
+}
+
+QString TimelineModel::markDateTimeChips(const QString &safeHtml,
+                                         const QString &clockFormat,
+                                         const QString &fill,
+                                         const QString &ink) const
+{
+    static const auto cssColor = [](const QString &value) {
+        const QColor color = QColor::fromString(value);
+        if (!color.isValid())
+            return QString();
+        return color.alpha() == 255
+                   ? color.name()
+                   : QStringLiteral("rgba(%1,%2,%3,%4)")
+                         .arg(color.red())
+                         .arg(color.green())
+                         .arg(color.blue())
+                         .arg(color.alphaF(), 0, 'f', 3);
+    };
+    const QString inkCss = cssColor(ink);
+    const QString fillCss = cssColor(fill);
+    if (inkCss.isEmpty() || fillCss.isEmpty())
+        return safeHtml;
+    return MessageHtml::markDateTimeChips(safeHtml, clockFormat, inkCss,
+                                          fillCss);
 }
 
 void TimelineModel::setSpoilerStyle(const QString &cover)

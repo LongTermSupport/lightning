@@ -2240,8 +2240,12 @@ Item {
                             var fb = model.formattedBody
                             var html = (fb && fb.length > 0)
                                 ? fb
-                                : app.linkPreviews.linkifiedBody(
-                                      model.body || "")
+                                : app.timeline.markDateTimeChips(
+                                      app.linkPreviews.linkifiedBody(
+                                          model.body || ""),
+                                      app.settings.clockTimeFormat,
+                                      "" + AppTheme.chipInfoFill,
+                                      "" + AppTheme.chipInfoInk)
                             if (model.mentionsRoom === true && root.timelineModel)
                                 html = root.timelineModel.markRoomMention(
                                            html, "" + AppTheme.roomMentionBadge,

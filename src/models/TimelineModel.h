@@ -341,6 +341,11 @@ public:
                                         const QString &fill,
                                         const QString &ink) const;
 
+    Q_INVOKABLE QString markDateTimeChips(const QString &safeHtml,
+                                          const QString &clockFormat,
+                                          const QString &fill,
+                                          const QString &ink) const;
+
 Q_SIGNALS:
     // SENSITIVE in encrypted rooms (plaintext bodies, decrypted JSON): display
     // and drop, never log or store. `partial` means not the whole history; see

@@ -66,6 +66,13 @@ std::function<double(const QString &source)> rememberingAspect(
 
 QString markEmoji(const QString &safeHtml);
 
+// Appends a chip with the reader's local time after every ISO-8601 timestamp
+// that carries an explicit UTC offset, in text nodes only (never inside code
+// blocks or attributes). Zone-less times are left untouched: they stay
+// ambiguous on purpose.
+QString markDateTimeChips(const QString &safeHtml, const QString &clockFormat,
+                          const QString &ink, const QString &fill);
+
 QList<Segment> segments(
     const QString &html,
     const std::function<QString(const QString &userId)> &resolveDisplayName,
