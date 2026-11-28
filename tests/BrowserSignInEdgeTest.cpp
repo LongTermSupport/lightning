@@ -366,7 +366,8 @@ private Q_SLOTS:
                                   "the SSO page was never announced", 30000);
         const QUrl ssoUrl(urlReady.first().at(0).toString());
         const QString redirect =
-            QUrlQuery(ssoUrl).queryItemValue(QStringLiteral("redirectUrl"));
+            QUrlQuery(ssoUrl).queryItemValue(QStringLiteral("redirectUrl"),
+                                             QUrl::FullyDecoded);
         QVERIFY2(!redirect.isEmpty(), qPrintable(ssoUrl.toString()));
         QVERIFY(deliverCallback(redirect,
                                 QStringLiteral("?loginToken=abc%2Bdef%25ghi")));
@@ -411,7 +412,8 @@ private Q_SLOTS:
                                   "the SSO page was never announced", 30000);
         const QUrl ssoUrl(urlReady.first().at(0).toString());
         const QString redirect =
-            QUrlQuery(ssoUrl).queryItemValue(QStringLiteral("redirectUrl"));
+            QUrlQuery(ssoUrl).queryItemValue(QStringLiteral("redirectUrl"),
+                                             QUrl::FullyDecoded);
         QVERIFY2(!redirect.isEmpty(), qPrintable(ssoUrl.toString()));
         QVERIFY(deliverCallback(redirect, QStringLiteral("?loginToken=expired-token")));
 
