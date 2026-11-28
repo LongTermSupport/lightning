@@ -2061,6 +2061,9 @@ private slots:
         const auto cleanup = qScopeGuard([&] {
             queue->clearAll();
             composer->cancelReplyOrEdit();
+            // Cancelling an edit restores the saved reply target; cancel again.
+            composer->cancelReplyOrEdit();
+            composer->clear();
             QTest::qWait(60);
             m_controller->setCurrentRoomId(previousRoom);
         });
