@@ -1845,7 +1845,9 @@ Item {
 
         RowLayout {
             objectName: "composerUndoSend"
-            visible: app.composer.undoPending
+            // A missing app would leave visible at its default and grow the composer.
+            visible: typeof app !== "undefined" && app.composer !== null
+                     && app.composer.undoPending
             Layout.fillWidth: true
             Layout.leftMargin: AppTheme.spacing4
             Layout.rightMargin: AppTheme.spacing4
