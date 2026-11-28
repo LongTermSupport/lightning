@@ -815,6 +815,33 @@ TestCase {
         verify(!findChild(card, "videoRetryButton").visible)
         verify(findChild(card, "videoFailedDownloadButton").visible)
     }
+    function test_aFileWhosePictureNeverArrivesSaysSoAndKeepsItsSound() {
+        var card = loadedCard({ width: 480, height: 270, y: 300,
+                                canSave: true })
+        card.noPictureGraceMs = 600
+        var player = playerOf(card)
+        tryCompare(player, "playbackState", MediaPlayer.PlayingState)
+        tryCompare(card, "fetchState", "failed", 5000)
+        compare(card.failureReason, "noPicture")
+        verify(failureText(card).indexOf("picture cannot be shown") >= 0,
+               failureText(card))
+        verify(!findChild(card, "videoRetryButton").visible,
+               "a missing picture offers a Retry that cannot help")
+        verify(findChild(card, "videoFailedDownloadButton").visible)
+        compare(player.playbackState, MediaPlayer.PlayingState,
+                "the sound was stopped with the picture")
+    }
+    function test_aPausedFileIsNotCalledPictureless() {
+        var card = loadedCard({ width: 480, height: 270, y: 300 })
+        card.noPictureGraceMs = 300
+        var player = playerOf(card)
+        tryCompare(player, "playbackState", MediaPlayer.PlayingState)
+        player.pause()
+        tryCompare(player, "playbackState", MediaPlayer.PausedState)
+        wait(700)
+        compare(card.fetchState, "idle")
+        compare(card.failureReason, "")
+    }
 
     function test_theExpandedViewIsNotPausedWhenItsRowLeavesTheScreen() {
         holdingGate.plays = 0

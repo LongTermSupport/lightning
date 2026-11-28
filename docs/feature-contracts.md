@@ -3967,8 +3967,10 @@ live, and the server answers presence. Research and design: vault note
 - Failure vocabulary (`VideoPlayerCard.failureReason`): network (Retry),
   unavailable (not_found/rejected: no Retry), too_large (Download), format (a
   player error on the local file: no Retry, Download), audio (the play gate),
-  and the generic message with Retry for anything else, including the bridge's
-  transient `unavailable` dispatch refusal. No Qt error string is shown.
+  noPicture (playing with no frame delivered for the card's grace period: no
+  Retry, Download, sound keeps playing), and the generic message with Retry
+  for anything else, including the bridge's transient `unavailable` dispatch
+  refusal. No Qt error string is shown.
 - The seek track shows the time under the pointer (no frame decode), and every
   media clock reads h:mm:ss from an hour on (`AppTheme.clockText`).
 - The card names its wait (`VideoPlayerCard.loadPhase`): Downloading (the
