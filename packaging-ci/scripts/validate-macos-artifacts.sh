@@ -54,6 +54,36 @@ BUNDLE_VERSION="$(plist_get CFBundleShortVersionString || true)"
 BUNDLE_ID="$(plist_get CFBundleIdentifier || true)"
 printf '  bundle: %s %s\n' "$BUNDLE_ID" "$BUNDLE_VERSION"
 
+# --- deployment floor --------------------------------------------------------
+# LSMinimumSystemVersion is derived from the linked Qt frameworks' minos, so a
+# bundled binary built for a NEWER macOS than the bundle claims can only appear
+# if bundling leaked one in; that binary would not load on the claimed floor.
+version_le() { [[ "$(printf '%s\n' "$1" "$2" | sort -V | head -1)" == "$1" ]]; }
+FLOOR="$(plist_get LSMinimumSystemVersion || true)"
+[[ -n "$FLOOR" ]] || die "no LSMinimumSystemVersion to audit against"
+over_floor=0
+while IFS= read -r macho; do
+    file -b "$macho" 2>/dev/null | grep -q 'Mach-O' || continue
+    # `|| true`: a Mach-O without LC_BUILD_VERSION (older SDK) makes grep
+    # return 1 under pipefail; such a binary makes no newer-floor claim.
+    minos="$(otool -l "$macho" 2>/dev/null \
+        | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')" || true
+    [[ -n "$minos" ]] || continue
+    if ! version_le "$FLOOR" "$minos"; then
+        printf '  built for a newer macOS than LSMinimumSystemVersion %s: ' \
+            "$FLOOR" >&2
+        printf '%s (minos %s)\n' "${macho#"$APP_DIR"/}" "$minos" >&2
+        over_floor=$((over_floor + 1))
+    fi
+done < <(find "$APP_DIR" -type f 2>/dev/null)
+if (( over_floor > 0 )); then
+    printf '  FAIL: %d bundled binaries exceed the declared deployment floor\n' \
+        "$over_floor" >&2
+    failures=$((failures + 1))
+else
+    printf '  ok: every bundled Mach-O is within the declared deployment floor\n'
+fi
+
 # --- architecture ------------------------------------------------------------
 ARCHS="$(lipo -archs "$CONTENTS/MacOS/$APP_NAME" 2>/dev/null || echo unknown)"
 printf '  architectures: %s\n' "$ARCHS"

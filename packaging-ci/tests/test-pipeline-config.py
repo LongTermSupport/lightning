@@ -1161,6 +1161,10 @@ check("Lightning-GPL-3.0.txt" in _macos_validator,
       "the macOS validator asserts the GPL-3 text is in the BUNDLE")
 check("gst-plugins-good-1.0" in _macos_validator,
       "the macOS validator asserts the gst-plugins-good licence is in the BUNDLE")
+for _needle in ("LC_BUILD_VERSION", "LSMinimumSystemVersion",
+                "declared deployment floor"):
+    check(_needle in _macos_validator,
+          f"the macOS validator lost the bundled-minos audit ({_needle})")
 
 # --- one .rpm for Fedora and openSUSE Tumbleweed -----------------------------
 #
