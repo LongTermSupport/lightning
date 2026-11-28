@@ -685,7 +685,7 @@ Item {
                              qPrintable(QStringLiteral("%1px between '%2' and '%3' (unread=%4)")
                                             .arg(gap).arg(prev->objectName(),
                                                           row->objectName())
-                                            .arg(unread)));
+                                            .arg(unread ? 1 : 0)));
                     ++pairsChecked;
                 }
                 prev = row;

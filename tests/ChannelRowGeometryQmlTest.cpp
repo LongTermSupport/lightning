@@ -1886,9 +1886,9 @@ Item {
             QVERIFY(QTest::qWaitForWindowExposed(&window));
             const QColor want = asColor(themeValue(root, QStringLiteral(
                 "AppTheme.paletteForTheme(5).roomNameUnread")));
-            const QColor read = asColor(themeValue(root, QStringLiteral(
-                channels ? "AppTheme.paletteForTheme(5).channelText"
-                         : "AppTheme.paletteForTheme(5).roomName")));
+            const QColor read = asColor(themeValue(root, channels
+                ? QStringLiteral("AppTheme.paletteForTheme(5).channelText")
+                : QStringLiteral("AppTheme.paletteForTheme(5).roomName")));
             QVERIFY(want.isValid() && want != read);
             int drawn = 0;
             QList<QQuickItem *> stack{ root };
