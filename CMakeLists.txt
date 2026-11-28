@@ -783,6 +783,8 @@ set(APP_SOURCES
     src/models/SpaceChannelModel.cpp
     src/models/QuickSwitcherModel.h
     src/models/QuickSwitcherModel.cpp
+    src/models/RoomPickerModel.h
+    src/models/RoomPickerModel.cpp
     src/models/TimelineModel.h
     src/models/TimelineModel.cpp
     src/models/ReverseListProxyModel.h
@@ -3180,6 +3182,19 @@ if(BUILD_TESTING)
     target_link_libraries(collapsed-embeds-qml-test PRIVATE Qt6::Test)
     add_test(NAME collapsed-embeds-qml COMMAND collapsed-embeds-qml-test)
     set_tests_properties(collapsed-embeds-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # The forward dialogs' room list: every delegate is a real room at the one
+    # row height, so a filter change or a sync can never leave a row laid out
+    # from the height it had before it was filtered out.
+    qt_add_executable(forward-dialog-list-qml-test
+        tests/ForwardDialogListQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(forward-dialog-list-qml-test)
+    target_link_libraries(forward-dialog-list-qml-test PRIVATE Qt6::Test)
+    add_test(NAME forward-dialog-list-qml COMMAND forward-dialog-list-qml-test)
+    set_tests_properties(forward-dialog-list-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     qt_add_executable(message-copy-selection-qml-test
@@ -6482,6 +6497,17 @@ if(BUILD_TESTING)
     target_link_libraries(quick-switcher-test PRIVATE
         Qt6::Core Qt6::Gui Qt6::Qml Qt6::Test)
     add_test(NAME quick-switcher COMMAND quick-switcher-test)
+
+    # The forward picker's room filter: joined rooms only, and a changed room
+    # leaves the list through rowsRemoved/rowsInserted, never a hidden row.
+    qt_add_executable(room-picker-model-test
+        tests/RoomPickerModelTest.cpp
+        src/models/RoomPickerModel.h
+        src/models/RoomPickerModel.cpp
+    )
+    target_include_directories(room-picker-model-test PRIVATE src)
+    target_link_libraries(room-picker-model-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME room-picker-model COMMAND room-picker-model-test)
 
     # PresenceManager policy: watch bookkeeping, batches, unknown vs offline,
     # the disabled-server latch, session clearing, publication gating.
