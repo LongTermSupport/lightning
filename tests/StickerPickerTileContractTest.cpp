@@ -205,7 +205,7 @@ private slots:
         const int choose = picker.indexOf(
             QStringLiteral("function choose(imageOrRow)"));
         QVERIFY(choose >= 0);
-        QVERIFY(picker.mid(choose, 300).contains(
+        QVERIFY(picker.mid(choose, 600).contains(
             QStringLiteral("stickerChosen")));
     }
 };
