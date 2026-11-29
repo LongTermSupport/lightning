@@ -269,6 +269,8 @@ private Q_SLOTS:
         QQuickItem *list = popupItem(popup, "messageRepliesList");
         QVERIFY(list);
         QTRY_COMPARE(list->property("count").toInt(), 1);
+        QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+        QTRY_VERIFY(repliesPopup(d) == nullptr);
     }
 
     void aRepliesRowNavigatesAndClosesThePopup()
