@@ -7484,9 +7484,30 @@ Item {
                     if (b.indexOf(a[i]) < 0) return false
                 return true
             }
+            // What the screen reader was last told about this vote; tests read it.
+            property string lastVoteAnnouncement: ""
+            function announceVote(text) {
+                pollCard.lastVoteAnnouncement = text
+                // Accessible.announce needs Qt 6.8.
+                if (typeof pollCard.Accessible.announce === "function")
+                    pollCard.Accessible.announce(text)
+            }
+            function settlePending(announce) {
+                pendingSelection = null
+                votePendingFailed = false
+                if (announce)
+                    announceVote(qsTr("Your vote was recorded."))
+            }
             onPollAnswersChanged: {
                 if (pendingSelection !== null
-                        && sameSet(echoedSelection(), pendingSelection)) {
+                        && sameSet(echoedSelection(), pendingSelection))
+                    settlePending(true)
+            }
+            // Once the poll ends the confirmed choices and tallies are the
+            // only truth; a vote still in flight is no longer presented.
+            onPollEndedChanged: {
+                if (pollEnded) {
+                    pendingExpiry.stop()
                     pendingSelection = null
                     votePendingFailed = false
                 }
@@ -7495,8 +7516,11 @@ Item {
                 id: pendingExpiry
                 objectName: "pollPendingExpiryTimer"
                 interval: 8000
-                onTriggered: if (pollCard.pendingSelection !== null)
-                                 pollCard.votePendingFailed = true
+                onTriggered: if (pollCard.pendingSelection !== null) {
+                    pollCard.votePendingFailed = true
+                    pollCard.announceVote(
+                        qsTr("Your vote may not have been sent."))
+                }
             }
             Timer {
                 id: capHintTimer
@@ -7526,15 +7550,18 @@ Item {
                 pendingSelection = selection
                 votePendingFailed = false
                 pendingExpiry.restart()
+                announceVote(qsTr("Recording your vote…"))
                 app.composer.votePoll(eventId, selection, pollThreadRoot)
             }
+            // An empty selection is a real request (clearing a vote), so it is
+            // retried like any other.
             function retryVote() {
-                if (!canVote || pendingSelection === null
-                        || pendingSelection.length === 0) return
+                if (!canVote || pendingSelection === null) return
                 var eventId = root.eventIdForActions()
                 if (!eventId || eventId === "") return
                 votePendingFailed = false
                 pendingExpiry.restart()
+                announceVote(qsTr("Recording your vote…"))
                 app.composer.votePoll(eventId, pendingSelection.slice(),
                                       pollThreadRoot)
             }

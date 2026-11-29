@@ -12,6 +12,7 @@
 // "no request" from the poll labels is evidence, not silence.
 #include <QtTest/QtTest>
 
+#include <QAccessible>
 #include <QElapsedTimer>
 #include <QMutex>
 #include <QMutexLocker>
@@ -22,6 +23,8 @@
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQmlExpression>
+#include <QQmlPropertyMap>
+#include <QScopeGuard>
 #include <QQmlNetworkAccessManagerFactory>
 #include <QQmlProperty>
 #include <QQuickItem>
@@ -35,6 +38,14 @@
 
 namespace {
 constexpr int kSignalTimeoutMs = 5000;
+
+QStringList s_announcements;
+void captureAnnouncement(QAccessibleEvent *event)
+{
+    if (event->type() == QAccessible::Announcement)
+        s_announcements.append(
+            static_cast<QAccessibleAnnouncementEvent *>(event)->message());
+}
 
 struct RequestLog {
     QMutex mutex;
@@ -244,20 +255,44 @@ class PollTextQmlTest : public QObject
         ~ClientGuard() { a.composer()->setClient(nullptr); }
     };
 
-    void loadPollDelegate(QQmlApplicationEngine &engine, QQuickWindow &window,
-                          QQuickItem **root, AppController &app,
-                          ResponseRecorder &recorder, int maxSelections = 1)
+    // A live row model: unlike a QVariantMap context property, its keys notify
+    // bindings, which is what an echo or a poll end changing the row looks like.
+    static QQmlPropertyMap *rowModel(const QVariantMap &from, int maxSelections)
+    {
+        auto *map = new QQmlPropertyMap;
+        for (auto it = from.cbegin(); it != from.cend(); ++it)
+            map->insert(it.key(), it.value());
+        map->insert(QStringLiteral("pollMaxSelections"), maxSelections);
+        return map;
+    }
+    static QVariantList answersWith(QVariantList answers, const QString &id,
+                                    bool byMe, int count)
+    {
+        for (QVariant &value : answers) {
+            QVariantMap answer = value.toMap();
+            if (answer.value(QStringLiteral("id")).toString() != id)
+                continue;
+            answer.insert(QStringLiteral("byMe"), byMe);
+            answer.insert(QStringLiteral("count"), count);
+            value = answer;
+        }
+        return answers;
+    }
+
+    QQmlPropertyMap *loadPollDelegate(QQmlApplicationEngine &engine,
+                                      QQuickWindow &window, QQuickItem **root,
+                                      AppController &app,
+                                      ResponseRecorder &recorder,
+                                      int maxSelections = 1)
     {
         // The mock only answers polls in its demo mode; the recorder keeps
         // the responses out of any timeline by overriding the call itself.
         recorder.setScreenshotDemoMode(true);
         app.composer()->setClient(&recorder);
         app.composer()->setRoomId(QStringLiteral("!poll:mock.local"));
-        QVariantMap fixture = pollFixture();
-        fixture.insert(QStringLiteral("pollMaxSelections"), maxSelections);
+        QQmlPropertyMap *model = rowModel(pollFixture(), maxSelections);
         engine.rootContext()->setContextProperty(QStringLiteral("app"), &app);
-        engine.rootContext()->setContextProperty(QStringLiteral("model"),
-                                                 fixture);
+        engine.rootContext()->setContextProperty(QStringLiteral("model"), model);
         QSignalSpy created(&engine, &QQmlApplicationEngine::objectCreated);
         engine.loadFromModule(QStringLiteral("MatrixClient"),
                               QStringLiteral("MessageDelegate"));
@@ -274,6 +309,7 @@ class PollTextQmlTest : public QObject
         QVERIFY2(card && card->property("canVote").toBool(),
                  "the mock composer must allow voting for this test to mean "
                  "anything");
+        return model;
     }
 
 private Q_SLOTS:
@@ -515,6 +551,8 @@ private Q_SLOTS:
         QQuickItem *pending = findVisual(root, QStringLiteral("pollVotePending"));
         QVERIFY2(pending && pending->isVisible(),
                  "a pending vote showed no submitting state");
+        QCOMPARE(card->property("lastVoteAnnouncement").toString(),
+                 QStringLiteral("Recording your vote…"));
 
         // The served tally must not change: the vote is not counted yet.
         QVariant own;
@@ -576,6 +614,167 @@ private Q_SLOTS:
         QVERIFY2(pending && pending->isVisible(),
                  "a retried vote did not go back to the submitting state");
         QVERIFY(!findVisual(root, QStringLiteral("pollVoteFailed"))->isVisible());
+    }
+
+    void aMatchingEchoSettlesThePendingVoteAndAnnouncesIt()
+    {
+        s_announcements.clear();
+        const auto previous = QAccessible::installUpdateHandler(captureAnnouncement);
+        const auto remove = qScopeGuard([previous] {
+            QAccessible::installUpdateHandler(previous);
+        });
+        AppController app(AppController::MockBackend);
+        ClientGuard guard{app};
+        Q_UNUSED(guard);
+        ResponseRecorder recorder;
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *root = nullptr;
+        QQmlPropertyMap *model = loadPollDelegate(engine, window, &root, app,
+                                                  recorder);
+        if (!root)
+            return;
+
+        QQuickItem *card = findVisual(root, QStringLiteral("pollCard"));
+        QVERIFY(QMetaObject::invokeMethod(
+            card, "toggleAnswer", Q_ARG(QVariant, QStringLiteral("a1"))));
+        QVERIFY(s_announcements.contains(QStringLiteral("Recording your vote…")));
+
+        // The server now echoes the answer as counted for this account.
+        model->insert(QStringLiteral("pollAnswers"),
+                      answersWith(model->value(QStringLiteral("pollAnswers")).toList(),
+                                  QStringLiteral("a1"), true, 2));
+        settle();
+
+        QVariant own;
+        QMetaObject::invokeMethod(card, "ownSelection",
+                                  Q_RETURN_ARG(QVariant, own));
+        QCOMPARE(own.toStringList(), QStringList{QStringLiteral("a1")});
+        QCOMPARE(card->property("pendingSelection").toList().size(), 0);
+        QVERIFY(!findVisual(root, QStringLiteral("pollVotePending"))->isVisible());
+        QVERIFY(!findVisual(root, QStringLiteral("pollVoteFailed"))->isVisible());
+        QCOMPARE(card->property("lastVoteAnnouncement").toString(),
+                 QStringLiteral("Your vote was recorded."));
+        QVERIFY2(s_announcements.contains(QStringLiteral("Your vote was recorded.")),
+                 "the confirmation was not announced to assistive technology");
+        // The confirmed tally is the served one, not the pending guess.
+        QQuickItem *a1 = nullptr;
+        QList<QQuickItem *> answerRows;
+        findAllVisual(root, QStringLiteral("pollAnswer"), answerRows);
+        for (QQuickItem *row : std::as_const(answerRows)) {
+            if (row->property("modelData").toMap()
+                    .value(QStringLiteral("id")).toString()
+                == QLatin1String("a1"))
+                a1 = row;
+        }
+        QVERIFY(a1);
+        QQmlExpression checked(qmlContext(a1), a1,
+                               QStringLiteral("Accessible.checked"));
+        QVERIFY(checked.evaluate().toBool());
+        QCOMPARE(recorder.calls, 1);
+    }
+
+    void anEmptySelectionIsRetriedAndAnnounced()
+    {
+        s_announcements.clear();
+        const auto previous = QAccessible::installUpdateHandler(captureAnnouncement);
+        const auto remove = qScopeGuard([previous] {
+            QAccessible::installUpdateHandler(previous);
+        });
+        AppController app(AppController::MockBackend);
+        ClientGuard guard{app};
+        Q_UNUSED(guard);
+        ResponseRecorder recorder;
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *root = nullptr;
+        loadPollDelegate(engine, window, &root, app, recorder);
+        if (!root)
+            return;
+
+        QQuickItem *card = findVisual(root, QStringLiteral("pollCard"));
+        QVERIFY(QMetaObject::invokeMethod(
+            card, "toggleAnswer", Q_ARG(QVariant, QStringLiteral("a1"))));
+        // The same answer again clears a single-choice vote: an empty
+        // selection is a real request, not "nothing to do".
+        QVERIFY(QMetaObject::invokeMethod(
+            card, "toggleAnswer", Q_ARG(QVariant, QStringLiteral("a1"))));
+        QCOMPARE(recorder.calls, 2);
+        QCOMPARE(recorder.lastAnswers, QStringList{});
+
+        auto *timer = card->findChild<QObject *>(
+            QStringLiteral("pollPendingExpiryTimer"));
+        QVERIFY2(timer, "no pollPendingExpiryTimer");
+        timer->setProperty("interval", 0);
+        QVERIFY(QMetaObject::invokeMethod(timer, "restart"));
+        settle();
+        QVERIFY(!findVisual(root, QStringLiteral("pollVotePending"))->isVisible());
+        QVERIFY(findVisual(root, QStringLiteral("pollVoteFailed"))->isVisible());
+        QCOMPARE(card->property("lastVoteAnnouncement").toString(),
+                 QStringLiteral("Your vote may not have been sent."));
+
+        QVERIFY(QMetaObject::invokeMethod(card, "retryVote"));
+        QCOMPARE(recorder.calls, 3);
+        QCOMPARE(recorder.lastAnswers, QStringList{});
+        QVERIFY2(s_announcements.contains(QStringLiteral("Recording your vote…")),
+                 "the retried request was not announced");
+        QVERIFY(!findVisual(root, QStringLiteral("pollVoteFailed"))->isVisible());
+        QQuickItem *pending = findVisual(root, QStringLiteral("pollVotePending"));
+        QVERIFY2(pending && pending->isVisible(),
+                 "the retried empty request shows no submitting state");
+    }
+
+    void anEndedPollRetiresThePendingPresentationAndShowsConfirmedChoices()
+    {
+        AppController app(AppController::MockBackend);
+        ClientGuard guard{app};
+        Q_UNUSED(guard);
+        ResponseRecorder recorder;
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *root = nullptr;
+        QQmlPropertyMap *model = loadPollDelegate(engine, window, &root, app,
+                                                  recorder);
+        if (!root)
+            return;
+
+        QQuickItem *card = findVisual(root, QStringLiteral("pollCard"));
+        QVERIFY(QMetaObject::invokeMethod(
+            card, "toggleAnswer", Q_ARG(QVariant, QStringLiteral("a1"))));
+        QVERIFY(findVisual(root, QStringLiteral("pollVotePending"))->isVisible());
+
+        // The poll ends while the screen still shows the vote as sending.
+        model->insert(QStringLiteral("pollAnswers"),
+                      answersWith(model->value(QStringLiteral("pollAnswers")).toList(),
+                                  QStringLiteral("a1"), true, 3));
+        model->insert(QStringLiteral("pollEnded"), true);
+        model->insert(QStringLiteral("pollTotalVoters"), 3);
+        settle();
+
+        QVERIFY2(!findVisual(root, QStringLiteral("pollVotePending"))->isVisible(),
+                 "a vote still showed as sending after the poll ended");
+        QVERIFY(!findVisual(root, QStringLiteral("pollVoteFailed"))->isVisible());
+        QVERIFY(!findVisual(root, QStringLiteral("pollVoteRetry"))->isVisible());
+        QVariant own;
+        QMetaObject::invokeMethod(card, "ownSelection",
+                                  Q_RETURN_ARG(QVariant, own));
+        QCOMPARE(own.toStringList(), QStringList{QStringLiteral("a1")});
+        QList<QQuickItem *> answerRows;
+        findAllVisual(root, QStringLiteral("pollAnswer"), answerRows);
+        QVERIFY(!answerRows.isEmpty());
+        for (QQuickItem *row : std::as_const(answerRows)) {
+            QQmlExpression checked(qmlContext(row), row,
+                                   QStringLiteral("Accessible.checked"));
+            QCOMPARE(checked.evaluate().toBool(),
+                     row->property("modelData").toMap()
+                             .value(QStringLiteral("id")).toString()
+                         == QLatin1String("a1"));
+        }
+        QQuickItem *footer = findVisual(root, QStringLiteral("pollFooter"));
+        QVERIFY(footer);
+        QVERIFY2(footer->property("text").toString().contains(
+                     QStringLiteral("Final result")),
+                 qPrintable(footer->property("text").toString()));
     }
 
     void aPollRowNeverRaisesALinkPreview()
