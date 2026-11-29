@@ -1,6 +1,7 @@
 #include "app/MeetingNotesController.h"
 
 #include <QFile>
+#include <QFont>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -127,6 +128,43 @@ ApplicationWindow {
         return f.panel->findChild<QObject *>(name);
     }
 
+    // A view's delegate objects are children of its content item, not of the
+    // item tree QObject::findChild walks, so visuals are searched by hand.
+    static QQuickItem *visual(QQuickItem *root, const QString &name)
+    {
+        if (!root)
+            return nullptr;
+        if (root->objectName() == name)
+            return root;
+        for (QQuickItem *c : root->childItems())
+            if (QQuickItem *found = visual(c, name))
+                return found;
+        return nullptr;
+    }
+
+    static QQuickItem *rowAt(const Fixture &f, int index)
+    {
+        auto *list = qobject_cast<QQuickItem *>(
+            child(f, QStringLiteral("callAgendaList")));
+        if (!list)
+            return nullptr;
+        auto *content =
+            list->property("contentItem").value<QQuickItem *>();
+        if (!content)
+            return nullptr;
+        for (QQuickItem *c : content->childItems())
+            if (c->objectName() == QLatin1String("callAgendaRow")
+                && c->property("index").toInt() == index)
+                return c;
+        return nullptr;
+    }
+
+    static QQuickItem *rowVisual(const Fixture &f, int index,
+                                 const QString &name)
+    {
+        return visual(rowAt(f, index), name);
+    }
+
     static void clickCenter(const Fixture &f, QQuickItem *item)
     {
         auto *w = qobject_cast<QQuickWindow *>(f.window);
@@ -165,34 +203,52 @@ private Q_SLOTS:
                  QStringLiteral("Alice"));
         QCOMPARE(field->property("text").toString(), QString());
 
-        // A view instantiates its delegates on the next polish pass, not
-        // inside the click: wait for both the model row and its delegate.
-        QTRY_COMPARE(child(f, QStringLiteral("callAgendaList"))
+        // The view instantiates its delegate on a later polish pass.
+        QTRY_COMPARE(qobject_cast<QQuickItem *>(
+                         child(f, QStringLiteral("callAgendaList")))
                          ->property("count").toInt(), 1);
-        QTRY_VERIFY(child(f, QStringLiteral("callAgendaRowMeta")) != nullptr);
-        auto *meta = child(f, QStringLiteral("callAgendaRowMeta"));
+        QTRY_VERIFY(rowAt(f, 0) != nullptr);
+        QTRY_VERIFY(rowVisual(f, 0, QStringLiteral("callAgendaRowMeta"))
+                    != nullptr);
+        auto *meta = rowVisual(f, 0, QStringLiteral("callAgendaRowMeta"));
         QVERIFY(meta);
         QTRY_VERIFY(meta->property("text").toString().contains(
             QStringLiteral("Alice")));
+        auto *agendaText = rowVisual(f, 0, QStringLiteral("callAgendaRowText"));
+        QVERIFY(agendaText);
+        QCOMPARE(agendaText->property("text").toString(),
+                 QStringLiteral("Decide the launch date"));
 
         // Follow-ups tab: the agenda row is out of the list, a new follow-up
         // is added and marked done from the row.
         QVERIFY(QMetaObject::invokeMethod(
             child(f, QStringLiteral("callAgendaTabs_followup")), "clicked"));
-        QTRY_COMPARE(child(f, QStringLiteral("callAgendaList"))
+        QTRY_COMPARE(qobject_cast<QQuickItem *>(
+                         child(f, QStringLiteral("callAgendaList")))
                          ->property("count").toInt(), 0);
         QCOMPARE(f.notes->entries().size(), 1);
         field->setProperty("text", QStringLiteral("Send the summary"));
         QVERIFY(QMetaObject::invokeMethod(
             child(f, QStringLiteral("callAgendaAddButton")), "clicked"));
-        QTRY_COMPARE(child(f, QStringLiteral("callAgendaList"))
+        QTRY_COMPARE(qobject_cast<QQuickItem *>(
+                         child(f, QStringLiteral("callAgendaList")))
                          ->property("count").toInt(), 1);
         QCOMPARE(f.notes->entries().size(), 2);
         QVERIFY(!f.notes->entries().at(1).done);
-        QTRY_VERIFY(child(f, QStringLiteral("callAgendaDoneToggle")) != nullptr);
+        QTRY_VERIFY(rowVisual(f, 0, QStringLiteral("callAgendaDoneToggle"))
+                    != nullptr);
         QVERIFY(QMetaObject::invokeMethod(
-            child(f, QStringLiteral("callAgendaDoneToggle")), "clicked"));
+            rowVisual(f, 0, QStringLiteral("callAgendaDoneToggle")),
+            "clicked"));
         QTRY_VERIFY(f.notes->entries().at(1).done);
+        // The done row renders struck through and offers the clear action.
+        auto *doneText = rowVisual(f, 0, QStringLiteral("callAgendaRowText"));
+        QVERIFY(doneText);
+        QTRY_VERIFY(doneText->property("font").value<QFont>().strikeOut());
+        QTRY_VERIFY(child(f, QStringLiteral("callAgendaClearDone")) != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(
+            child(f, QStringLiteral("callAgendaClearDone")), "clicked"));
+        QTRY_COMPARE(f.notes->entries().size(), 1);
 
         QVERIFY2(f.warnings.isEmpty(),
                  qPrintable(f.warnings.join(QLatin1Char('\n'))));
@@ -207,16 +263,15 @@ private Q_SLOTS:
                               QStringLiteral("Welcome")),
                  QStringLiteral("1"));
 
-        QTRY_VERIFY(child(f, QStringLiteral("callAgendaRowText")) != nullptr);
-        auto *text = qobject_cast<QQuickItem *>(
-            child(f, QStringLiteral("callAgendaRowText")));
+        QTRY_VERIFY(rowVisual(f, 0, QStringLiteral("callAgendaRowText"))
+                    != nullptr);
+        auto *text = rowVisual(f, 0, QStringLiteral("callAgendaRowText"));
         QVERIFY(text);
         QTRY_COMPARE(text->property("text").toString(),
                      QStringLiteral("Welcome"));
         QTRY_VERIFY(text->width() > 0 && text->height() > 0);
         clickCenter(f, text);
-        QVERIFY(child(f, QStringLiteral("callAgendaEditField")) != nullptr);
-        auto *edit = child(f, QStringLiteral("callAgendaEditField"));
+        auto *edit = rowVisual(f, 0, QStringLiteral("callAgendaEditField"));
         QVERIFY(edit);
         QTRY_VERIFY(edit->property("visible").toBool());
         QCOMPARE(edit->property("text").toString(), QStringLiteral("Welcome"));
@@ -228,8 +283,7 @@ private Q_SLOTS:
 
         QVERIFY(QMetaObject::invokeMethod(
             child(f, QStringLiteral("callAgendaExportButton")), "clicked"));
-        QObject *chooser =
-            f.app->property("files").value<QObject *>();
+        QObject *chooser = f.app->property("files").value<QObject *>();
         QVERIFY(chooser);
         QCOMPARE(chooser->property("requestCount").toInt(), 1);
         const QVariantMap request = chooser->property("lastRequest").toMap();
