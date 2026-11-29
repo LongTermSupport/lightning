@@ -25,15 +25,31 @@ public:
     void hello() override
     {
         ++helloCalls;
+        if (autoHello)
+            completeHello();
+    }
+
+    QJsonObject replyFor(const QString &version,
+                         const QStringList &capabilityIds) const
+    {
         QJsonObject info;
         info.insert(QStringLiteral("protocol"), 1);
         info.insert(QStringLiteral("engine"), QStringLiteral("fake"));
-        info.insert(QStringLiteral("engineVersion"), QStringLiteral("1.0.0"));
-        info.insert(QStringLiteral("capabilities"),
-                    QJsonArray{QStringLiteral("transcription")});
+        info.insert(QStringLiteral("engineVersion"), version);
+        QJsonArray capabilities;
+        for (const QString &id : capabilityIds)
+            capabilities.append(id);
+        info.insert(QStringLiteral("capabilities"), capabilities);
         info.insert(QStringLiteral("modelFormats"), QJsonArray{QStringLiteral("mock")});
-        emit helloFinished(true, info);
+        return info;
     }
+
+    void completeHello(const QString &version = QStringLiteral("1.0.0"),
+                       const QStringList &capabilityIds = QStringList{QStringLiteral("transcription")})
+    {
+        emit helloFinished(true, replyFor(version, capabilityIds));
+    }
+
     quint64 probe(const QString &, Capability) override { return 0; }
     quint64 load(const QString &, Capability, int) override { return 0; }
     void run(quint64, const lightning::ai::JobRequest &) override {}
@@ -41,6 +57,7 @@ public:
     void shutdown() override {}
 
     int helloCalls = 0;
+    bool autoHello = true;
 };
 
 class AiRegistryFakeFactory : public AiRuntimeFactory
@@ -48,11 +65,15 @@ class AiRegistryFakeFactory : public AiRuntimeFactory
 public:
     AiRuntime *runtimeFor(const QString &, const QString &) override
     {
+        AiRegistryFakeRuntime *result = &runtime;
+        if (!sequence.isEmpty())
+            result = sequence.value(qMin(calls, sequence.size() - 1));
         ++calls;
-        return &runtime;
+        return result;
     }
 
     AiRegistryFakeRuntime runtime;
+    QList<AiRegistryFakeRuntime *> sequence;
     int calls = 0;
 };
 
@@ -78,6 +99,7 @@ private Q_SLOTS:
     void searchOrderUsesTheFirstHit();
     void refreshNeverSpawns();
     void ensureHelloIsLazyAndCached();
+    void staleHelloFromAReplacedRuntimeIsIgnored();
 };
 
 void AiEngineRegistryTest::cleanup()
@@ -197,6 +219,51 @@ void AiEngineRegistryTest::ensureHelloIsLazyAndCached()
     QCOMPARE(registry.spawnCountForTest(), 2);
     QVERIFY(registry.engine(QStringLiteral("foo"))->capabilities.contains(
         Capability::Transcription));
+}
+
+void AiEngineRegistryTest::staleHelloFromAReplacedRuntimeIsIgnored()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("lightning-ai-foo"));
+    QVERIFY(writeFile(path));
+
+    AiRegistryFakeRuntime firstRuntime;
+    firstRuntime.autoHello = false;
+    AiRegistryFakeRuntime replacementRuntime;
+    replacementRuntime.autoHello = false;
+
+    AiRegistryFakeFactory factory;
+    factory.sequence = {&firstRuntime, &replacementRuntime};
+
+    AiEngineRegistry registry(&factory);
+    registry.setSearchDirectoriesForTest({directory.path()});
+    registry.refresh();
+
+    QString firstVersion;
+    QString replacementVersion;
+    registry.ensureHello(QStringLiteral("foo"),
+                         [&](const EngineInfo &info) { firstVersion = info.version; });
+    QCOMPARE(factory.calls, 1);
+    QCOMPARE(registry.spawnCountForTest(), 1);
+    QVERIFY(firstVersion.isEmpty());
+
+    QVERIFY(writeFile(path, QByteArrayLiteral("changed-size")));
+    registry.refresh();
+    registry.ensureHello(QStringLiteral("foo"),
+                         [&](const EngineInfo &info) {
+                             replacementVersion = info.version;
+                         });
+    QCOMPARE(factory.calls, 2);
+    QCOMPARE(registry.spawnCountForTest(), 2);
+
+    replacementRuntime.completeHello(QStringLiteral("2.0"));
+    QCOMPARE(firstVersion, QStringLiteral("2.0"));
+    QCOMPARE(replacementVersion, QStringLiteral("2.0"));
+    QCOMPARE(registry.engine(QStringLiteral("foo"))->version, QStringLiteral("2.0"));
+
+    firstRuntime.completeHello(QStringLiteral("1.0"));
+    QCOMPARE(registry.engine(QStringLiteral("foo"))->version, QStringLiteral("2.0"));
 }
 
 QTEST_GUILESS_MAIN(AiEngineRegistryTest)

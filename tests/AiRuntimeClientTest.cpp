@@ -1,11 +1,14 @@
 #include "ai/AiRuntimeClient.h"
 #include "ai/AiTypes.h"
+#include "ai/runtime/AiFrame.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLoggingCategory>
+#include <QProcess>
 #include <QSet>
 #include <QSignalSpy>
 #include <QStringList>
@@ -74,6 +77,14 @@ private Q_SLOTS:
     void idleUnloadExitsOnItsOwn();
     void stderrContentNeverReachesTheLog();
     void childEnvironmentCarriesOnlyTheAllowlist();
+    void loadTracksTheSelectedModel();
+    void loadFailureLeavesNoLoadedModel();
+    void idleUnloadClearsTheLoadedModel();
+    void latePartialAndSuccessAfterCancelAreFenced();
+    void staleCancelDoesNotCancelTheRunningJob();
+    void jobSubmittedDuringShutdownWaitsForTheNextProcess();
+    void oldShutdownTimerCannotKillTheReplacement();
+    void factoryReplacementKeepsTheOldRuntimeAlive();
 };
 
 void AiRuntimeClientTest::initTestCase()
@@ -268,6 +279,200 @@ void AiRuntimeClientTest::childEnvironmentCarriesOnlyTheAllowlist()
                                 QStringLiteral("SystemRoot")};
     for (const QString &name : std::as_const(names))
         QVERIFY2(allowed.contains(name), qPrintable(name));
+}
+
+
+void AiRuntimeClientTest::loadTracksTheSelectedModel()
+{
+    AiRuntimeClient client(kMockRuntime);
+    QSignalSpy loaded(&client, &AiRuntime::loadFinished);
+
+    client.load(QStringLiteral("/models/mock.gguf"), Capability::Transcription, 0);
+    QVERIFY(loaded.wait(15000));
+    const QList<QVariant> arguments = loaded.takeFirst();
+    QVERIFY(arguments.at(1).toBool());
+    QCOMPARE(client.loadedModel(), QStringLiteral("/models/mock.gguf"));
+
+    QSignalSpy finished(&client, &AiRuntime::jobFinished);
+    client.run(60, transcriptionRequest());
+    QVERIFY(finished.wait(15000));
+    const JobResult result = takeResult(finished);
+    QVERIFY(result.error == ErrorCode::None);
+    const QJsonArray models = result.extra.value(QStringLiteral("loaded")).toArray();
+    QCOMPARE(models.size(), 1);
+    QCOMPARE(models.at(0).toString(), QStringLiteral("/models/mock.gguf"));
+}
+
+void AiRuntimeClientTest::loadFailureLeavesNoLoadedModel()
+{
+    AiRuntimeClient client(kMockRuntime);
+    QSignalSpy loaded(&client, &AiRuntime::loadFinished);
+
+    client.load(QStringLiteral("/models/missing.gguf"), Capability::Transcription, 0);
+    QVERIFY(loaded.wait(15000));
+    const QList<QVariant> arguments = loaded.takeFirst();
+    QVERIFY(!arguments.at(1).toBool());
+    QCOMPARE(arguments.at(2).toString(), QStringLiteral("model_missing"));
+    QVERIFY(client.loadedModel().isEmpty());
+}
+
+void AiRuntimeClientTest::idleUnloadClearsTheLoadedModel()
+{
+    AiRuntimeClient client(kMockRuntime);
+    client.setIdleTimeoutForTest(200);
+    QSignalSpy loaded(&client, &AiRuntime::loadFinished);
+    QSignalSpy exited(&client, &AiRuntime::exited);
+
+    client.load(QStringLiteral("/models/mock.gguf"), Capability::Transcription, 0);
+    QVERIFY(loaded.wait(15000));
+    QCOMPARE(client.loadedModel(), QStringLiteral("/models/mock.gguf"));
+
+    QTRY_VERIFY_WITH_TIMEOUT(exited.count() >= 1, 5000);
+    QVERIFY(client.loadedModel().isEmpty());
+}
+
+void AiRuntimeClientTest::latePartialAndSuccessAfterCancelAreFenced()
+{
+    AiRuntimeClient client(kMockRuntime);
+    QSignalSpy partial(&client, &AiRuntime::jobPartial);
+    QSignalSpy finished(&client, &AiRuntime::jobFinished);
+
+    client.run(20, transcriptionRequest(QStringLiteral("late")));
+    QTest::qWait(100);
+    client.cancel(20);
+
+    QVERIFY(finished.wait(8000));
+    QVERIFY(takeResult(finished).error == ErrorCode::Cancelled);
+    QCOMPARE(partial.count(), 0);
+}
+
+void AiRuntimeClientTest::staleCancelDoesNotCancelTheRunningJob()
+{
+    QProcess process;
+    process.setProgram(kMockRuntime);
+    process.start();
+    QVERIFY(process.waitForStarted(5000));
+
+    using lightning::ai::runtime::FrameReader;
+    using lightning::ai::runtime::encodeFrame;
+
+    QJsonObject run;
+    run.insert(QStringLiteral("op"), QStringLiteral("run"));
+    run.insert(QStringLiteral("job"), 7);
+    run.insert(QStringLiteral("capability"), QStringLiteral("transcription"));
+    run.insert(QStringLiteral("params"),
+               QJsonObject{{QStringLiteral("mock"), QStringLiteral("slow")}});
+    run.insert(QStringLiteral("payloadInfo"),
+               QJsonObject{{QStringLiteral("kind"), QStringLiteral("pcm16")}});
+    QVERIFY(process.write(encodeFrame(run, QByteArray(64, '\0'))) > 0);
+    QVERIFY(process.waitForBytesWritten(1000));
+    QTest::qWait(250);
+
+    QJsonObject cancel;
+    cancel.insert(QStringLiteral("op"), QStringLiteral("cancel"));
+    cancel.insert(QStringLiteral("job"), 8);
+    QVERIFY(process.write(encodeFrame(cancel)) > 0);
+    QVERIFY(process.waitForBytesWritten(1000));
+
+    FrameReader reader;
+    QByteArray pending;
+    bool sawResult = false;
+    bool resultOk = false;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (!sawResult && elapsed.elapsed() < 10000) {
+        if (process.waitForReadyRead(500))
+            pending += process.readAllStandardOutput();
+        if (pending.isEmpty())
+            continue;
+        reader.feed(pending);
+        pending.clear();
+        while (auto frame = reader.next()) {
+            if (frame->header.value(QStringLiteral("job")).toInteger() == 7
+                && frame->header.contains(QStringLiteral("ok"))) {
+                sawResult = true;
+                resultOk = frame->header.value(QStringLiteral("ok")).toBool();
+                break;
+            }
+        }
+    }
+
+    process.kill();
+    QVERIFY(process.waitForFinished(2000));
+    QVERIFY(!reader.failed());
+    QVERIFY(sawResult);
+    QVERIFY2(resultOk, "a cancel for another job must not cancel the running one");
+}
+
+void AiRuntimeClientTest::jobSubmittedDuringShutdownWaitsForTheNextProcess()
+{
+    AiRuntimeClient client(kMockRuntime);
+    QSignalSpy first(&client, &AiRuntime::jobFinished);
+
+    client.run(30, transcriptionRequest());
+    QVERIFY(first.wait(15000));
+    QVERIFY(takeResult(first).error == ErrorCode::None);
+
+    const int spawns = client.spawnCount();
+    client.shutdown();
+
+    QSignalSpy second(&client, &AiRuntime::jobFinished);
+    client.run(31, transcriptionRequest());
+    QVERIFY(second.wait(15000));
+    QVERIFY(takeResult(second).error == ErrorCode::None);
+    QCOMPARE(client.spawnCount(), spawns + 1);
+}
+
+void AiRuntimeClientTest::oldShutdownTimerCannotKillTheReplacement()
+{
+    AiRuntimeClient client(kMockRuntime);
+    client.setWatchdogTimeoutForTest(10000);
+    QSignalSpy first(&client, &AiRuntime::jobFinished);
+
+    client.run(40, transcriptionRequest());
+    QVERIFY(first.wait(15000));
+    QVERIFY(takeResult(first).error == ErrorCode::None);
+
+    client.shutdown();
+
+    JobRequest waitRequest = transcriptionRequest(QStringLiteral("wait"));
+    waitRequest.params.insert(QStringLiteral("delayMs"), 2500);
+    QSignalSpy second(&client, &AiRuntime::jobFinished);
+    client.run(41, waitRequest);
+
+    QVERIFY(second.wait(7000));
+    QVERIFY(takeResult(second).error == ErrorCode::None);
+}
+
+void AiRuntimeClientTest::factoryReplacementKeepsTheOldRuntimeAlive()
+{
+    const QFileInfo mock(kMockRuntime);
+    const QString alternatePath =
+        mock.absolutePath() + QStringLiteral("/./") + mock.fileName();
+    QVERIFY(alternatePath != kMockRuntime);
+
+    lightning::ai::ProcessRuntimeFactory factory;
+    AiRuntime *first = factory.runtimeFor(QStringLiteral("mock"), kMockRuntime);
+    QVERIFY(first);
+
+    QSignalSpy hello(first, &AiRuntime::helloFinished);
+    first->hello();
+    QSignalSpy firstFinished(first, &AiRuntime::jobFinished);
+    first->run(50, transcriptionRequest(QStringLiteral("slow")));
+
+    QTest::qWait(50);
+    AiRuntime *second = factory.runtimeFor(QStringLiteral("mock"), alternatePath);
+    QVERIFY(second);
+    QVERIFY(second != first);
+
+    QVERIFY(hello.wait(8000));
+    QVERIFY(firstFinished.wait(8000));
+    QVERIFY(takeResult(firstFinished).error == ErrorCode::None);
+
+    QSignalSpy secondFinished(second, &AiRuntime::jobFinished);
+    second->run(51, transcriptionRequest());
+    QVERIFY(secondFinished.wait(8000));
+    QVERIFY(takeResult(secondFinished).error == ErrorCode::None);
 }
 
 QTEST_GUILESS_MAIN(AiRuntimeClientTest)
