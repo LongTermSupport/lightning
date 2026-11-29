@@ -609,6 +609,8 @@ set(APP_SOURCES
     src/app/RoomInfoController.cpp
     src/app/RoomBatchController.h
     src/app/RoomBatchController.cpp
+    src/app/OrganizationUndoController.h
+    src/app/OrganizationUndoController.cpp
     src/app/AutoMarkReadController.h
     src/app/AutoMarkReadController.cpp
     src/app/PinnedMessagesController.h

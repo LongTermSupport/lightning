@@ -17,6 +17,7 @@
 #include "models/WidgetController.h"
 #include "app/RoomInfoController.h"
 #include "app/RoomBatchController.h"
+#include "app/OrganizationUndoController.h"
 #include "app/AutoMarkReadController.h"
 #include "app/SettingsManager.h"
 #include "app/CustomThemeStore.h"
@@ -312,6 +313,7 @@ class AppController : public QObject
     Q_PROPERTY(int maxPinnedAccounts READ maxPinnedAccounts CONSTANT)
     Q_PROPERTY(RoomListModel* roomList READ roomList CONSTANT)
     Q_PROPERTY(RoomBatchController* roomBatch READ roomBatch CONSTANT)
+    Q_PROPERTY(OrganizationUndoController* organizationUndo READ organizationUndo CONSTANT)
     Q_PROPERTY(RoomListModel* allRooms READ allRooms CONSTANT)
     Q_PROPERTY(SpaceChannelModel* spaceChannels READ spaceChannels CONSTANT)
     Q_PROPERTY(WidgetController* widgets READ widgets CONSTANT)
@@ -576,6 +578,7 @@ public:
     Q_INVOKABLE QString setAccountKeepRunning(const QString &userId, bool on);
     RoomListModel *roomList() const;
     RoomBatchController *roomBatch() const { return m_roomBatch.get(); }
+    OrganizationUndoController *organizationUndo() const { return m_organizationUndo.get(); }
     Q_INVOKABLE int currentKeyboardModifiers() const;
     RoomListModel *allRooms() const;
     SpaceChannelModel *spaceChannels() const;
@@ -1332,6 +1335,7 @@ private:
     std::unique_ptr<DirectAvatarResolver> m_directAvatars;
     std::unique_ptr<RoomListModel> m_roomList;
     std::unique_ptr<RoomBatchController> m_roomBatch;
+    std::unique_ptr<OrganizationUndoController> m_organizationUndo;
     std::unique_ptr<AutoMarkReadController> m_autoMarkRead;
     std::unique_ptr<RoomListModel> m_allRooms;
     std::unique_ptr<SpaceChannelModel> m_spaceChannels;

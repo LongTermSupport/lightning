@@ -292,6 +292,10 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_directAvatars = std::make_unique<DirectAvatarResolver>(this);
     m_roomList     = std::make_unique<RoomListModel>(this);
     m_allRooms     = std::make_unique<RoomListModel>(this);
+    m_organizationUndo = std::make_unique<OrganizationUndoController>(this);
+    m_organizationUndo->setSources(m_railLayout.get(), m_roomList.get());
+    connect(m_settings.get(), &SettingsManager::sessionChanged,
+            m_organizationUndo.get(), &OrganizationUndoController::clear);
     m_roomList->setDirectAvatarResolver(m_directAvatars.get());
     m_roomList->setInviterNameSource([this](const QString &userId) {
         m_userProfiles->request(userId);
