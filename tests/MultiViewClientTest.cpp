@@ -128,7 +128,7 @@ void MultiViewClientTest::mockThreadViewsArePerRoot()
 
     QVERIFY(mock.openThreadView(QStringLiteral("!general:mock.local"), rootA));
     mock.openThread(QStringLiteral("!general:mock.local"), rootB);
-    QCOMPARE(mock.openThreadViewsForTest().size(), 1,
+    QVERIFY2(mock.openThreadViewsForTest().size() == 1,
              "openThread keeps closing every thread view before opening one");
 }
 

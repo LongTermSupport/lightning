@@ -1026,10 +1026,13 @@ impl TimelineRegistry {
         // Keep the most recent task's handle when shrinking: the event-cache
         // subscriber lives in it, and abort() only requests cancellation.
         let previous_task = if shrink_first {
-            closed
-                .iter_mut()
-                .max_by_key(|(_, _, generation)| *generation)
-                .and_then(|(task, _, _)| task.take())
+            let mut latest: Option<usize> = None;
+            for index in 0..closed.len() {
+                if latest.map_or(true, |best| closed[index].2 > closed[best].2) {
+                    latest = Some(index);
+                }
+            }
+            latest.and_then(|index| closed[index].0.take())
         } else {
             None
         };
@@ -1086,6 +1089,7 @@ impl TimelineRegistry {
 
         let registry = Arc::clone(self);
         let events = Arc::clone(&self.events);
+        let shrinking = previous_task.is_some();
         let handle = runtime.spawn(open_room_task(
             registry,
             client,
@@ -1093,7 +1097,7 @@ impl TimelineRegistry {
             room_gen,
             lifecycle,
             events,
-            previous_task.is_some(),
+            shrinking,
             previous_task,
         ));
 
@@ -1210,7 +1214,7 @@ impl TimelineRegistry {
         let keys: Vec<(String, String)> = match self.thread_views.lock() {
             Ok(guard) => guard
                 .keys()
-                .filter(|(room, _)| room.as_str() == room_id)
+                .filter(|key| key.0.as_str() == room_id)
                 .cloned()
                 .collect(),
             Err(_) => return,
