@@ -1413,11 +1413,13 @@ async fn ask_account_data(
         own,
         ty.clone(),
     );
-    let answer = client
-        .send(request)
-        .with_request_config(config)
-        .await
-        .map(|response| Some(response.account_data));
+    use matrix_sdk::ruma::api::error::ErrorKind;
+
+    let answer = match client.send(request).with_request_config(config).await {
+        Ok(response) => Ok(Some(response.account_data)),
+        Err(err) if matches!(err.client_api_error_kind(), Some(ErrorKind::NotFound)) => Ok(None),
+        Err(err) => Err(err),
+    };
     server_answer(answer)
 }
 
@@ -3070,6 +3072,40 @@ mod tests {
     }
 
     #[test]
+    fn image_usage_overrides_pack_usage_and_empty_means_both() {
+        let pack = parse(json!({
+            "pack": { "usage": ["emoticon"] },
+            "images": {
+                "inherits":  { "url": "mxc://example.org/1" },
+                "overrides": { "url": "mxc://example.org/2",
+                               "usage": ["sticker"] },
+                "both":      { "url": "mxc://example.org/3",
+                               "usage": ["sticker", "emoticon"] },
+                "future":    { "url": "mxc://example.org/4",
+                               "usage": ["hologram"] }
+            }
+        }));
+        let by = |code: &str| -> (bool, bool) {
+            let i = pack
+                .images
+                .iter()
+                .find(|i| i.shortcode == code)
+                .expect("present");
+            (i.is_emoticon, i.is_sticker)
+        };
+        assert_eq!(by("inherits"), (true, false));
+        assert_eq!(by("overrides"), (false, true));
+        assert_eq!(by("both"), (true, true));
+        assert_eq!(by("future"), (true, false));
+
+        let open = parse(json!({
+            "images": { "x": { "url": "mxc://example.org/1" } }
+        }));
+        assert_eq!((open.images[0].is_emoticon, open.images[0].is_sticker),
+                   (true, true));
+    }
+
+    #[test]
     fn a_room_pack_uses_only_its_pack_usage() {
         // MSC2545 dropped the image-level usage before stabilisation. Older
         // im.ponies clients still write it into room state; it must not narrow
@@ -4404,6 +4440,44 @@ mod tests {
     }
 
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn a_not_found_account_data_answer_is_absence_not_a_failure() {
+        use matrix_sdk::{
+            ruma::{device_id, user_id},
+            test_utils::mocks::MatrixMockServer,
+        };
+
+        let server = MatrixMockServer::new().await;
+        let client = server
+            .client_builder()
+            .logged_in_with_token(
+                "1234".to_owned(),
+                user_id!("@fu108notfound:example.org").to_owned(),
+                device_id!("DEVICE").to_owned(),
+            )
+            .build()
+            .await;
+        crate::optprobe::settle(&client).await;
+        server
+            .mock_get_master_signing_key()
+            .expect_any_access_token()
+            .matrix_not_found()
+            .expect(1)
+            .mount()
+            .await;
+        let ty = GlobalAccountDataEventType::from("m.cross_signing.master");
+
+        let answer = tokio::time::timeout(
+            Duration::from_secs(5),
+            ask_account_data(&client, "m.cross_signing.master", &ty),
+        )
+        .await;
+        match answer {
+            Ok(ServerAnswer::Absent) => {}
+            _ => panic!("M_NOT_FOUND must read as absence, not as a failed request"),
+        }
+    }
 
     #[tokio::test]
     async fn a_transient_account_data_refusal_ends_the_read_instead_of_retrying() {
