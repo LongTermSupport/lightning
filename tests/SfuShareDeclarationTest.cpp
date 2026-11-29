@@ -761,7 +761,7 @@ private slots:
         f.call.ingestParticipantsForTest({person});
 
         const QString log = warnings.text();
-        QVERIFY2(log.contains(QStringLiteral("reason= missing_plugin")),
+        QVERIFY2(log.contains(QStringLiteral("reason= \"missing_plugin\"")),
                  qPrintable(log));
         QVERIFY2(log.contains(QStringLiteral("encrypted= true")),
                  qPrintable(log));
