@@ -341,8 +341,12 @@ private slots:
         if (switcher()->property("opened").toBool())
             closeSwitcher();
         const QString before = m_controller->property("currentRoomId").toString();
+        QMetaObject::invokeMethod(m_root, "openCommand");
+        QTRY_VERIFY(switcher()->property("commandMode").toBool());
+        QTRY_VERIFY(commandCount() > 0);
         auto *model = m_controller->property("quickSwitcher").value<QObject *>();
         QVERIFY(model);
+        QTRY_VERIFY(model->property("count").toInt() > 0);
         int roomsInModel = 0;
         const int modelCount = model->property("count").toInt();
         for (int i = 0; i < modelCount; ++i) {
@@ -355,9 +359,6 @@ private slots:
         }
         QVERIFY2(roomsInModel > 0,
                  "the fixture offers no non-DM row for the scope to hide");
-        QMetaObject::invokeMethod(m_root, "openCommand");
-        QTRY_VERIFY(switcher()->property("commandMode").toBool());
-        QTRY_VERIFY(commandCount() > 0);
 
         QQuickItem *people = scopeChip(QStringLiteral("people"));
         QVERIFY2(people, "no People scope chip");
