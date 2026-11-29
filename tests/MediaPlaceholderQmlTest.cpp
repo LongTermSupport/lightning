@@ -11,6 +11,7 @@
 #include "support/SettledClick.h"
 
 #include <QQmlApplicationEngine>
+#include <QQmlExpression>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -2717,9 +2718,27 @@ Item {
         d.root->setProperty("timelineView", QVariant::fromValue(view));
         QCoreApplication::processEvents();
 
-        const auto tiles = gridTiles(d.root);
-        QCOMPARE(tiles.size(), 3);
-        QQuickItem *third = tiles.at(2);
+        QCOMPARE(gridTiles(d.root).size(), 3);
+        // The production grid is dropped in selection mode, so hold a live
+        // copy of the same component to see what a focused tile does in the
+        // instant the mode changes.
+        QQmlExpression expression(qmlContext(d.root), d.root,
+                                  QStringLiteral("imageGridComponent"));
+        auto *gridComponent = qobject_cast<QQmlComponent *>(
+            expression.evaluate().value<QObject *>());
+        QVERIFY2(gridComponent, qPrintable(expression.error().toString()));
+        QObject *gridObject = gridComponent->create();
+        QVERIFY2(gridObject, qPrintable(gridComponent->errorString()));
+        auto *grid = qobject_cast<QQuickItem *>(gridObject);
+        QVERIFY(grid);
+        grid->setObjectName(QStringLiteral("standaloneImageGrid"));
+        grid->setWidth(grid->implicitWidth());
+        grid->setHeight(grid->implicitHeight());
+        grid->setParentItem(d.root);
+        QList<QQuickItem *> copyTiles;
+        collectItems(grid, QStringLiteral("imageGridTile"), copyTiles);
+        QCOMPARE(copyTiles.size(), 3);
+        QQuickItem *third = copyTiles.at(2);
         third->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY(third->hasActiveFocus());
         QVERIFY(third->activeFocusOnTab());
@@ -2728,8 +2747,8 @@ Item {
             QStringLiteral("!room:mock.local"));
         QVERIFY(controller.forward()->selecting());
         QVERIFY2(!third->activeFocusOnTab(),
-                 "a follower tile is still a Tab stop while messages are "
-                 "being selected");
+                 "a focused follower tile is still a Tab stop while messages "
+                 "are being selected");
 
         QTest::keyClick(d.window.get(), Qt::Key_Return);
         QTest::keyClick(d.window.get(), Qt::Key_Space);
