@@ -70,10 +70,10 @@ ItemDelegate {
         x: 4; y: 2; width: root.width - 8; height: root.height - 4
         radius: AppTheme.radiusMd
         color: root.selected ? AppTheme.roomSelected
-             : root.hovered ? AppTheme.roomHover
              : root.spaceHeader ? (root.spaceColour.length > 0
                                    ? AppTheme.spaceColourFor(root.spaceColour)
                                    : AppTheme.spaceHeaderPlate)
+             : root.hovered ? AppTheme.roomHover
              : "transparent"
         border.width: root.activeFocus ? 2 : 0
         border.color: AppTheme.focusRing

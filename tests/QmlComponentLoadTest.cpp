@@ -52,6 +52,7 @@ constexpr const char *kComponents[] = {
     "CreateCardDialog",
     "AddWidgetDialog",
     "MemberProfilePopover",
+    "SpaceColourDialog",
     "CallPipWindow",
     "CallDeviceMenu",
     "CallDeviceSettings",

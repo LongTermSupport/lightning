@@ -615,17 +615,23 @@ private Q_SLOTS:
                 groundContrast < contrast(selectedFill, ground);
             const bool quietThanHover =
                 groundContrast < contrast(hoverFill, ground);
-            // Light/Warm/Moss fills sit under 1.10:1 from ground; no visible plate can be quieter.
+            // _light/_warm/_moss hover and _moss selected sit at/under 1.10:1 from ground.
+            if (name != QLatin1String("_moss")) {
+                QVERIFY2(quietThanSelected,
+                         qPrintable(QStringLiteral(
+                                        "%1: plate is louder than selected (%2 vs %3)")
+                                        .arg(name)
+                                        .arg(groundContrast, 0, 'f', 2)
+                                        .arg(contrast(selectedFill, ground), 0, 'f', 2)));
+            }
             if (name != QLatin1String("_light")
                 && name != QLatin1String("_warm")
                 && name != QLatin1String("_moss")) {
-                QVERIFY2(quietThanSelected && quietThanHover,
+                QVERIFY2(quietThanHover,
                          qPrintable(QStringLiteral(
-                                        "%1: plate is louder than an interaction "
-                                        "fill (%2 vs %3/%4)")
+                                        "%1: plate is louder than hover (%2 vs %3)")
                                         .arg(name)
                                         .arg(groundContrast, 0, 'f', 2)
-                                        .arg(contrast(selectedFill, ground), 0, 'f', 2)
                                         .arg(contrast(hoverFill, ground), 0, 'f', 2)));
             }
             QVERIFY2(deltaE(plate, hoverFill) >= 3.0,

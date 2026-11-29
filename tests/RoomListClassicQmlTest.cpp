@@ -127,6 +127,18 @@ class RoomListClassicQmlTest : public QObject
         std::unique_ptr<QQuickItem> item;
     };
 
+    static bool setRowHover(Fixture &f, QQuickItem *row, bool on)
+    {
+        const QPoint at = on
+            ? row->mapToScene(QPointF(row->width() / 2, row->height() / 2))
+                  .toPoint()
+            : QPoint(2, 2);
+        QTest::mouseMove(&f.window, at);
+        return QTest::qWaitFor(
+            [row, on] { return row->property("hovered").toBool() == on; },
+            kTimeoutMs);
+    }
+
     bool load(Fixture &f, const char *qml, int w, int h)
     {
         f.controller = std::make_unique<AppController>(AppController::MockBackend);
@@ -1026,6 +1038,10 @@ RoomListCompactPresenter { width: 64; height: 320 }
         QVERIFY(spacePlate);
         const QColor defaultPlate = spacePlate->property("color").value<QColor>();
         QVERIFY(defaultPlate.alpha() > 0);
+        QVERIFY(setRowHover(f, spaceRow, true));
+        QCOMPARE(spacePlate->property("color").value<QColor>().name(),
+                 defaultPlate.name());
+        QVERIFY(setRowHover(f, spaceRow, false));
 
         const QString stored = QStringLiteral("accent");
         QVERIFY2(QMetaObject::invokeMethod(
@@ -1038,6 +1054,10 @@ RoomListCompactPresenter { width: 64; height: 320 }
             themePlate(stored).name(), kTimeoutMs);
         QCOMPARE(spaceRow->property("spaceColour").toString(), stored);
         const QColor lightPlate = spacePlate->property("color").value<QColor>();
+        QVERIFY(setRowHover(f, spaceRow, true));
+        QCOMPARE(spacePlate->property("color").value<QColor>().name(),
+                 themePlate(stored).name());
+        QVERIFY(setRowHover(f, spaceRow, false));
 
         theme->setProperty("mode", 2);
         QTRY_COMPARE_WITH_TIMEOUT(
@@ -1071,6 +1091,10 @@ RoomListCompactPresenter { width: 64; height: 320 }
             defaultPlate.name(), kTimeoutMs);
         QCOMPARE(spacePlate->property("color").value<QColor>().alpha(),
                  defaultPlate.alpha());
+        QVERIFY(setRowHover(f, spaceRow, true));
+        QCOMPARE(spacePlate->property("color").value<QColor>().name(),
+                 defaultPlate.name());
+        QVERIFY(setRowHover(f, spaceRow, false));
     }
 
     void compactPanelKeepsItsControlsInsideTheSavedWidth()
