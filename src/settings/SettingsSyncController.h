@@ -27,6 +27,7 @@ class SettingsSyncController : public QObject
     Q_PROPERTY(int pendingCount READ pendingCount NOTIFY changed)
     Q_PROPERTY(int choiceDiffering READ choiceDiffering NOTIFY changed)
     Q_PROPERTY(QStringList conflicts READ conflicts NOTIFY changed)
+    Q_PROPERTY(QStringList deviceProfiles READ deviceProfiles NOTIFY changed)
     // "" until "Turn off and remove" is used, then "pending", "confirmed" or "failed".
     Q_PROPERTY(QString removal READ removal NOTIFY changed)
 
@@ -46,6 +47,7 @@ public:
     int pendingCount() const { return int(m_state.pending.size()); }
     int choiceDiffering() const { return int(m_choiceDiffering); }
     QStringList conflicts() const { return m_conflicts; }
+    QStringList deviceProfiles() const;
     QString removal() const;
 
     Q_INVOKABLE void setSyncEnabled(bool on);
@@ -59,6 +61,10 @@ public:
     Q_INVOKABLE QVariantMap applyImport();
     Q_INVOKABLE void cancelImport();
     Q_INVOKABLE QString labelFor(const QString &name) const;
+    Q_INVOKABLE QString saveDeviceProfile(const QString &name);
+    Q_INVOKABLE bool deleteDeviceProfile(const QString &name);
+    Q_INVOKABLE QVariantMap previewDeviceProfile(const QString &name);
+    Q_INVOKABLE QVariantMap applyDeviceProfile(const QString &name);
 
     void checkLocalNow();
     qint64 nowMs() const;
@@ -95,6 +101,9 @@ private:
     void loadState();
     void persistState();
     QString stateKey() const;
+    QString profileKey(const QString &name) const;
+    bool loadDeviceProfile(const QString &name, QVariantMap *values,
+                           QStringList *ignored, QString *error) const;
     QVariantMap localView() const;
     bool active() const
     {
