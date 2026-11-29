@@ -167,6 +167,45 @@ QString capabilityState(const CapabilityEvidence &e)
     return QStringLiteral("not-tested");
 }
 
+bool serverVersionAtLeast(const QStringList &versions, const QString &spec)
+{
+    if (!spec.startsWith(QLatin1Char('v')))
+        return false;
+    const QStringList want = spec.mid(1).split(QLatin1Char('.'));
+    if (want.size() < 2)
+        return false;
+    for (const QString &version : versions) {
+        if (!version.startsWith(QLatin1Char('v')))
+            continue;
+        const QStringList have = version.mid(1).split(QLatin1Char('.'));
+        if (have.size() < 2)
+            continue;
+        if (have.at(0).toInt() > want.at(0).toInt()
+            || (have.at(0).toInt() == want.at(0).toInt()
+                && have.at(1).toInt() >= want.at(1).toInt()))
+            return true;
+    }
+    return false;
+}
+
+CapabilityServerEvidence capabilityServerEvidence(const QString &id,
+                                                  const QStringList &versions,
+                                                  bool homeserverAnswered)
+{
+    CapabilityServerEvidence evidence;
+    if (id == QLatin1String("threads")) {
+        evidence.required = true;
+        evidence.checked = homeserverAnswered;
+        evidence.supported =
+            serverVersionAtLeast(versions, QStringLiteral("v1.4"));
+    } else if (id == QLatin1String("calls")) {
+        evidence.required = true;
+        // MatrixRTC is discovered from rtc_foci, not from unstable_features.
+        evidence.checked = false;
+    }
+    return evidence;
+}
+
 QString renderCapabilities(const QList<CapabilityEvidence> &capabilities)
 {
     QString out = QLatin1String(

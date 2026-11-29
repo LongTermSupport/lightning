@@ -6700,38 +6700,18 @@ QString AppController::sessionDiagnosticsText() const
     const QVariantMap homeserver =
         m_about && m_about->homeserverState() == QLatin1String("ready")
             ? m_about->homeserver() : QVariantMap();
-    const bool serverChecked = !homeserver.isEmpty();
+    const bool homeserverAnswered = !homeserver.isEmpty();
     QStringList versions;
     for (const QVariant &v : homeserver.value(QStringLiteral("versions")).toList())
         versions.append(v.toString());
-    QHash<QString, bool> serverFeatures;
-    for (const QVariant &v : homeserver.value(QStringLiteral("features")).toList()) {
-        const QVariantMap f = v.toMap();
-        serverFeatures.insert(f.value(QStringLiteral("name")).toString(),
-                              f.value(QStringLiteral("enabled")).toBool());
-    }
-    const auto versionAtLeast = [&versions](const QString &spec) {
-        if (!spec.startsWith(QLatin1Char('v')))
-            return false;
-        const QStringList want = spec.mid(1).split(QLatin1Char('.'));
-        if (want.size() < 2)
-            return false;
-        for (const QString &version : versions) {
-            const QStringList have = version.mid(1).split(QLatin1Char('.'));
-            if (have.size() < 2)
-                continue;
-            if (have.at(0).toInt() > want.at(0).toInt()
-                || (have.at(0).toInt() == want.at(0).toInt()
-                    && have.at(1).toInt() >= want.at(1).toInt()))
-                return true;
-        }
-        return false;
-    };
     const auto addCapability =
-        [&r, serverChecked](const QString &id, const QString &label, bool implemented,
-             bool enabled, bool experimental, bool platformSupported,
-             bool serverRequired, bool serverSupported,
-             const QString &verification) {
+        [&r, &versions, homeserverAnswered](
+            const QString &id, const QString &label, bool implemented,
+            bool enabled, bool experimental, bool platformSupported,
+            const QString &verification = QStringLiteral("automated-only")) {
+            const matrix::app_diagnostics::CapabilityServerEvidence server =
+                matrix::app_diagnostics::capabilityServerEvidence(
+                    id, versions, homeserverAnswered);
             matrix::app_diagnostics::CapabilityEvidence e;
             e.id = id;
             e.label = label;
@@ -6739,9 +6719,9 @@ QString AppController::sessionDiagnosticsText() const
             e.enabled = enabled;
             e.experimental = experimental;
             e.platformSupported = platformSupported;
-            e.serverRequired = serverRequired;
-            e.serverChecked = serverChecked;
-            e.serverSupported = serverSupported;
+            e.serverRequired = server.required;
+            e.serverChecked = server.checked;
+            e.serverSupported = server.supported;
             e.verification = verification;
             r.capabilities.append(e);
         };
@@ -6753,39 +6733,27 @@ QString AppController::sessionDiagnosticsText() const
     const bool threads = m_client && m_client->supportsThreadTimelines()
         && m_client->supportsThreadList();
     addCapability(QStringLiteral("threads"), tr("Threads"), threads, threads,
-                  false, true, true,
-                  serverChecked && versionAtLeast(QStringLiteral("v1.1")),
-                  QStringLiteral("automated-only"));
+                  false, true);
     const bool polls = m_client && m_client->supportsPolls();
     addCapability(QStringLiteral("polls"), tr("Polls"), polls, polls, false,
-                  true, true,
-                  serverChecked && versionAtLeast(QStringLiteral("v1.7")),
-                  QStringLiteral("automated-only"));
+                  true);
     const bool settingsSync = m_client && m_client->supportsSettingsSync();
     addCapability(QStringLiteral("settings-sync"), tr("Settings sync"),
-                  settingsSync, settingsSync, false, true, false, false,
-                  QStringLiteral("automated-only"));
+                  settingsSync, settingsSync, false, true);
     const bool calls = m_client && webRtcBuilt && m_client->supportsMatrixRtc()
         && m_client->supportsSfu();
     addCapability(QStringLiteral("calls"), tr("Voice and video calls"), calls,
-                  calls, false, webRtcBuilt, true,
-                  serverChecked
-                      && serverFeatures.value(
-                             QStringLiteral("org.matrix.msc4143.rtc.call"), false),
-                  QStringLiteral("automated-only"));
+                  calls, false, webRtcBuilt);
     const bool localSearch = m_client && m_client->supportsLocalSearch();
     addCapability(QStringLiteral("search"), tr("Local message search"),
-                  localSearch, localSearch, false, true, false, false,
-                  QStringLiteral("automated-only"));
+                  localSearch, localSearch, false, true);
     const bool gifs = m_client && m_client->supportsGifProvider();
     addCapability(QStringLiteral("gifs"), tr("GIF search and sending"), gifs,
-                  gifs, false, true, false, false,
-                  QStringLiteral("not-tested"));
+                  gifs, false, true);
     const bool profileBios = m_client && m_client->supportsProfileBios();
     addCapability(QStringLiteral("profile-bios"), tr("Profile bios"),
-                  profileBios, profileBios, false, true, false, false,
+                  profileBios, profileBios, false, true,
                   QStringLiteral("not-tested"));
-
     return matrix::app_diagnostics::renderReport(r);
 }
 

@@ -35,6 +35,19 @@ struct CapabilityEvidence {
 QString capabilityState(const CapabilityEvidence &evidence);
 QString renderCapabilities(const QList<CapabilityEvidence> &capabilities);
 
+// Server requirements come from the protocol, never from a compiled feature or
+// an unrelated unstable-features flag. An unanswered homeserver is "not checked".
+struct CapabilityServerEvidence {
+    bool required = false;
+    bool checked = false;
+    bool supported = false;
+};
+
+bool serverVersionAtLeast(const QStringList &versions, const QString &spec);
+CapabilityServerEvidence capabilityServerEvidence(const QString &id,
+                                                   const QStringList &versions,
+                                                   bool homeserverAnswered);
+
 struct Report {
     QString appVersion;
     QString qtVersion;
