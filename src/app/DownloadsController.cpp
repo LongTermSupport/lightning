@@ -332,14 +332,13 @@ void DownloadsController::persistPending()
 {
     if (!m_settings)
         return;
-    QJsonArray entries;
-    for (const Item &item : m_items) {
-        if (item.state == State::Done)
-            continue;
-        // A switch has already moved the account-scoped key; never write the
-        // previous account's list into the new account's slot.
-        if (item.accountKey != m_accountKey)
-            return;
+    const auto serialized = [](const QJsonArray &entries) {
+        return entries.isEmpty()
+            ? QString()
+            : QString::fromUtf8(
+                  QJsonDocument(entries).toJson(QJsonDocument::Compact));
+    };
+    const auto entryFor = [](const Item &item) {
         QJsonObject entry;
         entry.insert(QStringLiteral("mediaKey"), item.mediaKey);
         entry.insert(QStringLiteral("account"), item.accountKey);
@@ -351,14 +350,29 @@ void DownloadsController::persistPending()
                      item.state == State::Saving ? QStringLiteral("saving")
                                                  : QStringLiteral("failed"));
         entry.insert(QStringLiteral("message"), item.message);
-        entries.append(entry);
+        return entry;
+    };
+    QJsonArray current;
+    QHash<QString, QJsonArray> previous;
+    for (const Item &item : m_items) {
+        if (item.state == State::Done)
+            continue;
+        if (item.accountKey == m_accountKey)
+            current.append(entryFor(item));
+        else
+            previous[item.accountKey].append(entryFor(item));
     }
-    m_settings->setAccountScopedValue(
-        kPendingDownloadsKey,
-        entries.isEmpty()
-            ? QString()
-            : QString::fromUtf8(
-                  QJsonDocument(entries).toJson(QJsonDocument::Compact)));
+    // A switched-away account's list stays under that account; the new
+    // account's slot is never cleared with another account's items.
+    for (auto it = previous.cbegin(); it != previous.cend(); ++it) {
+        if (it.key().isEmpty() || !m_settings->hasSavedAccount(it.key()))
+            continue;
+        m_settings->setAccountScopedValueFor(it.key(), kPendingDownloadsKey,
+                                             serialized(it.value()));
+    }
+    if (previous.isEmpty() || !current.isEmpty())
+        m_settings->setAccountScopedValueFor(m_accountKey, kPendingDownloadsKey,
+                                             serialized(current));
 }
 
 void DownloadsController::restorePending()
@@ -367,7 +381,8 @@ void DownloadsController::restorePending()
         return;
     m_restored = true;
     const QString json =
-        m_settings->accountScopedValue(kPendingDownloadsKey, QString())
+        m_settings->accountScopedValueFor(m_accountKey, kPendingDownloadsKey,
+                                          QString())
             .toString();
     if (json.isEmpty())
         return;

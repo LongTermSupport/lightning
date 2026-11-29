@@ -1021,8 +1021,9 @@ private Q_SLOTS:
                                         QStringLiteral("@b:two.example"),
                                         QStringLiteral("BDEV"),
                                         QStringLiteral("token-b")));
-        f.settings->setAccountScopedValue(kPendingDownloads,
-                                          QStringLiteral("keep-b"));
+        f.settings->setAccountScopedValueFor(QStringLiteral("@b:two.example"),
+                                             kPendingDownloads,
+                                             QStringLiteral("keep-b"));
         f.settings->setActiveAccountUserId(QStringLiteral("@a:one.example"));
         QCOMPARE(f.settings->activeAccountUserId(),
                  QStringLiteral("@a:one.example"));
@@ -1050,7 +1051,8 @@ private Q_SLOTS:
         QVERIFY(f.client.fetches.isEmpty());
         QVERIFY(f.downloads->items().isEmpty());
         QCOMPARE(f.settings
-                     ->accountScopedValue(kPendingDownloads, QString())
+                     ->accountScopedValueFor(QStringLiteral("@b:two.example"),
+                                             kPendingDownloads, QString())
                      .toString(),
                  QStringLiteral("keep-b"));
         QVERIFY(!QFileInfo::exists(chosen.toLocalFile()));
@@ -1110,10 +1112,11 @@ private Q_SLOTS:
     {
         QTemporaryDir dir;
         Fixture f(dir.path());
-        f.settings->setAccountScopedValue(
-            kPendingDownloads, pendingDownloadJson(QStringLiteral("$photo"),
-                                                   QStringLiteral("photo.jpg"),
-                                                   QStringLiteral("image/jpeg")));
+        f.settings->setAccountScopedValueFor(
+            QString(), kPendingDownloads,
+            pendingDownloadJson(QStringLiteral("$photo"),
+                                QStringLiteral("photo.jpg"),
+                                QStringLiteral("image/jpeg")));
 
         DownloadsController resumed(f.bridge.get(), f.chooser.get(),
                                     f.launcher.get(),
@@ -1136,7 +1139,9 @@ private Q_SLOTS:
                          .value(QStringLiteral("state")).toString(),
                      QStringLiteral("done"));
         QCOMPARE(resumed.items().size(), 1);
-        QVERIFY(f.settings->accountScopedValue(kPendingDownloads, QString())
+        QVERIFY(f.settings
+                    ->accountScopedValueFor(QString(), kPendingDownloads,
+                                            QString())
                     .toString()
                     .isEmpty());
     }
@@ -1145,10 +1150,11 @@ private Q_SLOTS:
     {
         QTemporaryDir dir;
         Fixture f(dir.path());
-        f.settings->setAccountScopedValue(
-            kPendingDownloads, pendingDownloadJson(QStringLiteral("$doc"),
-                                                   QStringLiteral("notes.txt"),
-                                                   QStringLiteral("text/plain")));
+        f.settings->setAccountScopedValueFor(
+            QString(), kPendingDownloads,
+            pendingDownloadJson(QStringLiteral("$doc"),
+                                QStringLiteral("notes.txt"),
+                                QStringLiteral("text/plain")));
 
         DownloadsController resumed(f.bridge.get(), f.chooser.get(),
                                     f.launcher.get(),
@@ -1170,7 +1176,9 @@ private Q_SLOTS:
                      .value(QStringLiteral("message")).toString(),
                  QStringLiteral("The destination folder is not available."));
         QCOMPARE(resumed.items().size(), 1);
-        QVERIFY(f.settings->accountScopedValue(kPendingDownloads, QString())
+        QVERIFY(f.settings
+                    ->accountScopedValueFor(QString(), kPendingDownloads,
+                                            QString())
                     .toString()
                     .contains(QStringLiteral("failed")));
 
@@ -1214,8 +1222,8 @@ private:
                 FileLauncher::Platform::Linux, hooksFor(log));
             downloads = std::make_unique<DownloadsController>(
                 bridge.get(), chooser.get(), launcher.get(), sandbox);
-            settings->setAccountScopedValue(kPendingDownloads,
-                                            QString());
+            settings->setAccountScopedValueFor(QString(), kPendingDownloads,
+                                               QString());
             downloads->setSettings(settings.get());
             downloads->setDefaultFolderProvider([folder] { return folder; });
         }
