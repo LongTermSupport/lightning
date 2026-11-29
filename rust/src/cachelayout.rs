@@ -435,7 +435,7 @@ pub(crate) fn prepare(store: &Path, may_change: bool) -> Placement {
         ),
         Some(Err(err)) => eprintln!(
             "lightning: store layout: a store could not be moved into its place \
-             ({:?}); each is used where it is (layout {}) and moved at a later start",
+             ({:?}); each is used where it is (layout {}) and retried at a later start",
             err.kind(),
             placement.name(store)
         ),
