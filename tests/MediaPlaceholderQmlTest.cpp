@@ -2692,6 +2692,58 @@ Item {
         QCOMPARE(d.warnings, QStringList{});
     }
 
+    void gridTileKeyboardStandsDownWhenSelectionBegins()
+    {
+        AppController controller(AppController::MockBackend);
+        Delegate d;
+        QVERIFY(createDelegate(controller, gridLeaderFixture(controller), d));
+        QQmlComponent component(d.engine.get());
+        component.setData(R"QML(
+import QtQuick
+Item {
+    id: view
+    property int openCalls: 0
+    property int memberMenus: 0
+    property Item member: Item {
+        function openContextMenu(x, y, inOverlay) { view.memberMenus++ }
+    }
+    function openImage(mediaKey, httpUrl) { view.openCalls++ }
+    function delegateForStableId(stableId) { return member }
+}
+)QML", QUrl());
+        QObject *view = component.create();
+        QVERIFY2(view, qPrintable(component.errorString()));
+        view->setParent(d.root);
+        d.root->setProperty("timelineView", QVariant::fromValue(view));
+        QCoreApplication::processEvents();
+
+        const auto tiles = gridTiles(d.root);
+        QCOMPARE(tiles.size(), 3);
+        QQuickItem *third = tiles.at(2);
+        third->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(third->hasActiveFocus());
+        QVERIFY(third->activeFocusOnTab());
+
+        controller.forward()->beginSelecting(
+            QStringLiteral("!room:mock.local"));
+        QVERIFY(controller.forward()->selecting());
+        QVERIFY2(!third->activeFocusOnTab(),
+                 "a follower tile is still a Tab stop while messages are "
+                 "being selected");
+
+        QTest::keyClick(d.window.get(), Qt::Key_Return);
+        QTest::keyClick(d.window.get(), Qt::Key_Space);
+        QTest::keyClick(d.window.get(), Qt::Key_Menu);
+        QTest::keyClick(d.window.get(), Qt::Key_F10, Qt::ShiftModifier);
+        QCOMPARE(view->property("openCalls").toInt(), 0);
+        QCOMPARE(view->property("memberMenus").toInt(), 0);
+
+        QTRY_VERIFY2(!d.root->findChild<QQuickItem *>(
+                         QStringLiteral("imageGrid")),
+                     "the grid survived the switch into message selection");
+        controller.forward()->cancelSelecting();
+    }
+
 private:
     QTemporaryDir m_configHome;
 };

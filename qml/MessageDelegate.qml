@@ -5497,21 +5497,24 @@ Item {
                     border.color: activeFocus ? AppTheme.focusRing
                                   : highlighted ? AppTheme.accent : AppTheme.border
                     border.width: activeFocus || highlighted ? 2 : 1
-                    activeFocusOnTab: !hiddenNow
+                    activeFocusOnTab: root.rowActionsEnabled && !hiddenNow
                     Keys.onPressed: (event) => {
-                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
-                                || event.key === Qt.Key_Space) {
-                            gridTile.activate()
-                            event.accepted = true
+                        const activates = event.key === Qt.Key_Return
+                            || event.key === Qt.Key_Enter
+                            || event.key === Qt.Key_Space
+                        const opensMenu = event.key === Qt.Key_Menu
+                            || (event.key === Qt.Key_F10
+                                && (event.modifiers & Qt.ShiftModifier))
+                        if (!activates && !opensMenu)
                             return
-                        }
-                        if (event.key === Qt.Key_Menu
-                                || (event.key === Qt.Key_F10
-                                    && (event.modifiers & Qt.ShiftModifier))) {
+                        event.accepted = true
+                        if (!root.rowActionsEnabled)
+                            return
+                        if (activates)
+                            gridTile.activate()
+                        else
                             gridTile.openMenu(gridTile.width / 2,
                                               gridTile.height / 2)
-                            event.accepted = true
-                        }
                     }
 
                     readonly property string eventId: modelData.eventId || ""
@@ -5582,7 +5585,7 @@ Item {
                     }
 
                     function activate() {
-                        if (gridTile.hiddenNow)
+                        if (!root.rowActionsEnabled || gridTile.hiddenNow)
                             return
                         if (gridTile.failed && gridTile.usesBridge) {
                             app.mediaBridge.retry(gridTile.fetchKind + ":" + gridTile.key)
@@ -5599,6 +5602,8 @@ Item {
                     }
                     // The menu is the member's own row's, so it acts on that event.
                     function openMenu(x, y) {
+                        if (!root.rowActionsEnabled)
+                            return
                         var target = root.imageGridMemberDelegate(gridTile.stableId)
                         if (!target || !target.openContextMenu)
                             return
