@@ -17878,6 +17878,11 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>reikia pasirinktinės temos, kurios faile nėra</translation>
     </message>
     <message>
+        <location line="+2"/>
+        <source>stays on this device; an import cannot change it</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <location line="+1"/>
         <source>not valid</source>
         <translation>netinkama</translation>
@@ -29493,7 +29498,7 @@ Pastaba: importavus raktus šis seansas nepatvirtinamas.</translation>
 <context>
     <name>SettingsSyncController</name>
     <message>
-        <location filename="../src/settings/SettingsSyncController.cpp" line="+626"/>
+        <location filename="../src/settings/SettingsSyncController.cpp" line="+627"/>
         <location line="+36"/>
         <source>Choose a profile name of up to 48 characters, without slashes.</source>
         <translation type="unfinished"></translation>
@@ -29539,13 +29544,13 @@ Pastaba: importavus raktus šis seansas nepatvirtinamas.</translation>
         <translation>Nepavyko perskaityti to failo.</translation>
     </message>
     <message>
-        <location line="+110"/>
+        <location line="+118"/>
         <source>Choose a file first.</source>
         <translation>Pirmiausia pasirinkite failą.</translation>
     </message>
     <message>
-        <location line="-176"/>
-        <location line="+221"/>
+        <location line="-184"/>
+        <location line="+229"/>
         <source>Could not apply %1. Nothing was changed.</source>
         <translation>Nepavyko pritaikyti: %1. Niekas nepakeista.</translation>
     </message>

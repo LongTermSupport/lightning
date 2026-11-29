@@ -17803,6 +17803,11 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation>necesita un tema personalizado que el archivo no contiene</translation>
     </message>
     <message>
+        <location line="+2"/>
+        <source>stays on this device; an import cannot change it</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <location line="+1"/>
         <source>not valid</source>
         <translation>no válido</translation>
@@ -29360,7 +29365,7 @@ Nota: importar claves no verifica esta sesión.</translation>
 <context>
     <name>SettingsSyncController</name>
     <message>
-        <location filename="../src/settings/SettingsSyncController.cpp" line="+626"/>
+        <location filename="../src/settings/SettingsSyncController.cpp" line="+627"/>
         <location line="+36"/>
         <source>Choose a profile name of up to 48 characters, without slashes.</source>
         <translation type="unfinished"></translation>
@@ -29406,13 +29411,13 @@ Nota: importar claves no verifica esta sesión.</translation>
         <translation>No se pudo leer ese archivo.</translation>
     </message>
     <message>
-        <location line="+110"/>
+        <location line="+118"/>
         <source>Choose a file first.</source>
         <translation>Primero elige un archivo.</translation>
     </message>
     <message>
-        <location line="-176"/>
-        <location line="+221"/>
+        <location line="-184"/>
+        <location line="+229"/>
         <source>Could not apply %1. Nothing was changed.</source>
         <translation>No se pudo aplicar %1. No se cambió nada.</translation>
     </message>

@@ -17803,6 +17803,11 @@ Signing out and signing in again is the only fix.</source>
         <translation>এমন একটি কাস্টম থিম দরকার যা ফাইলে নেই</translation>
     </message>
     <message>
+        <location line="+2"/>
+        <source>stays on this device; an import cannot change it</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <location line="+1"/>
         <source>not valid</source>
         <translation>বৈধ নয়</translation>
@@ -29360,7 +29365,7 @@ Note: importing keys does not verify this session.</source>
 <context>
     <name>SettingsSyncController</name>
     <message>
-        <location filename="../src/settings/SettingsSyncController.cpp" line="+626"/>
+        <location filename="../src/settings/SettingsSyncController.cpp" line="+627"/>
         <location line="+36"/>
         <source>Choose a profile name of up to 48 characters, without slashes.</source>
         <translation type="unfinished"></translation>
@@ -29406,13 +29411,13 @@ Note: importing keys does not verify this session.</source>
         <translation>ফাইলটি পড়া যায়নি।</translation>
     </message>
     <message>
-        <location line="+110"/>
+        <location line="+118"/>
         <source>Choose a file first.</source>
         <translation>আগে একটি ফাইল বেছে নিন।</translation>
     </message>
     <message>
-        <location line="-176"/>
-        <location line="+221"/>
+        <location line="-184"/>
+        <location line="+229"/>
         <source>Could not apply %1. Nothing was changed.</source>
         <translation>%1 প্রয়োগ করা যায়নি। কিছুই বদলানো হয়নি।</translation>
     </message>

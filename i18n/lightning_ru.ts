@@ -17878,6 +17878,11 @@ Signing out and signing in again is the only fix.</source>
         <translation>требует пользовательскую тему, которой нет в файле</translation>
     </message>
     <message>
+        <location line="+2"/>
+        <source>stays on this device; an import cannot change it</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <location line="+1"/>
         <source>not valid</source>
         <translation>некорректно</translation>
@@ -29493,7 +29498,7 @@ Note: importing keys does not verify this session.</source>
 <context>
     <name>SettingsSyncController</name>
     <message>
-        <location filename="../src/settings/SettingsSyncController.cpp" line="+626"/>
+        <location filename="../src/settings/SettingsSyncController.cpp" line="+627"/>
         <location line="+36"/>
         <source>Choose a profile name of up to 48 characters, without slashes.</source>
         <translation type="unfinished"></translation>
@@ -29539,13 +29544,13 @@ Note: importing keys does not verify this session.</source>
         <translation>Не удалось прочитать этот файл.</translation>
     </message>
     <message>
-        <location line="+110"/>
+        <location line="+118"/>
         <source>Choose a file first.</source>
         <translation>Сначала выберите файл.</translation>
     </message>
     <message>
-        <location line="-176"/>
-        <location line="+221"/>
+        <location line="-184"/>
+        <location line="+229"/>
         <source>Could not apply %1. Nothing was changed.</source>
         <translation>Не удалось применить %1. Ничего не изменено.</translation>
     </message>
