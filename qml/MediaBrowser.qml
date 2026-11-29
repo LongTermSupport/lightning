@@ -155,7 +155,7 @@ Item {
                     textFormat: Text.PlainText
                     color: AppTheme.text
                     font.family: AppTheme.uiFont
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                     text: {
                         var p = root.offlineEntry
                         if (!p)
@@ -186,7 +186,7 @@ Item {
                     wrapMode: Text.WordWrap
                     textFormat: Text.PlainText
                     color: AppTheme.textMuted
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                     text: {
                         var lines = []
                         var p = root.offlineEntry

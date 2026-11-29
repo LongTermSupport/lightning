@@ -215,7 +215,7 @@ Dialog {
                     textFormat: Text.PlainText
                     color: AppTheme.text
                     font.family: AppTheme.uiFont
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                     text: qsTr("An export of %1 did not finish. Resume it, or discard the partial result.")
                               .arg(root.exporter ? root.exporter.resumableSummary : "")
                 }

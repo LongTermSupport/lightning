@@ -148,7 +148,7 @@ FocusScope {
                             text: modelData.sender
                             textFormat: Text.PlainText
                             color: AppTheme.textPrimary
-                            font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                            font.pixelSize: AppTheme.textBody
                             font.weight: AppTheme.weightStrong
                         }
                         Label {
@@ -157,7 +157,7 @@ FocusScope {
                                       "d MMM yyyy HH:mm")
                                   + (modelData.edited ? " · " + qsTr("edited") : "")
                             color: AppTheme.textMuted
-                            font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                            font.pixelSize: AppTheme.textMeta
                             anchors.verticalCenter: parent.verticalCenter
                         }
                     }
@@ -168,7 +168,7 @@ FocusScope {
                         textFormat: Text.PlainText
                         color: modelData.redacted ? AppTheme.textMuted
                                                   : AppTheme.textPrimary
-                        font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                        font.pixelSize: AppTheme.textBody
                         font.italic: modelData.redacted === true
                         wrapMode: Text.Wrap
                         lineHeight: root.lineHeight
@@ -181,7 +181,7 @@ FocusScope {
                         text: modelData.formattedBody
                         textFormat: Text.RichText
                         color: AppTheme.textPrimary
-                        font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                        font.pixelSize: AppTheme.textBody
                         wrapMode: Text.Wrap
                         lineHeight: root.lineHeight
                         lineHeightMode: Text.ProportionalHeight
