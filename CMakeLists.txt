@@ -5275,6 +5275,13 @@ if(BUILD_TESTING)
             COMMAND sfu-share-declaration-test)
         set_tests_properties(sfu-share-declaration PROPERTIES TIMEOUT 120)
 
+        # The finite two-peer driver; its self-test is registered below even
+        # without the opt-in peer.
+        qt_add_executable(legacy-call-live-scenario tests/LegacyCallLivePeer.cpp)
+        target_compile_definitions(legacy-call-live-scenario PRIVATE
+            LIGHTNING_LIVE_SCENARIO_MAIN)
+        target_link_libraries(legacy-call-live-scenario PRIVATE Qt6::Core)
+
         # Opt-in: one end of a live legacy call, driven by a scenario script.
         option(LIGHTNING_BUILD_LEGACY_CALL_PEER "Build the legacy call live peer" OFF)
         if(LIGHTNING_BUILD_LEGACY_CALL_PEER AND ENABLE_RUST_SDK_BACKEND)
@@ -5283,13 +5290,8 @@ if(BUILD_TESTING)
             target_include_directories(legacy-call-live-peer PRIVATE src)
             target_compile_definitions(legacy-call-live-peer PRIVATE
                 HAVE_LIGHTNING_WEBRTC)
-            # Finite two-peer driver; argv[1] is the peer built above. Without
-            # LIGHTNING_LIVE_* it exits 77, so a default run is a SKIP.
-            qt_add_executable(legacy-call-live-scenario
-                tests/LegacyCallLivePeer.cpp)
-            target_compile_definitions(legacy-call-live-scenario PRIVATE
-                LIGHTNING_LIVE_SCENARIO_MAIN)
-            target_link_libraries(legacy-call-live-scenario PRIVATE Qt6::Core)
+            # argv[1] is the peer built above. Without LIGHTNING_LIVE_* it
+            # exits 77, so a default run is a SKIP.
             add_test(NAME legacy-call-live-peer-scenario
                 COMMAND legacy-call-live-scenario $<TARGET_FILE:legacy-call-live-peer>)
             set_tests_properties(legacy-call-live-peer-scenario PROPERTIES
@@ -5339,8 +5341,8 @@ if(BUILD_TESTING)
         set_tests_properties(call-media-loopback PROPERTIES TIMEOUT 120)
     endif()
 
-    # The finite scenario driver that wraps the opt-in live peer. Its
-    # fake-child self-test needs no homeserver, GStreamer or credentials.
+    # The fake-child self-test of the scenario driver; no homeserver,
+    # GStreamer or credentials.
     qt_add_executable(legacy-call-live-harness-test
         tests/LegacyCallLivePeer.cpp)
     target_compile_definitions(legacy-call-live-harness-test PRIVATE
