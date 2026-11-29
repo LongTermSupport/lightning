@@ -181,7 +181,7 @@ automerge_rlib=$(find "$work/target/debug/deps" -maxdepth 1 -name 'libautomerge-
     -exec stat -c '%s %n' {} + | sort -nr | head -1 | cut -d' ' -f1)
 registry=$(grep -c '^source = "registry' "$main_lock")
 say "artifacts: automerge_contract test binary=${test_binary:-unknown} bytes libautomerge rlib=${automerge_rlib:-unknown} bytes"
-say "main lock: $registry registry packages (was 528 before this change)"
+say "main lock: $registry registry packages (was 528 before this card)"
 
 cp "$report" "$out_dir/automerge-offline-contract.txt"
 cat "$report"
