@@ -8222,7 +8222,7 @@ kFilteredPages + 6);
         const QDateTime justBeforeMidnight(yesterday, QTime(23, 59),
                                            QTimeZone::UTC);
         const int baseSecondsAgo = static_cast<int>(
-            QDateTime::currentDateTimeUtc().secsTo(justBeforeMidnight));
+            justBeforeMidnight.secsTo(QDateTime::currentDateTimeUtc()));
         const auto events = textFixture(roomId, 6, QStringLiteral("date"),
                                         QStringLiteral("date probe"),
                                         baseSecondsAgo, true);
