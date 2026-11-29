@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -264,7 +265,9 @@ private Q_SLOTS:
         const QString record = storeRoot()
             + QStringLiteral("/mock/mock-model/model.json");
         QVERIFY(QFile::exists(record));
-        QVERIFY(!QFile::exists(record + QStringLiteral(".part")));
+        QDirIterator parts(QFileInfo(record).absolutePath(),
+                           { QStringLiteral("*.part") }, QDir::Files);
+        QVERIFY(!parts.hasNext());
         const auto info = m_manager->model(QStringLiteral("mock-model"));
         QVERIFY(info);
         QVERIFY(info->state == lightning::ai::ModelInfo::State::Installed);

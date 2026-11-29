@@ -267,8 +267,8 @@ private Q_SLOTS:
         QVERIFY(!m_controller->canRun(QStringLiteral("transcription"),
                                       QStringLiteral("!r:example.org"),
                                       QStringLiteral("$e")));
-        QCOMPARE(m_controller->models(QStringLiteral("transcription")).size(), 0);
-        QCOMPARE(m_controller->engines(QStringLiteral("transcription")).size(), 0);
+        QCOMPARE(int(m_controller->models(QStringLiteral("transcription")).size()), 0);
+        QCOMPARE(int(m_controller->engines(QStringLiteral("transcription")).size()), 0);
         m_controller->selectedModels(QStringLiteral("ocr"));
         m_controller->maxSelectedModels(QStringLiteral("ocr"));
         m_controller->result(QStringLiteral("$e"), QStringLiteral("ocr"));
@@ -299,7 +299,7 @@ private Q_SLOTS:
         QTRY_COMPARE(result(QStringLiteral("$e"), "transcription")
                          .value(QStringLiteral("state")).toString(),
                      QStringLiteral("running"));
-        QCOMPARE(m_factory.runtime.runs.size(), 1);
+        QCOMPARE(int(m_factory.runtime.runs.size()), 1);
         m_factory.runtime.finishNext();
         QTRY_COMPARE(result(QStringLiteral("$e"), "transcription")
                          .value(QStringLiteral("state")).toString(),
@@ -428,7 +428,7 @@ private Q_SLOTS:
         const QVariantList loaded = result(QStringLiteral("$ocr"), "ocr")
             .value(QStringLiteral("extra")).toMap()
             .value(QStringLiteral("loaded")).toList();
-        QCOMPARE(loaded.size(), 2);
+        QCOMPARE(int(loaded.size()), 2);
     }
 
     void missingOverrideModelIsModelMissing()
@@ -464,7 +464,7 @@ private Q_SLOTS:
                                                QStringLiteral("ocr-2"), true));
         QVERIFY(!m_controller->setModelSelected(QStringLiteral("ocr"),
                                                 QStringLiteral("ocr-3"), true));
-        QCOMPARE(m_controller->selectedModels(QStringLiteral("ocr")).size(), 3);
+        QCOMPARE(int(m_controller->selectedModels(QStringLiteral("ocr")).size()), 3);
     }
 };
 

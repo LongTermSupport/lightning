@@ -540,9 +540,10 @@ void AiController::submitRequest(const QString &key, JobRequest request)
     const Capability capability = *capabilityValue;
 
     QStringList ids;
-    const QVariant override = request.params.value(QStringLiteral("modelIds"));
-    if (override.isValid() && !override.isNull()) {
-        ids = override.toStringList();
+    const QJsonValue overrideValue =
+        request.params.value(QStringLiteral("modelIds"));
+    if (!overrideValue.isUndefined() && !overrideValue.isNull()) {
+        ids = overrideValue.toVariant().toStringList();
         if (ids.isEmpty()) {
             finishWithError(key, ErrorCode::ModelMissing);
             return;
