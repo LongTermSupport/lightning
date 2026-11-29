@@ -1380,7 +1380,8 @@ These membership lifetimes control *which services are selected*, not the
 OpenID token's expiry.
 
 - **MatrixRTC group calls over LiveKit**, with audio, camera and screen share
-  working in both directions against Element (live-validated 2026-08-25).
+  working in both directions against Element (live-validated 2026-08-25 on
+  the legacy `org.matrix.msc3401.call.member` lane).
   Per-participant frame encryption, raised hands interoperating with Element,
   per-participant volume, a spotlight/grid stage, and a device picker.
 - **Legacy 1:1 `m.call.*` signalling** plus a GStreamer/webrtcbin media
@@ -1410,11 +1411,18 @@ OpenID token's expiry.
   refused membership from falling back to a legacy ring. The running format
   is named in the call bar and the stage header (Direct or MatrixRTC). The
   formats that exist: legacy `m.call.*` (1:1, peer to peer), MatrixRTC over
-  LiveKit, published as the `org.matrix.msc3401.call.member` state event, with
-  `multi_sfu` or `oldest_membership` focus selection (the sticky MSC4354
-  form is parsed but never sent: matrix-sdk 0.18 cannot send sticky events),
-  and a Jitsi widget, which is a room widget opened in the browser and not a
-  call this app places, so the menu does not list it.
+  LiveKit, published as the legacy `org.matrix.msc3401.call.member` state
+  event, with `multi_sfu` or `oldest_membership` focus selection, and a Jitsi
+  widget, which is a room widget opened in the browser and not a call this
+  app places, so the menu does not list it. The accepted MatrixRTC
+  specification (MSC4143, the MSC4196 `m.call` application, the MSC4195
+  `m.livekit` transport and MSC4354 sticky events) uses stable
+  `m.rtc.member`/`m.rtc.slot` identifiers and
+  `GET /_matrix/client/v1/rtc/transports`. Lightning neither publishes nor
+  observes those: only the unstable `org.matrix.msc4143.rtc.member` form is
+  parsed, and it is never sent, because matrix-sdk 0.18 cannot send sticky
+  events. Stable MatrixRTC support is therefore incomplete until the SDK
+  seam, writer and live compatibility gates land.
 - **Screen sharing per platform.** Linux goes through the xdg-desktop-portal,
   which owns its own picker and hands back a PipeWire node — Lightning
   enumerates nothing there. Windows and macOS have no such broker, so
@@ -1477,10 +1485,11 @@ OpenID token's expiry.
 
 Live status, and do not inflate it: **audio, camera and screen share are
 live-confirmed** — against Element on Linux, and on a packaged Windows build
-(2026-08-27). An answered legacy 1:1 call is scripted-live PASS against Element
-Web (`docs/live-validation.md`, 2026-10-31). Group-call behaviour on macOS and
-most failure branches are **NOT TESTED**. The full inventory is at the end of
-§16.
+(2026-08-27). That evidence is for the legacy membership lane; stable
+MatrixRTC has no live evidence. An answered legacy 1:1 call is scripted-live
+PASS against Element Web (`docs/live-validation.md`, 2026-10-31). Group-call
+behaviour on macOS and most failure branches are **NOT TESTED**. The full
+inventory is at the end of §16.
 
 ### Notifications
 
