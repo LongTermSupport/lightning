@@ -193,6 +193,7 @@ private Q_SLOTS:
     void localEchoReconciliation();
     void retrySendRoutesTransaction();
     void retrySendIgnoresNonFailedRows();
+    void sendRefusalCategoriesAreAllowListedWithoutResending();
     void cancelSendRoutesSendingAndFailedRowsOnly();
     void cancelSendNeverRemovesTheRowItself();
     void aCancelTooLateOffersDeleteForEveryoneAndRedactsNothing();
@@ -744,6 +745,43 @@ void TimelineModelDiffTest::retrySendIgnoresNonFailedRows()
     m_model->retrySend(0);
     m_model->retrySend(99);
     m_model->retrySend(-1);
+    QVERIFY(m_client->retriedTransactions.isEmpty());
+}
+
+void TimelineModelDiffTest::sendRefusalCategoriesAreAllowListedWithoutResending()
+{
+    const QStringList fixed = {
+        QStringLiteral("network"),
+        QStringLiteral("rejected"),
+        QStringLiteral("room_gone"),
+        QStringLiteral("cross_signing_missing"),
+        QStringLiteral("own_session_unverified"),
+        QStringLiteral("verified_identity_changed"),
+        QStringLiteral("verified_user_unsigned_device"),
+    };
+    for (const QString &category : fixed) {
+        TimelineEvent failed = makeEvent(QString(), QStringLiteral("nope"),
+                                         TimelineEvent::Failed);
+        failed.sendErrorCategory = category;
+        m_client->mirror = { failed };
+        Q_EMIT m_client->timelineReset(kRoom);
+        QCOMPARE(m_model->data(m_model->index(0),
+                               TimelineModel::SendErrorRole).toString(),
+                 category);
+    }
+
+    const QString sentinel =
+        QStringLiteral("token=SECRET_SENTINEL https://matrix.example/rooms");
+    TimelineEvent leaked = makeEvent(QString(), QStringLiteral("nope"),
+                                     TimelineEvent::Failed);
+    leaked.sendErrorCategory = sentinel;
+    m_client->mirror = { leaked };
+    Q_EMIT m_client->timelineReset(kRoom);
+    const QString shown = m_model->data(m_model->index(0),
+                                        TimelineModel::SendErrorRole).toString();
+    QCOMPARE(shown, QStringLiteral("unknown"));
+    QVERIFY(!shown.contains(QStringLiteral("SECRET_SENTINEL")));
+    QVERIFY(!shown.contains(QStringLiteral("matrix.example")));
     QVERIFY(m_client->retriedTransactions.isEmpty());
 }
 

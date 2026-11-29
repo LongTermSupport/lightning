@@ -4972,9 +4972,37 @@ fn send_refused_with_403(error: &matrix_sdk::Error) -> bool {
     }
 }
 
+struct SendFailure {
+    category: &'static str,
+    users: Vec<String>,
+    /// Local cross-signing refusal the send queue flattened; the async probe
+    /// below picks the exact cause from the client's cross-signing status.
+    verification_probe: bool,
+}
+
+fn send_failure(error: &matrix_sdk::Error, is_recoverable: bool) -> SendFailure {
+    if let Some(refusal) = crate::rooms::send_policy_refusal(error) {
+        return SendFailure {
+            category: refusal.category,
+            users: refusal.users,
+            verification_probe: refusal.verification_probe,
+        };
+    }
+    let category = if is_recoverable {
+        "network"
+    } else if send_refused_with_403(error) || matches!(error, matrix_sdk::Error::Http(_)) {
+        "rejected"
+    } else {
+        "unknown"
+    };
+    SendFailure { category, users: Vec::new(), verification_probe: false }
+}
+
 /// A send refused with 403 in a room the server no longer lists as joined is
-/// "room_gone"; the probe runs only when such a row is present. Every emitter of
-/// event rows must pass them through here so `send_forbidden` never reaches C++.
+/// "room_gone", and a local cross-signing refusal is split into its exact
+/// cause. The room probe runs only when such a row is present. Every emitter of
+/// event rows must pass them through here so `send_forbidden` and the probe
+/// marker never reach C++.
 pub(crate) async fn annotate_room_gone(room: &matrix_sdk::Room, value: &mut serde_json::Value) {
     let Some(diff) = value.as_object_mut() else { return };
     let mut slots: Vec<&mut serde_json::Value> = Vec::new();
@@ -5012,16 +5040,37 @@ async fn annotate_room_gone_slots(room: &matrix_sdk::Room, mut slots: Vec<&mut s
             }
         }
     }
-    slots.retain(|slot| slot.get("send_forbidden").is_some());
+    slots.retain(|slot| {
+        slot.get("send_forbidden").is_some() || slot.get("send_verification_probe").is_some()
+    });
     if slots.is_empty() {
         return;
     }
-    let gone = crate::invites::server_dropped_room(room).await;
+    let wants_gone = slots.iter().any(|slot| slot.get("send_forbidden").is_some());
+    let gone = wants_gone && crate::invites::server_dropped_room(room).await;
+    let wants_policy = slots
+        .iter()
+        .any(|slot| slot.get("send_verification_probe").is_some());
+    let cross_signing_missing = wants_policy
+        && !room
+            .client()
+            .encryption()
+            .cross_signing_status()
+            .await
+            .is_some_and(|status| status.is_complete());
     for slot in slots {
         let Some(slot) = slot.as_object_mut() else { continue };
         slot.remove("send_forbidden");
         if gone {
             slot.insert("send_error".to_owned(), "room_gone".into());
+        }
+        if slot.remove("send_verification_probe").is_some() {
+            let category = if cross_signing_missing {
+                "cross_signing_missing"
+            } else {
+                "own_session_unverified"
+            };
+            slot.insert("send_error".to_owned(), category.into());
         }
     }
 }
@@ -5707,8 +5756,14 @@ fn event_item_to_json(
             }
             EventSendState::SendingFailed { error, is_recoverable } => {
                 out["send_state"] = "failed".into();
-                out["send_error"] =
-                    if *is_recoverable { "network" } else { "rejected" }.into();
+                let failure = send_failure(error, *is_recoverable);
+                out["send_error"] = failure.category.into();
+                if !failure.users.is_empty() {
+                    out["send_error_users"] = json!(failure.users);
+                }
+                if failure.verification_probe {
+                    out["send_verification_probe"] = true.into();
+                }
                 if !*is_recoverable && send_refused_with_403(error) {
                     out["send_forbidden"] = true.into();
                 }
@@ -7893,6 +7948,7 @@ mod tests {
         attachment_config, parse_reply_target, TimelineRegistry, MAX_BACKUP_ATTEMPTS,
         still_undecryptable, SDK_KEY_RECOVERY_GRACE,
         redaction_error_category, redaction_finished_payload,
+        send_failure,
     };
 
     use matrix_sdk::ruma::events::AnySyncTimelineEvent;
@@ -7911,6 +7967,73 @@ mod tests {
         assert!(!super::send_refused_with_403(&wedged(
             "the server returned an error: [500 / M_UNKNOWN] upstream said [403 / M_FORBIDDEN]"
         )));
+    }
+
+    fn olm_policy_failure(
+        cause: matrix_sdk_base::crypto::SessionRecipientCollectionError,
+    ) -> matrix_sdk::Error {
+        matrix_sdk::Error::OlmError(Box::new(
+            matrix_sdk_base::crypto::OlmError::SessionRecipientCollectionError(cause),
+        ))
+    }
+
+    fn queue_failure(kind: matrix_sdk::QueueWedgeError) -> matrix_sdk::Error {
+        matrix_sdk::Error::SendQueueWedgeError(Box::new(kind))
+    }
+
+    #[test]
+    fn send_refusal_timeline_carries_each_typed_category_and_users() {
+        use matrix_sdk_base::crypto::SessionRecipientCollectionError as Cause;
+        let alice = matrix_sdk::ruma::UserId::parse("@alice:example.org").unwrap();
+        let bob = matrix_sdk::ruma::UserId::parse("@bob:example.org").unwrap();
+
+        let failure = send_failure(&olm_policy_failure(Cause::CrossSigningNotSetup), false);
+        assert_eq!(failure.category, "cross_signing_missing");
+        assert!(!failure.verification_probe);
+
+        let failure = send_failure(&olm_policy_failure(Cause::SendingFromUnverifiedDevice), false);
+        assert_eq!(failure.category, "own_session_unverified");
+        assert!(!failure.verification_probe);
+
+        let changed = olm_policy_failure(Cause::VerifiedUserChangedIdentity(vec![
+            bob.clone(),
+            alice.clone(),
+        ]));
+        let failure = send_failure(&changed, false);
+        assert_eq!(failure.category, "verified_identity_changed");
+        assert_eq!(failure.users, vec![alice.to_string(), bob.to_string()]);
+
+        let failure = send_failure(
+            &queue_failure(matrix_sdk::QueueWedgeError::IdentityViolations {
+                users: vec![bob.clone()],
+            }),
+            false,
+        );
+        assert_eq!(failure.category, "verified_identity_changed");
+        assert_eq!(failure.users, vec![bob.to_string()]);
+
+        let failure = send_failure(
+            &queue_failure(matrix_sdk::QueueWedgeError::CrossVerificationRequired),
+            false,
+        );
+        assert_eq!(failure.category, "cross_verification_required");
+        assert!(failure.verification_probe);
+    }
+
+    #[test]
+    fn send_refusal_timeline_falls_back_without_quoting_the_sdk_error() {
+        let sentinel = "SECRET-SENTINEL-https://matrix.example/token=abc";
+        let error = matrix_sdk::Error::UnknownError(Box::new(std::io::Error::other(
+            sentinel.to_owned(),
+        )));
+        let failure = send_failure(&error, false);
+        assert_eq!(failure.category, "unknown");
+        assert!(failure.users.is_empty());
+        assert!(!failure.verification_probe);
+        assert!(!failure.category.contains("SECRET"));
+
+        let failure = send_failure(&matrix_sdk::Error::Timeout, true);
+        assert_eq!(failure.category, "network");
     }
 
     #[test]
