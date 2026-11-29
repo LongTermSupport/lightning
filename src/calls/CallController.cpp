@@ -49,6 +49,9 @@ CallController::CallController(QObject *parent)
     m_candidateFlushTimer.setInterval(150);
     connect(&m_candidateFlushTimer, &QTimer::timeout, this,
             &CallController::flushLocalCandidates);
+    m_membershipTimer.setSingleShot(true);
+    connect(&m_membershipTimer, &QTimer::timeout, this,
+            &CallController::onMembershipRefreshTimeout);
 }
 
 void CallController::onLifetimeExpired()
@@ -77,6 +80,11 @@ void CallController::setClient(MatrixClient *client)
 {
     if (m_client == client)
         return;
+    m_pendingInvite.active = false;
+    m_membershipTimer.stop();
+    m_membershipRoom.clear();
+    m_membershipOp = 0;
+    m_membership = MembershipSnapshot();
     if (sessionLive())
         endSession(EndReason::SessionLost);
     if (m_mediaBackend && (m_client || m_turnOp != 0 || m_turnExpiryMs != 0))
@@ -108,6 +116,8 @@ void CallController::setClient(MatrixClient *client)
                 if (sessionLive() && roomId == m_session.roomId)
                     Q_EMIT callerDisplayNameChanged();
             });
+    connect(m_client, &MatrixClient::roomMembersReceived, this,
+            &CallController::onRoomMembersReceived);
     m_client->setCallMediaCapable(m_mediaBackend != nullptr);
     if (m_mediaBackend)
         requestTurnServersIfStale();
@@ -654,6 +664,11 @@ bool CallController::answer(bool camera)
         m_lastRefusal = QStringLiteral("unsupported_backend");
         return false;
     }
+    if (!currentRosterIsExactlyTwo(m_session.roomId, m_session.senderId)) {
+        m_lastRefusal = QStringLiteral("membership_not_two");
+        endSession(EndReason::SessionLost);
+        return false;
+    }
     const QString remoteOffer =
         m_client->takeCallSessionDescription(m_session.inviteEventId);
     if (remoteOffer.trimmed().isEmpty()) {
@@ -910,6 +925,11 @@ void CallController::onCallSendFinished(quint64 opId, bool ok,
 
 void CallController::onLoggedOut()
 {
+    m_pendingInvite.active = false;
+    m_membershipTimer.stop();
+    m_membershipRoom.clear();
+    m_membershipOp = 0;
+    m_membership = MembershipSnapshot();
     m_pendingOps.clear();
     m_pendingOpOrder.clear();
     m_busyRejectsThisSession = 0;
@@ -947,6 +967,13 @@ void CallController::handleInvite(const CallSignal &signal)
     // NotificationManager::senderIsIgnored).
     if (m_senderIgnoredCheck && m_senderIgnoredCheck(signal.sender))
         return;
+    if (m_pendingInvite.active) {
+        if (m_pendingInvite.signal.roomId == signal.roomId
+            && m_pendingInvite.signal.callId == signal.callId)
+            return;
+        m_pendingInvite.active = false;
+        m_membershipTimer.stop();
+    }
     if (sessionLive() && signal.roomId == m_session.roomId
         && signal.callId == m_session.callId)
         return;
@@ -963,6 +990,134 @@ void CallController::handleInvite(const CallSignal &signal)
     if (remaining <= 0) {
         return;
     }
+    if (sessionLive()) {
+        const bool glareCandidate =
+            m_state == State::Inviting && m_session.roomId == signal.roomId
+            && (m_session.invitee.isEmpty()
+                || signal.sender == m_session.invitee);
+        if (!glareCandidate) {
+            if (m_client
+                && m_busyRejectsThisSession < kMaxBusyRejectsPerSession) {
+                ++m_busyRejectsThisSession;
+                trackOp(m_client->callReject(signal.roomId, signal.callId,
+                                             freshPartyId()),
+                        signal.callId);
+            }
+            return;
+        }
+    }
+    // A summary that already counts more or fewer than two joined members is
+    // conclusive; zero means the summary is unknown, so fetch the roster.
+    const RoomInfo room =
+        m_client ? m_client->roomInfo(signal.roomId) : RoomInfo();
+    if (room.joinedMemberCount > 0 && room.joinedMemberCount != 2)
+        return;
+    requestIncomingMembership(signal, remaining);
+}
+
+void CallController::requestIncomingMembership(const CallSignal &signal,
+                                               qint64 remainingMs)
+{
+    if (!m_client)
+        return;
+    m_pendingInvite.active = true;
+    m_pendingInvite.signal = signal;
+    m_pendingInvite.deadlineMs =
+        QDateTime::currentMSecsSinceEpoch() + remainingMs;
+    m_membershipRoom = signal.roomId;
+    m_membershipOp = 0;
+    m_membership = MembershipSnapshot();
+    m_membershipTimer.start(static_cast<int>(
+        qBound<qint64>(1, remainingMs, kMaxLifetimeMs)));
+    const quint64 op = m_client->requestRoomMembers(signal.roomId);
+    if (op == 0) {
+        m_pendingInvite.active = false;
+        m_membershipTimer.stop();
+        return;
+    }
+    m_membershipOp = op;
+}
+
+void CallController::onMembershipRefreshTimeout()
+{
+    m_pendingInvite.active = false;
+}
+
+void CallController::onRoomMembersReceived(quint64 opId, const QString &roomId,
+                                           const QVariantMap &snapshot)
+{
+    if (roomId != m_membershipRoom)
+        return;
+    if (m_membershipOp != 0 && opId != m_membershipOp)
+        return;
+    if (!snapshot.value(QStringLiteral("ok")).toBool())
+        return;
+    if (snapshot.value(QStringLiteral("partial")).toBool()
+        || snapshot.value(QStringLiteral("truncated")).toBool())
+        return;
+    MembershipSnapshot parsed;
+    const QVariantList rows = snapshot.value(QStringLiteral("members")).toList();
+    for (const QVariant &value : rows) {
+        const QVariantMap row = value.toMap();
+        const QString membership =
+            row.value(QStringLiteral("membership")).toString();
+        if (membership != QLatin1String("joined")
+            && membership != QLatin1String("join"))
+            continue;
+        ++parsed.joinedCount;
+        QString user = row.value(QStringLiteral("user_id")).toString();
+        if (user.isEmpty())
+            user = row.value(QStringLiteral("userId")).toString();
+        parsed.joined.insert(user);
+    }
+    const int reported =
+        snapshot.value(QStringLiteral("joined_count"), -1).toInt();
+    if (reported >= 0 && reported != parsed.joinedCount)
+        return;
+    parsed.valid = true;
+    m_membership = parsed;
+    if (!m_pendingInvite.active
+        || m_pendingInvite.signal.roomId != roomId)
+        return;
+    const CallSignal signal = m_pendingInvite.signal;
+    const qint64 deadline = m_pendingInvite.deadlineMs;
+    m_pendingInvite.active = false;
+    m_membershipTimer.stop();
+    const qint64 remaining =
+        deadline - QDateTime::currentMSecsSinceEpoch();
+    if (remaining <= 0)
+        return;
+    if (!rosterIsExactlyTwo(signal.sender))
+        return;
+    acceptIncomingInvite(signal, remaining);
+}
+
+bool CallController::rosterIsExactlyTwo(const QString &sender) const
+{
+    if (!m_membership.valid || m_membership.joinedCount != 2)
+        return false;
+    const QString ownUser = ownUserId();
+    if (ownUser.isEmpty() || !m_membership.joined.contains(ownUser))
+        return false;
+    return !sender.isEmpty() && m_membership.joined.contains(sender);
+}
+
+bool CallController::currentRosterIsExactlyTwo(const QString &roomId,
+                                               const QString &sender) const
+{
+    if (roomId != m_membershipRoom)
+        return false;
+    const RoomInfo room =
+        m_client ? m_client->roomInfo(roomId) : RoomInfo();
+    if (room.joinedMemberCount > 0
+        && room.joinedMemberCount != m_membership.joinedCount)
+        return false;
+    return rosterIsExactlyTwo(sender);
+}
+
+void CallController::acceptIncomingInvite(const CallSignal &signal,
+                                          qint64 remaining)
+{
     bool glareAnswer = false;
     bool glareVideo = false;
     if (sessionLive()) {

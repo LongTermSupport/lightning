@@ -3,6 +3,8 @@
 #include <QHash>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
+#include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 #include <QString>
 #include <QStringList>
@@ -217,6 +219,15 @@ private:
     void onLoggedOut();
 
     void handleInvite(const CallSignal &signal);
+    void acceptIncomingInvite(const CallSignal &signal, qint64 remainingMs);
+    void requestIncomingMembership(const CallSignal &signal,
+                                   qint64 remainingMs);
+    void onRoomMembersReceived(quint64 opId, const QString &roomId,
+                               const QVariantMap &snapshot);
+    void onMembershipRefreshTimeout();
+    bool rosterIsExactlyTwo(const QString &sender) const;
+    bool currentRosterIsExactlyTwo(const QString &roomId,
+                                   const QString &sender) const;
     void handleAnswer(const CallSignal &signal);
     void handleHangup(const CallSignal &signal);
     void handleReject(const CallSignal &signal);
@@ -274,6 +285,21 @@ private:
     Session m_session;
     QTimer m_lifetimeTimer;
     QTimer m_turnWaitTimer;
+    QTimer m_membershipTimer;
+    struct MembershipSnapshot {
+        bool valid = false;
+        int joinedCount = 0;
+        QSet<QString> joined;
+    };
+    struct PendingInvite {
+        bool active = false;
+        CallSignal signal;
+        qint64 deadlineMs = 0;
+    };
+    PendingInvite m_pendingInvite;
+    QString m_membershipRoom;
+    quint64 m_membershipOp = 0;
+    MembershipSnapshot m_membership;
     int m_mediaConnectionTimeoutMs = 30000;
     QStringList m_recentEnded;
     QHash<quint64, QString> m_pendingOps;
