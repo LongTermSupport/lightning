@@ -2727,7 +2727,7 @@ Item {
         auto *gridComponent = qobject_cast<QQmlComponent *>(
             expression.evaluate().value<QObject *>());
         QVERIFY2(gridComponent, qPrintable(expression.error().toString()));
-        QObject *gridObject = gridComponent->create();
+        QObject *gridObject = gridComponent->create(qmlContext(d.root));
         QVERIFY2(gridObject, qPrintable(gridComponent->errorString()));
         auto *grid = qobject_cast<QQuickItem *>(gridObject);
         QVERIFY(grid);
