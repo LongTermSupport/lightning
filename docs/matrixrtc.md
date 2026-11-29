@@ -177,10 +177,12 @@ element-call's own:
    (`transports_endpoint` in `rust/src/rtc.rs`): stable
    `GET /_matrix/client/v1/rtc/transports` answering `transports`, then the
    unstable `/_matrix/client/unstable/org.matrix.msc4143/rtc/transports`
-   answering `rtc_transports`. A non-empty answer wins.
+   answering `rtc_transports`. A usable entry wins: `type: "livekit"` with a
+   `livekit_service_url` (the JWT service). An entry with only a `url`, such as
+   `m.livekit` naming the SFU websocket, cannot mint a token and is skipped.
 2. Otherwise the account's own server's `.well-known/matrix/client`
    `org.matrix.msc4143.rtc_foci` (or `m.rtc_foci`), fetched without a token.
-   This is also the fallback when the endpoint answers with an empty list, so
+   This is also the fallback when the endpoint offers no usable entry, so
    deployments that still publish the legacy key keep working.
 3. Otherwise the focus the **existing participants advertise** in their own
    membership `foci_preferred`. This is what `focus_selection:

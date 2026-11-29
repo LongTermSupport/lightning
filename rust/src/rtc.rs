@@ -723,6 +723,13 @@ mod transports_endpoint {
     const STABLE_TRANSPORTS_KEY: &str = "transports";
     const UNSTABLE_TRANSPORTS_KEY: &str = "rtc_transports";
 
+    fn has_usable_transport(answer: &Answer) -> bool {
+        answer
+            .transports
+            .iter()
+            .any(|entry| super::parse_transport(entry).is_some())
+    }
+
     fn client_url(client: &Client, tail: &[&str]) -> Result<String, String> {
         let mut url = client.homeserver();
         url.path_segments_mut()
@@ -878,7 +885,7 @@ mod transports_endpoint {
             )
             .await
             {
-                Ok(answer) if answer.succeeded() && !answer.transports.is_empty() => {
+                Ok(answer) if answer.succeeded() && has_usable_transport(&answer) => {
                     return Ok(answer);
                 }
                 Ok(answer) if answer.succeeded() => {
@@ -896,7 +903,7 @@ mod transports_endpoint {
             }
         }
         match well_known(well_known_http, well_known_urls, timeout).await {
-            Ok(answer) if !answer.transports.is_empty() => Ok(answer),
+            Ok(answer) if has_usable_transport(&answer) => Ok(answer),
             Ok(answer) => {
                 if let Some(answer) = empty {
                     Ok(answer)
@@ -932,7 +939,7 @@ mod transports_endpoint {
         let first = fetch(http, first_url.clone(), &FOCI_KEYS, None, timeout).await;
         if let Some(fallback) = urls.get(1) {
             if !matches!(&first, Ok(answer)
-                if answer.succeeded() && !answer.transports.is_empty())
+                if answer.succeeded() && has_usable_transport(answer))
             {
                 return fetch(http, fallback.clone(), &FOCI_KEYS, None, timeout)
                     .await;
@@ -5613,6 +5620,12 @@ mod tests {
         {"type":"livekit","livekit_service_url":"https://sfu.example.org"}]}"#;
     const WELL_KNOWN_TRANSPORT: &str = r#"{"m.rtc_foci":[
         {"type":"livekit","livekit_service_url":"https://sfu.example.org"}]}"#;
+    const REAL_SYNAPSE_TRANSPORT: &str = r#"{"transports":[
+        {"type":"m.livekit","url":"wss://livekit.smetonis.net/livekit/sfu"},
+        {"type":"livekit","url":"wss://livekit.smetonis.net/livekit/sfu",
+         "livekit_service_url":"https://livekit.smetonis.net/livekit/jwt"}]}"#;
+    const SFU_URL_ONLY_TRANSPORT: &str = r#"{"transports":[
+        {"type":"m.livekit","url":"wss://livekit.smetonis.net/livekit/sfu"}]}"#;
 
     #[derive(Clone, Copy)]
     struct Reply {
@@ -5768,7 +5781,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_stable_transports_endpoint_answer_needs_no_well_known() {
+    async fn transport_discovery_stable_endpoint_needs_no_well_known() {
         let server = discovery_server(vec![
             (STABLE_TRANSPORTS_PATH, Reply::ok(STABLE_TRANSPORT)),
             (UNSTABLE_TRANSPORTS_PATH, Reply::not_found()),
@@ -5792,7 +5805,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_unstable_transports_endpoint_answer_needs_no_well_known() {
+    async fn transport_discovery_unstable_endpoint_needs_no_well_known() {
         let server = discovery_server(vec![
             (STABLE_TRANSPORTS_PATH, Reply::not_found()),
             (UNSTABLE_TRANSPORTS_PATH, Reply::ok(UNSTABLE_TRANSPORT)),
@@ -5818,7 +5831,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_endpoint_answer_wins_over_the_well_known_foci() {
+    async fn transport_discovery_endpoint_wins_over_well_known() {
         let server = discovery_server(vec![
             (STABLE_TRANSPORTS_PATH, Reply::ok(STABLE_TRANSPORT)),
             (WELL_KNOWN_PATH, Reply::ok(WELL_KNOWN_TRANSPORT)),
@@ -5833,7 +5846,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_absent_endpoint_falls_back_to_the_well_known_foci() {
+    async fn transport_discovery_absent_endpoint_falls_back_to_well_known() {
         let server = discovery_server(vec![
             (STABLE_TRANSPORTS_PATH, Reply::not_found()),
             (UNSTABLE_TRANSPORTS_PATH, Reply::unrecognized()),
@@ -5854,7 +5867,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_empty_endpoint_answer_falls_back_to_the_well_known_foci() {
+    async fn transport_discovery_empty_endpoint_falls_back_to_well_known() {
         let server = discovery_server(vec![
             (STABLE_TRANSPORTS_PATH, Reply::ok(r#"{"transports":[]}"#)),
             (UNSTABLE_TRANSPORTS_PATH, Reply::not_found()),
@@ -5868,6 +5881,52 @@ mod tests {
         assert!(!head_for(&server, UNSTABLE_TRANSPORTS_PATH).is_empty());
         assert!(!head_for(&server, WELL_KNOWN_PATH).is_empty(),
                 "a dual deployment must keep using its well-known focus");
+    }
+
+    #[tokio::test]
+    async fn transport_discovery_livekit_jwt_entry_wins_over_m_livekit_url() {
+        let server = discovery_server(vec![
+            (STABLE_TRANSPORTS_PATH, Reply::ok(REAL_SYNAPSE_TRANSPORT)),
+            (WELL_KNOWN_PATH, Reply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let answer = discover_with(&server)
+            .await
+            .expect("the endpoint answered");
+        let found: Vec<LivekitTransport> = answer
+            .transports
+            .iter()
+            .filter_map(parse_transport)
+            .collect();
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].service_url,
+            "https://livekit.smetonis.net/livekit/jwt",
+            "only the livekit entry with a JWT service is usable"
+        );
+        assert!(head_for(&server, WELL_KNOWN_PATH).is_empty(),
+                "a usable endpoint entry must not be overridden");
+    }
+
+    #[tokio::test]
+    async fn transport_discovery_unusable_endpoint_falls_back_to_well_known() {
+        let server = discovery_server(vec![
+            (STABLE_TRANSPORTS_PATH, Reply::ok(SFU_URL_ONLY_TRANSPORT)),
+            (UNSTABLE_TRANSPORTS_PATH, Reply::not_found()),
+            (WELL_KNOWN_PATH, Reply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let answer = discover_with(&server)
+            .await
+            .expect("the well-known answered");
+        let found: Vec<LivekitTransport> = answer
+            .transports
+            .iter()
+            .filter_map(parse_transport)
+            .collect();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].service_url, "https://sfu.example.org");
+        assert!(!head_for(&server, STABLE_TRANSPORTS_PATH).is_empty());
+        assert!(!head_for(&server, WELL_KNOWN_PATH).is_empty(),
+                "an unusable endpoint entry must fall back to the well-known");
     }
 
     #[test]
