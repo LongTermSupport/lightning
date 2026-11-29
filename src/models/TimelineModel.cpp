@@ -2572,7 +2572,9 @@ void TimelineModel::onEventRedacted(const QString &roomId, const QString &eventI
     forgetRenderedHtml(eventId);
     updateReplyIndexForRowChange(replyBefore, m_events[row]);
     const auto idx = index(row);
-    Q_EMIT dataChanged(idx, idx, { BodyRole, RedactedRole, ReactionsRole });
+    Q_EMIT dataChanged(idx, idx,
+                       { BodyRole, RedactedRole, ReactionsRole,
+                         RepliesCountRole });
     emitPresentationGroupingChanged(row - 1, row + 1);
 }
 

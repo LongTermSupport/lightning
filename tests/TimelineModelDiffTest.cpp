@@ -223,6 +223,7 @@ private Q_SLOTS:
     void replyIndexUpdatesOnAppendAndRedaction();
     void replyIndexLeavesThreadRepliesOut();
     void aChangeThatTouchesNoReplyFieldEmitsNoReplyCount();
+    void redactingATargetResignalsItsReplyCount();
     void clientSwitchDoesNotLeakSenderProfile();
     void messageActionsUseStableIdentityAndSafeMetadata();
     void staleAndInapplicableMessageActionsAreRejected();
@@ -2876,6 +2877,37 @@ void TimelineModelDiffTest::aChangeThatTouchesNoReplyFieldEmitsNoReplyCount()
              "target A must re-read its reply count");
     QVERIFY2(sawReplyCount(moved, 3),
              "target B must re-read its reply count");
+}
+
+void TimelineModelDiffTest::redactingATargetResignalsItsReplyCount()
+{
+    TimelineEvent target = makeEvent(QStringLiteral("$a"),
+                                     QStringLiteral("target A"));
+    target.sender = QStringLiteral("@me:example.org");
+    TimelineEvent reply = makeEvent(QStringLiteral("$r"),
+                                    QStringLiteral("reply to A"));
+    reply.sender = QStringLiteral("@bob:example.org");
+    reply.replyToEventId = target.eventId;
+    m_client->mirror = { target, reply };
+    Q_EMIT m_client->timelineReset(kRoom);
+    QCOMPARE(m_model->rowCount(), 2);
+    const int replyRole =
+        m_model->roleNames().key(QByteArrayLiteral("repliesCount"), -1);
+    QVERIFY2(replyRole >= 0, "the model does not expose repliesCount");
+    QCOMPARE(m_model->data(m_model->index(0), replyRole).toInt(), 1);
+
+    QSignalSpy redacted(m_model, &QAbstractItemModel::dataChanged);
+    Q_EMIT m_client->eventRedacted(kRoom, target.eventId);
+    bool signalled = false;
+    for (const auto &args : redacted) {
+        if (args.at(0).value<QModelIndex>().row() == 0
+            && args.at(2).value<QList<int>>().contains(replyRole))
+            signalled = true;
+    }
+    QVERIFY2(signalled,
+             "redacting a target must re-read its reply count");
+    QCOMPARE(m_model->data(m_model->index(0), replyRole).toInt(), 0);
+    QVERIFY(repliesFor(m_model, target.eventId).isEmpty());
 }
 
 void TimelineModelDiffTest::messageSegmentsSplitCodeBlocksAndAreComputedOnce()
