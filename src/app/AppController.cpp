@@ -88,6 +88,8 @@
 #include "storage/AppDataPaths.h"
 
 #include <QClipboard>
+#include <QCryptographicHash>
+#include <QImage>
 #include <QMimeData>
 
 #include <cstring>
@@ -125,6 +127,30 @@
 #ifdef Q_OS_MACOS
 #include <climits>
 #endif
+
+namespace {
+
+QByteArray clipboardContentHash()
+{
+    QClipboard *clipboard = QGuiApplication::clipboard();
+    if (!clipboard)
+        return {};
+    const QMimeData *mime = clipboard->mimeData();
+    if (mime && mime->hasText()) {
+        return QCryptographicHash::hash(mime->text().toUtf8(),
+                                        QCryptographicHash::Sha256);
+    }
+    const QImage image = clipboard->image();
+    if (image.isNull())
+        return {};
+    QByteArray png;
+    QBuffer buffer(&png);
+    if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "PNG"))
+        return {};
+    return QCryptographicHash::hash(png, QCryptographicHash::Sha256);
+}
+
+} // namespace
 
 Q_LOGGING_CATEGORY(lcApp, "matrix.app")
 
@@ -343,6 +369,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_roomCards    = std::make_unique<RoomCardsController>(this);
     m_moderationQueue = std::make_unique<ModerationQueueController>(this);
     m_about        = std::make_unique<AboutController>(this);
+    connect(m_about.get(), &AboutController::clipboardCopied, this,
+            &AppController::noteClipboardCopy);
     connect(m_localization.get(), &LocalizationManager::languageChanged,
             m_about.get(), &AboutController::versionSummaryChanged);
     m_qrLogin      = std::make_unique<QrLoginController>(this);
@@ -452,6 +480,87 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     primaryPane()->composer()->setDraftStore(m_draftStore.get());
     m_emojiCatalog = std::make_unique<EmojiCatalog>(m_settings.get(), this);
     m_notifications= std::make_unique<NotificationManager>(this);
+    m_appLock = std::make_unique<AppLockController>(m_settings.get(), this);
+    m_appLock->setAccountSource([this] {
+        QStringList ids = m_accounts ? m_accounts->knownUserIds() : QStringList{};
+        const QString active = m_settings->activeAccountUserId();
+        ids.removeAll(active);
+        if (!active.isEmpty())
+            ids.append(active);
+        return ids;
+    });
+    m_appLock->setAccountRemover([this](const QString &userId) {
+        removeAccount(userId);
+    });
+    m_appLock->setShortcutAllowedCheck([this](const QString &sequence) {
+        const QString action = m_shortcuts
+            ? m_shortcuts->actionForSequence(sequence) : QString{};
+        return action == QLatin1String("call.toggleMute")
+            || action == QLatin1String("call.leave")
+            || action == QLatin1String("app.lock")
+            || action == QLatin1String("app.quit");
+    });
+    connect(m_accounts.get(), &AccountManager::accountsChanged,
+            m_appLock.get(), &AppLockController::refreshAccountCount);
+    m_notifications->setAppLocked(m_appLock->locked());
+    m_tray.setLocked(m_appLock->locked());
+    connect(m_appLock.get(), &AppLockController::lockedChanged, this, [this] {
+        const bool locked = m_appLock->locked();
+        m_notifications->setAppLocked(locked);
+        m_tray.setLocked(locked);
+        if (m_mpris)
+            m_mpris->refreshMetadata();
+        if (locked) {
+            if (m_voicePlayback)
+                m_voicePlayback->pause();
+            if (m_playback)
+                m_playback->stopAll();
+            if (auto *clipboard = QGuiApplication::clipboard()) {
+                const QByteArray hash = clipboardContentHash();
+                if (m_appLock->shouldClearClipboard(hash)) {
+                    clipboard->clear();
+                    m_appLock->forgetClipboardHashes();
+                }
+            }
+        } else {
+            const QString ringingId = m_calls ? m_calls->activeCallId()
+                                              : QString{};
+            if (!ringingId.isEmpty() && m_calls
+                && m_calls->state() == CallController::State::Ringing) {
+                const QString roomId = m_calls->activeRoomId();
+                const bool rtcLane = m_calls->rtcRing();
+                m_notifications->setCallAcceptOffered(
+                    ringingId, callAcceptOffered(roomId, rtcLane), rtcLane);
+                QTimer::singleShot(0, this, [this, ringingId] {
+                    if (!m_appLock || m_appLock->locked() || !m_calls
+                        || m_calls->activeCallId() != ringingId
+                        || m_calls->state() != CallController::State::Ringing)
+                        return;
+                    const QString room = m_calls->activeRoomId();
+                    const bool rtc = m_calls->rtcRing();
+                    m_notifications->setCallAcceptOffered(
+                        ringingId, callAcceptOffered(room, rtc), rtc);
+                });
+            }
+            const AppLockController::PendingActivation pending =
+                m_appLock->takePendingActivation();
+            if (pending.valid()) {
+                Q_EMIT trayShowRequested();
+                if (m_sessionPool && !pending.accountUserId.isEmpty()
+                    && pending.accountUserId
+                        != m_settings->activeAccountUserId()) {
+                    claimCrossAccountOpen(pending.accountUserId,
+                                          pending.roomId, pending.eventId,
+                                          QString());
+                } else {
+                    routeNotificationOpen(pending.roomId, pending.eventId,
+                                          QString());
+                }
+            }
+        }
+        refreshTrayAccountLabel();
+        refreshTrayUnread();
+    });
     m_media        = std::make_unique<MediaManager>(this);
     m_crypto       = std::make_unique<CryptoManager>(this);
     m_cryptoHealth = std::make_unique<CryptoHealthModel>(this);
@@ -912,6 +1021,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     connect(m_mpris.get(), &MprisServer::raiseRequested, this,
             &AppController::trayShowRequested);
     m_mpris->setPreviewPolicy([this](const QString &roomId) {
+        if (m_appLock && m_appLock->locked())
+            return notices::kPreviewPrivate;
         return noticePreviewFor(roomId);
     });
     connect(m_settings.get(), &SettingsManager::notificationPreviewChanged,
@@ -1107,6 +1218,11 @@ AppController::AppController(Backend backend, bool screenshotDemo,
             && accountUserId != m_settings->activeAccountUserId()) {
             qCInfo(lcApp) << "notification open for another account acct="
                           << matrix::app_data::safeUserSlug(accountUserId);
+            if (m_appLock && m_appLock->locked()) {
+                m_appLock->setPendingActivation(accountUserId, roomId, eventId);
+                Q_EMIT trayShowRequested();
+                return;
+            }
             if (m_sessionPool)
                 claimCrossAccountOpen(accountUserId, roomId, eventId,
                                       threadRootId);
@@ -1900,6 +2016,15 @@ true, ringSeconds, acceptOffered,
                 if (m_calls->activeCallId() != callId)
                     return;
                 const QString roomId = m_calls->activeRoomId();
+                if (m_appLock && m_appLock->locked()) {
+                    if (!roomId.isEmpty()) {
+                        m_appLock->setPendingActivation(
+                            m_settings->activeAccountUserId(), roomId,
+                            QString());
+                    }
+                    Q_EMIT trayShowRequested();
+                    return;
+                }
                 routeNotificationOpen(roomId, QString(), QString());
                 const bool rtcLane = m_calls->rtcRing();
                 const bool ok = rtcLane
@@ -5291,6 +5416,8 @@ void AppController::applyControlPalette(const QVariantMap &roles)
 bool AppController::callAcceptOffered(const QString &roomId,
                                       bool rtcLane) const
 {
+    if (m_appLock && m_appLock->locked())
+        return false;
     if (roomId.isEmpty())
         return false;
     if (!rtcLane) {
@@ -5390,7 +5517,7 @@ NotificationManager::Context AppController::notificationContextFor(
 
 int AppController::noticePreviewFor(const QString &roomId) const
 {
-    if (!m_settings)
+    if (!m_settings || (m_appLock && m_appLock->locked()))
         return notices::kPreviewPrivate;
     const RoomInfo info =
         (m_client && !roomId.isEmpty()) ? m_client->roomInfo(roomId)
@@ -5532,6 +5659,12 @@ void AppController::routeNotificationOpen(const QString &roomId,
                                           const QString &eventId,
                                           const QString &threadRootId)
 {
+    if (m_appLock && m_appLock->locked()) {
+        m_appLock->setPendingActivation(m_settings->activeAccountUserId(),
+                                        roomId, eventId);
+        Q_EMIT trayShowRequested();
+        return;
+    }
     // A notification click must open the room, not merely select it: only
     // openRoom() starts the live SDK timeline, and openRoom() skips that once
     // currentRoomId already matches.
@@ -6267,6 +6400,7 @@ void AppController::copyImageBytesToClipboard(const QString &mediaKey,
         mime->setImageData(image);
     mime->setData(identified, bytes);
     guiApp->clipboard()->setMimeData(mime);
+    noteClipboardCopy();
     Q_EMIT copyImageFinished(true, QString());
 }
 
@@ -7058,6 +7192,44 @@ void AppController::copySessionDiagnostics()
 {
     if (auto *clipboard = QGuiApplication::clipboard())
         clipboard->setText(sessionDiagnosticsText());
+    noteClipboardCopy();
+}
+
+void AppController::noteClipboardCopy()
+{
+    if (m_appLock)
+        m_appLock->rememberClipboardHash(clipboardContentHash());
+}
+
+void AppController::closeTransientPopupsForLock(QObject *window)
+{
+    m_lockHiddenPopups.clear();
+    if (!window)
+        return;
+    const QList<QObject *> objects = window->findChildren<QObject *>();
+    for (QObject *object : objects) {
+        if (!object->inherits("QQuickPopup")
+            || !object->property("visible").toBool())
+            continue;
+        if (object->property("lockPreserveDraft").toBool()) {
+            object->setProperty("lockHidden", true);
+            object->setProperty("visible", false);
+            m_lockHiddenPopups.append(object);
+        } else {
+            QMetaObject::invokeMethod(object, "close", Qt::DirectConnection);
+        }
+    }
+}
+
+void AppController::reopenTransientPopupsAfterUnlock()
+{
+    for (const QPointer<QObject> &object : std::as_const(m_lockHiddenPopups)) {
+        if (!object)
+            continue;
+        object->setProperty("visible", true);
+        object->setProperty("lockHidden", false);
+    }
+    m_lockHiddenPopups.clear();
 }
 
 void AppController::setLocalRustResetRequired(bool required)
@@ -7294,6 +7466,10 @@ void AppController::refreshTrayAccountLabel()
 {
     if (!m_tray.enabled())
         return;
+    if (m_appLock && m_appLock->locked()) {
+        m_tray.setAccountLabel(QString());
+        return;
+    }
     const QString displayName = m_accounts && !m_lastSessionUserId.isEmpty()
         ? m_accounts->account(m_lastSessionUserId)
               .value(QStringLiteral("displayName")).toString()

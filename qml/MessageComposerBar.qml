@@ -2892,7 +2892,11 @@ Item {
                             AppMenuItem {
                                 text: qsTr("Copy")
                                 enabled: root.activeEditor().selectedText.length > 0
-                                onTriggered: root.activeEditor().copy()
+                                onTriggered: {
+                                    root.activeEditor().copy()
+                                    if (typeof app !== "undefined" && typeof app.noteClipboardCopy === "function")
+                                        app.noteClipboardCopy()
+                                }
                             }
                             AppMenuItem {
                                 objectName: "composerPasteItem"
