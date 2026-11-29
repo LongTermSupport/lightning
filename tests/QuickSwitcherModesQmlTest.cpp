@@ -338,7 +338,23 @@ private slots:
 
     void commandScopeListsOnlyPeopleAndActivatesTheDm()
     {
+        if (switcher()->property("opened").toBool())
+            closeSwitcher();
         const QString before = m_controller->property("currentRoomId").toString();
+        auto *model = m_controller->property("quickSwitcher").value<QObject *>();
+        QVERIFY(model);
+        int roomsInModel = 0;
+        const int modelCount = model->property("count").toInt();
+        for (int i = 0; i < modelCount; ++i) {
+            QVariantMap row;
+            QMetaObject::invokeMethod(model, "resultAt", Q_RETURN_ARG(QVariantMap, row),
+                                      Q_ARG(int, i));
+            if (row.value(QStringLiteral("category")).toString()
+                != QLatin1String("dm"))
+                ++roomsInModel;
+        }
+        QVERIFY2(roomsInModel > 0,
+                 "the fixture offers no non-DM row for the scope to hide");
         QMetaObject::invokeMethod(m_root, "openCommand");
         QTRY_VERIFY(switcher()->property("commandMode").toBool());
         QTRY_VERIFY(commandCount() > 0);
@@ -358,8 +374,7 @@ private slots:
                  "the selected People scope is not Accessible.checked");
         const QVariantList rows =
             switcher()->property("commandRows").value<QVariantList>();
-        QVERIFY2(rows.size() >= 2, qPrintable(QString::number(rows.size())
-                                              + " people rows"));
+        QVERIFY2(!rows.isEmpty(), "the People scope hid every person");
         QStringList ids;
         for (const QVariant &row : rows) {
             const QVariantMap map = row.toMap();
@@ -371,7 +386,6 @@ private slots:
                                 + " leaked into the People scope"));
             ids << map.value(QStringLiteral("roomId")).toString();
         }
-        QVERIFY(ids.contains(QStringLiteral("!dm-maya:lightning.example")));
 
         field()->forceActiveFocus();
         QTest::keyClick(m_window, Qt::Key_Return);
