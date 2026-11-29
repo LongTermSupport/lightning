@@ -942,10 +942,12 @@ AppController::AppController(Backend backend, bool screenshotDemo,
         // chose to keep. The bridge dedups in-flight fetches by key, so one
         // signal may have to service both a copy and a star claim: no early
         // return between the two branches.
-        const bool wasCopy = m_pendingCopyKeys.remove(mediaKey);
+        const QList<quint64> copyRequests =
+            m_pendingCopyRequests.values(mediaKey);
+        m_pendingCopyRequests.remove(mediaKey);
         const bool wasStar = m_pendingStarKeys.remove(mediaKey);
-        if (wasCopy)
-            copyImageBytesToClipboard(mediaKey, ok, bytes, category);
+        if (!copyRequests.isEmpty())
+            copyImageBytesToClipboard(copyRequests, ok, bytes, category);
         if (!wasStar)
             return;
         if (ok)
@@ -5915,23 +5917,28 @@ void AppController::reloadCurrentRoomTimeline(int limit)
 #endif
 }
 
-void AppController::copyImageToClipboard(const QString &mediaKey)
+quint64 AppController::copyImageToClipboard(const QString &mediaKey)
 {
     if (mediaKey.isEmpty() || !m_mediaBridge)
-        return;
-    m_pendingCopyKeys.insert(mediaKey);
+        return 0;
+    const quint64 requestId = ++m_nextCopyRequestId;
+    m_pendingCopyRequests.insert(mediaKey, requestId);
     m_mediaBridge->fetchFullForStar(mediaKey);
+    return requestId;
 }
 
-void AppController::copyImageBytesToClipboard(const QString &mediaKey,
+void AppController::copyImageBytesToClipboard(const QList<quint64> &requestIds,
                                               bool ok,
                                               const QByteArray &bytes,
                                               const QString &category)
 {
-    Q_UNUSED(mediaKey);
+    const auto report = [this, &requestIds](bool succeeded,
+                                            const QString &message) {
+        for (quint64 requestId : requestIds)
+            Q_EMIT copyImageFinished(succeeded, message, requestId);
+    };
     if (!ok || bytes.isEmpty()) {
-        Q_EMIT copyImageFinished(false, tr("Couldn't load the image (%1).")
-                                            .arg(category));
+        report(false, tr("Couldn't load the image (%1).").arg(category));
         return;
     }
     // Identify by magic bytes, never a claimed MIME, using the signatures
@@ -5957,7 +5964,7 @@ void AppController::copyImageBytesToClipboard(const QString &mediaKey,
              || starts("\xff\x0a", 2))
         identified = QStringLiteral("image/jxl");
     if (identified.isEmpty()) {
-        Q_EMIT copyImageFinished(false, tr("This isn't a copyable image."));
+        report(false, tr("This isn't a copyable image."));
         return;
     }
     QByteArray decodeBytes = bytes;
@@ -5972,13 +5979,13 @@ void AppController::copyImageBytesToClipboard(const QString &mediaKey,
         == reader.size();
     const QImage image = decodeInFull ? reader.read() : QImage();
     if (decodeInFull && image.isNull()) {
-        Q_EMIT copyImageFinished(false, tr("Couldn't decode the image."));
+        report(false, tr("Couldn't decode the image."));
         return;
     }
     auto *guiApp =
         qobject_cast<QGuiApplication *>(QCoreApplication::instance());
     if (!guiApp) {
-        Q_EMIT copyImageFinished(false, tr("Clipboard unavailable."));
+        report(false, tr("Clipboard unavailable."));
         return;
     }
     auto *mime = new QMimeData;
@@ -5986,7 +5993,7 @@ void AppController::copyImageBytesToClipboard(const QString &mediaKey,
         mime->setImageData(image);
     mime->setData(identified, bytes);
     guiApp->clipboard()->setMimeData(mime);
-    Q_EMIT copyImageFinished(true, QString());
+    report(true, QString());
 }
 
 void AppController::starChatGif(const QString &mediaKey)
@@ -7228,7 +7235,7 @@ void AppController::clearCrossAccountCaches()
     // MediaBridge::clear() drops in-flight requests without a terminal
     // emission, so the claim sets would otherwise strand their keys.
     m_pendingStarKeys.clear();
-    m_pendingCopyKeys.clear();
+    m_pendingCopyRequests.clear();
     m_notifications->clearPendingFor(QString());
     m_notifications->setAccountUserId(QString());
     m_inviteNotices.clear();

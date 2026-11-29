@@ -645,7 +645,7 @@ private:
     void applyStrictDeviceTrust();
     void applyKeepMediaOnDevice();
     bool notificationActionIsForCurrentAccount(const QString &accountUserId);
-    void copyImageBytesToClipboard(const QString &mediaKey, bool ok,
+    void copyImageBytesToClipboard(const QList<quint64> &requestIds, bool ok,
                                    const QByteArray &bytes,
                                    const QString &category);
 
@@ -905,7 +905,7 @@ public:
     { m_inputIdleMs = std::move(probe); }
     bool idleLiveTrimArmed() const { return m_idleLiveTrimTimer.isActive(); }
 
-    Q_INVOKABLE void copyImageToClipboard(const QString &mediaKey);
+    Q_INVOKABLE quint64 copyImageToClipboard(const QString &mediaKey);
     Q_INVOKABLE void starChatGif(const QString &mediaKey);
     Q_INVOKABLE bool isChatGifStarred(const QString &mediaKey) const;
     Q_INVOKABLE void unstarChatGif(const QString &mediaKey);
@@ -1040,7 +1040,7 @@ Q_SIGNALS:
     void sessionDevicesChanged();
     void activeRoomAtLatestChanged();
     void activeRoomHydratingChanged();
-    void copyImageFinished(bool ok, const QString &message);
+    void copyImageFinished(bool ok, const QString &message, quint64 requestId);
     void jumpToDateFinished(quint64 opId, bool ok, const QString &category);
     void notificationOpenRequested(const QString &roomId,
                                    const QString &eventId,
@@ -1430,7 +1430,8 @@ private:
     std::unique_ptr<ForwardController> m_forward;
     std::unique_ptr<BulkRedactionController> m_bulkRedaction;
     QSet<QString> m_pendingStarKeys;
-    QSet<QString> m_pendingCopyKeys;
+    QMultiHash<QString, quint64> m_pendingCopyRequests;
+    quint64 m_nextCopyRequestId = 0;
     std::unique_ptr<RoomInfoController> m_roomInfo;
     std::unique_ptr<SpaceModerationController> m_spaceModeration;
     std::unique_ptr<RoomClosureController> m_roomClosure;

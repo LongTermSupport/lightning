@@ -324,6 +324,85 @@ private Q_SLOTS:
         QCOMPARE(mime->data(QStringLiteral("image/png")), png);
     }
 
+    void copyCompletionNamesTheRequestThatStartedIt()
+    {
+        FakeClient fake;
+        AppController app(AppController::MockBackend);
+        FakeSecretStore secrets;
+        app.settings()->setSecretStore(&secrets);
+        app.settings()->saveSession(kHsOne, kAlice,
+                                    QStringLiteral("ALICEDEV"),
+                                    QStringLiteral("alice-token-fixture"));
+        app.switchToAccount(kAlice);
+        QTRY_VERIFY(!app.accountSwitching());
+        app.mediaBridge()->setClient(&fake);
+
+        QImage pixel(1, 1, QImage::Format_ARGB32);
+        pixel.fill(Qt::green);
+        QByteArray png;
+        {
+            QBuffer buffer(&png);
+            buffer.open(QIODevice::WriteOnly);
+            QVERIFY(pixel.save(&buffer, "PNG"));
+        }
+
+        QSignalSpy copied(&app, &AppController::copyImageFinished);
+        app.copyImageToClipboard(QStringLiteral("mk-first"));
+        app.copyImageToClipboard(QStringLiteral("mk-second"));
+        QCOMPARE(fake.fetches.size(), 2);
+        for (const auto &fetch : fake.fetches)
+            fake.succeed(fetch.opId, png);
+        QCoreApplication::processEvents();
+
+        QTRY_COMPARE(copied.count(), 2);
+        QCOMPARE(copied.at(0).count(), 3);
+        QCOMPARE(copied.at(1).count(), 3);
+        const quint64 first = copied.at(0).at(2).toULongLong();
+        const quint64 second = copied.at(1).at(2).toULongLong();
+        QVERIFY(first != 0);
+        QVERIFY(second != 0);
+        QVERIFY(first != second);
+    }
+
+    void twoCopiesOfOneImageEachGetTheirOwnCompletion()
+    {
+        FakeClient fake;
+        AppController app(AppController::MockBackend);
+        FakeSecretStore secrets;
+        app.settings()->setSecretStore(&secrets);
+        app.settings()->saveSession(kHsOne, kAlice,
+                                    QStringLiteral("ALICEDEV"),
+                                    QStringLiteral("alice-token-fixture"));
+        app.switchToAccount(kAlice);
+        QTRY_VERIFY(!app.accountSwitching());
+        app.mediaBridge()->setClient(&fake);
+
+        QImage pixel(1, 1, QImage::Format_ARGB32);
+        pixel.fill(Qt::yellow);
+        QByteArray png;
+        {
+            QBuffer buffer(&png);
+            buffer.open(QIODevice::WriteOnly);
+            QVERIFY(pixel.save(&buffer, "PNG"));
+        }
+
+        QSignalSpy copied(&app, &AppController::copyImageFinished);
+        app.copyImageToClipboard(QStringLiteral("mk-twice"));
+        app.copyImageToClipboard(QStringLiteral("mk-twice"));
+        QCOMPARE(fake.fetches.size(), 1);
+        fake.succeed(fake.fetches.first().opId, png);
+        QCoreApplication::processEvents();
+
+        QTRY_COMPARE(copied.count(), 2);
+        QCOMPARE(copied.at(0).count(), 3);
+        QCOMPARE(copied.at(1).count(), 3);
+        const quint64 first = copied.at(0).at(2).toULongLong();
+        const quint64 second = copied.at(1).at(2).toULongLong();
+        QVERIFY(first != 0);
+        QVERIFY(second != 0);
+        QVERIFY(first != second);
+    }
+
     void copyingARotatedPhotoPutsItUprightOnTheClipboard()
     {
         FakeClient fake;
