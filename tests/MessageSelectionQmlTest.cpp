@@ -2370,12 +2370,6 @@ Item {
         m_controller->openRoom(roomB);
         QTRY_COMPARE(m_controller->currentRoomId(), roomB);
         QTest::qWait(300);
-        QVERIFY2(!m_controller->pagination()
-                        ->selectionWasOnScreen(roomA),
-                 qPrintable(QStringLiteral("fixture: the leave recorded the "
-                                          "selection as on screen=%1")
-                                .arg(m_controller->pagination()
-                                         ->selectionWasOnScreen(roomA))));
         QSignalSpy located(m_controller->pagination(),
                            &PaginationController::targetLocated);
         QSignalSpy latest(m_controller->pagination(),

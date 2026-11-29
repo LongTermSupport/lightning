@@ -153,22 +153,16 @@ Rectangle {
     property string selectionRoomId: ""
     property string pendingReturnSelection: ""
     property bool restoredSelectionOutline: false
-    // Cached for the leave snapshot: the model is already gone from the view by
-    // the time currentRoomIdChanged fires.
-    property bool selectionOnScreen: false
-    property string selectionOnScreenId: ""
-    function noteSelectionOnScreen() {
+    // The room switch reloads the timeline before currentRoomIdChanged fires,
+    // so the leave snapshot is taken while the old model is still in place.
+    function rememberSelectionOnScreen() {
         var id = root.keyboardSelectedEventId !== ""
                  ? root.keyboardSelectedEventId : root.resumeSelectedEventId
-        var visible = false
-        if (id !== "" && root.selectionRoomId !== ""
-                && root.selectionRoomId === app.currentRoomId)
-            visible = timeline.messageIntersectsViewport(
-                          timeline.viewRowForStableId(id))
-        if (root.selectionOnScreenId !== id || root.selectionOnScreen !== visible) {
-            root.selectionOnScreenId = id
-            root.selectionOnScreen = visible
-        }
+        if (id === "" || root.selectionRoomId === "")
+            return
+        app.pagination.setSelectionOnScreen(root.selectionRoomId,
+            timeline.messageIntersectsViewport(
+                timeline.viewRowForStableId(id)))
     }
     function rememberSelection() {
         var id = root.keyboardSelectedEventId !== ""
@@ -176,7 +170,6 @@ Rectangle {
         if (id !== "" && root.selectionRoomId !== ""
                 && root.selectionRoomId === app.currentRoomId)
             app.pagination.saveSelection(root.selectionRoomId, id)
-        root.noteSelectionOnScreen()
     }
     property string rangeAnchorEventId: ""
     property bool extendingRange: false
@@ -253,15 +246,7 @@ Rectangle {
     Connections {
         target: app
         function onCurrentRoomIdChanged() {
-            var leavingSelection = root.keyboardSelectedEventId !== ""
-                    ? root.keyboardSelectedEventId : root.resumeSelectedEventId
-            if (leavingSelection !== "" && root.selectionRoomId !== ""
-                    && root.selectionOnScreenId === leavingSelection)
-                app.pagination.setSelectionOnScreen(root.selectionRoomId,
-                                                    root.selectionOnScreen)
             root.selectionRoomId = ""
-            root.selectionOnScreen = false
-            root.selectionOnScreenId = ""
             root.restoredSelectionOutline = false
             root.keyboardSelectedEventId = ""
             root.resumeSelectedEventId = ""
@@ -287,6 +272,9 @@ Rectangle {
     property bool selectionAfterTrim: false
     Connections {
         target: app.timeline
+        function onModelAboutToBeReset() {
+            root.rememberSelectionOnScreen()
+        }
         function onModelReset() {
             if (!root.selectionAfterTrim)
                 return
@@ -2535,7 +2523,6 @@ Rectangle {
                     onTriggered: timeline.updateVisibleRowRange()
                 }
                 function updateVisibleRowRange() {
-                    root.noteSelectionOnScreen()
                     if (count <= 0) {
                         visibleFirstRow = 0
                         visibleLastRow = -1
