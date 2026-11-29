@@ -1607,11 +1607,11 @@ private Q_SLOTS:
         const auto storedShare = [&] {
             return controller.settings()->property("threadRootBodyHeight").toInt();
         };
-        const qreal shortHeight = scroll->height();
-        QVERIFY2(shortHeight > 0
-                     && shortHeight < root->property("rootBodyReplyBound").toReal(),
-                 qPrintable(QStringLiteral("the short root is drawn at %1 px")
-                                .arg(shortHeight)));
+        QTRY_VERIFY2(scroll->height() > 0
+                         && scroll->height()
+                            < root->property("rootBodyReplyBound").toReal(),
+                     qPrintable(QStringLiteral("the short root is drawn at %1 px")
+                                    .arg(scroll->height())));
 
         handle->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(&window, Qt::Key_Up);
