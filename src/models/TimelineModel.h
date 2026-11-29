@@ -175,6 +175,7 @@ public:
         TooLateToCancelRole,
         ImageGridIndexRole,
         ImageGridItemsRole,
+        RepliesCountRole,
     };
 
     explicit TimelineModel(QObject *parent = nullptr);
@@ -270,6 +271,8 @@ public:
                                              const QString &firstTail = {},
                                              const QString &lastHead = {}) const;
     Q_INVOKABLE QString replyPreviewForEvent(const QString &eventId) const;
+    // Loaded rich replies to eventId, not m.thread replies, in timeline order.
+    Q_INVOKABLE QVariantList repliesForEvent(const QString &eventId) const;
     Q_INVOKABLE QString mediaKeyForEvent(const QString &eventId) const;
     void setInlineImageAspect(std::function<double(const QString &source)> aspect);
     void setInlineImageResolver(
@@ -511,6 +514,11 @@ private:
     QString m_latestCallEventId;
     QHash<QString, int> m_threadReplyCounts;
     void rebuildThreadReplyIndex();
+    // Target event id -> loaded rich-reply event ids, excluding thread replies.
+    QHash<QString, QStringList> m_repliesByTarget;
+    void rebuildReplyIndex();
+    void refreshReplyCountFor(const QString &targetEventId);
+    void notifyReplyCountsChanged();
     QHash<QString, QString> m_senderAvatarIndex;
     QHash<QString, QString> m_senderNameIndex;
     void noteSenderProfile(const TimelineEvent &event);
