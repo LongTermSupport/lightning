@@ -346,8 +346,13 @@ public:
     int pollEndsForTest() const { return m_pollEnds; }
     int pollBackgroundEndsForTest() const { return m_pollBackgroundEnds; }
     void setEndPollInBackgroundResultForTest(bool ok) { m_backgroundPollEndFails = !ok; }
-    bool endPollInBackground(const QString &roomId,
-                             const QString &pollStartEventId) override;
+    void deferPollEndInBackgroundForTest(bool defer) { m_deferPollEndInBackground = defer; }
+    QString lastPollEndTransactionForTest() const { return m_lastPollEndTxn; }
+    quint64 lastPollEndOpForTest() const { return m_lastPollEndOp; }
+    quint64 endPollInBackground(const QString &roomId,
+                                const QString &pollStartEventId,
+                                const QString &transactionId) override;
+    void finishPollEndInBackgroundForTest(quint64 opId, bool ok);
     void endPoll(const QString &roomId, const QString &threadRootId,
                  const QString &pollStartEventId) override;
     void setPaginationDelayForTest(int ms) { m_paginationDelayMs = ms; }
@@ -412,6 +417,16 @@ private:
     int m_pollEnds = 0;
     int m_pollBackgroundEnds = 0;
     bool m_backgroundPollEndFails = false;
+    bool m_deferPollEndInBackground = false;
+    QString m_lastPollEndTxn;
+    quint64 m_lastPollEndOp = 0;
+    struct PendingPollEnd {
+        quint64 opId = 0;
+        QString roomId;
+        QString eventId;
+        bool ok = true;
+    };
+    QList<PendingPollEnd> m_pendingPollEnds;
     QHash<QString, QVariantMap> m_pollVotersForTest;
     QString m_lastPollThreadRoot;
     QString m_lastThreadSendBody;

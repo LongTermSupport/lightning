@@ -2847,14 +2847,54 @@ void MockMatrixClient::endPoll(const QString &roomId,
     }
 }
 
-bool MockMatrixClient::endPollInBackground(const QString &roomId,
-                                           const QString &pollStartEventId)
+quint64 MockMatrixClient::endPollInBackground(const QString &roomId,
+                                              const QString &pollStartEventId,
+                                              const QString &transactionId)
 {
     if (m_backgroundPollEndFails)
-        return false;
+        return 0;
+    const quint64 op = ++m_mediaOpCounter;
+    m_lastPollEndOp = op;
+    m_lastPollEndTxn = transactionId;
     ++m_pollBackgroundEnds;
-    endPoll(roomId, QString(), pollStartEventId);
-    return true;
+    if (m_deferPollEndInBackground) {
+        m_pendingPollEnds.append({op, roomId, pollStartEventId, true});
+        return op;
+    }
+    QTimer::singleShot(0, this, [this, op, roomId, pollStartEventId] {
+        endPoll(roomId, QString(), pollStartEventId);
+        Q_EMIT pollEndBackgroundFinished(op, roomId, pollStartEventId, true);
+    });
+    return op;
+}
+
+void MockMatrixClient::finishPollEndInBackgroundForTest(quint64 opId, bool ok)
+{
+    int at = -1;
+    QString roomId;
+    QString eventId;
+    for (int i = 0; i < m_pendingPollEnds.size(); ++i) {
+        if (m_pendingPollEnds.at(i).opId == opId) {
+            at = i;
+            roomId = m_pendingPollEnds.at(i).roomId;
+            eventId = m_pendingPollEnds.at(i).eventId;
+            break;
+        }
+    }
+    if (at < 0) {
+        for (int i = m_pendingPollEnds.size() - 1; i >= 0; --i) {
+            if (m_pendingPollEnds.at(i).opId == opId) {
+                at = i;
+                break;
+            }
+        }
+    }
+    if (at < 0)
+        return;
+    m_pendingPollEnds.removeAt(at);
+    if (ok)
+        endPoll(roomId, QString(), eventId);
+    Q_EMIT pollEndBackgroundFinished(opId, roomId, eventId, ok);
 }
 
 QVariantMap MockMatrixClient::pollVoters(const QString &roomId,

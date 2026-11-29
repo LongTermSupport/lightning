@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTimer>
+#include <QUuid>
 
 #include <algorithm>
 
@@ -60,6 +61,22 @@ void PollCloseController::setClient(MatrixClient *client)
             sweep();
             checkDue();
         });
+        connect(m_client, &MatrixClient::pollEndBackgroundFinished, this,
+                [this](quint64 opId, const QString &roomId,
+                       const QString &eventId, bool ok) {
+                    m_dispatchOps.remove(opId);
+                    if (!ok) {
+                        arm();
+                        return;
+                    }
+                    for (int i = 0; i < m_entries.size(); ++i) {
+                        if (m_entries.at(i).roomId == roomId
+                            && m_entries.at(i).eventId == eventId) {
+                            removeAt(i);
+                            return;
+                        }
+                    }
+                });
     }
 }
 
@@ -73,6 +90,8 @@ void PollCloseController::setActiveUser(const QString &userId)
     if (m_userId == userId)
         return;
     m_userId = userId;
+    m_pending.clear();
+    m_dispatchOps.clear();
     reload();
 }
 
@@ -95,7 +114,8 @@ void PollCloseController::reload()
             const QJsonObject o = v.toObject();
             Entry e{o.value(QStringLiteral("room")).toString(),
                     o.value(QStringLiteral("event")).toString(),
-                    static_cast<qint64>(o.value(QStringLiteral("closeAtMs")).toDouble())};
+                    static_cast<qint64>(o.value(QStringLiteral("closeAtMs")).toDouble()),
+                    o.value(QStringLiteral("dispatch")).toString()};
             if (e.roomId.startsWith(QLatin1Char('!')) && e.eventId.startsWith(QLatin1Char('$'))
                 && e.closeAtMs > 0
                 && std::none_of(m_entries.cbegin(), m_entries.cend(),
@@ -119,7 +139,8 @@ void PollCloseController::persist()
     for (const Entry &e : std::as_const(m_entries)) {
         rows.append(QJsonObject{{QStringLiteral("room"), e.roomId},
                                 {QStringLiteral("event"), e.eventId},
-                                {QStringLiteral("closeAtMs"), static_cast<double>(e.closeAtMs)}});
+                                {QStringLiteral("closeAtMs"), static_cast<double>(e.closeAtMs)},
+                                {QStringLiteral("dispatch"), e.dispatchId}});
     }
     m_settings->setPollCloseSchedule(
         m_userId, QString::fromUtf8(QJsonDocument(rows).toJson(QJsonDocument::Compact)));
@@ -143,7 +164,7 @@ void PollCloseController::schedule(const QString &roomId, const QString &eventId
     }
     if (m_entries.size() >= kMaxEntries)
         m_entries.removeFirst();
-    m_entries.append({roomId, eventId, closeAtMs});
+    m_entries.append({roomId, eventId, closeAtMs, QString()});
     persist();
     ++m_revision;
     Q_EMIT changed();
@@ -156,7 +177,9 @@ void PollCloseController::schedulePending(const QString &roomId,
     if (!roomId.startsWith(QLatin1Char('!')) || question.trimmed().isEmpty()
         || closeAtMs <= 0)
         return;
-    m_pending.append({roomId, question, closeAtMs});
+    const QString owner = m_client && !m_client->currentUserId().isEmpty()
+        ? m_client->currentUserId() : m_userId;
+    m_pending.append({roomId, question, closeAtMs, owner});
     if (m_pending.size() > 20)
         m_pending.removeFirst();
 }
@@ -175,6 +198,13 @@ void PollCloseController::removeAt(int index)
 {
     if (index < 0 || index >= m_entries.size())
         return;
+    const QString key = keyOf(m_entries.at(index).roomId, m_entries.at(index).eventId);
+    for (auto it = m_dispatchOps.begin(); it != m_dispatchOps.end();) {
+        if (it.value() == key)
+            it = m_dispatchOps.erase(it);
+        else
+            ++it;
+    }
     m_entries.removeAt(index);
     persist();
     ++m_revision;
@@ -196,7 +226,8 @@ QVariantList PollCloseController::entries() const
     for (const Entry &e : m_entries)
         out.append(QVariantMap{{QStringLiteral("room"), e.roomId},
                                {QStringLiteral("event"), e.eventId},
-                               {QStringLiteral("closeAtMs"), e.closeAtMs}});
+                               {QStringLiteral("closeAtMs"), e.closeAtMs},
+                               {QStringLiteral("dispatch"), e.dispatchId}});
     return out;
 }
 
@@ -266,10 +297,19 @@ void PollCloseController::checkDue()
             changedEntries = true;
             continue;
         }
-        if (m_client->endPollInBackground(e.roomId, e.eventId)) {
-            m_entries.removeAt(i);
-            changedEntries = true;
-        }
+        if (m_dispatchOps.values().contains(keyOf(e.roomId, e.eventId)))
+            continue;
+        Entry &entry = m_entries[i];
+        if (entry.dispatchId.isEmpty())
+            entry.dispatchId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString key = entry.dispatchId;
+        const QString roomId = entry.roomId;
+        const QString eventId = entry.eventId;
+        persist();
+        const quint64 op = m_client->endPollInBackground(
+            roomId, eventId, key);
+        if (op != 0)
+            m_dispatchOps.insert(op, keyOf(roomId, eventId));
     }
     if (changedEntries) {
         persist();
@@ -287,7 +327,8 @@ void PollCloseController::observe(const QString &roomId, const TimelineEvent &ev
     if (m_client && event.sender == m_client->currentUserId()) {
         for (int i = 0; i < m_pending.size(); ++i) {
             const Pending p = m_pending.at(i);
-            if (p.roomId == roomId && p.question == event.pollQuestion) {
+            if (p.roomId == roomId && p.question == event.pollQuestion
+                && (p.userId.isEmpty() || p.userId == event.sender)) {
                 m_pending.removeAt(i);
                 schedule(roomId, event.eventId, p.closeAtMs);
                 return;

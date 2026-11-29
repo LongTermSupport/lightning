@@ -360,14 +360,17 @@ public:
         Q_UNUSED(threadRootId);
         Q_UNUSED(pollStartEventId);
     }
-    // Ends a poll without needing the room's active timeline. True once the
-    // client accepted the send; it is best effort, not a server guarantee.
-    virtual bool endPollInBackground(const QString &roomId,
-                                     const QString &pollStartEventId)
+    // Ends a poll without needing the room's active timeline. The returned op
+    // is answered by pollEndBackgroundFinished; the transaction id makes a
+    // retry of the same dispatch idempotent.
+    virtual quint64 endPollInBackground(const QString &roomId,
+                                        const QString &pollStartEventId,
+                                        const QString &transactionId)
     {
         Q_UNUSED(roomId);
         Q_UNUSED(pollStartEventId);
-        return false;
+        Q_UNUSED(transactionId);
+        return 0;
     }
     // On demand only: {answerId: [userId, ...]}. Empty when unknown.
     virtual QVariantMap pollVoters(const QString &roomId,
@@ -1580,6 +1583,8 @@ Q_SIGNALS:
     void eventsTruncatedTo(const QString &roomId, int length);
     void eventEdited(const QString &roomId, const QString &eventId);
     void eventRedacted(const QString &roomId, const QString &eventId);
+    void pollEndBackgroundFinished(quint64 opId, const QString &roomId,
+                                   const QString &eventId, bool ok);
     // eventId is empty when the sent event's id is not known.
     void sendCancelTooLate(const QString &roomId, const QString &transactionId,
                            const QString &eventId);

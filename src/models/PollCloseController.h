@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QHash>
 #include <QVariantList>
 
 #include "matrix/TimelineEvent.h"
@@ -46,6 +47,7 @@ private:
         QString roomId;
         QString eventId;
         qint64 closeAtMs = 0;
+        QString dispatchId;
     };
     void arm();
     void checkDue();
@@ -59,8 +61,14 @@ private:
     SettingsManager *m_settings = nullptr;
     QString m_userId;
     QList<Entry> m_entries;
-    struct Pending { QString roomId; QString question; qint64 closeAtMs = 0; };
+    struct Pending {
+        QString roomId;
+        QString question;
+        qint64 closeAtMs = 0;
+        QString userId;
+    };
     QList<Pending> m_pending;
+    QHash<quint64, QString> m_dispatchOps;
     QTimer *m_timer = nullptr;
     qint64 m_nowForTest = 0;
     int m_revision = 0;

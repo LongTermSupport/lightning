@@ -3734,20 +3734,25 @@ void RustSdkMatrixClient::endPoll(const QString &roomId,
     }
 }
 
-bool RustSdkMatrixClient::endPollInBackground(const QString &roomId,
-                                             const QString &pollStartEventId)
+quint64 RustSdkMatrixClient::endPollInBackground(const QString &roomId,
+                                                 const QString &pollStartEventId,
+                                                 const QString &transactionId)
 {
-    if (!m_rustHandle || roomId.isEmpty() || pollStartEventId.isEmpty())
-        return false;
+    if (!m_rustHandle || roomId.isEmpty() || pollStartEventId.isEmpty()
+        || transactionId.isEmpty())
+        return 0;
+    const quint64 op = nextOpId();
     const QByteArray roomBytes = roomId.toUtf8();
     const QByteArray eventBytes = pollStartEventId.toUtf8();
+    const QByteArray txnBytes = transactionId.toUtf8();
     const QString result = takeRustString(mx_rust_poll_end_in_background(
-        m_rustHandle, roomBytes.constData(), eventBytes.constData()));
+        m_rustHandle, roomBytes.constData(), eventBytes.constData(),
+        txnBytes.constData(), op));
     if (!result.isEmpty()) {
         qCWarning(lcRust) << "background poll end rejected";
-        return false;
+        return 0;
     }
-    return true;
+    return op;
 }
 
 QVariantMap RustSdkMatrixClient::pollVoters(const QString &roomId,
@@ -13337,6 +13342,13 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
             opId(), event.value(QStringLiteral("room_id")).toString(),
             event.value(QStringLiteral("ok")).toBool(),
             event.value(QStringLiteral("category")).toString());
+        return true;
+    }
+    if (type == QLatin1String("poll_end_background_result")) {
+        Q_EMIT pollEndBackgroundFinished(
+            opId(), event.value(QStringLiteral("room_id")).toString(),
+            event.value(QStringLiteral("event_id")).toString(),
+            event.value(QStringLiteral("ok")).toBool());
         return true;
     }
     if (type == QLatin1String("scheduled_update_result")) {

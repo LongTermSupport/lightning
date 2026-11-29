@@ -772,7 +772,9 @@ char *mx_rust_timeline_poll_end(void *client,
  * scheduled close). Empty on acceptance. */
 char *mx_rust_poll_end_in_background(void *client,
                                      const char *room_id,
-                                     const char *poll_start_event_id);
+                                     const char *poll_start_event_id,
+                                     const char *transaction_id,
+                                     unsigned long long op_id);
 /* On demand: JSON {answer_id: [user_id, ...]} for the open room, {} if the
  * poll is not there. Voter ids never enter timeline row JSON. */
 char *mx_rust_timeline_poll_voters(void *client,
