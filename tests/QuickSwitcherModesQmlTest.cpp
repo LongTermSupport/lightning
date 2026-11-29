@@ -387,7 +387,7 @@ private slots:
             switcher()->property("commandRows").value<QVariantList>();
         for (int i = 0; i < rows.size(); ++i) {
             const QVariantMap map = rows.at(i).toMap();
-            if (map.value(QStringLiteral("actionId")).toString()
+            if (map.value(QStringLiteral("id")).toString()
                     == QLatin1String("open-settings"))
                 row = i;
         }
