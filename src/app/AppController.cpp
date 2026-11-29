@@ -4611,13 +4611,19 @@ void AppController::setCurrentRoomId(const QString &roomId)
     lightning::switchtrace::abandonRoomInteractive();
     if (!roomId.isEmpty())
         lightning::switchtrace::stepBegin(lightning::switchtrace::Step::S11);
+    primaryPane()->setTarget(roomId, {}, false);
+    primaryPane()->thread()->handleCurrentRoomChanged(roomId);
     m_eventContext->handleCurrentRoomChanged(roomId);
     m_playback->stopAll();
     m_voicePlayback->reclaimAudibility();
     m_mediaBridge->dropQueuedSpeculative();
-    primaryPane()->setTarget(roomId);
+    primaryPane()->timeline()->setRoomId(roomId);
+    primaryPane()->composer()->setRoomId(roomId);
+    primaryPane()->pagination()->setRoomId(roomId);
+    primaryPane()->pinned()->setRoomId(roomId);
     m_stickers->setActiveRoomId(roomId);
     m_roomUpgrade->setRoomId(roomId);
+    primaryPane()->openRoomPermissions()->setRoomId(roomId);
     if (!roomId.isEmpty()) {
         m_rtc->refresh(roomId);
         const QVariantMap room = m_roomList->findRoom(roomId);
@@ -4632,6 +4638,7 @@ void AppController::setCurrentRoomId(const QString &roomId)
     m_roomList->setPinnedRoomId(roomId);
     if (m_spaceChannels)
         m_spaceChannels->setOpenRoomId(roomId);
+    primaryPane()->mentionSuggestions()->setRoomId(QString());
     bool membersRequested = false;
     if (!roomId.isEmpty() && m_client
         && !m_memberHydratedRooms.contains(roomId)) {

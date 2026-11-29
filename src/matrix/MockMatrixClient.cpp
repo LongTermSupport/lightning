@@ -947,6 +947,7 @@ void MockMatrixClient::openThread(const QString &roomId,
 
 void MockMatrixClient::closeThread()
 {
+    recordClientRequest("closeThread");
     if (m_openThreadTimelineId.isEmpty())
         return;
     m_timelines.remove(m_openThreadTimelineId);
@@ -1011,6 +1012,7 @@ void MockMatrixClient::deliverHeldEventContext()
 
 void MockMatrixClient::closeEventContext()
 {
+    recordClientRequest("closeEventContext");
     if (m_openContextTimelineId.isEmpty())
         return;
     ++m_eventContextCloses;
@@ -1083,6 +1085,7 @@ void MockMatrixClient::openThreadList(const QString &roomId)
 
 void MockMatrixClient::closeThreadList()
 {
+    recordClientRequest("closeThreadList");
     m_openThreadListRoom.clear();
 }
 

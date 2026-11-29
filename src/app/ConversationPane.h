@@ -51,8 +51,10 @@ public:
     explicit ConversationPane(QObject *parent = nullptr);
 
     // Pane-local effects of opening a room; the focus-global ones stay in
-    // AppController.
-    void setTarget(const QString &roomId, const QString &threadRootId = {});
+    // AppController. AppController stages the effects itself (apply = false)
+    // so a room switch keeps the pre-pane call interleaving.
+    void setTarget(const QString &roomId, const QString &threadRootId = {},
+                   bool applyLocalEffects = true);
 
     QString paneId() const { return QStringLiteral("p1"); }
     QString roomId() const { return m_roomId; }
