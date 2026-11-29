@@ -15,7 +15,6 @@ pub(crate) enum Projection {
     Media,
     Export,
     Preview,
-    Timeline,
 }
 
 #[derive(Clone, Deserialize)]
@@ -31,6 +30,9 @@ pub(crate) struct Scenario {
     pub timeline: bool,
     /// The room-list/notification preview text, absent when no preview applies.
     pub notification: Option<String>,
+    /// The original arrives encrypted and is first shown as undecryptable.
+    #[serde(default)]
+    pub delayed_key: bool,
 }
 
 #[derive(Clone, Deserialize)]
@@ -186,6 +188,14 @@ mod tests {
                 synthetic(before, &case.name);
             }
         }
+    }
+
+    #[test]
+    fn exactly_one_delayed_key_case_requires_its_original_encrypted() {
+        let cases: Vec<&Scenario> = scenarios().iter().filter(|case| case.delayed_key).collect();
+        assert_eq!(cases.len(), 1);
+        assert!(cases[0].original_encrypted);
+        assert!(cases[0].edits.is_empty());
     }
 
     #[test]

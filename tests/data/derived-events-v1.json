@@ -1644,6 +1644,31 @@
       },
       "timeline": true,
       "notification": "https://fixture.invalid/emote"
+    },
+    {
+      "name": "delayed room key",
+      "spec": "CS v1.11 (matrix.org) End-to-end encryption: an event whose room key is missing is unable to decrypt until the key arrives; decryption retries in place under the same event id",
+      "original": {
+        "type": "m.room.message",
+        "room_id": "!history:localhost",
+        "sender": "@owner:localhost",
+        "event_id": "$delayed",
+        "origin_server_ts": 10,
+        "content": {
+          "msgtype": "m.text",
+          "body": "https://fixture.invalid/delayed"
+        }
+      },
+      "original_encrypted": true,
+      "edits": [],
+      "before_redaction": null,
+      "expected": {
+        "msgtype": "m.text",
+        "body": "https://fixture.invalid/delayed"
+      },
+      "timeline": false,
+      "notification": "https://fixture.invalid/delayed",
+      "delayed_key": true
     }
   ],
   "pagination": [
