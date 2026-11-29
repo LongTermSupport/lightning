@@ -694,6 +694,11 @@ Item {
           keywords: QT_TR_NOOP("e2ee encryption status cross-signing backup"),
           section: "privacy", breadcrumb: qsTr("Privacy & security"),
           anchor: "cryptoHealthSummary" },
+        { title: qsTr("Recovery center"),
+          keywords: QT_TR_NOOP("recovery center backup verify verification "
+                         + "recovery key credentials keyring"),
+          section: "privacy", breadcrumb: qsTr("Privacy & security · Recovery"),
+          anchor: "recoveryCenterSection" },
         { title: qsTr("Recovery key or passphrase"),
           keywords: QT_TR_NOOP("recovery key passphrase backup restore"),
           section: "privacy", breadcrumb: qsTr("Privacy & security · Recovery"),
@@ -1035,6 +1040,8 @@ Item {
               anchors: ["autoPreviewCheck"] },
             { label: qsTr("Media and downloads"),
               anchors: ["keepMediaOnDeviceCheck"] },
+            { label: qsTr("Recovery center"),
+              anchors: ["recoveryCenterSection"] },
             { label: qsTr("Encryption"),
               anchors: ["cryptoHealthSummary", "privacyStorageFactsCard"] },
             { label: qsTr("Recovery key"),
@@ -9024,6 +9031,14 @@ Item {
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
                         spacing: AppTheme.spacing12
+
+                        RecoveryCenterSection {
+                            Layout.fillWidth: true
+                            onNavigateRequested: function(sectionKey, anchor) {
+                                root.revealSearchResult({
+                                    section: sectionKey, anchor: anchor })
+                            }
+                        }
 
                         SettingsCard {
                             objectName: "privacyStorageFactsCard"

@@ -114,6 +114,7 @@ constexpr const char *kComponents[] = {
     "FileChooserDialog",
     "RoomListSortMenu",
     "RecoveryKeyEntry",
+    "RecoveryCenterSection",
     "CrossSigningSetupCard",
     "VerifySessionPrompt",
     "ChatBackdrop",

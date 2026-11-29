@@ -1,0 +1,210 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import MatrixClient
+
+ColumnLayout {
+    id: root
+    objectName: "recoveryCenterSection"
+
+    Layout.fillWidth: true
+    spacing: AppTheme.spacing8
+
+    readonly property var center: (typeof app !== "undefined" && app)
+                                  ? app.recoveryCenter : null
+    readonly property var actionTargets: ({
+        "openVerification": { section: "sessions", anchor: "verificationStatusCard" },
+        "openRecoveryKeyEntry": { section: "privacy", anchor: "recoveryEntry" },
+        "openBackupSetup": { section: "sessions", anchor: "backupManagementCard" },
+        "openBackupProgress": { section: "sessions", anchor: "backupManagementCard" },
+        "openCredentialHelp": { section: "privacy", anchor: "privacyStorageFactsCard" }
+    })
+
+    // SettingsScreen's SettingsCard is an inline component there and is not
+    // visible from this file.
+    component SettingsCard: Pane {
+        Layout.fillWidth: true
+        background: Rectangle {
+            color: AppTheme.stormPanel
+            border.color: AppTheme.stormBorder
+            radius: AppTheme.radiusMd
+        }
+    }
+
+    signal navigateRequested(string section, string anchor)
+
+    function refresh() {
+        if (root.center)
+            root.center.refresh()
+    }
+    function severityTone(severity) {
+        return severity === "critical" ? "danger"
+             : severity === "warning" ? "warning"
+             : "neutral"
+    }
+    function severityIcon(severity) {
+        return severity === "critical" ? "error"
+             : severity === "warning" ? "warning"
+             : ""
+    }
+    function knowledgeText(knowledge) {
+        if (knowledge === "checking") return qsTr("Checking")
+        if (knowledge === "known") return qsTr("Known")
+        if (knowledge === "unsupported") return qsTr("Unavailable")
+        return qsTr("Unknown")
+    }
+    function actionText(actionId) {
+        if (actionId === "refresh") return qsTr("Check again")
+        if (actionId === "openVerification") return qsTr("Verify this session")
+        if (actionId === "openRecoveryKeyEntry") return qsTr("Use recovery key")
+        if (actionId === "openBackupSetup") return qsTr("Set up key backup")
+        if (actionId === "openBackupProgress") return qsTr("View backup progress")
+        if (actionId === "openCredentialHelp") return qsTr("Credential help")
+        return qsTr("Open")
+    }
+    function checkedText(observedAt) {
+        if (!observedAt)
+            return ""
+        var when = (observedAt instanceof Date) ? observedAt : new Date(observedAt)
+        if (isNaN(when.getTime()))
+            return ""
+        return qsTr("Checked %1").arg(
+            Qt.formatDateTime(when, Qt.DefaultLocaleShortDate))
+    }
+    function activate(actionId) {
+        if (actionId === "refresh") {
+            root.refresh()
+            return
+        }
+        var target = root.actionTargets[actionId]
+        if (target)
+            root.navigateRequested(target.section, target.anchor)
+    }
+
+    Component.onCompleted: if (visible) root.refresh()
+    onVisibleChanged: if (visible && root.center && !root.center.refreshing)
+                          root.refresh()
+
+    SettingsCard {
+        ColumnLayout {
+            width: parent.width
+            spacing: AppTheme.spacing8
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: AppTheme.spacing8
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Recovery center")
+                    color: AppTheme.stormTextSecondary
+                    font.pixelSize: AppTheme.settingsOptionSize
+                    font.weight: AppTheme.weightStrong
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+                AppButton {
+                    objectName: "recoveryCenterRefresh"
+                    storm: true
+                    size: "sm"
+                    text: root.center && root.center.refreshing
+                          ? qsTr("Checking…")
+                          : qsTr("Check again")
+                    Accessible.name: qsTr("Check the recovery state again")
+                    onClicked: root.refresh()
+                }
+            }
+
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                lineHeight: AppTheme.lineHeightBody
+                lineHeightMode: Text.ProportionalHeight
+                color: AppTheme.stormTextMuted
+                font.pixelSize: AppTheme.settingsHintSize
+                text: qsTr("What this session can check and use for "
+                           + "encrypted history. Checking changes nothing; "
+                           + "each action opens the existing control.")
+            }
+
+            Repeater {
+                model: root.center ? root.center : []
+
+                delegate: ColumnLayout {
+                    id: issueRow
+                    objectName: "recoveryCenterRow_" + issueId
+                    required property string issueId
+                    required property string severity
+                    required property string knowledge
+                    required property string label
+                    required property string explanation
+                    required property string actionId
+                    required property var observedAt
+
+                    Layout.fillWidth: true
+                    spacing: AppTheme.spacing4
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: AppTheme.spacing8
+                        Label {
+                            objectName: "recoveryCenterLabel_" + issueRow.issueId
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            lineHeight: AppTheme.lineHeightBody
+                            lineHeightMode: Text.ProportionalHeight
+                            color: AppTheme.stormText
+                            font.pixelSize: AppTheme.settingsOptionSize
+                            font.weight: AppTheme.weightStrong
+                            text: issueRow.label
+                            textFormat: Text.PlainText
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: text
+                        }
+                        StatusChip {
+                            objectName: "recoveryCenterIndicator_" + issueRow.issueId
+                            storm: true
+                            label: root.knowledgeText(issueRow.knowledge)
+                            iconName: root.severityIcon(issueRow.severity)
+                            tone: root.severityTone(issueRow.severity)
+                        }
+                    }
+                    Label {
+                        objectName: "recoveryCenterExplanation_" + issueRow.issueId
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        lineHeight: AppTheme.lineHeightBody
+                        lineHeightMode: Text.ProportionalHeight
+                        color: AppTheme.stormTextMuted
+                        font.pixelSize: AppTheme.settingsHintSize
+                        text: issueRow.explanation
+                        textFormat: Text.PlainText
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: text
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: AppTheme.spacing8
+                        Label {
+                            objectName: "recoveryCenterChecked_" + issueRow.issueId
+                            visible: text.length > 0
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            color: AppTheme.stormTextMuted
+                            font.pixelSize: AppTheme.textMeta
+                            text: root.checkedText(issueRow.observedAt)
+                        }
+                        AppButton {
+                            objectName: "recoveryCenterAction_" + issueRow.issueId
+                            storm: true
+                            size: "sm"
+                            visible: issueRow.actionId.length > 0
+                            text: root.actionText(issueRow.actionId)
+                            Accessible.name: text
+                            onClicked: root.activate(issueRow.actionId)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
