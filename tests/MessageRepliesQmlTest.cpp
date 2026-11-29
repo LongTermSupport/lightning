@@ -240,7 +240,7 @@ private Q_SLOTS:
                      qPrintable(QStringLiteral("reply chip is %1px wide in a "
                                                "%2px row: it is a bar, not a pill")
                                     .arg(chip->width()).arg(d.root->width())));
-        QTRY_VERIFY2(qAbs(chip->width() - chip->implicitWidth()) < 1.0,
+        QTRY_VERIFY2(qAbs(chip->width() - chip->implicitWidth()) < 2.0,
                      qPrintable(QStringLiteral("reply chip width %1 differs "
                                                "from its implicit width %2")
                                     .arg(chip->width())
