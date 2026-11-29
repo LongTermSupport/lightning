@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
+#include <QUrl>
 #include <QtTest/QtTest>
 
 namespace {
@@ -16,6 +17,7 @@ QVariantMap widget(const QString &id, const QString &url,
 {
     return QVariantMap{
         { QStringLiteral("id"), id },
+        { QStringLiteral("stateKey"), id },
         { QStringLiteral("creator"), QStringLiteral("@alice:mock.local") },
         { QStringLiteral("kind"), QStringLiteral("jitsi") },
         { QStringLiteral("name"), QStringLiteral("Standup") },
@@ -31,6 +33,64 @@ bool login(MockMatrixClient &client)
     client.login(QStringLiteral("https://mock.local"),
                  QStringLiteral("alice"), QStringLiteral("x"));
     return spy.wait(kSignalTimeoutMs);
+}
+
+QVariantMap prepare(WidgetController &model, int row)
+{
+    QVariantMap out;
+    if (!QMetaObject::invokeMethod(&model, "prepareOpen", Qt::DirectConnection,
+                                   Q_RETURN_ARG(QVariantMap, out),
+                                   Q_ARG(int, row)))
+        return {};
+    return out;
+}
+
+QString confirm(WidgetController &model, const QString &ticket)
+{
+    QString out;
+    if (!QMetaObject::invokeMethod(&model, "confirmOpen", Qt::DirectConnection,
+                                   Q_RETURN_ARG(QString, out),
+                                   Q_ARG(QString, ticket)))
+        return {};
+    return out;
+}
+
+QString outcomeText(WidgetController &model, const QString &category)
+{
+    QString out;
+    QMetaObject::invokeMethod(&model, "openOutcomeText", Qt::DirectConnection,
+                              Q_RETURN_ARG(QString, out),
+                              Q_ARG(QString, category));
+    return out;
+}
+
+void cancel(WidgetController &model)
+{
+    QMetaObject::invokeMethod(&model, "cancelOpen", Qt::DirectConnection);
+}
+
+// Keep the shared tests compilable against the pre-ticket controller, where the
+// opener seam does not exist yet; there every new case fails at prepareOpen.
+template <typename F>
+auto installOpener(WidgetController &model, F opener, int)
+    -> decltype(model.setOpenerForTest(opener), void())
+{
+    model.setOpenerForTest(opener);
+}
+template <typename F>
+void installOpener(WidgetController &, F, long) {}
+
+bool reload(WidgetController &model, int rows,
+            const QString &firstStateKey = {})
+{
+    model.refresh();
+    return QTest::qWaitFor([&] {
+        return model.state() == QLatin1String("ready")
+            && model.rowCount({}) == rows
+            && (firstStateKey.isEmpty()
+                || model.rowAt(0).value(QStringLiteral("stateKey")).toString()
+                       == firstStateKey);
+    }, kSignalTimeoutMs);
 }
 }
 
@@ -82,7 +142,14 @@ private Q_SLOTS:
         QCOMPARE(model.data(idx, WidgetController::OpenableRole).toBool(), false);
         QCOMPARE(model.data(idx, WidgetController::RefusalRole).toString(),
                  QStringLiteral("not_https"));
-        QCOMPARE(model.openWidget(0), false);
+        QList<QUrl> opened;
+        installOpener(model, [&](const QUrl &url) {
+            opened.append(url);
+            return true;
+        }, 0);
+        QVERIFY(prepare(model, 0).value(QStringLiteral("ticket")).toString().isEmpty());
+        QCOMPARE(confirm(model, QStringLiteral("0")), QStringLiteral("stale"));
+        QCOMPARE(opened.size(), 0);
     }
 
     void openingIsByRowSoAnAddressCanNeverBeNamedFromQml()
@@ -98,10 +165,28 @@ private Q_SLOTS:
         model.refresh();
         QVERIFY(QTest::qWaitFor([&] { return model.rowCount({}) == 1; },
                                 kSignalTimeoutMs));
-        QCOMPARE(model.openWidget(-1), false);
-        QCOMPARE(model.openWidget(5), false);
+        QList<QUrl> opened;
+        installOpener(model, [&](const QUrl &url) {
+            opened.append(url);
+            return true;
+        }, 0);
         QVERIFY(model.rowAt(0).value(QStringLiteral("url")).toString()
                     .startsWith(QStringLiteral("https://")));
+        const QVariantMap prepared = prepare(model, 0);
+        QVERIFY(!prepared.isEmpty());
+        QVERIFY2(!prepared.contains(QStringLiteral("url")),
+                 "QML gets the origin, never an address it could hand on");
+        QCOMPARE(prepared.value(QStringLiteral("origin")).toString(),
+                 QStringLiteral("https://ok.example"));
+        QCOMPARE(confirm(model, QStringLiteral("999999")),
+                 QStringLiteral("stale"));
+        QCOMPARE(opened.size(), 0);
+        QVERIFY(prepare(model, -1).value(QStringLiteral("ticket"))
+                    .toString().isEmpty());
+        QVERIFY(prepare(model, 5).value(QStringLiteral("ticket"))
+                    .toString().isEmpty());
+        QVERIFY2(model.metaObject()->indexOfMethod("openWidget(int)") < 0,
+                 "there must be no row-based open path");
     }
 
     void anAnswerForAnotherRoomNeverRepaintsThisOne()
@@ -183,7 +268,8 @@ private Q_SLOTS:
         model.setRoomId(QStringLiteral("!r:mock.local"));
         model.refresh();
         QCOMPARE(model.rowCount({}), 0);
-        QCOMPARE(model.openWidget(0), false);
+        QVERIFY(prepare(model, 0).isEmpty());
+        QCOMPARE(confirm(model, QStringLiteral("1")), QStringLiteral("stale"));
     }
 
     void addingIsRefusedWhenTheRoomDidNotGrantIt()
@@ -332,6 +418,359 @@ private Q_SLOTS:
         model.addWidget(QStringLiteral("m.custom"), QStringLiteral("x"),
                         QStringLiteral("http://pad.example/"));
         QVERIFY(client.widgetWrites.isEmpty());
+    }
+
+    void aConfirmationOpensTheWidgetThatWasReviewedNotTheRowItNowNames()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        client.mockWidgets = {
+            widget(QStringLiteral("w1"), QStringLiteral("https://ok.example/a")),
+            widget(QStringLiteral("w2"), QStringLiteral("https://ok.example/b")),
+        };
+        WidgetController model;
+        model.setClient(&client);
+        model.setRoomId(QStringLiteral("!r:mock.local"));
+        QVERIFY(reload(model, 2, QStringLiteral("w1")));
+        QList<QUrl> opened;
+        installOpener(model, [&](const QUrl &url) {
+            opened.append(url);
+            return true;
+        }, 0);
+        const QString ticket =
+            prepare(model, 0).value(QStringLiteral("ticket")).toString();
+        QVERIFY(!ticket.isEmpty());
+
+        client.mockWidgets = {
+            widget(QStringLiteral("w2"), QStringLiteral("https://ok.example/b")),
+            widget(QStringLiteral("w1"), QStringLiteral("https://ok.example/a")),
+        };
+        QVERIFY(reload(model, 2, QStringLiteral("w2")));
+
+        QCOMPARE(confirm(model, ticket), QStringLiteral("opened"));
+        QCOMPARE(opened.size(), 1);
+        QCOMPARE(opened.first(), QUrl(QStringLiteral("https://ok.example/a")));
+    }
+
+    void aChangedAddressUnderTheSameIdNeedsAFreshReview()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        client.mockWidgets = {
+            widget(QStringLiteral("w1"), QStringLiteral("https://ok.example/a")),
+        };
+        WidgetController model;
+        model.setClient(&client);
+        model.setRoomId(QStringLiteral("!r:mock.local"));
+        QVERIFY(reload(model, 1, QStringLiteral("w1")));
+        QList<QUrl> opened;
+        installOpener(model, [&](const QUrl &url) {
+            opened.append(url);
+            return true;
+        }, 0);
+        const QString ticket =
+            prepare(model, 0).value(QStringLiteral("ticket")).toString();
+        QVERIFY(!ticket.isEmpty());
+
+        client.mockWidgets = {
+            widget(QStringLiteral("w1"), QStringLiteral("https://evil.example/x")),
+        };
+        QVERIFY(reload(model, 1, QStringLiteral("w1")));
+
+        QCOMPARE(confirm(model, ticket), QStringLiteral("changed"));
+        QCOMPARE(opened.size(), 0);
+        QCOMPARE(confirm(model, ticket), QStringLiteral("stale"));
+
+        const QString reviewed =
+            prepare(model, 0).value(QStringLiteral("ticket")).toString();
+        QVERIFY(!reviewed.isEmpty());
+        QCOMPARE(confirm(model, reviewed), QStringLiteral("opened"));
+        QCOMPARE(opened.size(), 1);
+        QCOMPARE(opened.first(), QUrl(QStringLiteral("https://evil.example/x")));
+    }
+
+    void aChangedDisclosureSetUnderTheSameIdNeedsAFreshReview()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        client.mockWidgets = {
+            widget(QStringLiteral("w1"), QStringLiteral("https://ok.example/a"),
+                   {}, { QStringLiteral("user_id") }),
+        };
+        WidgetController model;
+        model.setClient(&client);
+        model.setRoomId(QStringLiteral("!r:mock.local"));
+        QVERIFY(reload(model, 1, QStringLiteral("w1")));
+        QList<QUrl> opened;
+        installOpener(model, [&](const QUrl &url) {
+            opened.append(url);
+            return true;
+        }, 0);
+        const QString ticket =
+            prepare(model, 0).value(QStringLiteral("ticket")).toString();
+        QVERIFY(!ticket.isEmpty());
+
+        client.mockWidgets = {
+            widget(QStringLiteral("w1"), QStringLiteral("https://ok.example/a"),
+                   {}, { QStringLiteral("user_id"), QStringLiteral("theme") }),
+        };
+        QVERIFY(reload(model, 1, QStringLiteral("w1")));
+
+        QCOMPARE(confirm(model, ticket), QStringLiteral("changed"));
+        QCOMPARE(opened.size(), 0);
+    }
+
+    void aRemovedWidgetCannotBeConfirmed()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        client.mockWidgets = {
+            widget(QStringLiteral("w1"), QStringLiteral("https://ok.example/a")),
+        };
+        WidgetController model;
+        model.setClient(&client);
+        model.setRoomId(QStringLiteral("!r:mock.local"));
+        QVERIFY(reload(model, 1, QStringLiteral("w1")));
+        QList<QUrl> opened;
+        installOpener(model, [&](const QUrl &url) {
+            opened.append(url);
+            return true;
+        }, 0);
+        const QString ticket =
+            prepare(model, 0).value(QStringLiteral("ticket")).toString();
+        QVERIFY(!ticket.isEmpty());
+
+        client.mockWidgets.clear();
+        QVERIFY(reload(model, 0));
+
+        QCOMPARE(confirm(model, ticket), QStringLiteral("gone"));
+        QCOMPARE(opened.size(), 0);
+    }
+
+    void aSecondPrepareInvalidatesTheFirstTicket()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        client.mockWidgets = {
+            widget(QStringLiteral("w1"), QStringLiteral("https://ok.example/a")),
+            widget(QStringLiteral("w2"), QStringLiteral("https://ok.example/b")),
+        };
+        WidgetController model;
+        model.setClient(&client);
+        model.setRoomId(QStringLiteral("!r:mock.local"));
+        QVERIFY(reload(model, 2, QStringLiteral("w1")));
+        QList<QUrl> opened;
+        installOpener(model, [&](const QUrl &url) {
+            opened.append(url);
+            return true;
+        }, 0);
+        const QString first =
+            prepare(model, 0).value(QStringLiteral("ticket")).toString();
+        const QString second =
+            prepare(model, 1).value(QStringLiteral("ticket")).toString();
+        QVERIFY(!first.isEmpty());
+        QVERIFY(!second.isEmpty());
+        QVERIFY(first != second);
+
+        QCOMPARE(confirm(model, first), QStringLiteral("stale"));
+        QCOMPARE(opened.size(), 0);
+        QCOMPARE(confirm(model, second), QStringLiteral("opened"));
+        QCOMPARE(opened.size(), 1);
+        QCOMPARE(opened.first(), QUrl(QStringLiteral("https://ok.example/b")));
+    }
+
+    void aCancelledSheetLeavesNoTicket()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        client.mockWidgets = {
+            widget(QStringLiteral("w1"), QStringLiteral("https://ok.example/a")),
+        };
+        WidgetController model;
+        model.setClient(&client);
+        model.setRoomId(QStringLiteral("!r:mock.local"));
+        QVERIFY(reload(model, 1, QStringLiteral("w1")));
+        QList<QUrl> opened;
+        installOpener(model, [&](const QUrl &url) {
+            opened.append(url);
+            return true;
+        }, 0);
+        const QString ticket =
+            prepare(model, 0).value(QStringLiteral("ticket")).toString();
+        QVERIFY(!ticket.isEmpty());
+        cancel(model);
+        QCOMPARE(confirm(model, ticket), QStringLiteral("stale"));
+        QCOMPARE(opened.size(), 0);
+    }
+
+    void aTicketDoesNotSurviveARoomSwitch()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        client.mockWidgets = {
+            widget(QStringLiteral("w1"), QStringLiteral("https://ok.example/a")),
+        };
+        WidgetController model;
+        model.setClient(&client);
+        model.setRoomId(QStringLiteral("!first:mock.local"));
+        QVERIFY(reload(model, 1, QStringLiteral("w1")));
+        QList<QUrl> opened;
+        installOpener(model, [&](const QUrl &url) {
+            opened.append(url);
+            return true;
+        }, 0);
+        const QString ticket =
+            prepare(model, 0).value(QStringLiteral("ticket")).toString();
+        QVERIFY(!ticket.isEmpty());
+
+        model.setRoomId(QStringLiteral("!second:mock.local"));
+        QCOMPARE(confirm(model, ticket), QStringLiteral("stale"));
+        QCOMPARE(opened.size(), 0);
+    }
+
+    void aTicketDoesNotSurviveSignOut()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        client.mockWidgets = {
+            widget(QStringLiteral("w1"), QStringLiteral("https://ok.example/a")),
+        };
+        WidgetController model;
+        model.setClient(&client);
+        model.setRoomId(QStringLiteral("!r:mock.local"));
+        QVERIFY(reload(model, 1, QStringLiteral("w1")));
+        QList<QUrl> opened;
+        installOpener(model, [&](const QUrl &url) {
+            opened.append(url);
+            return true;
+        }, 0);
+        const QString ticket =
+            prepare(model, 0).value(QStringLiteral("ticket")).toString();
+        QVERIFY(!ticket.isEmpty());
+
+        client.logout();
+        QVERIFY(QTest::qWaitFor([&] { return model.rowCount({}) == 0; },
+                                kSignalTimeoutMs));
+        QCOMPARE(confirm(model, ticket), QStringLiteral("stale"));
+        QCOMPARE(opened.size(), 0);
+    }
+
+    void aTicketIsSingleUse()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        client.mockWidgets = {
+            widget(QStringLiteral("w1"), QStringLiteral("https://ok.example/a")),
+        };
+        WidgetController model;
+        model.setClient(&client);
+        model.setRoomId(QStringLiteral("!r:mock.local"));
+        QVERIFY(reload(model, 1, QStringLiteral("w1")));
+        QList<QUrl> opened;
+        installOpener(model, [&](const QUrl &url) {
+            opened.append(url);
+            return true;
+        }, 0);
+        const QString ticket =
+            prepare(model, 0).value(QStringLiteral("ticket")).toString();
+        QVERIFY(!ticket.isEmpty());
+
+        QCOMPARE(confirm(model, ticket), QStringLiteral("opened"));
+        QCOMPARE(confirm(model, ticket), QStringLiteral("stale"));
+        QCOMPARE(opened.size(), 1);
+    }
+
+    void aRefusedAddressIsNeverLaunched()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        client.mockWidgets = {
+            widget(QStringLiteral("w1"), QStringLiteral("http://ok.example/a"),
+                   QStringLiteral("not_https")),
+        };
+        WidgetController model;
+        model.setClient(&client);
+        model.setRoomId(QStringLiteral("!r:mock.local"));
+        QVERIFY(reload(model, 1, QStringLiteral("w1")));
+        QList<QUrl> opened;
+        installOpener(model, [&](const QUrl &url) {
+            opened.append(url);
+            return true;
+        }, 0);
+        const QString ticket =
+            prepare(model, 0).value(QStringLiteral("ticket")).toString();
+        QVERIFY(!ticket.isEmpty());
+
+        QCOMPARE(confirm(model, ticket), QStringLiteral("refused"));
+        QCOMPARE(opened.size(), 0);
+    }
+
+    void aFailedLaunchIsReportedAsSuch()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        client.mockWidgets = {
+            widget(QStringLiteral("w1"), QStringLiteral("https://ok.example/a")),
+        };
+        WidgetController model;
+        model.setClient(&client);
+        model.setRoomId(QStringLiteral("!r:mock.local"));
+        QVERIFY(reload(model, 1, QStringLiteral("w1")));
+        QList<QUrl> opened;
+        installOpener(model, [&](const QUrl &url) {
+            opened.append(url);
+            return false;
+        }, 0);
+        const QString ticket =
+            prepare(model, 0).value(QStringLiteral("ticket")).toString();
+        QVERIFY(!ticket.isEmpty());
+
+        QCOMPARE(confirm(model, ticket), QStringLiteral("launch_failed"));
+        QCOMPARE(opened.size(), 1);
+        QCOMPARE(opened.first(), QUrl(QStringLiteral("https://ok.example/a")));
+    }
+
+    void aRowWhoseBackendOmittedTheStateKeyStillBindsByItsId()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        QVariantMap bare =
+            widget(QStringLiteral("w1"), QStringLiteral("https://ok.example/a"));
+        bare.remove(QStringLiteral("stateKey"));
+        client.mockWidgets = { bare };
+        WidgetController model;
+        model.setClient(&client);
+        model.setRoomId(QStringLiteral("!r:mock.local"));
+        QVERIFY(reload(model, 1));
+        QList<QUrl> opened;
+        installOpener(model, [&](const QUrl &url) {
+            opened.append(url);
+            return true;
+        }, 0);
+        const QString ticket =
+            prepare(model, 0).value(QStringLiteral("ticket")).toString();
+        QVERIFY(!ticket.isEmpty());
+
+        client.mockWidgets = {
+            widget(QStringLiteral("w2"), QStringLiteral("https://ok.example/b")),
+            bare,
+        };
+        QVERIFY(reload(model, 2));
+        QCOMPARE(confirm(model, ticket), QStringLiteral("opened"));
+        QCOMPARE(opened.size(), 1);
+        QCOMPARE(opened.first(), QUrl(QStringLiteral("https://ok.example/a")));
+    }
+
+    void everyFailureCategoryRendersAsASentence()
+    {
+        WidgetController model;
+        for (const char *category : { "stale", "changed", "gone",
+                                      "launch_failed" }) {
+            const QString text = outcomeText(model, QLatin1String(category));
+            QVERIFY2(!text.isEmpty(), category);
+            QVERIFY2(!text.contains(QLatin1String(category)), category);
+        }
+        QVERIFY(outcomeText(model, QStringLiteral("opened")).isEmpty());
     }
 
 };

@@ -8,8 +8,30 @@
 
 #include <QUrl>
 
+namespace {
+QString stableKey(const QVariantMap &row)
+{
+    const QString key = row.value(QStringLiteral("stateKey")).toString();
+    return key.isEmpty() ? row.value(QStringLiteral("id")).toString() : key;
+}
+
+QString originOf(const QUrl &url)
+{
+    if (!url.isValid() || url.host().isEmpty())
+        return {};
+    QString host = url.host();
+    if (host.contains(QLatin1Char(':')))
+        host = QLatin1Char('[') + host + QLatin1Char(']');
+    QString origin = url.scheme().toLower() + QStringLiteral("://") + host;
+    if (url.port() != -1)
+        origin += QLatin1Char(':') + QString::number(url.port());
+    return origin;
+}
+}
+
 WidgetController::WidgetController(QObject *parent)
     : QAbstractListModel(parent)
+    , m_opener(&lightning::urls::openExternally)
 {
 }
 
@@ -86,6 +108,8 @@ void WidgetController::setRoomId(const QString &roomId)
     if (m_roomId == roomId)
         return;
     m_roomId = roomId;
+    invalidatePending();
+    ++m_generation;
     m_pendingOp = 0;
     m_writeOp = 0;
     m_canManage = false;
@@ -184,6 +208,8 @@ void WidgetController::removeWidget(int row)
 
 void WidgetController::clear()
 {
+    invalidatePending();
+    ++m_generation;
     m_pendingOp = 0;
     m_writeOp = 0;
     m_canManage = false;
@@ -260,19 +286,99 @@ QHash<int, QByteArray> WidgetController::roleNames() const
     };
 }
 
-bool WidgetController::openWidget(int row)
+void WidgetController::invalidatePending()
 {
+    m_pending = PendingOpen{};
+}
+
+void WidgetController::setOpenerForTest(Opener opener)
+{
+    m_opener = opener ? opener : Opener(&lightning::urls::openExternally);
+}
+
+QVariantMap WidgetController::prepareOpen(int row)
+{
+    invalidatePending();
     if (row < 0 || row >= m_rows.size())
-        return false;
-    const QString address = m_rows.at(row).value(QStringLiteral("url")).toString();
-    if (address.isEmpty())
-        return false;
+        return {};
+    const QVariantMap &target = m_rows.at(row);
+    const QString address = target.value(QStringLiteral("url")).toString();
+    const QString key = stableKey(target);
+    const QStringList discloses =
+        target.value(QStringLiteral("discloses")).toStringList();
     const QUrl url(address);
-    if (!url.isValid() || url.scheme() != QLatin1String("https"))
-        return false;
-    if (!lightning::urls::isOpenableExternally(url))
-        return false;
-    return lightning::urls::openExternally(url);
+    if (!key.isEmpty() && !address.isEmpty()) {
+        m_pending.ticket = m_nextTicket++;
+        m_pending.roomId = m_roomId;
+        m_pending.generation = m_generation;
+        m_pending.stateKey = key;
+        m_pending.url = address;
+        m_pending.discloses = discloses;
+    }
+    return {
+        { QStringLiteral("ticket"),
+          m_pending.ticket ? QString::number(m_pending.ticket) : QString() },
+        { QStringLiteral("name"), target.value(QStringLiteral("name")) },
+        { QStringLiteral("origin"), originOf(url) },
+        { QStringLiteral("discloses"), discloses },
+        { QStringLiteral("openable"),
+          !address.isEmpty() && !key.isEmpty() },
+        { QStringLiteral("refusal"),
+          target.value(QStringLiteral("refusal")) },
+    };
+}
+
+QString WidgetController::confirmOpen(const QString &ticket)
+{
+    if (m_pending.ticket == 0 || ticket != QString::number(m_pending.ticket))
+        return QStringLiteral("stale");
+    const PendingOpen pending = m_pending;
+    m_pending = PendingOpen{};
+    if (pending.roomId != m_roomId || pending.generation != m_generation)
+        return QStringLiteral("stale");
+    QVariantMap current;
+    bool found = false;
+    for (const QVariantMap &row : m_rows) {
+        if (stableKey(row) == pending.stateKey) {
+            current = row;
+            found = true;
+            break;
+        }
+    }
+    if (!found)
+        return QStringLiteral("gone");
+    if (current.value(QStringLiteral("url")).toString() != pending.url
+        || current.value(QStringLiteral("discloses")).toStringList()
+               != pending.discloses)
+        return QStringLiteral("changed");
+    const QUrl url(pending.url);
+    if (!url.isValid() || url.scheme() != QLatin1String("https")
+        || !lightning::urls::isOpenableExternally(url))
+        return QStringLiteral("refused");
+    return m_opener(url) ? QStringLiteral("opened")
+                         : QStringLiteral("launch_failed");
+}
+
+void WidgetController::cancelOpen()
+{
+    invalidatePending();
+}
+
+QString WidgetController::openOutcomeText(const QString &category) const
+{
+    if (category == QLatin1String("stale"))
+        return tr("The widget list changed while this was open. Review the "
+                  "widget again before Lightning opens it.");
+    if (category == QLatin1String("changed"))
+        return tr("This widget is not the one you reviewed. Check the new "
+                  "address and details before opening it.");
+    if (category == QLatin1String("gone"))
+        return tr("This widget is no longer in the room.");
+    if (category == QLatin1String("refused"))
+        return tr("Lightning will not open this widget's address.");
+    if (category == QLatin1String("launch_failed"))
+        return tr("Lightning could not start your browser.");
+    return {};
 }
 
 QVariantMap WidgetController::rowAt(int row) const

@@ -16,26 +16,46 @@ Dialog {
     anchors.centerIn: parent
     padding: AppTheme.spacing16
 
-    property var widget: ({})
+    property var prepared: ({})
+    property string widgetCreator: ""
     property int widgetRow: -1
+    property string notice: ""
     property Item returnFocusItem: null
     onClosed: {
+        app.widgets.cancelOpen()
         Qt.callLater(function() {
             if (root.returnFocusItem && root.returnFocusItem.visible)
                 root.returnFocusItem.forceActiveFocus(Qt.PopupFocusReason)
         })
     }
-    readonly property string widgetName: widget && widget.name ? widget.name : ""
-    readonly property string widgetUrl: widget && widget.url ? widget.url : ""
-    readonly property string widgetCreator:
-        widget && widget.creator ? widget.creator : ""
+    readonly property string ticket:
+        prepared && prepared.ticket !== undefined ? String(prepared.ticket) : ""
+    readonly property string widgetName:
+        prepared && prepared.name ? prepared.name : ""
+    readonly property string origin:
+        prepared && prepared.origin ? prepared.origin : ""
+    readonly property bool openable:
+        prepared && prepared.openable === true
     readonly property var discloses:
-        widget && widget.discloses ? widget.discloses : []
+        prepared && prepared.discloses ? prepared.discloses : []
 
-    function openFor(index, row) {
+    function openFor(index, creator) {
         widgetRow = index
-        widget = row || ({})
+        widgetCreator = creator || ""
+        notice = ""
+        prepared = app.widgets.prepareOpen(index)
         open()
+    }
+
+    function submitOpen() {
+        var outcome = app.widgets.confirmOpen(root.ticket)
+        if (outcome === "opened") {
+            root.close()
+            return
+        }
+        root.notice = app.widgets.openOutcomeText(outcome)
+        if (outcome === "changed")
+            root.prepared = app.widgets.prepareOpen(root.widgetRow)
     }
 
     contentItem: ColumnLayout {
@@ -87,7 +107,7 @@ Dialog {
                     Layout.fillWidth: true
                     wrapMode: Text.WrapAnywhere
                     textFormat: Text.PlainText
-                    text: root.widgetUrl
+                    text: root.origin
                     color: AppTheme.stormTextSecondary
                     font.family: AppTheme.monoFont
                     font.pixelSize: AppTheme.textMeta
@@ -124,23 +144,34 @@ Dialog {
             }
         }
 
+        Label {
+            objectName: "widgetSheetNotice"
+            Layout.fillWidth: true
+            visible: root.notice.length > 0
+            wrapMode: Text.WordWrap
+            textFormat: Text.PlainText
+            text: root.notice
+            color: AppTheme.danger
+            font.pixelSize: AppTheme.textMeta
+        }
+
         RowLayout {
             Layout.fillWidth: true
             Item { Layout.fillWidth: true }
             AppButton {
                 text: qsTr("Cancel")
                 kind: "ghost"
-                onClicked: root.close()
+                onClicked: {
+                    app.widgets.cancelOpen()
+                    root.close()
+                }
             }
             AppButton {
                 objectName: "widgetSheetOpen"
                 text: qsTr("Open in browser")
                 kind: "primary"
-                enabled: root.widgetUrl.length > 0
-                onClicked: {
-                    app.widgets.openWidget(root.widgetRow)
-                    root.close()
-                }
+                enabled: root.openable && root.ticket.length > 0
+                onClicked: root.submitOpen()
             }
         }
     }
