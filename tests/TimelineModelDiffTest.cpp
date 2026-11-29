@@ -209,6 +209,10 @@ private Q_SLOTS:
     void groupingRefreshCoalescesAcrossPrependBurst();
     void memberProfileUpdateEmitsIdentityRoles();
     void replyToSenderResolvesDisplayNameWithLocalpartFallback();
+    void aReplyQuoteAsksTheGlobalProfileWhenTheMemberCacheHasNothing();
+    void aLoadedReplyTargetsQuoteAsksTheGlobalProfileToo();
+    void aThreadSummaryAsksTheGlobalProfileWhenTheMemberCacheHasNothing();
+    void aMentionPillInACodeBlockMessageAsksTheGlobalProfile();
     void threadRoleIndexTracksEveryStructuralMutation();
     void clientSwitchDoesNotLeakSenderProfile();
     void messageActionsUseStableIdentityAndSafeMetadata();
@@ -2370,6 +2374,154 @@ void TimelineModelDiffTest::replyToSenderResolvesDisplayNameWithLocalpartFallbac
                            TimelineModel::ThreadLatestSenderDisplayNameRole)
                  .toString(),
              QStringLiteral("Maya (SDK)"));
+}
+
+void TimelineModelDiffTest::aReplyQuoteAsksTheGlobalProfileWhenTheMemberCacheHasNothing()
+{
+    auto *profiles = new UserProfileResolver(m_model);
+    profiles->setClient(m_client);
+    m_model->setProfileResolver(profiles);
+    const QString dave = QStringLiteral("@dave:example.org");
+    auto reply = makeEvent(QStringLiteral("$reply"), QStringLiteral("answer"));
+    reply.replyToEventId = QStringLiteral("$orig");
+    reply.replyToSenderId = dave;
+    reply.replyToSender = dave;
+    m_client->mirror = { reply };
+    Q_EMIT m_client->timelineReset(kRoom);
+    const QModelIndex idx = m_model->index(0);
+    QCOMPARE(m_model->data(idx, TimelineModel::ReplyToSenderRole).toString(),
+             QStringLiteral("dave"));
+    QCOMPARE(m_client->profileFetches, QStringList{ dave });
+
+    QSignalSpy changed(m_model, &QAbstractItemModel::dataChanged);
+    Q_EMIT m_client->userProfileFinished(1, true, dave,
+                                         QStringLiteral("Dave D."),
+                                         QStringLiteral("mxc://example.org/dave"),
+                                         QString());
+    bool repainted = false;
+    for (const auto &args : std::as_const(changed)) {
+        if (args.at(0).toModelIndex().row() == idx.row()
+            && args.at(2).value<QList<int>>().contains(
+                TimelineModel::ReplyToSenderRole))
+            repainted = true;
+    }
+    QVERIFY2(repainted, "the reply quote was not told its sender resolved");
+    QCOMPARE(m_model->data(idx, TimelineModel::ReplyToSenderRole).toString(),
+             QStringLiteral("Dave D."));
+    m_model->setProfileResolver(nullptr);
+}
+
+void TimelineModelDiffTest::aLoadedReplyTargetsQuoteAsksTheGlobalProfileToo()
+{
+    auto *profiles = new UserProfileResolver(m_model);
+    profiles->setClient(m_client);
+    m_model->setProfileResolver(profiles);
+    const QString dave = QStringLiteral("@dave:example.org");
+    auto target = makeEvent(QStringLiteral("$target"),
+                            QStringLiteral("the original"));
+    target.sender = dave;
+    auto reply = makeEvent(QStringLiteral("$reply"), QStringLiteral("answer"));
+    reply.replyToEventId = target.eventId;
+    m_client->mirror = { target, reply };
+    Q_EMIT m_client->timelineReset(kRoom);
+    const QModelIndex idx = m_model->index(1);
+    QCOMPARE(m_model->data(idx, TimelineModel::ReplyToSenderRole).toString(),
+             QStringLiteral("dave"));
+    QCOMPARE(m_client->profileFetches, QStringList{ dave });
+
+    QSignalSpy changed(m_model, &QAbstractItemModel::dataChanged);
+    Q_EMIT m_client->userProfileFinished(1, true, dave,
+                                         QStringLiteral("Dave D."), QString(),
+                                         QString());
+    bool repainted = false;
+    for (const auto &args : std::as_const(changed)) {
+        if (args.at(0).toModelIndex().row() == idx.row()
+            && args.at(2).value<QList<int>>().contains(
+                TimelineModel::ReplyToSenderRole))
+            repainted = true;
+    }
+    QVERIFY2(repainted, "the reply quote was not told its target resolved");
+    QCOMPARE(m_model->data(idx, TimelineModel::ReplyToSenderRole).toString(),
+             QStringLiteral("Dave D."));
+    m_model->setProfileResolver(nullptr);
+}
+
+void TimelineModelDiffTest::aThreadSummaryAsksTheGlobalProfileWhenTheMemberCacheHasNothing()
+{
+    auto *profiles = new UserProfileResolver(m_model);
+    profiles->setClient(m_client);
+    m_model->setProfileResolver(profiles);
+    const QString dave = QStringLiteral("@dave:example.org");
+    auto root = makeEvent(QStringLiteral("$root"), QStringLiteral("topic"));
+    root.isThreadRoot = true;
+    root.threadLatestSender = dave;
+    root.threadLatestSenderDisplayName = dave;
+    m_client->mirror = { root };
+    Q_EMIT m_client->timelineReset(kRoom);
+    const QModelIndex idx = m_model->index(0);
+    QCOMPARE(m_model->data(idx, TimelineModel::ThreadLatestSenderDisplayNameRole)
+                 .toString(),
+             QStringLiteral("dave"));
+    QCOMPARE(m_client->profileFetches, QStringList{ dave });
+
+    QSignalSpy changed(m_model, &QAbstractItemModel::dataChanged);
+    Q_EMIT m_client->userProfileFinished(1, true, dave,
+                                         QStringLiteral("Dave D."), QString(),
+                                         QString());
+    bool repainted = false;
+    for (const auto &args : std::as_const(changed)) {
+        if (args.at(0).toModelIndex().row() == idx.row()
+            && args.at(2).value<QList<int>>().contains(
+                TimelineModel::ThreadLatestSenderDisplayNameRole))
+            repainted = true;
+    }
+    QVERIFY2(repainted, "the thread summary was not told its sender resolved");
+    QCOMPARE(m_model->data(idx, TimelineModel::ThreadLatestSenderDisplayNameRole)
+                 .toString(),
+             QStringLiteral("Dave D."));
+    m_model->setProfileResolver(nullptr);
+}
+
+void TimelineModelDiffTest::aMentionPillInACodeBlockMessageAsksTheGlobalProfile()
+{
+    auto *profiles = new UserProfileResolver(m_model);
+    profiles->setClient(m_client);
+    m_model->setProfileResolver(profiles);
+    const QString dave = QStringLiteral("@dave:example.org");
+    auto message = makeEvent(QStringLiteral("$code"), QStringLiteral("hi"));
+    message.formattedBody = QStringLiteral(
+        "<p><a href=\"https://matrix.to/#/@dave:example.org\">@dave</a></p>"
+        "<pre><code>fn main() {}</code></pre>");
+    m_client->mirror = { message };
+    Q_EMIT m_client->timelineReset(kRoom);
+    const QModelIndex idx = m_model->index(0);
+    const auto richText = [this, idx]() {
+        return m_model->data(idx, TimelineModel::MessageSegmentsRole)
+            .toList()
+            .first()
+            .toMap()
+            .value(QStringLiteral("text"))
+            .toString();
+    };
+    QVERIFY2(richText().contains(QStringLiteral("@dave")),
+             qPrintable(richText()));
+    QCOMPARE(m_client->profileFetches, QStringList{ dave });
+
+    QSignalSpy changed(m_model, &QAbstractItemModel::dataChanged);
+    Q_EMIT m_client->userProfileFinished(1, true, dave,
+                                         QStringLiteral("Dave D."), QString(),
+                                         QString());
+    bool repainted = false;
+    for (const auto &args : std::as_const(changed)) {
+        if (args.at(0).toModelIndex().row() == idx.row()
+            && args.at(2).value<QList<int>>().contains(
+                TimelineModel::MessageSegmentsRole))
+            repainted = true;
+    }
+    QVERIFY2(repainted, "the code-block pill row was not told it resolved");
+    QVERIFY2(richText().contains(QStringLiteral("@Dave D.")),
+             qPrintable(richText()));
+    m_model->setProfileResolver(nullptr);
 }
 
 void TimelineModelDiffTest::clientSwitchDoesNotLeakSenderProfile()

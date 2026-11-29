@@ -399,6 +399,7 @@ private Q_SLOTS:
 private:
     const TimelineEvent *eventForId(const QString &eventId) const;
     const TimelineEvent *loadedReplyTarget(const TimelineEvent &reply) const;
+    QString replySenderUserId(const TimelineEvent &reply) const;
     void refreshQuotesOfRepliesTo(const QSet<QString> &inserted);
     void recomputeSearch();
     void reload();
