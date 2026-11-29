@@ -1234,6 +1234,11 @@ private:
     void alertMainWindow();
 public:
     Q_INVOKABLE void activateMainWindowForNotificationClick();
+    // The AI action's originating message model picks its pane explicitly.
+    Q_INVOKABLE void runLocalAiForModel(const QString &capability,
+                                        QObject *timelineModel,
+                                        const QString &eventId,
+                                        const QVariantMap &params = {});
 private:
     void handleLiveEvent(const QString &composedRoomId,
                          const TimelineEvent &event);

@@ -15,6 +15,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 
 namespace lightning::ai {
 
@@ -31,6 +32,15 @@ public:
     virtual void prepare(const QString &roomId, const QString &eventId,
                          const QVariantMap &params,
                          std::function<void(std::optional<JobRequest>, ErrorCode)> done) = 0;
+    // Preparers that need the captured pane/thread override this instead.
+    virtual void prepareForSource(
+        const SourceScope &source, const QString &roomId, const QString &eventId,
+        const QVariantMap &params,
+        std::function<void(std::optional<JobRequest>, ErrorCode)> done)
+    {
+        Q_UNUSED(source);
+        prepare(roomId, eventId, params, std::move(done));
+    }
 };
 
 class AiController : public QObject
@@ -67,6 +77,9 @@ public:
     Q_INVOKABLE quint64 runForEvent(const QString &capability, const QString &roomId,
                                     const QString &eventId,
                                     const QVariantMap &params = {});
+    Q_INVOKABLE quint64 runForEventInPane(
+        const QString &paneId, const QString &capability, const QString &roomId,
+        const QString &eventId, const QVariantMap &params = {});
     Q_INVOKABLE QVariantMap result(const QString &eventId,
                                    const QString &capability) const;
     Q_INVOKABLE void cancel(quint64 jobId);
@@ -83,8 +96,8 @@ public:
     void registerPreparer(Capability capability,
                           std::unique_ptr<SourcePreparer> preparer);
 
-    using SourceCapture =
-        std::function<SourceScope(const QString &roomId, const QString &eventId)>;
+    using SourceCapture = std::function<SourceScope(
+        const QString &paneId, const QString &roomId, const QString &eventId)>;
     using SourceIsCurrent = std::function<bool(const SourceScope &)>;
     void setSourceResolver(SourceCapture capture, SourceIsCurrent isCurrent);
     // Cancels requests whose originating pane is no longer the captured one.
@@ -122,6 +135,7 @@ private:
         QVariantMap params;
         QString capability;
         SourceScope scope;
+        quint64 pendingId = 0;
     };
 
     static QString resultKey(const QString &eventId, const QString &capability);
@@ -131,7 +145,11 @@ private:
     std::optional<std::pair<EngineInfo, QString>> resolveSelection(Capability capability) const;
     bool hasEngineFor(Capability capability) const;
     QList<ModelInfo> installedFor(Capability capability) const;
-    void submitRequest(const QString &key, JobRequest request);
+    quint64 startForEvent(const QString &paneId, const QString &capability,
+                          const QString &roomId, const QString &eventId,
+                          const QVariantMap &params);
+    bool pendingQueued(const QString &key, quint64 pendingId) const;
+    void submitRequest(const QString &key, quint64 pendingId, JobRequest request);
     void onJobFinished(const JobResult &result);
     void finishWithError(const QString &key, ErrorCode error);
     QString availabilityFor(Capability capability) const;
@@ -152,6 +170,7 @@ private:
     QHash<Capability, std::pair<EngineInfo, QString>> m_resolveOverride;
     QHash<QString, double> m_modelProgress;
     quint64 m_generation = 0;
+    quint64 m_nextPendingId = 0;
     int m_revision = 0;
     bool m_labsVisible = false;
     bool m_registryScanned = false;

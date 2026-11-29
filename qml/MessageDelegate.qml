@@ -4355,8 +4355,8 @@ Item {
                          && app.ai.canRun("transcription",
                                           root.timelineModel ? root.timelineModel.roomId : "",
                                           root.menuEventId)
-                onTriggered: app.ai.runForEvent(
-                    "transcription", root.timelineModel ? root.timelineModel.roomId : "",
+                onTriggered: app.runLocalAiForModel(
+                    "transcription", root.timelineModel,
                     root.menuEventId, ({ revealed: !root.spoilerHidden }))
             }
             AppMenuItem {
@@ -4370,8 +4370,8 @@ Item {
                          && app.ai.canRun("ocr",
                                           root.timelineModel ? root.timelineModel.roomId : "",
                                           root.menuEventId)
-                onTriggered: app.ai.runForEvent(
-                    "ocr", root.timelineModel ? root.timelineModel.roomId : "",
+                onTriggered: app.runLocalAiForModel(
+                    "ocr", root.timelineModel,
                     root.menuEventId, ({ revealed: !root.spoilerHidden }))
             }
             AppMenuItem {
@@ -4384,8 +4384,8 @@ Item {
                          && app.ai.canRun("translation",
                                           root.timelineModel ? root.timelineModel.roomId : "",
                                           root.menuEventId)
-                onTriggered: app.ai.runForEvent(
-                    "translation", root.timelineModel ? root.timelineModel.roomId : "",
+                onTriggered: app.runLocalAiForModel(
+                    "translation", root.timelineModel,
                     root.menuEventId, ({ revealed: !root.spoilerHidden }))
             }
             AppMenuItem {

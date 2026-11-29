@@ -3577,9 +3577,13 @@ AppController::~AppController()
         primaryPane()->timelineScroll()->disconnect(this);
     if (m_rtc)
         m_rtc->disconnect(this);
-    // Panes are QObject children and die after the AI member they would call.
-    for (ConversationPane *pane : findChildren<ConversationPane *>())
+    // Panes and their threads are QObject children and die after the AI member
+    // they would call.
+    for (ConversationPane *pane : findChildren<ConversationPane *>()) {
+        if (ThreadController *thread = pane->thread())
+            thread->disconnect(this);
         pane->disconnect(this);
+    }
 }
 
 bool AppController::notificationActionIsForCurrentAccount(
@@ -3669,6 +3673,12 @@ void AppController::wireAiPane(ConversationPane *pane)
         if (m_ai)
             m_ai->revalidateSources();
     });
+    if (ThreadController *thread = pane->thread()) {
+        connect(thread, &ThreadController::stateChanged, this, [this] {
+            if (m_ai)
+                m_ai->revalidateSources();
+        });
+    }
 }
 
 ConversationPane *AppController::paneForAiEvent(const QString &roomId,
@@ -4365,6 +4375,41 @@ SpaceChannelModel *AppController::spaceChannels() const
 { return m_spaceChannels.get(); }
 QuickSwitcherModel *AppController::quickSwitcher() const
 { return m_quickSwitcher.get(); }
+void AppController::runLocalAiForModel(const QString &capability,
+                                        QObject *timelineModel,
+                                        const QString &eventId,
+                                        const QVariantMap &params)
+{
+#ifdef LIGHTNING_ENABLE_LOCAL_AI
+    if (!m_panes || !timelineModel)
+        return;
+    ConversationPane *pane = nullptr;
+    for (ConversationPane *candidate : m_panes->panes()) {
+        if (!candidate)
+            continue;
+        ThreadController *thread = candidate->thread();
+        if (candidate->timeline() == timelineModel
+            || (thread && thread->active()
+                && thread->model() == timelineModel)) {
+            pane = candidate;
+            break;
+        }
+    }
+    if (!pane)
+        return;
+    auto *controller = qobject_cast<lightning::ai::AiController *>(ai());
+    if (!controller)
+        return;
+    controller->runForEventInPane(pane->paneId(), capability, pane->roomId(),
+                                  eventId, params);
+#else
+    Q_UNUSED(capability);
+    Q_UNUSED(timelineModel);
+    Q_UNUSED(eventId);
+    Q_UNUSED(params);
+#endif
+}
+
 QObject *AppController::ai()
 {
 #ifdef LIGHTNING_ENABLE_LOCAL_AI
@@ -4386,34 +4431,69 @@ QObject *AppController::ai()
                 return thread->model();
             return pane->timeline();
         };
+        context.modelForSource = [this](const lightning::ai::SourceScope &scope,
+                                        const QString &eventId)
+            -> TimelineModel * {
+            if (!m_panes)
+                return nullptr;
+            ConversationPane *pane = m_panes->paneForId(scope.paneId);
+            if (!pane || pane->roomId() != scope.roomId)
+                return nullptr;
+            ThreadController *thread = pane->thread();
+            if (!scope.threadRootId.isEmpty() && thread && thread->active()
+                && thread->rootEventId() == scope.threadRootId
+                && !thread->model()->messageDetails(eventId).isEmpty())
+                return thread->model();
+            if (!pane->timeline()->messageDetails(eventId).isEmpty())
+                return pane->timeline();
+            return nullptr;
+        };
         lightning::ai::registerAvailablePreparers(*m_ai, context);
 
         m_ai->setSourceResolver(
-            [this](const QString &roomId, const QString &eventId) {
+            [this](const QString &paneId, const QString &roomId,
+                   const QString &eventId) {
                 lightning::ai::SourceScope scope;
-                ConversationPane *pane = paneForAiEvent(roomId, eventId);
-                if (!pane || !m_panes)
+                if (!m_panes)
+                    return scope;
+                ConversationPane *pane = paneId.isEmpty()
+                    ? paneForAiEvent(roomId, eventId)
+                    : m_panes->paneForId(paneId);
+                if (!pane || pane->roomId() != roomId)
                     return scope;
                 const PaneSourceRef ref = m_panes->captureSource(pane->paneId());
+                ThreadController *thread = pane->thread();
+                const bool inThread = thread && thread->active()
+                    && !thread->model()->messageDetails(eventId).isEmpty();
                 scope.accountId = ref.accountUserId;
                 scope.accountGeneration = ref.generation;
                 scope.paneId = ref.paneId;
                 scope.roomId = ref.roomId;
-                scope.threadRootId = ref.threadRootId;
+                scope.threadRootId = inThread ? thread->rootEventId()
+                                              : ref.threadRootId;
                 scope.composerGeneration = ref.composerGeneration;
                 return scope;
             },
             [this](const lightning::ai::SourceScope &scope) {
                 if (!m_panes)
                     return false;
-                PaneSourceRef ref;
-                ref.accountUserId = scope.accountId;
-                ref.generation = scope.accountGeneration;
-                ref.paneId = scope.paneId;
-                ref.roomId = scope.roomId;
-                ref.threadRootId = scope.threadRootId;
-                ref.composerGeneration = scope.composerGeneration;
-                return m_panes->isCurrent(ref);
+                const PaneSourceRef ref = m_panes->captureSource(scope.paneId);
+                if (ref.paneId != scope.paneId
+                    || ref.accountUserId != scope.accountId
+                    || ref.generation != scope.accountGeneration
+                    || ref.roomId != scope.roomId
+                    || ref.composerGeneration != scope.composerGeneration)
+                    return false;
+                ConversationPane *pane = m_panes->paneForId(scope.paneId);
+                if (!pane)
+                    return false;
+                if (scope.threadRootId.isEmpty())
+                    return pane->threadRootId().isEmpty();
+                if (pane->threadRootId() == scope.threadRootId)
+                    return true;
+                ThreadController *thread = pane->thread();
+                return thread && thread->active()
+                    && thread->rootEventId() == scope.threadRootId;
             });
 
         if (m_client) {
