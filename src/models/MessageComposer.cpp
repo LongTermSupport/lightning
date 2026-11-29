@@ -422,6 +422,7 @@ void MessageComposer::beginHeldSend(const QString &body,
     m_heldSend.body = outBody;
     m_heldSend.mentionIds = mentionIds;
     m_heldSend.bodySpec = outSpec;
+    m_heldSend.accountId = m_client ? m_client->currentUserId() : QString();
     m_heldSend.draft = currentDraft();
     m_heldSend.draftKey = draftKey();
     m_heldSend.text = m_text;
@@ -506,7 +507,7 @@ void MessageComposer::returnHeldSendToDraft()
         return;
     if (m_drafts && !m_heldSend.draftKey.isEmpty())
         m_drafts->saveOnLogout(m_heldSend.draftKey, m_heldSend.roomId,
-                               m_heldSend.draft);
+                               m_heldSend.draft, m_heldSend.accountId);
     clearHeldSend();
 }
 

@@ -110,23 +110,37 @@ void DraftStore::saveHistory(const QString &draftKey, const QString &realRoomId,
 void DraftStore::save(const QString &draftKey, const QString &realRoomId,
                       const QVariantMap &draft)
 {
-    saveInternal(draftKey, realRoomId, draft, true);
+    saveInternal(draftKey, realRoomId, draft);
 }
 
 void DraftStore::saveOnLogout(const QString &draftKey,
                               const QString &realRoomId,
-                              const QVariantMap &draft)
+                              const QVariantMap &draft,
+                              const QString &accountId)
 {
-    saveInternal(draftKey, realRoomId, draft, false);
+    if (draftKey.isEmpty() || accountId.isEmpty() || draftIsEmpty(draft))
+        return;
+    if (!m_settings || !m_client || !persistAllowed(realRoomId))
+        return;
+    if (m_settings->activeAccountUserId() != accountId)
+        return;
+    QVariantMap current = contentOf(draft);
+    current.insert(QStringLiteral("updatedAt"),
+                   QDateTime::currentMSecsSinceEpoch());
+    current.insert(QStringLiteral("draftKey"), draftKey);
+    if (!realRoomId.isEmpty())
+        current.insert(QStringLiteral("roomId"), realRoomId);
+    m_settings->setRoomDraft(draftKey, current);
+    Q_EMIT changed();
 }
 
 void DraftStore::saveInternal(const QString &draftKey,
                               const QString &realRoomId,
-                              const QVariantMap &draft, bool requireSession)
+                              const QVariantMap &draft)
 {
     if (draftKey.isEmpty())
         return;
-    if (!m_client || (requireSession && !m_client->isLoggedIn()))
+    if (!m_client || !m_client->isLoggedIn())
         return;
     if (draftIsEmpty(draft)) {
         clear(draftKey);

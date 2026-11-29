@@ -33,9 +33,10 @@ public:
 
     void save(const QString &draftKey, const QString &realRoomId,
               const QVariantMap &draft);
-    // Saves a held send as the session ends; the client may already read logged out.
+    // Persists a held send only for the still-active account and only when the
+    // room is known unencrypted; memory-only drafts are lost with the session.
     void saveOnLogout(const QString &draftKey, const QString &realRoomId,
-                      const QVariantMap &draft);
+                      const QVariantMap &draft, const QString &accountId);
     QVariantMap load(const QString &draftKey) const;
     void clear(const QString &draftKey);
 
@@ -58,7 +59,7 @@ Q_SIGNALS:
 
 private:
     void saveInternal(const QString &draftKey, const QString &realRoomId,
-                      const QVariantMap &draft, bool requireSession);
+                      const QVariantMap &draft);
     bool persistAllowed(const QString &realRoomId) const;
     QVariantList loadHistory(const QString &draftKey) const;
     void saveHistory(const QString &draftKey, const QString &realRoomId,
