@@ -684,6 +684,7 @@ void RoomListModel::setPinnedRoomId(const QString &roomId)
     }
     if (hadHold || m_filterMode == 3)
         reconcileRooms();
+    updateOpenRoomHiddenReason();
 }
 
 void RoomListModel::setDeferReordering(bool defer)

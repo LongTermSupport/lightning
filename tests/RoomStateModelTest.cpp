@@ -134,6 +134,7 @@ private Q_SLOTS:
     void searchFiltersNameAndAliasAndFindsInvites();
     void filterModeSplitsPeopleRoomsUnreads();
     void openRoomHiddenReasonFollowsUnreadState();
+    void openRoomHiddenReasonFollowsTheOpenRoom();
     void favouritesFilterListsOnlyFavourites();
     void archivedRoomsListOnlyUnderArchived();
     void theJoinRuleReachesTheRow();
@@ -677,6 +678,34 @@ void RoomStateModelTest::theJoinRuleReachesTheRow()
     QCOMPARE(model.roleNames().value(RoomListModel::JoinRuleRole), QByteArray("joinRule"));
     QCOMPARE(model.data(model.index(0), RoomListModel::JoinRuleRole).toString(),
              QStringLiteral("public"));
+}
+
+void RoomStateModelTest::openRoomHiddenReasonFollowsTheOpenRoom()
+{
+    FakeClient client;
+    RoomListModel model;
+    auto a = room(QStringLiteral("!a:example.org"));
+    auto b = room(QStringLiteral("!b:example.org"));
+    b.isFavourite = true;
+    client.mirror = { a, b };
+    model.setClient(&client);
+    model.setFilterMode(4);
+    QSignalSpy spy(&model, &RoomListModel::openRoomHiddenReasonChanged);
+    QVERIFY(spy.isValid());
+
+    model.setPinnedRoomId(a.id);
+    QCOMPARE(model.openRoomHiddenReason(),
+             QStringLiteral("It is not a favourite."));
+    QCOMPARE(spy.count(), 1);
+
+    model.setPinnedRoomId(b.id);
+    QCOMPARE(model.openRoomHiddenReason(), QString());
+    QCOMPARE(spy.count(), 2);
+
+    model.setPinnedRoomId(a.id);
+    QCOMPARE(model.openRoomHiddenReason(),
+             QStringLiteral("It is not a favourite."));
+    QCOMPARE(spy.count(), 3);
 }
 
 void RoomStateModelTest::openRoomHiddenReasonFollowsUnreadState()
