@@ -107,15 +107,15 @@ private slots:
         QSignalSpy delivered(notices, &NotificationManager::messageDelivered);
         Q_EMIT client->liveEventObserved(
             kRoom, freshText(QStringLiteral("$focus-1:mock.local")));
-        QTest::qWait(400);
+        QTRY_COMPARE_WITH_TIMEOUT(notices->heldCount(QStringLiteral("focus:")),
+                                  1, 10000);
         QCOMPARE(delivered.count(), 0);
-        QCOMPARE(notices->heldCount(QStringLiteral("focus:")), 1);
 
         Q_EMIT client->liveEventObserved(
             kRoom, freshText(QStringLiteral("$focus-2:mock.local")));
-        QTest::qWait(400);
+        QTRY_COMPARE_WITH_TIMEOUT(notices->heldCount(QStringLiteral("focus:")),
+                                  2, 10000);
         QCOMPARE(delivered.count(), 0);
-        QCOMPARE(notices->heldCount(QStringLiteral("focus:")), 2);
 
         const int before = notices->genericNoticeCountForTest();
         controller.settings()->setFocusMode(false);

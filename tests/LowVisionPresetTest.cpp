@@ -77,13 +77,10 @@ class LowVisionPresetTest : public QObject
         return m_scene != nullptr;
     }
 
-    QVariant invoke(const QString &method, const QVariant &arg = {})
+    void invoke(const QString &method, const QVariant &arg = {})
     {
-        QVariant ret;
-        QMetaObject::invokeMethod(m_scene, method.toUtf8().constData(),
-                                  Q_RETURN_ARG(QVariant, ret),
-                                  Q_ARG(QVariant, arg));
-        return ret;
+        QVERIFY(QMetaObject::invokeMethod(m_scene, method.toUtf8().constData(),
+                                          Q_ARG(QVariant, arg)));
     }
 
     static int ringBorderWidth(QQuickItem *ring)

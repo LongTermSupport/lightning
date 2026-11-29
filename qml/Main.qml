@@ -554,8 +554,14 @@ ApplicationWindow {
         sourceComponent: SettingsScreen {}
         onLoaded: {
             warm = true
-            if (visible)
+            if (visible) {
+                // The first, asynchronous open makes `visible` true while
+                // item is still null, so onVisibleChanged recorded no
+                // return focus; record it now, before this view takes it.
+                if (!returnFocusTo)
+                    returnFocusTo = window.lastMainFocus
                 item.forceActiveFocus()
+            }
         }
         property Item returnFocusTo: null
         property bool settingsWasShown: false
