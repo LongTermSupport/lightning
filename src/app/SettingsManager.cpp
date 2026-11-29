@@ -788,6 +788,7 @@ void SettingsManager::setActiveAccountUserId(const QString &userId)
     Q_EMIT microphoneGainChanged();
     Q_EMIT verificationWarningDismissedChanged();
     Q_EMIT dismissedSpaceBannersChanged();
+    Q_EMIT mutedSendersChanged();
 }
 
 void SettingsManager::updateAccountProfile(const QString &userId,
@@ -2606,6 +2607,87 @@ void SettingsManager::setQuietHoursRoomAllowed(const QString &roomId, bool on)
         rooms.removeAll(roomId);
     m_store->setValue(QStringLiteral("notifications/quietRooms"), rooms);
     Q_EMIT quietHoursChanged();
+}
+
+namespace {
+QString mutedSendersKey(const QString &slug)
+{
+    return QLatin1String(kAccountsGroup) + QLatin1Char('/') + slug
+        + QStringLiteral("/notifications/muted-senders");
+}
+}
+
+QVariantList SettingsManager::mutedSenders() const
+{
+    const QString slug = slugForAccountScope(activeAccountUserId());
+    if (slug.isEmpty())
+        return {};
+    return m_store->value(mutedSendersKey(slug)).toList();
+}
+
+bool SettingsManager::isSenderMutedFor(const QString &accountUserId,
+                                       const QString &sender) const
+{
+    if (sender.isEmpty())
+        return false;
+    const QString slug = slugForAccountScope(accountUserId);
+    if (slug.isEmpty())
+        return false;
+    const QVariantList rows = m_store->value(mutedSendersKey(slug)).toList();
+    for (const QVariant &row : rows) {
+        if (row.toMap().value(QStringLiteral("userId")).toString() == sender)
+            return true;
+    }
+    return false;
+}
+
+bool SettingsManager::isSenderMuted(const QString &userId) const
+{
+    return isSenderMutedFor(activeAccountUserId(), userId);
+}
+
+void SettingsManager::muteSender(const QString &userId, const QString &name)
+{
+    const QString uid = userId.trimmed();
+    const QString slug = slugForAccountScope(activeAccountUserId());
+    if (slug.isEmpty() || uid.isEmpty())
+        return;
+    if (isSenderMutedFor(activeAccountUserId(), uid))
+        return;
+    QVariantList rows = m_store->value(mutedSendersKey(slug)).toList();
+    QVariantMap row;
+    row.insert(QStringLiteral("userId"), uid);
+    const QString trimmedName = name.trimmed();
+    if (!trimmedName.isEmpty() && trimmedName != uid)
+        row.insert(QStringLiteral("name"), trimmedName);
+    rows.append(row);
+    m_store->setValue(mutedSendersKey(slug), rows);
+    Q_EMIT mutedSendersChanged();
+}
+
+void SettingsManager::unmuteSender(const QString &userId)
+{
+    const QString uid = userId.trimmed();
+    const QString slug = slugForAccountScope(activeAccountUserId());
+    if (slug.isEmpty() || uid.isEmpty())
+        return;
+    QVariantList rows = m_store->value(mutedSendersKey(slug)).toList();
+    bool removed = false;
+    for (int i = 0; i < rows.size(); ++i) {
+        if (rows.at(i).toMap().value(QStringLiteral("userId")).toString()
+            != uid)
+            continue;
+        rows.removeAt(i);
+        --i;
+        removed = true;
+    }
+    if (!removed)
+        return;
+    if (rows.isEmpty())
+        m_store->remove(mutedSendersKey(slug));
+    else
+        m_store->setValue(mutedSendersKey(slug), rows);
+    Q_EMIT mutedSendersChanged();
 }
 
 bool SettingsManager::ringForCalls() const

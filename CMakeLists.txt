@@ -6069,6 +6069,20 @@ if(BUILD_TESTING)
     set_tests_properties(notification-glue PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # Muting a sender: no notification and no sound from that person, the
+    # message itself untouched; per account, listed under Notifications.
+    qt_add_executable(muted-sender-notification-test
+        tests/MutedSenderNotificationTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(muted-sender-notification-test)
+    target_link_libraries(muted-sender-notification-test PRIVATE Qt6::Test)
+    target_compile_definitions(muted-sender-notification-test PRIVATE
+        QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+    add_test(NAME muted-sender-notification COMMAND muted-sender-notification-test)
+    set_tests_properties(muted-sender-notification PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # The Activity Center panel: keyboard and accessible opening, the
     # bidi-isolated accessible name, custom-emoji reactions, and the keyword
     # editor's move to Settings.

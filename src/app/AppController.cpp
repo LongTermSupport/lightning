@@ -5122,6 +5122,7 @@ NotificationManager::Context AppController::notificationContextFor(
     in.initialSyncComplete = m_client->initialSyncDone();
     in.soundMode = m_settings->notificationSound();
     in.senderIsIgnored = m_moderation && m_moderation->isIgnored(event.sender);
+    in.senderMuted = m_settings->isSenderMutedFor(uid, event.sender);
     in.senderMemberName = m_client->displayNameFor(roomId, event.sender);
     in.senderProfileName =
         m_userProfiles ? m_userProfiles->profile(event.sender).displayName

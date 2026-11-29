@@ -11,6 +11,7 @@
 #include "models/AccountActivityModel.h"
 #include "models/UnifiedInboxModel.h"
 #include "notifications/NotificationManager.h"
+#include "storage/AppDataPaths.h"
 #include "storage/InMemorySecretStore.h"
 #include "support/FakeRustBridge.h"
 
@@ -111,6 +112,7 @@ private Q_SLOTS:
     void aBackgroundEventFeedsTheUnifiedInboxUnderItsOwnAccount();
     void inboxEditsRequireTheOriginalRoomAndSender();
     void caughtUpHistoryReachesTheInboxOnlyWhileItsRoomIsUnread();
+    void aMutedSenderNotifiesNothingButStaysInTheInbox();
 
 private:
     std::unique_ptr<BackgroundSessionHost> makeHost(const QString &uid, const QString &label,
@@ -830,6 +832,60 @@ void BackgroundHostTest::caughtUpHistoryReachesTheInboxOnlyWhileItsRoomIsUnread(
     QCOMPARE(m_inbox->count(), 1);
     QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("eventId")).toString(),
              QStringLiteral("$missed"));
+}
+
+void BackgroundHostTest::aMutedSenderNotifiesNothingButStaysInTheInbox()
+{
+    NotificationManager notifications;
+    notifications.setBalloonWithdrawableForTest(false);
+    notifications.setTrayShowsForTest(true);
+    notifications.setAccountUserId(kBob);
+    notifications.setLiveAccountsMode(true);
+    m_settings->setActiveAccountUserId(kBob);
+    m_activity->setActiveUserId(kBob);
+    auto host = makeHost(kAlice, QStringLiteral("Alice"), &notifications);
+    m_activity->setLiveState(kAlice, AccountActivityModel::Running);
+    m_fake->setSticky(handleOf(*host), QStringLiteral("initial_sync_done"),
+                      QJsonObject{{QStringLiteral("type"), QStringLiteral("initial_sync_done")}});
+    const QString room = QStringLiteral("!sender-mute:example.org");
+    const QString carol = QStringLiteral("@carol:example.org");
+    const QString eve = QStringLiteral("@eve:example.org");
+    const QString muteKey = QStringLiteral("accounts/")
+        + matrix::app_data::safeUserSlug(kAlice)
+        + QStringLiteral("/notifications/muted-senders");
+    // Seeded exactly as SettingsManager::muteSender persists it: the mute is
+    // this account's own list, read while another account is active.
+    {
+        QSettings raw;
+        raw.setValue(muteKey,
+                     QVariantList{ QVariantMap{{QStringLiteral("userId"), carol}} });
+        raw.sync();
+    }
+
+    m_fake->pushEvent(handleOf(*host),
+                      timelineEvent(room, QStringLiteral("$c1"), carol));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+    QCOMPARE(notifications.trayAttemptsForTest(), 0);
+
+    m_fake->pushEvent(handleOf(*host),
+                      timelineEvent(room, QStringLiteral("$e1"), eve));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 2);
+    QCOMPARE(notifications.trayAttemptsForTest(), 1);
+
+    {
+        QSettings raw;
+        raw.remove(muteKey);
+        raw.sync();
+    }
+    m_fake->pushEvent(handleOf(*host),
+                      timelineEvent(room, QStringLiteral("$c2"), carol));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 3);
+    QCOMPARE(notifications.trayAttemptsForTest(), 2);
+    QCOMPARE(m_inbox->entryAt(2).value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$c2"));
 }
 
 QTEST_MAIN(BackgroundHostTest)

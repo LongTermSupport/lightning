@@ -517,6 +517,8 @@ void BackgroundSessionHost::feedInbox(const TimelineEvent &event,
     NotificationManager::Context rule = context;
     rule.notificationsEnabled = true;
     rule.initialSyncComplete = true;
+    // A muted sender is notification-only: the inbox row and its unread stay.
+    rule.senderMuted = false;
     TimelineEvent candidate = event;
     candidate.backlog = false;
     const NotificationManager::Decision decision =
@@ -607,6 +609,8 @@ NotificationManager::Context BackgroundSessionHost::contextFor(const QString &ro
     in.threadPanelPresent = false;
     in.initialSyncComplete = m_initialSyncDone;
     in.senderIsIgnored = m_ignored.contains(event.sender);
+    in.senderMuted = m_deps.settings
+        && m_deps.settings->isSenderMutedFor(uid, event.sender);
     in.senderMemberName = event.senderDisplayName;
     in.senderProfileName = QString();
     return lightning::notifications::NotificationContextBuilder::build(in);

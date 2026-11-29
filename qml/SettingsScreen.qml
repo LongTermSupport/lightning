@@ -539,8 +539,14 @@ Item {
         { title: qsTr("Notification sound style and volume"),
           keywords: QT_TR_NOOP("notification sound chime lightning system default "
                          + "volume mention test"),
-          section: "notifications", breadcrumb: qsTr("Notifications"),
+          section: "notifications",
+          breadcrumb: qsTr("Notifications"),
           anchor: "notificationSoundSourceCombo" },
+        { title: qsTr("Muted people"),
+          keywords: QT_TR_NOOP("mute muted people person users senders silence "
+                         + "no notifications from user"),
+          section: "notifications", breadcrumb: qsTr("Notifications"),
+          anchor: "mutedPeopleCard" },
         { title: qsTr("Mute all notifications"),
           keywords: QT_TR_NOOP("mute all silence everything pause notifications "
                          + "push rules account"),
@@ -1018,6 +1024,7 @@ Item {
               anchors: ["notificationsEnabledCheck"] },
             { label: qsTr("Previews"), anchors: ["notificationPreviewCombo"] },
             { label: qsTr("Sound"), anchors: ["notificationSoundCombo"] },
+            { label: qsTr("Muted people"), anchors: ["mutedPeopleCard"] },
             { label: qsTr("Calls"), anchors: ["ringForCallsCheck"] },
             { label: qsTr("Unread dot"), anchors: ["unreadDotModeCombo"] },
             { label: qsTr("Mute all"), anchors: ["pushMasterMuteSwitch"] },
@@ -7455,6 +7462,119 @@ Item {
                                                  + "push, so its notifications arrive "
                                                  + "only while it is running, in the "
                                                  + "window or the tray.")
+                                }
+                            }
+                        }
+                        Label {
+                            text: qsTr("Muted people")
+                            color: AppTheme.settingsHeading
+                            font.pixelSize: AppTheme.textTitle
+                            font.weight: AppTheme.weightStrong
+                            Layout.topMargin: AppTheme.spacing8
+                        }
+                        SettingsCard {
+                            id: mutedPeopleCard
+                            objectName: "mutedPeopleCard"
+                            ColumnLayout {
+                                width: parent.width
+                                spacing: AppTheme.spacing8
+
+                                Label {
+                                    objectName: "mutedPeopleEmpty"
+                                    visible:
+                                        app.settings.mutedSenders.length === 0
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsOptionSize
+                                    text: qsTr("Nobody is muted. Mute a "
+                                               + "person from their profile "
+                                               + "card or a member list.")
+                                }
+                                Repeater {
+                                    id: mutedPeopleRows
+                                    objectName: "mutedPeopleRows"
+                                    model: app.settings.mutedSenders
+                                    delegate: RowLayout {
+                                        id: mutedRow
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        Layout.minimumHeight: 26
+                                        spacing: AppTheme.spacing8
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 0
+                                            Label {
+                                                Layout.fillWidth: true
+                                                textFormat: Text.PlainText
+                                                color: AppTheme.stormText
+                                                font.pixelSize:
+                                                    AppTheme.settingsOptionSize
+                                                elide: Label.ElideRight
+                                                text:
+                                                    mutedRow.modelData.name
+                                                    && mutedRow.modelData
+                                                       .name.length > 0
+                                                    ? mutedRow.modelData.name
+                                                    : mutedRow.modelData
+                                                      .userId
+                                            }
+                                            Label {
+                                                Layout.fillWidth: true
+                                                visible:
+                                                    (mutedRow.modelData.name
+                                                     || "").length > 0
+                                                textFormat: Text.PlainText
+                                                color: AppTheme.stormTextMuted
+                                                font.family: AppTheme.monoFont
+                                                font.pixelSize:
+                                                    AppTheme.settingsHintSize
+                                                elide: Label.ElideRight
+                                                text: mutedRow.modelData.userId
+                                            }
+                                        }
+                                        AppButton {
+                                            objectName:
+                                                "mutedPeopleUnmuteButton"
+                                            storm: true
+                                            implicitHeight: 26
+                                            leftPadding: 10
+                                            rightPadding: 10
+                                            text: qsTr("Unmute")
+                                            Accessible.name:
+                                                qsTr("Unmute %1")
+                                                    .arg(mutedRow.modelData
+                                                         .name
+                                                         && mutedRow.modelData
+                                                            .name.length > 0
+                                                         ? mutedRow.modelData
+                                                           .name
+                                                         : mutedRow.modelData
+                                                           .userId)
+                                            onClicked:
+                                                app.settings.unmuteSender(
+                                                    mutedRow.modelData.userId)
+                                        }
+                                    }
+                                }
+                                Label {
+                                    visible: app.settings.mutedSenders.length > 0
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("A muted person's messages keep "
+                                               + "appearing and keep counting "
+                                               + "as unread; they never raise "
+                                               + "a desktop notification or "
+                                               + "play a sound, in any room "
+                                               + "of this account. The list "
+                                               + "is saved on this device "
+                                               + "only.")
                                 }
                             }
                         }

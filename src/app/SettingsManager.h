@@ -125,6 +125,10 @@ class SettingsManager : public QObject
                    WRITE setQuietHoursAllowDirect NOTIFY quietHoursChanged)
     Q_PROPERTY(QStringList quietHoursRooms READ quietHoursRooms
                    NOTIFY quietHoursChanged)
+    // Per account, global across its rooms: senders whose messages never
+    // raise a notification or a sound. Rows are maps {userId, name}.
+    Q_PROPERTY(QVariantList mutedSenders READ mutedSenders
+                   NOTIFY mutedSendersChanged)
     Q_PROPERTY(bool callSoundsEnabled READ callSoundsEnabled
                    WRITE setCallSoundsEnabled NOTIFY callSoundSettingsChanged)
     Q_PROPERTY(bool callSoundsPresence READ callSoundsPresence
@@ -560,6 +564,13 @@ public:
     void setQuietHoursAllowDirect(bool on);
     QStringList quietHoursRooms() const;
     Q_INVOKABLE void setQuietHoursRoomAllowed(const QString &roomId, bool on);
+    QVariantList mutedSenders() const;
+    Q_INVOKABLE bool isSenderMuted(const QString &userId) const;
+    Q_INVOKABLE void muteSender(const QString &userId, const QString &name);
+    Q_INVOKABLE void unmuteSender(const QString &userId);
+    /// Any account's own mute list, also for non-active background accounts.
+    bool isSenderMutedFor(const QString &accountUserId,
+                          const QString &sender) const;
     bool ringForCalls() const;
     static constexpr int kDefaultCallSoundVolume = 70;
     static constexpr int kDefaultRingerVolume = 80;
@@ -1124,6 +1135,7 @@ Q_SIGNALS:
     void notificationSoundVolumeChanged();
     void quietHoursChanged();
     void ringForCallsChanged();
+    void mutedSendersChanged();
     void callSoundSettingsChanged();
     void callDevicePreferenceChanged();
     void roomNotificationModeChanged(const QString &roomId);

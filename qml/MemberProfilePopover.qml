@@ -249,6 +249,7 @@ Popup {
             app.roomInfo.roomId = app.currentRoomId
         _refreshModeration()
         _refreshIgnored()
+        _refreshMuted()
         place()
         open()
         place()
@@ -301,6 +302,18 @@ Popup {
             root.ignoreNoticeError = !ok
             root._refreshIgnored()
         }
+    }
+
+    property bool userMuted: false
+    function _refreshMuted() {
+        userMuted = !isOwn && userId.length > 0
+                    && typeof app !== "undefined" && !!app.settings
+                    && app.settings.isSenderMuted(userId)
+    }
+    Connections {
+        target: (typeof app !== "undefined" && app.settings)
+                ? app.settings : null
+        function onMutedSendersChanged() { root._refreshMuted() }
     }
 
     function startOrOpenDm() {
@@ -1264,6 +1277,28 @@ Popup {
                                     return
                                 }
                                 ignoreConfirm.open()
+                            }
+                        }
+                        AppMenuItem {
+                            objectName: "profileMuteButton"
+                            visible: !root.isOwn
+                            text: root.userMuted
+                                  ? qsTr("Unmute notifications from this user")
+                                  : qsTr("Mute notifications from this user")
+                            Accessible.description: root.userMuted
+                                ? qsTr("Let %1 notify you again")
+                                  .arg(root.visibleName)
+                                : qsTr("No notifications from %1, in every "
+                                       + "room of this account")
+                                  .arg(root.visibleName)
+                            iconName: root.userMuted ? "notifications"
+                                                    : "notifications_off"
+                            onTriggered: {
+                                if (root.userMuted)
+                                    app.settings.unmuteSender(root.userId)
+                                else
+                                    app.settings.muteSender(root.userId,
+                                                            root.visibleName)
                             }
                         }
                         AppMenuItem {
