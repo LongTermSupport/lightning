@@ -1285,7 +1285,11 @@ mod tests {
 
     #[test]
     fn an_oauth_callback_with_no_query_is_not_reported_as_a_login() {
-        runtime().block_on(async {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
             let client = matrix_sdk::Client::builder()
                 .homeserver_url("http://127.0.0.1:1")
                 .build()
