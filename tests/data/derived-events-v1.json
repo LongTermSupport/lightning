@@ -209,7 +209,8 @@
         "origin_server_ts": 10,
         "content": {
           "body": "fixture sticker",
-          "url": "mxc://localhost/sticker"
+          "url": "mxc://localhost/sticker",
+          "info": {}
         }
       },
       "original_encrypted": false,
@@ -237,7 +238,8 @@
       "before_redaction": null,
       "expected": {
         "body": "fixture sticker",
-        "url": "mxc://localhost/sticker"
+        "url": "mxc://localhost/sticker",
+        "info": {}
       },
       "timeline": false,
       "notification": "Sticker"
