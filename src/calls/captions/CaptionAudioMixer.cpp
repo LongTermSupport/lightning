@@ -7,7 +7,6 @@
 #include <utility>
 
 namespace {
-constexpr int kFrameBytes = CaptionAudioMixer::kFrameSamples * 2;
 constexpr qint64 kMaxPendingSamples =
     CaptionAudioMixer::kMaxPendingUs * CaptionAudioMixer::kSampleRate / 1000000;
 }
@@ -33,6 +32,8 @@ void CaptionAudioMixer::push(const QString &trackKey, quint64 trackGeneration,
     } else if (it->generation > trackGeneration) {
         return;
     }
+    if (it->pcm.isEmpty())
+        it->headArrivalUs = arrivalUs;
     it->pcm.append(reinterpret_cast<const char *>(samples),
                    count * int(sizeof(qint16)));
 

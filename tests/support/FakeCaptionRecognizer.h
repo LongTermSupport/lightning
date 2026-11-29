@@ -50,10 +50,10 @@ public:
     }
     void emitLoading(const CaptionStreamId &id) { Q_EMIT loading(id); }
     void emitRunning(const CaptionStreamId &id) { Q_EMIT running(id); }
-    void emitSegment(const CaptionSegment &segment) { Q_EMIT segment(segment); }
-    void emitLagging(const CaptionStreamId &id, bool lagging)
+    void emitSegment(const CaptionSegment &value) { Q_EMIT segment(value); }
+    void emitLagging(const CaptionStreamId &id, bool value)
     {
-        Q_EMIT lagging(id, lagging);
+        Q_EMIT lagging(id, value);
     }
     void emitFailed(const CaptionStreamId &id, const QString &category)
     {
