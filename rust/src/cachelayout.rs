@@ -314,7 +314,11 @@ fn migrate_event_cache(store: &Path, cache: &Path) -> io::Result<bool> {
     Ok(moved)
 }
 
-fn migrate_media_out_of_cache(store: &Path, cache: &Path) -> io::Result<bool> {
+fn migrate_media_out_of_cache(
+    store: &Path,
+    cache: &Path,
+    rename_failure: bool,
+) -> io::Result<bool> {
     let from = cache.join(crate::mediastore::DIR_NAME);
     match fs::symlink_metadata(&from) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -333,6 +337,12 @@ fn migrate_media_out_of_cache(store: &Path, cache: &Path) -> io::Result<bool> {
                 "both media store locations exist without a durable-layout marker",
             ))
         };
+    }
+    if rename_failure {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "injected media-store rename failure",
+        ));
     }
     fs::rename(&from, &to)?;
     Ok(true)
@@ -357,12 +367,28 @@ fn migrate_dir(store: &Path, cache: &Path, name: &str) -> io::Result<bool> {
 }
 
 pub(crate) fn migrate(store: &Path) -> io::Result<usize> {
-    migrate_with(store, &mut |_| true)
+    migrate_injected(store, &mut |_| true, false)
 }
 
 pub(crate) fn migrate_with(
     store: &Path,
     proceed: &mut dyn FnMut(Step) -> bool,
+) -> io::Result<usize> {
+    migrate_injected(store, proceed, false)
+}
+
+#[cfg(test)]
+pub(crate) fn migrate_with_failed_media_rename(
+    store: &Path,
+    proceed: &mut dyn FnMut(Step) -> bool,
+) -> io::Result<usize> {
+    migrate_injected(store, proceed, true)
+}
+
+fn migrate_injected(
+    store: &Path,
+    proceed: &mut dyn FnMut(Step) -> bool,
+    media_rename_failure: bool,
 ) -> io::Result<usize> {
     let stopped = || io::Error::new(io::ErrorKind::Interrupted, "stopped");
     let cache = store.join(CACHE_DIR);
@@ -388,7 +414,7 @@ pub(crate) fn migrate_with(
     if !proceed(Step::MediaOutOfCache) {
         return Err(stopped());
     }
-    match migrate_media_out_of_cache(store, &cache) {
+    match migrate_media_out_of_cache(store, &cache, media_rename_failure) {
         Ok(true) => moved += 1,
         Ok(false) => {}
         Err(err) => {
@@ -1078,21 +1104,12 @@ mod tests {
             assert!(!recorded_durable(&store.0));
         }
 
-        #[cfg(unix)]
         #[tokio::test]
         async fn rename_failure_defers() {
-            use std::os::unix::fs::PermissionsExt;
-
             let store = Store::new("rel-s03-rename");
             v1_install(&store.0).await;
             let cache = store.cache();
-            let result = migrate_with(&store.0, &mut |step| {
-                if step == Step::MediaOutOfCache {
-                    let _ = fs::set_permissions(&cache, fs::Permissions::from_mode(0o500));
-                }
-                true
-            });
-            fs::set_permissions(&cache, fs::Permissions::from_mode(0o700)).unwrap();
+            let result = migrate_with_failed_media_rename(&store.0, &mut |_| true);
             let err = result.expect_err("the media rename did not fail");
             assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{err:?}");
             let (root, cached) = media_locations(&store.0);
