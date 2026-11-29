@@ -1712,6 +1712,7 @@ static QString callMediaLaneStatusText(const CallMediaLaneStatus &lane)
     return {};
 }
 
+#ifdef HAVE_LIGHTNING_WEBRTC
 static CallMediaLaneStatus callMediaLaneFromProbe(bool available,
                                                   const QString &whyNot)
 {
@@ -1820,7 +1821,6 @@ static void applyCallMediaLaneTestSeam(CallMediaLaneStatus *oneToOne,
     }
 }
 
-#ifdef HAVE_LIGHTNING_WEBRTC
 static int printCallMediaStatus()
 {
     DiagnosticStream out(stdout);
