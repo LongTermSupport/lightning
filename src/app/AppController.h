@@ -139,6 +139,10 @@ class MouseNavigationFilter;
 }
 
 class MatrixClient;
+
+namespace lightning::ai {
+class AiController;
+}
 class MprisServer;
 class NotificationManager;
 namespace lightning::accounts {
@@ -404,6 +408,7 @@ class AppController : public QObject
     Q_PROPERTY(MediaVisibilityStore* mediaVisibility READ mediaVisibility
                    CONSTANT)
     Q_PROPERTY(VoiceRecorder* voiceRecorder READ voiceRecorder CONSTANT)
+    Q_PROPERTY(QObject *ai READ ai CONSTANT)
     Q_PROPERTY(QString voiceOwner READ voiceOwner NOTIFY voiceOwnerChanged)
     Q_PROPERTY(MediaPlaybackController* playback READ playback CONSTANT)
     Q_PROPERTY(VoicePlaybackController* voicePlayback READ voicePlayback
@@ -720,6 +725,7 @@ public:
             m_voiceRecorder = std::make_unique<VoiceRecorder>(this);
         return m_voiceRecorder.get();
     }
+    QObject *ai();
     QString voiceOwner() const { return m_voiceOwner; }
     Q_INVOKABLE bool startVoiceRecording(const QString &owner);
     Q_INVOKABLE bool voiceRecordingBusy() const;
@@ -1446,6 +1452,7 @@ private:
     std::unique_ptr<AccountAvatarStore> m_accountAvatars;
     std::unique_ptr<MediaVisibilityStore> m_mediaVisibility;
     std::unique_ptr<VoiceRecorder> m_voiceRecorder;
+    std::unique_ptr<lightning::ai::AiController> m_ai;
     QString m_voiceOwner;
     void retryFailedNotificationModes();
     void refreshStoredNotificationModes();

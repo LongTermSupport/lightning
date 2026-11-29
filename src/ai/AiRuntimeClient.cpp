@@ -7,6 +7,8 @@
 #include <QJsonValue>
 #include <QLoggingCategory>
 
+#include <utility>
+
 #ifdef Q_OS_UNIX
 #include <sys/resource.h>
 #endif
@@ -481,6 +483,12 @@ ProcessRuntimeFactory::~ProcessRuntimeFactory()
     for (auto it = m_runtimes.begin(); it != m_runtimes.end(); ++it)
         delete it.value();
     m_runtimes.clear();
+}
+
+void ProcessRuntimeFactory::shutdownAll()
+{
+    for (AiRuntimeClient *runtime : std::as_const(m_runtimes))
+        runtime->shutdown();
 }
 
 AiRuntime *ProcessRuntimeFactory::runtimeFor(const QString &engineId,

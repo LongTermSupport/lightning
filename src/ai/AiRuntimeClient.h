@@ -123,6 +123,7 @@ public:
     explicit ProcessRuntimeFactory(QObject *parent = nullptr);
     ~ProcessRuntimeFactory() override;
     AiRuntime *runtimeFor(const QString &engineId, const QString &executablePath) override;
+    void shutdownAll();
 
 private:
     QObject *m_owner = nullptr;
