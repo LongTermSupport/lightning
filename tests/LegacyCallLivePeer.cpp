@@ -1,3 +1,5 @@
+#if !defined(LIGHTNING_LIVE_SCENARIO_MAIN) && !defined(LIGHTNING_LIVE_HARNESS_TEST)
+
 #include "app/SettingsManager.h"
 #include "calls/CallController.h"
 #include "calls/GstCallMediaBackend.h"
@@ -13,6 +15,797 @@
 
 #include <cstdio>
 #include <unistd.h>
+
+#endif
+
+#if defined(LIGHTNING_LIVE_SCENARIO_MAIN) || defined(LIGHTNING_LIVE_HARNESS_TEST)
+
+#include <QByteArray>
+#include <QCoreApplication>
+#include <QDeadlineTimer>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileDevice>
+#include <QFileInfo>
+#include <QHash>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QProcessEnvironment>
+#include <QSet>
+#include <QString>
+#include <QStringList>
+#include <QTemporaryDir>
+
+#include <cstddef>
+#include <cstdio>
+#include <functional>
+#include <iostream>
+#include <string>
+#include <utility>
+
+namespace {
+
+// Exit code for a run whose live prerequisites are not present.
+constexpr int kHarnessSkip = 77;
+
+// Values may be credentials: nothing here is ever printed.
+struct ScenarioConfig {
+    QString programA;
+    QString programB;
+    QStringList argsA;
+    QStringList argsB;
+    QProcessEnvironment baseEnv;
+
+    QString room;
+    QString homeserver;
+    QString userA;
+    QString passwordA;
+    QString storeA;
+    QString userB;
+    QString passwordB;
+    QString storeB;
+    bool video = false;
+    int holdMs = 5000;
+    int totalMs = 120000;
+};
+
+struct ScenarioOutcome {
+    int code = 1;
+    QString error;
+    QJsonObject summary;
+    qint64 elapsedMs = 0;
+    int exitA = -1;
+    int exitB = -1;
+};
+
+class Child
+{
+public:
+    explicit Child(QString label) : m_label(std::move(label)) {}
+
+    ~Child() { stop(); }
+
+    bool start(const QString &program, const QStringList &args,
+               const QProcessEnvironment &env, QString *error)
+    {
+        m_proc.setProcessEnvironment(env);
+        m_proc.setProcessChannelMode(QProcess::SeparateChannels);
+        m_proc.start(program, args);
+        if (!m_proc.waitForStarted(5000)) {
+            *error = m_label + QStringLiteral(": helper did not start");
+            return false;
+        }
+        return true;
+    }
+
+    bool send(const QString &command)
+    {
+        if (m_proc.state() == QProcess::NotRunning)
+            return false;
+        m_proc.write(command.toUtf8() + '\n');
+        m_proc.waitForBytesWritten(500);
+        return m_proc.state() != QProcess::NotRunning;
+    }
+
+    // 1 = lines consumed, 0 = nothing yet, -1 = exited, -2 = malformed line.
+    int pump(int waitMs, QString *error)
+    {
+        if (m_proc.state() != QProcess::NotRunning)
+            m_proc.waitForReadyRead(waitMs);
+        m_buffer.append(m_proc.readAllStandardOutput());
+        // The helper logs to stderr; drain it so a full pipe cannot block it.
+        m_proc.readAllStandardError();
+
+        int lines = 0;
+        for (;;) {
+            const int nl = m_buffer.indexOf('\n');
+            if (nl < 0)
+                break;
+            const QByteArray raw = m_buffer.left(nl);
+            m_buffer.remove(0, nl + 1);
+            const QByteArray line = raw.trimmed();
+            if (line.isEmpty())
+                continue;
+            QJsonParseError parse{};
+            const QJsonDocument doc = QJsonDocument::fromJson(line, &parse);
+            if (parse.error != QJsonParseError::NoError || !doc.isObject()) {
+                *error = m_label + QStringLiteral(": malformed output");
+                return -2;
+            }
+            apply(doc.object());
+            ++lines;
+        }
+        if (lines == 0 && m_proc.state() == QProcess::NotRunning)
+            return -1;
+        return lines;
+    }
+
+    bool waitFor(const std::function<bool()> &done, QDeadlineTimer *deadline,
+                 QString *error)
+    {
+        while (!done()) {
+            if (deadline->hasExpired()) {
+                *error = m_label + QStringLiteral(": timeout");
+                return false;
+            }
+            const int got =
+                pump(int(qBound<qint64>(0, deadline->remainingTime(), 200)),
+                     error);
+            if (got == -2)
+                return false;
+            if (got == -1) {
+                *error = m_label + QStringLiteral(": helper exited");
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool waitExited(int timeoutMs)
+    {
+        return m_proc.state() == QProcess::NotRunning
+            || m_proc.waitForFinished(timeoutMs);
+    }
+
+    bool exited() const { return m_proc.state() == QProcess::NotRunning; }
+    bool exitedWith(int code) const
+    {
+        return exited() && m_proc.exitStatus() == QProcess::NormalExit
+            && m_proc.exitCode() == code;
+    }
+    int exitCode() const { return m_proc.exitCode(); }
+    int state() const { return m_state; }
+    bool saw(const QString &event) const { return m_events.contains(event); }
+    int number(const QString &key) const
+    {
+        return int(m_numbers.value(key, 0.0));
+    }
+    double peak() const { return m_numbers.value(QStringLiteral("peak"), 0.0); }
+    QString label() const { return m_label; }
+
+    QJsonObject summary() const
+    {
+        QJsonObject out;
+        out.insert(QStringLiteral("state"), m_state);
+        out.insert(QStringLiteral("audioPackets"),
+                   number(QStringLiteral("audioPackets")));
+        out.insert(QStringLiteral("peak"), peak());
+        out.insert(QStringLiteral("videoFrames"),
+                   number(QStringLiteral("videoFrames")));
+        out.insert(QStringLiteral("sentFrames"),
+                   number(QStringLiteral("sentFrames")));
+        return out;
+    }
+
+    void stop()
+    {
+        if (m_proc.state() == QProcess::NotRunning)
+            return;
+        m_proc.write("quit\n");
+        m_proc.waitForBytesWritten(300);
+        if (!m_proc.waitForFinished(800)) {
+            m_proc.terminate();
+            if (!m_proc.waitForFinished(800)) {
+                m_proc.kill();
+                m_proc.waitForFinished(800);
+            }
+        }
+    }
+
+private:
+    void apply(const QJsonObject &object)
+    {
+        const QString event = object.value(QStringLiteral("event")).toString();
+        if (!event.isEmpty())
+            m_events.insert(event);
+        if (object.contains(QStringLiteral("state")))
+            m_state = object.value(QStringLiteral("state")).toInt(m_state);
+        for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
+            if (it.value().isDouble())
+                m_numbers.insert(it.key(), it.value().toDouble());
+        }
+    }
+
+    QString m_label;
+    QProcess m_proc;
+    QByteArray m_buffer;
+    QSet<QString> m_events;
+    QHash<QString, double> m_numbers;
+    int m_state = -1;
+};
+
+QProcessEnvironment childEnvironment(const ScenarioConfig &config, bool second)
+{
+    QProcessEnvironment env = config.baseEnv;
+    const QStringList keys = env.keys();
+    for (const QString &key : keys) {
+        if (key.startsWith(QLatin1String("LIGHTNING_LIVE_")))
+            env.remove(key);
+    }
+    env.insert(QStringLiteral("LIGHTNING_LIVE_STORE"),
+               second ? config.storeB : config.storeA);
+    env.insert(QStringLiteral("XDG_CACHE_HOME"),
+               second ? config.storeB : config.storeA);
+    env.insert(QStringLiteral("LIGHTNING_LIVE_ROOM"), config.room);
+    env.insert(QStringLiteral("LIGHTNING_LIVE_HOMESERVER"), config.homeserver);
+    env.insert(QStringLiteral("LIGHTNING_LIVE_USER"),
+               second ? config.userB : config.userA);
+    env.insert(QStringLiteral("LIGHTNING_LIVE_PASSWORD"),
+               second ? config.passwordB : config.passwordA);
+    // The caller invites the other account; the callee only answers.
+    env.insert(QStringLiteral("LIGHTNING_LIVE_PEER"),
+               second ? config.userA : config.userB);
+    return env;
+}
+
+bool readEnvFile(const QString &path, QHash<QString, QString> *values,
+                 QString *error)
+{
+    const QFileInfo info(path);
+    if (!info.exists() || !info.isReadable()) {
+        *error = QStringLiteral("env file is not readable");
+        return false;
+    }
+    const auto risky = QFileDevice::ReadGroup | QFileDevice::WriteGroup
+        | QFileDevice::ReadOther | QFileDevice::WriteOther;
+    if ((info.permissions() & risky) != QFileDevice::Permissions()) {
+        *error = QStringLiteral("env file is group/world accessible");
+        return false;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        *error = QStringLiteral("env file is not readable");
+        return false;
+    }
+    while (!file.atEnd()) {
+        const QString line = QString::fromUtf8(file.readLine()).trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
+            continue;
+        const int eq = line.indexOf(QLatin1Char('='));
+        if (eq <= 0)
+            continue;
+        const QString key = line.left(eq).trimmed();
+        if (key.startsWith(QLatin1String("LIGHTNING_LIVE_")))
+            values->insert(key, line.mid(eq + 1).trimmed());
+    }
+    return true;
+}
+
+int envInt(const QHash<QString, QString> &values, const char *key,
+           int fallback, int low, int high)
+{
+    bool ok = false;
+    const int parsed = values.value(QLatin1String(key)).toInt(&ok);
+    return ok ? qBound(low, parsed, high) : fallback;
+}
+
+// A value of 0 means the config was loaded; kHarnessSkip means a prerequisite
+// is absent. Values are never copied into the reason text.
+int loadScenarioConfig(const QStringList &arguments,
+                       const QProcessEnvironment &processEnv,
+                       ScenarioConfig *config, QString *error)
+{
+    QHash<QString, QString> values;
+    const QStringList keys = processEnv.keys();
+    for (const QString &key : keys) {
+        if (key.startsWith(QLatin1String("LIGHTNING_LIVE_")))
+            values.insert(key, processEnv.value(key));
+    }
+    const QString envFile = values.value(QStringLiteral("LIGHTNING_LIVE_ENV_FILE"));
+    if (!envFile.isEmpty() && !readEnvFile(envFile, &values, error))
+        return kHarnessSkip;
+
+    const struct {
+        const char *key;
+        const char *name;
+    } required[] = {
+        {"LIGHTNING_LIVE_HOMESERVER", "LIGHTNING_LIVE_HOMESERVER"},
+        {"LIGHTNING_LIVE_ROOM", "LIGHTNING_LIVE_ROOM"},
+        {"LIGHTNING_LIVE_USER", "LIGHTNING_LIVE_USER"},
+        {"LIGHTNING_LIVE_PASSWORD", "LIGHTNING_LIVE_PASSWORD"},
+        {"LIGHTNING_LIVE_STORE", "LIGHTNING_LIVE_STORE"},
+        {"LIGHTNING_LIVE_USER_B", "LIGHTNING_LIVE_USER_B"},
+        {"LIGHTNING_LIVE_PASSWORD_B", "LIGHTNING_LIVE_PASSWORD_B"},
+        {"LIGHTNING_LIVE_STORE_B", "LIGHTNING_LIVE_STORE_B"},
+    };
+    QStringList missing;
+    for (const auto &entry : required) {
+        if (values.value(QLatin1String(entry.key)).isEmpty())
+            missing.append(QLatin1String(entry.name));
+    }
+    if (!missing.isEmpty()) {
+        *error = QStringLiteral("missing environment: ") + missing.join(
+            QStringLiteral(", "));
+        return kHarnessSkip;
+    }
+
+    config->programA = arguments.value(1);
+    if (config->programA.isEmpty())
+        config->programA = values.value(QStringLiteral("LIGHTNING_LIVE_PEER_BIN"));
+    if (config->programA.isEmpty()) {
+        *error = QStringLiteral("missing LIGHTNING_LIVE_PEER_BIN");
+        return kHarnessSkip;
+    }
+    if (!QFileInfo(config->programA).isExecutable()) {
+        *error = QStringLiteral("peer helper is not executable");
+        return kHarnessSkip;
+    }
+    config->programB = config->programA;
+
+    config->baseEnv = processEnv;
+    config->room = values.value(QStringLiteral("LIGHTNING_LIVE_ROOM"));
+    config->homeserver = values.value(QStringLiteral("LIGHTNING_LIVE_HOMESERVER"));
+    config->userA = values.value(QStringLiteral("LIGHTNING_LIVE_USER"));
+    config->passwordA = values.value(QStringLiteral("LIGHTNING_LIVE_PASSWORD"));
+    config->storeA = values.value(QStringLiteral("LIGHTNING_LIVE_STORE"));
+    config->userB = values.value(QStringLiteral("LIGHTNING_LIVE_USER_B"));
+    config->passwordB = values.value(QStringLiteral("LIGHTNING_LIVE_PASSWORD_B"));
+    config->storeB = values.value(QStringLiteral("LIGHTNING_LIVE_STORE_B"));
+    if (config->storeA == config->storeB) {
+        *error = QStringLiteral("LIGHTNING_LIVE_STORE and LIGHTNING_LIVE_STORE_B "
+                                "must differ");
+        return kHarnessSkip;
+    }
+    config->video =
+        values.value(QStringLiteral("LIGHTNING_LIVE_VIDEO")) == QLatin1String("1");
+    config->holdMs = envInt(values, "LIGHTNING_LIVE_HOLD_MS", 5000, 0, 120000);
+    config->totalMs =
+        envInt(values, "LIGHTNING_LIVE_TIMEOUT_MS", 120000, 1000, 600000);
+    return 0;
+}
+
+ScenarioOutcome runScenario(const ScenarioConfig &config)
+{
+    ScenarioOutcome result;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    QDeadlineTimer deadline(config.totalMs);
+    Child a(QStringLiteral("A"));
+    Child b(QStringLiteral("B"));
+
+    const auto finish = [&](int code, const QString &error) {
+        result.code = code;
+        result.error = error;
+        a.stop();
+        b.stop();
+        result.elapsedMs = elapsed.elapsed();
+        result.exitA = a.exitCode();
+        result.exitB = b.exitCode();
+        result.summary = QJsonObject{
+            {QStringLiteral("result"),
+             code == 0 ? QStringLiteral("pass")
+                       : code == kHarnessSkip ? QStringLiteral("skip")
+                                              : QStringLiteral("fail")},
+            {QStringLiteral("video"), config.video},
+            {QStringLiteral("elapsedMs"), double(result.elapsedMs)},
+            {QStringLiteral("A"), a.summary()},
+            {QStringLiteral("B"), b.summary()},
+        };
+        if (!error.isEmpty())
+            result.summary.insert(QStringLiteral("reason"), error);
+        return result;
+    };
+    const auto fail = [&](const QString &error) { return finish(1, error); };
+    const auto skip = [&](const QString &error) {
+        return finish(kHarnessSkip, error);
+    };
+
+    QString error;
+    if (!a.start(config.programA, config.argsA, childEnvironment(config, false),
+                 &error))
+        return fail(error);
+    if (!b.start(config.programB, config.argsB, childEnvironment(config, true),
+                 &error))
+        return fail(error);
+
+    const auto readiness = [&](Child &child) {
+        if (child.waitFor([&] { return child.saw(QStringLiteral("ready")); },
+                          &deadline, &error))
+            return true;
+        if (child.exitedWith(2) || child.exitedWith(3))
+            skip(child.label() + QStringLiteral(": prerequisite missing"));
+        else
+            fail(error);
+        return false;
+    };
+    if (!readiness(a))
+        return result;
+    if (!readiness(b))
+        return result;
+
+    if (!a.send(QStringLiteral("call ")
+                + (config.video ? QStringLiteral("video")
+                                : QStringLiteral("audio"))))
+        return fail(QStringLiteral("A: cannot send call"));
+    if (!a.waitFor(
+            [&] {
+                return a.saw(QStringLiteral("call:ok"))
+                    || a.saw(QStringLiteral("call:refused"))
+                    || a.state() == 5;
+            },
+            &deadline, &error))
+        return fail(error);
+    if (a.saw(QStringLiteral("call:refused"))
+        || !a.saw(QStringLiteral("call:ok")))
+        return fail(QStringLiteral("call refused"));
+    if (!b.waitFor([&] { return b.state() == 2; }, &deadline, &error))
+        return fail(error);
+
+    if (!b.send(QStringLiteral("answer")))
+        return fail(QStringLiteral("B: cannot send answer"));
+    if (!b.waitFor(
+            [&] {
+                return b.saw(QStringLiteral("answer:ok"))
+                    || b.saw(QStringLiteral("answer:refused"));
+            },
+            &deadline, &error))
+        return fail(error);
+    if (b.saw(QStringLiteral("answer:refused"))
+        || !b.saw(QStringLiteral("answer:ok")))
+        return fail(QStringLiteral("answer refused"));
+    if (!a.waitFor([&] { return a.state() == 4; }, &deadline, &error))
+        return fail(QStringLiteral("A: call did not become active"));
+    if (!b.waitFor([&] { return b.state() == 4; }, &deadline, &error))
+        return fail(QStringLiteral("B: call did not become active"));
+
+    QElapsedTimer hold;
+    hold.start();
+    while (hold.elapsed() < config.holdMs && !deadline.hasExpired()) {
+        for (Child *child : {&a, &b}) {
+            const int got = child->pump(
+                int(qBound<qint64>(0, deadline.remainingTime(), 50)), &error);
+            if (got == -2)
+                return fail(error);
+            if (got == -1) {
+                if (child->exitedWith(2) || child->exitedWith(3))
+                    return skip(child->label()
+                                + QStringLiteral(": prerequisite missing"));
+                return fail(child->label()
+                            + QStringLiteral(": helper exited during the call"));
+            }
+        }
+    }
+
+    if (a.number(QStringLiteral("audioPackets")) <= 0
+        || b.number(QStringLiteral("audioPackets")) <= 0)
+        return fail(QStringLiteral("no received audio packets"));
+    if (a.peak() <= 0 || b.peak() <= 0)
+        return fail(QStringLiteral("no received synthetic tone"));
+    if (config.video
+        && (a.number(QStringLiteral("videoFrames")) <= 0
+            || b.number(QStringLiteral("videoFrames")) <= 0))
+        return fail(QStringLiteral("no decoded video frames"));
+
+    if (!a.send(QStringLiteral("hangup")))
+        return fail(QStringLiteral("A: cannot send hangup"));
+    if (!a.waitFor(
+            [&] {
+                return a.saw(QStringLiteral("hangup:ok"))
+                    || a.saw(QStringLiteral("hangup:refused")) || a.state() == 5
+                    || a.state() == 0;
+            },
+            &deadline, &error))
+        return fail(error);
+    if (a.saw(QStringLiteral("hangup:refused")))
+        return fail(QStringLiteral("hangup refused"));
+
+    b.send(QStringLiteral("hangup"));
+    QElapsedTimer teardown;
+    teardown.start();
+    while (teardown.elapsed() < 1000 && !deadline.hasExpired()) {
+        a.pump(50, &error);
+        b.pump(50, &error);
+    }
+
+    a.send(QStringLiteral("quit"));
+    b.send(QStringLiteral("quit"));
+    if (!a.waitExited(5000))
+        a.stop();
+    if (!b.waitExited(5000))
+        b.stop();
+    return finish(0, QString());
+}
+
+} // namespace
+
+#endif
+
+#if defined(LIGHTNING_LIVE_HARNESS_TEST)
+
+namespace {
+
+void emitLine(const QJsonObject &object)
+{
+    const QByteArray line = QJsonDocument(object).toJson(QJsonDocument::Compact);
+    std::fwrite(line.constData(), 1, std::size_t(line.size()), stdout);
+    std::fwrite("\n", 1, 1, stdout);
+    std::fflush(stdout);
+}
+
+void emitState(int state, bool counters)
+{
+    QJsonObject object;
+    object.insert(QStringLiteral("event"), QStringLiteral("state"));
+    object.insert(QStringLiteral("state"), state);
+    if (counters) {
+        object.insert(QStringLiteral("audioPackets"), 12);
+        object.insert(QStringLiteral("peak"), 0.25);
+        object.insert(QStringLiteral("videoFrames"), 3);
+        object.insert(QStringLiteral("sentFrames"), 3);
+    }
+    emitLine(object);
+}
+
+int runFakeChild(const QString &mode)
+{
+    const bool silent = mode == QLatin1String("silent");
+    const bool malformed = mode == QLatin1String("malformed");
+    const bool refused = mode == QLatin1String("refused");
+    if (malformed) {
+        std::fwrite("not-json\n", 1, 9, stdout);
+        std::fflush(stdout);
+    } else if (!silent) {
+        emitLine(QJsonObject{{QStringLiteral("event"), QStringLiteral("ready")}});
+        emitState(2, false);
+    }
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        const QString command = QString::fromStdString(line).section(
+            QLatin1Char(' '), 0, 0);
+        if (silent || malformed) {
+            if (command == QLatin1String("quit"))
+                return 0;
+            continue;
+        }
+        if (command == QLatin1String("call")) {
+            if (refused) {
+                emitLine(QJsonObject{{QStringLiteral("event"),
+                                      QStringLiteral("call:refused")}});
+                continue;
+            }
+            emitLine(QJsonObject{{QStringLiteral("event"),
+                                  QStringLiteral("call:ok")}});
+            emitState(4, true);
+        } else if (command == QLatin1String("answer")) {
+            emitLine(QJsonObject{{QStringLiteral("event"),
+                                  QStringLiteral("answer:ok")}});
+            emitState(4, true);
+        } else if (command == QLatin1String("hangup")) {
+            emitLine(QJsonObject{{QStringLiteral("event"),
+                                  QStringLiteral("hangup:ok")}});
+            emitState(5, true);
+        } else if (command == QLatin1String("quit")) {
+            return 0;
+        }
+    }
+    return 0;
+}
+
+ScenarioConfig fakeConfig(const QString &directory, const QString &mode)
+{
+    ScenarioConfig config;
+    const QString executable = QCoreApplication::applicationFilePath();
+    config.programA = executable;
+    config.programB = executable;
+    config.argsA = {QStringLiteral("--fake-child"), mode};
+    config.argsB = {QStringLiteral("--fake-child"), mode};
+    config.baseEnv = QProcessEnvironment::systemEnvironment();
+    config.room = QStringLiteral("!room:test");
+    config.homeserver = QStringLiteral("https://homeserver.invalid");
+    config.userA = QStringLiteral("@alice:test");
+    config.passwordA = QStringLiteral("unused");
+    config.storeA = directory + QStringLiteral("/a");
+    config.userB = QStringLiteral("@bob:test");
+    config.passwordB = QStringLiteral("unused");
+    config.storeB = directory + QStringLiteral("/b");
+    config.holdMs = 100;
+    config.totalMs = 4000;
+    return config;
+}
+
+QString modeFor(const QString &name)
+{
+    if (name == QLatin1String("readiness-timeout"))
+        return QStringLiteral("silent");
+    if (name == QLatin1String("malformed-output"))
+        return QStringLiteral("malformed");
+    if (name == QLatin1String("failed-call"))
+        return QStringLiteral("refused");
+    return QStringLiteral("ready");
+}
+
+bool expect(const QString &name, const ScenarioOutcome &outcome,
+            QString *why)
+{
+    const bool bounded = outcome.elapsedMs < 8000;
+    if (name == QLatin1String("missing-env")) {
+        if (outcome.code != kHarnessSkip) {
+            *why = QStringLiteral("expected skip");
+            return false;
+        }
+        if (!outcome.error.contains(QStringLiteral("missing environment"))) {
+            *why = QStringLiteral("expected the missing variable names");
+            return false;
+        }
+        return true;
+    }
+    if (name == QLatin1String("success")) {
+        if (outcome.code != 0) {
+            *why = QStringLiteral("expected a completed call: ") + outcome.error;
+            return false;
+        }
+        if (outcome.summary.value(QStringLiteral("A"))
+                    .toObject()
+                    .value(QStringLiteral("audioPackets"))
+                    .toInt()
+                <= 0
+            || outcome.summary.value(QStringLiteral("B"))
+                       .toObject()
+                       .value(QStringLiteral("audioPackets"))
+                       .toInt()
+                   <= 0) {
+            *why = QStringLiteral("media counters were not observed");
+            return false;
+        }
+        if (!bounded) {
+            *why = QStringLiteral("run was not bounded");
+            return false;
+        }
+        return true;
+    }
+    if (outcome.code != 1) {
+        *why = QStringLiteral("expected failure");
+        return false;
+    }
+    if (name == QLatin1String("readiness-timeout")
+        && !outcome.error.contains(QStringLiteral("timeout"))) {
+        *why = QStringLiteral("expected a readiness timeout");
+        return false;
+    }
+    if (name == QLatin1String("malformed-output")
+        && !outcome.error.contains(QStringLiteral("malformed output"))) {
+        *why = QStringLiteral("expected malformed output to be refused");
+        return false;
+    }
+    if (name == QLatin1String("failed-call")
+        && !outcome.error.contains(QStringLiteral("refused"))) {
+        *why = QStringLiteral("expected the refused call");
+        return false;
+    }
+    if (!bounded) {
+        *why = QStringLiteral("run was not bounded");
+        return false;
+    }
+    return true;
+}
+
+int runSelfTest(const QString &requested)
+{
+    const QStringList names = {
+        QStringLiteral("missing-env"),       QStringLiteral("readiness-timeout"),
+        QStringLiteral("malformed-output"),  QStringLiteral("failed-call"),
+        QStringLiteral("success"),
+    };
+    if (!requested.isEmpty() && !names.contains(requested)) {
+        std::fprintf(stderr, "unknown case\n");
+        return 2;
+    }
+    int failures = 0;
+    for (const QString &name : names) {
+        if (!requested.isEmpty() && name != requested)
+            continue;
+        QElapsedTimer timer;
+        timer.start();
+        ScenarioOutcome outcome;
+        if (name == QLatin1String("missing-env")) {
+            ScenarioConfig unused;
+            QString reason;
+            const int rc = loadScenarioConfig(
+                QStringList(), QProcessEnvironment(), &unused, &reason);
+            outcome.code = rc;
+            outcome.error = reason;
+            outcome.elapsedMs = timer.elapsed();
+        } else {
+            QTemporaryDir directory;
+            if (!directory.isValid()) {
+                std::fprintf(stderr, "FAIL %s: no temporary directory\n",
+                             qUtf8Printable(name));
+                ++failures;
+                continue;
+            }
+            ScenarioConfig config = fakeConfig(directory.path(), modeFor(name));
+            if (name == QLatin1String("readiness-timeout"))
+                config.totalMs = 300;
+            outcome = runScenario(config);
+        }
+        QString why;
+        const bool ok = expect(name, outcome, &why);
+        if (ok) {
+            std::printf("PASS %s (%lld ms)\n", qUtf8Printable(name),
+                        static_cast<long long>(outcome.elapsedMs));
+        } else {
+            std::printf("FAIL %s: %s\n", qUtf8Printable(name),
+                        qUtf8Printable(why));
+            ++failures;
+        }
+        std::fflush(stdout);
+    }
+    return failures == 0 ? 0 : 1;
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    Q_UNUSED(app)
+    const QStringList args = QCoreApplication::arguments();
+    const int childIndex = args.indexOf(QStringLiteral("--fake-child"));
+    if (childIndex > 0 && childIndex + 1 < args.size())
+        return runFakeChild(args.at(childIndex + 1));
+    const int caseIndex = args.indexOf(QStringLiteral("--case"));
+    if (caseIndex > 0 && caseIndex + 1 < args.size())
+        return runSelfTest(args.at(caseIndex + 1));
+    return runSelfTest(QString());
+}
+
+#elif defined(LIGHTNING_LIVE_SCENARIO_MAIN)
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    Q_UNUSED(app)
+    ScenarioConfig config;
+    QString error;
+    if (const int rc =
+            loadScenarioConfig(QCoreApplication::arguments(),
+                               QProcessEnvironment::systemEnvironment(),
+                               &config, &error);
+        rc != 0) {
+        QJsonObject summary{
+            {QStringLiteral("result"), QStringLiteral("skip")},
+            {QStringLiteral("reason"), error},
+        };
+        std::fprintf(stdout, "%s\n",
+                     QJsonDocument(summary).toJson(QJsonDocument::Compact)
+                         .constData());
+        std::fflush(stdout);
+        return rc;
+    }
+    const ScenarioOutcome outcome = runScenario(config);
+    std::fprintf(stdout, "%s\n",
+                 QJsonDocument(outcome.summary)
+                     .toJson(QJsonDocument::Compact)
+                     .constData());
+    std::fflush(stdout);
+    if (outcome.code != 0)
+        std::fprintf(stderr, "legacy live scenario: %s\n",
+                     qUtf8Printable(outcome.error));
+    return outcome.code;
+}
+
+#else
 
 namespace {
 QString env(const char *name)
@@ -138,3 +931,5 @@ int main(int argc, char **argv)
     });
     return app.exec();
 }
+
+#endif

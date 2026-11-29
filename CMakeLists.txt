@@ -5283,6 +5283,20 @@ if(BUILD_TESTING)
             target_include_directories(legacy-call-live-peer PRIVATE src)
             target_compile_definitions(legacy-call-live-peer PRIVATE
                 HAVE_LIGHTNING_WEBRTC)
+            # Finite two-peer driver; argv[1] is the peer built above. Without
+            # LIGHTNING_LIVE_* it exits 77, so a default run is a SKIP.
+            qt_add_executable(legacy-call-live-scenario
+                tests/LegacyCallLivePeer.cpp)
+            target_compile_definitions(legacy-call-live-scenario PRIVATE
+                LIGHTNING_LIVE_SCENARIO_MAIN)
+            target_link_libraries(legacy-call-live-scenario PRIVATE Qt6::Core)
+            add_test(NAME legacy-call-live-peer-scenario
+                COMMAND legacy-call-live-scenario $<TARGET_FILE:legacy-call-live-peer>)
+            set_tests_properties(legacy-call-live-peer-scenario PROPERTIES
+                LABELS live
+                SKIP_RETURN_CODE 77
+                TIMEOUT 240
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         endif()
 
         # Opt-in headless measurement on a supplied private audio graph.
@@ -5324,6 +5338,21 @@ if(BUILD_TESTING)
         # A real ICE+DTLS handshake needs a little longer than unit suites.
         set_tests_properties(call-media-loopback PROPERTIES TIMEOUT 120)
     endif()
+
+    # The finite scenario driver that wraps the opt-in live peer. Its
+    # fake-child self-test needs no homeserver, GStreamer or credentials.
+    qt_add_executable(legacy-call-live-harness-test
+        tests/LegacyCallLivePeer.cpp)
+    target_compile_definitions(legacy-call-live-harness-test PRIVATE
+        LIGHTNING_LIVE_HARNESS_TEST)
+    target_link_libraries(legacy-call-live-harness-test PRIVATE Qt6::Core)
+    foreach(_case IN ITEMS missing-env readiness-timeout malformed-output
+                          failed-call success)
+        add_test(NAME legacy-call-live-harness-${_case}
+            COMMAND legacy-call-live-harness-test --case ${_case})
+        set_tests_properties(legacy-call-live-harness-${_case} PROPERTIES
+            TIMEOUT 30)
+    endforeach()
 
     # SDK thread foundation: lifecycle, root/reply identity via the composite
     # timeline id, failure states, thread-only send path, encrypted threads.
