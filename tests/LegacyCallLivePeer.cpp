@@ -37,6 +37,7 @@
 #include <QStringList>
 #include <QTemporaryDir>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdio>
 #include <functional>
@@ -150,7 +151,7 @@ public:
                 return false;
             }
             const int got =
-                pump(int(qBound<qint64>(0, deadline->remainingTime(), 200)),
+                pump(int(std::clamp<qint64>(deadline->remainingTime(), 0, 200)),
                      error);
             if (got == -2)
                 return false;
@@ -296,8 +297,8 @@ int envInt(const QHash<QString, QString> &values, const char *key,
            int fallback, int low, int high)
 {
     bool ok = false;
-    const int parsed = values.value(QLatin1String(key)).toInt(&ok);
-    return ok ? qBound(low, parsed, high) : fallback;
+    const int parsed = values.value(QString::fromLatin1(key)).toInt(&ok);
+    return ok ? std::clamp(parsed, low, high) : fallback;
 }
 
 // A value of 0 means the config was loaded; kHarnessSkip means a prerequisite
@@ -331,8 +332,8 @@ int loadScenarioConfig(const QStringList &arguments,
     };
     QStringList missing;
     for (const auto &entry : required) {
-        if (values.value(QLatin1String(entry.key)).isEmpty())
-            missing.append(QLatin1String(entry.name));
+        if (values.value(QString::fromLatin1(entry.key)).isEmpty())
+            missing.append(QString::fromLatin1(entry.name));
     }
     if (!missing.isEmpty()) {
         *error = QStringLiteral("missing environment: ") + missing.join(
@@ -474,7 +475,7 @@ ScenarioOutcome runScenario(const ScenarioConfig &config)
     while (hold.elapsed() < config.holdMs && !deadline.hasExpired()) {
         for (Child *child : {&a, &b}) {
             const int got = child->pump(
-                int(qBound<qint64>(0, deadline.remainingTime(), 50)), &error);
+                int(std::clamp<qint64>(deadline.remainingTime(), 0, 50)), &error);
             if (got == -2)
                 return fail(error);
             if (got == -1) {
