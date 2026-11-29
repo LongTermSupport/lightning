@@ -4,6 +4,7 @@
 
 #include <QDateTime>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -115,6 +116,53 @@ private:
         return d.root->findChild<QQuickItem *>(QLatin1String(name));
     }
 
+    static QObject *objectNamed(const Delegate &d, const char *name)
+    {
+        return d.window->findChild<QObject *>(QLatin1String(name));
+    }
+
+    static QObject *installTimelineStub(Delegate &d)
+    {
+        QQmlComponent component(d.engine.get());
+        component.setData(R"QML(
+import QtQuick
+QtObject {
+    property string navigatedEventId: ""
+    property QtObject timelineModel: QtObject {
+        property string roomId: "!fixture:mock.local"
+        property bool threadRepliesInline: false
+        property bool hideThreadReplies: false
+        property string threadFilterRootId: ""
+        function repliesForEvent(eventId) {
+            return [ { eventId: "$r1", sender: "@bob:example.org",
+                       senderDisplayName: "Bob", preview: "hello",
+                       timestamp: new Date(1700000000000) } ]
+        }
+        function realRoomIdForEvent(id) { return "!fixture:mock.local" }
+        function canRedactEvent(id, canOthers) { return false }
+        function copyTextForEvent(id) { return "" }
+        function messagePermalink(id) { return "" }
+        function messageDetails(id) {
+            return ({ redacted: false, threadRootId: "" })
+        }
+        function visibleTextForEvent(id) { return "" }
+        function sanitizedHtmlForEvent(id) { return "" }
+        function replyPreviewForEvent(id) { return "" }
+        function canCancelSend(row) { return false }
+    }
+    function navigateToEvent(eventId) { navigatedEventId = eventId }
+}
+)QML",
+                          QUrl());
+        QObject *stub = component.create();
+        if (!stub)
+            return nullptr;
+        stub->setParent(d.root);
+        d.root->setProperty("timelineView", QVariant::fromValue(stub));
+        QCoreApplication::processEvents();
+        return stub;
+    }
+
     QTemporaryDir m_configHome;
     QTemporaryDir m_dataHome;
 
@@ -165,6 +213,50 @@ private Q_SLOTS:
         const QString text = label->property("text").toString();
         QVERIFY2(text.contains(QStringLiteral("2")),
                  qPrintable(QStringLiteral("chip text %1 has no count").arg(text)));
+    }
+
+    void theRepliesPopupIsCreatedOnlyWhenOpened()
+    {
+        AppController controller(AppController::MockBackend);
+        QVariantMap fixture = baseFixture(controller);
+        fixture.insert(QStringLiteral("repliesCount"), 1);
+        Delegate d;
+        QVERIFY(createDelegate(controller, fixture, d));
+        QVERIFY(settle());
+        QVERIFY2(!objectNamed(d, "messageRepliesPopup"),
+                 "the replies popup must not exist before it is opened");
+        QVERIFY(installTimelineStub(d));
+        QQuickItem *chip = find(d, "messageRepliesChip");
+        QVERIFY(chip);
+        QVERIFY(QMetaObject::invokeMethod(chip, "activate"));
+        QTRY_VERIFY(objectNamed(d, "messageRepliesPopup") != nullptr);
+        QObject *popup = objectNamed(d, "messageRepliesPopup");
+        QVERIFY(popup->property("opened").toBool());
+        QQuickItem *list = find(d, "messageRepliesList");
+        QVERIFY(list);
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+    }
+
+    void aRepliesRowNavigatesAndClosesThePopup()
+    {
+        AppController controller(AppController::MockBackend);
+        QVariantMap fixture = baseFixture(controller);
+        fixture.insert(QStringLiteral("repliesCount"), 1);
+        Delegate d;
+        QVERIFY(createDelegate(controller, fixture, d));
+        QVERIFY(settle());
+        QObject *stub = installTimelineStub(d);
+        QVERIFY(stub);
+        QQuickItem *chip = find(d, "messageRepliesChip");
+        QVERIFY(chip);
+        QVERIFY(QMetaObject::invokeMethod(chip, "activate"));
+        QTRY_VERIFY(objectNamed(d, "messageRepliesPopup") != nullptr);
+        QQuickItem *row = find(d, "messageRepliesRow");
+        QVERIFY(row);
+        QVERIFY(QMetaObject::invokeMethod(row, "activate"));
+        QTRY_COMPARE(stub->property("navigatedEventId").toString(),
+                     QStringLiteral("$r1"));
+        QTRY_VERIFY(objectNamed(d, "messageRepliesPopup") == nullptr);
     }
 };
 
