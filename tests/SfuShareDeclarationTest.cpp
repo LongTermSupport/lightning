@@ -130,15 +130,48 @@ struct KeyedCall
         call.setMembershipForTest(room, QString());
         call.setCallStateForTest(SfuCallController::State::Connected);
     }
+    static QString hashedIdentityFor(const QString &user,
+                                     const QString &device)
+    {
+        return QStringLiteral("hash") + user + QLatin1Char(':') + device;
+    }
     void members(const QList<QPair<QString, QString>> &devices)
     {
         rtc.refresh(room);
         deliverMembers(devices);
     }
+    void hashedMembers(const QList<QPair<QString, QString>> &devices)
+    {
+        rtc.refresh(room);
+        deliverHashedMembers(devices);
+    }
+    void deliverHashedMembers(const QList<QPair<QString, QString>> &devices)
+    {
+        RtcSessionData session;
+        session.roomId = room;
+        session.source = QStringLiteral("server");
+        for (const auto &device : devices) {
+            RtcParticipant member;
+            member.userId = device.first;
+            member.deviceId = device.second;
+            member.rtcIdentity = hashedIdentityFor(device.first, device.second);
+            member.hashedRtcIdentity = member.rtcIdentity;
+            member.intent = QStringLiteral("audio");
+            member.membershipEventId = QStringLiteral("$m") + member.rtcIdentity;
+            member.wireFormat = QStringLiteral("rtc");
+            session.participants.append(member);
+        }
+        deliverSession(session);
+    }
+    void deliverSession(const RtcSessionData &session)
+    {
+        Q_EMIT client.rtcSessionReceived(client.lastSessionOp, session);
+    }
     void deliverMembers(const QList<QPair<QString, QString>> &devices)
     {
         RtcSessionData session;
         session.roomId = room;
+        session.source = QStringLiteral("server");
         for (const auto &device : devices) {
             RtcParticipant member;
             member.userId = device.first;
@@ -610,7 +643,7 @@ private slots:
         QVERIFY(f.engine.recvCryptorFor(ringOf(QStringLiteral("@new:x"),
                                                QStringLiteral("NEW")))
                     ->hasKey(0));
-        QCOMPARE(f.client.reads, readsBeforeGap + 2);
+        QCOMPARE(f.client.reads, readsBeforeGap + 1);
 
         // Fill the budget again; the unresolved gap requests no second reread.
         f.fillerKeys(kRingBudget - 2, QStringLiteral("gapfillb"));
@@ -620,7 +653,7 @@ private slots:
         QVERIFY(f.engine.recvCryptorFor(ringOf(QStringLiteral("@new2:x"),
                                                QStringLiteral("NEW2")))
                     ->hasKey(0));
-        QCOMPARE(f.client.reads, readsBeforeGap + 2);
+        QCOMPARE(f.client.reads, readsBeforeGap + 1);
     }
 
     void anUnknownMembershipSnapshotNeverProvesAbsence()
@@ -648,12 +681,12 @@ private slots:
         QVERIFY(!f.engine.recvCryptorFor(ringOf(QStringLiteral("@new:x"),
                                                 QStringLiteral("NEW")))
                      ->hasKey(0));
-        QCOMPARE(f.client.reads, reads + 1);
+        QCOMPARE(f.client.reads, reads);
 
         // A second refusal while the reread is pending asks for no second read.
         f.key(QStringLiteral("@new2:x"), QStringLiteral("NEW2"), 0);
         QVERIFY(f.engine.recvCryptorFor(ringOf(target, targetDev))->hasKey(0));
-        QCOMPARE(f.client.reads, reads + 1);
+        QCOMPARE(f.client.reads, reads);
     }
 
     void aConfirmedDepartureIsRetiredOnlyAfterTheGrace()
@@ -696,6 +729,136 @@ private slots:
         QVERIFY(f.engine.recvCryptorFor(ringOf(QStringLiteral("@new3:x"),
                                                QStringLiteral("NEW3")))
                     ->hasKey(0));
+    }
+
+    void aMatchedHashedSenderSurvivesAMembershipGapUnderPressure()
+    {
+        KeyedCall f;
+        f.call.setInboundRingGraceMsForTest(0);
+        f.rtc.setPokeCoalesceMsForTest(10);
+        const QString live = QStringLiteral("@live:x");
+        const QString liveDev = QStringLiteral("LDEV");
+        const QString target = QStringLiteral("@hashed:x");
+        const QString targetDev = QStringLiteral("HDEV");
+        const QString targetRing = ringOf(target, targetDev);
+        const QString hashed = KeyedCall::hashedIdentityFor(target, targetDev);
+
+        f.hashedMembers({{live, liveDev}, {target, targetDev}});
+        f.key(target, targetDev, 0);
+        f.call.ingestParticipantsForTest(
+            {sfuRow(hashed, QStringLiteral("PA_hashed")),
+             sfuRow(live + QLatin1Char(':') + liveDev,
+                    QStringLiteral("PA_live"))});
+
+        // The hashed sender was matched while its membership existed; the next
+        // read drops it and keeps the other live member.
+        f.hashedMembers({{live, liveDev}});
+        const int readsAfterGap = f.client.reads;
+        QVERIFY(readsAfterGap > 0);
+        f.rtc.setServerReadCooldownMsForTest(0);
+
+        f.fillerKeys(kRingBudget - 1, QStringLiteral("hashfill"));
+        f.key(QStringLiteral("@new:x"), QStringLiteral("NEW"), 0);
+
+        QVERIFY2(f.engine.recvCryptorFor(targetRing)->hasKey(0),
+                 "a formerly matched hashed sender lost its ring to a gap");
+        QVERIFY2(f.engine.recvCryptorFor(QStringLiteral("PA_hashed"))->hasKey(0),
+                 "the gaping sender's stream was not bound to its retained ring");
+        QVERIFY(!f.engine.recvCryptorFor(ringOf(QStringLiteral("@hashfill0:x"),
+                                                QStringLiteral("hashfillD0")))
+                     ->hasKey(0));
+        auto *replacement = new SfuMediaEngine(&f.call);
+        f.call.attachSubscriberEngineForTest(3, replacement);
+        QVERIFY2(replacement->recvCryptorFor(targetRing)->hasKey(0),
+                 "the retained ring did not reach a replacement receiver");
+        QCOMPARE(f.client.reads, readsAfterGap);
+
+        // Complete the gap reread, then let the coalesce timer dispatch: the
+        // next prune must not have queued a second read.
+        f.deliverHashedMembers({{live, liveDev}});
+        QTest::qWait(50);
+        QCOMPARE(f.client.reads, readsAfterGap);
+
+        f.call.ingestParticipantsForTest(
+            {sfuRow(hashed, QStringLiteral("PA_hashed"), true)});
+        f.call.setInboundRingGraceMsForTest(60000);
+        f.fillerKeys(kRingBudget - 2, QStringLiteral("hashgrace"));
+        f.key(QStringLiteral("@newg:x"), QStringLiteral("NEWG"), 0);
+        QVERIFY2(f.engine.recvCryptorFor(targetRing)->hasKey(0),
+                 "grace did not retain the ring while departure was unproven");
+        QVERIFY(!f.engine.recvCryptorFor(ringOf(QStringLiteral("@newg:x"),
+                                                QStringLiteral("NEWG")))
+                     ->hasKey(0));
+
+        f.call.setInboundRingGraceMsForTest(0);
+        f.key(QStringLiteral("@newh:x"), QStringLiteral("NEWH"), 0);
+        QVERIFY2(!f.engine.recvCryptorFor(targetRing)->hasKey(0),
+                 "a departed hashed sender's ring was retained after grace");
+        QVERIFY(f.engine.recvCryptorFor(ringOf(QStringLiteral("@newh:x"),
+                                               QStringLiteral("NEWH")))
+                    ->hasKey(0));
+    }
+
+    void aResolvedMembershipGapAllowsANewReread()
+    {
+        KeyedCall f;
+        const QString a = QStringLiteral("@a:x");
+        const QString aDev = QStringLiteral("ADEV");
+        const QString other = QStringLiteral("@other:x");
+        const QString otherDev = QStringLiteral("ODEV");
+
+        f.members({{a, aDev}});
+        f.key(a, aDev, 0);
+        f.call.ingestParticipantsForTest(
+            {sfuRow(a + QLatin1Char(':') + aDev, QStringLiteral("PA_a"))});
+        f.members({{other, otherDev}});
+        const int readsAtGap = f.client.reads;
+
+        // The restored membership completes the pending read and ends the
+        // episode.
+        f.members({{a, aDev}, {other, otherDev}});
+        f.rtc.setServerReadCooldownMsForTest(0);
+        f.members({{other, otherDev}});
+
+        QVERIFY2(f.client.reads > readsAtGap,
+                 "a resolved membership gap never allowed a new reread");
+    }
+
+    void anAmbiguousHashedIdentityIsNotBound()
+    {
+        KeyedCall f;
+        f.call.setInboundRingGraceMsForTest(0);
+        const QString a = QStringLiteral("@amb:x");
+        const QString aDev = QStringLiteral("A");
+        const QString identity = QStringLiteral("AMBIGUOUS");
+
+        RtcSessionData ambiguous;
+        ambiguous.roomId = f.room;
+        ambiguous.source = QStringLiteral("server");
+        const QStringList devices{aDev, QStringLiteral("B")};
+        for (const QString &device : devices) {
+            RtcParticipant member;
+            member.userId = a;
+            member.deviceId = device;
+            member.rtcIdentity = identity;
+            member.hashedRtcIdentity = identity;
+            member.intent = QStringLiteral("audio");
+            member.membershipEventId = QStringLiteral("$m") + identity + device;
+            member.wireFormat = QStringLiteral("rtc");
+            ambiguous.participants.append(member);
+        }
+        f.rtc.refresh(f.room);
+        f.deliverSession(ambiguous);
+        f.key(a, aDev, 0);
+        f.call.ingestParticipantsForTest(
+            {sfuRow(identity, QStringLiteral("PA_amb"))});
+        f.deliverMembers({{QStringLiteral("@other:x"),
+                           QStringLiteral("ODEV")}});
+        f.fillerKeys(kRingBudget - 1, QStringLiteral("amb"));
+        f.key(QStringLiteral("@new:x"), QStringLiteral("NEW"), 0);
+
+        QVERIFY2(!f.engine.recvCryptorFor(ringOf(a, aDev))->hasKey(0),
+                 "an ambiguous identity bound a ring to one of two devices");
     }
 
     void teardownDropsRetainedRings()

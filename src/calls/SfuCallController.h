@@ -776,6 +776,20 @@ private:
     qint64 m_inboundRingGraceMs = kParkedKeyTtlMs;
     void pruneDepartedInboundRings();
     void replayInboundKeys(SfuMediaEngine *engine) const;
+    // SFU identity -> authenticated member device, remembered for this call so
+    // a membership gap can still match a present SFU participant.
+    struct SfuIdentityBinding {
+        QString userId;
+        QString deviceId;
+    };
+    QHash<QString, SfuIdentityBinding> m_sfuIdentityBindings;
+    QSet<QString> m_membershipGapRings;
+    void rememberSfuIdentityBindings();
+    void reconcileMembershipGapRings();
+    bool bindingForIdentity(const QString &identity, QString &userId,
+                            QString &deviceId) const;
+    bool noteMembershipGap(const QString &userId, const QString &deviceId);
+    void clearIdentityReconciliationState();
     QPointer<ScreenCastPortal> m_portal;
     QPointer<CameraPortal> m_cameraPortal;
     bool m_cameraAwaitingPortal = false;
