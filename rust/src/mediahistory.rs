@@ -527,7 +527,7 @@ mod tests {
                     break;
                 }
             }
-            assert_eq!(last.as_str(), case.expected.pager, "{}", case.name);
+            assert_eq!(last.as_str(), case.expected.pager.as_str(), "{}", case.name);
             assert_eq!(ids, case.expected.media_rows, "{}", case.name);
         }
     }

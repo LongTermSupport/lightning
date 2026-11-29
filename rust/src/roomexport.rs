@@ -985,11 +985,11 @@ mod tests {
                     break;
                 }
             }
-            assert_eq!(last.as_str(), case.expected.pager, "{}", case.name);
+            assert_eq!(last.as_str(), case.expected.pager.as_str(), "{}", case.name);
             assert_eq!(ids, case.expected.export_rows, "{}", case.name);
             assert_eq!(
                 state.stop.map(StopReason::as_str).unwrap_or(""),
-                case.expected.export_stop,
+                case.expected.export_stop.as_str(),
                 "{}",
                 case.name
             );
