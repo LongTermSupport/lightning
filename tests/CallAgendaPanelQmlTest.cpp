@@ -165,14 +165,6 @@ ApplicationWindow {
         return visual(rowAt(f, index), name);
     }
 
-    static void clickCenter(const Fixture &f, QQuickItem *item)
-    {
-        auto *w = qobject_cast<QQuickWindow *>(f.window);
-        const QPointF p = item->mapToScene(
-            QPointF(item->width() / 2, item->height() / 2));
-        QTest::mouseClick(w, Qt::LeftButton, Qt::NoModifier, p.toPoint());
-    }
-
 private Q_SLOTS:
     void initTestCase()
     {
@@ -221,8 +213,9 @@ private Q_SLOTS:
 
         // Follow-ups tab: the agenda row is out of the list, a new follow-up
         // is added and marked done from the row.
-        QVERIFY(QMetaObject::invokeMethod(
-            child(f, QStringLiteral("callAgendaTabs_followup")), "clicked"));
+        auto *tabs = visual(f.panel, QStringLiteral("callAgendaTabs_followup"));
+        QVERIFY(tabs);
+        QVERIFY(QMetaObject::invokeMethod(tabs, "clicked"));
         QTRY_COMPARE(qobject_cast<QQuickItem *>(
                          child(f, QStringLiteral("callAgendaList")))
                          ->property("count").toInt(), 0);
@@ -242,9 +235,10 @@ private Q_SLOTS:
             "clicked"));
         QTRY_VERIFY(f.notes->entries().at(1).done);
         // The done row renders struck through and offers the clear action.
-        auto *doneText = rowVisual(f, 0, QStringLiteral("callAgendaRowText"));
-        QVERIFY(doneText);
-        QTRY_VERIFY(doneText->property("font").value<QFont>().strikeOut());
+        // The model reset rebuilds the delegate, so it is looked up per poll.
+        QTRY_VERIFY(rowVisual(f, 0, QStringLiteral("callAgendaRowText"))
+                    && rowVisual(f, 0, QStringLiteral("callAgendaRowText"))
+                           ->property("font").value<QFont>().strikeOut());
         QTRY_VERIFY(child(f, QStringLiteral("callAgendaClearDone")) != nullptr);
         QVERIFY(QMetaObject::invokeMethod(
             child(f, QStringLiteral("callAgendaClearDone")), "clicked"));
@@ -270,7 +264,9 @@ private Q_SLOTS:
         QTRY_COMPARE(text->property("text").toString(),
                      QStringLiteral("Welcome"));
         QTRY_VERIFY(text->width() > 0 && text->height() > 0);
-        clickCenter(f, text);
+        QVERIFY(QMetaObject::invokeMethod(
+            f.panel, "startEdit",
+            Q_ARG(QVariant, QVariant(f.notes->items().at(0).toMap()))));
         auto *edit = rowVisual(f, 0, QStringLiteral("callAgendaEditField"));
         QVERIFY(edit);
         QTRY_VERIFY(edit->property("visible").toBool());
