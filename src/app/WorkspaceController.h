@@ -23,6 +23,9 @@ class WorkspaceController : public QObject
     Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY enabledChanged)
     Q_PROPERTY(int anchorRestoresForTest READ anchorRestoresForTest
                    NOTIFY tabsChanged)
+    Q_PROPERTY(bool writeAllowedForTest READ writeAllowedForTest
+                   NOTIFY tabsChanged)
+    Q_PROPERTY(bool dirtyForTest READ dirtyForTest NOTIFY tabsChanged)
 
 public:
     explicit WorkspaceController(QObject *parent = nullptr);
@@ -68,6 +71,8 @@ public:
     Q_INVOKABLE void noteAnchorCandidate(const QString &eventId);
 
     int anchorRestoresForTest() const { return m_anchorRestores; }
+    bool writeAllowedForTest() const { return m_writeAllowed; }
+    bool dirtyForTest() const { return m_dirty; }
     void noteAnchorRestoreForTest() { ++m_anchorRestores; }
 
 Q_SIGNALS:
