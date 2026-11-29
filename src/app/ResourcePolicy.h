@@ -148,8 +148,10 @@ private:
     struct AiPreemption {
         quint64 targetJobId = 0;
         quint64 startedMs = 0;
+        AiWorkRequest requester;
     };
 
+    AiAdmission grantAiWork(const AiWorkRequest &request);
     quint32 holdBits() const;
     Limits compute() const;
     void refresh();

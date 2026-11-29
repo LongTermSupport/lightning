@@ -144,6 +144,22 @@ void ResourcePolicy::setAiEnabled(bool enabled)
         m_aiPreemptionActive = false;
 }
 
+AiAdmission ResourcePolicy::grantAiWork(const AiWorkRequest &request)
+{
+    AiGrant grant;
+    grant.origin = request.origin;
+    grant.accountId = request.accountId;
+    grant.sessionGeneration = request.sessionGeneration;
+    grant.preparedBytes = request.preparedBytes;
+    m_aiGrants.insert(request.jobId, grant);
+    m_aiPreparedBytes += request.preparedBytes;
+    if (ai::workOriginUsesHeavySlot(request.origin)) {
+        m_aiHeavyJobId = request.jobId;
+        m_aiPreemptionActive = false;
+    }
+    return admission(AiAdmissionState::Admit, AiAdmissionReason::None);
+}
+
 AiAdmission ResourcePolicy::requestAiWork(const AiWorkRequest &request,
                                           quint64 monotonicMs)
 {
@@ -166,16 +182,81 @@ AiAdmission ResourcePolicy::requestAiWork(const AiWorkRequest &request,
     if (existing != m_aiGrants.constEnd()) {
         const bool sameOwner = existing->accountId == request.accountId
             && existing->sessionGeneration == request.sessionGeneration;
-        return sameOwner ? admission(AiAdmissionState::Admit,
-                                     AiAdmissionReason::None)
-                         : admission(AiAdmissionState::Busy,
-                                     AiAdmissionReason::InvalidRequest);
+        const bool sameRequest = existing->origin == request.origin
+            && existing->preparedBytes == request.preparedBytes;
+        return sameOwner && sameRequest
+            ? admission(AiAdmissionState::Admit, AiAdmissionReason::None)
+            : admission(AiAdmissionState::Busy,
+                        AiAdmissionReason::InvalidRequest);
     }
 
     const bool interactive = ai::workOriginIsInteractive(request.origin);
 
-    if (request.origin == ai::WorkOrigin::Dictation && m_callActive)
+    if (request.origin == ai::WorkOrigin::Dictation && m_callActive) {
+        if (m_aiPreemptionActive
+            && m_aiPreemption.requester.jobId == request.jobId
+            && m_aiPreemption.requester.accountId == request.accountId
+            && m_aiPreemption.requester.sessionGeneration
+                == request.sessionGeneration) {
+            m_aiPreemptionActive = false;
+        }
         return admission(AiAdmissionState::Busy, AiAdmissionReason::CallActive);
+    }
+
+    if (m_aiPreemptionActive) {
+        const AiWorkRequest &pending = m_aiPreemption.requester;
+        const bool sameRequester = request.jobId == pending.jobId
+            && request.accountId == pending.accountId
+            && request.sessionGeneration == pending.sessionGeneration;
+        const bool sameRequest = sameRequester
+            && request.origin == pending.origin
+            && request.preparedBytes == pending.preparedBytes;
+
+        if (sameRequester && !sameRequest) {
+            // A pending request whose identity changed is stale; drop the
+            // reservation instead of blocking the new request behind it.
+            m_aiPreemptionActive = false;
+        } else if (!sameRequester) {
+            return interactive
+                ? admission(AiAdmissionState::Busy,
+                            AiAdmissionReason::SlotBusy, true)
+                : admission(AiAdmissionState::Hold,
+                            AiAdmissionReason::SlotBusy);
+        } else if (m_aiPreemption.targetJobId == 0) {
+            m_aiPreemptionActive = false;
+            if (m_aiHeavyJobId != 0) {
+                return admission(AiAdmissionState::Busy,
+                                 AiAdmissionReason::SlotBusy, true);
+            }
+            if (request.preparedBytes > kAiPreparedByteBudget
+                || m_aiPreparedBytes + request.preparedBytes
+                    > kAiPreparedByteBudget) {
+                return admission(AiAdmissionState::Hold,
+                                 AiAdmissionReason::PreparedByteBudget);
+            }
+            return grantAiWork(request);
+        } else {
+            const quint64 elapsed =
+                monotonicMs >= m_aiPreemption.startedMs
+                ? monotonicMs - m_aiPreemption.startedMs : 0;
+            if (elapsed < kAiStopGraceMs) {
+                AiAdmission decision = admission(
+                    AiAdmissionState::Hold,
+                    AiAdmissionReason::CancellingLowerPriority);
+                decision.cancelJobId = m_aiPreemption.targetJobId;
+                return decision;
+            }
+
+            const quint64 target = m_aiPreemption.targetJobId;
+            m_aiPreemptionActive = false;
+            AiAdmission decision = admission(
+                AiAdmissionState::Busy,
+                AiAdmissionReason::StopUnconfirmed, true);
+            decision.cancelJobId = target;
+            decision.terminateJobId = target;
+            return decision;
+        }
+    }
 
     if (!interactive) {
         if (m_callActive)
@@ -205,68 +286,54 @@ AiAdmission ResourcePolicy::requestAiWork(const AiWorkRequest &request,
         if (!interactive)
             return admission(AiAdmissionState::Hold,
                              AiAdmissionReason::SlotBusy);
-        if (holder.origin != ai::WorkOrigin::DeferrableWork) {
+        if (!ai::workOriginCanPreempt(request.origin, holder.origin)) {
             return admission(AiAdmissionState::Busy,
                              AiAdmissionReason::SlotBusy, true);
         }
 
-        if (!m_aiPreemptionActive
-            || m_aiPreemption.targetJobId != m_aiHeavyJobId) {
-            m_aiPreemptionActive = true;
-            m_aiPreemption.targetJobId = m_aiHeavyJobId;
-            m_aiPreemption.startedMs = monotonicMs;
-        }
-
-        const quint64 elapsed = monotonicMs >= m_aiPreemption.startedMs
-            ? monotonicMs - m_aiPreemption.startedMs : 0;
-
-        if (elapsed < kAiStopGraceMs) {
-            AiAdmission decision = admission(
-                AiAdmissionState::Hold,
-                AiAdmissionReason::CancellingLowerPriority);
-            decision.cancelJobId = m_aiHeavyJobId;
-            return decision;
-        }
-
+        m_aiPreemptionActive = true;
+        m_aiPreemption.targetJobId = m_aiHeavyJobId;
+        m_aiPreemption.startedMs = monotonicMs;
+        m_aiPreemption.requester = request;
         AiAdmission decision = admission(
-            AiAdmissionState::Busy, AiAdmissionReason::StopUnconfirmed, true);
+            AiAdmissionState::Hold,
+            AiAdmissionReason::CancellingLowerPriority);
         decision.cancelJobId = m_aiHeavyJobId;
-        decision.terminateJobId = m_aiHeavyJobId;
         return decision;
     }
 
-    AiGrant grant;
-    grant.origin = request.origin;
-    grant.accountId = request.accountId;
-    grant.sessionGeneration = request.sessionGeneration;
-    grant.preparedBytes = request.preparedBytes;
-    m_aiGrants.insert(request.jobId, grant);
-    m_aiPreparedBytes += request.preparedBytes;
-    if (ai::workOriginUsesHeavySlot(request.origin)) {
-        m_aiHeavyJobId = request.jobId;
-        m_aiPreemptionActive = false;
-    }
-    return admission(AiAdmissionState::Admit, AiAdmissionReason::None);
+    return grantAiWork(request);
 }
 
 bool ResourcePolicy::releaseAiWork(quint64 jobId, const QString &accountId,
                                    quint64 sessionGeneration)
 {
     auto it = m_aiGrants.find(jobId);
-    if (it == m_aiGrants.end())
-        return false;
-    if (it->accountId != accountId
-        || it->sessionGeneration != sessionGeneration) {
-        return false;
+    if (it != m_aiGrants.end()) {
+        if (it->accountId != accountId
+            || it->sessionGeneration != sessionGeneration) {
+            return false;
+        }
+
+        const bool wasPreemptTarget = m_aiPreemptionActive
+            && m_aiPreemption.targetJobId == jobId;
+        m_aiPreparedBytes -= it->preparedBytes;
+        if (m_aiHeavyJobId == jobId)
+            m_aiHeavyJobId = 0;
+        m_aiGrants.erase(it);
+        if (wasPreemptTarget)
+            m_aiPreemption.targetJobId = 0;
+        return true;
     }
 
-    m_aiPreparedBytes -= it->preparedBytes;
-    if (m_aiHeavyJobId == jobId)
-        m_aiHeavyJobId = 0;
-    if (m_aiPreemptionActive && m_aiPreemption.targetJobId == jobId)
+    if (m_aiPreemptionActive
+        && m_aiPreemption.requester.jobId == jobId
+        && m_aiPreemption.requester.accountId == accountId
+        && m_aiPreemption.requester.sessionGeneration == sessionGeneration) {
         m_aiPreemptionActive = false;
-    m_aiGrants.erase(it);
-    return true;
+        return true;
+    }
+    return false;
 }
 
 quint32 ResourcePolicy::holdBits() const

@@ -73,6 +73,22 @@ constexpr bool workOriginUsesHeavySlot(WorkOrigin origin)
     return false;
 }
 
+constexpr bool workOriginIsInterruptibleReadOnly(WorkOrigin origin)
+{
+    return origin == WorkOrigin::UserMessage
+        || origin == WorkOrigin::DeferrableWork;
+}
+
+constexpr bool workOriginCanPreempt(WorkOrigin requester, WorkOrigin holder)
+{
+    if (!workOriginIsInteractive(requester)
+        || !workOriginIsInterruptibleReadOnly(holder)) {
+        return false;
+    }
+    return requester == WorkOrigin::CallCaptions
+        || holder == WorkOrigin::DeferrableWork;
+}
+
 enum class ErrorCode {
     None,
     FeatureDisabled,
