@@ -16,6 +16,7 @@
 #include <array>
 #include <atomic>
 #include <limits>
+#include <utility>
 
 namespace lightning::logexport {
 
@@ -907,7 +908,7 @@ bool inflateRaw(const QByteArray &data, QByteArray *result, qsizetype maxOut,
             return false;
         }
     } while (!last);
-    *result = s.out;
+    *result = std::move(s.out);
     return !s.err;
 }
 
@@ -1073,7 +1074,6 @@ QList<ZipEntry> readZip(const QByteArray &zip, const ZipLimits &limits,
     for (quint32 n = 0; n < totalEntries; ++n) {
         if (at + 46 > cdEnd || get32(zip, at) != 0x02014b50)
             return fail();
-        const quint32 madeBy = get16(zip, at + 4);
         const quint32 flags = get16(zip, at + 8);
         const quint32 method = get16(zip, at + 10);
         const quint32 crc = get32(zip, at + 16);
@@ -1091,8 +1091,7 @@ QList<ZipEntry> readZip(const QByteArray &zip, const ZipLimits &limits,
             return fail();
         if (method != 0 && method != 8)
             return fail();
-        const quint32 host = (madeBy >> 8) & 0xFF;
-        if ((host == 3 || host == 19) && ((external >> 16) & 0xF000) == 0xA000)
+        if (((external >> 16) & 0xF000) == 0xA000)
             return fail();
 
         const QString name = QString::fromUtf8(zip.mid(at + 46, nameLen));

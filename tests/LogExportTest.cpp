@@ -765,14 +765,16 @@ private Q_SLOTS:
 
     void zipRejectsSymlinksAndUnsupportedFlags()
     {
-        TestZipEntry link;
-        link.name = QByteArray("link");
-        link.contents = QByteArray("/etc/shadow");
-        link.madeBy = 0x0314;
-        link.externalAttributes = quint32(0xA1FF) << 16;
-        bool ok = true;
-        QVERIFY(lx::readZip(makeZip({link}), &ok).isEmpty());
-        QVERIFY(!ok);
+        for (const quint16 madeBy : {quint16(20), quint16(0x0314)}) {
+            TestZipEntry link;
+            link.name = QByteArray("link");
+            link.contents = QByteArray("/etc/shadow");
+            link.madeBy = madeBy;
+            link.externalAttributes = quint32(0xA1FF) << 16;
+            bool ok = true;
+            QVERIFY(lx::readZip(makeZip({link}), &ok).isEmpty());
+            QVERIFY(!ok);
+        }
 
         TestZipEntry encrypted;
         encrypted.name = QByteArray("secret");
