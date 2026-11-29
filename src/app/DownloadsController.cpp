@@ -316,10 +316,6 @@ void DownloadsController::setSettings(SettingsManager *settings)
                 this, &DownloadsController::configurationChanged);
         connect(m_settings, &SettingsManager::downloadFolderChanged, this,
                 &DownloadsController::configurationChanged);
-        connect(m_settings, &SettingsManager::sessionChanged, this, [this] {
-            clear();
-            restorePending();
-        });
     }
     restorePending();
     Q_EMIT configurationChanged();
@@ -355,7 +351,7 @@ void DownloadsController::persistPending()
 
 void DownloadsController::restorePending()
 {
-    if (!m_settings || m_restored)
+    if (!m_settings || m_restored || !m_items.isEmpty())
         return;
     m_restored = true;
     const QString json =
@@ -386,7 +382,6 @@ void DownloadsController::restorePending()
         const bool wasSaving =
             entry.value(QStringLiteral("state")).toString()
             == QLatin1String("saving");
-        item.interrupted = wasSaving;
         item.message = wasSaving
             ? tr("Interrupted when Lightning closed. Retrying starts the "
                  "download from the beginning.")
@@ -641,7 +636,6 @@ void DownloadsController::onSaveFinished(bool ok, const QString &message,
         ok = false;
     item->state = ok ? State::Done : State::Failed;
     item->message = message;
-    item->interrupted = false;
     trim();
     persistPending();
     Q_EMIT itemsChanged();
@@ -695,7 +689,6 @@ QVariantList DownloadsController::items() const
              savenaming::isRiskyToOpen(item.fileName, item.mime)},
             {QStringLiteral("canOpen"), canOpen(item)},
             {QStringLiteral("revealFailed"), item.revealFailed},
-            {QStringLiteral("interrupted"), item.interrupted},
         });
     }
     return out;
@@ -751,26 +744,6 @@ void DownloadsController::retry(int id)
         startAsking(copy.mediaKey, copy.rawName, copy.mime);
     else
         startDirect(copy.mediaKey, copy.rawName, copy.mime);
-}
-
-int DownloadsController::failedCount() const
-{
-    int count = 0;
-    for (const Item &item : m_items)
-        count += item.state == State::Failed ? 1 : 0;
-    return count;
-}
-
-int DownloadsController::retryFailed()
-{
-    QList<int> ids;
-    for (const Item &item : m_items) {
-        if (item.state == State::Failed)
-            ids.append(item.id);
-    }
-    for (const int id : ids)
-        retry(id);
-    return ids.size();
 }
 
 void DownloadsController::dismiss(int id)

@@ -73,3 +73,16 @@ unimplemented UI:
 A retry can reuse the SDK queue job and its logical transaction, or repeat a
 direct send as a new transaction, but neither direction can continue from a
 byte offset with the current SDK or wire calls.
+
+### Download restart
+
+A save writes a hidden sibling and only publishes the destination name after
+the whole payload is on disk, so a failed or cancelled write leaves no
+partial file and an account switch drops the write and its completion.
+Interrupted downloads survive a restart as an account-scoped descriptor
+(media id, display name and type; no destination path and no file contents):
+they appear as failed with "Interrupted when Lightning closed. Retrying starts
+the download from the beginning." and Retry makes a new fetch from the start.
+A Save As whose chosen name did not exist when the dialog closed is written
+under a free numbered sibling if another file takes that name before the
+write; an existing file the user chose to replace is replaced atomically.

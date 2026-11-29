@@ -74,8 +74,6 @@ public:
     Q_INVOKABLE bool showInFolder(int id);
     Q_INVOKABLE void cancel(int id);
     Q_INVOKABLE void retry(int id);
-    int failedCount() const;
-    Q_INVOKABLE int retryFailed();
     Q_INVOKABLE void dismiss(int id);
     /// Account switch / sign-out: the previous account's items (finished,
     /// failed and in-flight alike) must not be shown to the next one.
@@ -107,7 +105,6 @@ private:
         State state = State::Saving;
         QString message;
         bool revealFailed = false;
-        bool interrupted = false;
     };
 
     void startDirect(const QString &mediaKey, const QString &rawName,

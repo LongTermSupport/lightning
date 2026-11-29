@@ -229,6 +229,7 @@ private:
         bool saveRequest = false;
         QUrl saveDestination;
         bool saveUniquify = false;
+        bool saveReplaceExisting = false;
         bool starRequest = false;
         bool speculative = false;
         int timeoutClass = 0;
@@ -269,7 +270,8 @@ public:
 private:
     static QString sanitizedFileName(const QString &name);
     void writeSaveFile(const QUrl &destination, const QByteArray &bytes,
-                       const QString &mediaKey, bool uniquify = false);
+                       const QString &mediaKey, bool uniquify,
+                       bool replaceExisting);
 public:
     enum class SaveWriteOutcome { Saved, FolderUnavailable, NotWritable, WriteFailed, Cancelled };
 private:
