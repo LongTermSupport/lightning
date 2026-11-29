@@ -5,6 +5,9 @@
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlContext>
+#include <QQmlEngine>
+#include <QQmlExpression>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSignalSpy>
@@ -46,11 +49,13 @@ public:
     }
     void cancelOAuthLogin() override
     {
+        ++oauthCancels;
         if (std::exchange(oauthInFlight, false))
             Q_EMIT loginFailed(QStringLiteral("Sign-in was cancelled."));
     }
     void cancelSsoLogin() override
     {
+        ++ssoCancels;
         if (std::exchange(ssoInFlight, false))
             Q_EMIT loginFailed(QStringLiteral("Sign-in was cancelled."));
     }
@@ -87,6 +92,8 @@ public:
 
     bool oauthInFlight = false;
     bool ssoInFlight = false;
+    int oauthCancels = 0;
+    int ssoCancels = 0;
     QStringList logins;
     QStringList discoveries;
     QStringList providerRequests;
@@ -228,10 +235,39 @@ class LoginScreenQmlTest : public QObject
         QQuickItem *item = find(name);
         return item && item->isVisible();
     }
+    bool effectivelyVisible(QQuickItem *item) const
+    {
+        if (!item)
+            return false;
+        for (QQuickItem *p = item; p; p = p->parentItem()) {
+            if (!p->isVisible())
+                return false;
+        }
+        return true;
+    }
+    QQuickItem *visibleTextItem(const QString &wanted) const
+    {
+        std::function<QQuickItem *(QQuickItem *)> walk = [&](QQuickItem *node) -> QQuickItem * {
+            if (node->property("text").toString() == wanted
+                    && effectivelyVisible(node))
+                return node;
+            for (QQuickItem *child : node->childItems()) {
+                if (QQuickItem *hit = walk(child))
+                    return hit;
+            }
+            return nullptr;
+        };
+        return walk(m_root);
+    }
     QString text(const QString &name) const
     {
         QQuickItem *item = find(name);
         return item ? item->property("text").toString() : QString();
+    }
+    QString accessibleName(QQuickItem *item) const
+    {
+        return QQmlProperty(item, QStringLiteral("Accessible.name"),
+                            qmlContext(item)).read().toString();
     }
     void click(const QString &name)
     {
@@ -936,6 +972,173 @@ private slots:
         QVERIFY(!shown(QStringLiteral("browserLoginWaitingLabel")));
         QVERIFY(shown(QStringLiteral("loginErrorLabelNoForm")));
         QVERIFY(!text(QStringLiteral("loginErrorLabelNoForm")).contains(QStringLiteral("another way")));
+    }
+
+    void anUnsupportedServerSaysThereIsNoWayIn()
+    {
+        m_client->answer(kServer, false, false, false, true);
+        QCoreApplication::processEvents();
+        QCOMPARE(text(QStringLiteral("serverStatusLabel")),
+                 QStringLiteral("This server has no sign-in method Lightning supports."));
+        QVERIFY(shown(QStringLiteral("homeserverField")));
+        QVERIFY(!shown(QStringLiteral("browserLoginButton")));
+        QVERIFY(!shown(QStringLiteral("passwordForm")));
+        QVERIFY(!shown(QStringLiteral("ssoLoginButton")));
+        QVERIFY(!shown(QStringLiteral("serverRetryButton")));
+    }
+
+    void aLockedKeyringStopsTheBrowserSignInAndLeavesTheWayInEnabled()
+    {
+        m_auth->setKeyringReady([] { return false; });
+        m_client->answer(kServer, false, true, false, true,
+                         QStringLiteral("https://example.org/"));
+        QCoreApplication::processEvents();
+        QQuickItem *start = find(QStringLiteral("browserLoginButton"));
+        QVERIFY(start && start->isVisible());
+        click(QStringLiteral("browserLoginButton"));
+
+        QVERIFY(m_client->oauthStarts.isEmpty());
+        QVERIFY(!m_auth->browserLoginInProgress());
+        QVERIFY2(m_auth->lastError().contains(QStringLiteral("keyring")),
+                 qPrintable(m_auth->lastError()));
+        QVERIFY(shown(QStringLiteral("loginErrorLabelNoForm")));
+        QVERIFY(!shown(QStringLiteral("passwordInsteadButton")));
+        QVERIFY(start->isVisible());
+        QVERIFY(start->isEnabled());
+        QCOMPARE(accessibleName(start), text(QStringLiteral("browserLoginButton")));
+
+        m_auth->setKeyringReady([] { return true; });
+        click(QStringLiteral("browserLoginButton"));
+        QCOMPARE(m_client->oauthStarts.size(), 1);
+        QTRY_VERIFY(m_auth->browserLoginInProgress());
+    }
+
+    void cancellingTheBrowserSignInSaysSoAndRetryStartsOneAttempt()
+    {
+        m_client->answer(kServer, false, true, false, true,
+                         QStringLiteral("https://example.org/"));
+        QCoreApplication::processEvents();
+        click(QStringLiteral("browserLoginButton"));
+        QCOMPARE(m_client->oauthStarts.size(), 1);
+        QVERIFY(shown(QStringLiteral("browserLoginWaitingLabel")));
+        QQuickItem *cancel = find(QStringLiteral("browserLoginCancelButton"));
+        QVERIFY(cancel && cancel->isVisible() && cancel->isEnabled());
+        QCOMPARE(accessibleName(cancel), QStringLiteral("Cancel browser sign-in"));
+
+        click(QStringLiteral("browserLoginCancelButton"));
+        QTRY_VERIFY(!m_auth->browserLoginInProgress());
+        QCOMPARE(m_client->oauthCancels, 1);
+        QVERIFY(!shown(QStringLiteral("browserLoginWaitingLabel")));
+        QVERIFY2(text(QStringLiteral("loginErrorLabelNoForm"))
+                     .contains(QStringLiteral("cancelled")),
+                 qPrintable(text(QStringLiteral("loginErrorLabelNoForm"))));
+        QQuickItem *retry = find(QStringLiteral("browserLoginButton"));
+        QVERIFY(retry && retry->isVisible() && retry->isEnabled());
+
+        click(QStringLiteral("browserLoginButton"));
+        QCOMPARE(m_client->oauthStarts.size(), 2);
+        QCOMPARE(m_client->oauthCancels, 1);
+        QTRY_VERIFY(m_auth->browserLoginInProgress());
+    }
+
+    void escapeCancelsTheWaitingBrowserSignIn()
+    {
+        m_client->answer(kServer, false, true, false, true,
+                         QStringLiteral("https://example.org/"));
+        QCoreApplication::processEvents();
+        click(QStringLiteral("browserLoginButton"));
+        QVERIFY(m_auth->browserLoginInProgress());
+
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QTRY_VERIFY(!m_auth->browserLoginInProgress());
+        QCOMPARE(m_client->oauthCancels, 1);
+        QVERIFY(!shown(QStringLiteral("browserLoginWaitingLabel")));
+        QVERIFY(shown(QStringLiteral("browserLoginButton")));
+        QVERIFY2(text(QStringLiteral("loginErrorLabelNoForm"))
+                     .contains(QStringLiteral("cancelled")),
+                 qPrintable(text(QStringLiteral("loginErrorLabelNoForm"))));
+    }
+
+    void tabReachesTheBrowserSignInCancelAndTheRetry()
+    {
+        m_client->answer(kServer, false, true, false, true,
+                         QStringLiteral("https://example.org/"));
+        QCoreApplication::processEvents();
+        QQuickItem *start = find(QStringLiteral("browserLoginButton"));
+        QVERIFY(start);
+        start->forceActiveFocus();
+        QTRY_VERIFY(start->hasActiveFocus());
+        click(QStringLiteral("browserLoginButton"));
+        QVERIFY(m_auth->browserLoginInProgress());
+
+        QQuickItem *cancel = find(QStringLiteral("browserLoginCancelButton"));
+        QVERIFY(cancel && cancel->isVisible() && cancel->isEnabled());
+        bool reached = m_window->activeFocusItem() == cancel;
+        for (int i = 0; i < 12 && !reached; ++i) {
+            QTest::keyClick(m_window, Qt::Key_Tab);
+            QCoreApplication::processEvents();
+            reached = m_window->activeFocusItem() == cancel;
+        }
+        QVERIFY2(reached, qPrintable(QStringLiteral("Tab never reached the cancel button; focus is %1")
+                                        .arg(m_window->activeFocusItem()
+                                             ? m_window->activeFocusItem()->objectName()
+                                             : QStringLiteral("<none>"))));
+
+        QTest::keyClick(m_window, Qt::Key_Return);
+        QTRY_VERIFY(!m_auth->browserLoginInProgress());
+        QCOMPARE(m_client->oauthCancels, 1);
+
+        QQuickItem *retry = find(QStringLiteral("browserLoginButton"));
+        QTRY_VERIFY(effectivelyVisible(retry));
+        retry->forceActiveFocus();
+        QTRY_VERIFY(retry->hasActiveFocus());
+        QTest::keyClick(m_window, Qt::Key_Return);
+        QTRY_COMPARE(m_client->oauthStarts.size(), 2);
+    }
+
+    void theWaitingMessageFitsItsColumnAtNarrowWidthAndLargeText()
+    {
+        QQmlExpression scale(qmlContext(m_root), nullptr,
+                             QStringLiteral("AppTheme.textScale = 1.5"));
+        scale.evaluate();
+        QVERIFY2(!scale.hasError(), qPrintable(scale.error().toString()));
+        m_window->resize(360, 640);
+        m_root->setSize(QSizeF(360, 640));
+        m_client->answer(kServer, false, true, false, true,
+                         QStringLiteral("https://example.org/"));
+        QCoreApplication::processEvents();
+        QVERIFY(shown(QStringLiteral("browserLoginButton")));
+        click(QStringLiteral("browserLoginButton"));
+        QVERIFY(m_auth->browserLoginInProgress());
+
+        QQuickItem *description = find(QStringLiteral("browserLoginWaitingLabel"));
+        QVERIFY(description);
+        QQuickItem *column = description->parentItem();
+        QVERIFY(column);
+        QQuickItem *headline = visibleTextItem(QStringLiteral("Waiting for your browser…"));
+        QVERIFY2(headline, "the waiting headline is not visible");
+        QQuickItem *row = headline->parentItem();
+        QVERIFY(row);
+        (void)placed(headline);
+        QTRY_VERIFY(column->width() > 0 && row->width() > 0);
+
+        QVERIFY2(row->width() <= column->width() + 0.5,
+                 qPrintable(QStringLiteral("the waiting row is %1 px in a %2 px column")
+                                .arg(row->width()).arg(column->width())));
+        QVERIFY2(headline->property("contentWidth").toReal() <= headline->width() + 0.5,
+                 qPrintable(QStringLiteral("the waiting message needs %1 px in %2 px")
+                                .arg(headline->property("contentWidth").toReal())
+                                .arg(headline->width())));
+
+        QQuickItem *cancel = find(QStringLiteral("browserLoginCancelButton"));
+        QVERIFY(cancel && effectivelyVisible(cancel));
+        const QPointF cancelLeft = cancel->mapToItem(column, QPointF(0, 0));
+        QVERIFY2(cancelLeft.x() >= -0.5
+                     && cancelLeft.x() + cancel->width() <= column->width() + 0.5,
+                 qPrintable(QStringLiteral("the cancel button is at %1..%2 in a %3 px column")
+                                .arg(cancelLeft.x())
+                                .arg(cancelLeft.x() + cancel->width())
+                                .arg(column->width())));
     }
 
     void aPasswordSignInCanBeCancelled()
