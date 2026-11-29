@@ -1094,7 +1094,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+7511"/>
+        <location filename="../src/app/AppController.cpp" line="+7532"/>
         <source>Room invitation</source>
         <translation>Undangan ruang</translation>
     </message>
@@ -1214,7 +1214,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Panggilan masuk</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-5747"/>
+        <location filename="../src/app/AppController.cpp" line="-5764"/>
         <source>The sign-out was cancelled because the account changed. Nothing was reset.</source>
         <translation>Keluar dibatalkan karena akun berubah. Tidak ada yang diatur ulang.</translation>
     </message>
@@ -1266,13 +1266,13 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     <message>
         <location line="+1"/>
         <location line="+44"/>
-        <location line="+4299"/>
-        <location line="+947"/>
+        <location line="+4316"/>
+        <location line="+951"/>
         <source>Not connected</source>
         <translation>Tidak terhubung</translation>
     </message>
     <message>
-        <location line="-5287"/>
+        <location line="-5308"/>
         <source>Connecting…</source>
         <translation>Menghubungkan…</translation>
     </message>
@@ -1333,34 +1333,34 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     </message>
     <message>
         <location line="+4"/>
-        <location line="+3125"/>
+        <location line="+3138"/>
         <location line="+9"/>
         <source>Lightning could not read the selected file.</source>
         <translation>Lightning tidak dapat membaca berkas yang dipilih.</translation>
     </message>
     <message>
-        <location line="-3131"/>
+        <location line="-3144"/>
         <source>A room-key import is already in progress.</source>
         <translation>Impor kunci ruang sedang berlangsung.</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+4094"/>
+        <location line="+4111"/>
         <source>Not signed in.</source>
         <translation>Belum masuk.</translation>
     </message>
     <message>
-        <location line="-4092"/>
+        <location line="-4109"/>
         <source>Room-key import failed.</source>
         <translation>Impor kunci ruang gagal.</translation>
     </message>
     <message>
-        <location line="+1613"/>
+        <location line="+1615"/>
         <source>The image is too large — %1×%1 at most.</source>
         <translation>Gambar terlalu besar — maksimal %1×%1.</translation>
     </message>
     <message>
-        <location line="+675"/>
+        <location line="+686"/>
         <source>Enter a size limit from 1 to 2000 MB.</source>
         <translation>Masukkan batas ukuran dari 1 sampai 2000 MB.</translation>
     </message>
@@ -1375,23 +1375,23 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Gunakan tanggal yang valid dengan format YYYY-MM-DD, dengan “Dari” tidak setelah “Sampai”.</translation>
     </message>
     <message>
-        <location line="-4905"/>
-        <location line="+2806"/>
+        <location line="-4922"/>
+        <location line="+2810"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-2805"/>
+        <location line="-2809"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>Ini adalah notifikasi uji. Jika Anda dapat membacanya, notifikasi desktop berfungsi.</translation>
     </message>
     <message>
-        <location line="+428"/>
+        <location line="+430"/>
         <source>New mentions</source>
         <translation>Sebutan baru</translation>
     </message>
     <message>
-        <location line="+558"/>
+        <location line="+560"/>
         <source>Call started</source>
         <translation>Panggilan dimulai</translation>
     </message>
@@ -1477,14 +1477,14 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     </message>
     <message>
         <location line="+8"/>
-        <location line="+1861"/>
+        <location line="+1874"/>
         <location line="+41"/>
         <location line="+201"/>
         <source>This build has no Rust SDK backend.</source>
         <translation>Build ini tidak memiliki backend Rust SDK.</translation>
     </message>
     <message>
-        <location line="-1814"/>
+        <location line="-1825"/>
         <source>Choose a local image file.</source>
         <translation>Pilih berkas gambar lokal.</translation>
     </message>
@@ -1523,7 +1523,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Ikon tidak dapat disimpan.</translation>
     </message>
     <message>
-        <location line="+429"/>
+        <location line="+440"/>
         <source>You are no longer in that room, so it cannot be opened.</source>
         <translation>Anda sudah tidak berada di ruang itu, jadi ruang tersebut tidak dapat dibuka.</translation>
     </message>
@@ -1612,15 +1612,15 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Menghapus data lokal perangkat ini tidak akan memperbaiki masalah ini, dan akan menghancurkan kunci enkripsi yang masih Anda perlukan.</translation>
     </message>
     <message>
-        <location line="+501"/>
-        <location line="+937"/>
+        <location line="+505"/>
+        <location line="+941"/>
         <location line="+755"/>
         <location line="+15"/>
         <source>Removal did not finish: the account&apos;s data is still in use. Nothing was deleted.</source>
         <translation>Penghapusan tidak selesai: data akun masih digunakan. Tidak ada yang dihapus.</translation>
     </message>
     <message>
-        <location line="-1510"/>
+        <location line="-1514"/>
         <source>This backend cannot change your display name.</source>
         <translation>Backend ini tidak dapat mengubah nama tampilan Anda.</translation>
     </message>
@@ -1647,12 +1647,12 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     </message>
     <message>
         <location line="+148"/>
-        <location line="+704"/>
+        <location line="+708"/>
         <source>That account is not signed in on this device.</source>
         <translation>Akun itu belum masuk di perangkat ini.</translation>
     </message>
     <message>
-        <location line="-681"/>
+        <location line="-685"/>
         <source>That account&apos;s sign-in has expired. Sign in to it again.</source>
         <translation>Sesi masuk akun itu telah kedaluwarsa. Masuk lagi.</translation>
     </message>
@@ -1662,7 +1662,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Gantungan kunci sistem Anda tidak lagi mengembalikan sesi masuk tersimpan untuk akun itu. Tidak ada yang dihapus: masuk lagi untuk melanjutkan di perangkat ini.</translation>
     </message>
     <message>
-        <location line="+440"/>
+        <location line="+444"/>
         <location line="+738"/>
         <source>This account can&apos;t be removed while the system keyring can&apos;t be read: its saved sign-in is there and would be left behind. Unlock the keyring, or start it, and try again.</source>
         <translation>Akun ini tidak dapat dihapus selama gantungan kunci sistem tidak dapat dibaca: sesi masuk tersimpannya masih ada dan akan tertinggal. Buka kunci gantungan kunci, atau jalankan, lalu coba lagi.</translation>
@@ -1705,9 +1705,9 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     </message>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+433"/>
-        <location filename="../src/app/AppController.cpp" line="-2287"/>
+        <location filename="../src/app/AppController.cpp" line="-2295"/>
         <location line="+25"/>
-        <location line="+532"/>
+        <location line="+536"/>
         <location line="+454"/>
         <source>Lightning can&apos;t read this device&apos;s saved sign-ins right now — the system keyring is locked or unavailable. Unlock it and try again.</source>
         <translation>Lightning tidak dapat membaca sesi masuk tersimpan di perangkat ini saat ini — gantungan kunci sistem terkunci atau tidak tersedia. Buka kuncinya dan coba lagi.</translation>
@@ -1767,7 +1767,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
 <context>
     <name>AppTheme</name>
     <message>
-        <location filename="../qml/AppTheme.qml" line="+623"/>
+        <location filename="../qml/AppTheme.qml" line="+639"/>
         <source>Storm</source>
         <translation>Storm</translation>
     </message>
@@ -2288,6 +2288,185 @@ Orientasi EXIF: %4</translation>
         <location line="+8"/>
         <source>That is not a server address. Enter one like matrix.org.</source>
         <translation>Itu bukan alamat server. Masukkan yang seperti matrix.org.</translation>
+    </message>
+</context>
+<context>
+    <name>AutomationPanel</name>
+    <message>
+        <location filename="../qml/AutomationPanel.qml" line="+37"/>
+        <source>Automation rules</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Paused</source>
+        <translation type="unfinished">Dijeda</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Pause automation rules</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Close</source>
+        <translation type="unfinished">Tutup</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Rules only add a local mark to a message you received. They cannot send, redact, invite or contact another service. Everything here stays on this device.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Name</source>
+        <translation type="unfinished">Nama</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Bugs to follow up</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Look for</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Text every matching message contains</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Mark as</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <location line="+179"/>
+        <source>Needs reply</source>
+        <translation type="unfinished">Perlu dibalas</translation>
+    </message>
+    <message>
+        <location line="-178"/>
+        <location line="+178"/>
+        <source>Waiting</source>
+        <translation type="unfinished">Menunggu</translation>
+    </message>
+    <message>
+        <location line="-166"/>
+        <source>Add rule</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>%1 of 50 rules</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Rules</source>
+        <translation type="unfinished">Aturan</translation>
+    </message>
+    <message>
+        <location line="+36"/>
+        <source>Contains “%1”</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Disable</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Enable</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Remove</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Remove rule %1</source>
+        <translation type="unfinished">Hapus aturan %1</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>No rules yet. Preview one against a sample message before adding it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Preview against a sample</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Paste a message to test the text above</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Preview</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+24"/>
+        <source>Run log</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Clear log</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>%1: %2 (%3)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>No rule has run yet.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>AutomationRulesController</name>
+    <message>
+        <location filename="../src/app/AutomationRules.cpp" line="+120"/>
+        <location line="+8"/>
+        <source>Automation rules could not be saved.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+54"/>
+        <source>The rule needs a name, text to look for, and a local action.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Automation rules are full. Remove one first.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+70"/>
+        <source>The rule is incomplete.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This message would get the local mark.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This message would not match.</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -8548,7 +8727,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
     </message>
     <message>
         <location line="+4"/>
-        <location filename="../src/models/TimelineModel.cpp" line="+2886"/>
+        <location filename="../src/models/TimelineModel.cpp" line="+3104"/>
         <source>Voice message</source>
         <translation>Pesan suara</translation>
     </message>
@@ -12298,7 +12477,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
 <context>
     <name>MainScreen</name>
     <message>
-        <location filename="../qml/MainScreen.qml" line="+640"/>
+        <location filename="../qml/MainScreen.qml" line="+644"/>
         <source>Resize room list</source>
         <translation>Ubah ukuran daftar ruang</translation>
     </message>
@@ -13263,7 +13442,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
 <context>
     <name>MessageComposerBar</name>
     <message>
-        <location filename="../qml/MessageComposerBar.qml" line="+758"/>
+        <location filename="../qml/MessageComposerBar.qml" line="+764"/>
         <location line="+33"/>
         <source>Add link</source>
         <translation>Tambahkan tautan</translation>
@@ -13654,7 +13833,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Rekam pesan suara</translation>
     </message>
     <message>
-        <location line="-3219"/>
+        <location line="-3225"/>
         <source>A recording is already in progress.</source>
         <translation>Rekaman sedang berlangsung.</translation>
     </message>
@@ -13674,7 +13853,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Perekaman suara tidak tersedia.</translation>
     </message>
     <message>
-        <location line="+2936"/>
+        <location line="+2942"/>
         <location line="+1"/>
         <source>More</source>
         <translation>Lainnya</translation>
@@ -13786,7 +13965,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
 <context>
     <name>MessageDelegate</name>
     <message>
-        <location filename="../qml/MessageDelegate.qml" line="+1248"/>
+        <location filename="../qml/MessageDelegate.qml" line="+1276"/>
         <source>Today</source>
         <translation>Hari ini</translation>
     </message>
@@ -13834,18 +14013,19 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
     </message>
     <message>
         <location line="+91"/>
-        <location line="+982"/>
+        <location line="+983"/>
         <location line="+1168"/>
+        <location line="+1482"/>
         <source>Reply</source>
         <translation>Balas</translation>
     </message>
     <message>
-        <location line="-2135"/>
+        <location line="-3618"/>
         <source>(original message not loaded)</source>
         <translation>(pesan asli belum dimuat)</translation>
     </message>
     <message numerus="yes">
-        <location line="+129"/>
+        <location line="+130"/>
         <source>%n message(s) deleted</source>
         <comment>collapsed run of redactions</comment>
         <translation>
@@ -13883,8 +14063,8 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Menunggu kunci…</translation>
     </message>
     <message>
-        <location line="-1083"/>
-        <location line="+1092"/>
+        <location line="-1084"/>
+        <location line="+1093"/>
         <source>Retry decryption</source>
         <translation>Coba dekripsi lagi</translation>
     </message>
@@ -13894,17 +14074,17 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Pengaturan keamanan</translation>
     </message>
     <message>
-        <location line="-2014"/>
+        <location line="-2041"/>
         <source>Link</source>
         <translation>Tautan</translation>
     </message>
     <message>
-        <location line="+1364"/>
+        <location line="+1390"/>
         <source>Open this thread</source>
         <translation>Buka utas ini</translation>
     </message>
     <message>
-        <location line="+720"/>
+        <location line="+721"/>
         <source>Show the link preview again</source>
         <translation>Tampilkan pratinjau tautan lagi</translation>
     </message>
@@ -13940,13 +14120,13 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
     </message>
     <message>
         <location line="+14"/>
-        <location line="+2504"/>
-        <location line="+1033"/>
+        <location line="+2567"/>
+        <location line="+1287"/>
         <source>Retry</source>
         <translation>Coba lagi</translation>
     </message>
     <message>
-        <location line="-3520"/>
+        <location line="-3837"/>
         <location line="+1264"/>
         <source>Cancel</source>
         <translation>Batal</translation>
@@ -13969,36 +14149,41 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
     </message>
     <message>
         <location line="+16"/>
+        <location line="+2666"/>
         <source>React to message</source>
         <translation>Beri reaksi pada pesan</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="-2662"/>
+        <location line="+2663"/>
         <source>React</source>
         <translation>Reaksi</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="-2640"/>
+        <location line="+2653"/>
         <source>Reply to message</source>
         <translation>Balas pesan</translation>
     </message>
     <message>
-        <location line="+46"/>
+        <location line="-2607"/>
         <source>Edit message</source>
         <translation>Sunting pesan</translation>
     </message>
     <message>
         <location line="+25"/>
+        <location line="+2595"/>
         <source>More message actions</source>
         <translation>Tindakan pesan lainnya</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="-2591"/>
+        <location line="+2592"/>
         <source>More</source>
         <translation>Lainnya</translation>
     </message>
     <message>
-        <location line="+135"/>
+        <location line="-2457"/>
         <source>%1 and %2</source>
         <translation>%1 dan %2</translation>
     </message>
@@ -14066,12 +14251,12 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Balas di utas</translation>
     </message>
     <message>
-        <location line="-2150"/>
+        <location line="-2151"/>
         <source>Original message removed</source>
         <translation>Pesan asli dihapus</translation>
     </message>
     <message>
-        <location line="+628"/>
+        <location line="+629"/>
         <source>%1 • not sent: you&apos;re no longer in this room</source>
         <translation>%1 • tidak terkirim: Anda tidak lagi berada di ruang ini</translation>
     </message>
@@ -14215,12 +14400,12 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
     </message>
     <message>
         <location line="+10"/>
-        <location line="+663"/>
+        <location line="+726"/>
         <source>Show link preview</source>
         <translation>Tampilkan pratinjau tautan</translation>
     </message>
     <message>
-        <location line="-653"/>
+        <location line="-716"/>
         <source>Copy image</source>
         <translation>Salin gambar</translation>
     </message>
@@ -14255,7 +14440,42 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Lihat sumber</translation>
     </message>
     <message>
-        <location line="+564"/>
+        <location line="+428"/>
+        <source>Pull request</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Issue</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+125"/>
+        <source>No request was made. Opening it shows the site your IP address.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Preview</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Load a link preview from this site</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Open</source>
+        <translation type="unfinished">Buka</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Open this issue or pull request in the browser</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+51"/>
         <source>Your server sees this URL — never direct</source>
         <translation>Server Anda melihat URL ini — tidak pernah langsung</translation>
     </message>
@@ -14265,7 +14485,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Server Anda yang memuatnya — tidak pernah langsung</translation>
     </message>
     <message>
-        <location line="+838"/>
+        <location line="+1092"/>
         <source>Remove from the GIF picker</source>
         <translation>Hapus dari pemilih GIF</translation>
     </message>
@@ -14386,13 +14606,13 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Belum ada posisi yang diterima.</translation>
     </message>
     <message>
-        <location line="-4063"/>
+        <location line="-4380"/>
         <location line="+1155"/>
         <source>Edit</source>
         <translation>Sunting</translation>
     </message>
     <message>
-        <location line="-3782"/>
+        <location line="-3809"/>
         <source>%1 B</source>
         <translation>%1 B</translation>
     </message>
@@ -14408,45 +14628,46 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
     </message>
     <message>
         <location line="+19"/>
-        <location line="+580"/>
+        <location line="+606"/>
         <source>Sticker</source>
         <translation>Stiker</translation>
     </message>
     <message>
-        <location line="-577"/>
+        <location line="-603"/>
         <source>Voice message</source>
         <translation>Pesan suara</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+574"/>
+        <location line="+600"/>
         <source>Audio</source>
         <translation>Audio</translation>
     </message>
     <message>
-        <location line="-572"/>
-        <location line="+570"/>
-        <location line="+3871"/>
-        <location line="+405"/>
-        <location line="+518"/>
+        <location line="-598"/>
+        <location line="+596"/>
+        <location line="+3872"/>
+        <location line="+468"/>
+        <location line="+772"/>
         <source>GIF</source>
         <translation>GIF</translation>
     </message>
     <message>
-        <location line="-5364"/>
+        <location line="-5708"/>
         <location line="+53"/>
-        <location line="+516"/>
-        <location line="+4420"/>
+        <location line="+542"/>
+        <location line="+4537"/>
+        <location line="+201"/>
         <source>Image</source>
         <translation>Gambar</translation>
     </message>
     <message>
-        <location line="-4987"/>
+        <location line="-5331"/>
         <source>Attachment</source>
         <translation>Lampiran</translation>
     </message>
     <message numerus="yes">
-        <location line="+553"/>
+        <location line="+579"/>
         <source>%n image(s)</source>
         <translation>
             <numerusform>%n gambar</numerusform>
@@ -14485,7 +14706,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>utas</translation>
     </message>
     <message>
-        <location line="+279"/>
+        <location line="+280"/>
         <source>Message deleted</source>
         <translation>Pesan dihapus</translation>
     </message>
@@ -14691,23 +14912,23 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
     </message>
     <message>
         <location line="+11"/>
-        <location line="+125"/>
+        <location line="+130"/>
         <source>Dismiss link preview</source>
         <translation>Tutup pratinjau tautan</translation>
     </message>
     <message>
-        <location line="-124"/>
-        <location line="+125"/>
+        <location line="-129"/>
+        <location line="+130"/>
         <source>Dismiss preview</source>
         <translation>Tutup pratinjau</translation>
     </message>
     <message>
-        <location line="-115"/>
+        <location line="-120"/>
         <source>View image %1</source>
         <translation>Lihat gambar %1</translation>
     </message>
     <message>
-        <location line="+145"/>
+        <location line="+208"/>
         <source>Your homeserver loads this preview, so the linked site does not see your IP address. If your server cannot, Lightning loads it directly and the site does see your IP.</source>
         <translation>Server rumah Anda memuat pratinjau ini, sehingga situs tertaut tidak melihat alamat IP Anda. Jika server Anda tidak bisa, Lightning memuatnya secara langsung dan situs akan melihat IP Anda.</translation>
     </message>
@@ -14732,7 +14953,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Pratinjau tidak tersedia</translation>
     </message>
     <message>
-        <location line="+363"/>
+        <location line="+617"/>
         <location line="+1049"/>
         <location line="+306"/>
         <source>Download %1</source>
@@ -14762,10 +14983,10 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Stiker gagal dimuat — klik untuk mencoba lagi</translation>
     </message>
     <message>
-        <location line="-5781"/>
+        <location line="-6125"/>
         <location line="+57"/>
-        <location line="+519"/>
-        <location line="+4418"/>
+        <location line="+545"/>
+        <location line="+4736"/>
         <location line="+1066"/>
         <location line="+93"/>
         <source>Video</source>
@@ -14778,9 +14999,9 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>video</translation>
     </message>
     <message>
-        <location line="-6164"/>
-        <location line="+572"/>
-        <location line="+4521"/>
+        <location line="-6508"/>
+        <location line="+598"/>
+        <location line="+4839"/>
         <location line="+1270"/>
         <location line="+2"/>
         <location line="+29"/>
@@ -17791,7 +18012,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
 <context>
     <name>QuickSwitcher</name>
     <message>
-        <location filename="../qml/QuickSwitcher.qml" line="+107"/>
+        <location filename="../qml/QuickSwitcher.qml" line="+108"/>
         <source>Open Settings</source>
         <translation>Buka Pengaturan</translation>
     </message>
@@ -17801,7 +18022,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Tindakan aplikasi</translation>
     </message>
     <message>
-        <location line="+69"/>
+        <location line="+79"/>
         <source>Discover rooms</source>
         <translation>Temukan ruang</translation>
     </message>
@@ -17879,7 +18100,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Tata letak</translation>
     </message>
     <message>
-        <location line="-129"/>
+        <location line="-139"/>
         <source>Saved messages</source>
         <translation>Pesan tersimpan</translation>
     </message>
@@ -17891,11 +18112,22 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
     <message>
         <location line="+1"/>
         <location line="+10"/>
+        <location line="+10"/>
         <source>Available after signing in</source>
         <translation>Tersedia setelah masuk</translation>
     </message>
     <message>
-        <location line="-2"/>
+        <location line="-12"/>
+        <source>Automation rules</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Preview and manage local rules</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+9"/>
         <source>Threads activity</source>
         <translation>Aktivitas utas</translation>
     </message>
@@ -18166,7 +18398,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>perintah</translation>
     </message>
     <message>
-        <location filename="../src/models/QuickSwitcherModel.cpp" line="+211"/>
+        <location filename="../src/models/QuickSwitcherModel.cpp" line="+224"/>
         <source>Invitation</source>
         <translation>Undangan</translation>
     </message>
@@ -22198,7 +22430,7 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
 <context>
     <name>SavedMessagesController</name>
     <message>
-        <location filename="../src/app/SavedMessagesController.cpp" line="+254"/>
+        <location filename="../src/app/SavedMessagesController.cpp" line="+269"/>
         <source>Saved messages could not be loaded. Retry.</source>
         <translation>Pesan yang disimpan tidak dapat dimuat. Mencoba kembali.</translation>
     </message>
@@ -22210,13 +22442,13 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
     </message>
     <message>
         <location line="-81"/>
-        <location line="+164"/>
+        <location line="+166"/>
         <source>Saved messages data is unavailable.</source>
         <translation>Data pesan tersimpan tidak tersedia.</translation>
     </message>
     <message>
-        <location line="-130"/>
-        <location line="+261"/>
+        <location line="-132"/>
+        <location line="+277"/>
         <location line="+15"/>
         <source>Saved messages are full. Remove an older item first.</source>
         <translation>Pesan yang disimpan sudah penuh. Hapus item lama terlebih dahulu.</translation>
@@ -22234,7 +22466,7 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
         </translation>
     </message>
     <message>
-        <location line="+310"/>
+        <location line="+340"/>
         <source>Sticker</source>
         <translation>Stiker</translation>
     </message>
@@ -22268,12 +22500,12 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
     <name>SavedMessagesPanel</name>
     <message>
         <location filename="../qml/SavedMessagesPanel.qml" line="+68"/>
-        <location line="+166"/>
+        <location line="+167"/>
         <source>Saved messages</source>
         <translation>Pesan tersimpan</translation>
     </message>
     <message>
-        <location line="-149"/>
+        <location line="-150"/>
         <source>Undo remove</source>
         <translation>Urungkan penghapusan</translation>
     </message>
@@ -22306,6 +22538,11 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
         <location line="+1"/>
         <source>Media</source>
         <translation>Media</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Links</source>
+        <translation type="unfinished">Tautan</translation>
     </message>
     <message>
         <location line="+22"/>
@@ -22390,6 +22627,36 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
     </message>
     <message>
         <location line="+11"/>
+        <source>Read</source>
+        <translation type="unfinished">Baca</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Unread</source>
+        <translation type="unfinished">Belum dibaca</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>Mark unread</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Mark read</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Open link</source>
+        <translation type="unfinished">Buka tautan</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Open link in browser</source>
+        <translation type="unfinished">Buka tautan di peramban</translation>
+    </message>
+    <message>
+        <location line="+12"/>
         <source>Retry</source>
         <translation>Coba lagi</translation>
     </message>
@@ -34312,12 +34579,12 @@ Audiens yang diusulkan
         <location line="+1"/>
         <location line="+12"/>
         <location line="+252"/>
-        <location line="+262"/>
+        <location line="+269"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-526"/>
+        <location line="-533"/>
         <source>Storm looks good now</source>
         <translation>Storm sudah terlihat bagus</translation>
     </message>
@@ -34340,13 +34607,13 @@ Audiens yang diusulkan
     </message>
     <message>
         <location line="+4"/>
-        <location line="+581"/>
+        <location line="+588"/>
         <location line="+382"/>
         <source>Sam</source>
         <translation>Sam</translation>
     </message>
     <message>
-        <location line="-963"/>
+        <location line="-970"/>
         <source>Robin</source>
         <translation>Robin</translation>
     </message>
@@ -34397,17 +34664,17 @@ Audiens yang diusulkan
     </message>
     <message>
         <location line="+2"/>
-        <location line="+1116"/>
+        <location line="+1123"/>
         <source>Creative Studio</source>
         <translation>Studio Kreatif</translation>
     </message>
     <message>
-        <location line="-830"/>
+        <location line="-837"/>
         <source>Favourites</source>
         <translation>Favorit</translation>
     </message>
     <message>
-        <location line="+261"/>
+        <location line="+268"/>
         <source>Call in progress</source>
         <translation>Panggilan sedang berlangsung</translation>
     </message>
@@ -34886,13 +35153,13 @@ Audiens yang diusulkan
 <context>
     <name>ThreadPanel</name>
     <message>
-        <location filename="../qml/ThreadPanel.qml" line="+446"/>
+        <location filename="../qml/ThreadPanel.qml" line="+453"/>
         <location line="+48"/>
         <source>Mark this thread read</source>
         <translation>Tandai utas ini sudah dibaca</translation>
     </message>
     <message>
-        <location line="+1412"/>
+        <location line="+1420"/>
         <source>Jump to the newest reply</source>
         <translation>Lompat ke balasan terbaru</translation>
     </message>
@@ -34904,7 +35171,7 @@ Audiens yang diusulkan
         </translation>
     </message>
     <message>
-        <location line="-1867"/>
+        <location line="-1882"/>
         <source>This room has been replaced.</source>
         <translation>Ruang ini telah diganti.</translation>
     </message>
@@ -34914,7 +35181,7 @@ Audiens yang diusulkan
         <translation>Anda tidak memiliki izin untuk mengirim pesan di ruang ini.</translation>
     </message>
     <message>
-        <location line="+160"/>
+        <location line="+167"/>
         <source>Yesterday</source>
         <translation>Kemarin</translation>
     </message>
@@ -35180,7 +35447,7 @@ Audiens yang diusulkan
         <translation>Belum ada balasan. Mulai percakapan di bawah.</translation>
     </message>
     <message>
-        <location line="+600"/>
+        <location line="+608"/>
         <source>Loading older replies…</source>
         <translation>Memuat balasan lama…</translation>
     </message>
@@ -35527,7 +35794,7 @@ Audiens yang diusulkan
 <context>
     <name>TimelineModel</name>
     <message>
-        <location filename="../src/models/TimelineModel.cpp" line="-1710"/>
+        <location filename="../src/models/TimelineModel.cpp" line="-1743"/>
         <source>%1 changed their display name from “%2” to “%3” and changed their avatar.</source>
         <translation>%1 mengubah nama tampilannya dari “%2” menjadi “%3” dan mengubah avatarnya.</translation>
     </message>
@@ -35577,7 +35844,7 @@ Audiens yang diusulkan
         <translation>%1 memulai panggilan.</translation>
     </message>
     <message>
-        <location line="+1362"/>
+        <location line="+1395"/>
         <source>%1 is typing…</source>
         <translation>%1 sedang mengetik…</translation>
     </message>
@@ -35614,12 +35881,12 @@ Audiens yang diusulkan
     <message>
         <location filename="../qml/SpaceLobby.qml" line="-520"/>
         <location filename="../qml/TimelinePane.qml" line="+294"/>
-        <location line="+5426"/>
+        <location line="+5444"/>
         <source>Space</source>
         <translation>Space</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-5425"/>
+        <location filename="../qml/TimelinePane.qml" line="-5443"/>
         <source>Home</source>
         <translation>Beranda</translation>
     </message>
@@ -35721,12 +35988,12 @@ Audiens yang diusulkan
     <message>
         <location line="+16"/>
         <location line="+2"/>
-        <location line="+3869"/>
+        <location line="+3887"/>
         <source>Room information</source>
         <translation>Informasi ruang</translation>
     </message>
     <message>
-        <location line="-3858"/>
+        <location line="-3876"/>
         <location line="+1"/>
         <source>More room actions</source>
         <translation>Tindakan ruang lainnya</translation>
@@ -35942,7 +36209,7 @@ Audiens yang diusulkan
         <translation>Pencarian tidak dapat diselesaikan.</translation>
     </message>
     <message>
-        <location line="+2765"/>
+        <location line="+2783"/>
         <location line="+27"/>
         <location line="+466"/>
         <source>Loading older messages…</source>
@@ -36327,8 +36594,8 @@ Audiens yang diusulkan
     </message>
     <message>
         <location line="+299"/>
-        <location filename="../qml/TimelinePane.qml" line="-6733"/>
-        <location line="+6910"/>
+        <location filename="../qml/TimelinePane.qml" line="-6751"/>
+        <location line="+6928"/>
         <source>Room</source>
         <translation>Ruang</translation>
     </message>
@@ -36392,13 +36659,13 @@ Audiens yang diusulkan
         <translation>Batal</translation>
     </message>
     <message>
-        <location line="-6025"/>
+        <location line="-6043"/>
         <location line="+65"/>
         <source>View profile</source>
         <translation>Lihat profil</translation>
     </message>
     <message>
-        <location line="+5245"/>
+        <location line="+5263"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
         <translation>Gambar (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
     </message>
@@ -36475,7 +36742,7 @@ Audiens yang diusulkan
         <translation>Lepaskan berkas untuk melampirkannya</translation>
     </message>
     <message>
-        <location line="-5473"/>
+        <location line="-5491"/>
         <source>Join space</source>
         <translation>Gabung ke space</translation>
     </message>
@@ -36511,7 +36778,7 @@ Audiens yang diusulkan
 <context>
     <name>TrayIcon</name>
     <message>
-        <location filename="../src/app/TrayIcon.cpp" line="+214"/>
+        <location filename="../src/app/TrayIcon.cpp" line="+256"/>
         <location line="+18"/>
         <source>Show Lightning</source>
         <translation>Tampilkan Lightning</translation>

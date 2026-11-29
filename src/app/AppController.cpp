@@ -5052,16 +5052,6 @@ void AppController::handleLiveEvent(const QString &composedRoomId,
         && (event.backlog ? m_notifiedEventIds.contains(event.eventId)
                           : !m_notifiedEventIds.insert(event.eventId)))
         return;
-    if (m_automation
-        && (event.type == TimelineEvent::TextMessage
-            || event.type == TimelineEvent::Emote
-            || event.type == TimelineEvent::Notice)
-        && !event.redacted) {
-        const QString rootId = event.threadRootId.isEmpty() && fromThread
-            ? MatrixClient::threadTimelineRootId(composedRoomId)
-            : event.threadRootId;
-        m_automation->observe(roomId, event.eventId, rootId, event.body);
-    }
     if (m_presence && event.sender != m_client->currentUserId())
         m_presence->noteActivity(event.sender);
     if (event.sender == m_client->currentUserId())
@@ -5074,6 +5064,17 @@ void AppController::handleLiveEvent(const QString &composedRoomId,
     if (m_sessionPool)
         context.accountLabel =
             liveAccountLabel(m_settings->activeAccountUserId());
+    if (m_automation && event.sender != m_client->currentUserId()
+        && !context.senderIsIgnored && !event.undecryptable
+        && !event.redacted
+        && (event.type == TimelineEvent::TextMessage
+            || event.type == TimelineEvent::Emote
+            || event.type == TimelineEvent::Notice)) {
+        const QString rootId = event.threadRootId.isEmpty() && fromThread
+            ? MatrixClient::threadTimelineRootId(composedRoomId)
+            : event.threadRootId;
+        m_automation->observe(roomId, event.eventId, rootId, event.body);
+    }
     const auto bare = [&event](const QString &name) {
         return name.isEmpty() || name == event.sender;
     };

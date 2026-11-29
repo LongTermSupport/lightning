@@ -188,6 +188,68 @@ private Q_SLOTS:
         QCOMPARE(delivered.count(), 1);
     }
 
+    void automationOnlyObservesReceivedReadableMessagesFromOthers()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(login(controller));
+        auto *client = mock(controller);
+        QVERIFY(client);
+        auto *automation = controller.automation();
+        auto *followUps = controller.followUps();
+        QVERIFY(automation);
+        QVERIFY(followUps);
+        QVERIFY(!automation->addRule(QStringLiteral("Bugs"),
+                                     QStringLiteral("bug"), QString(),
+                                     QStringLiteral("reply")).isEmpty());
+
+        const QString self = client->currentUserId();
+        QVERIFY(!self.isEmpty());
+        const QString ignored = QStringLiteral("@ignored:mock.local");
+        Q_EMIT client->ignoredUsersChanged({ ignored });
+
+        const auto event = [](const QString &id, const QString &sender,
+                              const QString &body) {
+            TimelineEvent e;
+            e.eventId = id;
+            e.roomId = kRoom;
+            e.sender = sender;
+            e.type = TimelineEvent::TextMessage;
+            e.body = body;
+            e.timestamp = QDateTime::currentDateTimeUtc();
+            return e;
+        };
+
+        Q_EMIT client->liveEventObserved(
+            kRoom, event(QStringLiteral("$own:mock.local"), self,
+                         QStringLiteral("bug from me")));
+        Q_EMIT client->liveEventObserved(
+            kRoom, event(QStringLiteral("$ignored:mock.local"), ignored,
+                         QStringLiteral("bug from ignored")));
+        TimelineEvent undecryptable = event(
+            QStringLiteral("$utd:mock.local"), kPeer,
+            QStringLiteral("bug placeholder"));
+        undecryptable.undecryptable = true;
+        Q_EMIT client->liveEventObserved(kRoom, undecryptable);
+        QTest::qWait(100);
+
+        QCOMPARE(followUps->stateOf(kRoom, QStringLiteral("$own:mock.local")),
+                 QString());
+        QCOMPARE(followUps->stateOf(kRoom,
+                                    QStringLiteral("$ignored:mock.local")),
+                 QString());
+        QCOMPARE(followUps->stateOf(kRoom, QStringLiteral("$utd:mock.local")),
+                 QString());
+        QVERIFY(automation->runLog().isEmpty());
+
+        Q_EMIT client->liveEventObserved(
+            kRoom, event(QStringLiteral("$incoming:mock.local"), kPeer,
+                         QStringLiteral("a bug to follow up")));
+        QCOMPARE(followUps->stateOf(kRoom,
+                                    QStringLiteral("$incoming:mock.local")),
+                 QStringLiteral("reply"));
+        QCOMPARE(automation->runLog().size(), 1);
+    }
+
     void aBurstOfFreshCallIdsIsStillBounded()
     {
         AppController controller(AppController::MockBackend);

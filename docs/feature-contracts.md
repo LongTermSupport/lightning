@@ -1170,7 +1170,9 @@ reminder on the same message.
 
 **Local automation rules.** A rule matches a received message's text
 (case-insensitively) and sets one local follow-up mark, "Needs reply" or
-"Waiting"; that is the complete action set. A rule cannot send, redact, invite,
+"Waiting"; that is the complete action set. Only messages from another sender
+that are not on the user's ignore list and are not undecryptable placeholders
+are observed. A rule cannot send, redact, invite,
 add an account-data event or contact another service — such action names are
 refused at creation and on load. Rules are evaluated only for events sync
 already delivered, one pass per event, at most four actions per event, never
