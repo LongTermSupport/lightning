@@ -26,9 +26,14 @@ Popup {
     property bool commandMode: false
     property string commandScope: "actions"
     property bool _pendingCommandMode: false
+    property bool _pendingNewTab: false
 
     function openCommandMode() {
         switcher._pendingCommandMode = true
+        open()
+    }
+    function openNewTabMode() {
+        switcher._pendingNewTab = true
         open()
     }
 
@@ -51,6 +56,7 @@ Popup {
         app.quickSwitcher.reset()
         commandMode = false
         commandScope = "actions"
+        switcher._pendingNewTab = false
         if (switcher._labsRowsHeld)
             switcher.refreshLabsAccountRows()
         // A filtered-away opener may no longer be focusable. Wait until Qt
@@ -65,7 +71,7 @@ Popup {
         })
     }
 
-    function activate(row) {
+    function activate(row, newTab) {
         if (row < 0 || row >= app.quickSwitcher.count) return
         var r = app.quickSwitcher.resultAt(row)
         if (!r.roomId) return
@@ -78,6 +84,9 @@ Popup {
         }
         if (r.isSpace) {
             if (app.spaces) app.spaces.activeSpaceId = r.roomId
+        } else if (newTab === true && app.settings.roomTabsEnabled) {
+            if (app.openRoomInNewTab(r.roomId))
+                app.requestComposerFocus(r.roomId)
         } else {
             // Rooms, DMs and invites open the room; an invite opens its
             // accept/decline view, never auto-accepted.
@@ -587,6 +596,13 @@ Popup {
                     && event.matches(StandardKey.Copy)) : ""
     }
     function handleDialogKey(event) {
+        if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                && (event.modifiers & Qt.ControlModifier)
+                && !switcher.commandMode) {
+            switcher.acceptCurrentInNewTab()
+            event.accepted = true
+            return true
+        }
         const action = switcher.dialogAction(event)
         if (action === "dialog.close") {
             switcher.close()
@@ -624,8 +640,15 @@ Popup {
             if (searchMessagesButton.visible) searchMessagesButton.clicked()
             else if (exploreRoomsButton.visible) exploreRoomsButton.clicked()
         } else {
-            switcher.activate(resultList.currentIndex)
+            switcher.activate(resultList.currentIndex,
+                              switcher._pendingNewTab)
+            switcher._pendingNewTab = false
         }
+    }
+    function acceptCurrentInNewTab() {
+        if (switcher.commandMode || app.quickSwitcher.count === 0)
+            return
+        switcher.activate(resultList.currentIndex, true)
     }
     function jumpToSection(forward) {
         var starts = switcher.sectionStarts()

@@ -361,7 +361,7 @@ private Q_SLOTS:
         QVERIFY(s.lastOpenedRoom(uidN(2)).isEmpty());
     }
 
-    void roomTabsAreOptInPerAccountAndGoWithTheRecord()
+    void workspaceJsonIsPerAccountOptInAndGoesWithTheRecord()
     {
         CountingSecretStore store;
         SettingsManager s;
@@ -376,33 +376,27 @@ private Q_SLOTS:
         s.setRoomTabsEnabled(true);
         QCOMPARE(enabled.count(), 1);
 
-        QVERIFY(s.roomTabEntries(uidN(1)).isEmpty());
-        QCOMPARE(s.roomTabActiveIndex(uidN(1)), -1);
-        const QStringList one{ QStringLiteral("!one:x"),
-                               QStringLiteral("!one:x") + QChar(0x1f)
-                                   + QStringLiteral("$e:x") };
-        const QStringList two{ QStringLiteral("!two:x") };
-        s.setRoomTabs(uidN(1), one, 1);
-        s.setRoomTabs(uidN(2), two, 0);
-        QCOMPARE(s.roomTabEntries(uidN(1)), one);
-        QCOMPARE(s.roomTabActiveIndex(uidN(1)), 1);
-        QCOMPARE(s.roomTabEntries(uidN(2)), two);
-        QCOMPARE(s.roomTabActiveIndex(uidN(2)), 0);
-        s.setRoomTabs(QStringLiteral("@nobody:one.example"), one, 0);
-        QVERIFY(s.roomTabEntries(QStringLiteral("@nobody:one.example")).isEmpty());
+        QVERIFY(s.workspaceJson(uidN(1)).isEmpty());
+        const QString one = QStringLiteral(
+            "{\"v\":1,\"tabs\":[{\"room\":\"!one:x\"}],\"active\":0}");
+        const QString two = QStringLiteral(
+            "{\"v\":1,\"tabs\":[{\"room\":\"!two:x\"}],\"active\":0}");
+        s.setWorkspaceJson(uidN(1), one);
+        s.setWorkspaceJson(uidN(2), two);
+        QCOMPARE(s.workspaceJson(uidN(1)), one);
+        QCOMPARE(s.workspaceJson(uidN(2)), two);
+        s.setWorkspaceJson(QStringLiteral("@nobody:one.example"), one);
+        QVERIFY(s.workspaceJson(QStringLiteral("@nobody:one.example")).isEmpty());
 
         QVERIFY(s.clearSessionForAccount(uidN(1)));
-        QVERIFY(s.roomTabEntries(uidN(1)).isEmpty());
-        QCOMPARE(s.roomTabActiveIndex(uidN(1)), -1);
+        QVERIFY(s.workspaceJson(uidN(1)).isEmpty());
         for (const QString &k : QSettings().allKeys())
-            QVERIFY2(!QSettings().value(k).toStringList().contains(
+            QVERIFY2(!QSettings().value(k).toString().contains(
                          QStringLiteral("!one:x")),
                      qPrintable(k));
-        QCOMPARE(s.roomTabEntries(uidN(2)), two);
-        QCOMPARE(s.roomTabActiveIndex(uidN(2)), 0);
-        s.setRoomTabs(uidN(2), {}, 0);
-        QVERIFY(s.roomTabEntries(uidN(2)).isEmpty());
-        QCOMPARE(s.roomTabActiveIndex(uidN(2)), -1);
+        QCOMPARE(s.workspaceJson(uidN(2)), two);
+        s.setWorkspaceJson(uidN(2), {});
+        QVERIFY(s.workspaceJson(uidN(2)).isEmpty());
     }
 
     void lastLiveAtReadsZeroUnlessSane()

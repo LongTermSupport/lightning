@@ -962,10 +962,8 @@ public:
     void setIndexAllOfferAnswer(const QString &userId, const QString &answer);
     QString lastOpenedRoom(const QString &userId) const;
     void setLastOpenedRoom(const QString &userId, const QString &roomId);
-    QStringList roomTabEntries(const QString &userId) const;
-    int roomTabActiveIndex(const QString &userId) const;
-    void setRoomTabs(const QString &userId, const QStringList &entries,
-                     int activeIndex);
+    QString workspaceJson(const QString &userId) const;
+    void setWorkspaceJson(const QString &userId, const QString &json);
     QString accessTokenFor(const QString &userId) const;
     // Presence only, remembered once a read found a token: UI refreshes call
     // this on every accountsChanged and each keyring read can be a hardware

@@ -1001,6 +1001,15 @@ Rectangle {
                 root.stopAutoscroll()
             }
         }
+        function onWorkspaceRestoreFailed() {
+            timeline.releaseRestoreHold()
+            timeline.cancelWheelMotion()
+            root.stopAutoscroll()
+            timeline.stickToBottom = true
+            timeline.viewAnchorId = ""
+            timeline.viewAnchorLastY = 0
+            scrollToEndTimer.restart()
+        }
     }
     Connections {
         target: app.about
@@ -2523,6 +2532,11 @@ Rectangle {
                     var newest = viewRowAtContentY(Math.max(0, contentY))
                     viewportNewestRow = newest < 0 ? 0 : newest
                     viewportOldestRow = viewRowAtPhysicalTop()
+                    if (app.workspace) {
+                        var anchorId = atBottomEdge() ? ""
+                            : eventIdAtViewRow(viewportOldestRow)
+                        app.workspace.noteAnchorCandidate(anchorId)
+                    }
                 }
                 function scheduleVisibleRowRange() {
                     visibleRowRangeTimer.restart()
@@ -4628,6 +4642,7 @@ Rectangle {
                     property: "timelineVisible"
                     value: timeline.visible && timeline.presentationReady
                            && app.currentRoomId !== ""
+                           && !app.workspaceRestoringAnchor
                 }
                 Binding {
                     target: app.readReceipts

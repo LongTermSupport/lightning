@@ -549,8 +549,10 @@ set(APP_SOURCES
     src/app/AppController.cpp
     src/app/RoomHistory.h
     src/app/RoomHistory.cpp
-    src/app/RoomTabs.h
-    src/app/RoomTabs.cpp
+    src/app/WorkspaceState.h
+    src/app/WorkspaceState.cpp
+    src/app/WorkspaceController.h
+    src/app/WorkspaceController.cpp
     src/app/MouseNavigationFilter.h
     src/app/MouseNavigationFilter.cpp
     src/app/SwitchTrace.h
@@ -7968,16 +7970,16 @@ if(BUILD_TESTING)
     target_link_libraries(room-history-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME room-history COMMAND room-history-test)
 
-    # Persistent open-room tabs: bounded room+thread identity, active-tab
-    # selection and the storage round trip. Pure Qt Core.
-    qt_add_executable(room-tabs-test
-        tests/RoomTabsTest.cpp
-        src/app/RoomTabs.h
-        src/app/RoomTabs.cpp
+    # Persistent workspace state: bounded room tabs, thread/anchor identity,
+    # JSON validation and the v1 storage round trip. Pure Qt Core.
+    qt_add_executable(workspace-state-test
+        tests/WorkspaceStateTest.cpp
+        src/app/WorkspaceState.h
+        src/app/WorkspaceState.cpp
     )
-    target_include_directories(room-tabs-test PRIVATE src)
-    target_link_libraries(room-tabs-test PRIVATE Qt6::Core Qt6::Test)
-    add_test(NAME room-tabs COMMAND room-tabs-test)
+    target_include_directories(workspace-state-test PRIVATE src)
+    target_link_libraries(workspace-state-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME workspace-state COMMAND workspace-state-test)
 
     # The window filter behind the mouse Back/Forward buttons, on real Qt
     # Quick Controls popups: a press that dismisses a click-away Menu only

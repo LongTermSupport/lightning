@@ -176,15 +176,14 @@ constexpr auto kAccountSyncToken    = "syncToken";
 constexpr auto kAccountStoreSlug    = "storeSlug";
 constexpr auto kAccountIndexAllOffer = "indexAllOffer";
 constexpr auto kAccountLastRoom = "lastRoom";
-constexpr auto kAccountRoomTabs = "roomTabs";
-constexpr auto kAccountRoomTabsActive = "roomTabsActive";
+constexpr auto kAccountWorkspace = "workspace";
 constexpr auto kAccountKeepRunning  = "keepRunning";
 constexpr auto kAccountLastLiveAt   = "lastLiveAt";
 constexpr auto kAccountNetworkRoute = "networkRoute";
 constexpr auto kAccountDismissedSpaceBanners = "dismissedSpaceBanners";
 constexpr auto kLabsConcurrentAccounts = "labs/concurrentAccounts";
 constexpr auto kLabsConcurrentAccountsWarmSlot = "labs/concurrentAccountsWarmSlot";
-constexpr auto kRoomTabsEnabled      = "labs/roomTabs";
+constexpr auto kRoomTabsEnabled      = "ui/roomTabs";
 constexpr auto kActivityReadHorizonDays = "ui/activityReadHorizonDays";
 constexpr auto kActivityUnseenOnly = "ui/activityUnseenOnly";
 
@@ -662,44 +661,29 @@ void SettingsManager::setLastOpenedRoom(const QString &userId,
     m_store->sync();
 }
 
-QStringList SettingsManager::roomTabEntries(const QString &userId) const
+QString SettingsManager::workspaceJson(const QString &userId) const
 {
     const QString slug = slugForSavedAccount(userId);
     if (slug.isEmpty())
         return {};
-    return m_store->value(accountKey(slug, kAccountRoomTabs)).toStringList();
+    return m_store->value(accountKey(slug, kAccountWorkspace)).toString();
 }
 
-int SettingsManager::roomTabActiveIndex(const QString &userId) const
-{
-    const QString slug = slugForSavedAccount(userId);
-    if (slug.isEmpty())
-        return -1;
-    bool ok = false;
-    const int index =
-        m_store->value(accountKey(slug, kAccountRoomTabsActive)).toInt(&ok);
-    return ok ? index : -1;
-}
-
-void SettingsManager::setRoomTabs(const QString &userId,
-                                  const QStringList &entries, int activeIndex)
+void SettingsManager::setWorkspaceJson(const QString &userId,
+                                       const QString &json)
 {
     const QString slug = slugForSavedAccount(userId);
     if (slug.isEmpty())
         return;
-    const QString listKey = accountKey(slug, kAccountRoomTabs);
-    const QString activeKey = accountKey(slug, kAccountRoomTabsActive);
-    if (entries.isEmpty()) {
-        if (!m_store->contains(listKey) && !m_store->contains(activeKey))
+    const QString key = accountKey(slug, kAccountWorkspace);
+    if (json.isEmpty()) {
+        if (!m_store->contains(key))
             return;
-        m_store->remove(listKey);
-        m_store->remove(activeKey);
+        m_store->remove(key);
     } else {
-        if (m_store->value(listKey).toStringList() == entries
-            && m_store->value(activeKey).toInt() == activeIndex)
+        if (m_store->value(key).toString() == json)
             return;
-        m_store->setValue(listKey, entries);
-        m_store->setValue(activeKey, activeIndex);
+        m_store->setValue(key, json);
     }
     m_store->sync();
 }

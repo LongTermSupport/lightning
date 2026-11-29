@@ -133,7 +133,7 @@
 #include <memory>
 
 #include "RoomHistory.h"
-#include "RoomTabs.h"
+#include "WorkspaceController.h"
 
 namespace lightning {
 class MouseNavigationFilter;
@@ -158,7 +158,9 @@ class AppController : public QObject
 
     Q_PROPERTY(Screen currentScreen READ currentScreen NOTIFY currentScreenChanged)
     Q_PROPERTY(QString currentRoomId READ currentRoomId WRITE setCurrentRoomId NOTIFY currentRoomIdChanged)
-    Q_PROPERTY(QVariantList roomTabs READ roomTabs NOTIFY roomTabsChanged)
+    Q_PROPERTY(WorkspaceController* workspace READ workspace CONSTANT)
+    Q_PROPERTY(bool workspaceRestoringAnchor READ workspaceRestoringAnchor
+                   NOTIFY workspaceRestoreChanged)
     Q_PROPERTY(bool loggedIn READ loggedIn NOTIFY loggedInChanged)
     Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
     // The colour emoji family, or empty when the host has none. Here rather
@@ -461,7 +463,9 @@ public:
 
     Screen currentScreen() const { return m_currentScreen; }
     QString currentRoomId() const { return m_currentRoomId; }
-    QVariantList roomTabs() const;
+    WorkspaceController *workspace() const { return m_workspace.get(); }
+    bool workspaceRestoringAnchor() const;
+    int workspaceAnchorRestoresForTest() const;
     bool loggedIn() const;
     QString appVersion() const { return QStringLiteral(APP_VERSION); }
     QString emojiFontFamily() const;
@@ -877,8 +881,7 @@ public:
     Q_INVOKABLE void reloadCurrentRoomTimeline(int limit = 30);
     Q_INVOKABLE void showThread(const QString &roomId,
                                 const QString &rootEventId);
-    Q_INVOKABLE void activateRoomTab(int index);
-    Q_INVOKABLE void closeRoomTab(int index);
+    Q_INVOKABLE bool openRoomInNewTab(const QString &roomId);
     Q_INVOKABLE void dismissStatusError();
     static int statusErrorExpiryMs(int length);
     void setStatusErrorExpiryMsForTest(int ms);
@@ -1014,7 +1017,8 @@ Q_SIGNALS:
     void applicationQuitIntended();
     void ownDisplayNameSaved();
     void currentRoomIdChanged();
-    void roomTabsChanged();
+    void workspaceRestoreChanged();
+    void workspaceRestoreFailed();
     void composerFocusRequested(const QString &roomId);
     void loggedInChanged();
     void quietHoursActiveChanged();
@@ -1181,19 +1185,28 @@ private:
     QString m_externalMatrixLink;
     lightning::RoomHistory m_roomHistory;
     bool m_roomHistoryNavigating = false;
-    lightning::RoomTabs m_roomTabs;
-    bool m_roomTabRoomRecordSuppressed = false;
+    std::unique_ptr<WorkspaceController> m_workspace;
+    bool m_workspaceOpenInNewTab = false;
+    bool m_workspaceRestoringRoom = false;
+    QString m_workspaceRestoreRoom;
+    QString m_workspaceRestoreAnchor;
+    QString m_workspaceRestoreThread;
+    QString m_lastThreadRoom;
+    bool m_workspaceRestorePanel = false;
+    bool m_workspaceJumpPending = false;
+    bool m_workspaceJumpIssued = false;
+    bool m_workspaceReadHold = false;
+    bool m_workspacePrunedAfterSync = false;
     QString m_restoreRoomId;
-    QString m_restoreThreadRootId;
     int m_restoreWindowMs = 30000;
     void armRestoreRoom(const QString &roomId);
-    bool roomTabsActive() const;
-    void mutateRoomTabs(const std::function<void(lightning::RoomTabs &)> &change);
-    void persistRoomTabs();
-    void loadRoomTabsForAccount(const QString &userId);
-    void noteRoomTabForRoom(const QString &roomId);
-    void noteRoomTabForThread(const QString &roomId, const QString &rootEventId);
-    void restoreActiveRoomTab();
+    void activateWorkspaceTab(int index, const QString &roomId,
+                              const QString &thread, const QString &anchor,
+                              bool threadPanel);
+    void scheduleWorkspaceRestore(const QString &roomId);
+    void finishWorkspaceAnchorRestore(bool located);
+    void pruneWorkspaceAfterInitialSync();
+    void noteWorkspaceReadHold(bool hold);
     bool stepRoomHistory(bool forward);
     bool roomHistoryNavigationAllowed() const;
     QPointer<lightning::MouseNavigationFilter> m_mouseNavigation;

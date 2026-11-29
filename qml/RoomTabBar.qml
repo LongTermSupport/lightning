@@ -5,10 +5,10 @@ import MatrixClient
 Rectangle {
     id: root
 
-    readonly property var tabs: app.roomTabs
+    readonly property var tabs: app.workspace ? app.workspace.tabs : []
     visible: app.settings.roomTabsEnabled && tabs.length > 0
              && app.currentScreen === 1
-    implicitHeight: visible ? AppTheme.scaled(34) : 0
+    implicitHeight: visible ? AppTheme.scaled(36) : 0
     color: AppTheme.timelineBackground
 
     Rectangle {
@@ -34,32 +34,44 @@ Rectangle {
             required property var modelData
 
             readonly property bool current: modelData.active === true
-            readonly property bool thread: modelData.rootEventId !== ""
-            readonly property string roomTitle: {
-                var room = app.roomList ? app.roomList.findRoom(modelData.roomId)
-                                        : ({})
-                return room.name || room.canonicalAlias || qsTr("Room")
-            }
-            readonly property string label: thread
+            readonly property string roomTitle: modelData.name || qsTr("Room")
+            readonly property string label: modelData.threadPanel
                 ? roomTitle + " · " + qsTr("Thread")
                 : roomTitle
+            readonly property bool unread: modelData.hasUnread === true
+                || modelData.unreadCount > 0
+                || modelData.highlightCount > 0
 
             objectName: "roomTab_" + index
-            width: Math.max(AppTheme.scaled(120),
-                            Math.min(AppTheme.scaled(220),
-                                     labelText.implicitWidth + AppTheme.spacing24))
+            width: Math.max(AppTheme.scaled(150),
+                            Math.min(AppTheme.scaled(240),
+                                     labelText.implicitWidth + AppTheme.spacing24 + AppTheme.spacing16))
             height: tabList.height
             activeFocusOnTab: true
             Accessible.role: Accessible.PageTab
             Accessible.name: label
             Accessible.selected: current
 
-            Keys.onReturnPressed: app.activateRoomTab(index)
-            Keys.onEnterPressed: app.activateRoomTab(index)
-            Keys.onSpacePressed: app.activateRoomTab(index)
+            Keys.onReturnPressed: app.workspace.activateTab(index)
+            Keys.onEnterPressed: app.workspace.activateTab(index)
+            Keys.onSpacePressed: app.workspace.activateTab(index)
+            Keys.onLeftPressed: (event) => {
+                if (index > 0) {
+                    tabList.currentIndex = index - 1
+                    app.workspace.activateTab(index - 1)
+                }
+                event.accepted = true
+            }
+            Keys.onRightPressed: (event) => {
+                if (index + 1 < tabList.count) {
+                    tabList.currentIndex = index + 1
+                    app.workspace.activateTab(index + 1)
+                }
+                event.accepted = true
+            }
             Keys.onPressed: (event) => {
                 if (event.key === Qt.Key_Delete) {
-                    app.closeRoomTab(index)
+                    app.workspace.closeTab(index)
                     event.accepted = true
                 }
             }
@@ -85,17 +97,35 @@ Rectangle {
                 onTapped: (eventPoint, button) => {
                     tabItem.forceActiveFocus(Qt.MouseFocusReason)
                     if (button === Qt.MiddleButton)
-                        app.closeRoomTab(tabItem.index)
+                        app.workspace.closeTab(tabItem.index)
                     else
-                        app.activateRoomTab(tabItem.index)
+                        app.workspace.activateTab(tabItem.index)
                 }
+            }
+
+            Avatar {
+                id: tabAvatar
+                objectName: "roomTabAvatar_" + tabItem.index
+                anchors.left: parent.left
+                anchors.leftMargin: AppTheme.spacing8
+                anchors.verticalCenter: parent.verticalCenter
+                size: AppTheme.scaled(18)
+                width: size
+                height: size
+                labelSize: 9
+                circle: modelData.isDirect === true
+                squareRadius: AppTheme.radiusSm
+                roomGlyph: modelData.isDirect !== true
+                name: tabItem.roomTitle
+                mxc: modelData.avatarUrl || ""
             }
 
             Text {
                 id: labelText
-                anchors.left: parent.left
-                anchors.leftMargin: AppTheme.spacing8
-                anchors.right: closeButton.left
+                anchors.left: tabAvatar.right
+                anchors.leftMargin: AppTheme.spacing6
+                anchors.right: unreadBadge.visible ? unreadBadge.left
+                                                   : closeButton.left
                 anchors.rightMargin: AppTheme.spacing4
                 anchors.verticalCenter: parent.verticalCenter
                 text: tabItem.label
@@ -106,6 +136,37 @@ Rectangle {
                 font.pixelSize: AppTheme.textMeta
                 font.weight: tabItem.current ? AppTheme.weightStrong
                                              : Font.Normal
+            }
+
+            Rectangle {
+                id: unreadBadge
+                objectName: "roomTabUnread_" + tabItem.index
+                visible: tabItem.unread
+                anchors.right: closeButton.left
+                anchors.rightMargin: AppTheme.spacing4
+                anchors.verticalCenter: parent.verticalCenter
+                width: modelData.highlightCount > 0 || modelData.unreadCount > 1
+                       ? Math.max(AppTheme.scaled(16), badgeText.implicitWidth
+                                                      + AppTheme.spacing6)
+                       : AppTheme.scaled(8)
+                height: AppTheme.scaled(16)
+                radius: height / 2
+                color: modelData.highlightCount > 0
+                       ? AppTheme.roomMentionBadge : AppTheme.unreadCountFill
+                Text {
+                    id: badgeText
+                    anchors.centerIn: parent
+                    visible: modelData.highlightCount > 0
+                             || modelData.unreadCount > 1
+                    text: modelData.highlightCount > 0
+                          ? "@" + modelData.highlightCount
+                          : String(modelData.unreadCount || "")
+                    color: modelData.highlightCount > 0
+                           ? AppTheme.mentionBadgeInk : AppTheme.unreadCountInk
+                    font.pixelSize: AppTheme.scaled(10)
+                    font.weight: AppTheme.weightStrong
+                    textFormat: Text.PlainText
+                }
             }
 
             IconButton {
@@ -121,7 +182,7 @@ Rectangle {
                 Accessible.name: qsTr("Close tab")
                 ToolTip.text: Accessible.name
                 ToolTip.visible: hovered
-                onClicked: app.closeRoomTab(tabItem.index)
+                onClicked: app.workspace.closeTab(tabItem.index)
             }
         }
     }

@@ -336,6 +336,43 @@ Item {
     Shortcut {
         sequences: {
             var _rev = app.shortcuts.bindingRevision
+            return [app.shortcuts.sequenceFor("tabs.next")]
+        }
+        enabled: app.settings.roomTabsEnabled && !!app.workspace
+                 && app.workspace.count > 1 && !quickSwitcher.visible
+        onActivated: app.workspace.activateNext()
+    }
+    Shortcut {
+        sequences: {
+            var _rev = app.shortcuts.bindingRevision
+            return [app.shortcuts.sequenceFor("tabs.prev")]
+        }
+        enabled: app.settings.roomTabsEnabled && !!app.workspace
+                 && app.workspace.count > 1 && !quickSwitcher.visible
+        onActivated: app.workspace.activatePrevious()
+    }
+    Shortcut {
+        sequences: {
+            var _rev = app.shortcuts.bindingRevision
+            return [app.shortcuts.sequenceFor("tabs.close")]
+        }
+        enabled: app.settings.roomTabsEnabled && !!app.workspace
+                 && app.workspace.count > 0 && !quickSwitcher.visible
+        onActivated: app.workspace.closeActiveTab()
+    }
+    Shortcut {
+        sequences: {
+            var _rev = app.shortcuts.bindingRevision
+            return [app.shortcuts.sequenceFor("tabs.openInNew")]
+        }
+        enabled: app.settings.roomTabsEnabled && app.loggedIn
+                 && !quickSwitcher.visible
+        onActivated: quickSwitcher.openNewTabMode()
+    }
+
+    Shortcut {
+        sequences: {
+            var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("composer.focus")]
         }
         enabled: timelinePane.composerShortcutAvailable && !quickSwitcher.visible

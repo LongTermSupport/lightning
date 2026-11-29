@@ -667,6 +667,23 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
   `appearanceValue`, which mirrors into a shared global fallback) and clears
   on verification, so it can never silence a later unverified session
 
+### Room tabs (opt-in workspace)
+
+- **One tab per room.** Opening a room from the list or switcher navigates the
+  active tab and replaces its room when the room is not already open in another
+  tab; only "Open in new tab" (room menu, Ctrl+Enter in the switcher) appends.
+  The list is capped at 8 and refuses another tab instead of evicting one.
+- **A tab owns its thread panel and reading anchor.** The thread is a real root
+  event id, never the composite internal timeline id. Leaving records the top
+  visible event (empty at the live edge); returning jumps there once the
+  timeline is ready, and a failed restore lands live without marking the live
+  edge read. Tab switches send no receipt of their own.
+- Stored per account as `accounts/<slug>/workspace` JSON v1, never exported or
+  synced and deleted with the account. Tabs for rooms no longer joined are
+  dropped only after initial sync. A newer version's JSON is never overwritten
+  before the user changes tabs. The lab is off by default and writes nothing
+  while off.
+
 ### Timeline and media
 
 - **Pinned messages** (`m.room.pinned_events`). Lightning invents NO storage

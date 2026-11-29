@@ -33,6 +33,14 @@ AppMenu {
     signal selectRoomRequested()
 
     AppMenuItem {
+        objectName: "roomOpenInNewTabItem"
+        visible: app.settings.roomTabsEnabled && !root.isInvite
+        enabled: visible
+        iconName: "open_in_new"
+        text: qsTr("Open in new tab")
+        onTriggered: app.openRoomInNewTab(root.roomId)
+    }
+    AppMenuItem {
         objectName: "roomSelectItem"
         visible: root.selectable && !root.isInvite
         iconName: "check_circle"
