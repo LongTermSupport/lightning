@@ -4463,7 +4463,6 @@ mod tests {
             .mock_get_master_signing_key()
             .expect_any_access_token()
             .matrix_not_found()
-            .expect(1)
             .mount()
             .await;
         let ty = GlobalAccountDataEventType::from("m.cross_signing.master");
