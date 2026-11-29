@@ -8,6 +8,7 @@ import MatrixClient
 // typed reason are sent; no surrounding or decrypted context.
 Dialog {
     id: root
+    property bool lockPreserveDraft: false
     objectName: "reportMessageDialog"
     modal: true
     Overlay.modal: Rectangle { color: AppTheme.modalScrim }

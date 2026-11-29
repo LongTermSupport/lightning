@@ -5,6 +5,7 @@ import MatrixClient
 
 Dialog {
     id: root
+    property bool lockPreserveDraft: false
     objectName: "uiaPromptDialog"
     modal: true
     Overlay.modal: Rectangle { color: AppTheme.modalScrim }

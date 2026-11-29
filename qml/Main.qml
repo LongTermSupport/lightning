@@ -1075,16 +1075,19 @@ ApplicationWindow {
     UiaPromptDialog {
         id: uiaPromptDialog
         parent: Overlay.overlay
+        lockPreserveDraft: true
     }
 
     ReportMessageDialog {
         id: reportMessageDialog
         parent: Overlay.overlay
+        lockPreserveDraft: true
     }
 
     ForwardMessageDialog {
         id: forwardMessageDialog
         parent: Overlay.overlay
+        lockPreserveDraft: true
     }
 
     UpdateAvailableDialog {
