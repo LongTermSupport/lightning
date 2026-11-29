@@ -256,7 +256,7 @@ void MessageComposer::setClient(MatrixClient *client)
         });
         connect(m_client, &MatrixClient::eventRedacted, this,
                 &MessageComposer::onEventRedacted);
-        // The Rust SDK never signals a redaction: it rewrites the cached row.
+        // A redaction may also arrive as an in-place rewrite of the same id.
         connect(m_client, &MatrixClient::eventChangedAt, this,
                 [this](const QString &, int, const TimelineEvent &event) {
                     if (event.redacted)
