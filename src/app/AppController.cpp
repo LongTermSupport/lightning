@@ -7322,18 +7322,26 @@ QVariantList AppController::pollVoters(const QString &roomId,
     QVariantList out;
     if (!m_client || roomId.isEmpty() || pollEventId.isEmpty())
         return out;
-    const QVariantMap byAnswer = m_client->pollVoters(roomId, threadRootId, pollEventId);
     QStringList order;
     QStringList texts;
+    bool found = false;
+    bool ended = false;
+    bool disclosed = false;
     for (const TimelineEvent &event : m_client->timeline(roomId)) {
         if (event.eventId != pollEventId || event.type != TimelineEvent::Poll)
             continue;
+        found = true;
+        ended = event.pollEnded;
+        disclosed = event.pollKind == QLatin1String("disclosed");
         for (const PollAnswer &answer : event.pollAnswers) {
             order.append(answer.id);
             texts.append(answer.text);
         }
         break;
     }
+    if (!found || !PollDecision::votersVisible(ended, disclosed))
+        return out;
+    const QVariantMap byAnswer = m_client->pollVoters(roomId, threadRootId, pollEventId);
     if (order.isEmpty()) {
         order = byAnswer.keys();
         order.sort();

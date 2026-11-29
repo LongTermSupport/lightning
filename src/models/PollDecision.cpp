@@ -82,13 +82,12 @@ QString PollDecision::answerText(qint64 startMs, int durationMin, const QString 
     const QString label = zoneLabel(zoneId);
     const QString startDate = locale.toString(start.date(), QStringLiteral("ddd d MMM yyyy"));
     if (durationMin >= 1440)
-        return QStringLiteral("%1 (%2)").arg(
-            startDate, QStringLiteral("%1, all day").arg(label));
+        return tr("%1 (%2)").arg(startDate, tr("%1, all day").arg(label));
     if (start.date() == end.date())
-        return QStringLiteral("%1, %2–%3 (%4)").arg(
+        return tr("%1, %2–%3 (%4)").arg(
             startDate, start.time().toString(QStringLiteral("HH:mm")),
             end.time().toString(QStringLiteral("HH:mm")), label);
-    return QStringLiteral("%1, %2 – %3 (%4)").arg(
+    return tr("%1, %2 – %3 (%4)").arg(
         startDate, start.time().toString(QStringLiteral("HH:mm")),
         locale.toString(end, QStringLiteral("ddd d MMM yyyy, HH:mm")), label);
 }
@@ -99,7 +98,7 @@ QString PollDecision::closeSuffix(qint64 closeMs, const QString &zoneId)
         return {};
     const QTimeZone zone = zoneFor(zoneId);
     const QDateTime when = QDateTime::fromMSecsSinceEpoch(closeMs, zone);
-    return QStringLiteral(" — closes %1 %2").arg(
+    return tr(" — closes %1 %2").arg(
         QLocale().toString(when, QStringLiteral("d MMM yyyy, HH:mm")),
         zoneLabel(zoneId));
 }
@@ -110,21 +109,21 @@ QString PollDecision::accessibleSummary(bool ended, bool disclosed, int optionCo
 {
     Q_UNUSED(datePoll);
     if (!ended && !disclosed)
-        return QStringLiteral("Results hidden until the poll ends. %1 %2 have voted.")
-            .arg(voterCount)
-            .arg(voterCount == 1 ? QStringLiteral("person") : QStringLiteral("people"));
+        return tr("Results hidden until the poll ends. %n voter(s) have voted.", "",
+                  voterCount);
+    const QString votes = tr("%n vote(s)", "", leadingVotes);
     if (ended) {
         if (leadingVotes <= 0)
-            return QStringLiteral("Poll, %1 options, %2 voters, ended. No votes.")
-                .arg(optionCount).arg(voterCount);
-        return QStringLiteral("Poll, %1 options, %2 voters, ended. Leading: %3, %4 votes.")
-            .arg(optionCount).arg(voterCount).arg(leadingText).arg(leadingVotes);
+            return tr("Poll, %1 options, %n voter(s), ended. No votes.", "", voterCount)
+                .arg(optionCount);
+        return tr("Poll, %1 options, %n voter(s), ended. Leading: %2, %3.", "",
+                  voterCount).arg(optionCount).arg(leadingText, votes);
     }
     if (leadingVotes <= 0)
-        return QStringLiteral("Poll, %1 options, %2 voters. No votes yet.")
-            .arg(optionCount).arg(voterCount);
-    return QStringLiteral("Poll, %1 options, %2 voters. Leading: %3, %4 votes.")
-        .arg(optionCount).arg(voterCount).arg(leadingText).arg(leadingVotes);
+        return tr("Poll, %1 options, %n voter(s). No votes yet.", "", voterCount)
+            .arg(optionCount);
+    return tr("Poll, %1 options, %n voter(s). Leading: %2, %3.", "", voterCount)
+        .arg(optionCount).arg(leadingText, votes);
 }
 
 QString PollDecision::resultsText(const QString &question, const QVariantList &answers,
@@ -133,18 +132,20 @@ QString PollDecision::resultsText(const QString &question, const QVariantList &a
 {
     QStringList lines;
     lines.append(question);
-    if (!disclosed && !ended)
-        lines.append(QStringLiteral("Results hidden until the poll ends."));
-    for (const QVariant &value : answers) {
-        const QVariantMap a = value.toMap();
-        const int count = a.value(QStringLiteral("count")).toInt();
-        const int percent = voterCount > 0 ? qRound(100.0 * count / voterCount) : 0;
-        lines.append(QStringLiteral("%1 — %2 votes (%3%)")
-                         .arg(a.value(QStringLiteral("text")).toString())
-                         .arg(count).arg(percent));
+    if (!disclosed && !ended) {
+        lines.append(tr("Results hidden until the poll ends."));
+    } else {
+        for (const QVariant &value : answers) {
+            const QVariantMap a = value.toMap();
+            const int count = a.value(QStringLiteral("count")).toInt();
+            const int percent = voterCount > 0 ? qRound(100.0 * count / voterCount) : 0;
+            lines.append(tr("%1 — %n vote(s) (%2%)", "", count)
+                             .arg(a.value(QStringLiteral("text")).toString())
+                             .arg(percent));
+        }
     }
-    lines.append(QStringLiteral("%1 voters").arg(voterCount));
-    lines.append(ended ? QStringLiteral("Ended") : QStringLiteral("Open"));
+    lines.append(tr("%n voter(s)", "", voterCount));
+    lines.append(ended ? tr("Ended") : tr("Open"));
     if (!closeText.isEmpty())
         lines.append(closeText);
     return lines.join(QLatin1Char('\n'));

@@ -768,6 +768,11 @@ char *mx_rust_timeline_poll_end(void *client,
                                 const char *room_id,
                                 const char *thread_root_id,
                                 const char *poll_start_event_id);
+/* Best effort poll end without the room's active timeline (the creator's
+ * scheduled close). Empty on acceptance. */
+char *mx_rust_poll_end_in_background(void *client,
+                                     const char *room_id,
+                                     const char *poll_start_event_id);
 /* On demand: JSON {answer_id: [user_id, ...]} for the open room, {} if the
  * poll is not there. Voter ids never enter timeline row JSON. */
 char *mx_rust_timeline_poll_voters(void *client,

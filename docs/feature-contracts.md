@@ -1760,7 +1760,10 @@ most failure branches are **NOT TESTED**. The full inventory is at the end of
   The schedule is `accounts/<slug>/pollCloseSchedule` JSON
   `[{room,event,closeAtMs}]`, max 50, device-only and deleted with the account
   record. It is best effort: the card says the app closes it when running and
-  it may be late. Voter ids are fetched on demand (`mx_rust_timeline_poll_voters`)
+  it may be late. A due entry uses a background poll end that does not need the
+  room's active timeline; it is kept across restarts and while a room mirror is
+  empty, and removed only on an observed end/redaction, a known leave, or an
+  accepted background end. Voter ids are fetched on demand (`mx_rust_timeline_poll_voters`)
   and never enter row JSON; results copy and the accessible summary are built
   from the authoritative response events.
 - **Mark all rooms read automatically (2026-11-05).** Off (default) / 15 /

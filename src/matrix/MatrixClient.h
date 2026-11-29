@@ -360,6 +360,15 @@ public:
         Q_UNUSED(threadRootId);
         Q_UNUSED(pollStartEventId);
     }
+    // Ends a poll without needing the room's active timeline. True once the
+    // client accepted the send; it is best effort, not a server guarantee.
+    virtual bool endPollInBackground(const QString &roomId,
+                                     const QString &pollStartEventId)
+    {
+        Q_UNUSED(roomId);
+        Q_UNUSED(pollStartEventId);
+        return false;
+    }
     // On demand only: {answerId: [userId, ...]}. Empty when unknown.
     virtual QVariantMap pollVoters(const QString &roomId,
                                    const QString &threadRootId,

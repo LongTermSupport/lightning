@@ -123,6 +123,60 @@ private Q_SLOTS:
         teardown();
     }
 
+    void aPendingCloseResolvesFromTheChangedEchoId()
+    {
+        setup();
+        m_client->setCurrentUserIdForTest(kUser);
+        m_close->schedulePending(kRoom, QStringLiteral("When?"), m_now + 1000);
+        TimelineEvent echo = pollEvent();
+        echo.eventId.clear();
+        m_client->resetTimelineForTest(kRoom, {echo}, 0);
+        m_client->changeEventAtForTest(kRoom, 0, pollEvent());
+        QCOMPARE(m_close->entries().size(), 1);
+        QCOMPARE(m_close->closeAt(kRoom, kEvent), m_now + 1000);
+        QVERIFY(!m_settings->pollCloseSchedule(kUser).isEmpty());
+        teardown();
+    }
+
+    void aScheduleSurvivesRestartWithAnEmptyRoomMirror()
+    {
+        setup();
+        m_close->schedule(kRoom, kEvent, m_now + 1000);
+        m_client->resetTimelineForTest(kRoom, {}, 0);
+        m_client->setRoomMembershipForTest(kRoom, RoomInfo::Joined);
+        QCOMPARE(m_close->entries().size(), 1);
+        m_close.reset();
+        m_close = std::make_unique<PollCloseController>();
+        m_close->setClient(m_client.get());
+        m_close->setSettings(m_settings.get());
+        m_close->setActiveUser(kUser);
+        m_close->setNowForTest(m_now);
+        QCOMPARE(m_close->entries().size(), 1);
+        teardown();
+    }
+
+    void aDuePollEndsInTheBackgroundWhenTheMirrorIsEmpty()
+    {
+        setup();
+        m_close->schedule(kRoom, kEvent, m_now - 1);
+        m_client->resetTimelineForTest(kRoom, {}, 0);
+        m_close->checkNowForTest();
+        QCOMPARE(m_client->pollBackgroundEndsForTest(), 1);
+        QCOMPARE(m_client->pollEndsForTest(), 1);
+        QVERIFY(m_close->entries().isEmpty());
+        teardown();
+    }
+
+    void anObservedEndRemovesTheEntryWithoutSending()
+    {
+        setup();
+        m_close->schedule(kRoom, kEvent, m_now + 1000);
+        m_client->appendEventForTest(kRoom, pollEvent(true));
+        QVERIFY(m_close->entries().isEmpty());
+        QCOMPARE(m_client->pollEndsForTest(), 0);
+        teardown();
+    }
+
     void aRestartRearmsThePersistedSchedule()
     {
         setup();

@@ -3734,6 +3734,22 @@ void RustSdkMatrixClient::endPoll(const QString &roomId,
     }
 }
 
+bool RustSdkMatrixClient::endPollInBackground(const QString &roomId,
+                                             const QString &pollStartEventId)
+{
+    if (!m_rustHandle || roomId.isEmpty() || pollStartEventId.isEmpty())
+        return false;
+    const QByteArray roomBytes = roomId.toUtf8();
+    const QByteArray eventBytes = pollStartEventId.toUtf8();
+    const QString result = takeRustString(mx_rust_poll_end_in_background(
+        m_rustHandle, roomBytes.constData(), eventBytes.constData()));
+    if (!result.isEmpty()) {
+        qCWarning(lcRust) << "background poll end rejected";
+        return false;
+    }
+    return true;
+}
+
 QVariantMap RustSdkMatrixClient::pollVoters(const QString &roomId,
                                           const QString &threadRootId,
                                           const QString &pollStartEventId)

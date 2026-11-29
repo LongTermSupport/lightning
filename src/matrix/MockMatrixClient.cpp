@@ -2847,6 +2847,14 @@ void MockMatrixClient::endPoll(const QString &roomId,
     }
 }
 
+bool MockMatrixClient::endPollInBackground(const QString &roomId,
+                                           const QString &pollStartEventId)
+{
+    ++m_pollBackgroundEnds;
+    endPoll(roomId, QString(), pollStartEventId);
+    return true;
+}
+
 void MockMatrixClient::sendPollResponse(const QString &roomId,
                                         const QString &threadRootId,
                                         const QString &pollStartEventId,

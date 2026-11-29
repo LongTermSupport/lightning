@@ -100,17 +100,40 @@ private Q_SLOTS:
         const QString hidden = PollDecision::accessibleSummary(
             false, false, 4, 7, QString(), 0, true);
         QVERIFY(hidden.contains(QStringLiteral("Results hidden")));
-        QVERIFY(hidden.contains(QStringLiteral("7 people have voted")));
+        QVERIFY(hidden.contains(QStringLiteral("7 voter(s) have voted")));
         const QString leading = PollDecision::accessibleSummary(
             false, true, 4, 7, QStringLiteral("Thursday 18:00"), 4, true);
-        QVERIFY(leading.contains(QStringLiteral("Leading: Thursday 18:00, 4 votes")));
+        QVERIFY(leading.contains(QStringLiteral("Leading: Thursday 18:00, 4 vote(s)")));
         const QString ended = PollDecision::accessibleSummary(
             true, true, 4, 7, QStringLiteral("Thursday 18:00"), 4, true);
         QVERIFY(ended.contains(QStringLiteral("ended")));
-        QVERIFY(ended.contains(QStringLiteral("Leading: Thursday 18:00, 4 votes")));
+        QVERIFY(ended.contains(QStringLiteral("Leading: Thursday 18:00, 4 vote(s)")));
         const QString none = PollDecision::accessibleSummary(
             true, true, 4, 0, QString(), 0, true);
         QVERIFY(none.contains(QStringLiteral("No votes")));
+    }
+
+    void resultsTextHidesCountsForARunningUndisclosedPoll()
+    {
+        const QVariantList answers{
+            answer(QStringLiteral("a"), QStringLiteral("A"), 3),
+            answer(QStringLiteral("b"), QStringLiteral("B"), 1),
+        };
+        const QString hidden = PollDecision::resultsText(
+            QStringLiteral("Q"), answers, 4, false, false, QString());
+        QVERIFY(hidden.contains(QStringLiteral("Results hidden")));
+        QVERIFY2(!hidden.contains(QStringLiteral("3 vote")), qPrintable(hidden));
+        QVERIFY2(!hidden.contains(QStringLiteral("75%")), qPrintable(hidden));
+        const QString shown = PollDecision::resultsText(
+            QStringLiteral("Q"), answers, 4, false, true, QString());
+        QVERIFY(shown.contains(QStringLiteral("A — 3 vote(s) (75%)")));
+    }
+
+    void votersAreOnlyVisibleWhenDisclosedOrEnded()
+    {
+        QVERIFY(PollDecision::votersVisible(true, false));
+        QVERIFY(PollDecision::votersVisible(false, true));
+        QVERIFY(!PollDecision::votersVisible(false, false));
     }
 
     void closeSuffixIsLocalisedAtSendTime()

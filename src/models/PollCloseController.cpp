@@ -36,9 +36,25 @@ void PollCloseController::setClient(MatrixClient *client)
         m_client->disconnect(this);
     m_client = client;
     if (m_client) {
-        connect(m_client, &MatrixClient::eventAppended, this,
-                [this](const QString &roomId, const TimelineEvent &event) {
-                    observe(roomId, event);
+        const auto seen = [this](const QString &timelineId, const TimelineEvent &event) {
+            observe(MatrixClient::threadTimelineRoomId(timelineId), event);
+        };
+        connect(m_client, &MatrixClient::eventAppended, this, seen);
+        connect(m_client, &MatrixClient::eventInsertedAt, this,
+                [seen](const QString &roomId, int, const TimelineEvent &event) {
+                    seen(roomId, event);
+                });
+        connect(m_client, &MatrixClient::eventChangedAt, this,
+                [seen](const QString &roomId, int, const TimelineEvent &event) {
+                    seen(roomId, event);
+                });
+        connect(m_client, &MatrixClient::eventReplaced, this,
+                [seen](const QString &roomId, const QString &, const TimelineEvent &event) {
+                    seen(roomId, event);
+                });
+        connect(m_client, &MatrixClient::eventRedacted, this,
+                [this](const QString &timelineId, const QString &eventId) {
+                    remove(MatrixClient::threadTimelineRoomId(timelineId), eventId);
                 });
         connect(m_client, &MatrixClient::roomsChanged, this, [this] {
             sweep();
@@ -192,7 +208,7 @@ void PollCloseController::arm()
     qint64 next = m_entries.first().closeAtMs;
     for (const Entry &e : std::as_const(m_entries))
         next = std::min(next, e.closeAtMs);
-    const qint64 delay = std::max<qint64>(0, next - now());
+    const qint64 delay = next <= now() ? 1000 : next - now();
     m_timer->start(static_cast<int>(std::min<qint64>(delay, 24 * 3600 * 1000)));
 }
 
@@ -209,19 +225,7 @@ void PollCloseController::sweep()
     for (int i = m_entries.size() - 1; i >= 0; --i) {
         const Entry e = m_entries.at(i);
         const RoomInfo room = m_client->roomInfo(e.roomId);
-        bool keep = room.membership == RoomInfo::Joined;
-        bool present = false;
-        if (keep) {
-            for (const TimelineEvent &event : m_client->timeline(e.roomId)) {
-                if (event.eventId != e.eventId)
-                    continue;
-                present = event.type == TimelineEvent::Poll && !event.redacted;
-                if (event.pollEnded)
-                    keep = false;
-                break;
-            }
-        }
-        if (keep && present)
+        if (room.id.isEmpty() || room.membership == RoomInfo::Joined)
             continue;
         m_entries.removeAt(i);
         changedEntries = true;
@@ -245,20 +249,27 @@ void PollCloseController::checkDue()
         if (e.closeAtMs > due)
             continue;
         const RoomInfo room = m_client->roomInfo(e.roomId);
-        bool joined = room.membership == RoomInfo::Joined;
-        bool ended = false;
-        bool present = false;
+        if (!room.id.isEmpty() && room.membership != RoomInfo::Joined) {
+            m_entries.removeAt(i);
+            changedEntries = true;
+            continue;
+        }
+        bool done = false;
         for (const TimelineEvent &event : m_client->timeline(e.roomId)) {
             if (event.eventId != e.eventId)
                 continue;
-            present = event.type == TimelineEvent::Poll && !event.redacted;
-            ended = event.pollEnded;
+            done = event.pollEnded || event.redacted;
             break;
         }
-        if (joined && present && !ended)
-            m_client->endPoll(e.roomId, QString(), e.eventId);
-        m_entries.removeAt(i);
-        changedEntries = true;
+        if (done) {
+            m_entries.removeAt(i);
+            changedEntries = true;
+            continue;
+        }
+        if (m_client->endPollInBackground(e.roomId, e.eventId)) {
+            m_entries.removeAt(i);
+            changedEntries = true;
+        }
     }
     if (changedEntries) {
         persist();
@@ -270,7 +281,8 @@ void PollCloseController::checkDue()
 
 void PollCloseController::observe(const QString &roomId, const TimelineEvent &event)
 {
-    if (event.type != TimelineEvent::Poll || event.eventId.isEmpty())
+    if (event.type != TimelineEvent::Poll
+        || !event.eventId.startsWith(QLatin1Char('$')))
         return;
     if (m_client && event.sender == m_client->currentUserId()) {
         for (int i = 0; i < m_pending.size(); ++i) {

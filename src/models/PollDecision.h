@@ -22,6 +22,8 @@ public:
     static QString encodeId(qint64 startMs, int durationMin);
     static bool decodeId(const QString &id, qint64 eventTsMs, DateOption *out);
     static bool isDatePoll(const QVariantList &answers, qint64 eventTsMs);
+    static bool votersVisible(bool ended, bool disclosed)
+    { return ended || disclosed; }
     static QString answerText(qint64 startMs, int durationMin, const QString &zone);
     static QString closeSuffix(qint64 closeMs, const QString &zone);
     static QString accessibleSummary(bool ended, bool disclosed, int optionCount,

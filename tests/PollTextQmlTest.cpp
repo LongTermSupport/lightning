@@ -481,6 +481,11 @@ private Q_SLOTS:
         QQuickItem *who = findVisual(root, QStringLiteral("pollWhoVotedButton"));
         QVERIFY(copy && copy->isVisible());
         QVERIFY(who && who->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(card, "showVoters"));
+        settle();
+        QObject *popup = window.findChild<QObject *>(QStringLiteral("pollVotersPopup"));
+        QVERIFY2(popup, "Who voted did not open its lazy popup");
+        QVERIFY(popup->property("visible").toBool());
 
         QVariant answer = answers.at(0);
         QVERIFY(QMetaObject::invokeMethod(card, "createEvent", Q_ARG(QVariant, answer)));

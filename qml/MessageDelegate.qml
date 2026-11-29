@@ -7492,18 +7492,32 @@ Item {
                     app.pollDecision.whenText(parsed.startMs, parsed.durationMin,
                                               app.roomCards.systemTimeZone()))
             }
+            property var pendingCreateEvent: null
             function createEvent(answer) {
                 var parsed = app.pollDecision.decodeAnswerId(
                     answer.id || "", eventTs)
                 if (!parsed.startMs) return
-                pollCreateCard.openCreateEvent(
-                    roomId, model.pollQuestion || "", parsed.startMs,
-                    parsed.startMs + parsed.durationMin * 60000,
-                    app.roomCards.systemTimeZone())
+                var data = {
+                    room: roomId,
+                    title: model.pollQuestion || "",
+                    start: parsed.startMs,
+                    end: parsed.startMs + parsed.durationMin * 60000,
+                    zone: app.roomCards.systemTimeZone()
+                }
+                if (pollCreateCardLoader.item) {
+                    pollCreateCardLoader.item.openCreateEvent(
+                        data.room, data.title, data.start, data.end, data.zone)
+                } else {
+                    pendingCreateEvent = data
+                    pollCreateCardLoader.active = true
+                }
             }
             function showVoters() {
                 voters = app.pollVoters(roomId, pollThreadRoot, model.eventId)
-                votersPopup.open()
+                if (votersLoader.item)
+                    votersLoader.item.open()
+                else
+                    votersLoader.active = true
             }
             function copyResults() {
                 var closeText = closeAt > 0
@@ -7840,44 +7854,59 @@ Item {
                 }
             }
 
-            CreateCardDialog {
-                id: pollCreateCard
+            Loader {
+                id: pollCreateCardLoader
+                active: false
+                sourceComponent: Component { CreateCardDialog {} }
+                onLoaded: {
+                    if (!pollCard.pendingCreateEvent)
+                        return
+                    var d = pollCard.pendingCreateEvent
+                    pollCard.pendingCreateEvent = null
+                    item.openCreateEvent(d.room, d.title, d.start, d.end, d.zone)
+                }
             }
 
-            Popup {
-                id: votersPopup
-                objectName: "pollVotersPopup"
-                parent: Overlay.overlay
-                modal: true
-                focus: true
-                padding: AppTheme.spacing12
-                background: Rectangle {
-                    color: AppTheme.surface
-                    border.color: AppTheme.border
-                    radius: AppTheme.radiusMd
-                }
-                contentItem: ColumnLayout {
-                    spacing: AppTheme.spacing6
-                    Label {
-                        text: qsTr("Who voted")
-                        color: AppTheme.text
-                        font.weight: Font.DemiBold
-                    }
-                    Repeater {
-                        model: pollCard.voters
-                        delegate: Label {
-                            required property var modelData
-                            Layout.fillWidth: true
-                            wrapMode: Text.Wrap
-                            textFormat: Text.PlainText
-                            text: (modelData.answerText || modelData.answerId) + ": "
-                                  + (modelData.voters || []).map(function(v) {
-                                        return v.name && v.name.length > 0
-                                               ? v.name : v.userId
-                                    }).join(", ")
+            Loader {
+                id: votersLoader
+                active: false
+                sourceComponent: Component {
+                    Popup {
+                        objectName: "pollVotersPopup"
+                        parent: Overlay.overlay
+                        modal: true
+                        focus: true
+                        padding: AppTheme.spacing12
+                        background: Rectangle {
+                            color: AppTheme.surface
+                            border.color: AppTheme.border
+                            radius: AppTheme.radiusMd
+                        }
+                        contentItem: ColumnLayout {
+                            spacing: AppTheme.spacing6
+                            Label {
+                                text: qsTr("Who voted")
+                                color: AppTheme.text
+                                font.weight: Font.DemiBold
+                            }
+                            Repeater {
+                                model: pollCard.voters
+                                delegate: Label {
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    textFormat: Text.PlainText
+                                    text: (modelData.answerText || modelData.answerId) + ": "
+                                          + (modelData.voters || []).map(function(v) {
+                                                return v.name && v.name.length > 0
+                                                       ? v.name : v.userId
+                                            }).join(", ")
+                                }
+                            }
                         }
                     }
                 }
+                onLoaded: item.open()
             }
         }
     }

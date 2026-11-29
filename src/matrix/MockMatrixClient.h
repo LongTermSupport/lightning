@@ -337,7 +337,11 @@ public:
                               const TimelineEvent &event);
     void appendEventForTest(const QString &roomId, const TimelineEvent &event);
     void addRoomForTest(const RoomInfo &room) { m_rooms.append(room); Q_EMIT roomsChanged(); }
+    void setCurrentUserIdForTest(const QString &userId) { m_userId = userId; }
     int pollEndsForTest() const { return m_pollEnds; }
+    int pollBackgroundEndsForTest() const { return m_pollBackgroundEnds; }
+    bool endPollInBackground(const QString &roomId,
+                             const QString &pollStartEventId) override;
     void endPoll(const QString &roomId, const QString &threadRootId,
                  const QString &pollStartEventId) override;
     void setPaginationDelayForTest(int ms) { m_paginationDelayMs = ms; }
@@ -400,6 +404,7 @@ private:
     QString m_lastThreadSendRoot;
     int m_pollCreates = 0;
     int m_pollEnds = 0;
+    int m_pollBackgroundEnds = 0;
     QString m_lastPollThreadRoot;
     QString m_lastThreadSendBody;
     QString m_lastThreadSendReplyTo;

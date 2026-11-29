@@ -1800,6 +1800,31 @@ impl TimelineRegistry {
         )
     }
 
+    /// Best effort end without the room's active timeline. The entry is kept
+    /// by the caller only until this returns Ok.
+    pub fn end_poll_in_background(
+        self: &Arc<Self>,
+        runtime: &tokio::runtime::Runtime,
+        client: Client,
+        room_id: String,
+        poll_start_event_id: String,
+    ) -> Result<(), String> {
+        let room_ref = RoomId::parse(&room_id)
+            .map_err(|_| "Invalid room id.".to_owned())?;
+        let poll_start = EventId::parse(&poll_start_event_id)
+            .map_err(|_| "Invalid poll event id.".to_owned())?;
+        let Some(room) = client.get_room(&room_ref) else {
+            return Err("No such room.".to_owned());
+        };
+        let content = AnyMessageLikeEventContent::UnstablePollEnd(
+            UnstablePollEndEventContent::new("The poll has ended.", poll_start),
+        );
+        runtime.spawn(async move {
+            let _ = room.send(content).await;
+        });
+        Ok(())
+    }
+
     pub fn send_poll_start(
         self: &Arc<Self>,
         runtime: &tokio::runtime::Runtime,
