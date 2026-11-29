@@ -78,8 +78,13 @@ Dialog {
     function insertSnippet() {
         if (!selected)
             return
+        var atStart = true
+        if (root.composer && root.composer.activeInput) {
+            var editor = root.composer.activeInput()
+            atStart = !editor || editor.text.length === 0
+        }
         var text = app.snippets.insertableText(selected.body,
-                                               placeholderValues)
+                                               placeholderValues, atStart)
         if (text.length === 0 || !root.composer)
             return
         root.composer.typeForward(text)

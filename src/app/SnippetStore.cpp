@@ -95,10 +95,11 @@ QString SnippetStore::render(const QString &body,
 }
 
 QString SnippetStore::insertableText(const QString &body,
-                                     const QVariantMap &values) const
+                                     const QVariantMap &values,
+                                     bool atStart) const
 {
     const QString text = render(body, values);
-    if (text.size() > 1 && text.startsWith(QLatin1Char('/'))
+    if (atStart && text.size() > 1 && text.startsWith(QLatin1Char('/'))
         && !text.startsWith(QLatin1String("//")) && text.at(1).isLetter())
         return QLatin1Char('/') + text;
     return text;

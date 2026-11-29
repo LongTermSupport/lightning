@@ -110,9 +110,23 @@ void DraftStore::saveHistory(const QString &draftKey, const QString &realRoomId,
 void DraftStore::save(const QString &draftKey, const QString &realRoomId,
                       const QVariantMap &draft)
 {
+    saveInternal(draftKey, realRoomId, draft, true);
+}
+
+void DraftStore::saveOnLogout(const QString &draftKey,
+                              const QString &realRoomId,
+                              const QVariantMap &draft)
+{
+    saveInternal(draftKey, realRoomId, draft, false);
+}
+
+void DraftStore::saveInternal(const QString &draftKey,
+                              const QString &realRoomId,
+                              const QVariantMap &draft, bool requireSession)
+{
     if (draftKey.isEmpty())
         return;
-    if (!m_client || !m_client->isLoggedIn())
+    if (!m_client || (requireSession && !m_client->isLoggedIn()))
         return;
     if (draftIsEmpty(draft)) {
         clear(draftKey);

@@ -26,10 +26,11 @@ public:
     // than silently removed from the message.
     Q_INVOKABLE QString render(const QString &body,
                                const QVariantMap &values) const;
-    // The text the composer should receive: rendered, with a leading command
-    // slash doubled so Send treats it as the literal text it is.
+    // The text the composer should receive. A leading command slash is doubled
+    // only at the start of an empty composer, where Send would see a command.
     Q_INVOKABLE QString insertableText(const QString &body,
-                                       const QVariantMap &values) const;
+                                       const QVariantMap &values,
+                                       bool atStart) const;
     // Creates or updates; returns the id, or an empty string when refused.
     Q_INVOKABLE QString saveSnippet(const QString &id, const QString &name,
                                     const QString &body);

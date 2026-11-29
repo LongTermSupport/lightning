@@ -197,7 +197,7 @@ void MessageComposer::setClient(MatrixClient *client)
 {
     if (m_client)
         m_client->disconnect(this);
-    clearHeldSend();
+    returnHeldSendToDraft();
     m_imagePrep.releaseAll();
     m_client = client;
     m_slashJoinOp = 0;
@@ -239,7 +239,7 @@ void MessageComposer::setClient(MatrixClient *client)
                                         truncated);
                 });
         connect(m_client, &MatrixClient::loggedOut, this, [this] {
-            clearHeldSend();
+            returnHeldSendToDraft();
             ++m_dropGeneration;
             if (std::exchange(m_pendingPollOp, 0) != 0)
                 Q_EMIT pollCreateFinished(false);
@@ -470,6 +470,11 @@ void MessageComposer::undoPendingSend()
     clearHeldSend();
     const bool sameConversation = held.roomId == m_roomId
         && held.draftKey == draftKey();
+    if (sameConversation && (!m_text.isEmpty() || !m_replyingToEventId.isEmpty()
+                             || !m_threadRootId.isEmpty()
+                             || !m_replyThreadRootId.isEmpty()
+                             || !m_editingEventId.isEmpty()))
+        saveDraftNow();
     if (m_drafts && !held.draftKey.isEmpty())
         m_drafts->save(held.draftKey, held.roomId, held.draft);
     if (!sameConversation)
@@ -493,6 +498,16 @@ void MessageComposer::undoPendingSend()
     Q_EMIT threadStateChanged();
     updateCanSend();
     refreshTypingState();
+}
+
+void MessageComposer::returnHeldSendToDraft()
+{
+    if (!m_heldSend.valid)
+        return;
+    if (m_drafts && !m_heldSend.draftKey.isEmpty())
+        m_drafts->saveOnLogout(m_heldSend.draftKey, m_heldSend.roomId,
+                               m_heldSend.draft);
+    clearHeldSend();
 }
 
 void MessageComposer::clearHeldSend()

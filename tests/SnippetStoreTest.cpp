@@ -130,16 +130,26 @@ private Q_SLOTS:
     void aCommandLikeSnippetIsInsertedLiterally()
     {
         SnippetStore store;
-        QCOMPARE(store.insertableText(QStringLiteral("/me waves"), {}),
+        QCOMPARE(store.insertableText(QStringLiteral("/me waves"), {}, true),
                  QStringLiteral("//me waves"));
-        QCOMPARE(store.insertableText(QStringLiteral("//already escaped"), {}),
+        QCOMPARE(store.insertableText(QStringLiteral("/me waves"), {}, false),
+                 QStringLiteral("/me waves"));
+        QCOMPARE(store.insertableText(QStringLiteral("//already escaped"), {},
+                                      true),
                  QStringLiteral("//already escaped"));
-        QCOMPARE(store.insertableText(QStringLiteral("path /me"), {}),
+        QCOMPARE(store.insertableText(QStringLiteral("path /me"), {}, false),
                  QStringLiteral("path /me"));
+        QCOMPARE(store.insertableText(QStringLiteral("typed /me waves"), {},
+                                      false),
+                 QStringLiteral("typed /me waves"));
         QCOMPARE(store.insertableText(QStringLiteral("/me {{who}}"),
                                       { { QStringLiteral("who"),
-                                          QStringLiteral("Bob") } }),
+                                          QStringLiteral("Bob") } }, true),
                  QStringLiteral("//me Bob"));
+        QCOMPARE(store.insertableText(QStringLiteral("/me {{who}}"),
+                                      { { QStringLiteral("who"),
+                                          QStringLiteral("Bob") } }, false),
+                 QStringLiteral("/me Bob"));
     }
 
     void multilineAndRightToLeftTextSurviveStorage()

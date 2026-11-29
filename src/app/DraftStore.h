@@ -33,6 +33,9 @@ public:
 
     void save(const QString &draftKey, const QString &realRoomId,
               const QVariantMap &draft);
+    // Saves a held send as the session ends; the client may already read logged out.
+    void saveOnLogout(const QString &draftKey, const QString &realRoomId,
+                      const QVariantMap &draft);
     QVariantMap load(const QString &draftKey) const;
     void clear(const QString &draftKey);
 
@@ -54,6 +57,8 @@ Q_SIGNALS:
     void changed();
 
 private:
+    void saveInternal(const QString &draftKey, const QString &realRoomId,
+                      const QVariantMap &draft, bool requireSession);
     bool persistAllowed(const QString &realRoomId) const;
     QVariantList loadHistory(const QString &draftKey) const;
     void saveHistory(const QString &draftKey, const QString &realRoomId,

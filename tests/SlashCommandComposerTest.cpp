@@ -37,7 +37,16 @@ public:
     void startSync() override {}
     void stopSync() override {}
     ConnectionState connectionState() const override { return Syncing; }
-    QList<RoomInfo> rooms() const override { return {}; }
+    QList<RoomInfo> rooms() const override
+    {
+        RoomInfo info;
+        info.id = kRoom;
+        info.name = QStringLiteral("Room");
+        info.membership = RoomInfo::Joined;
+        info.encrypted = false;
+        info.encryptionKnown = true;
+        return { info };
+    }
     QList<TimelineEvent> timeline(const QString &) const override { return {}; }
     QString displayNameFor(const QString &, const QString &userId) const override
     { return userId; }
@@ -925,6 +934,75 @@ private Q_SLOTS:
         m_composer->sendPendingNow();
         QCOMPARE(m_client->sends.size(), 1);
     }
+
+    void undoKeepsTextTypedDuringTheGrace()
+    {
+        DraftStore drafts;
+        drafts.setClient(m_client);
+        m_composer->setClient(m_client);
+        m_composer->setDraftStore(&drafts);
+        m_composer->setUndoSendSeconds(5);
+        m_composer->setText(QStringLiteral("first"));
+        m_composer->send();
+        QVERIFY(m_composer->undoPending());
+        QVERIFY(m_composer->text().isEmpty());
+
+        m_composer->setText(QStringLiteral("second"));
+        QCOMPARE(m_client->sends.size(), 0);
+        m_composer->undoPendingSend();
+        QCOMPARE(m_composer->text(), QStringLiteral("first"));
+        QCOMPARE(m_client->sends.size(), 0);
+        bool found = false;
+        for (const QVariant &value : drafts.versions(kRoom))
+            if (value.toMap().value(QStringLiteral("text")).toString()
+                == QStringLiteral("second"))
+                found = true;
+        QVERIFY2(found, "text typed during the grace was not kept as a version");
+        m_composer->setDraftStore(nullptr);
+    }
+
+    void signingOutKeepsAHeldSendAsADraft()
+    {
+        DraftStore drafts;
+        drafts.setClient(m_client);
+        m_composer->setClient(m_client);
+        m_composer->setDraftStore(&drafts);
+        m_composer->setUndoSendSeconds(5);
+        m_composer->setText(QStringLiteral("held over sign out"));
+        m_composer->send();
+        QVERIFY(m_composer->undoPending());
+
+        m_client->logout();
+        QCOMPARE(m_client->sends.size(), 0);
+        QCOMPARE(drafts.load(kRoom)
+                     .value(QStringLiteral("text"))
+                     .toString(),
+                 QStringLiteral("held over sign out"));
+        QVERIFY(!m_composer->undoPending());
+        m_composer->setDraftStore(nullptr);
+    }
+
+    void replacingTheClientKeepsAHeldSendAsADraft()
+    {
+        DraftStore drafts;
+        drafts.setClient(m_client);
+        m_composer->setClient(m_client);
+        m_composer->setDraftStore(&drafts);
+        m_composer->setUndoSendSeconds(5);
+        m_composer->setText(QStringLiteral("held over a client swap"));
+        m_composer->send();
+        QVERIFY(m_composer->undoPending());
+
+        m_composer->setClient(nullptr);
+        QCOMPARE(m_client->sends.size(), 0);
+        QCOMPARE(drafts.load(kRoom)
+                     .value(QStringLiteral("text"))
+                     .toString(),
+                 QStringLiteral("held over a client swap"));
+        QVERIFY(!m_composer->undoPending());
+        m_composer->setDraftStore(nullptr);
+    }
+
 
 private:
     static QString shown(const QString &html)

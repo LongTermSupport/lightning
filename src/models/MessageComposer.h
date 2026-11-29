@@ -453,6 +453,7 @@ private:
     void beginHeldSend(const QString &body, const QStringList &mentionIds,
                        const QVariantMap &bodySpec, bool finalize);
     void dispatchHeldSend();
+    void returnHeldSendToDraft();
     void clearHeldSend();
     class DraftStore *m_drafts = nullptr;
     QTimer m_draftDebounce;
