@@ -266,6 +266,9 @@ QVariant WidgetController::data(const QModelIndex &index, int role) const
     // Absent (mock rows, older payloads) reads as removable, like
     // removeWidget().
     case RemovableRole: return row.value(QStringLiteral("removable"), true);
+    case AdaptedRole:   return row.value(QStringLiteral("adapted"), false);
+    case OriginalOriginRole:
+        return row.value(QStringLiteral("originalOrigin"));
     default: return {};
     }
 }
@@ -283,6 +286,8 @@ QHash<int, QByteArray> WidgetController::roleNames() const
         { OpenableRole,  "openable" },
         { StateKeyRole,  "stateKey" },
         { RemovableRole, "removable" },
+        { AdaptedRole,   "adapted" },
+        { OriginalOriginRole, "originalOrigin" },
     };
 }
 
@@ -306,7 +311,9 @@ QVariantMap WidgetController::prepareOpen(int row)
     const QString key = stableKey(target);
     const QStringList discloses =
         target.value(QStringLiteral("discloses")).toStringList();
-    const QUrl url(address);
+    const QString refusal = target.value(QStringLiteral("refusal")).toString();
+    const bool adapted = target.value(QStringLiteral("adapted"), false).toBool();
+    const QString origin = originOf(QUrl(address));
     if (!key.isEmpty() && !address.isEmpty()) {
         m_pending.ticket = m_nextTicket++;
         m_pending.roomId = m_roomId;
@@ -319,12 +326,17 @@ QVariantMap WidgetController::prepareOpen(int row)
         { QStringLiteral("ticket"),
           m_pending.ticket ? QString::number(m_pending.ticket) : QString() },
         { QStringLiteral("name"), target.value(QStringLiteral("name")) },
-        { QStringLiteral("origin"), originOf(url) },
+        { QStringLiteral("origin"), origin },
         { QStringLiteral("discloses"), discloses },
         { QStringLiteral("openable"),
-          !address.isEmpty() && !key.isEmpty() },
-        { QStringLiteral("refusal"),
-          target.value(QStringLiteral("refusal")) },
+          !address.isEmpty() && !key.isEmpty() && refusal.isEmpty() },
+        { QStringLiteral("refusal"), refusal },
+        { QStringLiteral("adapted"), adapted },
+        { QStringLiteral("originalOrigin"),
+          target.value(QStringLiteral("originalOrigin")) },
+        { QStringLiteral("adaptedNotice"),
+          adapted ? tr("Opens the Jitsi meeting directly at %1").arg(origin)
+                  : QString() },
     };
 }
 
@@ -351,6 +363,8 @@ QString WidgetController::confirmOpen(const QString &ticket)
         || current.value(QStringLiteral("discloses")).toStringList()
                != pending.discloses)
         return QStringLiteral("changed");
+    if (!current.value(QStringLiteral("refusal")).toString().isEmpty())
+        return QStringLiteral("refused");
     const QUrl url(pending.url);
     if (!url.isValid() || url.scheme() != QLatin1String("https")
         || !lightning::urls::isOpenableExternally(url))
@@ -427,5 +441,8 @@ QString WidgetController::refusalText(const QString &reason) const
         return tr("This widget's address names no site.");
     if (reason == QLatin1String("not_a_url"))
         return tr("This widget's address is not a valid web address.");
+    if (reason == QLatin1String("jitsi_wrapper_unsupported"))
+        return tr("This Jitsi widget only works inside Element. Ask for a "
+                  "direct meeting link, or add one with Add widget.");
     return tr("Lightning cannot open this widget.");
 }
