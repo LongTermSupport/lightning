@@ -1,4 +1,4 @@
-
+use std::collections::HashSet;
 use std::ffi::{c_void, OsString};
 use std::io;
 use std::os::raw::c_char;
@@ -13,6 +13,38 @@ use crate::rooms::require_client;
 use crate::{bridge, cstr_arg, enqueue, ffi_string, RustClient};
 
 const PROGRESS_EVERY: usize = 500;
+
+/// Captured before the SDK walk starts; a later selection change must not
+/// widen what the running export writes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ExportScope {
+    AllRooms,
+    SelectedRooms(HashSet<String>),
+}
+
+impl ExportScope {
+    fn selected(room_ids_json: &str) -> Result<Self, String> {
+        let ids: Vec<String> =
+            serde_json::from_str(room_ids_json).map_err(|_| "invalid_room_ids".to_owned())?;
+        if ids.is_empty() {
+            return Err("empty_selection".to_owned());
+        }
+        let mut rooms = HashSet::with_capacity(ids.len());
+        for id in ids {
+            let id = id.trim().to_owned();
+            matrix_sdk::ruma::RoomId::parse(&id).map_err(|_| "invalid_room_ids".to_owned())?;
+            rooms.insert(id);
+        }
+        Ok(Self::SelectedRooms(rooms))
+    }
+
+    fn includes(&self, room: &matrix_sdk::ruma::RoomId) -> bool {
+        match self {
+            Self::AllRooms => true,
+            Self::SelectedRooms(rooms) => rooms.contains(room.as_str()),
+        }
+    }
+}
 
 static EXPORT_ACTIVE: AtomicBool = AtomicBool::new(false);
 
@@ -128,13 +160,54 @@ pub(crate) async fn export_to(
     on_collected: impl Fn(usize) + Send + Sync,
     keep: impl Fn() -> bool,
 ) -> Result<usize, &'static str> {
-    export_with(client, target, passphrase, on_collected, keep, true).await
+    export_scoped_with(
+        client,
+        target,
+        passphrase,
+        &ExportScope::AllRooms,
+        on_collected,
+        keep,
+        true,
+    )
+    .await
+}
+
+pub(crate) async fn export_selected_to(
+    client: &matrix_sdk::Client,
+    target: &Path,
+    passphrase: &str,
+    scope: ExportScope,
+    on_collected: impl Fn(usize) + Send + Sync,
+    keep: impl Fn() -> bool,
+) -> Result<usize, &'static str> {
+    export_scoped_with(client, target, passphrase, &scope, on_collected, keep, true).await
 }
 
 async fn export_with(
     client: &matrix_sdk::Client,
     target: &Path,
     passphrase: &str,
+    on_collected: impl Fn(usize) + Send + Sync,
+    keep: impl Fn() -> bool,
+    allow_staging: bool,
+) -> Result<usize, &'static str> {
+    export_scoped_with(
+        client,
+        target,
+        passphrase,
+        &ExportScope::AllRooms,
+        on_collected,
+        keep,
+        allow_staging,
+    )
+    .await
+}
+
+async fn export_scoped_with(
+    client: &matrix_sdk::Client,
+    target: &Path,
+    passphrase: &str,
+    scope: &ExportScope,
     on_collected: impl Fn(usize) + Send + Sync,
     keep: impl Fn() -> bool,
     allow_staging: bool,
@@ -155,7 +228,10 @@ async fn export_with(
     let collected = AtomicUsize::new(0);
     let result = client
         .encryption()
-        .export_room_keys(write_path, passphrase, |_session| {
+        .export_room_keys(write_path, passphrase, |session| {
+            if !scope.includes(session.room_id()) {
+                return false;
+            }
             let n = collected.fetch_add(1, Ordering::Relaxed) + 1;
             if n % PROGRESS_EVERY == 0 {
                 on_collected(n);
@@ -216,6 +292,7 @@ fn spawn_export<H, P, K, D>(
     client: matrix_sdk::Client,
     target: PathBuf,
     passphrase: Secret,
+    scope: ExportScope,
     hold: H,
     on_collected: P,
     keep: K,
@@ -228,7 +305,8 @@ where
     D: FnOnce(Result<usize, &'static str>) + Send + 'static,
 {
     runtime.spawn(async move {
-        let outcome = export_to(&client, &target, &passphrase.0, on_collected, keep).await;
+        let outcome =
+            export_selected_to(&client, &target, &passphrase.0, scope, on_collected, keep).await;
         drop(passphrase);
         drop(client);
         on_done(outcome);
@@ -270,6 +348,16 @@ fn start_export(
     passphrase: Secret,
     op_id: u64,
 ) -> Result<(), String> {
+    start_export_scoped(handle, target, passphrase, op_id, ExportScope::AllRooms)
+}
+
+fn start_export_scoped(
+    handle: &RustClient,
+    target: PathBuf,
+    passphrase: Secret,
+    op_id: u64,
+    scope: ExportScope,
+) -> Result<(), String> {
     precheck(&target, &passphrase.0).map_err(str::to_owned)?;
     let client = require_client(handle).map_err(|_| "not_signed_in".to_owned())?;
     let guard = ActiveGuard::acquire().ok_or_else(|| "already_running".to_owned())?;
@@ -283,6 +371,7 @@ fn start_export(
         client,
         target,
         passphrase,
+        scope,
         guard,
         move |n| enqueue(&progress_events, progress_event(op_id, lifecycle, n)),
         move || keep_timelines.lifecycle_current(lifecycle),
@@ -310,6 +399,25 @@ pub unsafe extern "C" fn mx_rust_export_room_keys(
         let handle = unsafe { bridge(ptr)? };
         let file_path = unsafe { cstr_arg(file_path) }?;
         start_export(handle, PathBuf::from(file_path), passphrase, op_id).map(|_| String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_export_room_keys_scoped(
+    ptr: *mut c_void,
+    file_path: *const c_char,
+    passphrase: *const c_char,
+    room_ids_json: *const c_char,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let passphrase = Secret(unsafe { cstr_arg(passphrase) }?);
+        let handle = unsafe { bridge(ptr)? };
+        let file_path = unsafe { cstr_arg(file_path) }?;
+        let room_ids = unsafe { cstr_arg(room_ids_json) }?;
+        let scope = ExportScope::selected(&room_ids)?;
+        start_export_scoped(handle, PathBuf::from(file_path), passphrase, op_id, scope)
+            .map(|_| String::new())
     })
 }
 
@@ -583,6 +691,7 @@ mod tests {
             source.clone(),
             file.clone(),
             Secret("pass".to_owned()),
+            ExportScope::AllRooms,
             (),
             |_| {},
             || true,
@@ -712,5 +821,106 @@ mod tests {
         }
         assert!(done.contains("\"exported\":1234") && done.contains("\"ok\":true"));
         assert!(failed.contains("\"category\":\"disk_full\"") && failed.contains("\"ok\":false"));
+    }
+
+    #[test]
+    fn an_empty_or_malformed_selection_is_refused_rather_than_exporting_all() {
+        assert_eq!(
+            ExportScope::selected("[]"),
+            Err("empty_selection".to_owned())
+        );
+        assert_eq!(
+            ExportScope::selected("not json"),
+            Err("invalid_room_ids".to_owned())
+        );
+        assert_eq!(
+            ExportScope::selected(r#"["not-a-room"]"#),
+            Err("invalid_room_ids".to_owned())
+        );
+        let duplicated =
+            ExportScope::selected(r#"["!a:example.org","!a:example.org"]"#).expect("deduplicated");
+        assert_eq!(
+            duplicated,
+            ExportScope::SelectedRooms(std::collections::HashSet::from([
+                "!a:example.org".to_owned()
+            ]))
+        );
+        assert!(duplicated.includes(room_id!("!a:example.org")));
+        assert!(!duplicated.includes(room_id!("!b:example.org")));
+        assert!(ExportScope::AllRooms.includes(room_id!("!b:example.org")));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_selected_export_contains_only_the_chosen_rooms() {
+        let scratch = Scratch::new("selected");
+        let source = client_on_store(&scratch.0.join("source"), "SOURCE").await;
+        let room_a = room_id!("!a:example.org");
+        let room_b = room_id!("!b:example.org");
+        let (event_a, session_a) = encrypted_message(&source, room_a, "in A").await;
+        let (event_b, _) = encrypted_message(&source, room_b, "in B").await;
+
+        let file = scratch.0.join("keys.txt");
+        let scope = ExportScope::selected(r#"["!a:example.org"]"#).expect("scope");
+        let exported = export_selected_to(&source, &file, "pass", scope, |_| {}, || true)
+            .await
+            .expect("export");
+        assert_eq!(exported, 1, "only A's session is selected");
+
+        let target = client_on_store(&scratch.0.join("target"), "TARGET").await;
+        let import = target
+            .encryption()
+            .import_room_keys(file, "pass")
+            .await
+            .expect("import");
+        assert_eq!((import.imported_count, import.total_count), (1, 1));
+        assert_eq!(import.keys.keys().collect::<Vec<_>>(), vec![room_a]);
+        let sessions: Vec<String> = import
+            .keys
+            .get(room_a)
+            .map(|by_sender| by_sender.values().flatten().cloned().collect())
+            .unwrap_or_default();
+        assert_eq!(sessions, vec![session_a]);
+
+        let machine = target.olm_machine_for_testing().await;
+        let machine = machine.as_ref().expect("olm machine");
+        let decrypted = machine
+            .decrypt_room_event(&event_a, room_a, &decryption_settings())
+            .await
+            .expect("A decrypts");
+        assert!(decrypted.event.json().get().contains("in A"));
+        assert!(
+            machine
+                .decrypt_room_event(&event_b, room_b, &decryption_settings())
+                .await
+                .is_err(),
+            "B's session was not exported"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_selection_change_after_start_cannot_broaden_the_export() {
+        let scratch = Scratch::new("captured");
+        let source = client_on_store(&scratch.0.join("source"), "SOURCE").await;
+        let room_a = room_id!("!a:example.org");
+        let room_b = room_id!("!b:example.org");
+        encrypted_message(&source, room_a, "in A").await;
+        encrypted_message(&source, room_b, "in B").await;
+
+        let mut wanted = std::collections::HashSet::from(["!a:example.org".to_owned()]);
+        let scope = ExportScope::SelectedRooms(wanted.clone());
+        let file = scratch.0.join("keys.txt");
+        let export = export_selected_to(&source, &file, "pass", scope, |_| {}, || true);
+        wanted.insert("!b:example.org".to_owned());
+        let exported = export.await.expect("export");
+        assert!(wanted.contains("!b:example.org"), "the live set changed");
+        assert_eq!(exported, 1, "the scope was captured before the walk");
+
+        let target = client_on_store(&scratch.0.join("target"), "TARGET").await;
+        let import = target
+            .encryption()
+            .import_room_keys(file, "pass")
+            .await
+            .expect("import");
+        assert_eq!(import.keys.keys().collect::<Vec<_>>(), vec![room_a]);
     }
 }
