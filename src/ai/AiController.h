@@ -134,7 +134,7 @@ private:
     AiModelManager *m_models = nullptr;
     AiJobManager *m_jobs = nullptr;
     mutable AiResultStore m_results;
-    QHash<Capability, std::unique_ptr<SourcePreparer>> m_preparers;
+    QHash<Capability, std::shared_ptr<SourcePreparer>> m_preparers;
     QHash<QString, PendingResult> m_pending;
     QHash<quint64, QString> m_jobKeys;
     QHash<Capability, std::pair<EngineInfo, QString>> m_resolveOverride;

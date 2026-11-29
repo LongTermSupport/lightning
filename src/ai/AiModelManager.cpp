@@ -413,7 +413,7 @@ bool AiModelManager::startDownload(const QString &modelId)
     auto *downloader = new AiModelDownloader(
         m_network, entry->allowedHosts, this);
     state.downloader = downloader;
-    connect(downloader, &UpdateTransferBase::progress, this,
+    connect(downloader, &lightning::update::UpdateTransferBase::progress, this,
             [this, modelId](qint64 received, qint64) {
                 auto it = m_downloads.find(modelId);
                 if (it == m_downloads.end())
@@ -421,7 +421,7 @@ bool AiModelManager::startDownload(const QString &modelId)
                 it->received = received;
                 Q_EMIT downloadProgress(modelId, it->received, it->total);
             });
-    connect(downloader, &UpdateTransferBase::finished, this,
+    connect(downloader, &lightning::update::UpdateTransferBase::finished, this,
             [this, modelId](bool ok, lightning::update::TransferError error,
                             const QString &message) {
                 finishDownloadFile(modelId, ok, error, message);
@@ -868,7 +868,7 @@ void AiModelManager::probeImport(const QString &engineId, const QString &engineP
     pending->requestId = runtime->probe(filePath, capability);
 }
 
-void AiModelManager::persistImported(const QString &engine, const QString &id,
+bool AiModelManager::persistImported(const QString &engine, const QString &id,
                                      const QString &storedName, qint64 size,
                                      const QByteArray &hash,
                                      const QString &originalName,

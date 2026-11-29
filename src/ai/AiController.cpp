@@ -433,7 +433,7 @@ bool AiController::setModelSelected(const QString &capability, const QString &id
     if (!cap)
         return false;
     const int maximum = maxSelectedModels(capability);
-    QStringList current = selectedModels(*cap);
+    QStringList current = selectedModels(capability);
     if (!selected) {
         current.removeAll(id);
         m_settings->setSelectedModels(*cap, current);
@@ -466,7 +466,7 @@ bool AiController::canRun(const QString &capability, const QString &roomId,
 void AiController::registerPreparer(Capability capability,
                                     std::unique_ptr<SourcePreparer> preparer)
 {
-    m_preparers[capability] = std::move(preparer);
+    m_preparers[capability] = std::shared_ptr<SourcePreparer>(std::move(preparer));
     bump();
 }
 
