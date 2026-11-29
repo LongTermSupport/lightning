@@ -9,6 +9,22 @@
 #include "crypto/TrustOnboarding.h"
 #include "storage/AppDataPaths.h"
 
+void registerAccount(const QString &userId, const QString &deviceId)
+{
+    QSettings store;
+    const QString slug = matrix::app_data::safeUserSlug(userId);
+    store.setValue(QStringLiteral("accounts/") + slug
+                       + QStringLiteral("/userId"),
+                   userId);
+    store.setValue(QStringLiteral("accounts/") + slug
+                       + QStringLiteral("/homeserver"),
+                   QStringLiteral("https://example.org"));
+    store.setValue(QStringLiteral("accounts/") + slug
+                       + QStringLiteral("/deviceId"),
+                   deviceId);
+    store.sync();
+}
+
 class WorkspacePresetsTest : public QObject
 {
     Q_OBJECT
@@ -202,10 +218,8 @@ private Q_SLOTS:
         const QString key = QStringLiteral("accounts/")
             + matrix::app_data::safeUserSlug(user)
             + QStringLiteral("/workspacePreset");
+        registerAccount(user, QStringLiteral("DEVWORK"));
         SettingsManager settings;
-        QVERIFY(settings.upsertAccountRecord(
-            user, QStringLiteral("https://example.org"),
-            QStringLiteral("DEVWORK")));
         settings.setActiveAccountUserId(user);
         WorkspacePresets presets;
         presets.setPreset(user, QStringLiteral("Work"),
@@ -225,10 +239,8 @@ private Q_SLOTS:
         const QString key = QStringLiteral("accounts/")
             + matrix::app_data::safeUserSlug(user)
             + QStringLiteral("/trustOnboarding");
+        registerAccount(user, QStringLiteral("DEVWORK"));
         SettingsManager settings;
-        QVERIFY(settings.upsertAccountRecord(
-            user, QStringLiteral("https://example.org"),
-            QStringLiteral("DEVWORK")));
         settings.setActiveAccountUserId(user);
 
         TrustOnboarding onboarding;

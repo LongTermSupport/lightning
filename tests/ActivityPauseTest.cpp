@@ -16,6 +16,22 @@ constexpr qint64 kMinute = 60 * 1000;
 const QString kUserA = QStringLiteral("@alice:example.org");
 const QString kUserB = QStringLiteral("@bob:example.org");
 
+void registerAccount(const QString &userId, const QString &deviceId)
+{
+    QSettings store;
+    const QString slug = matrix::app_data::safeUserSlug(userId);
+    store.setValue(QStringLiteral("accounts/") + slug
+                       + QStringLiteral("/userId"),
+                   userId);
+    store.setValue(QStringLiteral("accounts/") + slug
+                       + QStringLiteral("/homeserver"),
+                   QStringLiteral("https://example.org"));
+    store.setValue(QStringLiteral("accounts/") + slug
+                       + QStringLiteral("/deviceId"),
+                   deviceId);
+    store.sync();
+}
+
 QString accountPauseKey(const QString &userId)
 {
     return QStringLiteral("accounts/")
@@ -24,6 +40,13 @@ QString accountPauseKey(const QString &userId)
 }
 
 struct Fixture {
+    struct Seed {
+        Seed()
+        {
+            registerAccount(kUserA, QStringLiteral("DEVA"));
+            registerAccount(kUserB, QStringLiteral("DEVB"));
+        }
+    } seed;
     qint64 nowMs = 1'700'000'000'000;
     MockMatrixClient client;
     SettingsManager settings;
@@ -32,10 +55,6 @@ struct Fixture {
 
     Fixture()
     {
-        settings.upsertAccountRecord(kUserA, QStringLiteral("https://example.org"),
-                                     QStringLiteral("DEVA"));
-        settings.upsertAccountRecord(kUserB, QStringLiteral("https://example.org"),
-                                     QStringLiteral("DEVB"));
         settings.setActiveAccountUserId(kUserA);
         presence.setClient(&client);
         presence.setSettings(&settings);
@@ -148,10 +167,8 @@ private Q_SLOTS:
     {
         qint64 nowMs = 1'700'000'000'000;
         {
+            registerAccount(kUserA, QStringLiteral("DEVA"));
             SettingsManager settings;
-            settings.upsertAccountRecord(
-                kUserA, QStringLiteral("https://example.org"),
-                QStringLiteral("DEVA"));
             settings.setActiveAccountUserId(kUserA);
             settings.setSharePresence(true);
             settings.setSendTypingNotifications(true);
@@ -263,9 +280,8 @@ private Q_SLOTS:
     void anExpiredDeviceRecordIsRestoredAtLoad()
     {
         qint64 nowMs = 1'700'000'000'000;
+        registerAccount(kUserA, QStringLiteral("DEVA"));
         SettingsManager settings;
-        settings.upsertAccountRecord(kUserA, QStringLiteral("https://example.org"),
-                                     QStringLiteral("DEVA"));
         settings.setActiveAccountUserId(kUserA);
         settings.setSharePresence(false);
         QSettings().setValue(
@@ -326,9 +342,8 @@ private Q_SLOTS:
     void anExpiredStatusPauseWaitsForThePresenceManager()
     {
         qint64 nowMs = 1'700'000'000'000;
+        registerAccount(kUserA, QStringLiteral("DEVA"));
         SettingsManager settings;
-        settings.upsertAccountRecord(kUserA, QStringLiteral("https://example.org"),
-                                     QStringLiteral("DEVA"));
         settings.setActiveAccountUserId(kUserA);
         QSettings().setValue(
             accountPauseKey(kUserA),
