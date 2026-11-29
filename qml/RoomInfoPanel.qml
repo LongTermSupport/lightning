@@ -2135,6 +2135,7 @@ Rectangle {
                         id: widgetRow
                         required property int index
                         required property string name
+                        required property string creator
                         required property string kind
                         required property string refusal
                         required property bool openable
