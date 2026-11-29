@@ -11,6 +11,7 @@
 
 #include <QCoreApplication>
 #include <QColor>
+#include <QCryptographicHash>
 #include <QRegularExpression>
 #include <QUrl>
 #include <QVariantMap>
@@ -32,6 +33,60 @@ inline QString shownName(const QString &raw, const QString &userId)
     const QString name =
         matrix::presentable_name::withoutDirectionalControls(raw);
     return name == userId ? QString() : name;
+}
+
+const QLatin1String kSharedPlaybackEligible("eligible");
+const QLatin1String kSharedPlaybackUnsupported("unsupported");
+const QLatin1String kSharedPlaybackNotReady("not_ready");
+const QLatin1String kSharedPlaybackRefused("refused");
+
+QString sharedPlaybackKindFromSuffix(const QString &filename)
+{
+    static const QStringList audio = {
+        QStringLiteral("aac"), QStringLiteral("aif"), QStringLiteral("aiff"),
+        QStringLiteral("amr"), QStringLiteral("caf"), QStringLiteral("flac"),
+        QStringLiteral("m4a"), QStringLiteral("mka"), QStringLiteral("mp3"),
+        QStringLiteral("oga"), QStringLiteral("ogg"), QStringLiteral("opus"),
+        QStringLiteral("wav"), QStringLiteral("weba"), QStringLiteral("wma"),
+    };
+    static const QStringList video = {
+        QStringLiteral("3gp"), QStringLiteral("avi"), QStringLiteral("m2ts"),
+        QStringLiteral("m4v"), QStringLiteral("mkv"), QStringLiteral("mov"),
+        QStringLiteral("mp4"), QStringLiteral("mpeg"), QStringLiteral("mpg"),
+        QStringLiteral("ogv"), QStringLiteral("ts"), QStringLiteral("webm"),
+        QStringLiteral("wmv"),
+    };
+    const QString suffix =
+        filename.section(QLatin1Char('.'), -1).trimmed().toLower();
+    if (audio.contains(suffix))
+        return QStringLiteral("audio");
+    if (video.contains(suffix))
+        return QStringLiteral("video");
+    return {};
+}
+
+// A media key is a local registry handle, never a path or an external URL:
+// only the SDK-resolved key for this event may reach MediaBridge. Plain
+// tokens stay supported for the mock backend; event-shaped keys must match.
+bool safeSharedPlaybackKey(const QString &key, const QString &eventId)
+{
+    if (key.isEmpty() || key.size() > 1024)
+        return false;
+    if (key.contains(QLatin1String("://"))
+        || key.startsWith(QLatin1String("data:"), Qt::CaseInsensitive)
+        || key.startsWith(QLatin1String("file:"), Qt::CaseInsensitive)
+        || key.contains(QLatin1String("send-queue.localhost"),
+                        Qt::CaseInsensitive)
+        || key.contains(QLatin1Char('/')) || key.contains(QLatin1Char('\\')))
+        return false;
+    for (const QChar c : key) {
+        if (c.isSpace() || c.category() == QChar::Other_Control)
+            return false;
+    }
+    const bool eventShaped = key.startsWith(QLatin1Char('$'))
+        || key.startsWith(QLatin1String("local:"), Qt::CaseInsensitive);
+    return !eventShaped || key == eventId
+        || key.startsWith(eventId + QLatin1Char('#'));
 }
 }
 
@@ -3149,6 +3204,150 @@ QString TimelineModel::mediaKeyForEvent(const QString &eventId) const
     if (!event || event->type != TimelineEvent::Image)
         return {};
     return event->mediaKey;
+}
+
+QVariantMap TimelineModel::SharedPlaybackSource::toVariantMap() const
+{
+    QVariantMap map{
+        { QStringLiteral("eligible"), eligible },
+        { QStringLiteral("category"), category },
+        { QStringLiteral("reason"), reason },
+    };
+    if (!eligible)
+        return map;
+    map.insert(QStringLiteral("accountId"), accountId);
+    map.insert(QStringLiteral("roomId"), roomId);
+    map.insert(QStringLiteral("eventId"), eventId);
+    map.insert(QStringLiteral("mediaKey"), mediaKey);
+    map.insert(QStringLiteral("kind"), kind);
+    map.insert(QStringLiteral("revision"), revision);
+    map.insert(QStringLiteral("filename"), filename);
+    map.insert(QStringLiteral("mimetype"), mimetype);
+    map.insert(QStringLiteral("durationMs"), durationMs);
+    map.insert(QStringLiteral("sizeBytes"), sizeBytes);
+    map.insert(QStringLiteral("isVoice"), isVoice);
+    map.insert(QStringLiteral("spoiler"), spoiler);
+    return map;
+}
+
+QVariantMap TimelineModel::sharedPlaybackSource(const QString &accountId,
+                                                const QString &roomId,
+                                                const QString &eventId,
+                                                bool spoilerRevealed) const
+{
+    const auto refuse = [](const QLatin1String &category,
+                           const QString &reason) {
+        SharedPlaybackSource source;
+        source.category = category;
+        source.reason = reason;
+        return source.toVariantMap();
+    };
+
+    const TimelineEvent *event = eventForId(eventId);
+    if (!event || event->isVirtual())
+        return refuse(kSharedPlaybackRefused, QStringLiteral("unknown_event"));
+    if (m_selfUserId.isEmpty() || accountId != m_selfUserId
+        || event->eventId != eventId || event->roomId.isEmpty()
+        || roomId != m_realRoomId
+        || realRoomIdForEvent(eventId) != m_realRoomId)
+        return refuse(kSharedPlaybackRefused, QStringLiteral("identity"));
+
+    if (event->isLocalEcho || eventId.startsWith(QLatin1String("local:")))
+        return refuse(kSharedPlaybackNotReady, QStringLiteral("local_echo"));
+    if (event->redacted)
+        return refuse(kSharedPlaybackNotReady, QStringLiteral("redacted"));
+    if (event->undecryptable)
+        return refuse(kSharedPlaybackNotReady,
+                      QStringLiteral("undecryptable"));
+
+    QString kind;
+    switch (event->type) {
+    case TimelineEvent::Audio:
+        kind = QStringLiteral("audio");
+        break;
+    case TimelineEvent::Video:
+        kind = QStringLiteral("video");
+        break;
+    case TimelineEvent::File: {
+        const QString mimetype = event->mediaMimetype
+                                     .section(QLatin1Char(';'), 0, 0)
+                                     .trimmed()
+                                     .toLower();
+        if (mimetype.startsWith(QLatin1String("audio/")))
+            kind = QStringLiteral("audio");
+        else if (mimetype.startsWith(QLatin1String("video/")))
+            kind = QStringLiteral("video");
+        else
+            kind = sharedPlaybackKindFromSuffix(event->mediaFilename);
+        if (kind.isEmpty())
+            return refuse(kSharedPlaybackUnsupported,
+                          QStringLiteral("unknown_file"));
+        break;
+    }
+    case TimelineEvent::Image:
+        return refuse(kSharedPlaybackUnsupported, QStringLiteral("image"));
+    case TimelineEvent::Sticker:
+        return refuse(kSharedPlaybackUnsupported, QStringLiteral("sticker"));
+    default:
+        return refuse(kSharedPlaybackUnsupported, QStringLiteral("not_media"));
+    }
+
+    if (event->mediaSpoiler && !spoilerRevealed)
+        return refuse(kSharedPlaybackNotReady, QStringLiteral("spoiler"));
+    if (event->mediaDurationMs <= 0)
+        return refuse(kSharedPlaybackUnsupported,
+                      QStringLiteral("nonseekable"));
+    if (!event->mediaSourceAvailable || event->mediaKey.isEmpty())
+        return refuse(kSharedPlaybackNotReady,
+                      QStringLiteral("source_unavailable"));
+    if (!safeSharedPlaybackKey(event->mediaKey, eventId))
+        return refuse(kSharedPlaybackNotReady,
+                      QStringLiteral("untrusted_source"));
+
+    QByteArray revisionMaterial;
+    const auto add = [&revisionMaterial](const QString &value) {
+        const QByteArray bytes = value.toUtf8();
+        revisionMaterial += QByteArray::number(bytes.size());
+        revisionMaterial += ':';
+        revisionMaterial += bytes;
+    };
+    add(event->eventId);
+    add(event->replacementEventId);
+    add(event->mediaKey);
+    add(event->mediaMimetype);
+    add(event->mediaFilename);
+    add(event->mediaMxcUrl);
+    add(event->body);
+    add(event->formattedBody);
+    add(event->edited ? QStringLiteral("1") : QStringLiteral("0"));
+    revisionMaterial += QByteArray::number(event->mediaSize);
+    revisionMaterial += ':';
+    revisionMaterial += QByteArray::number(event->mediaWidth);
+    revisionMaterial += ':';
+    revisionMaterial += QByteArray::number(event->mediaHeight);
+    revisionMaterial += ':';
+    revisionMaterial += QByteArray::number(event->mediaDurationMs);
+
+    SharedPlaybackSource source;
+    source.eligible = true;
+    source.category = kSharedPlaybackEligible;
+    source.accountId = m_selfUserId;
+    source.roomId = m_realRoomId;
+    source.eventId = event->eventId;
+    source.mediaKey = event->mediaKey;
+    source.kind = kind;
+    source.revision = QString::fromLatin1(
+        QCryptographicHash::hash(revisionMaterial,
+                                 QCryptographicHash::Sha256)
+            .toHex());
+    source.filename = event->mediaFilename;
+    source.mimetype = event->mediaMimetype;
+    source.durationMs = event->mediaDurationMs;
+    source.sizeBytes = event->mediaSize;
+    source.isVoice =
+        event->type == TimelineEvent::Audio && event->mediaIsVoice;
+    source.spoiler = event->mediaSpoiler;
+    return source.toVariantMap();
 }
 
 double TimelineModel::inlineImageAspect(const QString &source) const

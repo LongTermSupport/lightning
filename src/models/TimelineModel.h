@@ -271,6 +271,33 @@ public:
                                              const QString &lastHead = {}) const;
     Q_INVOKABLE QString replyPreviewForEvent(const QString &eventId) const;
     Q_INVOKABLE QString mediaKeyForEvent(const QString &eventId) const;
+
+    // A resolved source for one shared-playback session, or a fixed refusal.
+    // Only an eligible source carries identity and media fields; `reason` is
+    // a stable token, never remote content.
+    struct SharedPlaybackSource {
+        bool eligible = false;
+        QString category;
+        QString reason;
+        QString accountId;
+        QString roomId;
+        QString eventId;
+        QString mediaKey;
+        QString kind;
+        QString revision;
+        QString filename;
+        QString mimetype;
+        qint64 durationMs = 0;
+        qint64 sizeBytes = 0;
+        bool isVoice = false;
+        bool spoiler = false;
+        QVariantMap toVariantMap() const;
+    };
+    Q_INVOKABLE QVariantMap sharedPlaybackSource(const QString &accountId,
+                                                 const QString &roomId,
+                                                 const QString &eventId,
+                                                 bool spoilerRevealed) const;
+
     void setInlineImageAspect(std::function<double(const QString &source)> aspect);
     void setInlineImageResolver(
         std::function<QString(const QString &mxcUri)> resolve);

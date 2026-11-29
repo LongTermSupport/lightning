@@ -3,6 +3,7 @@
 #include "models/TimelineModel.h"
 #include "profile/UserProfileResolver.h"
 
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QTranslator>
 #include <QtTest/QtTest>
@@ -41,6 +42,38 @@ TimelineEvent makeImage(const QString &eventId, const QString &sender,
     e.timestamp = QDateTime::fromMSecsSinceEpoch(1700000000000)
                       .addSecs(secondsAfterBase);
     return e;
+}
+
+TimelineEvent makeMedia(const QString &eventId, TimelineEvent::Type type,
+                        const QString &mimetype, qint64 durationMs = 9000)
+{
+    TimelineEvent e =
+        makeEvent(eventId, eventId.mid(1) + QStringLiteral(".bin"));
+    e.type = type;
+    e.mediaFilename = eventId.mid(1) + QStringLiteral(".bin");
+    e.mediaMimetype = mimetype;
+    e.mediaMxcUrl = QStringLiteral("mxc://example.org/") + eventId.mid(1);
+    e.mediaKey = eventId;
+    e.mediaSourceAvailable = true;
+    e.mediaSize = 4096;
+    e.mediaDurationMs = durationMs;
+    return e;
+}
+
+QVariantMap resolveSharedSource(
+    TimelineModel *model, const QString &eventId, bool spoilerRevealed = false,
+    const QString &account = QStringLiteral("@me:example.org"),
+    const QString &room = kRoom)
+{
+    QVariantMap source;
+    const bool invoked = QMetaObject::invokeMethod(
+        model, "sharedPlaybackSource", Qt::DirectConnection,
+        Q_RETURN_ARG(QVariantMap, source), Q_ARG(QString, account),
+        Q_ARG(QString, room), Q_ARG(QString, eventId),
+        Q_ARG(bool, spoilerRevealed));
+    if (!invoked)
+        source.insert(QStringLiteral("invoked"), false);
+    return source;
 }
 
 class FakeClient : public MatrixClient
@@ -178,6 +211,15 @@ private Q_SLOTS:
     void hiddenActivityKeepsSecurityChangesAndTheirDateVisible();
     void realCountExcludesVirtualRows();
     void aGalleryRowListsEveryItemForTheDelegateAndTheViewer();
+    void sharedPlaybackResolvesAudioVideoAndPlayableFiles();
+    void sharedPlaybackRefusesImagesUnknownFilesAndOtherRows();
+    void sharedPlaybackRequiresMatchingAccountRoomAndEvent();
+    void sharedPlaybackRefusesRedactedUndecryptableAndUnresolvedSources();
+    void sharedPlaybackHonoursSpoilerReveal();
+    void sharedPlaybackRevisionTracksSourceEditsAndRedaction();
+    void sharedPlaybackRefusesUntrustedMediaKeys();
+    void sharedPlaybackRefusesNonseekableMedia();
+    void sharedPlaybackKeepsImageKeyAndVoiceRunBehavior();
     void appendAddsRow();
     void prependAddsRowsAtTop();
     void insertAtAddsRowInPlace();
@@ -362,6 +404,349 @@ void TimelineModelDiffTest::aGalleryRowListsEveryItemForTheDelegateAndTheViewer(
                  .toInt(), 2);
     QVERIFY(m_model->data(m_model->index(replyRow), TimelineModel::GalleryItemsRole)
                 .toList().isEmpty());
+}
+
+void TimelineModelDiffTest::sharedPlaybackResolvesAudioVideoAndPlayableFiles()
+{
+    TimelineEvent voice =
+        makeMedia(QStringLiteral("$voice"), TimelineEvent::Audio,
+                  QStringLiteral("audio/ogg"), 6000);
+    voice.mediaIsVoice = true;
+    TimelineEvent audio =
+        makeMedia(QStringLiteral("$audio"), TimelineEvent::Audio,
+                  QStringLiteral("audio/mpeg"), 9000);
+    TimelineEvent video =
+        makeMedia(QStringLiteral("$video"), TimelineEvent::Video,
+                  QStringLiteral("video/mp4"), 12000);
+    TimelineEvent audioFile =
+        makeMedia(QStringLiteral("$afile"), TimelineEvent::File,
+                  QStringLiteral("audio/ogg"), 7000);
+    TimelineEvent videoFile =
+        makeMedia(QStringLiteral("$vfile"), TimelineEvent::File,
+                  QStringLiteral("application/octet-stream"), 8000);
+    videoFile.mediaFilename = QStringLiteral("clip.webm");
+    m_client->mirror = { voice, audio, video, audioFile, videoFile };
+    Q_EMIT m_client->timelineReset(kRoom);
+    QCOMPARE(m_model->rowCount(), 5);
+
+    const auto check = [this](const QString &id, const QString &kind,
+                              bool isVoice) {
+        const QVariantMap source = resolveSharedSource(m_model, id);
+        QVERIFY2(source.contains(QStringLiteral("eligible")),
+                 qPrintable(QStringLiteral("no descriptor for ") + id));
+        QCOMPARE(source.value(QStringLiteral("eligible")).toBool(), true);
+        QCOMPARE(source.value(QStringLiteral("category")).toString(),
+                 QStringLiteral("eligible"));
+        QCOMPARE(source.value(QStringLiteral("eventId")).toString(), id);
+        QCOMPARE(source.value(QStringLiteral("roomId")).toString(), kRoom);
+        QCOMPARE(source.value(QStringLiteral("accountId")).toString(),
+                 QStringLiteral("@me:example.org"));
+        QCOMPARE(source.value(QStringLiteral("mediaKey")).toString(), id);
+        QCOMPARE(source.value(QStringLiteral("kind")).toString(), kind);
+        QCOMPARE(source.value(QStringLiteral("isVoice")).toBool(), isVoice);
+        QVERIFY(QRegularExpression(QStringLiteral("^[0-9a-f]{64}$"))
+                    .match(source.value(QStringLiteral("revision")).toString())
+                    .hasMatch());
+    };
+    check(QStringLiteral("$voice"), QStringLiteral("audio"), true);
+    check(QStringLiteral("$audio"), QStringLiteral("audio"), false);
+    check(QStringLiteral("$video"), QStringLiteral("video"), false);
+    check(QStringLiteral("$afile"), QStringLiteral("audio"), false);
+    check(QStringLiteral("$vfile"), QStringLiteral("video"), false);
+}
+
+void TimelineModelDiffTest::sharedPlaybackRefusesImagesUnknownFilesAndOtherRows()
+{
+    const TimelineEvent image =
+        makeImage(QStringLiteral("$image"), QStringLiteral("@alice:example.org"),
+                  0);
+    TimelineEvent pdf = makeMedia(QStringLiteral("$pdf"), TimelineEvent::File,
+                                  QStringLiteral("application/pdf"), 5000);
+    pdf.mediaFilename = QStringLiteral("doc.pdf");
+    TimelineEvent textFile =
+        makeMedia(QStringLiteral("$txt"), TimelineEvent::File,
+                  QStringLiteral("text/plain"), 5000);
+    textFile.mediaFilename = QStringLiteral("notes.txt");
+    const TimelineEvent message =
+        makeEvent(QStringLiteral("$msg"), QStringLiteral("hello"));
+    TimelineEvent sticker =
+        makeMedia(QStringLiteral("$sticker"), TimelineEvent::Sticker,
+                  QStringLiteral("image/webp"), 0);
+    sticker.mediaFilename = QStringLiteral("sticker.webp");
+    m_client->mirror = { image, pdf, textFile, message, sticker };
+    Q_EMIT m_client->timelineReset(kRoom);
+    QCOMPARE(m_model->rowCount(), 5);
+
+    const auto check = [this](const QString &id, const QString &reason) {
+        const QVariantMap source = resolveSharedSource(m_model, id);
+        QVERIFY2(source.contains(QStringLiteral("eligible")),
+                 qPrintable(QStringLiteral("no descriptor for ") + id));
+        QCOMPARE(source.value(QStringLiteral("eligible")).toBool(), false);
+        QCOMPARE(source.value(QStringLiteral("category")).toString(),
+                 QStringLiteral("unsupported"));
+        QCOMPARE(source.value(QStringLiteral("reason")).toString(), reason);
+        QVERIFY(!source.contains(QStringLiteral("mediaKey")));
+        QVERIFY(!source.contains(QStringLiteral("revision")));
+    };
+    check(QStringLiteral("$image"), QStringLiteral("image"));
+    check(QStringLiteral("$pdf"), QStringLiteral("unknown_file"));
+    check(QStringLiteral("$txt"), QStringLiteral("unknown_file"));
+    check(QStringLiteral("$msg"), QStringLiteral("not_media"));
+    check(QStringLiteral("$sticker"), QStringLiteral("sticker"));
+}
+
+void TimelineModelDiffTest::sharedPlaybackRequiresMatchingAccountRoomAndEvent()
+{
+    const TimelineEvent audio =
+        makeMedia(QStringLiteral("$audio"), TimelineEvent::Audio,
+                  QStringLiteral("audio/ogg"), 9000);
+    TimelineEvent echo =
+        makeMedia(QStringLiteral("$echo"), TimelineEvent::Audio,
+                  QStringLiteral("audio/ogg"), 9000);
+    echo.isLocalEcho = true;
+    m_client->mirror = { audio, echo };
+    Q_EMIT m_client->timelineReset(kRoom);
+    QCOMPARE(m_model->rowCount(), 2);
+
+    const auto checkRefused = [this](const QVariantMap &source,
+                                     const QString &reason) {
+        QVERIFY2(source.contains(QStringLiteral("eligible")),
+                 "no descriptor returned");
+        QCOMPARE(source.value(QStringLiteral("eligible")).toBool(), false);
+        QCOMPARE(source.value(QStringLiteral("category")).toString(),
+                 QStringLiteral("refused"));
+        QCOMPARE(source.value(QStringLiteral("reason")).toString(), reason);
+    };
+
+    checkRefused(resolveSharedSource(m_model, QStringLiteral("$audio"), false,
+                                     QStringLiteral("@other:example.org")),
+                 QStringLiteral("identity"));
+    checkRefused(resolveSharedSource(m_model, QStringLiteral("$audio"), false,
+                                     QStringLiteral("@me:example.org"),
+                                     QStringLiteral("!other:example.org")),
+                 QStringLiteral("identity"));
+    checkRefused(resolveSharedSource(m_model, QStringLiteral("$missing")),
+                 QStringLiteral("unknown_event"));
+
+    const QVariantMap local = resolveSharedSource(m_model, QStringLiteral("$echo"));
+    QVERIFY(local.contains(QStringLiteral("eligible")));
+    QCOMPARE(local.value(QStringLiteral("eligible")).toBool(), false);
+    QCOMPARE(local.value(QStringLiteral("category")).toString(),
+             QStringLiteral("not_ready"));
+    QCOMPARE(local.value(QStringLiteral("reason")).toString(),
+             QStringLiteral("local_echo"));
+}
+
+void TimelineModelDiffTest::sharedPlaybackRefusesRedactedUndecryptableAndUnresolvedSources()
+{
+    TimelineEvent redacted =
+        makeMedia(QStringLiteral("$redacted"), TimelineEvent::Video,
+                  QStringLiteral("video/mp4"), 1000);
+    redacted.redacted = true;
+    TimelineEvent undecryptable =
+        makeMedia(QStringLiteral("$utd"), TimelineEvent::Audio,
+                  QStringLiteral("audio/ogg"), 1000);
+    undecryptable.undecryptable = true;
+    undecryptable.mediaSourceAvailable = false;
+    undecryptable.mediaKey.clear();
+    TimelineEvent unresolved =
+        makeMedia(QStringLiteral("$unresolved"), TimelineEvent::Audio,
+                  QStringLiteral("audio/ogg"), 1000);
+    unresolved.mediaSourceAvailable = false;
+    TimelineEvent emptyKey =
+        makeMedia(QStringLiteral("$emptykey"), TimelineEvent::Audio,
+                  QStringLiteral("audio/ogg"), 1000);
+    emptyKey.mediaKey.clear();
+    m_client->mirror = { redacted, undecryptable, unresolved, emptyKey };
+    Q_EMIT m_client->timelineReset(kRoom);
+    QCOMPARE(m_model->rowCount(), 4);
+
+    const auto check = [this](const QString &id, const QString &reason) {
+        const QVariantMap source = resolveSharedSource(m_model, id);
+        QVERIFY2(source.contains(QStringLiteral("eligible")),
+                 qPrintable(QStringLiteral("no descriptor for ") + id));
+        QCOMPARE(source.value(QStringLiteral("eligible")).toBool(), false);
+        QCOMPARE(source.value(QStringLiteral("category")).toString(),
+                 QStringLiteral("not_ready"));
+        QCOMPARE(source.value(QStringLiteral("reason")).toString(), reason);
+        QVERIFY(!source.contains(QStringLiteral("mediaKey")));
+        QVERIFY(!source.contains(QStringLiteral("revision")));
+    };
+    check(QStringLiteral("$redacted"), QStringLiteral("redacted"));
+    check(QStringLiteral("$utd"), QStringLiteral("undecryptable"));
+    check(QStringLiteral("$unresolved"), QStringLiteral("source_unavailable"));
+    check(QStringLiteral("$emptykey"), QStringLiteral("source_unavailable"));
+}
+
+void TimelineModelDiffTest::sharedPlaybackHonoursSpoilerReveal()
+{
+    TimelineEvent spoiler =
+        makeMedia(QStringLiteral("$spoiler"), TimelineEvent::Audio,
+                  QStringLiteral("audio/ogg"), 9000);
+    spoiler.mediaSpoiler = true;
+    spoiler.mediaSpoilerReason = QStringLiteral("ending");
+    m_client->mirror = { spoiler };
+    Q_EMIT m_client->timelineReset(kRoom);
+    QCOMPARE(m_model->rowCount(), 1);
+
+    const QVariantMap hidden =
+        resolveSharedSource(m_model, QStringLiteral("$spoiler"), false);
+    QVERIFY(hidden.contains(QStringLiteral("eligible")));
+    QCOMPARE(hidden.value(QStringLiteral("eligible")).toBool(), false);
+    QCOMPARE(hidden.value(QStringLiteral("category")).toString(),
+             QStringLiteral("not_ready"));
+    QCOMPARE(hidden.value(QStringLiteral("reason")).toString(),
+             QStringLiteral("spoiler"));
+    QVERIFY(!hidden.contains(QStringLiteral("mediaKey")));
+
+    const QVariantMap revealed =
+        resolveSharedSource(m_model, QStringLiteral("$spoiler"), true);
+    QVERIFY(revealed.contains(QStringLiteral("eligible")));
+    QCOMPARE(revealed.value(QStringLiteral("eligible")).toBool(), true);
+    QCOMPARE(revealed.value(QStringLiteral("category")).toString(),
+             QStringLiteral("eligible"));
+    QCOMPARE(revealed.value(QStringLiteral("mediaKey")).toString(),
+             QStringLiteral("$spoiler"));
+    QCOMPARE(revealed.value(QStringLiteral("spoiler")).toBool(), true);
+}
+
+void TimelineModelDiffTest::sharedPlaybackRevisionTracksSourceEditsAndRedaction()
+{
+    const TimelineEvent audio =
+        makeMedia(QStringLiteral("$edit"), TimelineEvent::Audio,
+                  QStringLiteral("audio/mpeg"), 9000);
+    m_client->mirror = { audio };
+    Q_EMIT m_client->timelineReset(kRoom);
+    QCOMPARE(m_model->rowCount(), 1);
+
+    const QString first = resolveSharedSource(m_model, QStringLiteral("$edit"))
+                              .value(QStringLiteral("revision"))
+                              .toString();
+    QCOMPARE(first.size(), 64);
+
+    TimelineEvent captionOnly = audio;
+    captionOnly.edited = true;
+    captionOnly.body = QStringLiteral("a new caption");
+    Q_EMIT m_client->eventReplaced(kRoom, QStringLiteral("$edit"), captionOnly);
+    const QVariantMap secondMap =
+        resolveSharedSource(m_model, QStringLiteral("$edit"));
+    QCOMPARE(secondMap.value(QStringLiteral("eligible")).toBool(), true);
+    const QString second = secondMap.value(QStringLiteral("revision")).toString();
+    QCOMPARE(second.size(), 64);
+    QVERIFY(second != first);
+
+    TimelineEvent swapped = captionOnly;
+    swapped.mediaKey = QStringLiteral("$edit#edit:$replacement");
+    swapped.mediaFilename = QStringLiteral("other.mp3");
+    Q_EMIT m_client->eventReplaced(kRoom, QStringLiteral("$edit"), swapped);
+    const QVariantMap thirdMap =
+        resolveSharedSource(m_model, QStringLiteral("$edit"));
+    QCOMPARE(thirdMap.value(QStringLiteral("eligible")).toBool(), true);
+    QCOMPARE(thirdMap.value(QStringLiteral("mediaKey")).toString(),
+             QStringLiteral("$edit#edit:$replacement"));
+    const QString third = thirdMap.value(QStringLiteral("revision")).toString();
+    QVERIFY(third != second);
+
+    Q_EMIT m_client->eventRedacted(kRoom, QStringLiteral("$edit"));
+    const QVariantMap redactedMap =
+        resolveSharedSource(m_model, QStringLiteral("$edit"));
+    QVERIFY(redactedMap.contains(QStringLiteral("eligible")));
+    QCOMPARE(redactedMap.value(QStringLiteral("eligible")).toBool(), false);
+    QCOMPARE(redactedMap.value(QStringLiteral("category")).toString(),
+             QStringLiteral("not_ready"));
+    QCOMPARE(redactedMap.value(QStringLiteral("reason")).toString(),
+             QStringLiteral("redacted"));
+    QVERIFY(!redactedMap.contains(QStringLiteral("revision")));
+}
+
+void TimelineModelDiffTest::sharedPlaybackRefusesUntrustedMediaKeys()
+{
+    TimelineEvent urlKey =
+        makeMedia(QStringLiteral("$url"), TimelineEvent::Audio,
+                  QStringLiteral("audio/mpeg"), 1000);
+    urlKey.mediaKey = QStringLiteral("https://evil.example/track.mp3");
+    urlKey.mediaMxcUrl = QStringLiteral("https://evil.example/track.mp3");
+    TimelineEvent pathKey =
+        makeMedia(QStringLiteral("$path"), TimelineEvent::Video,
+                  QStringLiteral("video/mp4"), 1000);
+    pathKey.mediaKey = QStringLiteral("/etc/passwd");
+    TimelineEvent foreignKey =
+        makeMedia(QStringLiteral("$foreign"), TimelineEvent::Audio,
+                  QStringLiteral("audio/ogg"), 1000);
+    foreignKey.mediaKey = QStringLiteral("$other:example.org");
+    m_client->mirror = { urlKey, pathKey, foreignKey };
+    Q_EMIT m_client->timelineReset(kRoom);
+    QCOMPARE(m_model->rowCount(), 3);
+
+    const auto check = [this](const QString &id) {
+        const QVariantMap source = resolveSharedSource(m_model, id);
+        QVERIFY2(source.contains(QStringLiteral("eligible")),
+                 qPrintable(QStringLiteral("no descriptor for ") + id));
+        QCOMPARE(source.value(QStringLiteral("eligible")).toBool(), false);
+        QCOMPARE(source.value(QStringLiteral("category")).toString(),
+                 QStringLiteral("not_ready"));
+        QCOMPARE(source.value(QStringLiteral("reason")).toString(),
+                 QStringLiteral("untrusted_source"));
+        QVERIFY(!source.contains(QStringLiteral("mediaKey")));
+    };
+    check(QStringLiteral("$url"));
+    check(QStringLiteral("$path"));
+    check(QStringLiteral("$foreign"));
+}
+
+void TimelineModelDiffTest::sharedPlaybackRefusesNonseekableMedia()
+{
+    const TimelineEvent video =
+        makeMedia(QStringLiteral("$novideo"), TimelineEvent::Video,
+                  QStringLiteral("video/mp4"), 0);
+    const TimelineEvent audio =
+        makeMedia(QStringLiteral("$noaudio"), TimelineEvent::Audio,
+                  QStringLiteral("audio/ogg"), 0);
+    const TimelineEvent file =
+        makeMedia(QStringLiteral("$nofile"), TimelineEvent::File,
+                  QStringLiteral("audio/ogg"), 0);
+    m_client->mirror = { video, audio, file };
+    Q_EMIT m_client->timelineReset(kRoom);
+    QCOMPARE(m_model->rowCount(), 3);
+
+    const auto check = [this](const QString &id) {
+        const QVariantMap source = resolveSharedSource(m_model, id);
+        QVERIFY2(source.contains(QStringLiteral("eligible")),
+                 qPrintable(QStringLiteral("no descriptor for ") + id));
+        QCOMPARE(source.value(QStringLiteral("eligible")).toBool(), false);
+        QCOMPARE(source.value(QStringLiteral("category")).toString(),
+                 QStringLiteral("unsupported"));
+        QCOMPARE(source.value(QStringLiteral("reason")).toString(),
+                 QStringLiteral("nonseekable"));
+    };
+    check(QStringLiteral("$novideo"));
+    check(QStringLiteral("$noaudio"));
+    check(QStringLiteral("$nofile"));
+}
+
+void TimelineModelDiffTest::sharedPlaybackKeepsImageKeyAndVoiceRunBehavior()
+{
+    const TimelineEvent before =
+        makeEvent(QStringLiteral("$before"), QStringLiteral("hi"));
+    const TimelineEvent image =
+        makeImage(QStringLiteral("$img"), QStringLiteral("@alice:example.org"),
+                  1);
+    TimelineEvent voice =
+        makeMedia(QStringLiteral("$voice"), TimelineEvent::Audio,
+                  QStringLiteral("audio/ogg"), 4000);
+    voice.mediaIsVoice = true;
+    m_client->mirror = { before, voice, image };
+    Q_EMIT m_client->timelineReset(kRoom);
+    QCOMPARE(m_model->rowCount(), 3);
+
+    QCOMPARE(m_model->mediaKeyForEvent(QStringLiteral("$img")),
+             QStringLiteral("$img"));
+    const QVariantMap next =
+        m_model->nextVoiceMessage(kRoom, QStringLiteral("$before"));
+    QCOMPARE(next.value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$voice"));
+    QCOMPARE(next.value(QStringLiteral("mediaKey")).toString(),
+             QStringLiteral("$voice"));
 }
 
 void TimelineModelDiffTest::cleanup()
