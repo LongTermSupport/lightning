@@ -26,7 +26,9 @@ private Q_SLOTS:
     void redactsFilesystemPaths();
     void capabilitiesNeedEveryKindOfEvidence();
     void theReportShowsCapabilitiesAsEvidenceNotOneLabel();
-    void capabilityServerRulesFollowProtocolVersions();
+    void threadsNeedMatrix14AndTheServerAnswer();
+    void pollsNeedNoServerFeature();
+    void callsAreNotBlockedByAnUnstableFeaturesFlag();
     void unCheckedServerEvidenceRendersAsNotChecked();
 };
 
@@ -274,7 +276,7 @@ void SessionDiagnosticsTest::capabilitiesNeedEveryKindOfEvidence()
     QCOMPARE(capabilityState(e), QStringLiteral("not-tested"));
 }
 
-void SessionDiagnosticsTest::capabilityServerRulesFollowProtocolVersions()
+void SessionDiagnosticsTest::threadsNeedMatrix14AndTheServerAnswer()
 {
     QVERIFY(serverVersionAtLeast({QStringLiteral("v1.11")},
                                  QStringLiteral("v1.4")));
@@ -302,14 +304,20 @@ void SessionDiagnosticsTest::capabilityServerRulesFollowProtocolVersions()
     QVERIFY(unansweredThreads.required);
     QVERIFY(!unansweredThreads.checked);
     QVERIFY(!unansweredThreads.supported);
+}
 
+void SessionDiagnosticsTest::pollsNeedNoServerFeature()
+{
     const CapabilityServerEvidence polls =
         capabilityServerEvidence(QStringLiteral("polls"),
                                  {QStringLiteral("v1.3")}, true);
     QVERIFY(!polls.required);
     QVERIFY(!polls.checked);
     QVERIFY(!polls.supported);
+}
 
+void SessionDiagnosticsTest::callsAreNotBlockedByAnUnstableFeaturesFlag()
+{
     const CapabilityServerEvidence calls =
         capabilityServerEvidence(QStringLiteral("calls"),
                                  {QStringLiteral("v1.4")}, true);
