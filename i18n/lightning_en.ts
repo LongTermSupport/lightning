@@ -17548,9 +17548,9 @@ Signing out and signing in again is the only fix.</source>
     <message numerus="yes">
         <location line="+6"/>
         <source>%1 — %n vote(s) (%2%)</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>%1 — %n vote (%2%)</numerusform>
+            <numerusform>%1 — %n votes (%2%)</numerusform>
         </translation>
     </message>
     <message numerus="yes">

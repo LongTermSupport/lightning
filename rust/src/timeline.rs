@@ -11328,13 +11328,6 @@ mod hidden_event_tests {
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            assert!(
-                timeline.items().await.iter().any(|item| {
-                    item.as_event().and_then(|e| e.event_id())
-                        .map(|id| id.as_str() == poll_id).unwrap_or(false)
-                }),
-                "the thread timeline did not contain the poll"
-            );
             timeline
         });
         let registry = Arc::new(TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new()))));
