@@ -50,6 +50,10 @@ package. The planned components are:
 | SentencePiece | Apache-2.0 |
 | ssplit-cpp | Apache-2.0 (code) and LGPL-2.1 (`nonbreaking_prefixes` data) |
 | intgemm / simd_utils / pybind11 | MIT / BSD-2-Clause / BSD-3-Clause |
+| Ruy / cpuinfo | Apache-2.0 / BSD-2-Clause |
+| bundled Marian closure: FAISS, yaml-cpp, spdlog | MIT / MIT / MIT |
+| pathie-cpp / CLI11 | BSD-2-Clause / BSD-3-Clause |
+| zlib / PCRE2 / ICU | Zlib / BSD-3-Clause / Unicode-3.0 and ICU |
 
 Local AI model files are not redistributed by Lightning. The user downloads or
 imports them; the planned catalog shows the publisher, licence and verified

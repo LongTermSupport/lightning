@@ -18,13 +18,13 @@ Verification vocabulary used below:
 
 ## 1. Decision
 
-| Capability | Helper (separate process) | Engine source | Exact revision | Licence | Link |
-|---|---|---|---|---|---|
-| Transcription, dictation | `lightning-ai-whisper` | whisper.cpp | `v1.9.2` = `306c88f4d1286aec1bf96e544632897886af5501` | MIT | static |
-| OCR | `lightning-ai-tesseract` | Tesseract | `5.5.3` = `db0ec62f81b0737fbbe184d8fea40af5738f8eef` | Apache-2.0 | static |
-| OCR | `lightning-ai-tesseract` | Leptonica | `1.87.0` = `13275a278eb55b5746e33f95fbf5a2c8f604b3ab` | BSD-2-Clause | static |
-| Summarisation | `lightning-ai-llama` | llama.cpp | `v0.4.1` = `b29c606e28a01b1bc8c1351026a0fa6e616bf6c4` | MIT | static |
-| Translation | `lightning-ai-bergamot` | Bergamot | `9271618ebbdc5d21ac4dc4df9e72beb7ce644774` | MPL-2.0 | static |
+| Capability | Helper (separate process) | Engine source | Exact revision | Licence | x86-64 CPU floor | Link |
+|---|---|---|---|---|---|---|
+| Transcription, dictation | `lightning-ai-whisper` | whisper.cpp | `v1.9.2` = `306c88f4d1286aec1bf96e544632897886af5501` | MIT | SSE2 | static |
+| OCR | `lightning-ai-tesseract` | Tesseract | `5.5.3` = `db0ec62f81b0737fbbe184d8fea40af5738f8eef` | Apache-2.0 | SSE2 | static |
+| OCR | `lightning-ai-tesseract` | Leptonica | `1.87.0` = `13275a278eb55b5746e33f95fbf5a2c8f604b3ab` | BSD-2-Clause | SSE2 | static |
+| Summarisation | `lightning-ai-llama` | llama.cpp | `v0.4.1` = `b29c606e28a01b1bc8c1351026a0fa6e616bf6c4` | MIT | SSE2 | static |
+| Translation | `lightning-ai-bergamot` | Bergamot | `9271618ebbdc5d21ac4dc4df9e72beb7ce644774` | MPL-2.0 | SSE4.1 (Int8 kernel min SSSE3) | static |
 
 Each helper is planned as a native C++20 executable built with the pinned
 toolchain and statically linked against the engine and its non-system
@@ -59,15 +59,66 @@ dependency.
 
 CPU baseline:
 
-- x86_64 Linux and Windows: `x86-64`, SSE2 only, `-mtune=generic`. The pinned
-  GCC reports `-march=x86-64`, `-mtune=generic`, SSE2 enabled. `-march=native`
-  and `/arch:AVX*` are forbidden for shipped helpers.
+- whisper.cpp, llama.cpp, Tesseract and Leptonica: x86_64 `x86-64`, SSE2 only,
+  `-mtune=generic`. The pinned GCC reports `-march=x86-64`, `-mtune=generic`,
+  SSE2 enabled. `-march=native` and `/arch:AVX*` are forbidden for shipped
+  helpers.
+- Bergamot is higher: Marian's non-native x86_64 path adds `-msse4.1`
+  unconditionally, so its true floor is SSE4.1, not SSE2. See section 3.4.1.
 - aarch64 Linux/macOS: `armv8-a`; no `-mcpu=native`.
 - No GPU, accelerator, OpenMP, BLAS or runtime-dispatch backend is enabled in
   the first build. `GGML_NATIVE=OFF`, `GGML_BACKEND_DL=OFF` and
   `GGML_CPU_ALL_VARIANTS=OFF` make whisper.cpp and llama.cpp build the portable
   baseline kernel. A later package card may add per-CPU variants only as a
   reviewed change with measurements.
+
+### 2.1 Effective ggml x86 flags
+
+Both pinned trees use the same ggml option names and the same
+`GGML_NATIVE_DEFAULT`/`INS_ENB` logic: whisper.cpp vendors ggml 0.18.1 and
+llama.cpp vendors ggml 0.24.0. `GGML_NATIVE_DEFAULT` is ON for an ordinary build
+and OFF when `CMAKE_CROSSCOMPILING` is set or `SOURCE_DATE_EPOCH` is defined.
+`INS_ENB` is OFF when `GGML_NATIVE` is ON or `GGML_NATIVE_DEFAULT` is ON, and ON
+otherwise. Therefore a reproducible or cross build with `GGML_NATIVE=OFF`
+silently turns the optional ISA options **ON** unless they are disabled
+explicitly; an ordinary build turns them OFF.
+
+| Build | `GGML_NATIVE=OFF` result without explicit ISA overrides | Effective x86 flags after the baseline block below |
+|---|---|---|
+| Ordinary (not cross, no `SOURCE_DATE_EPOCH`) | `INS_ENB=OFF`; `GGML_SSE42`, `GGML_AVX`, `GGML_AVX2`, `GGML_BMI2`, `GGML_FMA`, `GGML_F16C` default OFF | no ggml ISA flag; compiler default `-march=x86-64 -mtune=generic` (SSE2) |
+| Reproducible (`SOURCE_DATE_EPOCH` set) or cross | `INS_ENB=ON`; the same six options default ON; GCC adds `-msse4.2 -mf16c -mfma -mbmi2 -mavx -mavx2` (AVX2-class); MSVC adds `/arch:AVX2` | no ggml ISA flag; compiler default baseline |
+| `GGML_NATIVE=ON` (any mode) | `INS_ENB=OFF`; GCC adds `-march=native`; MSVC uses native detection | not allowed; baseline block sets `GGML_NATIVE=OFF` |
+| Apple in any mode | `GGML_ACCELERATE=ON`, `GGML_BLAS=ON` and `GGML_METAL=ON` by default | all three forced OFF; no Accelerate/Metal/BLAS |
+
+Required baseline block for **both** trees, in every mode:
+
+```
+-DGGML_NATIVE=OFF
+-DGGML_ACCELERATE=OFF
+-DGGML_BLAS=OFF
+-DGGML_METAL=OFF
+-DGGML_OPENMP=OFF
+-DGGML_LLAMAFILE=OFF
+-DGGML_CPU_REPACK=OFF
+-DGGML_CPU_HBM=OFF
+-DGGML_CPU_KLEIDIAI=OFF
+-DGGML_BACKEND_DL=OFF
+-DGGML_CPU_ALL_VARIANTS=OFF
+-DGGML_SSE42=OFF -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_BMI2=OFF
+-DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_AVX_VNNI=OFF
+-DGGML_AVX512=OFF -DGGML_AVX512_VBMI=OFF
+-DGGML_AVX512_VNNI=OFF -DGGML_AVX512_BF16=OFF
+-DGGML_AMX_TILE=OFF -DGGML_AMX_INT8=OFF -DGGML_AMX_BF16=OFF
+-DGGML_CPU_ARM_ARCH=armv8-a
+```
+
+`GGML_LLAMAFILE_DEFAULT` differs between the trees: whisper.cpp leaves it unset
+and its ggml turns it OFF, while llama.cpp's top level sets it ON. The explicit
+`GGML_LLAMAFILE=OFF` keeps both identical. `GGML_ACCELERATE` only emits code on
+Apple, but it is disabled everywhere so an ordinary macOS build cannot pick it
+up. `GGML_CPU_REPACK` compiles only baseline code when the ISA options above are
+OFF, but it is disabled explicitly so no future default changes the shipped
+instruction set.
 
 Current-tree fact: `nix/devShells.nix` and `nix/package.nix` contain no
 `whisper`, `tesseract`, `leptonica`, `llama` or `bergamot` input, and there is no
@@ -103,10 +154,14 @@ confuse them.
   -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=OFF
   -DWHISPER_BUILD_SERVER=OFF -DWHISPER_CURL=OFF -DWHISPER_SDL2=OFF
   -DWHISPER_COMMON_FFMPEG=OFF -DWHISPER_COREML=OFF -DWHISPER_OPENVINO=OFF
-  -DGGML_NATIVE=OFF -DGGML_BACKEND_DL=OFF -DGGML_CPU_ALL_VARIANTS=OFF
-  -DGGML_LLAMAFILE=OFF -DGGML_OPENMP=OFF -DGGML_BLAS=OFF
   -DGGML_CUDA=OFF -DGGML_HIP=OFF -DGGML_VULKAN=OFF -DGGML_METAL=OFF
-  -DGGML_OPENCL=OFF -DGGML_SYCL=OFF -DGGML_RPC=OFF`.
+  -DGGML_OPENCL=OFF -DGGML_SYCL=OFF -DGGML_RPC=OFF
+  -DGGML_MUSA=OFF -DGGML_ET=OFF -DGGML_WEBGPU=OFF
+  -DGGML_ZDNN=OFF -DGGML_OPENVINO=OFF`
+  plus every option in the section 2.1 baseline block (native, Accelerate, BLAS,
+  Metal, OpenMP, Llamafile, CPU repack/HBM/KleidiAI, backend DL, all CPU
+  variants, and the explicit SSE4.2/AVX/AVX2/BMI2/FMA/F16C/AVX-VNNI/AVX-512/AMX
+  disables).
 - No-network exclusion: `WHISPER_CURL=OFF`; no server example, no
   `wget`/model-download wrapper, no FFmpeg/SDL2; the helper receives model paths
   only and never a URL.
@@ -152,10 +207,13 @@ confuse them.
   -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
   -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_APP=OFF -DLLAMA_BUILD_UI=OFF
   -DLLAMA_BUILD_COMMON=OFF -DLLAMA_BUILD_IS_DEV=OFF -DLLAMA_OPENSSL=OFF
-  -DGGML_NATIVE=OFF -DGGML_BACKEND_DL=OFF -DGGML_CPU_ALL_VARIANTS=OFF
-  -DGGML_LLAMAFILE=OFF -DGGML_OPENMP=OFF -DGGML_BLAS=OFF
   -DGGML_CUDA=OFF -DGGML_HIP=OFF -DGGML_VULKAN=OFF -DGGML_METAL=OFF
-  -DGGML_OPENCL=OFF -DGGML_SYCL=OFF -DGGML_RPC=OFF`.
+  -DGGML_OPENCL=OFF -DGGML_SYCL=OFF -DGGML_RPC=OFF
+  -DGGML_MUSA=OFF -DGGML_ET=OFF -DGGML_WEBGPU=OFF
+  -DGGML_ZDNN=OFF -DGGML_OPENVINO=OFF`
+  plus every option in the section 2.1 baseline block. This is required even
+  though llama.cpp's top level changes only the `GGML_LLAMAFILE_DEFAULT`; its
+  ggml uses the same `INS_ENB` reproducible/cross trap.
 - No-network exclusion: `LLAMA_OPENSSL=OFF` and no server/tools/UI; the
   deprecated `LLAMA_CURL` switch is not compiled into the library-only target.
   Do not ship `llama-server`, `llama-cli` or the web UI.
@@ -176,6 +234,7 @@ commit. All entries below are tarball SHA-256 values of the exact commit.
 | intgemm | `kpu/intgemm` | `f7401513da71758dacce52fed1c7855549abee59` | `8e827c445dbb1b117a9667616bac23b3c945e626da0a3466786cfd058ed2f41d` | MIT | x86_64 |
 | simd_utils | `browsermt/simd_utils` | `d0793d86aea9036a5bc77b9ca7791dff024168ca` | `829325e164ee2be5dffed51ccf8cc4b776edbb4269d174e79f6708fd89fca59f` | BSD-2-Clause | aarch64 path |
 | Ruy | `google/ruy` | `2d950b3bfa7ebfbe7a97ecb44b1cc4da5ac1d6f0` | `6593ec4323ae69e542bde97711d5680069cb802301512063289b1103c5374244` | Apache-2.0 | aarch64 only |
+| cpuinfo (Ruy gitlink) | `pytorch/cpuinfo` | `5916273f79a21551890fd3d56fc5375a78d1598d` | `f3c16d5d393d6d1fa6b6ed8621dd0a535552df9bc88cbba739375dde38a93142` | BSD-2-Clause | aarch64 only |
 | pybind11 | `pybind/pybind11` | `9ec1128c7aac3d069a4ec2bd1dfc7f57c6526d1c` | `1c7f60cbb628e0a04d42966833b03871611bdd987afead776c8030684dffc1ee` | BSD-3-Clause | no (`COMPILE_PYTHON=OFF`) |
 
 System dependencies pinned with the helpers (`nix src` is the nixpkgs
@@ -194,23 +253,91 @@ framework rather than a source build and must be recorded by PKG-AI-02 or
 replaced with Ruy in a reviewed change. The WASM, ONNX, FBGEMM, NCCL and server
 components are not built.
 
+Ruy's archive does **not** contain its submodules. Ruy's `.gitmodules` names
+`third_party/cpuinfo` and `third_party/googletest`; the cpuinfo gitlink is
+`5916273f79a21551890fd3d56fc5375a78d1598d` and its archive is
+`https://github.com/pytorch/cpuinfo/archive/5916273f79a21551890fd3d56fc5375a78d1598d.tar.gz`
+with SHA-256 above. Extraction path: `third_party/cpuinfo` inside the Ruy
+archive, i.e. `src/3rd_party/ruy/third_party/cpuinfo` in the assembled Marian
+tree. It has no nested submodules. Ruy's googletest gitlink is
+`6c58c11d5497b6ee1df3cb400ce30deb72fc28c0`; it is not built because
+`RUY_MINIMAL_BUILD=ON` when Ruy is embedded in Marian, so no googletest archive
+is needed.
+
+Enabled `add_subdirectory` closure (source review of the pinned trees):
+
+| Directory / component | Source record | Licence | Status |
+|---|---|---|---|
+| `yaml-cpp` | bundled in the Marian archive; no independent version macro | MIT | built |
+| `zlib` | bundled in the Marian archive, 1.2.11 | Zlib | built |
+| `faiss` | bundled in the Marian archive, 1.6.3 | MIT | built |
+| `pathie-cpp` | bundled in the Marian archive; no independent version macro | BSD-2-Clause | built |
+| `intgemm` | `kpu/intgemm` commit `f7401513…` (archive hash above) | MIT | x86_64 |
+| `ruy/third_party/cpuinfo` | `pytorch/cpuinfo` commit `5916273f…` (archive hash above) | BSD-2-Clause | aarch64 only |
+| `ruy` | `google/ruy` commit `2d950b3b…` (archive hash above) | Apache-2.0 | aarch64 only |
+| `sentencepiece` | `browsermt/sentencepiece` commit `ae41b774…` (archive hash above) | Apache-2.0 | built |
+| `onnxjs` | `browsermt/onnxjs` submodule | not recorded | not built (`USE_ONNX_SGEMM=OFF`) |
+| `fbgemm` | `marian-nmt/FBGEMM` submodule | not recorded | not built (`USE_FBGEMM=OFF`) |
+| `nccl` | `marian-nmt/nccl` submodule | not recorded | not built (CUDA off) |
+| `googletest` (Ruy) | `google/googletest` gitlink `6c58c11d…` | not recorded | not built (`RUY_MINIMAL_BUILD=ON`) |
+| `CLI11` | bundled header-only, 1.6.1 | BSD-3-Clause | included, no target |
+| `spdlog` | bundled header-only, 0.13.0 | MIT | included, no target |
+| `simd_utils` | `browsermt/simd_utils` commit `d0793d86…` | BSD-2-Clause | aarch64 header path |
+
+These are software records. Model licences are separate and are in section 5;
+an engine licence does not determine a model's terms. Source review of the
+pinned CMake lists found no other enabled download or `ExternalProject` in this
+closure; the disabled entries above are the only skipped subdirectories.
+
+#### 3.4.1 Bergamot x86-64 ISA floor
+
+Marian's non-native x86_64 path does not use `BUILD_ARCH` alone. In
+`CMakeLists.txt`, `BUILD_ARCH=x86-64` produces `-march=x86-64`, then the
+non-native branch appends `-msse4.1` for every x86_64 build
+(`else() if(CMAKE_SYSTEM_PROCESSOR STREQUAL x86_64 ...) set(INTRINSICS
+"-msse4.1")`). The effective flags are therefore
+`-march=x86-64 -msse4.1`: **SSE4.1 is the true floor of the shipped Bergamot
+binary**, not SSE2. The Windows packaging lane uses MinGW GCC and takes the same
+branch; an MSVC build would map `x86-64` to `/arch:SSE2`, but intgemm's Int8
+kernels still require SSSE3, so MSVC is not a lower-floor target either.
+
+intgemm's 8-bit dispatch chooses AVX512VNNI, then AVX512BW, then AVX2, then
+SSSE3, then `Unsupported_8bit`; its minimum Int8 kernel is **SSSE3**, but the
+whole Marian translation library is compiled with `-msse4.1`, so a CPU with
+SSSE3 but without SSE4.1 is not a supported target for this build.
+
+On an older x86-64 CPU without SSE4.1 the helper must report the translation
+capability unavailable (probe/load failure) and the package must not advertise
+it. It must not be described as SSE2- or SSSE3-compatible, and there is no
+source-backed SSE2 Bergamot/Int8 selection in the pinned revision. Supporting
+SSE2 would require a reviewed upstream patch or a different engine/model, not a
+flag tweak. PKG-AI-02/03 and the packaging lane must run the dependency smoke on
+an SSE4.1-only host (record CPUID/`lscpu`) and record the unavailable result on
+an SSE2-only host; this is part of the package lane's proof, not a QSKIP.
+
 - Build: `-DCMAKE_BUILD_TYPE=Release -DBUILD_ARCH=x86-64
   -DCOMPILE_CUDA=OFF -DCOMPILE_WASM=OFF -DCOMPILE_TESTS=OFF
   -DCOMPILE_PYTHON=OFF -DCOMPILE_SERVER=OFF -DUSE_MKL=OFF -DUSE_FBGEMM=OFF
   -DUSE_MPI=OFF -DUSE_NCCL=OFF -DUSE_STATIC_LIBS=ON -DUSE_SENTENCEPIECE=ON
-  -DGIT_SUBMODULE=OFF -DSSPLIT_COMPILE_LIBRARY_ONLY=ON -DSSPLIT_USE_INTERNAL_PCRE2=OFF`.
+  -DGIT_SUBMODULE=OFF -DSSPLIT_COMPILE_LIBRARY_ONLY=ON
+  -DSSPLIT_USE_INTERNAL_PCRE2=OFF -DINTGEMM_CPUID_ENVIRONMENT=OFF`.
   Move `BUILD_ARCH` to `armv8-a` only after PKG-AI-02 proves the ARM path; the
-  upstream default is `native`, which is forbidden.
+  upstream default is `native`, which is forbidden. The forced `-msse4.1` is a
+  Marian source behaviour, not a project choice; it cannot be removed without a
+  reviewed patch.
 - No-network exclusion: no server, no Python bindings, no WASM, no build-time
   submodule fetch (`GIT_SUBMODULE=OFF`); the source closure is pre-populated at
-  the commits above. The helper receives local model directories only.
+  the commits above. Marian's own top level runs `git submodule update --init
+  --recursive --no-fetch`, which does not fetch; build from a prepared tarball or
+  prepopulated tree so it never needs the network. The helper receives local
+  model directories only.
 - MPL-2.0 obligation: binaries containing Bergamot/Marian MPL files require the
   corresponding source to be made available; the package lane must carry that
   source or a written offer. Do not describe the helper as MIT merely because
   most of its dependencies are permissive.
 - Unproven: no compile/link or model-load evidence exists on this base. PKG-AI-02
-  owns the real build; ARM64 and the Windows/macOS toolchains are named missing
-  items until it records compiler evidence.
+  owns the real build; ARM64, the SSE4.1 floor and the Windows/macOS toolchains
+  are named missing items until it records compiler evidence.
 
 ## 4. GUI link boundary
 
@@ -364,6 +491,8 @@ entries must go through the same compressed/unpacked hash and limit checks.
 |---|---|
 | No engine input exists in the current Nix dev shell/package; the source record is fixed but nothing is buildable until `lai-1`/`lai-7b` add the inputs or source derivations | implementation/packaging |
 | Bergamot has no nixpkgs package; compile/link and model-load proof on Linux x86_64, aarch64, Windows and macOS is not done | PKG-AI-02 |
+| No SSE2-compatible Bergamot/Int8 setup exists in the pinned revision. The shipped x86_64 Bergamot floor is SSE4.1 (Marian `-msse4.1`); an SSE2-only host must report translation unavailable, and that CPU lane is a named missing capability | PKG-AI-02 / packaging |
+| The package lane must prove the SSE4.1-only and SSE2-only Bergamot outcomes (CPUID/`lscpu` + probe result), not QSKIP them | PKG-AI-03 / packaging |
 | Qwen 1.1 GB downloaded-byte hash; whisper base/small downloaded-byte hashes; other Mozilla pairs | model catalog cards |
 | Per-file model terms for whisper, tessdata_fast and Mozilla models are repository-level only; no separate per-file grant was found | catalog review |
 | Tesseract/Leptonica Windows and macOS source builds; Bergamot Windows/macOS toolchains and the macOS ARM SGEMM choice | packaging cards / PKG-AI-02 |
@@ -391,6 +520,12 @@ entries must go through the same compressed/unpacked hash and limit checks.
   terms explicitly.
 - **Build Bergamot's default `BUILD_ARCH=native`.** Rejected: non-portable; use
   `x86-64` (and prove the aarch64 `armv8-a`/Ruy path before claiming it).
+- **Call the Bergamot helper SSE2-compatible or override Marian's `-msse4.1`
+  from the build command.** Rejected: Marian appends it in source for every
+  non-native x86_64 build; removing it needs a reviewed patch, and intgemm's
+  Int8 path still has SSSE3 as its own minimum.
+- **Fetch cpuinfo from the Ruy archive.** Rejected: the GitHub archive does not
+  contain submodules; fetch the pinned `pytorch/cpuinfo` commit separately.
 
 ## 8. Verification procedure
 
@@ -403,6 +538,14 @@ Re-checking an engine source record:
    `fetchFromGitHub` SRI hash. Never update `flake.lock` to obtain a version.
 4. Read the header at the pinned revision and record the actual load/run/cancel
    symbols before writing the adapter.
+5. For each engine build, list every enabled `add_subdirectory` and check
+   whether its source is in the archive or a gitlink; fetch every missing
+   gitlink at its pinned commit. Ruy/cpuinfo is the worked example.
+6. For ggml builds, set every option in section 2.1 explicitly; a reproducible
+   or cross build that relies on defaults is AVX2-class, not baseline.
+7. For Bergamot, run the compiled probe on an SSE4.1-only host and on an
+   SSE2-only host. Record the CPUID/`lscpu` and the unavailable result; do not
+   convert the SSE2 lane into a skip.
 
 Re-checking a model file:
 
