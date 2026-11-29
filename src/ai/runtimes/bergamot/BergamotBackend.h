@@ -36,10 +36,19 @@ private:
         QString modelId;
         QStringList languages;
         QList<QPair<QString, QString>> pairs;
+        bool invalidRecord = false;
     };
 
     static bool validateModelDir(const QString &modelDir, QString *error);
     static PairInfo readPairInfo(const QString &modelDir);
+    static bool validateChain(const QList<PairInfo> &stages,
+                              const QString &requestedSource,
+                              const QString &requestedTarget,
+                              QList<QPair<QString, QString>> *selected,
+                              QString *error);
+    bool loadModel(const QString &modelPath,
+                   std::shared_ptr<TranslationEngine> *engine, PairInfo *info,
+                   QString *error);
 
     EngineFactory m_factory;
     mutable std::mutex m_mutex;

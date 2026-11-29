@@ -8,6 +8,8 @@ namespace lightning::ai::bergamot {
 
 inline constexpr int kMaxTranslationChars = 20000;
 inline constexpr int kMaxTranslationChunkChars = 2000;
+inline constexpr int kMaxTranslationOutputChars = 40000;
+inline constexpr qsizetype kMaxTranslationResultJsonBytes = 48 * 1024;
 
 class TranslationEngine
 {
