@@ -58,6 +58,7 @@ QStringList presentationKeys();
 // Device profiles carry the export-only preferences that describe THIS
 // machine's display and audio. Privacy restrictions stay out even though they
 // are exportable: a profile must not be able to loosen them.
+bool isPrivacyRestriction(const QString &name);
 bool isDeviceProfileField(const Field &field);
 QStringList deviceProfileFieldNames();
 bool isProfileNameValid(const QString &name);

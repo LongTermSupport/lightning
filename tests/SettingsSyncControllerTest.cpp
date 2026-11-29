@@ -509,7 +509,8 @@ private Q_SLOTS:
         QFile f(dir.filePath("in.json"));
         QVERIFY(f.open(QIODevice::WriteOnly));
         f.write("{\"format\":\"lightning-settings\",\"version\":2,"
-                "\"settings\":{\"interfaceZoom\":125,\"theme\":2},"
+                "\"settings\":{\"interfaceZoom\":125,\"theme\":2,"
+                "\"strictDeviceTrust\":true},"
                 "\"shortcuts\":{\"nav.savedMessages\":\"Ctrl+Alt+S\"}}");
         f.close();
         const QVariantMap p = r.sync.previewImport(QUrl::fromLocalFile(f.fileName()));
@@ -526,9 +527,15 @@ private Q_SLOTS:
             QCOMPARE(row.value("restart").toString(), QStringLiteral("restart"));
         }
         QVERIFY(sawZoom);
+        const QVariantList rejected = p.value("rejected").toList();
+        QCOMPARE(rejected.size(), 1);
+        QVERIFY(rejected.first().toMap().value("reason").toString()
+                    .contains(QStringLiteral("device")));
         const QVariantList conflicts = p.value("shortcutConflicts").toList();
         QCOMPARE(conflicts.size(), 1);
         QVERIFY(!conflicts.first().toMap().value("reason").toString().isEmpty());
+        QVERIFY(r.sync.applyImport().value("ok").toBool());
+        QCOMPARE(r.settings.strictDeviceTrust(), false);
     }
 
     void aDeviceProfileAppliesOnlyThisDevicesSafeChoices()

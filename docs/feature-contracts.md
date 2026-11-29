@@ -3637,7 +3637,8 @@ Named device profiles are local to one computer. A profile captures only
 export-only preferences that are not `Sync` fields and not privacy
 restrictions (`strictDeviceTrust`, `keepMediaOnDevice`,
 `loadPreviewsInEncryptedRooms`, notification previews), so applying one cannot
-change a sign-in, token, device id or a privacy allowance.
+change a sign-in, token, device id or a privacy allowance. A settings-file
+import leaves those privacy keys on the device and lists them as skipped.
 "Preview" shows the effective before → after value per setting, marks each row
 `this device only` (or `synced to your account` for a settings file), and says
 `takes effect after restart` for interface zoom. Conflicting shortcuts and

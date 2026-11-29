@@ -43,6 +43,8 @@ QString reasonText(const QString &code)
         return QObject::tr("not a value this version knows");
     if (code == QLatin1String("needs_custom_theme"))
         return QObject::tr("needs a custom theme the file does not contain");
+    if (code == QLatin1String("privacy"))
+        return QObject::tr("stays on this device; an import cannot change it");
     return QObject::tr("not valid");
 }
 
@@ -962,6 +964,14 @@ QVariantMap SettingsSyncController::previewImport(const QUrl &file)
         && parsed.doc.themes.isEmpty() && (!m_themes || m_themes->themes().isEmpty())) {
         parsed.doc.settings.remove(QStringLiteral("theme"));
         parsed.rejected.insert(QStringLiteral("theme"), QStringLiteral("needs_custom_theme"));
+    }
+    for (auto it = parsed.doc.settings.begin(); it != parsed.doc.settings.end();) {
+        if (isPrivacyRestriction(it.key())) {
+            parsed.rejected.insert(it.key(), QStringLiteral("privacy"));
+            it = parsed.doc.settings.erase(it);
+        } else {
+            ++it;
+        }
     }
 
     const QVariantMap current = readSettings(m_settings.data(), Export);

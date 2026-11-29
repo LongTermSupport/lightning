@@ -204,8 +204,6 @@ QStringList presentationKeys()
              QStringLiteral("spacesRailWidth"), QStringLiteral("sidePanelWidth") };
 }
 
-namespace {
-
 bool isPrivacyRestriction(const QString &name)
 {
     return name == QLatin1String("strictDeviceTrust")
@@ -213,8 +211,6 @@ bool isPrivacyRestriction(const QString &name)
         || name == QLatin1String("loadPreviewsInEncryptedRooms")
         || name == QLatin1String("notificationPreview")
         || name == QLatin1String("notificationPreviewEncrypted");
-}
-
 }
 
 bool isDeviceProfileField(const Field &f)
