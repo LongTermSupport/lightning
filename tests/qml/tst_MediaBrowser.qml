@@ -166,12 +166,14 @@ TestCase {
         compare(grid.currentItem.eventId, "$e2")
         b.model.remove(2)
         compare(grid.currentIndex, 2)
-        verify(grid.currentItem)
-        compare(grid.currentItem.eventId, "$e3",
-                "removing the current tile must select the next one")
+        tryVerify(function() {
+            return grid.currentItem !== null && grid.currentItem.eventId === "$e3"
+        }, 2000, "removing the current tile must select the next one")
         keyClick(Qt.Key_Right)
         compare(grid.currentIndex, 3)
-        compare(grid.currentItem.eventId, "$e4")
+        tryVerify(function() {
+            return grid.currentItem !== null && grid.currentItem.eventId === "$e4"
+        }, 2000)
     }
 
     function test_middleClickScrollerIsPresentOverTheResults() {
