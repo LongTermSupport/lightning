@@ -279,10 +279,14 @@ private Q_SLOTS:
         QVERIFY(set.duplicate(QStringLiteral("w1")).isEmpty());
         QCOMPARE(set.workspaces().size(), WorkspaceSet::kMaxWorkspaces);
 
+        const int activeIndex = set.activeIndex();
         const QString active = set.activeId();
         QVERIFY(set.remove(active));
         QCOMPARE(set.workspaces().size(), WorkspaceSet::kMaxWorkspaces - 1);
-        QCOMPARE(set.activeId(), set.workspaces().at(10).id);
+        QCOMPARE(set.activeId(),
+                 set.workspaces()
+                     .at(qMin(activeIndex, int(set.workspaces().size()) - 1))
+                     .id);
         const QString stillActive = set.activeId();
         QVERIFY(set.remove(QStringLiteral("w1")));
         QCOMPARE(set.activeId(), stillActive);
