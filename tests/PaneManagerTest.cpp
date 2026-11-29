@@ -355,6 +355,26 @@ private Q_SLOTS:
         QVERIFY(app.panes()->isCurrent(fresh));
     }
 
+    void clearForAccountSwitchKeepsTheFocusedPaneIdConsistent()
+    {
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        app.setCurrentRoomId(kRoomA);
+        app.workspaces()->openInNewPane(kRoomB);
+        QTRY_COMPARE_WITH_TIMEOUT(app.panes()->rowCount(), 2, 3000);
+
+        // Closing the original primary makes the surviving pane adopt its id.
+        QVERIFY(app.workspaces()->closePane(QStringLiteral("p1")));
+        QCOMPARE(app.panes()->rowCount(), 1);
+        QCOMPARE(app.focusedPane()->paneId(), QStringLiteral("p2"));
+
+        app.workspaces()->clearForAccountSwitch();
+        QCOMPARE(app.panes()->rowCount(), 1);
+        QCOMPARE(app.panes()->focusedPaneId(), QStringLiteral("p1"));
+        QCOMPARE(app.focusedPane()->paneId(),
+                 app.panes()->focusedPaneId());
+    }
+
     void aRoomOnlyDelayedActionWouldRetargetTheFocusedPane()
     {
         AppController app(AppController::MockBackend, false, inMemoryKeyring());
