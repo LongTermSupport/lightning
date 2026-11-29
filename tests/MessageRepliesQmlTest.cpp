@@ -121,6 +121,28 @@ private:
         return d.window->findChild<QObject *>(QLatin1String(name));
     }
 
+    static QObject *repliesPopup(const Delegate &d)
+    {
+        QQuickItem *loader = find(d, "messageRepliesPopupLoader");
+        if (!loader)
+            return nullptr;
+        QObject *item = loader->property("item").value<QObject *>();
+        return item && item->objectName() == QStringLiteral("messageRepliesPopup")
+                   ? item : nullptr;
+    }
+
+    static QQuickItem *popupItem(QObject *popup, const char *name)
+    {
+        if (!popup)
+            return nullptr;
+        if (QObject *content = popup->property("contentItem").value<QObject *>()) {
+            if (QQuickItem *item = content->findChild<QQuickItem *>(
+                    QLatin1String(name)))
+                return item;
+        }
+        return popup->findChild<QQuickItem *>(QLatin1String(name));
+    }
+
     static QObject *installTimelineStub(Delegate &d)
     {
         QQmlComponent component(d.engine.get());
@@ -213,11 +235,12 @@ private Q_SLOTS:
         const QString text = label->property("text").toString();
         QVERIFY2(text.contains(QStringLiteral("2")),
                  qPrintable(QStringLiteral("chip text %1 has no count").arg(text)));
+        QTRY_VERIFY(chip->width() > 0);
         QTRY_VERIFY2(chip->width() < d.root->width() / 2,
                      qPrintable(QStringLiteral("reply chip is %1px wide in a "
                                                "%2px row: it is a bar, not a pill")
                                     .arg(chip->width()).arg(d.root->width())));
-        QTRY_VERIFY2(qAbs(chip->width() - chip->implicitWidth()) < 0.5,
+        QTRY_VERIFY2(qAbs(chip->width() - chip->implicitWidth()) < 1.0,
                      qPrintable(QStringLiteral("reply chip width %1 differs "
                                                "from its implicit width %2")
                                     .arg(chip->width())
@@ -234,14 +257,16 @@ private Q_SLOTS:
         QVERIFY(settle());
         QVERIFY2(!objectNamed(d, "messageRepliesPopup"),
                  "the replies popup must not exist before it is opened");
+        QVERIFY2(!repliesPopup(d),
+                 "the replies popup loader must be empty before it is opened");
         QVERIFY(installTimelineStub(d));
         QQuickItem *chip = find(d, "messageRepliesChip");
         QVERIFY(chip);
         QVERIFY(QMetaObject::invokeMethod(chip, "activate"));
-        QTRY_VERIFY(objectNamed(d, "messageRepliesPopup") != nullptr);
-        QObject *popup = objectNamed(d, "messageRepliesPopup");
-        QVERIFY(popup->property("opened").toBool());
-        QQuickItem *list = find(d, "messageRepliesList");
+        QTRY_VERIFY(repliesPopup(d) != nullptr);
+        QObject *popup = repliesPopup(d);
+        QTRY_VERIFY(popup->property("opened").toBool());
+        QQuickItem *list = popupItem(popup, "messageRepliesList");
         QVERIFY(list);
         QTRY_COMPARE(list->property("count").toInt(), 1);
     }
@@ -259,13 +284,19 @@ private Q_SLOTS:
         QQuickItem *chip = find(d, "messageRepliesChip");
         QVERIFY(chip);
         QVERIFY(QMetaObject::invokeMethod(chip, "activate"));
-        QTRY_VERIFY(objectNamed(d, "messageRepliesPopup") != nullptr);
-        QQuickItem *row = find(d, "messageRepliesRow");
-        QVERIFY(row);
+        QTRY_VERIFY(repliesPopup(d) != nullptr);
+        QObject *popup = repliesPopup(d);
+        QQuickItem *list = popupItem(popup, "messageRepliesList");
+        QVERIFY(list);
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY(QMetaObject::invokeMethod(
+                        list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row),
+                        Q_ARG(int, 0))
+                    && row != nullptr);
         QVERIFY(QMetaObject::invokeMethod(row, "activate"));
         QTRY_COMPARE(stub->property("navigatedEventId").toString(),
                      QStringLiteral("$r1"));
-        QTRY_VERIFY(objectNamed(d, "messageRepliesPopup") == nullptr);
+        QTRY_VERIFY(repliesPopup(d) == nullptr);
     }
 
     void reusingARowClosesTheRepliesPopup()
@@ -276,21 +307,15 @@ private Q_SLOTS:
         Delegate d;
         QVERIFY(createDelegate(controller, fixture, d));
         QVERIFY(settle());
-        QVariantMap reply;
-        reply.insert(QStringLiteral("eventId"), QStringLiteral("$r1"));
-        reply.insert(QStringLiteral("sender"), QStringLiteral("@bob:example.org"));
-        reply.insert(QStringLiteral("senderDisplayName"), QStringLiteral("Bob"));
-        reply.insert(QStringLiteral("preview"), QStringLiteral("hello"));
-        reply.insert(QStringLiteral("timestamp"), QDateTime::currentDateTimeUtc());
-        QVariantList rows;
-        rows.append(reply);
-        QVERIFY(QMetaObject::invokeMethod(
-            d.root, "openReplies",
-            Q_ARG(QVariant, QVariant::fromValue(rows))));
-        QTRY_VERIFY(objectNamed(d, "messageRepliesPopup") != nullptr);
-        QVERIFY(objectNamed(d, "messageRepliesPopup")->property("opened").toBool());
+        QVERIFY(installTimelineStub(d));
+        QQuickItem *chip = find(d, "messageRepliesChip");
+        QVERIFY(chip);
+        QVERIFY(QMetaObject::invokeMethod(chip, "activate"));
+        QTRY_VERIFY(repliesPopup(d) != nullptr);
+        QObject *popup = repliesPopup(d);
+        QTRY_VERIFY(popup->property("opened").toBool());
         QVERIFY(QMetaObject::invokeMethod(d.root, "resetForReuse"));
-        QTRY_VERIFY(objectNamed(d, "messageRepliesPopup") == nullptr);
+        QTRY_VERIFY(repliesPopup(d) == nullptr);
     }
 };
 

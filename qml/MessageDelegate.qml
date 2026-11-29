@@ -7858,6 +7858,7 @@ Item {
 
     Loader {
         id: repliesPopupLoader
+        objectName: "messageRepliesPopupLoader"
         active: false
         sourceComponent: Popup {
             id: repliesPopup
