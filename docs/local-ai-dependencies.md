@@ -29,7 +29,10 @@ Verification vocabulary used below:
 Each helper is planned as a native C++20 executable built with the pinned
 toolchain and statically linked against the engine and its non-system
 dependencies. The GUI process links none of them. The helper names and install paths are owned by
-`lai-1`/`lai-7`; this record fixes only what may be linked and loaded.
+`lai-1`/`lai-7`; this record fixes only what may be linked and loaded. Nix
+development lanes may use the pinned nixpkgs attributes for headers and link
+discovery; shipped helpers build the same source revisions with the flags in
+section 3, not the nixpkgs package outputs.
 
 ## 2. Pinned build environment
 
