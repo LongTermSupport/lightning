@@ -99,6 +99,33 @@ private Q_SLOTS:
         QCOMPARE(encodings(av1, true), QStringList{});
     }
 
+    void aMissingDecoderIsNotTheSameShapeAsAnUnsupportedCodec()
+    {
+        QCOMPARE(unsupportedVideoReason({"video/VP8"}, {"VP8"}, true),
+                 QString());
+        QCOMPARE(unsupportedVideoReason(
+                     {"video/H264"},
+                     {"VP8"}, true),
+                 QStringLiteral("missing_plugin"));
+        QCOMPARE(unsupportedVideoReason(
+                     {"video/VP9"},
+                     {"VP8"}, true),
+                 QStringLiteral("missing_plugin"));
+        QCOMPARE(unsupportedVideoReason(
+                     {"video/VP9"},
+                     {"VP8"}, false),
+                 QStringLiteral("unsupported_codec"));
+        QCOMPARE(unsupportedVideoReason(
+                     {"video/AV1"},
+                     {"VP8", "H264", "VP9"}, true),
+                 QStringLiteral("unsupported_codec"));
+        QCOMPARE(unsupportedVideoReason(
+                     {"video/AV1", "video/H264"},
+                     {"VP8"}, true),
+                 QStringLiteral("missing_plugin"));
+        QCOMPARE(unsupportedVideoReason({}, {"VP8"}, true), QString());
+    }
+
     void av1IsNeverOfferedEvenWithAWholeChain()
     {
         QCOMPARE(encodings({"rtpvp8depay", "vp8dec", "rtpav1depay", "dav1ddec",

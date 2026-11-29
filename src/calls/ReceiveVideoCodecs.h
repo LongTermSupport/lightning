@@ -98,6 +98,42 @@ inline QString unsupportedVideoCodec(const QStringList &mimes,
     return first;
 }
 
+/// The encodings this policy would accept if the runtime had every factory.
+inline QStringList policyVideoCodecs(bool encrypted)
+{
+    QStringList names{QStringLiteral("VP8"), QStringLiteral("H264")};
+    if (encrypted)
+        names << QStringLiteral("VP9");
+    return names;
+}
+
+/// Why none of a track's codecs can be received, else empty. A known codec
+/// missing from `receivable` is a build without its plugin; anything else,
+/// including AV1 and VP9 on an unencrypted call, is an unsupported shape.
+inline QString unsupportedVideoReason(const QStringList &mimes,
+                                      const QStringList &receivable,
+                                      bool encrypted)
+{
+    const QStringList policy = policyVideoCodecs(encrypted);
+    bool missingPlugin = false;
+    for (const QString &mime : mimes) {
+        const QString name = mime.section(QLatin1Char('/'), -1).toUpper();
+        if (name.isEmpty())
+            continue;
+        if (receivable.contains(name))
+            return {};
+        if (policy.contains(name))
+            missingPlugin = true;
+    }
+    if (missingPlugin)
+        return QStringLiteral("missing_plugin");
+    for (const QString &mime : mimes) {
+        if (!mime.section(QLatin1Char('/'), -1).isEmpty())
+            return QStringLiteral("unsupported_codec");
+    }
+    return {};
+}
+
 /// True when a VP9 RTP payload ends a spatial layer's frame (the E bit).
 inline bool vp9PayloadEndsFrame(const unsigned char *payload, qsizetype size)
 {
