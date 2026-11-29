@@ -135,14 +135,14 @@ Rectangle {
     // The height the body is drawn at, so a drag starts where the user sees it.
     readonly property real rootBodyDrawnHeight:
         Math.min(rootBodyContentHeight, rootBodyMaxHeight)
-    // The setting is global; a root too short to show growth must not lower it.
+    // An action that cannot show growth must not lower the global setting.
     function applyRootBodyHeight(px) {
         if (height <= 0)
             return
         var low = Math.min(AppTheme.scaled(120), rootBodyReplyBound)
         var wanted = Math.max(low, Math.min(px, rootBodyReplyBound))
         var share = Math.round(wanted / height * 1000)
-        if (px >= rootBodyContentHeight)
+        if (px >= rootBodyHeightCeiling)
             share = Math.max(share, app.settings.threadRootBodyHeight)
         app.settings.threadRootBodyHeight = share
     }

@@ -1659,6 +1659,82 @@ private Q_SLOTS:
         QCOMPARE(storedShare(), 400);
     }
 
+    void anEnlargeAtTheReplyBoundKeepsTheStoredShare()
+    {
+        QSettings().remove(QStringLiteral("timeline/threadRootBodyHeight"));
+        QSettings().remove(QStringLiteral("timeline/threadRootCollapsed"));
+        AppController controller(AppController::MockBackend);
+        QVERIFY(login(controller));
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        const auto restore = qScopeGuard([&] {
+            QSettings().remove(QStringLiteral("timeline/threadRootBodyHeight"));
+        });
+
+        const QString rootId = firstThreadRootId(*mock, kGeneral);
+        QVERIFY(!rootId.isEmpty());
+        const auto events = mock->timeline(kGeneral);
+        int rootIndex = -1;
+        for (int i = 0; i < events.size(); ++i)
+            if (events.at(i).eventId == rootId)
+                rootIndex = i;
+        QVERIFY(rootIndex >= 0);
+        TimelineEvent rootEvent = events.at(rootIndex);
+        QStringList lines;
+        for (int i = 1; i <= 60; ++i)
+            lines << QStringLiteral("line%1 of a very long root").arg(i);
+        rootEvent.body = lines.join(QLatin1Char('\n'));
+        mock->changeEventAtForTest(kGeneral, rootIndex, rootEvent);
+        controller.settings()->setProperty("threadRootBodyHeight", 800);
+        controller.thread()->openThread(kGeneral, rootId);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.thread()->state(),
+                                  ThreadController::Ready, kSignalTimeoutMs);
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QSignalSpy createdSpy(&engine, &QQmlApplicationEngine::objectCreated);
+        engine.loadFromModule(QStringLiteral("MatrixClient"),
+                              QStringLiteral("ThreadPanel"));
+        if (createdSpy.isEmpty())
+            QVERIFY(createdSpy.wait(kSignalTimeoutMs));
+        auto *root = qobject_cast<QQuickItem *>(
+            createdSpy.at(0).at(0).value<QObject *>());
+        QVERIFY(root != nullptr);
+        QQuickWindow window;
+        window.resize(340, 700);
+        root->setParentItem(window.contentItem());
+        root->setSize(QSizeF(window.width(), window.height()));
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window, kSignalTimeoutMs));
+
+        auto *handle = root->findChild<QQuickItem *>(
+            QStringLiteral("threadRootResizeHandle"));
+        auto *scroll = root->findChild<QQuickItem *>(
+            QStringLiteral("threadRootBodyScroll"));
+        QVERIFY2(handle && scroll, "the thread root has no resize separator");
+        QTRY_VERIFY(handle->isVisible());
+        auto *theme = engine.singletonInstance<QObject *>(
+            QStringLiteral("MatrixClient"), QStringLiteral("AppTheme"));
+        QVERIFY2(theme, "no AppTheme singleton — this case cannot reach the "
+                        "interface scale the bounds are computed at");
+        const qreal scale = theme->property("textScale").toReal()
+                            * theme->property("uiFontOptical").toReal();
+        const qreal replyBound = qMax(qreal(60) * scale, qreal(700) - 260 * scale);
+        QTRY_VERIFY2(qAbs(scroll->height() - replyBound) <= 1.5,
+                     qPrintable(QStringLiteral("the body is drawn at %1 px, not the "
+                                               "%2 px reply bound")
+                                    .arg(scroll->height()).arg(replyBound)));
+
+        // Key_Up at the reply bound cannot show growth, so the 800 share stays.
+        handle->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(&window, Qt::Key_Up);
+        QTRY_COMPARE(controller.settings()->property("threadRootBodyHeight").toInt(),
+                     800);
+        QVERIFY2(qAbs(scroll->height() - replyBound) <= 1.5,
+                 qPrintable(QStringLiteral("the body moved to %1 px from the %2 px bound")
+                                .arg(scroll->height()).arg(replyBound)));
+    }
+
 private:
     QTemporaryDir m_configHome;
     QTemporaryDir m_dataHome;
