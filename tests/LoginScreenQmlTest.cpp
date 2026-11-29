@@ -1121,14 +1121,26 @@ private slots:
         QVERIFY(row);
         (void)placed(headline);
         QTRY_VERIFY(column->width() > 0 && row->width() > 0);
+        QQmlExpression applied(qmlContext(m_root), nullptr,
+                               QStringLiteral("AppTheme.textScale"));
+        QCOMPARE(applied.evaluate().toReal(), 1.5);
 
         QVERIFY2(row->width() <= column->width() + 0.5,
                  qPrintable(QStringLiteral("the waiting row is %1 px in a %2 px column")
                                 .arg(row->width()).arg(column->width())));
+        QVERIFY2(headline->width() <= column->width() - 24 + 0.5,
+                 qPrintable(QStringLiteral("the waiting message is %1 px beside the "
+                                           "indicator in a %2 px column")
+                                .arg(headline->width()).arg(column->width())));
         QVERIFY2(headline->property("contentWidth").toReal() <= headline->width() + 0.5,
                  qPrintable(QStringLiteral("the waiting message needs %1 px in %2 px")
                                 .arg(headline->property("contentWidth").toReal())
                                 .arg(headline->width())));
+        const QPointF headlineRight =
+            headline->mapToItem(column, QPointF(headline->width(), 0));
+        QVERIFY2(headlineRight.x() <= column->width() + 0.5,
+                 qPrintable(QStringLiteral("the waiting message ends at %1 px in a %2 px column")
+                                .arg(headlineRight.x()).arg(column->width())));
 
         QQuickItem *cancel = find(QStringLiteral("browserLoginCancelButton"));
         QVERIFY(cancel && effectivelyVisible(cancel));
