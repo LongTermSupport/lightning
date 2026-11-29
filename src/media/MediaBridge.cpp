@@ -621,6 +621,7 @@ QString MediaBridge::animatedSource(const QString &mediaKey, bool speculative)
         request.mediaKey = mediaKey;
         request.kind = 0;
         request.priority = 3;
+        request.speculative = speculative;
         dispatch(request);
     } else if (!speculative) {
         promoteQueuedRequest(cacheKey, 3, 0);
@@ -1435,31 +1436,27 @@ int MediaBridge::heavyInflightCount() const
 
 bool MediaBridge::isInteractiveRequest(const Pending &request)
 {
-    return !request.speculative
-        && (request.priority == 2 || request.saveRequest);
-}
-
-int MediaBridge::interactiveInflightCount() const
-{
-    int interactive = 0;
-    for (const Pending &p : m_inflight) {
-        if (isInteractiveRequest(p))
-            ++interactive;
-    }
-    return interactive;
+    return !request.speculative && request.priority != 1;
 }
 
 bool MediaBridge::canDispatch(const Pending &request) const
 {
     if (request.speculative && !m_prefetchAllowed)
         return false;
-    if (request.priority >= 2 && heavyInflightCount() >= m_maxHeavyConcurrent)
+    const bool interactive = isInteractiveRequest(request);
+    const int totalLimit = interactive
+        ? m_maxConcurrent
+        : qMax(0, m_maxConcurrent - kInteractiveReserve);
+    if (m_inflight.size() >= totalLimit)
         return false;
-    int limit = m_maxConcurrent;
-    if (isInteractiveRequest(request) && m_inflight.size() >= limit
-        && interactiveInflightCount() == 0)
-        limit += kInteractiveReserve;
-    return m_inflight.size() < limit;
+    if (request.priority >= 2) {
+        const int heavyLimit = interactive
+            ? m_maxHeavyConcurrent
+            : qMax(0, m_maxHeavyConcurrent - kInteractiveReserve);
+        if (heavyInflightCount() >= heavyLimit)
+            return false;
+    }
+    return true;
 }
 
 void MediaBridge::dispatch(const Pending &request)
@@ -1605,8 +1602,7 @@ quint64 MediaBridge::dispatchLinkMedia(Pending &request)
 
 void MediaBridge::pump()
 {
-    while (!m_queue.isEmpty()
-           && m_inflight.size() < m_maxConcurrent + kInteractiveReserve) {
+    while (!m_queue.isEmpty() && m_inflight.size() < m_maxConcurrent) {
         const qint64 now = m_failureClock.elapsed();
         int chosen = -1;
         int oldest = -1;

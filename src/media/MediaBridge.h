@@ -84,7 +84,7 @@ public:
     // The admission ceilings ResourcePolicy's idle defaults must match.
     static constexpr int maxConcurrent() { return kMaxConcurrent; }
     static constexpr int maxHeavyConcurrent() { return kMaxHeavyConcurrent; }
-    // Interactive work may use one slot beyond the ceiling while chrome holds it.
+    // Chrome and speculative work leave one total and heavy slot for interactive work.
     void setAdmissionLimits(int max, int heavy, bool prefetchAllowed);
     // fetchMxcThumbnail(mxc, 0, kMotionProbeHeight) asks Rust for the original
     // under the motion-probe size class (rust/src/rooms.rs mxc_fetch_cap).
@@ -255,7 +255,6 @@ private:
     void pump();
     bool canDispatch(const Pending &request) const;
     static bool isInteractiveRequest(const Pending &request);
-    int interactiveInflightCount() const;
     bool alreadyPending(const QString &cacheKey) const;
     void promoteQueuedRequest(const QString &cacheKey, int priority,
                               int timeoutClass);
