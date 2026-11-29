@@ -34,12 +34,7 @@ public:
         bool operator==(const Workspace &) const = default;
     };
 
-    struct LoadResult {
-        WorkspaceSet set;
-        bool usable = false;
-        bool newer = false;
-        bool damaged = false;
-    };
+    struct LoadResult;
 
     static WorkspaceSet defaultFor(const QString &lastOpenedRoom);
     static LoadResult fromJson(const QByteArray &json,
@@ -88,6 +83,13 @@ private:
 
     QList<Workspace> m_workspaces;
     QString m_active;
+};
+
+struct WorkspaceSet::LoadResult {
+    WorkspaceSet set;
+    bool usable = false;
+    bool newer = false;
+    bool damaged = false;
 };
 
 }
