@@ -6089,6 +6089,11 @@ mod tests {
         )
         .await;
         assert!(result.is_err(), "a forbidden endpoint is not a fallback cue");
+        assert!(requested(&server, STABLE_PATH));
+        assert!(
+            format!("{:?}", result.err().expect("a forbidden endpoint must fail"))
+                .contains("forbidden")
+        );
         assert!(!requested(&server, WELL_KNOWN_PATH));
     }
 
@@ -6111,6 +6116,11 @@ mod tests {
         )
         .await;
         assert!(result.is_err(), "a rate limit is not a fallback cue");
+        assert!(requested(&server, STABLE_PATH));
+        assert!(
+            format!("{:?}", result.err().expect("a rate limit must fail"))
+                .contains("rate_limited")
+        );
         assert!(!requested(&server, WELL_KNOWN_PATH));
     }
 
@@ -6130,6 +6140,11 @@ mod tests {
         )
         .await;
         assert!(result.is_err(), "invalid JSON is not a fallback cue");
+        assert!(requested(&server, STABLE_PATH));
+        assert!(
+            format!("{:?}", result.err().expect("invalid JSON must fail"))
+                .contains("invalid")
+        );
         assert!(!requested(&server, WELL_KNOWN_PATH));
     }
 
@@ -6153,6 +6168,11 @@ mod tests {
         )
         .await;
         assert!(result.is_err(), "an oversized body is not a fallback cue");
+        assert!(requested(&server, STABLE_PATH));
+        assert!(
+            format!("{:?}", result.err().expect("an oversized body must fail"))
+                .contains("invalid")
+        );
         assert!(!requested(&server, WELL_KNOWN_PATH));
     }
 
@@ -6206,6 +6226,7 @@ mod tests {
         )
         .await
         .expect("the endpoint answer is accepted");
+        assert!(requested(&server, STABLE_PATH));
         assert!(
             service_urls(&answer).is_empty(),
             "a private focus URL must never be advertised"
