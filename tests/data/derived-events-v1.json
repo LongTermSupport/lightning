@@ -1652,7 +1652,7 @@
         "type": "m.room.message",
         "room_id": "!history:localhost",
         "sender": "@owner:localhost",
-        "event_id": "$delayed",
+        "event_id": "$original",
         "origin_server_ts": 10,
         "content": {
           "msgtype": "m.text",

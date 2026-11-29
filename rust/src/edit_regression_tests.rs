@@ -622,6 +622,10 @@ async fn a_delayed_room_key_reveals_the_corpus_original_under_the_same_id() {
     let body = expected["body"].as_str().unwrap();
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
+    let room = matrix_sdk::ruma::RoomId::parse(FIXTURE_ROOM).unwrap();
+    let encryption = server.mock_room_state_encryption();
+    let _scope = encryption.encrypted().mount_as_scoped().await;
+    server.sync_joined_room(&client, &room).await;
     client
         .encryption()
         .wait_for_e2ee_initialization_tasks()
@@ -629,7 +633,6 @@ async fn a_delayed_room_key_reveals_the_corpus_original_under_the_same_id() {
     client.event_cache().subscribe().unwrap();
     let receiver = client.olm_machine_for_testing().await;
     let receiver = receiver.as_ref().unwrap();
-    let room = matrix_sdk::ruma::RoomId::parse(FIXTURE_ROOM).unwrap();
     let sender =
         OlmMachine::new(user_id!("@owner:localhost"), device_id!("DELAYED")).await;
     sender
@@ -644,8 +647,8 @@ async fn a_delayed_room_key_reveals_the_corpus_original_under_the_same_id() {
     let mut wire = original.clone();
     wire["type"] = json!("m.room.encrypted");
     wire["content"] = serde_json::from_str(encrypted.content.json().get()).unwrap();
-    sync_room(&client, FIXTURE_ROOM, vec![wire], "1").await;
     let timeline = build_in_room(&client, FIXTURE_ROOM).await;
+    sync_room(&client, FIXTURE_ROOM, vec![wire], "1").await;
     let deadline = Instant::now() + Duration::from_secs(5);
     let placeholder = loop {
         let row = row(&timeline, ORIGINAL).await;
