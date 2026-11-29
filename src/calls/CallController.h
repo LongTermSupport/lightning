@@ -28,6 +28,7 @@ class CallController : public QObject
     Q_PROPERTY(QString callerDisplayName READ callerDisplayName
                    NOTIFY callerDisplayNameChanged)
     Q_PROPERTY(QString activeCallId READ activeCallId NOTIFY stateChanged)
+    Q_PROPERTY(int endReason READ endReasonInt NOTIFY endReasonChanged)
     Q_PROPERTY(bool mediaBackendAvailable READ mediaBackendAvailable
                    NOTIFY mediaBackendAvailableChanged)
     Q_PROPERTY(bool muteControlAvailable READ muteControlAvailable
@@ -47,6 +48,9 @@ class CallController : public QObject
 public:
     enum class State { Idle, Inviting, Ringing, Connecting, Active, Ended };
     Q_ENUM(State)
+
+    enum class Direction { None, Outbound, Inbound };
+    Q_ENUM(Direction)
 
     enum class EndReason {
         None,
@@ -79,6 +83,7 @@ public:
         return m_state == State::Ringing && m_session.rtc;
     }
     EndReason endReason() const { return m_endReason; }
+    int endReasonInt() const { return static_cast<int>(m_endReason); }
     QString activeRoomId() const;
     QString activeCallId() const;
     QString activeSenderId() const;
@@ -165,6 +170,7 @@ Q_SIGNALS:
     void audioStateChanged();
     void videoStateChanged();
     void stateChanged();
+    void endReasonChanged();
     void cameraFailed(const QString &category);
     void mediaFailureEnded(const QString &category, bool wasActive);
     void callerDisplayNameChanged();
@@ -173,13 +179,14 @@ Q_SIGNALS:
                              const QString &senderId, qint64 remainingMs);
     void incomingCallEnded(const QString &roomId, const QString &callId,
                            int reason, bool missed);
+    void callEnded(quint64 accountGeneration, quint64 callGeneration,
+                   const QString &roomId, const QString &callId,
+                   int direction, int reason, bool wasActive);
     void callStartedNotice(const QString &roomId, const QString &eventId,
                            const QString &senderId, qint64 remainingMs);
     void sendFailed(const QString &category);
 
 private:
-    enum class Direction { None, Outbound, Inbound };
-
     struct Session {
         QString roomId;
         QString callId;
@@ -190,6 +197,9 @@ private:
         QString inviteEventId;
         QString invitee;
         Direction direction = Direction::None;
+        quint64 accountGeneration = 0;
+        quint64 callGeneration = 0;
+        bool reachedActive = false;
         bool rtc = false;
         bool video = false;
         bool cameraOnAnswer = false;
@@ -257,6 +267,8 @@ private:
     bool fromExpectedPeer(const CallSignal &signal) const;
     bool recentlyEnded(const QString &callId) const;
     void rememberEnded(const QString &callId);
+    void beginSession(Session &session);
+    void setEndReason(EndReason reason);
     void endSession(EndReason reason);
     void setState(State state);
     void armLifetimeTimer(qint64 remainingMs);
@@ -271,6 +283,8 @@ private:
     QPointer<CallMediaBackend> m_mediaBackend;
     State m_state = State::Idle;
     EndReason m_endReason = EndReason::None;
+    quint64 m_accountGeneration = 0;
+    quint64 m_callGeneration = 0;
     Session m_session;
     QTimer m_lifetimeTimer;
     QTimer m_turnWaitTimer;

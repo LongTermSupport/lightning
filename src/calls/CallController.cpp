@@ -84,6 +84,7 @@ void CallController::setClient(MatrixClient *client)
     if (m_client) {
         disconnect(m_client, nullptr, this, nullptr);
     }
+    ++m_accountGeneration;
     m_client = client;
     m_turnOp = 0;
     m_turnExpiryMs = 0;
@@ -614,9 +615,10 @@ bool CallController::placeCall(const QString &roomId, const QString &invitee,
     session.mediaWaitingForTurn = true;
     session.invitee = invitee;
     session.remoteUserId = invitee;
+    beginSession(session);
     m_session = session;
     m_busyRejectsThisSession = 0;
-    m_endReason = EndReason::None;
+    setEndReason(EndReason::None);
     setState(State::Inviting);
     requestTurnServersIfStale();
     armLifetimeTimer(kMediaProductionTimeoutMs);
@@ -714,9 +716,10 @@ bool CallController::placeCallWithOffer(const QString &roomId,
     }
     trackOp(opId, session.callId);
     session.inviteDispatched = true;
+    beginSession(session);
     m_session = session;
     m_busyRejectsThisSession = 0;
-    m_endReason = EndReason::None;
+    setEndReason(EndReason::None);
     setState(State::Inviting);
     armLifetimeTimer(lifetime);
     qCInfo(lcCalls) << "outbound call invite dispatched call_id="
@@ -929,9 +932,10 @@ void CallController::onLoggedOut()
         endSession(EndReason::SessionLost);
     else {
         m_session = Session();
-        m_endReason = EndReason::None;
+        setEndReason(EndReason::None);
         setState(State::Idle);
     }
+    ++m_accountGeneration;
     m_recentEnded.clear();
     m_recentNotices.clear();
 }
@@ -1016,9 +1020,10 @@ void CallController::handleInvite(const CallSignal &signal)
     session.video = signal.hasVideo && videoSupported();
     session.remoteAudioMuted = signal.remoteAudioMuted;
     session.remoteVideoMuted = signal.remoteVideoMuted;
+    beginSession(session);
     m_session = session;
     m_busyRejectsThisSession = 0;
-    m_endReason = EndReason::None;
+    setEndReason(EndReason::None);
     setState(State::Ringing);
     Q_EMIT videoStateChanged();
     armLifetimeTimer(remaining);
@@ -1227,9 +1232,10 @@ void CallController::handleRtcNotification(const CallSignal &signal)
         : (signal.senderTs > 0 ? signal.senderTs
                                : QDateTime::currentMSecsSinceEpoch());
     session.ringDeadlineMs = QDateTime::currentMSecsSinceEpoch() + remaining;
+    beginSession(session);
     m_session = session;
     m_busyRejectsThisSession = 0;
-    m_endReason = EndReason::None;
+    setEndReason(EndReason::None);
     setState(State::Ringing);
     armLifetimeTimer(remaining);
     Q_EMIT incomingCallStarted(signal.roomId, session.callId, signal.sender,
@@ -1298,6 +1304,7 @@ void CallController::onMediaConnected(const QString &callId)
     if (m_state != State::Connecting || callId != m_session.callId)
         return;
     m_lifetimeTimer.stop();
+    m_session.reachedActive = true;
     setState(State::Active);
     applyAudioStateToBackend();
 }
@@ -1404,6 +1411,20 @@ void CallController::rememberEnded(const QString &callId)
         m_recentEnded.removeFirst();
 }
 
+void CallController::beginSession(Session &session)
+{
+    session.accountGeneration = m_accountGeneration;
+    session.callGeneration = ++m_callGeneration;
+}
+
+void CallController::setEndReason(EndReason reason)
+{
+    if (m_endReason == reason)
+        return;
+    m_endReason = reason;
+    Q_EMIT endReasonChanged();
+}
+
 void CallController::endSession(EndReason reason)
 {
     if (!sessionLive())
@@ -1416,6 +1437,10 @@ void CallController::endSession(EndReason reason)
     rememberEnded(m_session.callId);
     const QString callId = m_session.callId;
     const QString roomId = m_session.roomId;
+    const quint64 accountGeneration = m_session.accountGeneration;
+    const quint64 callGeneration = m_session.callGeneration;
+    const int direction = static_cast<int>(m_session.direction);
+    const bool wasActive = m_session.reachedActive || m_state == State::Active;
     const bool wasInbound = m_session.direction == Direction::Inbound;
     const bool missed = wasInbound && m_state == State::Ringing
         && isMissedCallReason(reason);
@@ -1426,13 +1451,15 @@ void CallController::endSession(EndReason reason)
     m_gatheringComplete = false;
     if (m_mediaBackend)
         m_mediaBackend->close(callId);
-    m_endReason = reason;
+    setEndReason(reason);
     m_cameraOn = false;
     setState(State::Ended);
     Q_EMIT videoStateChanged();
     if (wasInbound)
         Q_EMIT incomingCallEnded(roomId, callId, static_cast<int>(reason),
                                  missed);
+    Q_EMIT callEnded(accountGeneration, callGeneration, roomId, callId,
+                     direction, static_cast<int>(reason), wasActive);
     qCInfo(lcCalls) << "call ended reason=" << static_cast<int>(reason);
 }
 
