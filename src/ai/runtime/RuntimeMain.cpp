@@ -13,6 +13,8 @@
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#else
+#include <unistd.h>
 #endif
 
 namespace lightning::ai::runtime {
@@ -91,8 +93,14 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
     char buffer[64 * 1024];
 
     while (true) {
-        const size_t got = std::fread(buffer, 1, sizeof(buffer), stdin);
-        if (got == 0)
+        // read(2), not fread: stdio keeps reading a pipe until the full
+        // buffer is filled, so a request would sit unprocessed.
+#ifdef _WIN32
+        const int got = _read(_fileno(stdin), buffer, int(sizeof(buffer)));
+#else
+        const ssize_t got = ::read(STDIN_FILENO, buffer, sizeof(buffer));
+#endif
+        if (got <= 0)
             break;
         reader.feed(QByteArray(buffer, int(got)));
 
