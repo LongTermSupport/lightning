@@ -25,6 +25,73 @@ check "an equal minos fits the floor" 26.0 26.0 ok
 check "a patch-newer minos is flagged" 26.0 26.0.1 flagged
 check "a newer minos is flagged" 26.0 27.0 flagged
 
+# One artifact listing, as `otool -l -arch all` prints it; the fixture names
+# the slice so a failure can be traced to the bundled file.
+LISTING_LABEL="Lightning.app/Contents/Frameworks/Sample.framework/Versions/A/Sample"
+listing_case() {
+    local desc="$1" floor="$2" want_rc="$3" needle="$4" listing="$5" rc out
+    out="$(macos_floor_listing_violations "$floor" "$LISTING_LABEL" \
+               <<<"$listing" 2>&1)" && rc=0 || rc=$?
+    if [[ "$rc" == "$want_rc" && "$out" == *"$needle"* ]]; then
+        printf '  ok: %s\n' "$desc"
+    else
+        printf '  FAIL: %s (rc %s wanted %s, output: %s)\n' \
+            "$desc" "$rc" "$want_rc" "$out" >&2
+        failures=$((failures + 1))
+    fi
+}
+
+listing_case "a slice within the floor passes" 26.0 0 "" '
+cmd LC_BUILD_VERSION
+cmdsize 32
+platform 1
+minos 14.0
+sdk 14.0'
+
+listing_case "a legacy LC_VERSION_MIN_MACOSX within the floor passes" 26.0 0 "" '
+cmd LC_VERSION_MIN_MACOSX
+cmdsize 16
+version 10.13
+sdk 10.13'
+
+listing_case "a legacy hex version within the floor passes" 26.0 0 "" '
+cmd LC_VERSION_MIN_MACOSX
+cmdsize 16
+version 0x000e0000
+sdk 0x000e0000'
+
+listing_case "an over-floor legacy slice is flagged" 26.0 1 "27.0" '
+cmd LC_VERSION_MIN_MACOSX
+cmdsize 16
+version 27.0
+sdk 27.0'
+
+listing_case "an over-floor legacy hex slice is flagged" 26.0 1 "27.0.0" '
+cmd LC_VERSION_MIN_MACOSX
+cmdsize 16
+version 0x001b0000
+sdk 0x001b0000'
+
+listing_case "a universal binary with a higher later slice is flagged" 26.0 1 "27.0" '
+Lightning.app/Contents/Frameworks/Sample (architecture arm64):
+cmd LC_BUILD_VERSION
+cmdsize 32
+platform 1
+minos 14.0
+sdk 14.0
+Lightning.app/Contents/Frameworks/Sample (architecture x86_64):
+cmd LC_BUILD_VERSION
+cmdsize 32
+platform 1
+minos 27.0
+sdk 27.0'
+
+listing_case "an unreadable artifact names its path" 26.0 2 "$LISTING_LABEL" '
+Mach header
+     magic  cputype cpusubtype  caps    filetype ncmds sizeofcmds      flags'
+
+listing_case "an empty listing names its path" 26.0 2 "$LISTING_LABEL" ''
+
 if (( failures > 0 )); then
     printf '%d deployment-floor comparisons wrong\n' "$failures" >&2
     exit 1

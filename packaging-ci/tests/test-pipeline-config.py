@@ -1161,15 +1161,21 @@ check("Lightning-GPL-3.0.txt" in _macos_validator,
       "the macOS validator asserts the GPL-3 text is in the BUNDLE")
 check("gst-plugins-good-1.0" in _macos_validator,
       "the macOS validator asserts the gst-plugins-good licence is in the BUNDLE")
-for _needle in ("LC_BUILD_VERSION", "LSMinimumSystemVersion",
-                "declared deployment floor"):
+for _needle in ("LSMinimumSystemVersion", "-arch all",
+                "cannot inspect its macOS deployment statement"):
     check(_needle in _macos_validator,
-          f"the macOS validator lost the bundled-minos audit ({_needle})")
-check("minos_fits_floor" in _macos_validator,
+          f"the macOS validator lost part of the bundled-minos audit ({_needle})")
+check("macos_floor_listing_violations" in _macos_validator,
       "the macOS validator uses the shared deployment-floor comparison")
 _floor_helper = _strip_shell_comments(_read("scripts", "macos-floor.sh"))
-check("minos_fits_floor()" in _floor_helper,
-      "the deployment-floor comparison stays in a helper the test can run")
+for _needle in ("LC_BUILD_VERSION", "LC_VERSION_MIN_MACOSX",
+                "minos_fits_floor()", "macos_floor_listing_violations()"):
+    check(_needle in _floor_helper,
+          f"the deployment-floor helper lost {_needle}, which its test runs")
+check("MACOS_DEPLOYMENT_FLOOR" in _macos_build,
+      "build-macos.sh accepts an agreed older deployment floor")
+check("supply a Qt closure built for that floor" in _macos_build,
+      "build-macos.sh refuses a Qt closure newer than the pinned floor")
 check("test-macos-floor.sh" in _read(".gitlab-ci.yml"),
       "config-tests runs the deployment-floor comparison test")
 

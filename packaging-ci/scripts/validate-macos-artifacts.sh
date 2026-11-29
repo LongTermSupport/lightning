@@ -63,26 +63,29 @@ printf '  bundle: %s %s\n' "$BUNDLE_ID" "$BUNDLE_VERSION"
 FLOOR="$(plist_get LSMinimumSystemVersion || true)"
 [[ -n "$FLOOR" ]] || die "no LSMinimumSystemVersion to audit against"
 over_floor=0
+unreadable=0
 while IFS= read -r macho; do
     file -b "$macho" 2>/dev/null | grep -q 'Mach-O' || continue
-    # `|| true`: a Mach-O without LC_BUILD_VERSION (older SDK) makes grep
-    # return 1 under pipefail; such a binary makes no newer-floor claim.
-    minos="$(otool -l "$macho" 2>/dev/null \
-        | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')" || true
-    [[ -n "$minos" ]] || continue
-    if ! minos_fits_floor "$FLOOR" "$minos"; then
-        printf '  built for a newer macOS than LSMinimumSystemVersion %s: ' \
-            "$FLOOR" >&2
-        printf '%s (minos %s)\n' "${macho#"$APP_DIR"/}" "$minos" >&2
+    relative="${macho#"$APP_DIR"/}"
+    # Every slice: `-arch all` lists the load commands of each architecture in
+    # a universal binary, not only the host's.
+    listing="$(otool -l -arch all "$macho" 2>/dev/null)" || listing=""
+    rc=0
+    macos_floor_listing_violations "$FLOOR" "$relative" <<<"$listing" || rc=$?
+    if (( rc == 1 )); then
         over_floor=$((over_floor + 1))
+    elif (( rc != 0 )); then
+        printf '  %s: cannot inspect its macOS deployment statement\n' \
+            "$relative" >&2
+        unreadable=$((unreadable + 1))
     fi
 done < <(find "$APP_DIR" -type f 2>/dev/null)
-if (( over_floor > 0 )); then
-    printf '  FAIL: %d bundled binaries exceed the declared deployment floor\n' \
-        "$over_floor" >&2
+if (( over_floor > 0 || unreadable > 0 )); then
+    printf '  FAIL: %d bundled binaries exceed the %s floor, %d cannot be inspected\n' \
+        "$over_floor" "$FLOOR" "$unreadable" >&2
     failures=$((failures + 1))
 else
-    printf '  ok: every bundled Mach-O is within the declared deployment floor\n'
+    printf '  ok: every bundled Mach-O slice is within the %s floor\n' "$FLOOR"
 fi
 
 # --- architecture ------------------------------------------------------------

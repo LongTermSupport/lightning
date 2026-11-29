@@ -146,6 +146,28 @@ tracks whatever macOS the build machine runs. Supporting genuinely older macOS
 would mean supplying a Qt built against an older SDK (the official Qt installer
 rather than Homebrew), not lowering this number.
 
+`MACOS_DEPLOYMENT_FLOOR` pins that agreed older floor. When it is set, the
+build uses it for `CMAKE_OSX_DEPLOYMENT_TARGET`, `MACOSX_DEPLOYMENT_TARGET` and
+`LSMinimumSystemVersion`, and fails if any linked Qt framework's `minos` is
+newer — so a closure that cannot honour the floor fails at configure time
+instead of producing a false compatibility claim. Setting it without a matching
+closure is therefore a build error, by design.
+
+`validate-macos-artifacts.sh` then audits the assembled bundle against
+`LSMinimumSystemVersion`: every Mach-O's macOS slices are read with
+`otool -l -arch all` (both `LC_BUILD_VERSION` `minos` and legacy
+`LC_VERSION_MIN_MACOSX` `version`), a slice newer than the floor fails the
+bundle, and a Mach-O whose floor cannot be read is a failure named by its
+bundle-relative path, not a skip. This audit is independent of how the floor was
+chosen and lands with the validator.
+
+Open acceptance items for an older floor (need the release owner/coordinator to
+agree the floor and supply the closure):
+
+- a Qt (and GStreamer) closure whose Mach-O `minos` is at most the agreed floor;
+- a `MACOS_DEPLOYMENT_FLOOR` build on Apple hardware using that closure;
+- the resulting bundle exercised on the oldest supported macOS.
+
 ## Apple framework linking
 
 The build passes `-framework Security -framework CoreFoundation` via
