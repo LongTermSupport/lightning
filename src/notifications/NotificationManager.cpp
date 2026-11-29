@@ -147,7 +147,7 @@ bool passesContextGates(const TimelineEvent &event,
     if (event.backlog || event.redacted)
         return false;
     if (context.roomMode == NotificationManager::Muted
-        || context.senderIsIgnored)
+        || context.senderIsIgnored || context.senderMuted)
         return false;
     if (event.isVirtual() || event.type == TimelineEvent::StateChange
         || event.type == TimelineEvent::CallEvent)
@@ -370,6 +370,8 @@ NotificationManager::decide(const TimelineEvent &event, const Context &context)
     if (context.roomMode == Muted)
         return decision;
     if (context.senderIsIgnored)
+        return decision;
+    if (context.senderMuted)
         return decision;
     if (event.isVirtual() || event.type == TimelineEvent::StateChange
         || event.type == TimelineEvent::CallEvent)

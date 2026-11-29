@@ -779,6 +779,23 @@ ApplicationWindow {
             onTriggered: infoToast.visible = false
         }
     }
+    ThemeToast {
+        id: organizationUndoToast
+        objectName: "organizationUndoToast"
+        parent: Overlay.overlay
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: AppTheme.spacing16
+        z: 1000
+        onActionTriggered: if (app.organizationUndo) app.organizationUndo.undo()
+    }
+    Connections {
+        target: app.organizationUndo
+        function onUndoOffered(label) {
+            organizationUndoToast.show(label, qsTr("Undo"))
+        }
+        function onCleared() { organizationUndoToast.dismiss() }
+    }
     Connections {
         target: app
         function onNoticeReported(message) { infoToast.show(message) }

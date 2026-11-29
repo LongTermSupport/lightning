@@ -31,6 +31,12 @@ pub(crate) fn session_row_trusted(
     }
 }
 
+/// True only when an `enable` error is known to precede every remote change,
+/// so the interrupted-setup marker does not have to outlive it.
+pub(crate) fn setup_failed_before_change(err: &RecoveryError) -> bool {
+    matches!(err, RecoveryError::BackupExistsOnServer)
+}
+
 pub(crate) fn classify_recover_error(err: &RecoveryError) -> &'static str {
     match err {
         RecoveryError::SecretStorage(err) => classify_secret_storage_error(err),
@@ -138,6 +144,15 @@ impl SetupMarker {
             let _ = std::fs::remove_file(path);
         }
         self.finished = true;
+    }
+
+    /// Clear the marker only when the action completed. An error can follow a
+    /// committed remote change whose key was never shown, so it stays
+    /// reportable at the next start instead.
+    pub(crate) fn finish_on(self, succeeded: bool) {
+        if succeeded {
+            self.finish();
+        }
     }
 }
 
@@ -290,6 +305,36 @@ mod tests {
         assert_eq!(recover_outcome(true, false), "ok");
         assert_eq!(recover_outcome(false, true), "ok_no_backup");
         assert_eq!(recover_outcome(false, false), "nothing_restored");
+    }
+
+    #[test]
+    fn a_failed_setup_keeps_the_marker_and_a_successful_one_clears_it() {
+        let dir = std::env::temp_dir().join(format!(
+            "lightning-recovery-marker-outcome-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = dir.as_path();
+        let bridge = next_bridge_id();
+
+        SetupMarker::start(store).finish_on(false);
+        assert!(
+            interrupted_setup_to_report(store, bridge, 1),
+            "an error after the key is minted must stay reportable"
+        );
+        acknowledge_interrupted_setup(store);
+
+        SetupMarker::start(store).finish_on(true);
+        assert!(
+            !interrupted_setup_to_report(store, bridge, 2),
+            "a completed setup must clear the marker"
+        );
+        assert!(setup_failed_before_change(&RecoveryError::BackupExistsOnServer));
+        assert!(!setup_failed_before_change(&RecoveryError::Sdk(
+            matrix_sdk::Error::AuthenticationRequired
+        )));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

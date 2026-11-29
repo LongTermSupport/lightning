@@ -538,19 +538,25 @@ void TimelineModel::setProfileResolver(UserProfileResolver *resolver)
                     refreshStaleMentionRows();
                     refreshReceiptReader(userId);
                     for (int row = 0; row < m_events.size(); ++row) {
-                        if (m_events.at(row).sender == userId) {
-                            const QModelIndex idx = index(row);
-                            Q_EMIT dataChanged(idx, idx,
-                                               { SenderDisplayNameRole,
-                                                 SenderInitialsRole });
-                        }
-                        for (const auto &reaction : m_events.at(row).reactions) {
+                        const auto &event = m_events.at(row);
+                        QList<int> roles;
+                        if (event.sender == userId)
+                            roles << SenderDisplayNameRole
+                                  << SenderInitialsRole;
+                        if (event.threadLatestSender == userId)
+                            roles << ThreadLatestSenderDisplayNameRole;
+                        if (replySenderUserId(event) == userId)
+                            roles << ReplyToSenderRole;
+                        for (const auto &reaction : event.reactions) {
                             if (reaction.senders.contains(userId)) {
-                                const QModelIndex idx = index(row);
-                                Q_EMIT dataChanged(idx, idx, { ReactionsRole });
+                                roles << ReactionsRole;
                                 break;
                             }
                         }
+                        if (roles.isEmpty())
+                            continue;
+                        const QModelIndex idx = index(row);
+                        Q_EMIT dataChanged(idx, idx, roles);
                     }
                 });
     }
@@ -1611,15 +1617,13 @@ QVariant TimelineModel::data(const QModelIndex &index, int role) const
         const auto memo = m_messageSegmentsCache.constFind(e.eventId);
         if (memo != m_messageSegmentsCache.constEnd())
             return memo.value();
-        const QString roomId = m_realRoomId;
-        MatrixClient *client = m_client;
+        QList<QPair<QString, QString>> deps;
         const QList<MessageHtml::Segment> parsed = MessageHtml::segments(
             e.formattedBody,
-            [client, roomId](const QString &userId) {
-                return client
-                           ? shownName(client->displayNameFor(roomId, userId),
-                                       userId)
-                           : QString();
+            [this, &deps](const QString &userId) {
+                const QString name = mentionNameFor(userId, true);
+                deps.append({userId, name});
+                return name;
             },
             m_selfUserId,
             MessageHtml::MentionStyle{m_mentionAccentColor,
@@ -1650,8 +1654,11 @@ QVariant TimelineModel::data(const QModelIndex &index, int role) const
                 out.append(m);
             }
         }
-        if (!e.eventId.isEmpty())
+        if (!e.eventId.isEmpty()) {
             m_messageSegmentsCache.insert(e.eventId, out);
+            if (!deps.isEmpty())
+                m_htmlMemberDeps.insert(e.eventId, deps);
+        }
         return out;
     }
     case TimestampRole:          return e.timestamp;
@@ -1662,23 +1669,40 @@ QVariant TimelineModel::data(const QModelIndex &index, int role) const
     case RedactedRole:           return e.redacted;
     case ReplyToEventIdRole:     return e.replyToEventId;
     case ReplyToSenderRole: {
-        if (const auto *target = loadedReplyTarget(e))
-            return data(this->index(rowForEventId(target->eventId)),
-                        SenderDisplayNameRole);
-        if (!e.replyToSenderId.isEmpty()) {
+        if (const auto *target = loadedReplyTarget(e)) {
+            const QString name =
+                data(this->index(rowForEventId(target->eventId)),
+                     SenderDisplayNameRole)
+                    .toString();
+            if (m_profiles && !m_profiles->profile(target->sender).known
+                && name == matrix::user_lookup::localpartOrUserId(
+                               target->sender))
+                m_profiles->request(target->sender);
+            return name;
+        }
+        const QString userId = replySenderUserId(e);
+        if (!userId.isEmpty()) {
             if (m_client) {
                 const QString display = shownName(
                     m_client->displayNameFor(memberLookupRoomId(e.roomId),
-                                             e.replyToSenderId),
-                    e.replyToSenderId);
+                                             userId),
+                    userId);
                 if (!display.isEmpty())
                     return display;
             }
-            const QString carried =
-                shownName(e.replyToSender, e.replyToSenderId);
+            const QString carried = shownName(e.replyToSender, userId);
             if (!carried.isEmpty())
                 return carried;
-            return matrix::user_lookup::localpartOrUserId(e.replyToSenderId);
+            if (m_profiles) {
+                const UserProfileResolver::Profile p =
+                    m_profiles->profile(userId);
+                const QString profiled = shownName(p.displayName, userId);
+                if (p.known && !profiled.isEmpty())
+                    return profiled;
+                if (!p.known)
+                    m_profiles->request(userId);
+            }
+            return matrix::user_lookup::localpartOrUserId(userId);
         }
         if (e.replyToSender.isEmpty())
             return QString();
@@ -1693,13 +1717,7 @@ QVariant TimelineModel::data(const QModelIndex &index, int role) const
         return matrix::user_lookup::localpartOrUserId(e.replyToSender);
     }
     case ReplyToSenderIdRole:
-        if (const auto *target = loadedReplyTarget(e))
-            return target->sender;
-        return e.replyToSenderId.isEmpty()
-                   ? (e.replyToSender.contains(QLatin1Char(':'))
-                          ? e.replyToSender
-                          : QString())
-                   : e.replyToSenderId;
+        return replySenderUserId(e);
     case ReplyToPreviewRole: {
         const auto *target = eventForId(e.replyToEventId);
         if (target && target->redacted)
@@ -1817,21 +1835,29 @@ QVariant TimelineModel::data(const QModelIndex &index, int role) const
     case ThreadLatestKindRole:      return e.threadLatestKind;
     case ThreadLatestSenderRole:    return e.threadLatestSender;
     case ThreadLatestSenderDisplayNameRole: {
-        if (m_client && !e.threadLatestSender.isEmpty()) {
+        const QString userId = e.threadLatestSender;
+        if (userId.isEmpty())
+            return QString();
+        if (m_client) {
             const QString display = shownName(
-                m_client->displayNameFor(memberLookupRoomId(e.roomId),
-                                         e.threadLatestSender),
-                e.threadLatestSender);
+                m_client->displayNameFor(memberLookupRoomId(e.roomId), userId),
+                userId);
             if (!display.isEmpty())
                 return display;
         }
         const QString carried = shownName(e.threadLatestSenderDisplayName,
-                                          e.threadLatestSender);
+                                          userId);
         if (!carried.isEmpty())
             return carried;
-        if (e.threadLatestSender.isEmpty())
-            return QString();
-        return matrix::user_lookup::localpartOrUserId(e.threadLatestSender);
+        if (m_profiles) {
+            const UserProfileResolver::Profile p = m_profiles->profile(userId);
+            const QString profiled = shownName(p.displayName, userId);
+            if (p.known && !profiled.isEmpty())
+                return profiled;
+            if (!p.known)
+                m_profiles->request(userId);
+        }
+        return matrix::user_lookup::localpartOrUserId(userId);
     }
     case ThreadLatestSenderAvatarMxcRole:
         return e.threadLatestSenderAvatarUrl;
@@ -2486,6 +2512,9 @@ void TimelineModel::onEventRedacted(const QString &roomId, const QString &eventI
     const auto idx = index(row);
     Q_EMIT dataChanged(idx, idx, { BodyRole, RedactedRole, ReactionsRole });
     emitPresentationGroupingChanged(row - 1, row + 1);
+    // A row quoting the removed event must drop the excerpt it cached and
+    // re-read its reply roles; otherwise the quoted text outlives the removal.
+    refreshQuotesOfRepliesTo({eventId});
 }
 
 void TimelineModel::onReactionsChanged(const QString &roomId, const QString &eventId)
@@ -2988,6 +3017,16 @@ const TimelineEvent *TimelineModel::loadedReplyTarget(
     return target;
 }
 
+QString TimelineModel::replySenderUserId(const TimelineEvent &reply) const
+{
+    if (const auto *target = loadedReplyTarget(reply))
+        return target->sender;
+    if (!reply.replyToSenderId.isEmpty())
+        return reply.replyToSenderId;
+    return reply.replyToSender.contains(QLatin1Char(':')) ? reply.replyToSender
+                                                          : QString();
+}
+
 void TimelineModel::refreshQuotesOfRepliesTo(const QSet<QString> &inserted)
 {
     if (inserted.isEmpty())
@@ -2997,10 +3036,16 @@ void TimelineModel::refreshQuotesOfRepliesTo(const QSet<QString> &inserted)
                                ReplyToRedactedRole, ReplyToKindRole,
                                ReplyToCountRole };
     for (int row = 0; row < m_events.size(); ++row) {
-        const TimelineEvent &e = m_events.at(row);
+        TimelineEvent &e = m_events[row];
         if (e.replyToEventId.isEmpty() || !inserted.contains(e.replyToEventId))
             continue;
         const auto *target = eventForId(e.replyToEventId);
+        if (target && target->redacted) {
+            // The removed text must not outlive the redaction in memory.
+            e.replyToPreview.clear();
+            e.replyToMediaKey.clear();
+            e.replyToKind.clear();
+        }
         if (target && !target->redacted
             && (!e.replyToPreview.isEmpty() || !e.replyToSender.isEmpty()
                 || !e.replyToSenderId.isEmpty() || !e.replyToKind.isEmpty())) {
@@ -3271,6 +3316,45 @@ bool TimelineModel::canEditEvent(const QString &eventId) const
         && !event->undecryptable;
 }
 
+QVariantList TimelineModel::readerRows() const
+{
+    QVariantList out;
+    for (int row = 0; row < m_events.size(); ++row) {
+        const TimelineEvent &event = m_events.at(row);
+        if (event.isVirtual())
+            continue;
+        switch (event.type) {
+        case TimelineEvent::DateDivider:
+        case TimelineEvent::ReadMarker:
+        case TimelineEvent::TimelineStart:
+        case TimelineEvent::StateChange:
+        case TimelineEvent::CallEvent:
+            continue;
+        default:
+            break;
+        }
+        const QModelIndex idx = index(row);
+        const QString body = data(idx, BodyRole).toString();
+        const QString formatted = data(idx, FormattedBodyRole).toString();
+        if (body.isEmpty() && formatted.isEmpty())
+            continue;
+        out.append(QVariantMap{
+            { QStringLiteral("eventId"), event.eventId },
+            { QStringLiteral("sender"),
+              data(idx, SenderDisplayNameRole).toString() },
+            { QStringLiteral("timestampMs"),
+              event.timestamp.toMSecsSinceEpoch() },
+            { QStringLiteral("body"), body },
+            { QStringLiteral("formattedBody"), formatted },
+            { QStringLiteral("edited"), event.edited },
+            { QStringLiteral("redacted"), event.redacted },
+            { QStringLiteral("type"), static_cast<int>(event.type) },
+            { QStringLiteral("permalink"), messagePermalink(event.eventId) },
+        });
+    }
+    return out;
+}
+
 QVariantMap TimelineModel::messageDetails(const QString &eventId) const
 {
     const auto *event = eventForId(eventId);
@@ -3505,15 +3589,9 @@ QString TimelineModel::renderHtml(const QString &html) const
 {
     if (html.isEmpty())
         return {};
-    const QString roomId = m_realRoomId;
-    MatrixClient *client = m_client;
     const QString sanitized = MessageHtml::sanitize(
         html,
-        [client, roomId](const QString &userId) {
-            return client ? shownName(client->displayNameFor(roomId, userId),
-                                      userId)
-                          : QString();
-        },
+        [this](const QString &userId) { return mentionNameFor(userId, false); },
         m_selfUserId,
         MessageHtml::MentionStyle{m_mentionAccentColor, m_mentionLinkColor,
                                   m_codeBackgroundColor, m_underlineMentions,
@@ -3530,15 +3608,9 @@ QString TimelineModel::sanitizeHtml(const QString &html) const
 {
     if (html.isEmpty())
         return {};
-    const QString roomId = m_realRoomId;
-    MatrixClient *client = m_client;
     return MessageHtml::sanitize(
         html,
-        [client, roomId](const QString &userId) {
-            return client ? shownName(client->displayNameFor(roomId, userId),
-                                      userId)
-                          : QString();
-        },
+        [this](const QString &userId) { return mentionNameFor(userId, false); },
         m_selfUserId,
         MessageHtml::MentionStyle{m_mentionAccentColor, m_mentionLinkColor,
                                   m_codeBackgroundColor, m_underlineMentions,

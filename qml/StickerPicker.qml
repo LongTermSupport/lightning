@@ -491,6 +491,7 @@ AnchoredPopup {
                 ToolTip.delay: 400
                 Accessible.role: Accessible.Button
                 Accessible.name: tile.body.length > 0 ? tile.body : tile.shortcode
+                Accessible.onPressAction: picker.choose(tile.snapshot())
 
                 MouseArea {
                     anchors.fill: parent

@@ -303,6 +303,8 @@ private Q_SLOTS:
                                    bool ok, const QString &category);
 
 private:
+    void onEventRedacted(const QString &roomId, const QString &eventId);
+    void dropRemovedTarget(const QString &eventId);
     void updateCanSend();
     void refreshTypingState();
     void stopTyping();

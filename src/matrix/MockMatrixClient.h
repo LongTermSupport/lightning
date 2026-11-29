@@ -183,7 +183,8 @@ public:
     bool supportsAttachmentSend() const override { return true; }
     quint64 sendThreadAttachment(const QString &roomId,
                                  const QString &rootEventId,
-                                 const QString &localPath, const QString &mime,
+                                 const QString &localPath,
+                                 const QString &filename, const QString &mime,
                                  const QString &caption, int width, int height,
                                  bool animated, qint64 durationMs,
                                  const QString &replyToEventId) override;
@@ -204,9 +205,9 @@ public:
                                       int height,
                                       const QString &replyToEventId) override;
     quint64 sendAttachment(const QString &roomId, const QString &localPath,
-                           const QString &mime, const QString &caption,
-                           int width, int height, bool animated,
-                           qint64 durationMs,
+                           const QString &filename, const QString &mime,
+                           const QString &caption, int width, int height,
+                           bool animated, qint64 durationMs,
                            const QString &replyToEventId) override;
     quint64 sendAttachmentBytes(const QString &roomId, const QByteArray &bytes,
                                 const QString &filename, const QString &mime,

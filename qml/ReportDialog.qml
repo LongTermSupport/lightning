@@ -172,12 +172,13 @@ Dialog {
             textFormat: Text.PlainText
         }
 
-        StackLayout {
+        ColumnLayout {
             Layout.fillWidth: true
-            currentIndex: root.step
             visible: root.state === "editing" || root.state === "failed"
 
             ColumnLayout {
+                Layout.fillWidth: true
+                visible: root.step === 0
                 spacing: AppTheme.spacing8
                 Repeater {
                     id: categoryList
@@ -205,7 +206,7 @@ Dialog {
                             Layout.fillWidth: true
                             text: modelData.help
                             color: AppTheme.stormTextSecondary
-                            font.pixelSize: AppTheme.textCaption
+                            font.pixelSize: AppTheme.textMeta
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
                         }
@@ -214,6 +215,8 @@ Dialog {
             }
 
             ColumnLayout {
+                Layout.fillWidth: true
+                visible: root.step === 1
                 spacing: AppTheme.spacing8
                 Label {
                     Layout.fillWidth: true
@@ -245,6 +248,8 @@ Dialog {
             }
 
             ColumnLayout {
+                Layout.fillWidth: true
+                visible: root.step === 2
                 spacing: AppTheme.spacing8
                 SettingsCheckBox {
                     id: includeTextCheck
@@ -268,6 +273,8 @@ Dialog {
             }
 
             ColumnLayout {
+                Layout.fillWidth: true
+                visible: root.step === 3
                 spacing: AppTheme.spacing8
                 TextArea {
                     id: noteField
@@ -299,6 +306,8 @@ Dialog {
             }
 
             ColumnLayout {
+                Layout.fillWidth: true
+                visible: root.step === 4
                 spacing: AppTheme.spacing8
                 Label {
                     Layout.fillWidth: true
@@ -316,12 +325,13 @@ Dialog {
                     textFormat: Text.PlainText
                 }
                 ScrollView {
+                    id: previewScroll
                     Layout.fillWidth: true
                     Layout.preferredHeight: 220
                     clip: true
                     Label {
                         objectName: "reportPreviewText"
-                        width: parent ? parent.width : 0
+                        width: previewScroll.availableWidth
                         text: root.active ? root.draft.previewText : ""
                         color: AppTheme.stormText
                         font.pixelSize: AppTheme.textBody

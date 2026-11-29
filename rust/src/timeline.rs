@@ -66,6 +66,59 @@ use serde_json::json;
 
 use crate::enqueue;
 
+/// What an outgoing attachment send starts from. The SDK derives a File
+/// source's name from the path, so an edited outgoing name is carried by
+/// reading the file inside the send task and using the SDK's Data source —
+/// which reads File sources in full anyway, so this adds no memory.
+pub(crate) enum OutgoingSource {
+    Plain(AttachmentSource),
+    FileNamed {
+        path: std::path::PathBuf,
+        filename: String,
+    },
+}
+
+impl From<AttachmentSource> for OutgoingSource {
+    fn from(source: AttachmentSource) -> Self {
+        Self::Plain(source)
+    }
+}
+
+impl OutgoingSource {
+    /// None when a named file could not be read; the send reports failed.
+    async fn resolve(self) -> Option<AttachmentSource> {
+        match self {
+            Self::Plain(source) => Some(source),
+            Self::FileNamed { path, filename } => tokio::fs::read(&path)
+                .await
+                .ok()
+                .map(|bytes| AttachmentSource::Data { bytes, filename }),
+        }
+    }
+
+    /// Resolves and sends on the timeline. Out of line so the callers' async
+    /// blocks hold one named future instead of two inlined ones — a generator
+    /// layout with both inlined overflowed rustc's depth limit. Unwedges here,
+    /// immediately before the queue-backed send.
+    async fn send_on(
+        self,
+        timeline: &Timeline,
+        mime: mime::Mime,
+        config: AttachmentConfig,
+    ) -> bool {
+        let source = match self.resolve().await {
+            Some(source) => source,
+            None => return false,
+        };
+        unwedge_send_queue(timeline);
+        timeline
+            .send_attachment(source, mime, config)
+            .use_send_queue()
+            .await
+            .is_ok()
+    }
+}
+
 /// Build an m.mentions payload from MXID strings. Invalid ids are dropped.
 ///
 /// ALWAYS returns a value, and an empty one is not the same as none: an
@@ -493,7 +546,10 @@ impl ThreadTally {
 
     fn edit_root(&mut self, root: &EventId, edit: RootEdit) -> bool {
         if self.roots.get(root).is_some_and(|record| record.redacted)
-            || self.root_edits.get(root).is_some_and(|known| known.ts > edit.ts)
+            || self
+                .root_edits
+                .get(root)
+                .is_some_and(|known| (known.ts, &known.edit_id) > (edit.ts, &edit.edit_id))
         {
             return false;
         }
@@ -2162,7 +2218,7 @@ impl TimelineRegistry {
         self: &Arc<Self>,
         runtime: &tokio::runtime::Runtime,
         room_id: String,
-        source: AttachmentSource,
+        source: impl Into<OutgoingSource>,
         mime_str: String,
         caption: Option<String>,
         info: Option<AttachmentInfo>,
@@ -2176,16 +2232,13 @@ impl TimelineRegistry {
         let mime: mime::Mime = mime_str
             .parse()
             .map_err(|_| "Unsupported attachment MIME type.".to_owned())?;
+        let source: OutgoingSource = source.into();
         let registry = Arc::clone(self);
         let events = Arc::clone(&self.events);
         let lane = send_lane_key(&room_id, "");
         self.spawn_ordered(runtime, lane, async move {
             let config = attachment_config(info, thumbnail, caption, in_reply_to);
-            unwedge_send_queue(&timeline);
-            let result = timeline
-                .send_attachment(source, mime, config)
-                .use_send_queue()
-                .await;
+            let sent = source.send_on(&timeline, mime, config).await;
             if !registry.lifecycle_current(lifecycle) {
                 return;
             }
@@ -2197,8 +2250,8 @@ impl TimelineRegistry {
                     "room_id": room_id,
                     "room_generation": room_gen,
                     "lifecycle": lifecycle,
-                    "ok": result.is_ok(),
-                    "category": if result.is_ok() { "" } else { "rejected" },
+                    "ok": sent,
+                    "category": if sent { "" } else { "rejected" },
                 }),
             );
         });
@@ -2333,7 +2386,7 @@ impl TimelineRegistry {
         client: Client,
         room_id: String,
         root_event_id: String,
-        source: AttachmentSource,
+        source: impl Into<OutgoingSource>,
         mime_str: String,
         caption: Option<String>,
         info: Option<AttachmentInfo>,
@@ -2344,6 +2397,7 @@ impl TimelineRegistry {
         let mime: mime::Mime = mime_str
             .parse()
             .map_err(|_| "Unsupported attachment MIME type.".to_owned())?;
+        let source: OutgoingSource = source.into();
         let events = Arc::clone(&self.events);
         let lifecycle = self.lifecycle_gen.load(Ordering::SeqCst);
         let registry = Arc::clone(self);
@@ -2365,12 +2419,7 @@ impl TimelineRegistry {
             };
             let sent = if let Some(timeline) = timeline {
                 let config = attachment_config(info, thumbnail, caption, in_reply_to);
-                unwedge_send_queue(&timeline);
-                timeline
-                    .send_attachment(source, mime, config)
-                    .use_send_queue()
-                    .await
-                    .is_ok()
+                source.send_on(&timeline, mime, config).await
             } else {
                 false
             };
@@ -3055,6 +3104,12 @@ impl TimelineRegistry {
             }
         }
 
+        let thread_timeline = self.active_thread.lock().ok().and_then(|guard| {
+            guard.as_ref().and_then(|thread| {
+                Some((thread.timeline.clone()?, thread.room_id.clone()))
+            })
+        });
+
         let Some((timeline, room_gen, lifecycle, room_id)) = ({
             let guard = self.active.lock().ok();
             guard.and_then(|g| {
@@ -3069,6 +3124,12 @@ impl TimelineRegistry {
                 })
             })
         }) else {
+            if let Some((thread, thread_room)) = thread_timeline {
+                let wanted = sessions_for_room(sessions_by_room, &thread_room);
+                if !wanted.is_empty() {
+                    thread.retry_decryption(wanted.iter().cloned()).await;
+                }
+            }
             return;
         };
 
@@ -3093,6 +3154,13 @@ impl TimelineRegistry {
             }),
         );
         timeline.retry_decryption(session_ids.iter().cloned()).await;
+        // The open thread is its own Timeline, so the room retry cannot reach
+        // its rows.
+        if let Some((thread, thread_room)) = &thread_timeline {
+            if thread_room == &room_id {
+                thread.retry_decryption(session_ids.iter().cloned()).await;
+            }
+        }
         if !self.is_current(room_gen, lifecycle) {
             return;
         }
@@ -4195,7 +4263,7 @@ async fn look_up_root(
             let (ts, edit_id) = valid_root_edit(&record, &event, encryption.as_deref())?;
             Some((ts, edit_id, event))
         })
-        .max_by_key(|(ts, _, _)| *ts);
+        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     let edit = match best {
         Some((ts, edit_id, event)) => TimelineItemContent::from_event(room, event)
             .await
@@ -8032,6 +8100,25 @@ mod tests {
     }
 
     #[test]
+    fn retry_decryption_after_import_reaches_the_open_thread() {
+        let src = include_str!("timeline.rs");
+        let import_def = concat!("pub async fn ", "retry_decryption_after_import(");
+        let after = src
+            .split(import_def)
+            .nth(1)
+            .unwrap_or_else(|| panic!("{import_def} not found"));
+        let cut = after
+            .find("\n    }\n")
+            .unwrap_or_else(|| panic!("{import_def} has no end"));
+        let after_import = &after[..cut];
+        assert!(
+            after_import.contains("active_thread")
+                && after_import.contains("thread.retry_decryption("),
+            "retry_decryption_after_import no longer retries the open thread",
+        );
+    }
+
+    #[test]
     fn the_fallback_pass_skips_sessions_the_sdk_already_recovered() {
         let wanted = vec!["a".to_owned(), "b".to_owned(), "c".to_owned()];
         let now = vec!["c".to_owned(), "x".to_owned(), "a".to_owned()];
@@ -8070,11 +8157,12 @@ mod tests {
     /// Splits on braces as well as semicolons (a block's tail expression has no
     /// `;`) and requires the unwedge in the immediately preceding statement,
     /// so builder chains split by rustfmt still match and a neighbour's unwedge
-    /// cannot satisfy another send. Mutation-checked per site: this catches 11
-    /// of the 12 `unwedge_send_queue` calls; `retry_send`'s is covered by
+    /// cannot satisfy another send. Mutation-checked per site: this catches 10
+    /// of the 11 `unwedge_send_queue` calls; `retry_send`'s is covered by
     /// `retry_send_re_enables_before_unwedging` (its "send" is
     /// `handle.unwedge()`). `Timeline::redact` is absent because Lightning uses
-    /// `Room::redact`, which bypasses the queue.
+    /// `Room::redact`, which bypasses the queue. The room and thread
+    /// attachment sends share one site inside `OutgoingSource::send_on`.
     #[test]
     fn every_queue_backed_send_unwedges_the_room_first() {
         let source = include_str!("timeline.rs");
@@ -8127,8 +8215,8 @@ mod tests {
             );
         }
         assert_eq!(
-            sends, 11,
-            "expected 11 queue-backed sends in timeline.rs; found {sends}. \
+            sends, 10,
+            "expected 10 queue-backed sends in timeline.rs; found {sends}. \
              If a send was added or removed, update this number AND confirm \
              every site is still guarded."
         );
