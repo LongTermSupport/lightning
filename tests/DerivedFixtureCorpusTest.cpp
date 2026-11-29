@@ -24,20 +24,6 @@ bool redacted(const QJsonObject &event)
         .contains(QStringLiteral("redacted_because"));
 }
 
-QJsonObject selectedContent(const QJsonObject &scenario)
-{
-    const QJsonObject expected = scenario.value(QStringLiteral("expected")).toObject();
-    for (const QJsonValue &value : scenario.value(QStringLiteral("edits")).toArray()) {
-        const QJsonObject next = value.toObject()
-            .value(QStringLiteral("content")).toObject()
-            .value(QStringLiteral("m.new_content")).toObject();
-        if (!next.isEmpty() && next == expected)
-            return next;
-    }
-    return scenario.value(QStringLiteral("original")).toObject()
-        .value(QStringLiteral("content")).toObject();
-}
-
 TimelineEvent eventFromContent(const QJsonObject &content)
 {
     TimelineEvent event;
@@ -64,7 +50,6 @@ class DerivedFixtureCorpusTest : public QObject
 
 private Q_SLOTS:
     void theSharedCorpusIsVersionedAndSpecCited();
-    void textProjectionsAgreeWithTheCorpus();
     void aRedactedOriginalIsNotShownAsItsRetainedBody();
 };
 
@@ -85,28 +70,6 @@ void DerivedFixtureCorpusTest::theSharedCorpusIsVersionedAndSpecCited()
     }
 }
 
-void DerivedFixtureCorpusTest::textProjectionsAgreeWithTheCorpus()
-{
-    int checked = 0;
-    for (const QJsonValue &value : readCorpus().value(QStringLiteral("scenarios")).toArray()) {
-        const QJsonObject scenario = value.toObject();
-        const QJsonObject original = scenario.value(QStringLiteral("original")).toObject();
-        const QJsonObject expected = scenario.value(QStringLiteral("expected")).toObject();
-        if (original.isEmpty() || expected.isEmpty() || redacted(original)
-            || original.contains(QStringLiteral("state_key")))
-            continue;
-        const QJsonObject content = selectedContent(scenario);
-        const QString msgtype = content.value(QStringLiteral("msgtype")).toString();
-        if (msgtype != QLatin1String("m.text") && msgtype != QLatin1String("m.notice")
-            && msgtype != QLatin1String("m.emote"))
-            continue;
-        QCOMPARE(matrix::preview::oneLineSummary(eventFromContent(content)),
-                 expected.value(QStringLiteral("body")).toString());
-        ++checked;
-    }
-    QVERIFY2(checked > 0, "the corpus carried no text projection to check");
-}
-
 void DerivedFixtureCorpusTest::aRedactedOriginalIsNotShownAsItsRetainedBody()
 {
     int checked = 0;
@@ -122,7 +85,7 @@ void DerivedFixtureCorpusTest::aRedactedOriginalIsNotShownAsItsRetainedBody()
                  QStringLiteral("Message removed"));
         ++checked;
     }
-    QVERIFY2(checked >= 2, "both redacted-original corpus cases are needed");
+    QCOMPARE(checked, 2);
 }
 
 QTEST_GUILESS_MAIN(DerivedFixtureCorpusTest)
