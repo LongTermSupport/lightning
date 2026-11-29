@@ -63,6 +63,12 @@ Seen seenFor(const AccountActivityModel &model, const QString &uid)
     return out;
 }
 
+bool invokeMuteApi(QObject *target, const char *method, const QString &userId)
+{
+    return QMetaObject::invokeMethod(target, method, Qt::DirectConnection,
+                                     Q_ARG(QString, userId));
+}
+
 QJsonObject timelineEvent(const QString &roomId, const QString &eventId, const QString &sender,
                           bool highlight = false)
 {
@@ -880,6 +886,10 @@ void BackgroundHostTest::aMutedSenderNotifiesNothingButStaysInTheInbox()
         raw.remove(muteKey);
         raw.sync();
     }
+    // Unmute through the production path, on the store the host reads.
+    m_settings->setActiveAccountUserId(kAlice);
+    QVERIFY(invokeMuteApi(m_settings.get(), "unmuteSender", carol));
+    m_settings->setActiveAccountUserId(kBob);
     m_fake->pushEvent(handleOf(*host),
                       timelineEvent(after, QStringLiteral("$c2"), carol));
     host->drainOnce();
