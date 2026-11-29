@@ -957,6 +957,10 @@ RoomListCompactPresenter { width: 64; height: 320 }
         QVERIFY(!channels->isVisible());
         QTRY_VERIFY_WITH_TIMEOUT(classic->property("count").toInt() >= 3, kTimeoutMs);
         auto *settings = f.controller->settings();
+        QVERIFY(settings->saveSession(QStringLiteral("https://mock.local"),
+                                      QStringLiteral("@alice:mock.local"),
+                                      QStringLiteral("MOCKDEV"),
+                                      QStringLiteral("token-fixture")));
         const int savedLayout = settings->roomNavigationLayout();
         const auto restoreLayout = qScopeGuard(
             [settings, savedLayout] { settings->setRoomNavigationLayout(savedLayout); });

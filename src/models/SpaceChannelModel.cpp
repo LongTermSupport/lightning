@@ -592,6 +592,35 @@ void SpaceChannelModel::toggleCollapsed(const QString &headerId)
     rebuild();
 }
 
+bool SpaceChannelModel::spaceColourTargetIsCurrent(const QString &accountId,
+                                                    const QString &spaceId) const
+{
+    return m_settings && m_client && m_spaces && !accountId.isEmpty()
+        && m_client->isLoggedIn() && m_client->currentUserId() == accountId
+        && m_settings->activeAccountUserId() == accountId
+        && SpaceManager::isRealSpaceId(spaceId)
+        && !m_spaces->spaceInfo(spaceId).isEmpty();
+}
+
+bool SpaceChannelModel::setSpaceColour(const QString &accountId,
+                                       const QString &spaceId,
+                                       const QString &key)
+{
+    if (!spaceColourTargetIsCurrent(accountId, spaceId))
+        return false;
+    m_settings->setSpaceColour(spaceId, key);
+    return m_settings->spaceColour(spaceId) == key;
+}
+
+bool SpaceChannelModel::clearSpaceColour(const QString &accountId,
+                                         const QString &spaceId)
+{
+    if (!spaceColourTargetIsCurrent(accountId, spaceId))
+        return false;
+    m_settings->clearSpaceColour(spaceId);
+    return m_settings->spaceColour(spaceId).isEmpty();
+}
+
 QStringList SpaceChannelModel::roomIdsBetween(int first, int last) const
 {
     QStringList ids;

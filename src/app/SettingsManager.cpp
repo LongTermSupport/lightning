@@ -4106,9 +4106,10 @@ void SettingsManager::dismissSpaceBanner(const QString &spaceId)
 
 QString SettingsManager::spaceColour(const QString &spaceId) const
 {
-    if (spaceId.isEmpty())
+    const QString slug = slugForSavedAccount(activeAccountUserId());
+    if (slug.isEmpty() || spaceId.isEmpty())
         return {};
-    const QString key = accountScopedValue(kSpaceColours, QVariantMap())
+    const QString key = m_store->value(accountKey(slug, kSpaceColours))
         .toMap()
         .value(spaceId)
         .toString();
@@ -4118,26 +4119,30 @@ QString SettingsManager::spaceColour(const QString &spaceId) const
 void SettingsManager::setSpaceColour(const QString &spaceId,
                                      const QString &key)
 {
-    if (!spaceId.startsWith(QLatin1Char('!'))
+    const QString slug = slugForSavedAccount(activeAccountUserId());
+    if (slug.isEmpty() || !spaceId.startsWith(QLatin1Char('!'))
         || !kSpaceColourKeys.contains(key))
         return;
     QVariantMap colours =
-        accountScopedValue(kSpaceColours, QVariantMap()).toMap();
+        m_store->value(accountKey(slug, kSpaceColours)).toMap();
     if (colours.value(spaceId).toString() == key)
         return;
     colours.insert(spaceId, key);
-    setAccountScopedValue(kSpaceColours, colours);
+    m_store->setValue(accountKey(slug, kSpaceColours), colours);
     Q_EMIT spaceColoursChanged();
 }
 
 void SettingsManager::clearSpaceColour(const QString &spaceId)
 {
+    const QString slug = slugForSavedAccount(activeAccountUserId());
+    if (slug.isEmpty())
+        return;
     QVariantMap colours =
-        accountScopedValue(kSpaceColours, QVariantMap()).toMap();
+        m_store->value(accountKey(slug, kSpaceColours)).toMap();
     if (!colours.contains(spaceId))
         return;
     colours.remove(spaceId);
-    setAccountScopedValue(kSpaceColours, colours);
+    m_store->setValue(accountKey(slug, kSpaceColours), colours);
     Q_EMIT spaceColoursChanged();
 }
 

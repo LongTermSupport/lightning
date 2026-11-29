@@ -6,6 +6,7 @@ import MatrixClient
 AppDialog {
     id: root
 
+    property string accountId: ""
     property string spaceId: ""
     property string currentKey: ""
     readonly property var colourNames: ({
@@ -21,10 +22,33 @@ AppDialog {
     title: qsTr("Space colour")
     standardButtons: Dialog.Close
 
-    function openFor(spaceId, key) {
+    function openFor(accountId, spaceId, key) {
+        root.accountId = accountId || ""
         root.spaceId = spaceId
         root.currentKey = key || ""
         open()
+    }
+
+    function spaceIsKnown() {
+        return root.spaceId.length > 0 && app.spaces
+            && app.spaces.spaceInfo(root.spaceId).roomId === root.spaceId
+    }
+
+    Connections {
+        target: app.accounts
+        enabled: !!app.accounts
+        function onActiveUserIdChanged() {
+            if (root.opened && app.accounts.activeUserId !== root.accountId)
+                root.close()
+        }
+    }
+    Connections {
+        target: app.spaces
+        enabled: !!app.spaces
+        function onSpacesChanged() {
+            if (root.opened && !root.spaceIsKnown())
+                root.close()
+        }
     }
 
     contentItem: ColumnLayout {
@@ -60,7 +84,8 @@ AppDialog {
                         if (event.key === Qt.Key_Return
                                 || event.key === Qt.Key_Enter
                                 || event.key === Qt.Key_Space) {
-                            app.settings.setSpaceColour(root.spaceId, modelData)
+                            app.spaceChannels.setSpaceColour(
+                                root.accountId, root.spaceId, modelData)
                             root.close()
                             event.accepted = true
                         }
@@ -68,7 +93,8 @@ AppDialog {
                     HoverHandler { id: hover }
                     TapHandler {
                         onTapped: {
-                            app.settings.setSpaceColour(root.spaceId, modelData)
+                            app.spaceChannels.setSpaceColour(
+                                root.accountId, root.spaceId, modelData)
                             root.close()
                         }
                     }

@@ -666,6 +666,8 @@ Rectangle {
                     railMenu.spaceUnread = spaceItem.hasUnread
                                            || spaceItem.mentionCount > 0
                                            || spaceItem.unreadTotal > 0
+                    railMenu.accountId =
+                        app.accounts ? app.accounts.activeUserId : ""
                     railMenu.spaceHasColour =
                         spaceItem.isRealSpace && app.settings
                         && app.settings.spaceColour(spaceItem.spaceId).length > 0
@@ -1627,6 +1629,7 @@ Rectangle {
         property bool hierarchyChild: false
         readonly property bool isRealSpace:
             !isFolder && spaceId.charAt(0) === "!"
+        property string accountId: ""
         property bool spaceMuted: false
         property bool spaceUnread: false
         property bool spaceHasColour: false
@@ -1740,7 +1743,7 @@ Rectangle {
             visible: railMenu.isRealSpace
             enabled: visible
             onTriggered: spaceColourDialog.openFor(
-                             railMenu.spaceId,
+                             railMenu.accountId, railMenu.spaceId,
                              app.settings.spaceColour(railMenu.spaceId))
         }
         AppMenuItem {
@@ -1749,7 +1752,9 @@ Rectangle {
             text: qsTr("Clear colour")
             visible: railMenu.isRealSpace && railMenu.spaceHasColour
             enabled: visible
-            onTriggered: app.settings.clearSpaceColour(railMenu.spaceId)
+            onTriggered: if (app.spaceChannels)
+                app.spaceChannels.clearSpaceColour(
+                    railMenu.accountId, railMenu.spaceId)
         }
 
         AppMenuSeparator { visible: railMenu.isRealSpace }
