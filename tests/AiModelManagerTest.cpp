@@ -188,6 +188,7 @@ private Q_SLOTS:
         m_settings.reset();
         m_registry.reset();
         QSettings().clear();
+        QDir(storeRoot()).removeRecursively();
     }
 
     void catalogRejectsInsecureUrl()

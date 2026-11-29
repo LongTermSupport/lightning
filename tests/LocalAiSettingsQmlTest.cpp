@@ -100,7 +100,11 @@ private:
     {
         auto *master = item(QStringLiteral("localAiMasterSwitch"));
         QVERIFY(master);
-        QVERIFY(QMetaObject::invokeMethod(master, "toggle"));
+        QTRY_VERIFY(master->isVisible());
+        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier,
+                          master->mapToScene(
+                              QPointF(master->width() / 2, master->height() / 2))
+                              .toPoint());
         QTRY_VERIFY(ai() && ai()->enabled());
     }
 

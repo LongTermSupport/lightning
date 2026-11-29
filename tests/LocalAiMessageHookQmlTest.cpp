@@ -326,6 +326,9 @@ private Q_SLOTS:
         QTRY_VERIFY((loader->property("item").value<QQuickItem *>()));
         block = loader->property("item").value<QQuickItem *>();
 
+        QTRY_COMPARE(block->property("state").toMap()
+                         .value(QStringLiteral("state")).toString(),
+                     QStringLiteral("done"));
         QQuickItem *segments = nullptr;
         QTRY_VERIFY((segments = block->findChild<QQuickItem *>(
                                   QStringLiteral("localAiSegment_1"))));
