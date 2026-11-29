@@ -1,0 +1,405 @@
+# Encrypted local storage
+
+Frozen design record for protected local storage (D7, D8, D9, D10 and the
+storage half of D12). It binds the implementation cards that follow; it is not
+a claim that any of it is implemented.
+
+- Baseline: `83f8265249933cbd0f3e926763d617dfc6bae27a` (reconciled
+  `next-0.11`, 2026-11-29).
+- SDK: matrix-sdk / matrix-sdk-base / matrix-sdk-ui / matrix-sdk-sqlite
+  `0.18.0`; matrix-sdk is patched at
+  `rust/patched/matrix-sdk-0.18.0-lightning`, matrix-sdk-sqlite is the
+  registry crate with Cargo.lock checksum
+  `a49133429271005745f8d5a05362d2ba6567274777250236799927ca30dc0670`.
+- SQLite: `rusqlite 0.37.0` (checksum
+  `165ca6e57b20e1351573e3729b958bc62f0e48025386970b6e4d29e7a7e71f3f`) on
+  `libsqlite3-sys 0.35.0` (checksum
+  `133c182a6a2c87864fe97778797e46c7e999672690dc9fa3ee8e241aa4a9c13f`),
+  `bundled-sqlite`; the amalgamation is linked statically and includes FTS5.
+- SQLCipher and age are **not** dependencies at this SHA. `rust/patched/`
+  contains matrix-sdk only; `rust/Cargo.lock` has no `age` entry. Their
+  releases, hashes, licences and providers are gates, not facts.
+- Store inventory source: the `rel-1`…`rel-4` ownership inventory as of
+  `c48e2a3449d436d45fe7e741875bf0fd612ccbea` (`oc/rel-4`), which is not on the
+  baseline. The rows below are the inventory those cards publish as
+  `docs/storage-ownership.md`; they are reconciled against the baseline source
+  where the layouts differ.
+
+## 1. Decisions
+
+| Decision | Choice | Evidence at the baseline | Rejected alternative |
+|---|---|---|---|
+| D7 storage is experimental | Off by default. The Labs switch only enables the capability; it does not migrate accounts, and each account reports its own computed state. | `docs/feature-contracts.md`, "Local message search": encrypting the store remains an open decision; existing stores are plaintext. | Treating every install as protected because the preference exists. |
+| Fresh state, crypto and event-cache stores | Native SDK value encryption, one independent key per store kind, through `SqliteStoreConfig::key`. | `rust/src/mediastore.rs:open_account_stores_with` currently opens state and crypto with `crate::labs::sqlite_config(store_path, …)` and the event cache with the same helper, all without a key. `matrix-sdk-sqlite 0.18.0` exposes `SqliteStoreConfig::key(Option<&[u8; 32]>)`. | One passphrase through `ClientBuilder::sqlite_store(path, passphrase)`: one config covers state, event cache and crypto, and a missing cipher row is minted fresh (`docs/security-audit-2026-09-02.md`). It also covers the media store in that API, which Lightning opens separately. |
+| Existing state, crypto, event-cache and search stores | Whole-database SQLCipher copy into a new generation, retaining the identical SDK rows and schema. | SQLCipher documents copying a plaintext database into an encrypted one; matrix-sdk-sqlite 0.18.0 has no connection initializer (section 7). | Applying `.key()` to an existing database. `get_or_create_store_cipher` in `matrix-sdk-sqlite-0.18.0/src/utils.rs` creates and stores a new cipher when the `cipher` row is absent; it does not rewrite the existing values, so the SDK cannot decode them with the new cipher. |
+| Existing crypto state | Reuse the native database bytes. Never enumerate, serialize or rewrite crypto state from Lightning. | `CryptoStore` in matrix-sdk-crypto 0.18.0 exposes `get_sessions(sender_key)` and `get_custom_value(key)` without complete namespace enumerators. | Copying the `CryptoStore` trait into a Lightning adapter: a missed namespace silently drops keys. A partial trait copy is forbidden. |
+| Media | Keep the existing per-account `mediaStoreKey` and its `sdk-values-v1` format; the same bytes survive the key-custody refactor. | `src/matrix/MediaStoreKey.cpp:resolve`; `rust/src/mediastore.rs:open_media_in` calls `.key(Some(&key.0))`; `lightning-key-id` records a domain-separated fingerprint. | Rotating the media key because the provider or account path changed. |
+| Local search | SQLCipher whole-file encryption after the resource and packaging gates pass; otherwise search stays plaintext and the account says so. | `rust/src/localsearch.rs:SearchIndex::open_in` opens `lightning-search.sqlite3` with `rusqlite::Connection::open`, ordinary SQLite, FTS5 trigram and WAL. | Letting an unavailable search key silently write the plaintext index under a "Protected" label. |
+| Key custody | Secure OS keyring by default; explicit passphrase vault as the keyringless alternative. | `src/storage/SecretStore.cpp:createDefault`: libsecret on Linux, WinCred on Windows, macOS Keychain, portable file in portable mode, plaintext QSettings fallback when no native backend exists. | Calling the portable file or the QSettings fallback protected storage. `PortableSecretStore` keeps `secrets.key` beside `secrets.dat`; possession of the folder is possession of the session. |
+| Existing-user migration | One account-scoped generation switch with old data kept as read-only rollback material. No forced re-login, store recreation, key rotation or new device. | `StoreProbe`, reservations and `wait_released` can prove owners closed; a timed-out shutdown is not proof (`rust/src/storeclose.rs`). | Sign-out/re-login, deleting the store, or rotating the device to obtain a clean keyed store. |
+| Secure erase | No secure-erase promise. Cleanup is best-effort deletion with an explicit remaining-plaintext result. | Filesystem snapshots, copy-on-write filesystems, SSDs and backups can retain copies. | Claiming deletion removes every copy. |
+
+## 2. Threat model
+
+Protected storage reduces disclosure from a copied closed profile, a stolen
+disk or a backup of the account directory. It changes no Matrix protocol
+behaviour.
+
+**Protected at rest.** With every store check passing, an attacker who copies
+the account directory without the account's store keys cannot read message
+bodies, event-cache plaintext, media bytes, search rows or the SDK's crypto
+state. The marker alone is never proof: the opened store and the account
+identity must validate too.
+
+**Not protected, and must be said in the UI.**
+
+- A running, unlocked process. While the account is active its store keys may
+  remain in memory. Locking the app does not claim they disappeared unless the
+  clients and stores have actually closed. Qt implicit copies are minimised and
+  scrubbed where the application owns the buffer; complete zeroization of every
+  copy is not claimed.
+- A malicious OS user, root, debugger, clipboard, screenshot, crash dump or
+  swap capture.
+- Plaintext rollback copies. Until the old generation is cleaned up after
+  validation and one successful restart, the previous plaintext bytes remain
+  readable. No automatic cleanup may run on a store it cannot classify.
+- Incomplete or old backups, filesystem snapshots and copy-on-write history,
+  including copies made before migration.
+- Separately exported or downloaded files, the recovery bundle and archive
+  files (their own contracts), logs a user chooses to share, and plaintext
+  settings, drafts and account-root payloads listed in section 8.
+- Directory and file names, sizes, timestamps and request timing, which remain
+  visible.
+- Media kept as plaintext by design: `cache/lightning-media-files/` holds
+  re-fetchable files, never media from an encrypted room.
+
+**SDK value encryption is not whole-file encryption.** `SqliteStoreConfig::key`
+encrypts stored values through the SDK's store cipher; table names, schema,
+row counts, timestamps and file size remain visible, and a missing cipher row
+is created anew. SQLCipher encrypts database pages, including schema and
+indexes, after its key pragma runs on every connection; it does not read or
+rewrite SDK values. The two layers are recorded as different modes and must
+never be treated as interchangeable. In particular:
+
+- Never pass a SQLCipher key to the SDK value-cipher method and call the store
+  protected by the other layer.
+- Never apply the SDK `.key()` method to an existing plaintext database as
+  migration.
+- Never apply a SQLCipher key to a store whose marker records
+  `sdk-values-v1`, or the reverse.
+
+## 3. Account states
+
+The state is computed from per-store markers, key resolution and open results,
+never from the Labs preference. `Protected` requires state, crypto, event-cache,
+media and search to have passed their checks. Disabled search counts only when
+no old plaintext index remains. The labels below are design strings, not shipped
+translations.
+
+| Computed state | UI label | Condition | Residual disclosure | Action |
+|---|---|---|---|---|
+| `Unprotected` | Not protected | No store is protected; a key held by the insecure QSettings fallback or the portable file does not count. | This account's stores are readable by anyone who copies the directory. | Protect storage |
+| `Protecting` | Protecting… | A migration or fresh key setup is in progress; the destination is not active yet. | The old plaintext generation is still authoritative until activation. | Cancel before activation; keep the account in use |
+| `Protected` | Protected | All five stores passed their marker/key/open checks. | Unlocked process, OS, swap/crash, old backups and snapshots, exported files and metadata remain exposed. | Change passphrase; protection details |
+| `ProtectedWithPlaintextRollbackCopy` | Protected — old plaintext copy retained | The verified destination is active and the old plaintext generation is retained pending cleanup. | The old plaintext bytes remain readable. | Finish cleanup |
+| `PartialProtection` | Partly protected | At least one store is protected and at least one is not, or search is disabled with an old plaintext index still present. | Name every store that is still plaintext; never imply the whole account is protected. | Protect storage, or finish cleanup |
+| `Locked` | Locked | The keyring or vault is locked/unavailable, so protected stores are not opened. | The data is unreadable, not missing; no bytes were changed. | Unlock, or Unlock with passphrase |
+| `MigrationBlocked` | Protection cannot migrate this account | Existing plaintext stores are present and the migration preflight, hook or provider failed or is unsupported. | Every current plaintext store remains as it is. | Keep using the account; retry after an update. Never sign in again |
+| `NeedsInspection` | Storage needs inspection | The marker is missing while a database exists, or generation/mode records disagree. | Unknown; nothing may be created or deleted until classified. | Restore the marker from a backup; no create, no cache clean |
+
+D8: no state, including `MigrationBlocked`, `Locked` or `NeedsInspection`, tells
+the user to log in again. The account, device and queued work stay in place.
+
+D10: a system without a secure keyring gets the passphrase vault route.
+`Unprotected` and `Locked` both offer `Unlock with passphrase` when a vault
+exists; `Unprotected` offers `Protect storage` (which creates the vault) when
+none does. The UI recommends the OS keyring where one is available. A locked or
+unavailable keyring is never shown as a missing account and never triggers
+deletion.
+
+## 4. Key custody and marker
+
+### 4.1 Key kinds
+
+`StoreKeyKind = State | EventCache | Crypto | Media | Search`. Each kind has an
+independent 32-byte cryptographically random key and a stable secret name.
+`Media` keeps the existing `mediaStoreKey` bytes; changing the provider or
+account directory must not rotate it.
+
+`KeyCustody` resolves exactly one of `Present`, `AbsentConfirmed`, `Locked`,
+`Unreadable`, `Corrupt` or `Unsupported`. Only `AbsentConfirmed` on a genuinely
+fresh store permits creation. A newly created key is written, read back and
+validated before any database is created; a key that was not kept cannot
+encrypt a store nothing can open at the next start. Existing code already
+distinguishes absent, unreadable and a confirmed write in
+`src/matrix/MediaStoreKey.cpp:read/resolve`; those distinctions are preserved
+and extended, not collapsed.
+
+### 4.2 Providers
+
+- Default: the platform keyring already used by `SecretStore::createDefault` —
+  libsecret/Secret Service on Linux, Windows Credential Manager, macOS
+  Keychain.
+- Keyringless: an explicit **Unlock with passphrase** vault. Candidate
+  implementation is the maintained `age` Rust library at `0.12.1` in native
+  passphrase mode (`age::scrypt`), streaming API, plugins and SSH identities
+  disabled. The dependency card pins the exact release, source/lock hashes and
+  licence before coding; nothing here installs it.
+- Forbidden as protected custody: `PortableSecretStore` (key beside the
+  ciphertext) and `InsecureFallbackSecretStore` (plaintext QSettings). They may
+  keep serving their current compatibility role, but a store whose only key is
+  there is not `Protected`.
+
+The vault is one authenticated age file holding a versioned allow-listed
+account-secret document: the account's store keys and any token/refresh
+credentials moved from the existing insecure backend. Its filename uses the
+recorded opaque account storage identifier. The document binds the account
+record id, homeserver, user id, device id and key ids; a vault copied to another
+account fails the binding. Never leave a protected store's unlock key next to it
+in an unencrypted file. A locked vault does not make the account disappear.
+
+Bounds: one passphrase operation at a time, off the GUI thread; 4 MiB maximum
+vault document; reject an attacker-supplied work factor before derivation;
+target 256 MiB peak scratch and 2 seconds on the declared minimum machine, or
+report the measured overrun for review rather than silently weakening the
+default. No automatic unlock from a saved plaintext passphrase.
+
+Changing a passphrase rewraps the same document; it never rotates Matrix
+identities or database keys. Keyring-to-vault and vault-to-keyring migration
+writes the destination, reads it back, validates every binding and key, and only
+then records the new provider. Failure keeps the original provider and data; a
+pending provider migration survives restart and never deletes the only readable
+credentials.
+
+### 4.3 Marker
+
+`lightning-store-protection.json`, schema version 1, contains only
+`account_record_id`, `active_generation`, `layout_version`, and per store
+`{mode, key_id}`. Modes are `plain`, `sdk-values-v1` or `sqlcipher-v4-v1`;
+media keeps `sdk-values-v1`. Key ids are fixed domain-separated fingerprints,
+never keys or raw account ids (the same shape as
+`rust/src/mediastore.rs:key_id`). No absolute paths are stored; generation
+directories are validated relative to the recorded account root. Unknown
+version/mode combinations are refused without writes.
+
+The marker is routing metadata, not proof of authenticity. Missing marker plus
+an existing database is `NeedsInspection`, never `CreateKeyed`. Wrong key,
+absent key, unsupported mode or malformed marker yields a locked/error state
+with all bytes untouched. No retry path calls cache cleanup before classifying
+ownership. The fresh-account path writes and confirms keys before creating any
+protected database.
+
+### 4.4 No secret-bearing QML state
+
+Keys, tokens and decrypted credentials stay in the C++/Rust secret holders. QML
+may own a masked passphrase field for one operation, as the existing room-key
+export does, and clears it after submit or cancel. QML receives no derived key,
+token or decrypted credential object, and no secret is bound to a persistent
+setting, report or model property. There is one canonical account-root mapping:
+`matrix::app_data::AccountIdentity` and its recorded `storeSlug`/`accountRoot`,
+read by open, restore, logout, reset, removal and the orphan check. A store path
+is never re-derived from a typed login name.
+
+## 5. Store modes
+
+**Fresh accounts.** A fresh account means no database, sidecar, pending
+migration or prior recorded store ownership at that location. State, crypto and
+event cache are opened with the documented `SqliteStoreConfig::key`,
+independently per store; media retains its existing cipher; search uses the
+reviewed SQLCipher path. The Labs preference selects the requested protection,
+and the per-account computed state reports what actually happened.
+
+**Existing accounts.** Whole-database SQLCipher copy (section 7), preserving
+the native value-cipher mode: state, crypto and event cache remain without an
+SDK value cipher because they were plaintext; media keeps its SDK value cipher;
+search moves from plain SQLite to SQLCipher. No existing plaintext value-cipher
+database is switched on in place.
+
+## 6. Search: SQLCipher contract and resource gate
+
+Search is the `rust/src/localsearch.rs` FTS5 trigram index. It uses one SQLite
+provider across `rusqlite` and the SDK dependencies; `cargo tree -e features`,
+package linkage and offline source manifests must agree. Two incompatible
+`libsqlite3-sys` providers, or a second SQLite in a package, fail the gate.
+
+A/B benchmark on the same runner and flags, with 100,000 messages, 100 rooms,
+trigram mixed scripts, index creation, 100 queries, prune/redaction, reopen and
+concurrent read/write. Capture warm/cold runs, p50/p95 wall time, CPU time, peak
+RSS, database/WAL bytes and package bytes. Proposed gates, reviewable and not
+measurements:
+
+- p95 query/reopen no more than 1.5× the unencrypted baseline plus 20 ms for
+  tiny baselines;
+- indexing CPU no more than 1.5×;
+- steady peak RSS increase no more than max(32 MiB, 20%);
+- no growing idle allocation over 30 minutes;
+- native package delta no more than 15 MiB.
+
+A failing gate means investigate/tune once with evidence or leave the feature
+blocked. It never means silently relaxing the gate or declaring the plaintext
+index protected.
+
+## 7. Existing-store migration is an unresolved feasibility gate
+
+**Status: UNRESOLVED at this baseline. Not implemented, not proven.**
+
+The chosen route is whole-database encryption with identical SDK rows and
+schema, using SQLCipher's documented plaintext-to-encrypted copy inside a
+narrowly scoped adapter. SQLCipher requires its key pragma before the first
+schema query and handles metadata such as `user_version` separately.
+
+The pinned SDK does not expose that hook:
+
+- `matrix-sdk-sqlite 0.18.0/src/connection.rs`: `Manager::create` calls
+  `rusqlite::Connection::open(path)` with no initializer;
+- `reopen_connections` rebuilds `Manager::new(db_path)` for every resumed
+  store, so a one-shot open hook would miss reopened pools;
+- `SqliteStoreConfig` has `key`/`passphrase` for SDK value encryption but no
+  connection-initialization field.
+
+`PJ-EHM-09` must prove an upstream-compatible, typed, opt-in connection
+initializer applied before the first schema query to every pooled and reopened
+connection, for state, crypto, event cache and search. `PJ-EHM-08` must prove
+the SQLCipher provider and packaging first.
+
+**Review gate.** Independent Opus review must approve the exact dependency/SDK
+adapter scope before any migration code card dispatches: the pin, licence,
+source provenance, the patch limited to connection construction plus one
+opt-in configuration field, and its negative tests. No general crypto-store
+editing permission is granted. `rust/patched/matrix-sdk-sqlite-0.18.0-lightning/`
+does not exist yet.
+
+**Prohibited in Lightning at every stage:**
+
+- no schema surgery, SQL against individual crypto tables, custom serialization
+  of cryptographic objects, direct pickle edits, or partial `CryptoStore`-trait
+  copy;
+- no connection initialization that can be bypassed by a pool recycle or a
+  reopen;
+- no fallback that opens, recreates or deletes a store when the hook, key or
+  provider is unavailable;
+- no automatic re-login, database recreation, key rotation or new Matrix device
+  to escape a failed migration.
+
+If the hook cannot be narrow, tested and dependency-reviewed, stop this path
+with concrete evidence. The account remains usable and the UI reports
+`MigrationBlocked`; the failure does not become data loss, a forced re-login or
+a permanent product deferral.
+
+**Migration transaction (when unblocked).**
+
+1. Quiesce the account's call, export/import, send/upload and UI operation
+   owners through their existing lifecycle contracts; do not silently cancel a
+   call. Pause new work; in-flight sends settle or show indeterminate before the
+   snapshot. Preserve local-echo transaction ids and upload jobs.
+2. Acquire the existing exclusive profile/account store lock and prove
+   `StoreProbe` release. A timeout aborts before copying.
+3. Preflight keys, provider/account binding, free space and same-filesystem
+   staging. The estimate is advisory; every write still handles ENOSPC. Never
+   remove a store file to make room.
+4. Copy the whole account store set into a new generation with the reviewed
+   adapter, preserving each store's value-cipher mode and the media key. Do not
+   toggle the SDK value cipher on old plaintext values. Checkpoint/close every
+   WAL through supported connection handling; copying an open main database
+   alone is forbidden.
+5. Verify the destination offline with the same user/device identity: account
+   and cross-signing identity, secrets, selected decryptions, session behaviour,
+   room state, pending transaction ids and attachment digests, plus generic
+   integrity/schema checks as supporting evidence only. No sync, upload or
+   request loop during verification.
+6. Journal `Planned → Copied → Verified → Activated → CleanupPending → Complete`,
+   recording only relative generation identifiers, public fingerprints and
+   phase, flushed to file and parent. One durable `active_generation` pointer
+   activates all stores together; never rename state/crypto/event stores into a
+   mixed generation.
+7. Before activation, cancellation or crash uses the old generation. After
+   activation, the old generation is read-only rollback material and must never
+   resume network sends. Automatic rollback after new writes is forbidden.
+   Failure after activation opens the new generation in maintenance/recovery,
+   not a sign-out and not stale data.
+8. Original plaintext bytes are retained until destination validation and one
+   successful restart, then offered for explicit cleanup. While retained, the
+   state is `ProtectedWithPlaintextRollbackCopy`. Cleanup failure reports the
+   remaining plaintext. No secure erase.
+
+## 8. Persistent store inventory
+
+Every row comes from the storage chain's ownership inventory (rel-1
+established it; `c48e2a34` is the snapshot above). "Only copy" means the data
+can exist nowhere else. All rows exist on every supported desktop lane (section
+9); the migration/SQLCipher pieces remain gated per platform.
+
+| Store / path | Creator | Key owner | Mode now | Target mode | Cleanup route(s) | Only copy | Account removal | Source anchor |
+|---|---|---|---|---|---|---|---|---|
+| `matrix-sdk-state.sqlite3` (+`-wal`, `-shm`), including `send_queue_events` and `dependent_send_queue_events` | matrix-sdk-sqlite through `mediastore::open_account_stores` | none now; `StoreKeyKind::State` after PJ-EHM-02 | plain (no store cipher) | `sdk-values-v1` fresh / `sqlcipher-v4-v1` migrated | SDK close only; no periodic delete | yes: unsent request content and queue metadata, but no attachment bytes | yes | `rust/src/mediastore.rs:open_account_stores_with` |
+| `matrix-sdk-crypto.sqlite3` (+`-wal`, `-shm`) | matrix-sdk-sqlite through `mediastore::open_account_stores` | none now; `StoreKeyKind::Crypto` after PJ-EHM-02 | plain | `sdk-values-v1` fresh / `sqlcipher-v4-v1` migrated | SDK close only; no periodic delete | yes: Olm account and Megolm sessions cannot be fetched again | yes | `rust/src/mediastore.rs:open_account_stores_with` |
+| `cache/` and `cache/CACHEDIR.TAG` | `cachelayout::create_cache_dir` | none | plain directory tag | unchanged | A tag-aware backup/cleaner may delete the tree; `cachelayout` removes it only when a failed migration left it empty. At the baseline the media store is under `cache/` for split installs; rel-3 moves it outside, so a tag-aware cleaner must not assume the whole tree is disposable | mixed at baseline: the media store beneath it can hold the only copy of an unuploaded attachment; after rel-3 it holds only cache data and re-fetchable kept media files | yes | `rust/src/cachelayout.rs:create_cache_dir` |
+| `cache/matrix-sdk-event-cache.sqlite3` (+`-wal`, `-shm`, `-journal`) | matrix-sdk-sqlite, placed by `cachelayout` | none now; `StoreKeyKind::EventCache` after PJ-EHM-02 | plain | `sdk-values-v1` fresh / `sqlcipher-v4-v1` migrated | `cachelayout::migrate_event_cache` drops damaged/stale copies; SDK event-cache clear; account removal. Older/unsplit installs keep it at the store root until that migration | no: refetched from the homeserver (encrypted rooms need the crypto store) | yes | `rust/src/cachelayout.rs:migrate_event_cache` |
+| `lightning-media-store/`: `matrix-sdk-media.sqlite3` (+`-wal`, `-shm`) and `lightning-key-id`. At the baseline, and on installs migrated by older builds, it lives at `cache/lightning-media-store/`; rel-3 moves it to the account-store root under `durable-media-v2`. | `mediastore::ensure_marked` and matrix-sdk-sqlite | the C++ `mediaStoreKey` secret (32 bytes, per account), handed over by `mx_rust_set_media_store_key`; `StoreKeyKind::Media` keeps those bytes | `sdk-values-v1` | `sdk-values-v1` | SDK `clean()` under the retention policy (pinned rows survive); preserved in place when the key is missing, unreadable or belongs to another key; account removal. `cachelayout::migrate_media_out_of_cache` moves an older cache copy with one rename and never deletes a copy | **mixed**: yes for an attachment the send queue has not uploaded, no for received media | yes | `rust/src/cachelayout.rs:migrate_media_out_of_cache`, `rust/src/mediastore.rs:prepare`, `src/matrix/MediaStoreKey.cpp:resolve` |
+| `cache/lightning-media-files/` | `mediafiles::write` | none (plaintext; never from an encrypted room) | plain | plain | `mediafiles::trim` on every open (60 days unused, 1 GiB total); `rooms::clear_kept_media` through `mediafiles::clear`; account removal | no: refetched from the homeserver | yes | `rust/src/mediafiles.rs:write` |
+| Legacy plaintext `matrix-sdk-media.sqlite3` (+`-wal`, `-shm`) in the store directory | the old SDK media store | none | plain | plain until migrated or cleaned | `mediastore::legacy_state`/`plan`: kept and used while it holds a pinned row, whatever its `last_access`; removed only when it is a readable idle store with no pinned row; damaged files and lone sidecars are preserved; account removal | **mixed**: yes while it holds a pin for an unuploaded attachment | yes | `rust/src/mediastore.rs:legacy_state`, `rust/src/mediastore.rs:plan` |
+| `lightning-search.sqlite3` (+`-wal`, `-shm`) | `localsearch` | none now; `StoreKeyKind::Search` after PJ-EHM-02 | plain FTS5/WAL | `sqlcipher-v4-v1` when section 6 passes; otherwise plain and search-disabled is disclosed | rebuilt from the local timeline; account removal | no: derived from events the client already has | yes | `rust/src/localsearch.rs:INDEX_FILE` |
+| `lightning-index-all.json` | `indexall` | none | plain | plain | progress file, rewritten; account removal | no | yes | `rust/src/indexall.rs:PROGRESS_FILE` |
+| `lightning-homeserver-url`, `lightning-store-layout` | `lib.rs`, `cachelayout::write_atomically` | none | plain | plain | written atomically; `lightning-store-layout` is `durable-media-v2` after the media-store move, otherwise an older value or absent; account removal | no | yes | `rust/src/lib.rs:resolved_homeserver_path`, `rust/src/cachelayout.rs:write_atomically` |
+| `lightning-stripped-*/`, stripped image copies under the queued entry's original filename | `ImageSendPrep::nextSub` / `run` through `ScratchFile` | none | plain | plain | `ImageSendPrep::finished`/`discard`, destructor `releaseAll`, `portable::cleanStaleTempDirs` at next start, OS temp cleaner | **mixed**: the only copy of the stripped rendition, never the user's original; removal before dispatch loses that queued send | no: session scratch, not account-scoped | `src/media/ImageSendPrep.cpp:nextSub` |
+| `lightning-animated-*/` and the `lightning-*` scratch directories under `mediaScratchRoot()`: crop, voice, SVG raster/send, sticker republish | `MediaBridge`, `PlayableFileWriter`, `ImageCropper`, `VoiceRecorder`, `SvgRasterJob`, `StickerPackManager` | none | plain | plain | per-owner release, `portable::cleanStaleTempDirs` at next start, OS temp cleaner | no: decrypted previews and conversions of media fetched again | no | `src/storage/PortableMode.cpp:mediaScratchRoot` |
+| Unprefixed `QTemporaryDir` in the system temp directory, `.gif` preview files | `GifPreviewCache::store` | none | plain | plain | deleted with the cache/process; not covered by `cleanStaleTempDirs` | no | no | `src/gif/GifPreviewCache.cpp:store` |
+
+**Mixed media is not disposable.** The current media store and the legacy
+plaintext media store can each hold the only copy of an attachment the send
+queue has not uploaded. Neither may be deleted by a layout migration, a cache
+cleaner, a key mismatch or a rollback cleanup. `cachelayout` moves the store
+with one rename and keeps both copies when the layout is ambiguous; only
+account removal is destructive. Media is admitted to the keyed store only under
+a key held by a secure provider (or the passphrase vault), never the insecure
+fallback or the portable file.
+
+### 8.1 Owners outside the rel-1 SDK-store inventory
+
+| Owner | Where | Key owner | Mode now | Cleanup | Only copy | Account removal | Source anchor |
+|---|---|---|---|---|---|---|---|
+| Account secrets: `accessToken`, `refreshToken`, OAuth client id, `mediaStoreKey`, future `StoreKeyKind` keys | Platform keyring, `secrets/secrets.key`+`secrets.dat` in portable mode, or insecure QSettings | the provider itself | OS keyring / portable file / plain QSettings | provider delete on account removal and explicit sign-out | yes: losing the only readable copy loses the device | yes | `src/storage/SecretStore.cpp:createDefault`, `src/storage/PortableSecretStore.h`, `src/storage/InsecureFallbackSecretStore.h` |
+| QSettings store: account records, active account, preferences, room drafts, legacy token keys | Platform QSettings location (INI/registry) | none | plaintext | the account record and its draft subtree plus secrets are removed by account removal; app-wide preferences remain | mixed: drafts are the only copy of unposted text | account record yes; app preferences no | `src/app/SettingsManager.cpp`, `src/main.cpp` |
+| Account-root JSON payloads: `bridge-labels.json`, `scroll-positions.json`, `reminders.json`, `follow-ups.json`, `saved-searches.json`, `saved-message-meta.json`, `meeting-notes.json`, `media-bookmarks.json`, `room-knowledge.json` | Account root beside `matrix-rust-sdk-store/` | none | plaintext | the account-removal controller closes each store, deletes the root recursively and treats a failure as a failed removal | mixed: meeting notes/saved searches can be the only copy | yes | `src/storage/AppDataPaths.cpp`, `src/app/AppController.cpp:removeAccountLocalStateFiles` |
+| Personal backgrounds (`backgrounds/`) and `starred-gifs/` | Account root | none | plaintext | `removePersonalBackgrounds`, `removeAppDataDir`; account removal | mixed: a user-supplied background can be the only copy | yes | `src/storage/AppDataPaths.cpp`, `src/app/AppController.cpp` |
+| Account avatars | App-local data | none | plaintext | `AccountAvatarStore::forget`; re-fetchable | no | yes | `src/app/AccountAvatarStore.cpp` |
+| Exported room-key files, recovery bundles, archives, downloads | User-chosen paths | the export passphrase (SDK key export) / archive passphrase | separate formats | user-managed; not touched by account removal | yes for the exported file | no | backup cards (D12), not this file |
+
+The vault (section 4.2) is the one protected home for the first row's secrets
+when no OS keyring is usable. Drafts, settings and account-root payloads are
+outside the protected store set and remain a documented residual; this design
+does not silently claim them.
+
+## 9. Supported platforms
+
+Protected storage is intended for every supported desktop lane, but each
+capability is supported on a platform only after that lane has evidence.
+
+| Platform lane | Present at baseline | Protected storage status |
+|---|---|---|
+| Linux: Flathub Flatpak, Debian 13 `.deb`, Ubuntu 26.04 `.deb`, Fedora/openSUSE `.rpm`, AppImage, snap | yes | keyring via libsecret/Secret Service; SQLCipher linkage/packaging and migration must be proved per format by PJ-EHM-08/PJ-EHM-09. AppImage/flatpak/snap confinement changes which keyring answers. |
+| Windows x86-64, Windows 10 or later (MSI, Setup EXE, portable ZIP) | yes | keyring via Windows Credential Manager; a portable ZIP install uses the portable secret file, so protected storage needs the passphrase vault; SQLCipher packaging and ACLs must be proved. |
+| macOS 26 or newer, Apple Silicon | yes, download-only | keyring via macOS Keychain; SQLCipher packaging must be proved. macOS remains NOT LIVE-TESTED for stored-data behaviour (`CLAUDE.md` §16). |
+| Ubuntu Touch | no | Deferred by D21; no preparation. |
+
+An untested platform stays blocked for migration availability; it is never
+assumed from another platform's result.
+
+## 10. Open gates and evidence status
+
+| Gate | Owner | Status at this SHA | Blocks |
+|---|---|---|---|
+| SQLCipher-capable provider selection, single SQLite provider, FTS5 parity, package linkage and byte delta per platform | PJ-EHM-08 | NOT STARTED / UNPROVEN | search encryption, migration, any package claim |
+| Search A/B resource measurement against the section 6 thresholds | PJ-EHM-18 | NOT STARTED | enabling SQLCipher search |
+| Upstream-compatible connection hook in the pinned SDK SQLite crate, with Opus-approved patch/licence/provenance and negative tests | PJ-EHM-09 | NOT STARTED / UNRESOLVED | every existing-store migration card |
+| `age` release pin, source/lock hashes, licence and KDF bounds for the passphrase vault | PJ-EHM-12 | NOT PINNED; no `age` in `rust/Cargo.lock` | keyringless protected path |
+| Keyring and keyringless existing-account migration on packaged builds | PJ-EHM-25 | NOT RUN | any live support claim |
+| Typed key custody (`StoreKeyKind`, six resolution states, confirmed write/read-back) | PJ-EHM-02 | NOT STARTED | fresh protected stores, vault keys |
+| Protection marker and open-plan state machine | PJ-EHM-03 | NOT STARTED | every computed state and refusal path |
+| Fresh-store native key wiring | PJ-EHM-04 | NOT STARTED | fresh protected accounts |
+| Migration journal, interruption tests, downgrade refusal, platform matrix | migration cards | NOT STARTED | claiming D8 migration complete |
+| Live GUI/live account evidence for every state and the keyringless restart | dependent feature cards | NOT RUN | calling any flow shipped |
+
+A failing or unproven gate leaves the existing account usable and the affected
+platform/capability blocked. It is never reported as solved, and it never turns
+into a forced re-login or a destructive fallback.
