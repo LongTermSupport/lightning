@@ -55,7 +55,7 @@ inherits a stale claim.
 | §2 `.key()` on a plaintext SDK database is not migration | Confirmed: matrix-sdk-sqlite 0.18.0 `get_or_create_store_cipher` mints a new cipher when none exists. |
 | §2 a complete generic `CryptoStore`-trait copy is not established | Confirmed: no complete namespace enumerators in matrix-sdk-crypto 0.18.0. |
 | §2 store lifecycle guards can prove closure | Confirmed: `StoreProbe`, reservations and `wait_released`; a timeout is not proof. |
-| §3 seven computed account states and the marker contract | Not present; adopted here as the design contract. Today the only visible storage state is the media-store `Active` value. |
+| §3 seven computed account states and the marker contract | Not present; adopted here as the design contract. Today the visible storage state is limited to the media-store state string (including `layout_blocked`). |
 | §4 `StoreKeyKind`, `KeyCustody` and `lightning-store-protection.json` | Not present; adopted here. Existing media key remains the same bytes. |
 | §5 fresh SDK-keyed stores, SQLCipher search and whole-database migration | Not present. Search is plain SQLite; state/crypto/event-cache have no key; the SDK SQLite pool has no connection initializer (section 7). All are gates, not implemented behaviour. |
 
