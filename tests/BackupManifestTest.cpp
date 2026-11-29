@@ -373,9 +373,9 @@ private Q_SLOTS:
         QCOMPARE(result.error, QStringLiteral("duplicate_entry"));
 
         root = validObject(true);
-        entries = root.value(QStringLiteral("entries")).toArray();
-        entries.append(entryObject(validObject(true), QString::fromLatin1(kSettingsEntryName)));
-        root.insert(QStringLiteral("entries"), entries);
+        const QJsonObject settingsEntry =
+            entryObject(validObject(true), QString::fromLatin1(kSettingsEntryName));
+        root.insert(QStringLiteral("entries"), QJsonArray{ settingsEntry, settingsEntry });
         result = parsed(root);
         QVERIFY(!result.ok);
         QCOMPARE(result.error, QStringLiteral("duplicate_entry"));
