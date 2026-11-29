@@ -395,7 +395,9 @@ private slots:
         QCOMPARE(rows.at(row).toMap().value(QStringLiteral("sequence")).toString(),
                  QStringLiteral("Ctrl+Alt+O"));
 
-        auto *keys = commandRow(row)->findChild<QQuickItem *>(
+        auto *delegate = commandRow(row);
+        QVERIFY2(delegate, "the command row delegate was not created");
+        auto *keys = delegate->findChild<QQuickItem *>(
             QStringLiteral("commandRowKeys"));
         QVERIFY2(keys, "the command row shows no key cap");
         QCOMPARE(keys->property("keys").toString(), QStringLiteral("Ctrl+Alt+O"));
