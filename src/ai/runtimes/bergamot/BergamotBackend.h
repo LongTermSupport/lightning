@@ -1,0 +1,52 @@
+#pragma once
+
+#include "ai/runtime/RuntimeMain.h"
+#include "ai/runtimes/bergamot/TranslationEngine.h"
+
+#include <QList>
+#include <QPair>
+#include <QStringList>
+
+#include <functional>
+#include <memory>
+#include <mutex>
+
+namespace lightning::ai::bergamot {
+
+class BergamotBackend final : public runtime::EngineBackend
+{
+public:
+    using EngineFactory = std::function<std::unique_ptr<TranslationEngine>()>;
+
+    explicit BergamotBackend(EngineFactory factory);
+    ~BergamotBackend() override;
+
+    QJsonObject hello() const override;
+    QJsonObject probe(const QString &modelPath, Capability capability) override;
+    bool load(const QString &modelPath, Capability capability, int threads,
+              QString *error) override;
+    void unload() override;
+    JobResult run(Capability capability, const QJsonObject &params,
+                  const QJsonObject &payloadInfo, const QByteArray &payload,
+                  const RunContext &context) override;
+
+private:
+    struct PairInfo
+    {
+        QString modelId;
+        QStringList languages;
+        QList<QPair<QString, QString>> pairs;
+    };
+
+    static bool validateModelDir(const QString &modelDir, QString *error);
+    static PairInfo readPairInfo(const QString &modelDir);
+
+    EngineFactory m_factory;
+    mutable std::mutex m_mutex;
+    QList<std::shared_ptr<TranslationEngine>> m_engines;
+    QList<PairInfo> m_pairs;
+    QStringList m_loadedPaths;
+    QString m_version;
+};
+
+} // namespace lightning::ai::bergamot
