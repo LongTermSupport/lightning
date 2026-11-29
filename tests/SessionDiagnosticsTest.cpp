@@ -24,6 +24,8 @@ private Q_SLOTS:
     void reportKeepsUsefulMetadata();
     void reportContainsNoRawUserId();
     void redactsFilesystemPaths();
+    void capabilitiesNeedEveryKindOfEvidence();
+    void theReportShowsCapabilitiesAsEvidenceNotOneLabel();
 };
 
 void SessionDiagnosticsTest::hashIsStableNonReversibleAndShort()
@@ -228,6 +230,85 @@ void SessionDiagnosticsTest::redactsFilesystemPaths()
              QStringLiteral("HTTPS://matrix.example.org/<path>"));
     const QString fileUrl = redactSensitive(QStringLiteral("opened file:///home/mizerd/store"));
     QVERIFY2(!fileUrl.contains(QLatin1String("mizerd")), qPrintable(fileUrl));
+}
+
+void SessionDiagnosticsTest::capabilitiesNeedEveryKindOfEvidence()
+{
+    CapabilityEvidence e;
+    e.id = QStringLiteral("threads");
+    e.label = QStringLiteral("Threads");
+    e.implemented = false;
+    QCOMPARE(capabilityState(e), QStringLiteral("not-built"));
+
+    e.implemented = true;
+    e.enabled = false;
+    QCOMPARE(capabilityState(e), QStringLiteral("disabled"));
+
+    e.enabled = true;
+    e.platformSupported = false;
+    QCOMPARE(capabilityState(e), QStringLiteral("platform-blocked"));
+
+    e.platformSupported = true;
+    e.serverRequired = true;
+    e.serverChecked = false;
+    QCOMPARE(capabilityState(e), QStringLiteral("server-unchecked"));
+
+    e.serverChecked = true;
+    e.serverSupported = false;
+    QCOMPARE(capabilityState(e), QStringLiteral("server-blocked"));
+
+    e.serverSupported = true;
+    e.verification = QStringLiteral("release-tested");
+    QCOMPARE(capabilityState(e), QStringLiteral("available"));
+
+    e.experimental = true;
+    QCOMPARE(capabilityState(e), QStringLiteral("experimental"));
+
+    e.experimental = false;
+    e.verification = QStringLiteral("automated-only");
+    QCOMPARE(capabilityState(e), QStringLiteral("unverified"));
+
+    e.verification = QStringLiteral("not-tested");
+    QCOMPARE(capabilityState(e), QStringLiteral("not-tested"));
+}
+
+void SessionDiagnosticsTest::theReportShowsCapabilitiesAsEvidenceNotOneLabel()
+{
+    Report r;
+    r.appVersion = QStringLiteral("0.11.0");
+    CapabilityEvidence built;
+    built.id = QStringLiteral("threads");
+    built.label = QStringLiteral("Threads");
+    built.implemented = true;
+    built.enabled = true;
+    built.serverRequired = true;
+    built.serverChecked = true;
+    built.serverSupported = true;
+    built.verification = QStringLiteral("automated-only");
+    r.capabilities.append(built);
+
+    CapabilityEvidence blocked;
+    blocked.id = QStringLiteral("calls");
+    blocked.label = QStringLiteral("Calls");
+    blocked.implemented = true;
+    blocked.enabled = true;
+    blocked.serverRequired = true;
+    blocked.serverChecked = true;
+    blocked.serverSupported = false;
+    blocked.verification = QStringLiteral("automated-only");
+    r.capabilities.append(blocked);
+
+    const QString text = renderReport(r);
+    QVERIFY(text.contains(QLatin1String("[capabilities]")));
+    QVERIFY(text.contains(QLatin1String(
+        "No capability is called working from compiled code alone")));
+    QVERIFY(text.contains(QLatin1String("threads (Threads)")));
+    QVERIFY(text.contains(QLatin1String("state: unverified")));
+    QVERIFY(text.contains(QLatin1String("state: server-blocked")));
+    QVERIFY(text.contains(QLatin1String("implementation: yes")));
+    QVERIFY(text.contains(QLatin1String("enablement: on")));
+    QVERIFY(text.contains(QLatin1String("server: blocked")));
+    QVERIFY(text.contains(QLatin1String("verification: automated-only")));
 }
 
 QTEST_MAIN(SessionDiagnosticsTest)

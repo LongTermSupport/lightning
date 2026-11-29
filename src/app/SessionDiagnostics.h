@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QList>
 #include <QString>
 #include <QStringList>
 
@@ -13,6 +14,26 @@ QString hashIdentifier(const QString &value, const QByteArray &salt);
 QByteArray newReportSalt();
 
 QString redactSensitive(const QString &input);
+
+// One capability, with the evidence that produced its label. A compiled-in
+// feature is never "available" without enablement, platform, server and
+// verification evidence.
+struct CapabilityEvidence {
+    QString id;
+    QString label;
+    bool implemented = false;
+    bool enabled = false;
+    bool experimental = false;
+    bool platformSupported = true;
+    bool serverRequired = false;
+    bool serverChecked = false;
+    bool serverSupported = false;
+    // "release-tested", "automated-only" or "not-tested".
+    QString verification;
+};
+
+QString capabilityState(const CapabilityEvidence &evidence);
+QString renderCapabilities(const QList<CapabilityEvidence> &capabilities);
 
 struct Report {
     QString appVersion;
@@ -47,6 +68,8 @@ struct Report {
     QString cryptoStatusSummary;
     bool crossSigningAvailable = false;
     bool keyBackupUsable = false;
+
+    QList<CapabilityEvidence> capabilities;
 };
 
 QString renderReport(const Report &report);
