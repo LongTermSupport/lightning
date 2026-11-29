@@ -497,7 +497,7 @@ async fn a_restarted_client_respawns_the_persisted_request() {
                         transaction_id,
                         event_id,
                     },
-            })) if room_id.as_ref() == rid && transaction_id == txn => {
+            })) if &*room_id == rid && transaction_id == txn => {
                 break event_id.to_string();
             }
             Ok(Ok(_)) | Ok(Err(RecvError::Lagged(_))) => continue,
