@@ -726,8 +726,7 @@
         "msgtype": "m.text",
         "body": "https://fixture.invalid/updated"
       },
-      "timeline": false,
-      "notification": "https://fixture.invalid/updated"
+      "timeline": false
     },
     {
       "name": "dated edit outranks undated edit",
