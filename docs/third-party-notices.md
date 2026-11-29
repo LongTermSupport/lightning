@@ -51,8 +51,9 @@ package. The planned components are:
 | ssplit-cpp | Apache-2.0 (code) and LGPL-2.1 (`nonbreaking_prefixes` data) |
 | intgemm / simd_utils / pybind11 | MIT / BSD-2-Clause / BSD-3-Clause |
 
-Model files are not redistributed by Lightning. The user downloads or imports
-them; the catalog shows the publisher, licence and verified size/hash. A model
+Local AI model files are not redistributed by Lightning. The user downloads or
+imports them; the planned catalog shows the publisher, licence and verified
+size/hash. A model
 shipped as a test fixture would be a bundled asset and must be listed here under
 its own terms.
 

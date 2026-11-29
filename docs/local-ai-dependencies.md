@@ -185,8 +185,11 @@ fixed-output hash; release tarballs use a flat file hash):
 | zlib | 1.3.2 | `github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz` | `sha256-uzKaCizQJ00FUZ1hxmfAYuBpkNcuEl7i36jeZPARnRY=` | Zlib |
 
 PCRE2 is required by ssplit; pin it with the package rather than inheriting the
-host. Ruy is the aarch64 SGEMM path; intgemm is the x86_64 path. The WASM, ONNX,
-FBGEMM, NCCL and server components are not built.
+host. Ruy is the Linux aarch64 SGEMM path; intgemm is the x86_64 path. The macOS
+ARM path uses Apple Accelerate by upstream default, which is a platform
+framework rather than a source build and must be recorded by PKG-AI-02 or
+replaced with Ruy in a reviewed change. The WASM, ONNX, FBGEMM, NCCL and server
+components are not built.
 
 - Build: `-DCMAKE_BUILD_TYPE=Release -DBUILD_ARCH=x86-64
   -DCOMPILE_CUDA=OFF -DCOMPILE_WASM=OFF -DCOMPILE_TESTS=OFF
@@ -360,7 +363,7 @@ entries must go through the same compressed/unpacked hash and limit checks.
 | Bergamot has no nixpkgs package; compile/link and model-load proof on Linux x86_64, aarch64, Windows and macOS is not done | PKG-AI-02 |
 | Qwen 1.1 GB downloaded-byte hash; whisper base/small downloaded-byte hashes; other Mozilla pairs | model catalog cards |
 | Per-file model terms for whisper, tessdata_fast and Mozilla models are repository-level only; no separate per-file grant was found | catalog review |
-| Tesseract/Leptonica Windows and macOS source builds; Bergamot Windows/macOS toolchains | packaging cards |
+| Tesseract/Leptonica Windows and macOS source builds; Bergamot Windows/macOS toolchains and the macOS ARM SGEMM choice | packaging cards / PKG-AI-02 |
 | `packaging-ci/packaging/common/ai-sources.json` and the source-build script are not created | PKG-AI-03 |
 | No compile, runtime or inference evidence was produced by this card; it is a read-only dependency record | PKG-AI-02/03 and the feature cards |
 
