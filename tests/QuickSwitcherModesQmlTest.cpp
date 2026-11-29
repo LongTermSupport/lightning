@@ -311,27 +311,29 @@ private slots:
         checkHintExamplesWork(2);
     }
 
-    QQuickItem *scopeChip(const QString &scopeValue) const
+    // Repeater delegates have no QObject parent, so the visual tree is the way
+    // in; the chip is the item that is selectable and names itself "People".
+    static QQuickItem *scopeChipIn(QQuickItem *parent, const QString &label)
     {
-        if (auto *named = m_root->findChild<QQuickItem *>(
-                QStringLiteral("quickSwitcherScope_") + scopeValue))
-            return named;
-        // Fall back to the reader-facing name if the chip was not named.
-        const auto all = m_root->findChildren<QQuickItem *>();
-        for (QQuickItem *item : std::as_const(all)) {
-            if (!item->property("selected").isValid())
-                continue;
-            QQmlContext *ctx = qmlContext(item);
-            if (!ctx)
-                continue;
-            QQmlExpression ex(ctx, item,
-                              QStringLiteral("Accessible.name"));
-            if (!ex.hasError()
-                && ex.evaluate().toString().compare(scopeValue,
-                                                    Qt::CaseInsensitive) == 0)
-                return item;
+        for (QQuickItem *child : parent->childItems()) {
+            if (child->property("selected").isValid()) {
+                if (QQmlContext *ctx = qmlContext(child)) {
+                    QQmlExpression ex(ctx, child,
+                                      QStringLiteral("Accessible.name"));
+                    if (!ex.hasError()
+                        && ex.evaluate().toString().compare(
+                               label, Qt::CaseInsensitive) == 0)
+                        return child;
+                }
+            }
+            if (QQuickItem *hit = scopeChipIn(child, label))
+                return hit;
         }
         return nullptr;
+    }
+    QQuickItem *scopeChip(const QString &label) const
+    {
+        return scopeChipIn(m_window->contentItem(), label);
     }
 
     void commandScopeListsOnlyPeopleAndActivatesTheDm()

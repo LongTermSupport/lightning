@@ -845,10 +845,6 @@ Popup {
                     id: scopeChip
                     Keys.forwardTo: [dialogKeySink]
                     required property var modelData
-                    Component.onCompleted: {
-                        if (modelData && modelData.value)
-                            objectName = "quickSwitcherScope_" + modelData.value
-                    }
                     readonly property bool selected:
                         switcher.commandScope === modelData.value
                     implicitWidth: chipLabel.implicitWidth + AppTheme.spacing12 * 2
