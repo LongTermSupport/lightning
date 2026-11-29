@@ -313,15 +313,8 @@ private slots:
 
     QQuickItem *scopeChip(const QString &scopeValue) const
     {
-        // The popup's visual content hangs off the window's overlay, not the
-        // popup object's child list.
-        const auto all = m_root->findChildren<QQuickItem *>();
-        for (QQuickItem *chip : all) {
-            const QVariantMap md = chip->property("modelData").toMap();
-            if (md.value(QStringLiteral("value")).toString() == scopeValue)
-                return chip;
-        }
-        return nullptr;
+        return m_root->findChild<QQuickItem *>(
+            QStringLiteral("quickSwitcherScope_") + scopeValue);
     }
 
     void commandScopeListsOnlyPeopleAndActivatesTheDm()

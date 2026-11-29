@@ -252,6 +252,7 @@ class PollTextQmlTest : public QObject
         // the responses out of any timeline by overriding the call itself.
         recorder.setScreenshotDemoMode(true);
         app.composer()->setClient(&recorder);
+        app.composer()->setRoomId(QStringLiteral("!poll:mock.local"));
         QVariantMap fixture = pollFixture();
         fixture.insert(QStringLiteral("pollMaxSelections"), maxSelections);
         engine.rootContext()->setContextProperty(QStringLiteral("app"), &app);
@@ -544,7 +545,8 @@ private Q_SLOTS:
         auto *timer = card->findChild<QObject *>(
             QStringLiteral("pollPendingExpiryTimer"));
         QVERIFY2(timer, "no pollPendingExpiryTimer");
-        QVERIFY(QMetaObject::invokeMethod(timer, "trigger"));
+        timer->setProperty("interval", 0);
+        QVERIFY(QMetaObject::invokeMethod(timer, "restart"));
         settle();
 
         QQuickItem *failed = findVisual(root, QStringLiteral("pollVoteFailed"));
