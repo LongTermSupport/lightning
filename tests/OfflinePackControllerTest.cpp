@@ -154,7 +154,7 @@ private Q_SLOTS:
                  QStringLiteral("The Lounge"));
     }
 
-    void removingAPackFreesOnlyItsOwnIndex()
+    void removingAPackKeepsTheRoomsSearchIndex()
     {
         PackClient client;
         QVERIFY(login(client));
@@ -165,7 +165,8 @@ private Q_SLOTS:
         QCOMPARE(controller.packs().size(), 2);
 
         controller.removePack(kRoom);
-        QCOMPARE(client.forgotten, QStringList{ kRoom });
+        QVERIFY2(client.forgotten.isEmpty(),
+                 "removing a pack forgot the room's search index");
         QCOMPARE(controller.packs().size(), 1);
         QVERIFY(!controller.isPacked(kRoom));
         QVERIFY(controller.isPacked(kOther));
@@ -180,10 +181,14 @@ private Q_SLOTS:
                  kOther);
 
         controller.removePack(kOther);
-        QCOMPARE(client.forgotten, (QStringList{ kRoom, kOther }));
+        QVERIFY(client.forgotten.isEmpty());
         QVERIFY(controller.packs().isEmpty());
         QVERIFY2(!QFile::exists(path),
                  "an empty pack list was left behind");
+
+        OfflinePackController reloaded;
+        reloaded.setClient(&client);
+        QVERIFY(reloaded.packs().isEmpty());
     }
 
     void aFailedScanIsReportedAndThePackStays()

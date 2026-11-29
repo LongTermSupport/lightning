@@ -134,9 +134,6 @@ void OfflinePackController::removePack(const QString &roomId)
             m_client->cancelRoomSearchIndex(pack->coverageOp);
         if (pack->deepenOp != 0)
             m_client->cancelRoomSearchIndex(pack->deepenOp);
-        // Frees exactly this room's index rows and its scan receipt; the
-        // shared media store stays untouched.
-        m_client->forgetIndexedRoom(roomId);
     }
     for (int i = 0; i < m_packs.size(); ++i) {
         if (m_packs.at(i).roomId == roomId) {

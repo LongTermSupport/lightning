@@ -2960,10 +2960,10 @@ that room's rows in the local search index (`rust/src/localsearch.rs`): they
 survive a restart and are readable and searchable with no connection, and the
 strip states exactly what they cover — the scan receipt's state, the indexed
 message count, the oldest message reached, and how many messages are waiting
-for decryption keys. Adding a pack starts a deep scan of the room; removing it
-calls `MatrixClient::forgetIndexedRoom`, which frees exactly that room's index
-rows and scan receipt and nothing else. Media is NOT owned by a pack: the
-shared encrypted media store keeps what the user opened (subject to
+for decryption keys. Adding a pack starts a deep scan of the room; removing a
+pack forgets only the pack — the room's index rows stay with local search and
+are cleared only by its own Clear index action. Media is NOT owned by a pack:
+the shared encrypted media store keeps what the user opened (subject to
 `keepMediaOnDevice`) and a pack never evicts it. The list lives in
 `<accountRoot>/offline-packs.json` (0600) and is removed with the account
 root. A pack therefore cannot include content without keys or membership, and

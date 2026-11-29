@@ -9,10 +9,10 @@
 
 class MatrixClient;
 
-// The rooms the user explicitly asked to keep readable offline. A pack's
-// durable part is that room's local search-index rows: they survive a restart,
-// are searchable without a network, and removing the pack frees exactly them.
-// The shared encrypted media store is never removed by a pack.
+// The rooms the user explicitly asked to keep readable offline. A pack records
+// the opt-in and starts that room's local index scan; the index rows belong to
+// local search, so removing a pack forgets only the pack. The shared encrypted
+// media store is never touched by a pack either.
 class OfflinePackController : public QObject
 {
     Q_OBJECT

@@ -209,10 +209,10 @@ Item {
                 objectName: "mediaOfflineToggle"
                 kind: "ghost"
                 size: "sm"
-                text: root.offlineEntry ? qsTr("Remove offline copy")
+                text: root.offlineEntry ? qsTr("Stop keeping offline")
                                         : qsTr("Keep offline")
                 Accessible.name: root.offlineEntry
-                                 ? qsTr("Remove this room's offline copy")
+                                 ? qsTr("Stop keeping this room offline")
                                  : qsTr("Keep this room readable offline")
                 onClicked: {
                     if (!app.offlinePacks)
