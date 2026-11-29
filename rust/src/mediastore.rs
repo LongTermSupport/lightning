@@ -1235,7 +1235,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_conflicting_media_layout_is_reported_as_blocked_and_preserves_both() {
+    async fn rel_s03_a_conflicting_media_layout_is_reported_as_blocked_and_preserves_both() {
         let store = Store::new("layout-blocked");
         set_key(19, &store.0, Some(KeyBytes(KEY_A)), true);
         let root = store.0.join(DIR_NAME);

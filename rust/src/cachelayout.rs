@@ -26,6 +26,7 @@ enum Layout {
     SplitV1,
     DurableV2,
     Unknown,
+    Unreadable,
 }
 
 fn recorded_layout(store: &Path) -> Layout {
@@ -33,7 +34,8 @@ fn recorded_layout(store: &Path) -> Layout {
         Ok(text) if text == LAYOUT_DURABLE => Layout::DurableV2,
         Ok(text) if text == LAYOUT_SPLIT => Layout::SplitV1,
         Ok(_) => Layout::Unknown,
-        Err(_) => Layout::Absent,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Layout::Absent,
+        Err(_) => Layout::Unreadable,
     }
 }
 
@@ -121,12 +123,16 @@ pub(crate) fn resolve(store: &Path) -> Placement {
     };
     let root_media = present(&store.join(crate::mediastore::DIR_NAME));
     let cache_media = usable && present(&cache.join(crate::mediastore::DIR_NAME));
+    let marker_blocked = matches!(
+        recorded_layout(store),
+        Layout::Unknown | Layout::Unreadable
+    );
     let (media_store, media_blocked) = if root_media && cache_media {
-        (store.to_path_buf(), recorded_layout(store) != Layout::DurableV2)
+        (store.to_path_buf(), true)
     } else if root_media || !cache_media {
-        (store.to_path_buf(), false)
+        (store.to_path_buf(), marker_blocked)
     } else {
-        (cache.clone(), false)
+        (cache.clone(), marker_blocked)
     };
     Placement {
         event_cache: pick(EVENT_CACHE_DB),
@@ -330,13 +336,9 @@ fn migrate_media_out_of_cache(
     }
     let to = store.join(crate::mediastore::DIR_NAME);
     if present(&to) {
-        return if recorded_layout(store) == Layout::DurableV2 {
-            Ok(false)
-        } else {
-            Err(io::Error::other(
-                "both media store locations exist without a durable-layout marker",
-            ))
-        };
+        return Err(io::Error::other(
+            "both media store locations exist and neither is proven to own the store",
+        ));
     }
     if rename_failure {
         return Err(io::Error::new(
@@ -391,6 +393,14 @@ fn migrate_injected(
     media_rename_failure: bool,
 ) -> io::Result<usize> {
     let stopped = || io::Error::new(io::ErrorKind::Interrupted, "stopped");
+    if matches!(
+        recorded_layout(store),
+        Layout::Unknown | Layout::Unreadable
+    ) {
+        return Err(io::Error::other(
+            "the store layout marker is not one this build can act on",
+        ));
+    }
     let cache = store.join(CACHE_DIR);
     if present(&cache) && !cache_dir_usable(store) {
         return Err(io::Error::other("the cache path is not a directory"));
@@ -541,6 +551,7 @@ mod tests {
     const URI: &str = "mxc://example.org/CacheLayoutMedia";
     const PIN_URI: &str = "mxc://example.org/CacheLayoutPinned";
     const PIN_BYTES: &[u8] = b"pinned media bytes";
+    const PIN_WAL_BYTES: &[u8] = b"pinned media bytes only in the wal";
 
     fn durable_bytes(store: &Path) -> BTreeMap<String, Vec<u8>> {
         let mut all = BTreeMap::new();
@@ -623,9 +634,41 @@ mod tests {
         }
     }
 
-    async fn media_store_dir(dir: &Path) {
+    async fn media_store_dir_with(dir: &Path, unpinned: &[u8], pinned: &[u8]) {
         let media =
             SqliteMediaStore::open_with_config(&SqliteStoreConfig::new(dir)).await.unwrap();
+        media
+            .add_media_content(
+                &request(URI),
+                unpinned.to_vec(),
+                IgnoreMediaRetentionPolicy::No,
+            )
+            .await
+            .unwrap();
+        media
+            .add_media_content(
+                &request(PIN_URI),
+                pinned.to_vec(),
+                IgnoreMediaRetentionPolicy::Yes,
+            )
+            .await
+            .unwrap();
+        media.close().await.unwrap();
+        fs::write(dir.join("lightning-key-id"), b"0011").unwrap();
+    }
+
+    async fn media_store_dir(dir: &Path) {
+        media_store_dir_with(dir, b"media bytes", PIN_BYTES).await;
+    }
+
+    async fn wal_media_store_dir(dir: &Path) {
+        let scratch = Store::new(&format!(
+            "media-wal-src-{}",
+            dir.file_name().unwrap().to_string_lossy()
+        ));
+        let source = scratch.0.join(crate::mediastore::DIR_NAME);
+        let media =
+            SqliteMediaStore::open_with_config(&SqliteStoreConfig::new(&source)).await.unwrap();
         media
             .add_media_content(
                 &request(URI),
@@ -643,7 +686,29 @@ mod tests {
             .await
             .unwrap();
         media.close().await.unwrap();
+        let db = source.join(crate::mediastore::MEDIA_DB);
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch("PRAGMA journal_mode = wal; PRAGMA wal_autocheckpoint = 0;")
+            .unwrap();
+        let changed = conn
+            .execute(
+                "UPDATE media SET data = ?1, ignore_policy = 1, last_access = ?2 \
+                 WHERE ignore_policy = 1",
+                rusqlite::params![PIN_WAL_BYTES, 1_700_000_000i64],
+            )
+            .unwrap();
+        assert_eq!(changed, 1, "the fixture did not rewrite the pinned row");
+        let wal = sidecar(&db, "-wal");
+        let frames = fs::read(&wal).unwrap();
+        assert!(
+            frames.windows(PIN_WAL_BYTES.len()).any(|window| window == PIN_WAL_BYTES),
+            "the pinned row is not in the uncheckpointed WAL"
+        );
+        fs::create_dir_all(dir).unwrap();
+        fs::copy(&db, dir.join(crate::mediastore::MEDIA_DB)).unwrap();
+        fs::copy(&wal, sidecar(&dir.join(crate::mediastore::MEDIA_DB), "-wal")).unwrap();
         fs::write(dir.join("lightning-key-id"), b"0011").unwrap();
+        drop(conn);
     }
 
     async fn media_fixture(parent: &Path) {
@@ -653,20 +718,24 @@ mod tests {
         fs::write(files.join(MEDIA_FILE), MEDIA_FILE_BYTES).unwrap();
     }
 
-    async fn assert_media_bytes(dir: &Path) {
+    async fn assert_media_bytes_with(dir: &Path, unpinned: &[u8], pinned: &[u8]) {
         let media =
             SqliteMediaStore::open_with_config(&SqliteStoreConfig::new(dir)).await.unwrap();
         assert_eq!(
             media.get_media_content(&request(URI)).await.unwrap().as_deref(),
-            Some(&b"media bytes"[..]),
+            Some(unpinned),
             "an unpinned media item did not survive the move"
         );
         assert_eq!(
             media.get_media_content(&request(PIN_URI)).await.unwrap().as_deref(),
-            Some(PIN_BYTES),
+            Some(pinned),
             "a pinned media item did not survive the move"
         );
         media.close().await.unwrap();
+    }
+
+    async fn assert_media_bytes(dir: &Path) {
+        assert_media_bytes_with(dir, b"media bytes", PIN_BYTES).await;
     }
 
     async fn legacy_install(store: &Path) {
@@ -675,8 +744,7 @@ mod tests {
         media_fixture(store).await;
     }
 
-    async fn v1_install(store: &Path) {
-        legacy_install(store).await;
+    fn move_to_v1_layout(store: &Path) {
         let cache = store.join(CACHE_DIR);
         fs::create_dir_all(&cache).unwrap();
         assert_eq!(settle_database(&store.join(EVENT_CACHE_DB)).unwrap(), Settled::Ready);
@@ -697,6 +765,21 @@ mod tests {
         )
         .unwrap();
         fs::write(store.join(LAYOUT_FILE), LAYOUT_SPLIT).unwrap();
+    }
+
+    async fn v1_install(store: &Path) {
+        legacy_install(store).await;
+        move_to_v1_layout(store);
+    }
+
+    async fn v1_wal_install(store: &Path) {
+        durable_fixture(store);
+        crashed_event_cache(store).await;
+        wal_media_store_dir(&store.join(crate::mediastore::DIR_NAME)).await;
+        let files = store.join(crate::mediafiles::DIR_NAME);
+        fs::create_dir_all(&files).unwrap();
+        fs::write(files.join(MEDIA_FILE), MEDIA_FILE_BYTES).unwrap();
+        move_to_v1_layout(store);
     }
 
     fn assert_split_with_everything(store: &Store) {
@@ -1079,29 +1162,153 @@ mod tests {
 
         #[tokio::test]
         async fn both_locations_present_without_marker_preserves_both() {
-            let store = Store::new("rel-s03-both");
-            let cache = store.cache();
-            fs::create_dir_all(&cache).unwrap();
-            let (root, cached) = media_locations(&store.0);
-            media_store_dir(&root).await;
-            media_store_dir(&cached).await;
-            assert_eq!(recorded_layout(&store.0), Layout::Absent);
-            let root_before = dir_bytes(&root);
-            let cache_before = dir_bytes(&cached);
+            for (index, marker) in
+                [None, Some(LAYOUT_SPLIT), Some(LAYOUT_DURABLE)].into_iter().enumerate()
+            {
+                let store = Store::new(&format!("rel-s03-both-{index}"));
+                let cache = store.cache();
+                fs::create_dir_all(&cache).unwrap();
+                let (root, cached) = media_locations(&store.0);
+                media_store_dir_with(&root, b"root media bytes", b"root pinned bytes").await;
+                media_store_dir_with(&cached, b"cache media bytes", b"cache pinned bytes").await;
+                assert_eq!(
+                    fs::read(root.join("lightning-key-id")).unwrap(),
+                    fs::read(cached.join("lightning-key-id")).unwrap(),
+                    "the fixture copies do not share a key id"
+                );
+                let marker_path = store.0.join(LAYOUT_FILE);
+                if let Some(marker) = marker {
+                    fs::write(&marker_path, marker).unwrap();
+                }
+                let marker_before = fs::read(&marker_path).ok();
+                let root_before = dir_bytes(&root);
+                let cache_before = dir_bytes(&cached);
 
-            let placement = prepare(&store.0, true);
-            assert!(placement.media_blocked, "the ambiguous layout was not blocked");
-            assert_eq!(placement.name(&store.0), "blocked");
-            assert!(!recorded_durable(&store.0), "an ambiguous layout was marked durable");
-            assert_eq!(dir_bytes(&root), root_before, "the account-store copy changed");
-            assert_eq!(dir_bytes(&cached), cache_before, "the cache copy changed");
-            assert_media_bytes(&root).await;
-            assert_media_bytes(&cached).await;
+                let placement = prepare(&store.0, true);
+                assert!(placement.media_blocked, "the ambiguous layout was not blocked");
+                assert_eq!(placement.name(&store.0), "blocked");
+                assert_eq!(
+                    fs::read(&marker_path).ok(),
+                    marker_before,
+                    "the layout marker was rewritten"
+                );
+                assert_eq!(dir_bytes(&root), root_before, "the account-store copy changed");
+                assert_eq!(dir_bytes(&cached), cache_before, "the cache copy changed");
+                assert_media_bytes_with(&root, b"root media bytes", b"root pinned bytes").await;
+                assert_media_bytes_with(&cached, b"cache media bytes", b"cache pinned bytes")
+                    .await;
 
-            let again = prepare(&store.0, true);
-            assert!(again.media_blocked, "the next start did not report the same block");
-            assert!(root.is_dir() && cached.is_dir(), "a copy was deleted");
-            assert!(!recorded_durable(&store.0));
+                let again = prepare(&store.0, true);
+                assert!(again.media_blocked, "the next start did not report the same block");
+                assert!(root.is_dir() && cached.is_dir(), "a copy was deleted");
+                assert_eq!(fs::read(&marker_path).ok(), marker_before);
+            }
+        }
+
+        async fn assert_marker_blocks(store: &Store) {
+            let marker = store.0.join(LAYOUT_FILE);
+            let marker_before = fs::read(&marker).unwrap();
+            let root_before = dir_bytes(&store.0);
+            let media_before = dir_bytes(&store.0.join(crate::mediastore::DIR_NAME));
+            let kept_before = dir_bytes(&store.0.join(crate::mediafiles::DIR_NAME));
+            for may_change in [true, false, true] {
+                let placement = prepare(&store.0, may_change);
+                assert!(placement.media_blocked, "may_change={may_change}");
+                assert_eq!(placement.name(&store.0), "blocked", "may_change={may_change}");
+                assert!(
+                    !store.cache().exists(),
+                    "a blocked layout marker created cache/"
+                );
+                assert_eq!(fs::read(&marker).unwrap(), marker_before, "the marker was rewritten");
+                assert_eq!(dir_bytes(&store.0), root_before, "the store directory changed");
+                assert_eq!(
+                    dir_bytes(&store.0.join(crate::mediastore::DIR_NAME)),
+                    media_before,
+                    "the media store changed"
+                );
+                assert_eq!(
+                    dir_bytes(&store.0.join(crate::mediafiles::DIR_NAME)),
+                    kept_before,
+                    "the kept media changed"
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn a_future_layout_marker_blocks_without_migrating() {
+            let store = Store::new("rel-s03-future-marker");
+            legacy_install(&store.0).await;
+            fs::write(store.0.join(LAYOUT_FILE), b"durable-media-v99").unwrap();
+            assert_marker_blocks(&store).await;
+        }
+
+        #[tokio::test]
+        async fn an_unreadable_layout_marker_blocks_without_migrating() {
+            let store = Store::new("rel-s03-unreadable-marker");
+            legacy_install(&store.0).await;
+            fs::write(store.0.join(LAYOUT_FILE), b"\xff\xfe\x00").unwrap();
+            assert_marker_blocks(&store).await;
+        }
+
+        #[tokio::test]
+        async fn uncheckpointed_media_wal_survives_crashes_before_and_after_the_reverse_move() {
+            for (index, stop_at) in
+                [Step::MediaOutOfCache, Step::Dir(0), Step::Record].into_iter().enumerate()
+            {
+                let store = Store::new(&format!("rel-s03-wal-crash-{index}"));
+                v1_wal_install(&store.0).await;
+                let cached_media = store.cache().join(crate::mediastore::DIR_NAME);
+                let key_before = fs::read(cached_media.join("lightning-key-id")).unwrap();
+                let cached_wal =
+                    sidecar(&cached_media.join(crate::mediastore::MEDIA_DB), "-wal");
+                assert!(cached_wal.is_file(), "the fixture has no WAL");
+                assert!(
+                    fs::read(&cached_wal)
+                        .unwrap()
+                        .windows(PIN_WAL_BYTES.len())
+                        .any(|window| window == PIN_WAL_BYTES),
+                    "the fixture's pinned row is not uncheckpointed"
+                );
+
+                let result = migrate_with(&store.0, &mut |step| step != stop_at);
+                assert_eq!(
+                    result.map_err(|err| err.kind()),
+                    Err(io::ErrorKind::Interrupted),
+                    "{stop_at:?}"
+                );
+                let half = prepare(&store.0, false);
+                let (root, cached) = media_locations(&store.0);
+                assert!(root.is_dir() ^ cached.is_dir(), "{stop_at:?}");
+                let chosen = if root.is_dir() { &root } else { &cached };
+                assert_eq!(
+                    half.media_store.join(crate::mediastore::DIR_NAME).as_path(),
+                    chosen.as_path(),
+                    "{stop_at:?}: media opened where it is not"
+                );
+                assert_eq!(
+                    fs::read(chosen.join("lightning-key-id")).unwrap(),
+                    key_before,
+                    "{stop_at:?}: the key marker was lost"
+                );
+                let wal = sidecar(&chosen.join(crate::mediastore::MEDIA_DB), "-wal");
+                assert!(wal.is_file(), "{stop_at:?}: the WAL did not travel with the store");
+                assert!(
+                    fs::read(&wal)
+                        .unwrap()
+                        .windows(PIN_WAL_BYTES.len())
+                        .any(|window| window == PIN_WAL_BYTES),
+                    "{stop_at:?}: the pinned row was lost from the WAL"
+                );
+                assert_media_bytes_with(chosen, b"media bytes", PIN_WAL_BYTES).await;
+
+                assert_eq!(prepare(&store.0, true), store.split(), "{stop_at:?}");
+                assert_eq!(
+                    fs::read(root.join("lightning-key-id")).unwrap(),
+                    key_before,
+                    "{stop_at:?}: the key marker was lost after the move"
+                );
+                assert_media_bytes_with(&root, b"media bytes", PIN_WAL_BYTES).await;
+            }
         }
 
         #[tokio::test]

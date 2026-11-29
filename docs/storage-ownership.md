@@ -58,12 +58,16 @@ start, before any store opens, under the profile and store ownership lock. A
 failed rename leaves the old location authoritative and is retried at the next
 start; nothing is deleted.
 
-If both `lightning-media-store/` and `cache/lightning-media-store/` exist and
-the marker is not `durable-media-v2`, the layout is ambiguous: both copies are
-kept, neither is opened, and `mx_rust_media_store_state` reports
-`layout_blocked`. The state repeats until the copies are reconciled. A
-`durable-media-v2` marker makes the account-store copy authoritative and the
-cache copy is left untouched.
+If both `lightning-media-store/` and `cache/lightning-media-store/` exist,
+the layout is ambiguous: both copies are kept, neither is opened, and
+`mx_rust_media_store_state` reports `layout_blocked`. The state repeats until
+the copies are reconciled. A layout marker names a version; it is not proof
+that either directory owns this store, so even `durable-media-v2` does not
+break the tie.
+
+A marker this build does not understand, or one it cannot read, is also
+blocked: nothing is migrated or rewritten and the existing copies stay where
+they are.
 
 An older binary does not know this layout. Its own migration moves
 `lightning-media-store/` back beneath `cache/` and rewrites the marker to
