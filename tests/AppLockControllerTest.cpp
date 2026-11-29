@@ -411,9 +411,10 @@ private Q_SLOTS:
         QStringList accounts{ QStringLiteral("@alice:example.org") };
         lock.setAccountSource([&accounts] { return accounts; });
         lock.setAccountRemover([&accounts](const QString &id) {
+            if (id != QStringLiteral("@alice:example.org"))
+                return;
             accounts.removeAll(id);
-            if (id == QStringLiteral("@alice:example.org"))
-                accounts << QStringLiteral("@hangs:example.org");
+            accounts << QStringLiteral("@hangs:example.org");
         });
         lock.setResetTimeoutMsForTest(100);
         lockWith(lock, QStringLiteral("secret1"));

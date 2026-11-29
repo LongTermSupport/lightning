@@ -84,6 +84,7 @@ Popup {
         if (!popup)
             return nullptr;
         popup->setProperty("lockPreserveDraft", preserve);
+        popup->setParent(overlay());
         popup->setProperty("parent", QVariant::fromValue(overlay()));
         QMetaObject::invokeMethod(popup, "open");
         settle();

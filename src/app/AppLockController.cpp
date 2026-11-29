@@ -387,7 +387,8 @@ void AppLockController::startOperation(Operation op, const QString &current,
 
     QByteArray currentKey = normalized(current).toUtf8();
     nextPasscode = normalized(next);
-    QByteArray nextKey = nextPasscode.toUtf8();
+    QByteArray nextKey = (op == Operation::Enable ? normalized(current)
+                                                  : nextPasscode).toUtf8();
     const int verifyLogN = parsed.logN;
     const int verifyR = parsed.r;
     const int verifyP = parsed.p;
