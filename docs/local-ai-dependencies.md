@@ -324,7 +324,8 @@ an SSE2-only host; this is part of the package lane's proof, not a QSKIP.
   -DUSE_MPI=OFF -DUSE_NCCL=OFF -DUSE_STATIC_LIBS=ON -DUSE_SENTENCEPIECE=ON
   -DGIT_SUBMODULE=OFF -DSSPLIT_COMPILE_LIBRARY_ONLY=ON
   -DSSPLIT_USE_INTERNAL_PCRE2=OFF -DINTGEMM_CPUID_ENVIRONMENT=OFF`.
-  Move `BUILD_ARCH` to `armv8-a` only after PKG-AI-02 proves the ARM path; the
+  The last switch keeps kernel selection out of the user environment. Move
+  `BUILD_ARCH` to `armv8-a` only after PKG-AI-02 proves the ARM path; the
   upstream default is `native`, which is forbidden. The forced `-msse4.1` is a
   Marian source behaviour, not a project choice; it cannot be removed without a
   reviewed patch.
