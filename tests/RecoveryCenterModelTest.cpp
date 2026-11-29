@@ -413,6 +413,88 @@ private Q_SLOTS:
         QVERIFY(!issueIds(f.model).contains(QStringLiteral("uploadPending")));
     }
 
+    void unknownUploadStateDoesNotClaimUsable()
+    {
+        Fixture f;
+        f.apply(readySnapshot());
+        f.model.refresh();
+        f.deliverProgress(QStringLiteral("enabled"),
+                          QStringLiteral("unknown"), 0, 0);
+
+        QVERIFY(!issueIds(f.model).contains(QStringLiteral("backupUsable")));
+        QVERIFY(!issueIds(f.model).contains(QStringLiteral("uploadPending")));
+        const QVariantMap row = rowFor(f.model, QStringLiteral("checkFailed"));
+        QCOMPARE(row.value(QString::fromLatin1(kKnowledge)).toString(),
+                 QStringLiteral("unknown"));
+    }
+
+    void errorUploadStateDoesNotClaimUsable()
+    {
+        Fixture f;
+        f.apply(readySnapshot());
+        f.model.refresh();
+        f.deliverProgress(QStringLiteral("enabled"),
+                          QStringLiteral("error"), 0, 0);
+
+        QVERIFY(!issueIds(f.model).contains(QStringLiteral("backupUsable")));
+        QVERIFY(!issueIds(f.model).contains(QStringLiteral("uploadPending")));
+        const QVariantMap row = rowFor(f.model, QStringLiteral("checkFailed"));
+        QCOMPARE(row.value(QString::fromLatin1(kKnowledge)).toString(),
+                 QStringLiteral("unknown"));
+    }
+
+    void pendingKeysWithErrorUploadStayUploading()
+    {
+        Fixture f;
+        f.apply(readySnapshot());
+        f.model.refresh();
+        f.deliverProgress(QStringLiteral("enabled"),
+                          QStringLiteral("error"), 5, 10);
+
+        QVERIFY(issueIds(f.model).contains(QStringLiteral("uploadPending")));
+        QVERIFY(!issueIds(f.model).contains(QStringLiteral("backupUsable")));
+        const QVariantMap row = rowFor(f.model, QStringLiteral("checkFailed"));
+        QCOMPARE(row.value(QString::fromLatin1(kKnowledge)).toString(),
+                 QStringLiteral("unknown"));
+    }
+
+    void checkingOnlyWhileProgressIsOutstanding()
+    {
+        Fixture f;
+        f.apply(readySnapshot());
+
+        QVERIFY(!issueIds(f.model).contains(QStringLiteral("checking")));
+        QCOMPARE(rowFor(f.model, QStringLiteral("checkFailed"))
+                     .value(QString::fromLatin1(kKnowledge)).toString(),
+                 QStringLiteral("unknown"));
+
+        f.model.refresh();
+        QVERIFY(issueIds(f.model).contains(QStringLiteral("checking")));
+
+        f.deliverProgress(QStringLiteral("enabled"), QStringLiteral("done"),
+                          10, 10);
+        QVERIFY(!issueIds(f.model).contains(QStringLiteral("checking")));
+        QVERIFY(issueIds(f.model).contains(QStringLiteral("backupUsable")));
+    }
+
+    void lateProgressReplyReplacesStaleCheckFailed()
+    {
+        Fixture f;
+        f.model.setRefreshTimeoutMsForTest(5);
+        f.apply(readySnapshot());
+        f.model.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(!f.model.refreshing(), 1000);
+
+        QVERIFY(issueIds(f.model).contains(QStringLiteral("checkFailed")));
+        QVERIFY(!issueIds(f.model).contains(QStringLiteral("backupUsable")));
+
+        f.deliverProgress(QStringLiteral("enabled"), QStringLiteral("done"),
+                          10, 10);
+
+        QVERIFY(!issueIds(f.model).contains(QStringLiteral("checkFailed")));
+        QVERIFY(issueIds(f.model).contains(QStringLiteral("backupUsable")));
+    }
+
     void everyActionIdComesFromTheFixedAllowlist()
     {
         Fixture f;
