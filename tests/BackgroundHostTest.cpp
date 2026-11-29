@@ -848,6 +848,7 @@ void BackgroundHostTest::aMutedSenderNotifiesNothingButStaysInTheInbox()
     m_fake->setSticky(handleOf(*host), QStringLiteral("initial_sync_done"),
                       QJsonObject{{QStringLiteral("type"), QStringLiteral("initial_sync_done")}});
     const QString room = QStringLiteral("!sender-mute:example.org");
+    const QString after = QStringLiteral("!sender-mute-after:example.org");
     const QString carol = QStringLiteral("@carol:example.org");
     const QString eve = QStringLiteral("@eve:example.org");
     const QString muteKey = QStringLiteral("accounts/")
@@ -880,7 +881,7 @@ void BackgroundHostTest::aMutedSenderNotifiesNothingButStaysInTheInbox()
         raw.sync();
     }
     m_fake->pushEvent(handleOf(*host),
-                      timelineEvent(room, QStringLiteral("$c2"), carol));
+                      timelineEvent(after, QStringLiteral("$c2"), carol));
     host->drainOnce();
     QCOMPARE(m_inbox->count(), 3);
     QCOMPARE(notifications.trayAttemptsForTest(), 2);

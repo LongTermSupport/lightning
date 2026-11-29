@@ -90,6 +90,12 @@ private Q_SLOTS:
         QVERIFY(loginSpy.wait(3000));
         auto *client = controller.findChild<MockMatrixClient *>();
         QVERIFY(client);
+        // The mock backend saves no session, and the mute is per saved
+        // account, so give the logged-in account its record.
+        QVERIFY(controller.settings()->saveSession(
+            QStringLiteral("https://mock.local"), kAlice,
+            QStringLiteral("MOCKDEV"), QStringLiteral("mock-token-fixture")));
+        QCOMPARE(controller.settings()->activeAccountUserId(), kAlice);
         auto *notices = controller.notificationsForTest();
         QVERIFY(notices);
         QSignalSpy delivered(notices, &NotificationManager::messageDelivered);
