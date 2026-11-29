@@ -853,7 +853,7 @@ mod tests {
         );
         assert_eq!(
             plan(Legacy::Absent, true, OnDisk::Unmarked),
-            Plan::KeyMismatchPreserved { drop_legacy: false }
+            Plan::UnreadablePreserved { drop_legacy: false }
         );
         assert_eq!(
             plan(Legacy::Absent, true, OnDisk::Unreadable),
@@ -1503,6 +1503,24 @@ mod tests {
                                 "another key's store was treated as ready: {what}"
                             );
                         }
+                        if have_key && disk == OnDisk::Unmarked {
+                            assert!(
+                                matches!(decided, Plan::UnreadablePreserved { .. }),
+                                "an unmarked store was called a confirmed mismatch: {what}"
+                            );
+                        }
+                        if have_key
+                            && disk == OnDisk::Differs
+                            && !matches!(
+                                legacy,
+                                Legacy::Pending | Legacy::Abandoned | Legacy::Unknown
+                            )
+                        {
+                            assert!(
+                                matches!(decided, Plan::KeyMismatchPreserved { .. }),
+                                "{what}"
+                            );
+                        }
                         if legacy == Legacy::Idle {
                             assert!(decided.drop_legacy(), "an idle store kept a pin: {what}");
                         }
@@ -1560,6 +1578,51 @@ mod tests {
                 plan(Legacy::Absent, true, OnDisk::Differs),
                 Plan::KeyMismatchPreserved { drop_legacy: false }
             );
+            assert_eq!(
+                plan(Legacy::Absent, true, OnDisk::Unmarked),
+                Plan::UnreadablePreserved { drop_legacy: false }
+            );
+        }
+
+        #[tokio::test]
+        async fn matching_marker_but_unreadable_database_is_preserved() {
+            let store = Store::new("rel-s02-unreadable-keyed");
+            let plain = SqliteStoreConfig::new(&store.0);
+            set_key(42, &store.0, Some(KeyBytes(KEY_A)), true);
+            let dir = store.0.join(DIR_NAME);
+            ensure_marked(&dir, &KEY_A).unwrap();
+            let garbage = vec![b'x'; 4096];
+            fs::write(dir.join(MEDIA_DB), &garbage).unwrap();
+            let key_id_before = fs::read(dir.join(KEY_ID_FILE)).unwrap();
+
+            let (media, active) = open_media(&store.0, &plain).await.unwrap();
+            assert_eq!(active, Active::UnreadablePreserved);
+            assert_eq!(active.state_name(), "unreadable_preserved");
+            assert!(matches!(media, OpenedMedia::Memory));
+            assert_eq!(fs::read(dir.join(MEDIA_DB)).unwrap(), garbage);
+            assert_eq!(fs::read(dir.join(KEY_ID_FILE)).unwrap(), key_id_before);
+            assert_eq!(on_disk(&dir, &KEY_A), OnDisk::Matches);
+            forget(42, &store.0);
+        }
+
+        #[tokio::test]
+        async fn unknown_legacy_that_cannot_open_falls_back_to_memory() {
+            let store = Store::new("rel-s02-unknown-legacy");
+            let legacy = store.0.join(MEDIA_DB);
+            fs::create_dir(&legacy).unwrap();
+            fs::write(legacy.join("marker"), MARKER).unwrap();
+            set_key(43, &store.0, Some(KeyBytes(KEY_A)), true);
+            let plain = SqliteStoreConfig::new(&store.0);
+            assert_eq!(legacy_state(&store.0, SystemTime::now()), Legacy::Unknown);
+
+            let (media, active) = open_media(&store.0, &plain).await.unwrap();
+            assert_eq!(active, Active::UnreadablePreserved);
+            assert_eq!(active.state_name(), "unreadable_preserved");
+            assert!(matches!(media, OpenedMedia::Memory));
+            assert!(legacy.is_dir(), "the unknown legacy path was replaced or removed");
+            assert_eq!(fs::read(legacy.join("marker")).unwrap(), MARKER);
+            assert!(!store.0.join(DIR_NAME).exists(), "an encrypted store was created");
+            forget(43, &store.0);
         }
     }
 }
