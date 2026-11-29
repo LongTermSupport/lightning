@@ -227,7 +227,7 @@ void AiJobManager::schedule()
                     m_loading.insert(it->runtime);
                     m_loadingJob.insert(it->runtime, it->id);
                     it->runtime->load(it->modelPath, it->request.capability, 0);
-                    continue;
+                    return;
                 }
                 chosen = i;
                 break;
