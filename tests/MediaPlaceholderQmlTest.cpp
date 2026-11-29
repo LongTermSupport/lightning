@@ -2464,6 +2464,9 @@ Item {
         viewer.openFor(mediaKey, httpUrl)
     }
     function closeViewer() { viewer.close() }
+    function attachViewer() { viewer.parent = view }
+    width: 640
+    height: 480
     ImageViewerOverlay { id: viewer }
 }
 )QML", QUrl());
@@ -2471,6 +2474,7 @@ Item {
         QVERIFY2(view, qPrintable(component.errorString()));
         view->setParent(d.root);
         d.root->setProperty("timelineView", QVariant::fromValue(view));
+        QVERIFY(QMetaObject::invokeMethod(view, "attachViewer"));
         QCoreApplication::processEvents();
 
         const auto tiles = gridTiles(d.root);
@@ -2564,6 +2568,9 @@ Item {
     id: view
     readonly property bool isOpen: viewer.opened
     function openImage(mediaKey, httpUrl) { viewer.openFor(mediaKey, httpUrl) }
+    function attachViewer() { viewer.parent = view }
+    width: 640
+    height: 480
     ImageViewerOverlay { id: viewer }
 }
 )QML", QUrl());
@@ -2571,6 +2578,7 @@ Item {
         QVERIFY2(view, qPrintable(component.errorString()));
         view->setParent(d.root);
         d.root->setProperty("timelineView", QVariant::fromValue(view));
+        QVERIFY(QMetaObject::invokeMethod(view, "attachViewer"));
         QCoreApplication::processEvents();
 
         const auto tiles = gridTiles(d.root);
@@ -2619,6 +2627,9 @@ Item {
         openCalls++
         viewer.openFor(mediaKey, httpUrl)
     }
+    function attachViewer() { viewer.parent = view }
+    width: 640
+    height: 480
     ImageViewerOverlay { id: viewer }
 }
 )QML", QUrl());
@@ -2626,6 +2637,7 @@ Item {
         QVERIFY2(view, qPrintable(component.errorString()));
         view->setParent(d.root);
         d.root->setProperty("timelineView", QVariant::fromValue(view));
+        QVERIFY(QMetaObject::invokeMethod(view, "attachViewer"));
         QCoreApplication::processEvents();
 
         controller.mediaVisibility()->hide(QStringLiteral("$second"));
