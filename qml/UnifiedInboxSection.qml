@@ -207,7 +207,7 @@ ColumnLayout {
                         implicitWidth: Math.min(160, chipLabel.implicitWidth + AppTheme.spacing6 * 2)
                         implicitHeight: chipLabel.implicitHeight + 2
                         Layout.preferredWidth: implicitWidth
-                        Layout.minimumWidth: AppTheme.spacing6 * 2
+                        Layout.minimumWidth: Math.min(96, implicitWidth)
                         Layout.maximumWidth: 160
                         Label {
                             id: chipLabel
@@ -243,7 +243,7 @@ ColumnLayout {
                     }
                     Label {
                         objectName: "unifiedInboxTime"
-                        Layout.minimumWidth: 0
+                        Layout.minimumWidth: Math.min(implicitWidth, 40)
                         text: section.timeLabel(row.timestampMs)
                         color: AppTheme.stormTextMuted
                         font.pixelSize: AppTheme.textMeta

@@ -377,9 +377,11 @@ private Q_SLOTS:
         QTRY_COMPARE(app.openCalls, 2);
         QCOMPARE(app.lastEvent, QStringLiteral("$ev1"));
 
-        QQuickItem *ring = findItem(section, QStringLiteral("unifiedInboxRowFocusRing"));
+        auto *currentRow = qvariant_cast<QQuickItem *>(list->property("currentItem"));
+        QVERIFY(currentRow);
+        QQuickItem *ring = findItem(currentRow, QStringLiteral("unifiedInboxRowFocusRing"));
         QVERIFY(ring);
-        QVERIFY2(ring->isVisible(), "the current row has no visible focus ring");
+        QTRY_VERIFY2(ring->isVisible(), "the current row has no visible focus ring");
     }
 
     void theAccessibleNameCarriesTheAccountAndRoom()
@@ -547,7 +549,8 @@ private Q_SLOTS:
         for (const QString &name : names) {
             QQuickItem *item = findItem(row, name);
             QVERIFY2(item, qPrintable(name));
-            QVERIFY(item->width() > 0);
+            QVERIFY2(item->width() > 0,
+                     qPrintable(QStringLiteral("%1 width is zero").arg(name)));
             const QRectF rect(item->mapToItem(section, QPointF(0, 0)), item->size());
             QVERIFY2(rect.left() >= -0.5, qPrintable(name));
             QVERIFY2(rect.right() <= section->width() + 0.5,
