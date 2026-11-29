@@ -208,7 +208,6 @@ Rectangle {
         var row = app.messageSearch.rowAt(index)
         if (!row.eventId)
             return
-        root.closeRequested()
         root.jumpToEventRequested(row.eventId)
     }
 

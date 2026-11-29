@@ -6092,6 +6092,8 @@ Rectangle {
             root.openFind()
         }
         onJumpToEventRequested: (eventId) => {
+            if (!sideSurface.beside)
+                root.searchOpen = false
             if (eventId !== "")
                 app.pagination.jumpToEvent(eventId)
         }

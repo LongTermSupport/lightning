@@ -10987,6 +10987,100 @@ false);
                      "View in chat did not leave the search pane");
     }
 
+    void aSearchResultClickKeepsTheBesidePaneOpen()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller,0).isEmpty());
+        const QString roomId = QStringLiteral("!general:mock.local");
+        const auto events = textFixture(roomId, 12, QStringLiteral("wide"),
+                                        QStringLiteral("body"));
+        const QString target = events.at(4).eventId;
+
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QQuickItem *root = paneWithEvents(controller, engine, window, roomId,
+                                          events, 0, 600, &timeline);
+        QVERIFY(root != nullptr);
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        mock->mockSearchResults = { QVariantMap{
+            { QStringLiteral("eventId"), target },
+            { QStringLiteral("roomId"), roomId },
+            { QStringLiteral("sender"), QStringLiteral("@alice:mock.local") },
+            { QStringLiteral("senderDisplayName"), QStringLiteral("Alice") },
+            { QStringLiteral("body"), QStringLiteral("needle zephyrine") },
+            { QStringLiteral("msgtype"), QStringLiteral("m.text") },
+            { QStringLiteral("timestampMs"), events.at(4).timestamp.toMSecsSinceEpoch() },
+        } };
+
+        window.resize(900, 640);
+        root->setSize(QSizeF(900, 640));
+        QCoreApplication::processEvents();
+        QTest::qWait(60);
+
+        auto *panel = root->findChild<QQuickItem *>(
+            QStringLiteral("roomSearchPanel"));
+        QVERIFY(panel != nullptr);
+        panel->setProperty("preferredSource", QStringLiteral("server"));
+        QVERIFY(QMetaObject::invokeMethod(root, "toggleSearchPanel"));
+        QTRY_VERIFY(panel->isVisible());
+        QTRY_COMPARE(controller.messageSearch()->source(),
+                     QStringLiteral("server"));
+        auto *roomColumn = root->findChild<QQuickItem *>(
+            QStringLiteral("roomColumn"));
+        QVERIFY(roomColumn != nullptr);
+        QVERIFY2(roomColumn->isVisible(),
+                 "the fixture is not wide enough for the beside layout");
+
+        controller.messageSearch()->setQuery(QStringLiteral("zephyrine"));
+        controller.messageSearch()->search();
+        QTRY_COMPARE(controller.messageSearch()->rowCount({}), 1);
+        QVERIFY(controller.timeline()->rowForStableId(target) >= 0);
+
+        auto *list = panel->findChild<QQuickItem *>(
+            QStringLiteral("roomSearchResultsList"));
+        QVERIFY(list != nullptr);
+        QQuickItem *row = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(list, "itemAtIndex",
+                                          Q_RETURN_ARG(QQuickItem *, row),
+                                          Q_ARG(int, 0)));
+        QVERIFY(row != nullptr);
+        QSignalSpy jumps(panel, SIGNAL(jumpToEventRequested(QString)));
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier,
+                          row->mapToScene(QPointF(row->width() / 2,
+                                                 row->height() / 2)).toPoint());
+
+        QCOMPARE(jumps.count(), 1);
+        QCOMPARE(jumps.first().at(0).toString(), target);
+        QTRY_COMPARE(controller.pagination()->highlightedEventId(), target);
+        QVERIFY2(root->property("searchOpen").toBool(),
+                 "a beside search pane was closed by a result click");
+        QVERIFY(panel->isVisible());
+
+        // View in chat from the row menu keeps the beside pane too.
+        row = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(list, "itemAtIndex",
+                                          Q_RETURN_ARG(QQuickItem *, row),
+                                          Q_ARG(int, 0)));
+        QVERIFY(row != nullptr);
+        QTest::mouseClick(&window, Qt::RightButton, Qt::NoModifier,
+                          row->mapToScene(QPointF(row->width() / 2,
+                                                 row->height() / 2)).toPoint());
+        QObject *menu = row->findChild<QObject *>(
+            QStringLiteral("roomSearchResultMenu"));
+        QVERIFY2(menu, "the result row has no context menu");
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("opened").toBool(), 2000);
+        auto *viewInChat = menu->findChild<QObject *>(
+            QStringLiteral("roomSearchResultViewInChat"));
+        QVERIFY2(viewInChat, "the result has no View in chat item");
+        QVERIFY(QMetaObject::invokeMethod(viewInChat, "triggered"));
+        QTRY_COMPARE(controller.pagination()->highlightedEventId(), target);
+        QVERIFY2(root->property("searchOpen").toBool(),
+                 "View in chat closed a beside search pane");
+        QVERIFY(panel->isVisible());
+    }
+
     void indexingThisRoomReachesTheBackend()
     {
         AppController controller(AppController::MockBackend);
