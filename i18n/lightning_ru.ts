@@ -5639,12 +5639,12 @@ EXIF orientation: %4</source>
         <translation>Опрос не отправлен. Ваш вопрос и варианты ответа сохранены, можно попробовать ещё раз.</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+22"/>
         <source>Cancel</source>
         <translation>Отмена</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+10"/>
         <location line="+2"/>
         <source>Send poll</source>
         <translation>Отправить опрос</translation>
@@ -38512,6 +38512,24 @@ Proposed audience
         <location line="+6"/>
         <source>Open in browser</source>
         <translation>Открыть в браузере</translation>
+    </message>
+</context>
+<context>
+    <name>WorkspaceSet</name>
+    <message>
+        <location filename="../src/app/WorkspaceSet.cpp" line="+51"/>
+        <source>Default</source>
+        <translation type="unfinished">По умолчанию</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Workspace %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>%1 copy</source>
+        <translation type="unfinished">Копия %1</translation>
     </message>
 </context>
 <context>

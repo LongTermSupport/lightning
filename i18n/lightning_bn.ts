@@ -5605,12 +5605,12 @@ EXIF ওরিয়েন্টেশন: %4</translation>
         <translation>পোলটি পাঠানো হয়নি। আপনার প্রশ্ন ও উত্তরগুলো এখনও আছে, তাই আবার চেষ্টা করতে পারেন।</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+22"/>
         <source>Cancel</source>
         <translation>বাতিল</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+10"/>
         <location line="+2"/>
         <source>Send poll</source>
         <translation>জরিপ পাঠান</translation>
@@ -38319,6 +38319,24 @@ Proposed audience
         <location line="+6"/>
         <source>Open in browser</source>
         <translation>ব্রাউজারে খুলুন</translation>
+    </message>
+</context>
+<context>
+    <name>WorkspaceSet</name>
+    <message>
+        <location filename="../src/app/WorkspaceSet.cpp" line="+51"/>
+        <source>Default</source>
+        <translation type="unfinished">ডিফল্ট</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Workspace %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>%1 copy</source>
+        <translation type="unfinished">%1-এর অনুলিপি</translation>
     </message>
 </context>
 <context>
