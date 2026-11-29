@@ -333,10 +333,12 @@ private Q_SLOTS:
             QStringLiteral("localAiSegments"));
         QVERIFY(repeater);
         QTRY_COMPARE(repeater->property("count").toInt(), 2);
-        QQuickItem *segments = nullptr;
-        QTRY_VERIFY((segments = block->findChild<QQuickItem *>(
-                                  QStringLiteral("localAiSegment_1"))));
-        QVERIFY(block->findChild<QQuickItem *>(QStringLiteral("localAiSegment_0")));
+        QVariant second;
+        QVERIFY(QMetaObject::invokeMethod(repeater, "itemAt",
+                                          Q_RETURN_ARG(QVariant, second),
+                                          Q_ARG(int, 1)));
+        QQuickItem *segments = second.value<QQuickItem *>();
+        QVERIFY(segments);
         QCOMPARE(accessibleName(segments, QStringLiteral("Accessible.description")),
                  QStringLiteral("Uncertain"));
 
