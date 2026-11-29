@@ -547,6 +547,8 @@ set(APP_SOURCES
     src/app/AppController.h
     src/app/NotificationNotices.h
     src/app/AppController.cpp
+    src/app/ResourcePolicy.h
+    src/app/ResourcePolicy.cpp
     src/app/RoomHistory.h
     src/app/RoomHistory.cpp
     src/app/MouseNavigationFilter.h
