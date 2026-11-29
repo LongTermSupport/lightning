@@ -220,6 +220,8 @@ Dialog {
                 enabled: root.previewText.length > 0
                 onClicked: {
                     exporter.copyText(root.fields)
+                    if (typeof app !== "undefined" && typeof app.noteClipboardCopy === "function")
+                        app.noteClipboardCopy()
                     root.status = qsTr("Copied.")
                 }
             }

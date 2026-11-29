@@ -23,12 +23,16 @@ Dialog {
     onSearchTextChanged: targetList.positionViewAtBeginning()
 
     readonly property bool active: app.forward.active
+    readonly property bool lockRequestActive: active
     onActiveChanged: {
         if (active) {
             lockHidden = false
             root.searchText = ""
             open()
             Qt.callLater(function() { searchField.forceActiveFocus() })
+        } else if (lockHidden) {
+            lockHidden = false
+            root.searchText = ""
         } else if (opened) {
             close()
         }

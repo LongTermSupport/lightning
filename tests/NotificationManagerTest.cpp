@@ -134,6 +134,7 @@ private Q_SLOTS:
     void aLockedMessageIsPrivateAndActionless();
     void aCardHeldBeforeLockIsPrivateWhenReleasedWhileLocked();
     void replyAndMarkReadAreDroppedWhileLocked();
+    void aLockedCallCardIsPrivateAndHasNoAccept();
     void anEmptyAccountKeepsTodaysPayloadsEvictionAndTombstones();
     void clearPendingIsExactlyTheForegroundAccountsClear();
     void everyOpenNamesItsAccountFirst();
@@ -2639,6 +2640,44 @@ void NotificationManagerTest::aCardHeldBeforeLockIsPrivateWhenReleasedWhileLocke
     QVERIFY(!manager.lastDeliveredHadAvatarForTest());
     QVERIFY(!manager.lastDeliveredActionsForTest().contains(
         QStringLiteral("mark-read")));
+}
+
+void NotificationManagerTest::aLockedCallCardIsPrivateAndHasNoAccept()
+{
+    NotificationManager manager;
+    manager.showIncomingCall(QStringLiteral("!ring:example.org"),
+                             QStringLiteral("call-unlocked"),
+                             QStringLiteral("Alice is calling"),
+                             QStringLiteral("Alice is calling"), false, 60,
+                             true, false, false);
+    QVERIFY(manager.lastCallActionsForTest().contains(
+        QStringLiteral("accept")));
+    QCOMPARE(manager.lastTrayTitleForTest(), QStringLiteral("Alice is calling"));
+
+    manager.setAppLocked(true);
+    QVERIFY2(!manager.lastCallActionsForTest().contains(
+                 QStringLiteral("accept")),
+             "a pre-lock call card kept Accept after the lock");
+    QCOMPARE(manager.lastTrayTitleForTest(), QStringLiteral("Lightning"));
+    QCOMPARE(manager.lastTrayBodyForTest(),
+             QStringLiteral("Incoming call"));
+
+    manager.setAppLocked(false);
+    QVERIFY(manager.lastCallActionsForTest().contains(
+        QStringLiteral("accept")));
+
+    NotificationManager lockedFirst;
+    lockedFirst.setAppLocked(true);
+    lockedFirst.showIncomingCall(QStringLiteral("!ring:example.org"),
+                                 QStringLiteral("call-locked"),
+                                 QStringLiteral("Bob is calling"),
+                                 QStringLiteral("Bob is calling"), false, 60,
+                                 true, false, false);
+    QVERIFY(!lockedFirst.lastCallActionsForTest().contains(
+        QStringLiteral("accept")));
+    QCOMPARE(lockedFirst.lastTrayTitleForTest(), QStringLiteral("Lightning"));
+    QCOMPARE(lockedFirst.lastTrayBodyForTest(),
+             QStringLiteral("Incoming call"));
 }
 
 void NotificationManagerTest::replyAndMarkReadAreDroppedWhileLocked()

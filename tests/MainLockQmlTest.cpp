@@ -224,6 +224,46 @@ private Q_SLOTS:
                  QStringLiteral("draft text"));
     }
 
+    void handoffCopiesAreClearedButUnrelatedClipboardContentIsNot()
+    {
+        auto *clipboard = QGuiApplication::clipboard();
+        QVERIFY(clipboard);
+        clipboard->clear();
+
+        QQmlComponent component(m_engine);
+        component.setData(R"QML(
+import MatrixClient
+HandoffDialog { objectName: "lockHandoff" }
+)QML", QUrl());
+        QObject *handoff = component.create();
+        QVERIFY2(handoff, qPrintable(component.errorString()));
+        handoff->setParent(overlay());
+        handoff->setProperty("parent", QVariant::fromValue(overlay()));
+        QVERIFY(QMetaObject::invokeMethod(
+            handoff, "openFor", Q_ARG(QString, QStringLiteral(
+                                          "private handoff note")),
+            Q_ARG(QString, QString()), Q_ARG(QString, QStringLiteral("uid"))));
+        settle();
+        auto *copy = handoff->findChild<QQuickItem *>(
+            QStringLiteral("handoffCopy"));
+        QVERIFY(copy);
+        click(copy);
+        settle();
+        QVERIFY2(clipboard->text().contains(QStringLiteral("private handoff note")),
+                 qPrintable(clipboard->text()));
+
+        lockNow();
+        QVERIFY2(!clipboard->text().contains(QStringLiteral("private handoff note")),
+                 "a copy from an uncovered writer survived the lock");
+        unlockNow();
+
+        clipboard->setText(QStringLiteral("unrelated clipboard content"));
+        lockNow();
+        QCOMPARE(clipboard->text(), QStringLiteral("unrelated clipboard content"));
+        unlockNow();
+        handoff->deleteLater();
+    }
+
     void theRealReportDialogKeepsItsDraftAcrossALock()
     {
         auto *moderation = m_controller->moderation();
@@ -253,6 +293,21 @@ private Q_SLOTS:
         QVERIFY(moderation->reportPromptActive());
         moderation->cancelReport();
         QTRY_VERIFY_WITH_TIMEOUT(!dialog->property("visible").toBool(), 3000);
+
+        moderation->beginReport(QStringLiteral("!report:mock.local"),
+                                QStringLiteral("$report-event-2"));
+        QTRY_VERIFY_WITH_TIMEOUT(moderation->reportPromptActive(), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(dialog->property("visible").toBool(), 3000);
+        reason->setProperty("text", QStringLiteral("cancelled reason"));
+        lockNow();
+        QTRY_VERIFY_WITH_TIMEOUT(!dialog->property("visible").toBool(), 3000);
+        moderation->cancelReport();
+        QTRY_VERIFY_WITH_TIMEOUT(!moderation->reportPromptActive(), 3000);
+        unlockNow();
+        QTest::qWait(100);
+        QVERIFY2(!dialog->property("visible").toBool(),
+                 "a prompt cancelled while hidden reopened after unlock");
+        QCOMPARE(reason->property("text").toString(), QString());
     }
 
     void answeringALockedCallWaitsForUnlock()

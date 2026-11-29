@@ -2286,6 +2286,8 @@ if(BUILD_TESTING)
     target_compile_definitions(app-lock-test PRIVATE
         LIGHTNING_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME app-lock COMMAND app-lock-test)
+    set_tests_properties(app-lock PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # Two installs on one Secret Service (the Flatpak and a .deb) keep their
     # own tokens; sessions saved before install scoping are copied, never taken

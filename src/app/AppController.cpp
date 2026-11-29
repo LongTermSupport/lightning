@@ -342,6 +342,9 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     connect(m_timeline.get(), &QAbstractItemModel::rowsInserted, this,
             &AppController::armIdleLiveTrim);
     m_composer     = std::make_unique<MessageComposer>(this);
+    const auto noteCopy = [this] { noteClipboardCopy(); };
+    m_composer->vim()->setClipboardWriteNotifier(noteCopy);
+    m_composer->threadVim()->setClipboardWriteNotifier(noteCopy);
     m_policy       = std::make_unique<PolicyListController>(this);
     m_roomCards    = std::make_unique<RoomCardsController>(this);
     m_moderationQueue = std::make_unique<ModerationQueueController>(this);
@@ -6943,6 +6946,10 @@ void AppController::reopenTransientPopupsAfterUnlock()
     for (const QPointer<QObject> &object : std::as_const(m_lockHiddenPopups)) {
         if (!object)
             continue;
+        if (!object->property("lockRequestActive").toBool()) {
+            object->setProperty("lockHidden", false);
+            continue;
+        }
         object->setProperty("visible", true);
         object->setProperty("lockHidden", false);
     }
@@ -7237,6 +7244,8 @@ void AppController::onLoggedOut()
     m_imageCrop.clearSession();
     Q_EMIT currentRoomIdChanged();
     if (m_accountSwitching) {
+        if (m_appLock && !m_pendingRemovalUserId.isEmpty())
+            m_appLock->accountRemovalFinished(m_pendingRemovalUserId, false);
         m_pendingRemovalUserId.clear();
         m_pendingRemovalIdentity = {};
         m_pendingRemovalResolved = false;
@@ -7265,8 +7274,10 @@ void AppController::onLoggedOut()
         m_pendingRemovalResolved = false;
         if (m_lastSessionUserId.isEmpty() || m_lastSessionUserId == target) {
             bool refused = false;
+            bool cleanupOk = false;
             if (resolved)
-                removeAccountLocalState(identity, &refused);
+                cleanupOk = removeAccountLocalState(identity, &refused)
+                    && !refused;
             else
                 qCWarning(lcApp) << "account removal completed without a "
                                     "resolvable local layout — record and "
@@ -7280,13 +7291,19 @@ void AppController::onLoggedOut()
                                          target);
                     reopenLiveAccountActivity(target);
                 }
+                if (m_appLock)
+                    m_appLock->accountRemovalFinished(target, false);
             } else {
                 m_accounts->removeAccount(target);
+                if (m_appLock)
+                    m_appLock->accountRemovalFinished(target, cleanupOk);
             }
         } else {
             qCWarning(lcApp)
                 << "pending account removal abandoned: the session that "
                    "ended is not the account that was being removed";
+            if (m_appLock)
+                m_appLock->accountRemovalFinished(target, false);
         }
     }
     m_accounts->clearActiveUser();
@@ -8169,14 +8186,20 @@ void AppController::removeAccount(const QString &userId)
     const QString target = userId.trimmed();
     if (!target.isEmpty() && target == m_queuedSwitchTarget)
         clearQueuedAccountSwitch("removed-target");
-    if (target.isEmpty() || m_accountSwitching)
+    if (target.isEmpty() || m_accountSwitching) {
+        if (!target.isEmpty() && m_appLock)
+            m_appLock->accountRemovalFinished(target, false);
         return;
+    }
     if (m_auth->logoutPending()) {
         qCInfo(lcApp) << "removal refused: a sign-out is in progress";
         return;
     }
-    if (!m_settings->hasSavedAccount(target))
+    if (!m_settings->hasSavedAccount(target)) {
+        if (m_appLock)
+            m_appLock->accountRemovalFinished(target, false);
         return;
+    }
     if (m_pagination)
         m_pagination->forgetAccount(target);
     if (m_stickers)
@@ -8201,6 +8224,8 @@ void AppController::removeAccount(const QString &userId)
             tr("This account can't be removed while the system keyring can't "
                "be read: its saved sign-in is there and would be left behind. "
                "Unlock the keyring, or start it, and try again."));
+        if (m_appLock)
+            m_appLock->accountRemovalFinished(target, false);
         return;
     }
 
@@ -8226,9 +8251,11 @@ void AppController::removeAccount(const QString &userId)
 
     matrix::app_data::AccountIdentity identity;
     bool filesRemoved = false;
+    bool cleanupOk = false;
     if (resolveRemovalIdentity(target, &identity)) {
         bool refused = false;
         filesRemoved = removeAccountLocalState(identity, &refused);
+        cleanupOk = filesRemoved && !refused;
         if (refused) {
             if (m_sessionPool) {
                 noteLiveAccountsStep(QStringLiteral("removal:refused"), target);
@@ -8237,6 +8264,8 @@ void AppController::removeAccount(const QString &userId)
             Q_EMIT errorReported(
                 tr("Removal did not finish: the account's data is still in "
                    "use. Nothing was deleted."));
+            if (m_appLock)
+                m_appLock->accountRemovalFinished(target, false);
             return;
         }
     } else {
@@ -8244,6 +8273,8 @@ void AppController::removeAccount(const QString &userId)
                          << "slug=" << matrix::app_data::safeUserSlug(target);
     }
     m_accounts->removeAccount(target);
+    if (m_appLock)
+        m_appLock->accountRemovalFinished(target, cleanupOk);
     if (isActive) {
         m_lastSessionUserId.clear();
         m_sessionAccountRoot.clear();
@@ -8939,6 +8970,8 @@ void AppController::removeLiveBackgroundAccount(const QString &userId)
             tr("This account can't be removed while the system keyring can't "
                "be read: its saved sign-in is there and would be left behind. "
                "Unlock the keyring, or start it, and try again."));
+        if (m_appLock)
+            m_appLock->accountRemovalFinished(userId, false);
         return;
     }
     m_liveRemovals.insert(userId);
@@ -8992,27 +9025,35 @@ void AppController::finishLiveBackgroundRemoval(
         Q_EMIT errorReported(
             tr("Removal did not finish: the account's data is still in use. "
                "Nothing was deleted."));
+        if (m_appLock)
+            m_appLock->accountRemovalFinished(userId, false);
         return;
     }
     noteLiveAccountsStep(QStringLiteral("removal:4-released"), userId);
     // (5) Its local state, only if the store registry agrees the store is
     // free (removeAccountLocalStateFiles() asks claimForDeletion() before it
     // deletes anything); a refusal deletes nothing and keeps the record.
+    bool cleanupOk = false;
     if (resolved) {
         bool refused = false;
-        removeAccountLocalStateFiles(identity, &refused);
+        cleanupOk = removeAccountLocalStateFiles(identity, &refused)
+            && !refused;
         if (refused) {
             noteLiveAccountsStep(QStringLiteral("removal:5-refused"), userId);
             reopenLiveAccountActivity(userId);
             Q_EMIT errorReported(
                 tr("Removal did not finish: the account's data is still in "
                    "use. Nothing was deleted."));
+            if (m_appLock)
+                m_appLock->accountRemovalFinished(userId, false);
             return;
         }
         noteLiveAccountsStep(QStringLiteral("removal:5-delete"), userId);
     }
     noteLiveAccountsStep(QStringLiteral("removal:6-record"), userId);
     m_accounts->removeAccount(userId);
+    if (m_appLock)
+        m_appLock->accountRemovalFinished(userId, cleanupOk);
     if (signOut == SignOut::Failed || signOut == SignOut::TimedOut) {
         Q_EMIT errorReported(
             tr("The account was removed from this device, but signing it out "

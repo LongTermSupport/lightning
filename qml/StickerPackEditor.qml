@@ -747,6 +747,8 @@ Dialog {
                                              + "name to share with someone")
                 onClicked: {
                     root.shareCopied = root.stickers.copyShareText(root.packId)
+                    if (root.shareCopied && typeof app !== "undefined" && typeof app.noteClipboardCopy === "function")
+                        app.noteClipboardCopy()
                     shareCopiedTimer.restart()
                 }
             }

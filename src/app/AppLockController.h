@@ -84,6 +84,7 @@ public:
     Q_INVOKABLE void lockNow();
     Q_INVOKABLE void unlock(const QString &passcode);
     Q_INVOKABLE void resetForForgottenPasscode(const QString &confirmation);
+    Q_INVOKABLE void accountRemovalFinished(const QString &userId, bool ok);
     Q_INVOKABLE void noteActivity();
 
     void setTimeoutMinutes(int minutes);
@@ -109,6 +110,7 @@ public:
     void setResetTimeoutMsForTest(int ms) { m_resetTimeoutMs = ms; }
     void setKdfDelayMsForTest(int ms) { m_kdfDelayMs = ms; }
     void setNowMsForTest(qint64 epochMs) { m_testNowMs = epochMs; }
+    void invalidatePendingOperationForTest();
 
 Q_SIGNALS:
     void stateChanged();

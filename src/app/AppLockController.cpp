@@ -703,6 +703,14 @@ void AppLockController::setPendingActivation(const QString &accountUserId,
     m_pending = { accountUserId, roomId, eventId };
 }
 
+void AppLockController::invalidatePendingOperationForTest()
+{
+    ++m_operationSerial;
+    m_activeOperation = m_operationSerial;
+    m_verifying = false;
+    Q_EMIT verifyingChanged();
+}
+
 AppLockController::PendingActivation AppLockController::takePendingActivation()
 {
     if (m_locked)
@@ -735,22 +743,16 @@ void AppLockController::advanceReset()
 {
     if (!m_resetInProgress)
         return;
+    if (!m_resetPendingId.isEmpty()) {
+        if (m_resetElapsed.elapsed() >= m_resetTimeoutMs)
+            failReset();
+        return;
+    }
     const QStringList current = m_accountSource ? m_accountSource()
                                                 : QStringList{};
     if (current.isEmpty()) {
         finishReset();
         return;
-    }
-    if (!m_resetPendingId.isEmpty()) {
-        if (!current.contains(m_resetPendingId)) {
-            ++m_resetRemoved;
-            m_resetPendingId.clear();
-        } else if (m_resetElapsed.elapsed() >= m_resetTimeoutMs) {
-            failReset();
-            return;
-        } else {
-            return;
-        }
     }
     if (!m_accountRemover) {
         failReset();
@@ -759,6 +761,20 @@ void AppLockController::advanceReset()
     m_resetPendingId = current.first();
     m_resetElapsed.restart();
     m_accountRemover(m_resetPendingId);
+}
+
+void AppLockController::accountRemovalFinished(const QString &userId, bool ok)
+{
+    if (!m_resetInProgress || m_resetPendingId != userId)
+        return;
+    if (!ok) {
+        failReset();
+        return;
+    }
+    ++m_resetRemoved;
+    m_resetPendingId.clear();
+    m_resetElapsed.restart();
+    advanceReset();
 }
 
 void AppLockController::finishReset()

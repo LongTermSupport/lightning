@@ -519,12 +519,16 @@ void NotificationManager::setAppLocked(bool locked)
     if (m_appLocked == locked)
         return;
     m_appLocked = locked;
-    if (!locked)
-        return;
-    withdrawEverywhere([](const QVariantMap &payload) {
-        return !payload.value(QStringLiteral("eventId")).toString().isEmpty()
-            || !payload.value(QStringLiteral("group")).toString().isEmpty();
-    });
+    if (locked) {
+        withdrawEverywhere([](const QVariantMap &payload) {
+            return !payload.value(QStringLiteral("eventId")).toString().isEmpty()
+                || !payload.value(QStringLiteral("group")).toString().isEmpty();
+        });
+    }
+    if (!m_activeCallId.isEmpty()) {
+        m_activeCallTrayDelivered = false;
+        deliverCallNotification();
+    }
 }
 
 void NotificationManager::processEvent(const TimelineEvent &event,
@@ -3196,7 +3200,7 @@ void NotificationManager::showIncomingCall(const QString &roomId,
     m_activeCallTitle = title;
     m_activeCallBody = safeBody;
     m_activeCallSound = sound;
-    m_activeCallAcceptOffered = acceptOffered;
+    m_activeCallAcceptOffered = acceptOffered && !m_appLocked;
     m_activeCallRtcLane = rtcLane;
     m_activeCallSilenceOffered = silenceOffered;
     m_activeCallCardExpired = false;
@@ -3263,9 +3267,15 @@ void NotificationManager::deliverCallNotification()
         m_callRedrawPending = true;
         return;
     }
-    const QStringList actions = callActions(m_activeCallAcceptOffered,
-                                            m_activeCallRtcLane,
-                                            m_activeCallSilenceOffered);
+    const QString title = m_appLocked ? QStringLiteral("Lightning")
+                                      : m_activeCallTitle;
+    const QString body = m_appLocked
+        ? QCoreApplication::translate("AppController", "Incoming call")
+        : m_activeCallBody;
+    const QStringList actions = callActions(
+        !m_appLocked && m_activeCallAcceptOffered, m_activeCallRtcLane,
+        m_activeCallSilenceOffered);
+    m_lastCallActions = actions;
     const NotificationManager::DesktopIdentity identity = notificationIdentity();
     QVariantMap hints{
         { QStringLiteral("desktop-entry"), identity.desktopEntry },
@@ -3276,8 +3286,8 @@ void NotificationManager::deliverCallNotification()
         hints.insert(it.key(), it.value());
     QDBusMessage call = notificationsCall(QStringLiteral("Notify"));
     call << QStringLiteral("Lightning") << m_activeCallNotificationId
-         << identity.appIcon << m_activeCallTitle
-         << bodyForServer(m_activeCallBody) << actions << hints << int(-1);
+         << identity.appIcon << title << bodyForServer(body) << actions
+         << hints << int(-1);
     m_callNotifyInFlight = true;
     auto *watcher = new QDBusPendingCallWatcher(
         bus.asyncCall(call, kNotifyTimeoutMs), this);
@@ -3343,8 +3353,13 @@ bool NotificationManager::deliverCallThroughTray()
     };
     m_lastCallTrayPayload = payload;
     requeueDisplacedBalloon();
-    if (!deliverThroughTray(m_activeCallTitle, m_activeCallBody, payload,
-                            QImage(), m_activeCallSound, QString())) {
+    const QString title = m_appLocked ? QStringLiteral("Lightning")
+                                      : m_activeCallTitle;
+    const QString body = m_appLocked
+        ? QCoreApplication::translate("AppController", "Incoming call")
+        : m_activeCallBody;
+    if (!deliverThroughTray(title, body, payload, QImage(),
+                            m_activeCallSound, QString())) {
         qCInfo(lcNotify) << "incoming call could not be announced: no "
                             "notification service and no tray balloon";
         return false;
