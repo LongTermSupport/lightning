@@ -65,6 +65,7 @@ void WidgetController::setClient(MatrixClient *client)
         for (const QVariant &value : widgets)
             m_rows.append(value.toMap());
         endResetModel();
+        notePendingAgainstSnapshot();
         setState(QStringLiteral("ready"));
     });
     connect(m_client, &MatrixClient::roomWidgetWritten, this,
@@ -109,6 +110,7 @@ void WidgetController::setRoomId(const QString &roomId)
         return;
     m_roomId = roomId;
     invalidatePending();
+    m_lastReviewKey.clear();
     ++m_generation;
     m_pendingOp = 0;
     m_writeOp = 0;
@@ -209,6 +211,7 @@ void WidgetController::removeWidget(int row)
 void WidgetController::clear()
 {
     invalidatePending();
+    m_lastReviewKey.clear();
     ++m_generation;
     m_pendingOp = 0;
     m_writeOp = 0;
@@ -257,7 +260,6 @@ QVariant WidgetController::data(const QModelIndex &index, int role) const
     case CreatorRole:   return row.value(QStringLiteral("creator"));
     case KindRole:      return row.value(QStringLiteral("kind"));
     case NameRole:      return row.value(QStringLiteral("name"));
-    case UrlRole:       return row.value(QStringLiteral("url"));
     case RefusalRole:   return row.value(QStringLiteral("refusal"));
     case DisclosesRole: return row.value(QStringLiteral("discloses"));
     case OpenableRole:
@@ -277,7 +279,6 @@ QHash<int, QByteArray> WidgetController::roleNames() const
         { CreatorRole,   "creator" },
         { KindRole,      "kind" },
         { NameRole,      "name" },
-        { UrlRole,       "url" },
         { RefusalRole,   "refusal" },
         { DisclosesRole, "discloses" },
         { OpenableRole,  "openable" },
@@ -296,9 +297,8 @@ void WidgetController::setOpenerForTest(Opener opener)
     m_opener = opener ? opener : Opener(&lightning::urls::openExternally);
 }
 
-QVariantMap WidgetController::prepareOpen(int row)
+QVariantMap WidgetController::buildReview(int row)
 {
-    invalidatePending();
     if (row < 0 || row >= m_rows.size())
         return {};
     const QVariantMap &target = m_rows.at(row);
@@ -307,6 +307,9 @@ QVariantMap WidgetController::prepareOpen(int row)
     const QStringList discloses =
         target.value(QStringLiteral("discloses")).toStringList();
     const QUrl url(address);
+    m_lastReviewKey = key;
+    m_lastReviewRoomId = m_roomId;
+    m_lastReviewGeneration = m_generation;
     if (!key.isEmpty() && !address.isEmpty()) {
         m_pending.ticket = m_nextTicket++;
         m_pending.roomId = m_roomId;
@@ -319,6 +322,7 @@ QVariantMap WidgetController::prepareOpen(int row)
         { QStringLiteral("ticket"),
           m_pending.ticket ? QString::number(m_pending.ticket) : QString() },
         { QStringLiteral("name"), target.value(QStringLiteral("name")) },
+        { QStringLiteral("creator"), target.value(QStringLiteral("creator")) },
         { QStringLiteral("origin"), originOf(url) },
         { QStringLiteral("discloses"), discloses },
         { QStringLiteral("openable"),
@@ -328,12 +332,55 @@ QVariantMap WidgetController::prepareOpen(int row)
     };
 }
 
+QVariantMap WidgetController::prepareOpen(int row)
+{
+    invalidatePending();
+    if (row < 0 || row >= m_rows.size()) {
+        m_lastReviewKey.clear();
+        return {};
+    }
+    return buildReview(row);
+}
+
+QVariantMap WidgetController::reprepareOpen()
+{
+    invalidatePending();
+    if (m_lastReviewKey.isEmpty() || m_lastReviewRoomId != m_roomId
+        || m_lastReviewGeneration != m_generation)
+        return {};
+    for (int row = 0; row < m_rows.size(); ++row) {
+        if (stableKey(m_rows.at(row)) == m_lastReviewKey)
+            return buildReview(row);
+    }
+    return {};
+}
+
+void WidgetController::notePendingAgainstSnapshot()
+{
+    if (m_pending.ticket == 0 || !m_pending.terminal.isEmpty()
+        || m_pending.roomId != m_roomId
+        || m_pending.generation != m_generation)
+        return;
+    for (const QVariantMap &row : m_rows) {
+        if (stableKey(row) != m_pending.stateKey)
+            continue;
+        if (row.value(QStringLiteral("url")).toString() != m_pending.url
+            || row.value(QStringLiteral("discloses")).toStringList()
+                   != m_pending.discloses)
+            m_pending.terminal = QStringLiteral("changed");
+        return;
+    }
+    m_pending.terminal = QStringLiteral("gone");
+}
+
 QString WidgetController::confirmOpen(const QString &ticket)
 {
     if (m_pending.ticket == 0 || ticket != QString::number(m_pending.ticket))
         return QStringLiteral("stale");
     const PendingOpen pending = m_pending;
     m_pending = PendingOpen{};
+    if (!pending.terminal.isEmpty())
+        return pending.terminal;
     if (pending.roomId != m_roomId || pending.generation != m_generation)
         return QStringLiteral("stale");
     QVariantMap current;

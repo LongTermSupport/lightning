@@ -29,7 +29,6 @@ public:
         CreatorRole,
         KindRole,
         NameRole,
-        UrlRole,
         RefusalRole,
         DisclosesRole,
         OpenableRole,
@@ -68,6 +67,8 @@ public:
     /// Review one widget's resolved address and disclosures before opening it.
     /// QML holds only the opaque ticket; the full URL never leaves this class.
     Q_INVOKABLE QVariantMap prepareOpen(int row);
+    /// Re-review the widget last prepared, by stable id, after it changed.
+    Q_INVOKABLE QVariantMap reprepareOpen();
     /// Open the record a ticket names, but only if the room, session, stable
     /// widget id, resolved URL and disclosures still match what was reviewed.
     /// Returns "opened", "stale", "changed", "gone", "refused" or
@@ -75,7 +76,7 @@ public:
     Q_INVOKABLE QString confirmOpen(const QString &ticket);
     Q_INVOKABLE void cancelOpen();
     Q_INVOKABLE QString openOutcomeText(const QString &category) const;
-    Q_INVOKABLE QVariantMap rowAt(int row) const;
+    QVariantMap rowAt(int row) const;
     Q_INVOKABLE QString disclosureText(const QString &key) const;
     Q_INVOKABLE QString refusalText(const QString &reason) const;
 
@@ -96,11 +97,14 @@ private:
         QString stateKey;
         QString url;
         QStringList discloses;
+        QString terminal;
     };
 
     void setState(const QString &state);
     void clear();
     void invalidatePending();
+    void notePendingAgainstSnapshot();
+    QVariantMap buildReview(int row);
 
     MatrixClient *m_client = nullptr;
     QString m_themeName;
@@ -114,6 +118,9 @@ private:
     bool m_canManage = false;
     Opener m_opener;
     PendingOpen m_pending;
+    QString m_lastReviewKey;
+    QString m_lastReviewRoomId;
+    quint64 m_lastReviewGeneration = 0;
     quint64 m_nextTicket = 1;
     quint64 m_generation = 0;
 };

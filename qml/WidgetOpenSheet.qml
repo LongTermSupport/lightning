@@ -17,8 +17,7 @@ Dialog {
     padding: AppTheme.spacing16
 
     property var prepared: ({})
-    property string widgetCreator: ""
-    property int widgetRow: -1
+    property string ticket: ""
     property string notice: ""
     property Item returnFocusItem: null
     onClosed: {
@@ -28,10 +27,10 @@ Dialog {
                 root.returnFocusItem.forceActiveFocus(Qt.PopupFocusReason)
         })
     }
-    readonly property string ticket:
-        prepared && prepared.ticket !== undefined ? String(prepared.ticket) : ""
     readonly property string widgetName:
         prepared && prepared.name ? prepared.name : ""
+    readonly property string widgetCreator:
+        prepared && prepared.creator ? prepared.creator : ""
     readonly property string origin:
         prepared && prepared.origin ? prepared.origin : ""
     readonly property bool openable:
@@ -39,11 +38,14 @@ Dialog {
     readonly property var discloses:
         prepared && prepared.discloses ? prepared.discloses : []
 
-    function openFor(index, creator) {
-        widgetRow = index
-        widgetCreator = creator || ""
+    function review(snapshot) {
+        prepared = snapshot || ({})
+        ticket = prepared.ticket !== undefined ? String(prepared.ticket) : ""
+    }
+
+    function openFor(index) {
         notice = ""
-        prepared = app.widgets.prepareOpen(index)
+        review(app.widgets.prepareOpen(index))
         open()
     }
 
@@ -54,8 +56,11 @@ Dialog {
             return
         }
         root.notice = app.widgets.openOutcomeText(outcome)
-        if (outcome === "changed")
-            root.prepared = app.widgets.prepareOpen(root.widgetRow)
+        if (outcome === "changed") {
+            root.review(app.widgets.reprepareOpen())
+            return
+        }
+        root.ticket = ""
     }
 
     contentItem: ColumnLayout {

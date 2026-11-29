@@ -2135,7 +2135,6 @@ Rectangle {
                         id: widgetRow
                         required property int index
                         required property string name
-                        required property string creator
                         required property string kind
                         required property string refusal
                         required property bool openable
@@ -2193,8 +2192,7 @@ Rectangle {
                             enabled: widgetRow.openable
                             onClicked: {
                                 widgetSheet.returnFocusItem = this
-                                widgetSheet.openFor(widgetRow.index,
-                                                    widgetRow.creator)
+                                widgetSheet.openFor(widgetRow.index)
                             }
                         }
                     }
