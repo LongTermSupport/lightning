@@ -45,31 +45,64 @@ QString composeReason(const QString &category, const QString &note,
                       const QList<Evidence> &evidence, bool includeText,
                       int quoteLimit, int totalLimit)
 {
-    QString out = prefix(category, note, evidence);
-    if (out.size() > totalLimit) {
-        out = prefix(category, QString(), evidence);
-        if (out.size() > totalLimit)
-            out = out.left(totalLimit);
+    const auto buildBase = [&](const QString &baseNote) {
+        QString out = prefix(category, baseNote, {});
+        if (evidence.isEmpty())
+            return out;
+        out += QStringLiteral("\nMessages:");
+        for (int i = 0; i < evidence.size(); ++i) {
+            QString line = QStringLiteral("\n%1. %2").arg(i + 1).arg(evidence.at(i).permalink);
+            if (evidence.at(i).reported)
+                line += QStringLiteral(" (reported)");
+            out += line;
+        }
+        return out;
+    };
+
+    bool noteUsed = true;
+    QString base = buildBase(note);
+    if (base.size() > totalLimit) {
+        noteUsed = false;
+        base = buildBase(QString());
+        if (base.size() > totalLimit)
+            return base.left(totalLimit);
     }
     if (!includeText || evidence.isEmpty() || quoteLimit <= 0)
-        return out;
+        return base;
 
-    for (const Evidence &item : evidence) {
-        if (item.text.trimmed().isEmpty())
+    QStringList quotes(evidence.size());
+    int remaining = totalLimit - base.size();
+    for (int i = 0; i < evidence.size(); ++i) {
+        const QString &text = evidence.at(i).text;
+        if (text.trimmed().isEmpty())
             continue;
-        const QString quote = normalizedQuote(item.text, quoteLimit);
-        const QString addition = QStringLiteral("\n   \"%1\"").arg(quote);
-        const int room = totalLimit - out.size();
-        if (addition.size() <= room) {
-            out += addition;
+        const QString quote = normalizedQuote(text, quoteLimit);
+        const int addition = quote.size() + 6;
+        if (addition <= remaining) {
+            quotes[i] = quote;
+            remaining -= addition;
             continue;
         }
-        const int available = room - 6;
-        if (available <= 1)
-            break;
-        QString cut = quote.left(available - 1);
-        out += QStringLiteral("\n   \"%1%2\"").arg(cut, QChar(0x2026));
+        const int available = remaining - 6;
+        if (available > 1) {
+            QString cut = quote.left(available - 1);
+            cut += QChar(0x2026);
+            quotes[i] = cut;
+        }
         break;
+    }
+
+    QString out = prefix(category, noteUsed ? note : QString(), {});
+    if (evidence.isEmpty())
+        return out;
+    out += QStringLiteral("\nMessages:");
+    for (int i = 0; i < evidence.size(); ++i) {
+        QString line = QStringLiteral("\n%1. %2").arg(i + 1).arg(evidence.at(i).permalink);
+        if (evidence.at(i).reported)
+            line += QStringLiteral(" (reported)");
+        out += line;
+        if (!quotes.at(i).isEmpty())
+            out += QStringLiteral("\n   \"%1\"").arg(quotes.at(i));
     }
     return out;
 }

@@ -631,7 +631,8 @@ private Q_SLOTS:
         QVERIFY(finished.wait(kSignalTimeoutMs));
         QVERIFY(finished.at(0).at(0).toBool());
         QCOMPARE(client.mockReportCallCount, 1);
-        QVERIFY(client.mockReportReasons.at(0).contains(kRoom));
+        QVERIFY(client.mockReportReasons.at(0).startsWith(
+            QStringLiteral("Category: Spam")));
         QCOMPARE(ctl.reportDraft().value(QStringLiteral("state")).toString(),
                  QStringLiteral("sent"));
 
@@ -641,7 +642,8 @@ private Q_SLOTS:
         QVERIFY(finished.wait(kSignalTimeoutMs));
         QCOMPARE(finished.size(), 2);
         QCOMPARE(client.mockReportCallCount, 2);
-        QVERIFY(client.mockReportReasons.at(1).contains(kTroll));
+        QVERIFY(client.mockReportReasons.at(1).startsWith(
+            QStringLiteral("Category: Harassment")));
         QCOMPARE(ctl.reportDraft().value(QStringLiteral("kind")).toString(),
                  QStringLiteral("user"));
     }

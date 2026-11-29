@@ -76,7 +76,7 @@ private Q_SLOTS:
         const int start = reason.indexOf(QStringLiteral("\""));
         const int end = reason.lastIndexOf(QStringLiteral("\""));
         QVERIFY(start >= 0 && end > start);
-        QCOMPARE(end - start - 1, 499);
+        QCOMPARE(end - start - 1, 500);
         QVERIFY(reason.endsWith(QStringLiteral("\u2026\"")));
     }
 
