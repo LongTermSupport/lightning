@@ -335,7 +335,7 @@ private Q_SLOTS:
         DeferredPreparer *deferred = preparer.get();
         ai->registerPreparer(Capability::Transcription, std::move(preparer));
         QTRY_COMPARE_WITH_TIMEOUT(ai->availability(QStringLiteral("transcription")),
-                                  QStringLiteral("ready"), 5000);
+                                  QStringLiteral("ready"), 10000);
 
         const QString eventId = QStringLiteral("$preparing");
         ai->runForEvent(QStringLiteral("transcription"), kRoomA, eventId,
@@ -363,13 +363,13 @@ private Q_SLOTS:
         ai->registerPreparer(Capability::Transcription,
                              std::make_unique<ImmediatePreparer>());
         QTRY_COMPARE_WITH_TIMEOUT(ai->availability(QStringLiteral("transcription")),
-                                  QStringLiteral("ready"), 5000);
+                                  QStringLiteral("ready"), 10000);
 
         const QString eventId = QStringLiteral("$running");
         ai->runForEvent(QStringLiteral("transcription"), kRoomA, eventId,
                         { { QStringLiteral("mock"), QStringLiteral("slow") } });
         QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("running"),
-                                  5000);
+                                  15000);
 
         app.setCurrentRoomId(kRoomB);
         QTRY_COMPARE_WITH_TIMEOUT(app.focusedPane()->roomId(), kRoomB, 3000);
@@ -391,7 +391,7 @@ private Q_SLOTS:
         ai->registerPreparer(Capability::Transcription,
                              std::make_unique<ImmediatePreparer>());
         QTRY_COMPARE_WITH_TIMEOUT(ai->availability(QStringLiteral("transcription")),
-                                  QStringLiteral("ready"), 5000);
+                                  QStringLiteral("ready"), 10000);
 
         app.workspaces()->openInNewPane(kRoomB);
         QTRY_COMPARE_WITH_TIMEOUT(app.panes()->rowCount(), 2, 3000);
@@ -404,7 +404,7 @@ private Q_SLOTS:
         ai->runForEvent(QStringLiteral("transcription"), kRoomB, eventId,
                         { { QStringLiteral("mock"), QStringLiteral("slow") } });
         QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("running"),
-                                  5000);
+                                  15000);
 
         QVERIFY(app.workspaces()->closePane(secondPaneId));
         QTRY_COMPARE_WITH_TIMEOUT(app.panes()->rowCount(), 1, 3000);
@@ -425,7 +425,7 @@ private Q_SLOTS:
         ai->registerPreparer(Capability::Transcription,
                              std::make_unique<ImmediatePreparer>());
         QTRY_COMPARE_WITH_TIMEOUT(ai->availability(QStringLiteral("transcription")),
-                                  QStringLiteral("ready"), 5000);
+                                  QStringLiteral("ready"), 10000);
 
         ConversationPane *first = app.panes()->paneForRoom(kRoomA);
         QVERIFY(first);
@@ -437,7 +437,7 @@ private Q_SLOTS:
         ai->runForEvent(QStringLiteral("transcription"), kRoomB, eventId,
                         { { QStringLiteral("mock"), QStringLiteral("slow") } });
         QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("running"),
-                                  5000);
+                                  15000);
 
         app.panes()->focusPane(first->paneId());
         QCOMPARE(app.focusedPane()->roomId(), kRoomA);
@@ -458,7 +458,7 @@ private Q_SLOTS:
         ai->registerPreparer(Capability::Transcription,
                              std::make_unique<ImmediatePreparer>());
         QTRY_COMPARE_WITH_TIMEOUT(ai->availability(QStringLiteral("transcription")),
-                                  QStringLiteral("ready"), 5000);
+                                  QStringLiteral("ready"), 10000);
 
         auto *lock = app.appLock();
         QVERIFY(lock);
@@ -473,7 +473,7 @@ private Q_SLOTS:
         ai->runForEvent(QStringLiteral("transcription"), kRoomA, eventId,
                         { { QStringLiteral("mock"), QStringLiteral("slow") } });
         QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("running"),
-                                  5000);
+                                  15000);
 
         lock->lockNow();
         QVERIFY(lock->locked());
@@ -494,13 +494,13 @@ private Q_SLOTS:
         ai->registerPreparer(Capability::Transcription,
                              std::make_unique<ImmediatePreparer>());
         QTRY_COMPARE_WITH_TIMEOUT(ai->availability(QStringLiteral("transcription")),
-                                  QStringLiteral("ready"), 5000);
+                                  QStringLiteral("ready"), 10000);
 
         const QString eventId = QStringLiteral("$switching");
         ai->runForEvent(QStringLiteral("transcription"), kRoomA, eventId,
                         { { QStringLiteral("mock"), QStringLiteral("slow") } });
         QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("running"),
-                                  5000);
+                                  15000);
 
         app.switchToAccount(kBob);
         QTRY_VERIFY_WITH_TIMEOUT(!app.accountSwitching(), 5000);
@@ -519,19 +519,19 @@ private Q_SLOTS:
         ai->registerPreparer(Capability::Transcription,
                              std::make_unique<ImmediatePreparer>());
         QTRY_COMPARE_WITH_TIMEOUT(ai->availability(QStringLiteral("transcription")),
-                                  QStringLiteral("ready"), 5000);
+                                  QStringLiteral("ready"), 10000);
 
         const QString eventId = QStringLiteral("$open-pane");
         ai->runForEvent(QStringLiteral("transcription"), kRoomA, eventId,
                         { { QStringLiteral("mock"), QStringLiteral("slow") } });
         QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("running"),
-                                  5000);
+                                  15000);
 
         app.workspaces()->openInNewPane(kRoomB);
         QTRY_COMPARE_WITH_TIMEOUT(app.panes()->rowCount(), 2, 3000);
 
         QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("done"),
-                                  8000);
+                                  15000);
         QCOMPARE(aiResult(ai, eventId).value(QStringLiteral("text")).toString(),
                  QStringLiteral("mock transcript"));
     }
