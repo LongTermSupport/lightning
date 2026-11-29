@@ -401,7 +401,7 @@ void AppLockController::startOperation(Operation op, const QString &current,
 
     QThreadPool::globalInstance()->start(
         [self, serial, op, opName, currentKey, nextKey, verifyLogN, verifyR,
-         verifyP, newLogN, salt, storedHash, delayMs] {
+         verifyP, newLogN, salt, storedHash, delayMs]() mutable {
             if (delayMs > 0)
                 QThread::msleep(static_cast<unsigned long>(delayMs));
             bool ok = false;
@@ -433,7 +433,7 @@ void AppLockController::startOperation(Operation op, const QString &current,
                     }
                 }
             } else {
-                const QByteArray candidate = AppLockController::scrypt(
+                QByteArray candidate = AppLockController::scrypt(
                     currentKey, salt, verifyLogN, verifyR, verifyP);
                 ok = !candidate.isEmpty()
                     && constantTimeEquals(candidate, storedHash);
