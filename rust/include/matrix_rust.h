@@ -2114,8 +2114,11 @@ char *mx_rust_rtc_read_hands(void *client,
  * protocol is "legacy3401" (or "") for the active legacy lane; "stable4143"
  * is refused with category unsupported_protocol because the stable writer is
  * not implemented. fresh_session skips inheriting the previous created_ts,
- * so the server assigns this device a new membership instance. The answer
- * always carries op_id, lifecycle, ok, category and indeterminate.
+ * so the server assigns this device a new membership instance; a plain
+ * refresh is refused while that repair is in flight, and a leave supersedes
+ * it. An unjoined room is a known-session refusal queued with category
+ * not_joined. The answer always carries op_id, lifecycle, ok, category and
+ * indeterminate.
  * Answers: rtc_membership_published / rtc_membership_retracted /
  * rtc_delayed_updated. */
 char *mx_rust_rtc_publish_membership(void *client,
