@@ -283,7 +283,7 @@ void AiRuntimeClient::shutdown()
     if (m_process.state() == QProcess::NotRunning)
         return;
     m_shuttingDown = true;
-    sendFrame({{QStringLiteral("op"), QStringLiteral("shutdown")}});
+    sendFrame(QJsonObject{{QStringLiteral("op"), QStringLiteral("shutdown")}});
     QTimer::singleShot(kIdleKillMs, this, [this] {
         if (m_process.state() != QProcess::NotRunning)
             m_process.kill();
@@ -295,7 +295,7 @@ void AiRuntimeClient::shutdownNow()
     if (m_process.state() == QProcess::NotRunning)
         return;
     m_shuttingDown = true;
-    sendFrame({{QStringLiteral("op"), QStringLiteral("shutdown")}});
+    sendFrame(QJsonObject{{QStringLiteral("op"), QStringLiteral("shutdown")}});
     QTimer::singleShot(kQuitKillMs, this, [this] {
         if (m_process.state() != QProcess::NotRunning)
             m_process.kill();
@@ -315,7 +315,7 @@ void AiRuntimeClient::onIdleTimeout()
     if (m_process.state() == QProcess::NotRunning)
         return;
     m_shuttingDown = true;
-    sendFrame({{QStringLiteral("op"), QStringLiteral("shutdown")}});
+    sendFrame(QJsonObject{{QStringLiteral("op"), QStringLiteral("shutdown")}});
     QTimer::singleShot(kIdleKillMs, this, [this] {
         if (m_process.state() != QProcess::NotRunning)
             m_process.kill();

@@ -115,7 +115,7 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                 const auto capability =
                     capabilityFromId(header.value(QStringLiteral("capability")).toString());
                 if (!capability) {
-                    reply({{QStringLiteral("ok"), false},
+                    reply(QJsonObject{{QStringLiteral("ok"), false},
                            {QStringLiteral("error"), QStringLiteral("unsupported_format")}});
                     continue;
                 }
@@ -127,7 +127,7 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                 const auto capability =
                     capabilityFromId(header.value(QStringLiteral("capability")).toString());
                 if (!capability) {
-                    reply({{QStringLiteral("ok"), false},
+                    reply(QJsonObject{{QStringLiteral("ok"), false},
                            {QStringLiteral("error"), QStringLiteral("unsupported_format")}});
                     continue;
                 }
@@ -157,7 +157,7 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
             }
             if (op == QLatin1String("unload")) {
                 backendPtr->unload();
-                reply({{QStringLiteral("ok"), true}});
+                reply(QJsonObject{{QStringLiteral("ok"), true}});
                 continue;
             }
             if (op == QLatin1String("cancel")) {
@@ -165,7 +165,7 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                 continue;
             }
             if (op == QLatin1String("shutdown")) {
-                reply({{QStringLiteral("ok"), true}});
+                reply(QJsonObject{{QStringLiteral("ok"), true}});
                 std::fflush(stdout);
                 return 0;
             }
@@ -173,7 +173,7 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                 const auto capability =
                     capabilityFromId(header.value(QStringLiteral("capability")).toString());
                 if (!capability) {
-                    reply({{QStringLiteral("job"), header.value(QStringLiteral("job"))},
+                    reply(QJsonObject{{QStringLiteral("job"), header.value(QStringLiteral("job"))},
                            {QStringLiteral("ok"), false},
                            {QStringLiteral("error"), QStringLiteral("unsupported_format")}});
                     continue;
@@ -196,12 +196,12 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                         return;
                     *lastProgress = now;
                     writeFrame(output,
-                               {{QStringLiteral("job"), QJsonValue(double(job))},
+                               QJsonObject{{QStringLiteral("job"), QJsonValue(double(job))},
                                 {QStringLiteral("fraction"), fraction}});
                 };
                 auto partial = [output, job](const QString &text) {
                     writeFrame(output,
-                               {{QStringLiteral("job"), QJsonValue(double(job))},
+                               QJsonObject{{QStringLiteral("job"), QJsonValue(double(job))},
                                 {QStringLiteral("text"), text}});
                 };
                 RunContext context{*cancelled, std::move(progress), std::move(partial)};
@@ -214,7 +214,7 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                 continue;
             }
 
-            reply({{QStringLiteral("ok"), false},
+            reply(QJsonObject{{QStringLiteral("ok"), false},
                    {QStringLiteral("error"), QStringLiteral("engine_failed")}});
         }
 
