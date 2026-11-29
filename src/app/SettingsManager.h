@@ -314,6 +314,7 @@ class SettingsManager : public QObject
                    WRITE setThreadRootCollapsed NOTIFY threadRootCollapsedChanged)
     Q_PROPERTY(int threadRootBodyHeight READ threadRootBodyHeight
                    WRITE setThreadRootBodyHeight NOTIFY threadRootBodyHeightChanged)
+    Q_PROPERTY(int threadRootBodyHeightDefault READ threadRootBodyHeightDefault CONSTANT)
 
     Q_PROPERTY(int conversationReturnMode READ conversationReturnMode
                    WRITE setConversationReturnMode
@@ -830,10 +831,13 @@ public:
     void setThreadRootCollapsed(bool collapsed);
     // Per-mille of the thread panel's height the root body may take.
     static constexpr int kThreadRootBodyHeightDefault = 400;
-    static constexpr int kThreadRootBodyHeightMin = 1;
+    static constexpr int kThreadRootBodyHeightMin = 100;
     static constexpr int kThreadRootBodyHeightMax = 800;
     int threadRootBodyHeight() const;
     void setThreadRootBodyHeight(int perMille);
+    static constexpr int threadRootBodyHeightDefault() {
+        return kThreadRootBodyHeightDefault;
+    }
     bool smoothScrolling() const;
     void setSmoothScrolling(bool v);
     static constexpr int kReturnPrevious = 0;

@@ -135,17 +135,16 @@ Rectangle {
     // The height the body is drawn at, so a drag starts where the user sees it.
     readonly property real rootBodyDrawnHeight:
         Math.min(rootBodyContentHeight, rootBodyMaxHeight)
-    readonly property int rootBodyDrawnShare: height > 0
-        ? Math.round(rootBodyDrawnHeight / height * 1000) : 400
-    // Stores the share of the height the body actually gets, bounded by the
-    // replies and by the root's own content.
+    // The setting is global; a root too short to show growth must not lower it.
     function applyRootBodyHeight(px) {
         if (height <= 0)
             return
-        var wanted = Math.max(rootBodyHeightFloor,
-                              Math.min(px, rootBodyHeightCeiling))
-        app.settings.threadRootBodyHeight =
-            Math.max(1, Math.round(wanted / height * 1000))
+        var low = Math.min(AppTheme.scaled(120), rootBodyReplyBound)
+        var wanted = Math.max(low, Math.min(px, rootBodyReplyBound))
+        var share = Math.round(wanted / height * 1000)
+        if (px >= rootBodyContentHeight)
+            share = Math.max(share, app.settings.threadRootBodyHeight)
+        app.settings.threadRootBodyHeight = share
     }
     function setRootCollapsed(collapsed) {
         app.settings.threadRootCollapsed = collapsed
@@ -1163,8 +1162,7 @@ Rectangle {
             }
         }
 
-        // Vertical splitter between the root card and the replies; dragging it
-        // up grows the root body's height share.
+        // Vertical splitter between the root card and the replies.
         Item {
             id: rootResizeHandle
             objectName: "threadRootResizeHandle"
@@ -1199,7 +1197,8 @@ Rectangle {
             TapHandler {
                 acceptedButtons: Qt.LeftButton
                 onDoubleTapped:
-                    panel.applyRootBodyHeight(Math.round(panel.height * 0.4))
+                    app.settings.threadRootBodyHeight =
+                        app.settings.threadRootBodyHeightDefault
             }
             Keys.onPressed: (event) => {
                 var step = AppTheme.scaled(24)
