@@ -7,6 +7,7 @@
 #include <QQmlExpression>
 #include <QQuickItem>
 #include <QQuickTextDocument>
+#include <QScopeGuard>
 #include <QQuickWindow>
 #include <QTemporaryDir>
 #include <QTextBlock>
@@ -331,7 +332,12 @@ ApplicationWindow {
     void undoRemovesTypedMixedDirectionText()
     {
         QFETCH(QString, mode);
-        m_controller->settings()->setComposerMode(mode);
+        auto *settings = m_controller->settings();
+        settings->setComposerMode(mode);
+        const bool enterNewline = settings->enterInsertsNewline();
+        const auto restoreEnter =
+            qScopeGuard([&] { settings->setEnterInsertsNewline(enterNewline); });
+        settings->setEnterInsertsNewline(true);
         openThreadPanel();
         auto *editor = item(mode == QLatin1String("rich")
                                 ? "threadRichInput" : "threadComposerInput");
@@ -345,7 +351,7 @@ ApplicationWindow {
         QTRY_VERIFY(editor->hasActiveFocus());
 
         type(QStringLiteral("Hello"));
-        QTest::keyClick(m_window, Qt::Key_Return, Qt::ShiftModifier);
+        QTest::keyClick(m_window, Qt::Key_Return);
         const QString arabic =
             QString::fromUtf8("\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7");
         typeUnicode(arabic);

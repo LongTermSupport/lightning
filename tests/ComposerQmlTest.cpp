@@ -3185,6 +3185,10 @@ private slots:
         QVERIFY(settings);
         ModeScope scope{ settings, settings->composerMode(),
                          m_controller->composer() };
+        const bool enterNewline = settings->enterInsertsNewline();
+        const auto restoreEnter =
+            qScopeGuard([&] { settings->setEnterInsertsNewline(enterNewline); });
+        settings->setEnterInsertsNewline(true);
         auto *editor = editorFor(mode);
         QVERIFY(editor);
         auto *quickDoc =
@@ -3195,7 +3199,7 @@ private slots:
         QTRY_VERIFY(editor->hasActiveFocus());
 
         typeInto(QStringLiteral("Hello"));
-        QTest::keyClick(m_window, Qt::Key_Return, Qt::ShiftModifier);
+        QTest::keyClick(m_window, Qt::Key_Return);
         const QString arabic =
             QString::fromUtf8("\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7");
         typeUnicode(arabic);
