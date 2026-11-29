@@ -3442,8 +3442,8 @@ void SfuCallController::pruneDepartedInboundRings()
         return;
     reconcileMembershipGapRings();
     // A live but non-authoritative read cannot show that a peer has left.
-    const bool membershipKnown = m_rtc->hasLiveSession(m_roomId)
-        && m_rtc->authoritativeParticipantCount(m_roomId) >= 0;
+    const bool membershipKnown =
+        m_rtc->authoritativeParticipantCount(m_roomId) >= 0;
     const auto inSfu = [this](const QString &userId, const QString &deviceId) {
         const QString direct = userId + QLatin1Char(':') + deviceId;
         for (const QVariant &row : std::as_const(m_participants)) {

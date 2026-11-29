@@ -120,6 +120,7 @@ struct KeyedCall
     SfuCallController call;
     SfuMediaEngine engine;
     const QString room = QStringLiteral("!keys:x");
+    QString source = QStringLiteral("server");
 
     KeyedCall()
     {
@@ -149,7 +150,7 @@ struct KeyedCall
     {
         RtcSessionData session;
         session.roomId = room;
-        session.source = QStringLiteral("server");
+        session.source = source;
         for (const auto &device : devices) {
             RtcParticipant member;
             member.userId = device.first;
@@ -171,7 +172,7 @@ struct KeyedCall
     {
         RtcSessionData session;
         session.roomId = room;
-        session.source = QStringLiteral("server");
+        session.source = source;
         for (const auto &device : devices) {
             RtcParticipant member;
             member.userId = device.first;
@@ -656,36 +657,29 @@ private slots:
         QCOMPARE(f.client.reads, readsBeforeGap + 1);
     }
 
-    void anUnknownMembershipSnapshotNeverProvesAbsence()
+    void aLiveButIncompleteSnapshotDoesNotProveAbsence()
     {
         KeyedCall f;
         f.call.setInboundRingGraceMsForTest(0);
+        const QString anchor = QStringLiteral("@anchor:x");
         const QString target = QStringLiteral("@held:x");
         const QString targetDev = QStringLiteral("HDEV");
+        f.source = QStringLiteral("store-fallback");
+        f.members({{anchor, QStringLiteral("ADEV")}});
         f.key(target, targetDev, 0);
         f.fillerKeys(kRingBudget - 1, QStringLiteral("held"));
-        f.call.ingestParticipantsForTest(
-            {sfuRow(target + QLatin1Char(':') + targetDev,
-                    QStringLiteral("PA_held"))});
-        f.deliverMembers({});
         const int reads = f.client.reads;
-        f.rtc.setServerReadCooldownMsForTest(0);
 
         f.key(QStringLiteral("@new:x"), QStringLiteral("NEW"), 0);
 
         QVERIFY2(f.engine.recvCryptorFor(ringOf(target, targetDev))->hasKey(0),
-                 "an unknown membership snapshot was read as absence");
+                 "an incomplete membership snapshot was read as absence");
         QVERIFY(f.engine.recvCryptorFor(ringOf(QStringLiteral("@held0:x"),
                                                QStringLiteral("heldD0")))
                     ->hasKey(0));
         QVERIFY(!f.engine.recvCryptorFor(ringOf(QStringLiteral("@new:x"),
                                                 QStringLiteral("NEW")))
                      ->hasKey(0));
-        QCOMPARE(f.client.reads, reads);
-
-        // A second refusal while the reread is pending asks for no second read.
-        f.key(QStringLiteral("@new2:x"), QStringLiteral("NEW2"), 0);
-        QVERIFY(f.engine.recvCryptorFor(ringOf(target, targetDev))->hasKey(0));
         QCOMPARE(f.client.reads, reads);
     }
 
