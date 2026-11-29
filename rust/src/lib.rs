@@ -21310,6 +21310,77 @@ mod labs_tests {
         bgsession::unregister(&background, &commands);
         labs::disable_for_test();
     }
+
+    fn set_strict_trust(enabled: bool) {
+        assert_eq!(
+            unsafe { take(super::mx_rust_set_strict_device_trust(if enabled { 1 } else { 0 })) },
+            "",
+            "the setting command was refused"
+        );
+    }
+
+    #[test]
+    fn strict_trust_off_snapshot_survives_a_setting_change_before_the_client_builds() {
+        let _labs = labs_off();
+        let homeserver = serve();
+        let store = StoreDir::new("strict-off-snapshot");
+        unsafe {
+            set_strict_trust(false);
+            let handle = super::mx_rust_create(store.c().as_ptr());
+            assert!(!handle.is_null());
+            set_strict_trust(true);
+            restore(handle, &homeserver);
+            let mut seen = Vec::new();
+            wait_for(handle, &mut seen, "login_ok", |v| {
+                assert_ne!(v["type"], "login_failed", "{v}");
+                v["type"] == "login_ok"
+            });
+            let bridge = super::bridge(handle).expect("handle");
+            let client = bridge.client.lock().expect("client slot");
+            let settings = client.as_ref().expect("built client").decryption_settings();
+            assert!(
+                matches!(
+                    settings.sender_device_trust_requirement,
+                    matrix_sdk_base::crypto::TrustRequirement::Untrusted
+                ),
+                "the handle captured strict off, so the later setting must not reach its build"
+            );
+            drop(client);
+            set_strict_trust(false);
+            let _ = retire(handle);
+        }
+    }
+
+    #[test]
+    fn strict_trust_on_snapshot_survives_a_setting_change_before_the_client_builds() {
+        let _labs = labs_off();
+        let homeserver = serve();
+        let store = StoreDir::new("strict-on-snapshot");
+        unsafe {
+            set_strict_trust(true);
+            let handle = super::mx_rust_create(store.c().as_ptr());
+            assert!(!handle.is_null());
+            set_strict_trust(false);
+            restore(handle, &homeserver);
+            let mut seen = Vec::new();
+            wait_for(handle, &mut seen, "login_ok", |v| {
+                assert_ne!(v["type"], "login_failed", "{v}");
+                v["type"] == "login_ok"
+            });
+            let bridge = super::bridge(handle).expect("handle");
+            let client = bridge.client.lock().expect("client slot");
+            let settings = client.as_ref().expect("built client").decryption_settings();
+            assert!(
+                matches!(
+                    settings.sender_device_trust_requirement,
+                    matrix_sdk_base::crypto::TrustRequirement::CrossSignedOrLegacy
+                ),
+                "the handle captured strict on, so the later setting must not reach its build"
+            );
+            drop(client);
+            let _ = retire(handle);
+        }
+    }
 }
 
 #[cfg(test)]
