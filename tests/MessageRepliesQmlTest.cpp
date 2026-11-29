@@ -213,6 +213,15 @@ private Q_SLOTS:
         const QString text = label->property("text").toString();
         QVERIFY2(text.contains(QStringLiteral("2")),
                  qPrintable(QStringLiteral("chip text %1 has no count").arg(text)));
+        QTRY_VERIFY2(chip->width() < d.root->width() / 2,
+                     qPrintable(QStringLiteral("reply chip is %1px wide in a "
+                                               "%2px row: it is a bar, not a pill")
+                                    .arg(chip->width()).arg(d.root->width())));
+        QTRY_VERIFY2(qAbs(chip->width() - chip->implicitWidth()) < 0.5,
+                     qPrintable(QStringLiteral("reply chip width %1 differs "
+                                               "from its implicit width %2")
+                                    .arg(chip->width())
+                                    .arg(chip->implicitWidth())));
     }
 
     void theRepliesPopupIsCreatedOnlyWhenOpened()
@@ -256,6 +265,31 @@ private Q_SLOTS:
         QVERIFY(QMetaObject::invokeMethod(row, "activate"));
         QTRY_COMPARE(stub->property("navigatedEventId").toString(),
                      QStringLiteral("$r1"));
+        QTRY_VERIFY(objectNamed(d, "messageRepliesPopup") == nullptr);
+    }
+
+    void reusingARowClosesTheRepliesPopup()
+    {
+        AppController controller(AppController::MockBackend);
+        QVariantMap fixture = baseFixture(controller);
+        fixture.insert(QStringLiteral("repliesCount"), 1);
+        Delegate d;
+        QVERIFY(createDelegate(controller, fixture, d));
+        QVERIFY(settle());
+        QVariantMap reply;
+        reply.insert(QStringLiteral("eventId"), QStringLiteral("$r1"));
+        reply.insert(QStringLiteral("sender"), QStringLiteral("@bob:example.org"));
+        reply.insert(QStringLiteral("senderDisplayName"), QStringLiteral("Bob"));
+        reply.insert(QStringLiteral("preview"), QStringLiteral("hello"));
+        reply.insert(QStringLiteral("timestamp"), QDateTime::currentDateTimeUtc());
+        QVariantList rows;
+        rows.append(reply);
+        QVERIFY(QMetaObject::invokeMethod(
+            d.root, "openReplies",
+            Q_ARG(QVariant, QVariant::fromValue(rows))));
+        QTRY_VERIFY(objectNamed(d, "messageRepliesPopup") != nullptr);
+        QVERIFY(objectNamed(d, "messageRepliesPopup")->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(d.root, "resetForReuse"));
         QTRY_VERIFY(objectNamed(d, "messageRepliesPopup") == nullptr);
     }
 };

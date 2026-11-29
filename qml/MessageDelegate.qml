@@ -801,6 +801,8 @@ Item {
         }
         if (moreMenuItem && moreMenuItem.visible)
             moreMenuItem.close()
+        if (repliesPopupLoader.item)
+            repliesPopupLoader.item.close()
         refreshPreview()
     }
     ListView.onReused: resetForReuse()
@@ -3484,7 +3486,7 @@ Item {
                 root.bubbleMode && model.isOwn === true
             active: root.replyCount > 0 && !model.redacted
             visible: active
-            Layout.fillWidth: true
+            Layout.preferredWidth: item ? item.implicitWidth : 0
             Layout.alignment: Qt.AlignLeft
             Layout.leftMargin: repliesChipLoader.followsOwnBubble
                 ? Math.max(root.avatarGutterWidth, bubble.logicalX)

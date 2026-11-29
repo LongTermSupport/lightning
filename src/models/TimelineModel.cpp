@@ -2654,8 +2654,14 @@ void TimelineModel::onEventInsertedAt(const QString &roomId, int index,
     if (!event.replyToEventId.isEmpty() && !event.eventId.isEmpty()
         && !event.redacted && !event.isVirtual()
         && event.type != TimelineEvent::StateChange
-        && event.threadRootId.isEmpty())
-        m_repliesByTarget[event.replyToEventId].append(event.eventId);
+        && event.threadRootId.isEmpty()) {
+        QStringList &replies = m_repliesByTarget[event.replyToEventId];
+        int at = 0;
+        while (at < replies.size()
+               && rowForEventId(replies.at(at)) < index)
+            ++at;
+        replies.insert(at, event.eventId);
+    }
     endInsertRows();
     announceReceiptHost(index, receiptsBefore, rowHostsReceipts(index),
 false);

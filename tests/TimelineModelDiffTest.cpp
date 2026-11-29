@@ -224,6 +224,7 @@ private Q_SLOTS:
     void replyIndexLeavesThreadRepliesOut();
     void aChangeThatTouchesNoReplyFieldEmitsNoReplyCount();
     void redactingATargetResignalsItsReplyCount();
+    void anInsertedReplyKeepsTheRepliesInTimelineOrder();
     void clientSwitchDoesNotLeakSenderProfile();
     void messageActionsUseStableIdentityAndSafeMetadata();
     void staleAndInapplicableMessageActionsAreRejected();
@@ -2908,6 +2909,40 @@ void TimelineModelDiffTest::redactingATargetResignalsItsReplyCount()
              "redacting a target must re-read its reply count");
     QCOMPARE(m_model->data(m_model->index(0), replyRole).toInt(), 0);
     QVERIFY(repliesFor(m_model, target.eventId).isEmpty());
+}
+
+void TimelineModelDiffTest::anInsertedReplyKeepsTheRepliesInTimelineOrder()
+{
+    TimelineEvent target = makeEvent(QStringLiteral("$a"),
+                                     QStringLiteral("target A"));
+    target.sender = QStringLiteral("@me:example.org");
+    TimelineEvent filler = makeEvent(QStringLiteral("$f"),
+                                     QStringLiteral("unrelated"));
+    TimelineEvent first = makeEvent(QStringLiteral("$r1"),
+                                    QStringLiteral("first reply"));
+    first.replyToEventId = target.eventId;
+    TimelineEvent last = makeEvent(QStringLiteral("$r2"),
+                                   QStringLiteral("last reply"));
+    last.replyToEventId = target.eventId;
+    m_client->mirror = { target, filler, first, last };
+    Q_EMIT m_client->timelineReset(kRoom);
+    QCOMPARE(m_model->rowCount(), 4);
+    QCOMPARE(repliesFor(m_model, target.eventId).size(), 2);
+
+    TimelineEvent middle = makeEvent(QStringLiteral("$rm"),
+                                     QStringLiteral("middle reply"));
+    middle.replyToEventId = target.eventId;
+    m_client->mirror.insert(3, middle);
+    Q_EMIT m_client->eventInsertedAt(kRoom, 3, middle);
+    QCOMPARE(m_model->rowCount(), 5);
+    const QVariantList rows = repliesFor(m_model, target.eventId);
+    QCOMPARE(rows.size(), 3);
+    QCOMPARE(rows.at(0).toMap().value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$r1"));
+    QCOMPARE(rows.at(1).toMap().value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$rm"));
+    QCOMPARE(rows.at(2).toMap().value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$r2"));
 }
 
 void TimelineModelDiffTest::messageSegmentsSplitCodeBlocksAndAreComputedOnce()
