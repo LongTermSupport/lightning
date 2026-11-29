@@ -157,8 +157,21 @@ macro(_check_update_disclosure label text)
     endif()
 endmacro()
 
-_check_update_disclosure("docs/code-signing-policy.md" "${_policy_text}")
-_check_update_disclosure("README.md" "${_readme}")
+string(FIND "${_policy_text}" "Summary for this policy" _policy_start)
+if(_policy_start GREATER_EQUAL 0)
+    string(SUBSTRING "${_policy_text}" ${_policy_start} -1 _policy_disclosure)
+else()
+    set(_policy_disclosure "")
+endif()
+string(FIND "${_readme}" "## Security and privacy" _readme_start)
+if(_readme_start GREATER_EQUAL 0)
+    string(SUBSTRING "${_readme}" ${_readme_start} -1 _readme_disclosure)
+else()
+    set(_readme_disclosure "")
+endif()
+
+_check_update_disclosure("docs/code-signing-policy.md" "${_policy_disclosure}")
+_check_update_disclosure("README.md" "${_readme_disclosure}")
 
 # --- 5. One canonical release version ---------------------------------------
 
