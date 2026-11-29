@@ -985,7 +985,8 @@ public:
 Q_SIGNALS:
     void idleLiveHistoryTrimmed();
     void trayShowRequested();
-    void storedMediaCleared(bool ok, qint64 files, qint64 bytes);
+    void storedMediaCleared(bool ok, qint64 files, qint64 bytes,
+                            const QString &outcome);
     void mediaKeepStateChanged();
 
     void voiceOwnerChanged();

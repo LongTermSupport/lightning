@@ -514,6 +514,56 @@ private slots:
             item("spacesRail") && item("spacesRail")->isVisible(), 3000);
     }
 
+    void theClearMediaResultNeverCallsANoOpOrErrorSuccess()
+    {
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        m_controller->showSettings();
+        m_controller->showSettingsSection(QStringLiteral("privacy"));
+        QCoreApplication::processEvents();
+        auto *status = item("storedMediaStatusLabel");
+        QVERIFY2(status, "no clear-media status line");
+        auto *note = item("clearStoredMediaNote");
+        QVERIFY2(note, "no help text for the clear-media action");
+        QVERIFY2(note->property("text").toString().contains(
+                     QStringLiteral("have not been uploaded")),
+                 qPrintable(note->property("text").toString()));
+
+        const struct {
+            const char *outcome;
+            bool ok;
+            qint64 files;
+            const char *says;
+            bool removedText;
+        } cases[] = {
+            {"cleaned", true, 3, "Kept media removed", true},
+            {"nothing_to_clean", true, 0, "No kept media needed removing", false},
+            {"clean_failed", false, 0, "could not be removed", false},
+            {"policy_restore_failed", false, 0, "could not be removed", false},
+        };
+        int checked = 0;
+        for (const auto &c : cases) {
+            Q_EMIT mock->storedMediaCleared(
+                1, c.ok, c.files, 1024, QString::fromLatin1(c.outcome));
+            QTRY_VERIFY2(status->property("text").toString().contains(
+                             QString::fromLatin1(c.says)),
+                         qPrintable(QStringLiteral("%1: \"%2\"")
+                                        .arg(QString::fromLatin1(c.outcome),
+                                             status->property("text").toString())));
+            QCOMPARE(status->property("text").toString().contains(
+                         QStringLiteral("Kept media removed")),
+                     c.removedText);
+            QVERIFY2(status->property("text").toString().contains(
+                         QStringLiteral("have not been uploaded")),
+                     qPrintable(status->property("text").toString()));
+            ++checked;
+        }
+        QCOMPARE(checked, 4);
+        m_controller->showSettingsSection(QStringLiteral("appearance"));
+        QCoreApplication::processEvents();
+        m_controller->showMain();
+    }
+
     void settingsTakesOverTheFullContentArea()
     {
         auto *rail = item("spacesRail");

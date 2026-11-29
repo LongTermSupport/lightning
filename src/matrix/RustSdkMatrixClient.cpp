@@ -13188,7 +13188,8 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
             static_cast<qint64>(
                 event.value(QStringLiteral("files")).toDouble()),
             static_cast<qint64>(
-                event.value(QStringLiteral("bytes")).toDouble()));
+                event.value(QStringLiteral("bytes")).toDouble()),
+            event.value(QStringLiteral("outcome")).toString());
         return true;
     }
     if (type == QLatin1String("search_index_stats")) {

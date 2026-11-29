@@ -2109,8 +2109,9 @@ true, ringSeconds, acceptOffered,
         }
     });
     connect(m_client.get(), &MatrixClient::storedMediaCleared, this,
-            [this](quint64, bool ok, qint64 files, qint64 bytes) {
-        Q_EMIT storedMediaCleared(ok, files, bytes);
+            [this](quint64, bool ok, qint64 files, qint64 bytes,
+                   const QString &outcome) {
+        Q_EMIT storedMediaCleared(ok, files, bytes, outcome);
     });
     connect(m_client.get(), &MatrixClient::mediaKeepStateChanged, this,
             &AppController::mediaKeepStateChanged);
