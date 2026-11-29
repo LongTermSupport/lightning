@@ -358,7 +358,7 @@ target, so both user values should be full Matrix IDs in a room both
 accounts have joined. `LIGHTNING_LIVE_PEER_BIN` (or the driver's first
 argument) names the peer executable. Values are put only into each peer's
 environment; they are never placed on a command line or printed, and a
-malformed helper line is reported by position rather than content.
+malformed helper line is reported by its peer label rather than content.
 `LIGHTNING_LIVE_TIMEOUT_MS` (default 120000) bounds a run and
 `LIGHTNING_LIVE_HOLD_MS` (default 5000) sets the media-sampling window.
 A successful run prints one JSON line with each side's counters; those
