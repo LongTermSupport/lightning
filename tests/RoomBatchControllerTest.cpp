@@ -221,6 +221,27 @@ private Q_SLOTS:
         QVERIFY(!client.favouriteValues.value(QStringLiteral("!b:x"), true));
     }
 
+    void aSameValueTagWriteAddsNoUndoStep()
+    {
+        BatchClient client;
+        client.rows = {room(QStringLiteral("!a:x"))};
+        RoomListModel rooms; rooms.setClient(&client);
+        QSignalSpy offered(&rooms, &RoomListModel::undoOffered);
+
+        rooms.setRoomFavourite(QStringLiteral("!a:x"), false);
+        rooms.setRoomLowPriority(QStringLiteral("!a:x"), false);
+        rooms.setRoomArchived(QStringLiteral("!a:x"), false);
+        QCOMPARE(offered.count(), 0);
+
+        bool undone = true;
+        QVERIFY(QMetaObject::invokeMethod(&rooms, "undoTagChange",
+                                          Q_RETURN_ARG(bool, undone)));
+        QVERIFY(!undone);
+
+        rooms.setRoomFavourite(QStringLiteral("!a:x"), true);
+        QCOMPARE(offered.count(), 1);
+    }
+
     void tagUndoRestoresThePreviousTagsAndIsBounded()
     {
         BatchClient client;

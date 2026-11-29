@@ -1215,7 +1215,7 @@ void RoomListModel::unarchiveOnNewUnread(const RoomInfo &room, bool counts)
             return;
         for (const RoomInfo &r : m_client->rooms()) {
             if (r.id == id && r.isArchived && r.membership == RoomInfo::Joined) {
-                setRoomArchived(id, false);
+                m_client->setRoomArchived(id, false);
                 return;
             }
         }
@@ -1250,7 +1250,9 @@ bool RoomListModel::isRoomFavourite(const QString &roomId) const
 void RoomListModel::setRoomFavourite(const QString &roomId, bool favourite)
 {
     if (!m_client) return;
-    if (m_client->supportsRoomFavourites()) {
+    TagSnapshot current;
+    if (m_client->supportsRoomFavourites()
+        && tagSnapshotFor(roomId, current) && current.favourite != favourite) {
         recordTagUndo(roomId, tr("Favourites changed"),
                       FavouriteField | LowPriorityField);
     }
@@ -1260,7 +1262,9 @@ void RoomListModel::setRoomFavourite(const QString &roomId, bool favourite)
 void RoomListModel::setRoomLowPriority(const QString &roomId, bool lowPriority)
 {
     if (!m_client) return;
-    if (m_client->supportsRoomFavourites()) {
+    TagSnapshot current;
+    if (m_client->supportsRoomFavourites()
+        && tagSnapshotFor(roomId, current) && current.lowPriority != lowPriority) {
         recordTagUndo(roomId, tr("Low priority changed"),
                       LowPriorityField | FavouriteField);
     }
@@ -1280,9 +1284,13 @@ bool RoomListModel::isRoomArchived(const QString &roomId) const
 
 void RoomListModel::setRoomArchived(const QString &roomId, bool archived)
 {
-    if (m_client && m_client->supportsRoomFavourites())
+    if (!m_client) return;
+    TagSnapshot current;
+    if (m_client->supportsRoomFavourites()
+        && tagSnapshotFor(roomId, current) && current.archived != archived) {
         recordTagUndo(roomId, tr("Archive changed"), ArchiveField);
-    if (m_client) m_client->setRoomArchived(roomId, archived);
+    }
+    m_client->setRoomArchived(roomId, archived);
 }
 
 bool RoomListModel::tagSnapshotFor(const QString &roomId, TagSnapshot &out) const
