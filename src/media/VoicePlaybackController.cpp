@@ -182,6 +182,8 @@ QObject *VoicePlaybackController::visibleRow() const
 void VoicePlaybackController::clearSession()
 {
     stop();
+    m_resume.clear();
+    m_resumeOrder.clear();
     if (m_clipInfo.isEmpty())
         return;
     m_clipInfo.clear();
@@ -342,9 +344,12 @@ void VoicePlaybackController::play(const QString &eventId,
     m_roomName = meta.value(QStringLiteral("roomName")).toString();
     if (m_roomName.isEmpty() && m_roomNameResolver)
         m_roomName = m_roomNameResolver(roomId);
-    const qint64 startAt =
-        meta.value(QStringLiteral("startAtMs"), -1).toLongLong();
-    m_pendingSeekMs = startAt > 0 ? startAt : -1;
+    qint64 startAt = -1;
+    if (meta.contains(QStringLiteral("startAtMs")))
+        startAt = meta.value(QStringLiteral("startAtMs")).toLongLong();
+    else if (m_isVoice)
+        startAt = m_resume.value(eventId, -1);
+    m_pendingSeekMs = startAt >= 0 ? startAt : -1;
     m_upNext = carried;
     m_clipRate = 1.0;
     qCDebug(lcVoicePlayback) << "play; voice:" << m_isVoice;
@@ -388,6 +393,7 @@ void VoicePlaybackController::pause()
     dropWaitingStart();
     if (m_player && playing()) {
         m_player->pause();
+        rememberResumePosition();
         return;
     }
     if (active() && !m_loaded && m_fetchState == kFetching) {
@@ -548,6 +554,42 @@ void VoicePlaybackController::resumeAfterCall()
         resume();
 }
 
+void VoicePlaybackController::rememberResumePosition()
+{
+    if (!m_isVoice || m_eventId.isEmpty() || !m_player || !m_loaded)
+        return;
+    const qint64 pos = m_player->position();
+    const qint64 total = duration();
+    // A short clip's tail is proportionally smaller, so an interruption
+    // half-way through a voice note still resumes.
+    const qint64 endSlack =
+        qMin(kEndSlackMs, qMax<qint64>(500, total / 4));
+    if (total > 0 && pos > 0 && pos >= total - endSlack) {
+        forgetResumePosition(m_eventId);
+        return;
+    }
+    if (pos < kMinResumeMs) {
+        forgetResumePosition(m_eventId);
+        return;
+    }
+    const auto it = m_resume.constFind(m_eventId);
+    if (it != m_resume.cend() && it.value() == pos)
+        return;
+    if (it == m_resume.cend()) {
+        m_resumeOrder.append(m_eventId);
+        while (m_resumeOrder.size() > kMaxResumeEntries)
+            m_resume.remove(m_resumeOrder.takeFirst());
+    }
+    m_resume.insert(m_eventId, pos);
+}
+
+void VoicePlaybackController::forgetResumePosition(const QString &eventId)
+{
+    if (eventId.isEmpty() || !m_resume.remove(eventId))
+        return;
+    m_resumeOrder.removeAll(eventId);
+}
+
 void VoicePlaybackController::reportRowVisible(QObject *row,
                                                const QString &eventId,
                                                bool visible)
@@ -617,6 +659,7 @@ void VoicePlaybackController::stop()
     dropWaitingStart();
     const bool wasActive = active();
     const QString owner = ownerKey();
+    rememberResumePosition();
     if (m_player) {
         m_player->stop();
         m_player->setSource(QUrl());
@@ -675,6 +718,7 @@ void VoicePlaybackController::handleRedaction(const QString &roomId,
         qCInfo(lcVoicePlayback) << "playing event was redacted; stopping";
         stop();
     }
+    forgetResumePosition(eventId);
 }
 
 void VoicePlaybackController::startOrFetch()
@@ -855,6 +899,7 @@ void VoicePlaybackController::onMediaStatus(int status)
                 return;
             const QVariantList queue = m_upNext;
             stop();
+            forgetResumePosition(finished);
             Q_EMIT clipFinished(finished, room, thread, voice, queue);
         }, Qt::QueuedConnection);
         return;

@@ -39,6 +39,8 @@ class SettingsManager;
 // next one from `upNext`, the run of voice messages that followed it in its
 // OWN timeline, snapshotted while that timeline was loaded, so the chain does
 // not depend on which room is on screen (GitHub #36, design-media B3).
+// A partly heard voice message resumes where it was left; its natural end,
+// a redaction and an account switch forget that position.
 //
 // Speed is per kind: voice messages play at the remembered
 // SettingsManager::voicePlaybackRate; an audio file starts at 1x and its
@@ -91,6 +93,10 @@ class VoicePlaybackController : public QObject
 public:
     using SourceResolver = std::function<QString(const QString &mediaKey)>;
     using RoomNameResolver = std::function<QString(const QString &roomId)>;
+
+    static constexpr qint64 kMinResumeMs = 3000;
+    static constexpr qint64 kEndSlackMs = 2000;
+    static constexpr int kMaxResumeEntries = 256;
 
     explicit VoicePlaybackController(QObject *parent = nullptr);
     ~VoicePlaybackController() override;
@@ -208,6 +214,8 @@ private:
     void applyPendingSeek();
     void setPausedForCall(bool paused);
     void onRowDestroyed(QObject *row);
+    void rememberResumePosition();
+    void forgetResumePosition(const QString &eventId);
     QString cacheKey() const;
 
     QPointer<MediaBridge> m_bridge;
@@ -253,4 +261,8 @@ private:
     QHash<QString, QVariantMap> m_clipInfo;
     QStringList m_clipInfoOrder;
     int m_clipInfoRevision = 0;
+    // Where each partly heard voice message was left, for this account/session
+    // only (clearSession drops it). Keyed by event id, bounded like clipInfo.
+    QHash<QString, qint64> m_resume;
+    QStringList m_resumeOrder;
 };

@@ -371,15 +371,145 @@ private Q_SLOTS:
                                      QStringLiteral("$v1")).isEmpty());
         QVERIFY(tl->nextVoiceMessage(general, QStringLiteral("$gone")).isEmpty());
 
+        app.settings()->setVoicePlaybackRate(1.5);
         vp->play(QStringLiteral("$v1"), general, QStringLiteral("mk-one"),
                  voiceMeta(QStringLiteral("A")));
         QVERIFY(vp->player());
         Q_EMIT vp->player()->mediaStatusChanged(QMediaPlayer::EndOfMedia);
         QTRY_COMPARE(vp->eventId(), QStringLiteral("$v2"));
         QVERIFY(vp->isVoice());
+        QCOMPARE(vp->rate(), 1.5);
+        QCOMPARE(vp->player()->playbackRate(), 1.5);
 
         Q_EMIT vp->player()->mediaStatusChanged(QMediaPlayer::EndOfMedia);
         QTRY_VERIFY(!vp->active());
+    }
+
+    void aPartlyHeardVoiceMessageResumesWhereItWasLeft()
+    {
+        AppController app(AppController::MockBackend);
+        auto *vp = app.voicePlayback();
+        installSources(vp);
+        vp->play(QStringLiteral("$one"), kRoomA, QStringLiteral("mk-one"),
+                 voiceMeta(QStringLiteral("Alice")));
+        QTRY_VERIFY_WITH_TIMEOUT(vp->duration() > 3000, 5000);
+        vp->pause();
+        QTRY_VERIFY(!vp->playing());
+        QTRY_VERIFY(vp->seekable());
+        vp->seek(2500);
+        QTRY_VERIFY(qAbs(vp->position() - 2500) < 100);
+
+        vp->play(QStringLiteral("$two"), kRoomA, QStringLiteral("mk-two"),
+                 voiceMeta(QStringLiteral("Bob")));
+        QTRY_VERIFY_WITH_TIMEOUT(vp->isCurrent(QStringLiteral("$two"))
+                                     && vp->seekable(),
+                                 5000);
+        vp->play(QStringLiteral("$one"), kRoomA, QStringLiteral("mk-one"),
+                 voiceMeta(QStringLiteral("Alice")));
+        QTRY_VERIFY_WITH_TIMEOUT(vp->isCurrent(QStringLiteral("$one"))
+                                     && vp->seekable(),
+                                 5000);
+        QTRY_VERIFY2(qAbs(vp->position() - 2500) < 300,
+                     qPrintable(QString::number(vp->position())));
+        vp->stop();
+    }
+
+    void aFinishedVoiceMessageDoesNotResume()
+    {
+        AppController app(AppController::MockBackend);
+        auto *vp = app.voicePlayback();
+        installSources(vp);
+        vp->play(QStringLiteral("$one"), kRoomA, QStringLiteral("mk-one"),
+                 voiceMeta(QStringLiteral("Alice")));
+        QTRY_VERIFY_WITH_TIMEOUT(vp->duration() > 3000, 5000);
+        vp->pause();
+        QTRY_VERIFY(!vp->playing());
+        QTRY_VERIFY(vp->seekable());
+        vp->seek(2500);
+        QTRY_VERIFY(qAbs(vp->position() - 2500) < 100);
+
+        Q_EMIT vp->player()->mediaStatusChanged(QMediaPlayer::EndOfMedia);
+        QTRY_VERIFY(!vp->active());
+        vp->play(QStringLiteral("$one"), kRoomA, QStringLiteral("mk-one"),
+                 voiceMeta(QStringLiteral("Alice")));
+        QTRY_VERIFY_WITH_TIMEOUT(vp->isCurrent(QStringLiteral("$one"))
+                                     && vp->seekable(),
+                                 5000);
+        QTRY_VERIFY2(vp->position() < 500,
+                     qPrintable(QString::number(vp->position())));
+        vp->stop();
+    }
+
+    void anExplicitStartBeatsTheRememberedVoicePosition()
+    {
+        AppController app(AppController::MockBackend);
+        auto *vp = app.voicePlayback();
+        installSources(vp);
+        vp->play(QStringLiteral("$one"), kRoomA, QStringLiteral("mk-one"),
+                 voiceMeta(QStringLiteral("Alice")));
+        QTRY_VERIFY_WITH_TIMEOUT(vp->duration() > 3000, 5000);
+        vp->pause();
+        QTRY_VERIFY(!vp->playing());
+        QTRY_VERIFY(vp->seekable());
+        vp->seek(2500);
+        QTRY_VERIFY(qAbs(vp->position() - 2500) < 100);
+
+        vp->play(QStringLiteral("$two"), kRoomA, QStringLiteral("mk-two"),
+                 voiceMeta(QStringLiteral("Bob")));
+        QTRY_VERIFY_WITH_TIMEOUT(vp->isCurrent(QStringLiteral("$two"))
+                                     && vp->seekable(),
+                                 5000);
+        QVariantMap meta = voiceMeta(QStringLiteral("Alice"));
+        meta.insert(QStringLiteral("startAtMs"), 1000);
+        vp->play(QStringLiteral("$one"), kRoomA, QStringLiteral("mk-one"), meta);
+        QTRY_VERIFY_WITH_TIMEOUT(vp->isCurrent(QStringLiteral("$one"))
+                                     && vp->seekable(),
+                                 5000);
+        QTRY_VERIFY2(qAbs(vp->position() - 1000) < 300,
+                     qPrintable(QString::number(vp->position())));
+
+        vp->play(QStringLiteral("$two"), kRoomA, QStringLiteral("mk-two"),
+                 voiceMeta(QStringLiteral("Bob")));
+        QTRY_VERIFY_WITH_TIMEOUT(vp->isCurrent(QStringLiteral("$two"))
+                                     && vp->seekable(),
+                                 5000);
+        meta.insert(QStringLiteral("startAtMs"), 0);
+        vp->play(QStringLiteral("$one"), kRoomA, QStringLiteral("mk-one"), meta);
+        QTRY_VERIFY_WITH_TIMEOUT(vp->isCurrent(QStringLiteral("$one"))
+                                     && vp->seekable(),
+                                 5000);
+        QTRY_VERIFY2(vp->position() < 500,
+                     qPrintable(QString::number(vp->position())));
+        vp->stop();
+    }
+
+    void anAccountSwitchForgetsRememberedVoicePositions()
+    {
+        AppController app(AppController::MockBackend);
+        FakeSecretStore secrets;
+        signIn(app, secrets);
+        auto *vp = app.voicePlayback();
+        installSources(vp);
+        vp->play(QStringLiteral("$one"), kRoomA, QStringLiteral("mk-one"),
+                 voiceMeta(QStringLiteral("Alice")));
+        QTRY_VERIFY_WITH_TIMEOUT(vp->duration() > 3000, 5000);
+        vp->pause();
+        QTRY_VERIFY(!vp->playing());
+        QTRY_VERIFY(vp->seekable());
+        vp->seek(2500);
+        QTRY_VERIFY(qAbs(vp->position() - 2500) < 100);
+
+        app.switchToAccount(kBob);
+        QTRY_VERIFY(!app.accountSwitching());
+        QVERIFY2(!vp->active(), "the clip survived an account switch");
+        vp->play(QStringLiteral("$one"), kRoomA, QStringLiteral("mk-one"),
+                 voiceMeta(QStringLiteral("Bob")));
+        QTRY_VERIFY_WITH_TIMEOUT(vp->isCurrent(QStringLiteral("$one"))
+                                     && vp->seekable(),
+                                 5000);
+        QTRY_VERIFY2(vp->position() < 500,
+                     qPrintable(QString::number(vp->position())));
+        vp->stop();
     }
 
     void anUnplayableClipInTheChainIsSkipped()
