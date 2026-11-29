@@ -54,7 +54,7 @@ quint64 AiJobManager::submit(JobRequest request)
     job.engine = selection->first;
     job.modelPath = selection->second;
     const QJsonArray models =
-        request.params.value(QStringLiteral("models")).toArray();
+        job.request.params.value(QStringLiteral("models")).toArray();
     for (const QJsonValue &value : models)
         job.modelPaths.append(value.toString());
     if (job.modelPaths.isEmpty())

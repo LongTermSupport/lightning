@@ -413,29 +413,51 @@ Item {
     readonly property int localAiRevision:
         (typeof app !== "undefined" && app && app.ai) ? app.ai.revision : -1
     property var localAiBlockLoader: null
+    property var localAiBlockComponent: null
     onLocalAiRevisionChanged: root.syncLocalAiBlocks()
+    function createLocalAiBlock() {
+        if (root.localAiBlockLoader || !root.localAiBlockComponent)
+            return
+        var target = root.bubbleContent ? root.bubbleContent : root
+        root.localAiBlockLoader = root.localAiBlockComponent.createObject(target, {
+            roomId: root.timelineModel ? root.timelineModel.roomId : "",
+            eventId: model.eventId || "",
+            mediaKey: model.mediaKey || ""
+        })
+    }
     function syncLocalAiBlocks() {
         if (typeof app === "undefined" || !app || !app.ai || !app.ai.enabled) {
             if (root.localAiBlockLoader) {
                 root.localAiBlockLoader.destroy()
                 root.localAiBlockLoader = null
             }
+            if (root.localAiBlockComponent) {
+                root.localAiBlockComponent.destroy()
+                root.localAiBlockComponent = null
+            }
             return
         }
-        if (root.localAiBlockLoader)
+        if (root.localAiBlockLoader || root.localAiBlockComponent)
             return
         var component = Qt.createComponent(
             Qt.resolvedUrl("LocalAiResultLoaders.qml"))
+        if (component.status === Component.Loading) {
+            component.statusChanged.connect(function() {
+                if (component.status === Component.Ready) {
+                    root.localAiBlockComponent = component
+                    root.createLocalAiBlock()
+                } else if (component.status === Component.Error) {
+                    component.destroy()
+                }
+            })
+            return
+        }
         if (component.status !== Component.Ready) {
             component.destroy()
             return
         }
-        root.localAiBlockLoader = component.createObject(root.bubbleContent, {
-            roomId: root.timelineModel ? root.timelineModel.roomId : "",
-            eventId: model.eventId || "",
-            mediaKey: model.mediaKey || ""
-        })
-        component.destroy()
+        root.localAiBlockComponent = component
+        root.createLocalAiBlock()
     }
     Connections {
         target: (typeof app !== "undefined" && app) ? app.mediaVisibility : null
