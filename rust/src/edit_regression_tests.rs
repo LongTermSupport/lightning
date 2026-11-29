@@ -759,7 +759,9 @@ async fn an_open_thread_refills_after_its_room_cache_is_cleared() {
     // A pagination that began before a clear must not mark the new thread as started.
     let (timeline, epoch, busy) = {
         let guard = registry.thread_views.lock().unwrap();
-        let thread = guard.as_ref().unwrap();
+        let thread = guard
+            .get(&(ROOM.to_owned(), "$root".to_owned()))
+            .unwrap();
         (thread.timeline.clone().unwrap(), Arc::clone(&thread.clear_epoch),
          Arc::clone(&thread.pagination_busy))
     };
