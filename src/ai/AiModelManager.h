@@ -70,6 +70,8 @@ public:
     void setFreeSpaceFunctionForTest(std::function<qint64(const QString &)> freeSpace);
     void setOfflineBytesForTest(const QString &modelId, const QByteArray &bytes);
     void setOfflinePausedForTest(bool paused) { m_offlinePaused = paused; }
+    void setMaxImportBytesForTest(qint64 bytes) { m_maxImportBytes = bytes; }
+    void setMetadataWriteFailureForTest(bool fail) { m_metadataWriteFailure = fail; }
     void rescan();
 
 signals:
@@ -103,14 +105,18 @@ private:
                             lightning::update::TransferError error,
                             const QString &message);
     void finishDownload(const QString &id);
-    void writeInstalledRecord(const QString &id, const CatalogEntry &entry);
-    bool persistImported(const QString &engine, const QString &id,
-                         const QString &storedName, qint64 size,
-                         const QByteArray &hash, const QString &originalName,
-                         const QString &format, Capability capability,
-                         const QStringList &languages,
-                         const QList<QPair<QString, QString>> &pairs,
-                         const QString &engineVersion);
+    bool writeInstalledRecord(const QString &id, const CatalogEntry &entry);
+    bool writeMetadataFile(const QString &path, const QJsonObject &record) const;
+    void finishImportSuccess(const QString &engine, const QString &id,
+                             const QString &stagingDir, const QString &payloadPath,
+                             const QString &storedName, qint64 size,
+                             const QByteArray &hash, const QString &originalName,
+                             const QString &format, Capability capability,
+                             const QStringList &languages,
+                             const QList<QPair<QString, QString>> &pairs,
+                             const QString &engineVersion);
+    void failImport(const QString &id, const QString &stagingDir,
+                    const QString &errorId, const QString &message);
     QString compatibilityFor(const QString &engine, const QString &format,
                              const QString &minVersion) const;
     QString sniffFormat(const QString &path) const;
@@ -135,6 +141,8 @@ private:
     std::function<qint64(const QString &)> m_freeSpace;
     QHash<QString, QByteArray> m_offlineBytes;
     bool m_offlinePaused = false;
+    qint64 m_maxImportBytes = 8LL * 1024 * 1024 * 1024;
+    bool m_metadataWriteFailure = false;
 };
 
 } // namespace lightning::ai

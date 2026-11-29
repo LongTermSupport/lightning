@@ -375,6 +375,110 @@ private Q_SLOTS:
                 || engineDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty());
     }
 
+    void duplicateImportKeepsTheExistingInstallation()
+    {
+        makeManager();
+        QTemporaryDir source;
+        QVERIFY(source.isValid());
+        const QString path = source.path() + QStringLiteral("/mine.bin");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(mockBytes());
+        file.close();
+
+        QSignalSpy finished(m_manager.get(), &AiModelManager::importFinished);
+        m_manager->importModel(path, Capability::Transcription);
+        QTRY_COMPARE(finished.count(), 1);
+        const QString id = finished.takeFirst().at(0).toString();
+        const QString record = storeRoot() + QStringLiteral("/mock/") + id
+            + QStringLiteral("/model.json");
+        QFile first(record);
+        QVERIFY(first.open(QIODevice::ReadOnly));
+        const QByteArray before = first.readAll();
+        first.close();
+
+        m_manager->importModel(path, Capability::Transcription);
+        QTRY_COMPARE(finished.count(), 1);
+        const QList<QVariant> args = finished.takeFirst();
+        QVERIFY(args.at(1).toBool());
+        QCOMPARE(args.at(0).toString(), id);
+        QFile second(record);
+        QVERIFY(second.open(QIODevice::ReadOnly));
+        QCOMPARE(second.readAll(), before);
+        const QDir engineDir(storeRoot() + QStringLiteral("/mock"));
+        QCOMPARE(int(engineDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot,
+                                         QDir::Name).size()), 1);
+        const QDir root(storeRoot());
+        QCOMPARE(root.entryList({ QStringLiteral("staging-*") },
+                                QDir::Dirs | QDir::NoDotAndDotDot).size(), 0);
+    }
+
+    void boundedImportLeavesNothingBehind()
+    {
+        makeManager();
+        QTemporaryDir source;
+        QVERIFY(source.isValid());
+        const QString path = source.path() + QStringLiteral("/big.bin");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(mockBytes());
+        file.close();
+
+        m_manager->setMaxImportBytesForTest(4);
+        QSignalSpy finished(m_manager.get(), &AiModelManager::importFinished);
+        m_manager->importModel(path, Capability::Transcription);
+        QTRY_COMPARE(finished.count(), 1);
+        const QList<QVariant> args = finished.takeFirst();
+        QVERIFY(!args.at(1).toBool());
+        QCOMPARE(args.at(2).toString(), QStringLiteral("input_too_large"));
+        const QDir root(storeRoot());
+        QCOMPARE(root.entryList({ QStringLiteral("staging-*") },
+                                QDir::Dirs | QDir::NoDotAndDotDot).size(), 0);
+        const QDir engineDir(storeRoot() + QStringLiteral("/mock"));
+        QVERIFY(!engineDir.exists()
+                || engineDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty());
+    }
+
+    void metadataWriteFailureLeavesNothingBehind()
+    {
+        makeManager();
+        QTemporaryDir source;
+        QVERIFY(source.isValid());
+        const QString path = source.path() + QStringLiteral("/mine.bin");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(mockBytes());
+        file.close();
+
+        m_manager->setMetadataWriteFailureForTest(true);
+        QSignalSpy finished(m_manager.get(), &AiModelManager::importFinished);
+        m_manager->importModel(path, Capability::Transcription);
+        QTRY_COMPARE(finished.count(), 1);
+        const QList<QVariant> args = finished.takeFirst();
+        QVERIFY(!args.at(1).toBool());
+        QCOMPARE(args.at(2).toString(), QStringLiteral("file_error"));
+        const QDir root(storeRoot());
+        QCOMPARE(root.entryList({ QStringLiteral("staging-*") },
+                                QDir::Dirs | QDir::NoDotAndDotDot).size(), 0);
+        const QDir engineDir(storeRoot() + QStringLiteral("/mock"));
+        QVERIFY(!engineDir.exists()
+                || engineDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty());
+    }
+
+    void downloadMetadataFailureRemovesThePayload()
+    {
+        makeManager();
+        m_manager->setMetadataWriteFailureForTest(true);
+        m_manager->setOfflineBytesForTest(QStringLiteral("mock-model"), mockBytes());
+        QSignalSpy finished(m_manager.get(), &AiModelManager::downloadFinished);
+        QVERIFY(m_manager->startDownload(QStringLiteral("mock-model")));
+        QCOMPARE(finished.count(), 1);
+        const QList<QVariant> args = finished.takeFirst();
+        QVERIFY(!args.at(1).toBool());
+        QCOMPARE(args.at(2).toString(), QStringLiteral("file_error"));
+        QVERIFY(!QDir(storeRoot() + QStringLiteral("/mock/mock-model")).exists());
+    }
+
     void removeDeletesAndUnselects()
     {
         makeManager();

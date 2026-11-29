@@ -207,6 +207,12 @@ quint64 AiRuntimeClient::probe(const QString &modelPath, Capability capability)
 
 quint64 AiRuntimeClient::load(const QString &modelPath, Capability capability, int threads)
 {
+    return loadModels({ modelPath }, capability, threads);
+}
+
+quint64 AiRuntimeClient::loadModels(const QStringList &modelPaths,
+                                    Capability capability, int threads)
+{
     const quint64 id = m_nextRequestId++;
     if (m_executablePath.isEmpty()) {
         emit loadFinished(id, false, QStringLiteral("runtime_missing"));
@@ -217,7 +223,8 @@ quint64 AiRuntimeClient::load(const QString &modelPath, Capability capability, i
     QJsonObject header;
     header.insert(QStringLiteral("op"), QStringLiteral("load"));
     header.insert(QStringLiteral("re"), QJsonValue(double(id)));
-    header.insert(QStringLiteral("modelPath"), modelPath);
+    header.insert(QStringLiteral("modelPath"), modelPaths.value(0));
+    header.insert(QStringLiteral("models"), QJsonArray::fromStringList(modelPaths));
     header.insert(QStringLiteral("capability"), capabilityId(capability));
     header.insert(QStringLiteral("threads"), threads);
     sendFrame(header);

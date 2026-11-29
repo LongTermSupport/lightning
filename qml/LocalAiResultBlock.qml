@@ -65,7 +65,14 @@ Rectangle {
                 visible: root.state.state === "queued"
                          || root.state.state === "running"
                 text: qsTr("Cancel")
-                onClicked: if (root.ai) root.ai.cancel(root.state.jobId)
+                onClicked: {
+                    if (!root.ai)
+                        return
+                    if (root.state.state === "queued")
+                        root.ai.cancelEvent(root.eventId, root.capability)
+                    else
+                        root.ai.cancel(root.state.jobId)
+                }
             }
         }
 

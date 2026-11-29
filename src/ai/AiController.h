@@ -70,6 +70,7 @@ public:
     Q_INVOKABLE QVariantMap result(const QString &eventId,
                                    const QString &capability) const;
     Q_INVOKABLE void cancel(quint64 jobId);
+    Q_INVOKABLE void cancelEvent(const QString &eventId, const QString &capability);
     Q_INVOKABLE void discard(const QString &eventId, const QString &capability);
     Q_INVOKABLE void retry(const QString &eventId, const QString &capability);
     Q_INVOKABLE void setLabsVisible(bool visible);
@@ -113,6 +114,14 @@ private:
         ErrorCode error = ErrorCode::None;
         QVariantMap params;
         QString capability;
+        quint64 attempt = 0;
+    };
+
+    struct JobIdentity
+    {
+        QString key;
+        quint64 attempt = 0;
+        quint64 generation = 0;
     };
 
     static QString resultKey(const QString &eventId, const QString &capability);
@@ -122,8 +131,14 @@ private:
     std::optional<std::pair<EngineInfo, QString>> resolveSelection(Capability capability) const;
     bool hasEngineFor(Capability capability) const;
     QList<ModelInfo> installedFor(Capability capability) const;
-    void submitRequest(const QString &key, JobRequest request);
+    bool resolveModels(const JobRequest &request, EngineInfo *engine,
+                       QStringList *paths, QStringList *ids,
+                       ErrorCode *error) const;
+    void submitRequest(const QString &key, JobRequest request, quint64 attempt,
+                       quint64 generation);
     void onJobFinished(const JobResult &result);
+    bool attemptCurrent(const QString &key, quint64 attempt,
+                        quint64 generation) const;
     void finishWithError(const QString &key, ErrorCode error);
     QString availabilityFor(Capability capability) const;
 
@@ -136,10 +151,13 @@ private:
     mutable AiResultStore m_results;
     QHash<Capability, std::shared_ptr<SourcePreparer>> m_preparers;
     QHash<QString, PendingResult> m_pending;
-    QHash<quint64, QString> m_jobKeys;
+    QHash<quint64, JobIdentity> m_jobKeys;
+    QHash<quint64, quint64> m_submitJobs;
+    QHash<quint64, JobResult> m_earlyResults;
     QHash<Capability, std::pair<EngineInfo, QString>> m_resolveOverride;
     QHash<QString, double> m_modelProgress;
     quint64 m_generation = 0;
+    quint64 m_nextAttempt = 0;
     int m_revision = 0;
     bool m_labsVisible = false;
     bool m_registryScanned = false;
