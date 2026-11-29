@@ -14977,6 +14977,26 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <source>No votes yet</source>
         <translation>Aucun vote pour l&apos;instant</translation>
     </message>
+    <message>
+        <location filename="../qml/MessageDelegate.qml" line="1"/>
+        <source>Recording your vote…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../qml/MessageDelegate.qml" line="1"/>
+        <source>Your vote was recorded.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../qml/MessageDelegate.qml" line="1"/>
+        <source>Your vote may not have been sent.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../qml/MessageDelegate.qml" line="1"/>
+        <source>Retry sending your vote</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>MessageSearchDialog</name>

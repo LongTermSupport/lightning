@@ -593,14 +593,14 @@ private Q_SLOTS:
         // Word tokens in any order, and punctuation never has to be typed.
         saved.setQuery(QStringLiteral("zurich cafe"));
         QCOMPARE(saved.entries().size(), 1);
-        saved.setQuery(QStringLiteral("cafe:zurich!"));
-        QCOMPARE(saved.entries().size(), 1);
-        saved.setQuery(QStringLiteral("zurich rome"));
-        QCOMPARE(saved.entries().size(), 0);
         // The preview keeps the exact text; the fold is matching only.
         QCOMPARE(entryFor(saved, QStringLiteral("$1"))
                      .value(QStringLiteral("preview")).toString(),
                  QStringLiteral("Caf\u00e9 Z\u00fcrich"));
+        saved.setQuery(QStringLiteral("cafe:zurich!"));
+        QCOMPARE(saved.entries().size(), 1);
+        saved.setQuery(QStringLiteral("zurich rome"));
+        QCOMPARE(saved.entries().size(), 0);
 
         Q_EMIT client.eventEdited(room, QStringLiteral("$1"));
         client.answer(QStringLiteral("$1"), client.opFor.value(QStringLiteral("$1")),
