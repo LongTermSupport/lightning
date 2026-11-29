@@ -189,6 +189,18 @@ public:
     // Counters since the previous call, for the scroll-perf-window trace.
     Q_INVOKABLE QVariantMap takeTraceWindow();
 
+    // The exact name and file the user approved for replacement when a save
+    // started; a leaf, parent or identity change makes it a fresh conflict.
+    struct SaveApproval
+    {
+        bool replace = false;
+        QString parentPath;
+        QString leaf;
+        qint64 size = 0;
+        qint64 modifiedMs = 0;
+        qint64 changedMs = 0;
+    };
+
 Q_SIGNALS:
     void supportedChanged();
     void mediaCached(const QString &cacheKey);
@@ -207,18 +219,6 @@ Q_SIGNALS:
     void videoDimensionsLearned(const QString &mediaKey, int width,
                                 int height);
     void playableSizeLearned(const QString &mediaKey, qint64 bytes);
-
-    // The exact name and file the user approved for replacement when a save
-    // started; a leaf, parent or identity change makes it a fresh conflict.
-    struct SaveApproval
-    {
-        bool replace = false;
-        QString parentPath;
-        QString leaf;
-        qint64 size = 0;
-        qint64 modifiedMs = 0;
-        qint64 changedMs = 0;
-    };
 
 private Q_SLOTS:
     void onMediaReady(quint64 opId, const QString &mediaKey, int kind,
