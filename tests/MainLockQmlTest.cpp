@@ -16,11 +16,26 @@
 #include "app/AppLockController.h"
 #include "app/SettingsManager.h"
 #include "auth/AuthManager.h"
+#include "calls/CallMediaBackend.h"
 #include "matrix/CallSignal.h"
 #include "matrix/MockMatrixClient.h"
 
 namespace {
 constexpr int kSignalTimeoutMs = 8000;
+
+class LockMediaBackend final : public CallMediaBackend
+{
+public:
+    using CallMediaBackend::CallMediaBackend;
+    void createOffer(const QString &) override {}
+    void createAnswer(const QString &, const QString &) override {}
+    void setRemoteAnswer(const QString &, const QString &) override {}
+    void addRemoteCandidate(const QString &, const QString &, const QString &,
+                            int) override {}
+    void setIceServers(const QStringList &, const QString &,
+                       const QString &) override {}
+    void close(const QString &) override {}
+};
 
 void settle()
 {
@@ -325,6 +340,8 @@ HandoffDialog { objectName: "lockHandoff" }
         QVERIFY(client);
         auto *notifications = m_controller->notificationsForTest();
         QVERIFY(notifications);
+        LockMediaBackend backend;
+        m_controller->calls()->setMediaBackend(&backend);
         lockNow();
         client->emitCallSignalForTest(invite(QStringLiteral("call-locked")));
         QTRY_COMPARE_WITH_TIMEOUT(m_controller->calls()->state(),
@@ -346,6 +363,7 @@ HandoffDialog { objectName: "lockHandoff" }
                  CallController::State::Ringing);
         QTRY_VERIFY_WITH_TIMEOUT(
             notifications->callAcceptOfferedForTest(), 3000);
+        m_controller->calls()->setMediaBackend(nullptr);
     }
 
     void everyEnabledShortcutIsOnTheLockAllowlist()
