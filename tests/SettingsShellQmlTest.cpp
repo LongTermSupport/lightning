@@ -1603,6 +1603,19 @@ private slots:
         QTRY_VERIFY2(layoutNav->isVisible() && !accountNav->isVisible(),
                      "the unaccented query did not reach the accented "
                      "translated keywords");
+        // The found result must land on a real, visible anchor.
+        auto *resultRow = item("settingsSearchResult_0");
+        QVERIFY(resultRow);
+        clickItem(resultRow);
+        auto *screen = item("settingsScreenRoot");
+        QVERIFY(screen);
+        QTRY_COMPARE(screen->property("section").toString(),
+                     QStringLiteral("layout"));
+        QTRY_COMPARE(screen->property("searchRevealAnchor").toString(),
+                     QStringLiteral("showRoomListCheck"));
+        auto *anchor = item("showRoomListCheck");
+        QVERIFY2(anchor && anchor->isVisible(),
+                 "the revealed anchor is not visible after the result was opened");
         search->setProperty("text", QString());
         QCoreApplication::processEvents();
     }

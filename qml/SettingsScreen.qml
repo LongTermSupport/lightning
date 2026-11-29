@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import "TextFold.js" as TextFold
 import MatrixClient
 
 Item {
@@ -802,7 +801,7 @@ Item {
           anchor: "chooseAppIconButton" },
     ]
     readonly property var matchedSearchResults: {
-        var words = TextFold.foldForSearch(root.settingsSearchQuery)
+        var words = app.foldForSearch(root.settingsSearchQuery)
                         .split(/\s+/).filter(function(w) { return w.length > 0 })
         if (words.length === 0) return []
         return root.searchIndex.filter(function(e) {
@@ -813,7 +812,7 @@ Item {
             // The keywords are marked, not translated, in the index: the
             // haystack carries the translation AND the English source, so an
             // English term still finds the entry in any language.
-            var hay = TextFold.foldForSearch(
+            var hay = app.foldForSearch(
                 e.title + " " + qsTr(e.keywords) + " " + e.keywords
                 + " " + e.breadcrumb)
             for (var i = 0; i < words.length; ++i) {

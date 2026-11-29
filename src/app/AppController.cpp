@@ -19,6 +19,7 @@
 #include "privacy/AccountPrefsController.h"
 #include "crypto/E2eeDiagnostics.h"
 #include "models/ScheduledSendController.h"
+#include "models/TextFold.h"
 #include "models/ActivityModel.h"
 #include "models/MediaHistoryModel.h"
 
@@ -8150,6 +8151,11 @@ QFont AppController::textFontWithEmoji(const QString &family, int pixelSize,
         return font;
     font.setFamilies(families);
     return font;
+}
+
+QString AppController::foldForSearch(const QString &text) const
+{
+    return textfold::foldForSearch(text);
 }
 
 void AppController::setSoftwareRenderer(bool software)

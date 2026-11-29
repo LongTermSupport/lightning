@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Effects
 import QtQuick.Layouts
-import "TextFold.js" as TextFold
 import MatrixClient
 
 Popup {
@@ -376,9 +375,9 @@ Popup {
             if (!list[i].isActive) return true
         return false
     }
-    // TextFold.js is the shared policy with Settings search and the C++ folds.
+    // The native textfold policy, shared with Settings search and the models.
     function foldForSearch(text) {
-        return TextFold.foldForSearch(text)
+        return app.foldForSearch(text)
     }
     function queryTokens(text) {
         var folded = foldForSearch(text)

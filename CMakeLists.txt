@@ -1272,7 +1272,6 @@ set(APP_QML_FILES
     qml/ComposerBehavior.js
     qml/VimEditing.js
     qml/LeaveAdminCheck.js
-    qml/TextFold.js
     qml/SpellAutocorrect.qml
     qml/MentionPopup.qml
     qml/SlashCommandPopup.qml
@@ -3933,16 +3932,14 @@ if(BUILD_TESTING)
     target_link_libraries(saved-messages-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME saved-messages COMMAND saved-messages-test)
 
-    # One search-normalization corpus for the C++ textfold and the QML
-    # TextFold.js fold, so multilingual queries behave the same everywhere.
+    # One search-normalization corpus for the shared textfold policy every
+    # surface uses, so multilingual queries behave the same everywhere.
     qt_add_executable(search-normalization-corpus-test
         tests/SearchNormalizationCorpusTest.cpp
     )
     target_include_directories(search-normalization-corpus-test PRIVATE src)
-    target_compile_definitions(search-normalization-corpus-test PRIVATE
-        QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
     target_link_libraries(search-normalization-corpus-test
-        PRIVATE Qt6::Qml Qt6::Test)
+        PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME search-normalization-corpus
              COMMAND search-normalization-corpus-test)
     set_tests_properties(search-normalization-corpus PROPERTIES

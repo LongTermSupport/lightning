@@ -109,14 +109,17 @@ exactly. What each surface applies to the query AND the candidate:
   mark, case-fold. Used by the room list filter, the quick switcher's room and
   people model and the saved-messages search. Punctuation is kept, so an
   identifier typed as displayed still matches.
-- `qml/TextFold.js` (`foldForSearch`), shared by the quick switcher's action
-  search and Settings search: the same fold, with the combining marks of the
-  shipped scripts enumerated as ranges (JS has no mark category), plus
-  punctuation collapsed to spaces for token matching. Identifiers are matched
-  by the C++ model, never through this fold.
+- `textfold::foldForSearch` / `searchTokens`, reached from QML as
+  `app.foldForSearch(text)` (`AppController`): the same name fold, with
+  anything that is not a letter or digit collapsed to one space, so a reader
+  never has to type punctuation and tokens match in any order. The quick
+  switcher's action search, Settings search and the saved-messages filter all
+  use it; no surface reimplements the fold.
+- Neither fold is an identifier's identity: rows display and route the exact
+  values the models hold, and the human-readable fold is only a search aid.
 - `tests/SearchNormalizationCorpusTest.cpp` pins the shared corpus: Latin
   accents, Arabic marks, Devanagari vowel signs, composed and decomposed
-  forms, and case-folded identifiers, on both folds.
+  forms, Greek final sigma, reversed tokens and identifier exactness.
 
 ## Updating the catalogs
 

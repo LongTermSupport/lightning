@@ -600,12 +600,18 @@ bool SavedMessagesController::shown(const Ref &ref, const QString &roomName) con
             || ref.kind == QLatin1String("m.emote"))) return false;
     if (m_query.isEmpty())
         return true;
-    // The same fold as the room list and the switcher: an unmarked query
-    // finds marked text on every surface.
-    const QString needle = textfold::fold(m_query);
-    return textfold::fold(roomName).contains(needle)
-        || textfold::fold(ref.preview).contains(needle)
-        || textfold::fold(ref.sender).contains(needle);
+    // The shared human-readable policy: the fold plus word tokens, every token
+    // present in the room name, preview or sender. Identifiers never fold here.
+    const QStringList tokens = textfold::searchTokens(m_query);
+    if (tokens.isEmpty())
+        return true;
+    const QString hay = textfold::foldForSearch(
+        roomName + QLatin1Char(' ') + ref.preview + QLatin1Char(' ')
+        + ref.sender);
+    for (const QString &token : tokens)
+        if (!hay.contains(token))
+            return false;
+    return true;
 }
 
 int SavedMessagesController::unsearchedCount() const

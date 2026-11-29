@@ -385,7 +385,21 @@ private slots:
                                 == QLatin1String("dm"),
                      qPrintable(map.value(QStringLiteral("name")).toString()
                                 + " leaked into the People scope"));
-            ids << map.value(QStringLiteral("roomId")).toString();
+            const QString roomId = map.value(QStringLiteral("roomId")).toString();
+            // Display values stay exactly what the model holds: the fold is
+            // for matching, never for what the row shows or routes to.
+            int index = -1;
+            QVERIFY(QMetaObject::invokeMethod(model, "indexOfRoom",
+                                              Q_RETURN_ARG(int, index),
+                                              Q_ARG(QString, roomId)));
+            QVERIFY(index >= 0);
+            QVariantMap source;
+            QVERIFY(QMetaObject::invokeMethod(model, "resultAt",
+                                              Q_RETURN_ARG(QVariantMap, source),
+                                              Q_ARG(int, index)));
+            QCOMPARE(map.value(QStringLiteral("subtitle")).toString(),
+                     source.value(QStringLiteral("subtitle")).toString());
+            ids << roomId;
         }
 
         field()->forceActiveFocus();
@@ -470,6 +484,38 @@ private slots:
                     "\u062f\u0627\u062f\u0627\u062a")) >= 1);
         QVERIFY(rowsFor(QStringLiteral("settings")) >= 1);
         QVERIFY2(rowsFor(QStringLiteral("zzzz")) == 0, "no query should not match");
+        field()->setProperty("text", QString());
+        closeSwitcher();
+    }
+
+    void aGreekFinalSigmaQueryFindsTheAction()
+    {
+        struct GreekStub : QTranslator {
+            QString translate(const char *context, const char *source,
+                              const char *, int) const override
+            {
+                if (qstrcmp(context, "QuickSwitcher") == 0
+                    && qstrcmp(source, "Open Settings") == 0)
+                    return QStringLiteral("\u03a3\u039f\u03a6\u0399\u0391\u03a3");
+                return {};
+            }
+            bool isEmpty() const override { return false; }
+        } stub;
+        QVERIFY(QCoreApplication::installTranslator(&stub));
+        auto cleanup = qScopeGuard([&] {
+            QCoreApplication::removeTranslator(&stub);
+        });
+        m_engine->retranslate();
+
+        QMetaObject::invokeMethod(m_root, "openCommand");
+        QTRY_VERIFY(switcher()->property("commandMode").toBool());
+        QTRY_VERIFY(commandCount() > 0);
+        // Typed without the final form the label uses: the case fold has to
+        // make sigma and final sigma the same letter.
+        QVERIFY(rowsFor(QStringLiteral(
+                    "\u03c3\u03bf\u03c6\u03b9\u03b1\u03c3")) >= 1);
+        QVERIFY(rowsFor(QStringLiteral(
+                    "\u03c3\u03bf\u03c6\u03b9\u03b1\u03c2")) >= 1);
         field()->setProperty("text", QString());
         closeSwitcher();
     }

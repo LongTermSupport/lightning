@@ -1,14 +1,8 @@
-// The shared search-normalization corpus: the C++ textfold and the QML
-// TextFold.js fold must agree on it, so an accented or multilingual term is
-// found on the room list, the switcher, Settings search and saved messages
-// alike. Matching only; nothing rewrites display text or identifiers.
+// The shared search-normalization corpus: one native policy (textfold) used by
+// the room list, quick switcher, Settings search and saved messages, so an
+// accented or multilingual term is found on every surface alike. Matching
+// only; nothing rewrites display text or routes identifiers.
 #include <QtTest/QtTest>
-
-#include <QQmlComponent>
-#include <QQmlEngine>
-#include <QUrl>
-
-#include <memory>
 
 #include "models/TextFold.h"
 
@@ -22,69 +16,91 @@ const QString kaamMarked = QStringLiteral("\u0915\u093e\u092e");
 const QString kaamBare = QStringLiteral("\u0915\u092e");
 const QString lithuanianKeywords = QStringLiteral(
     "s\u0105ra\u0161as \u0161onas");
+// Greek final sigma: "ΣΟΦΙΑΣ" lowercases its last letter to ς, and a reader
+// typing σ must still find it.
+const QString greekFinal = QStringLiteral(
+    "\u03a3\u039f\u03a6\u0399\u0391\u03a3");
+const QString greekTyped = QStringLiteral(
+    "\u03c3\u03bf\u03c6\u03b9\u03b1\u03c3");
 }
 
 class SearchNormalizationCorpusTest : public QObject
 {
     Q_OBJECT
-    std::unique_ptr<QQmlEngine> engine;
-    std::unique_ptr<QObject> jsFold;
-
-    // The QML fold, loaded from the shipped TextFold.js so the corpus checks
-    // the script every surface actually imports.
-    bool loadJsFold()
-    {
-        engine = std::make_unique<QQmlEngine>();
-        QQmlComponent comp(engine.get());
-        const QString src = QStringLiteral(
-            "import QtQml\nimport \"%1\" as TextFold\n"
-            "QtObject { function fold(s) { return TextFold.foldForSearch(s) } }")
-            .arg(QUrl::fromLocalFile(QStringLiteral(QML_DIR "/TextFold.js"))
-                     .toString());
-        comp.setData(src.toUtf8(), QUrl());
-        jsFold.reset(comp.create());
-        return jsFold != nullptr;
-    }
-    QString jsFoldOf(const QString &text)
-    {
-        QVariant out;
-        return QMetaObject::invokeMethod(jsFold.get(), "fold",
-                                         Q_RETURN_ARG(QVariant, out),
-                                         Q_ARG(QVariant, text))
-                   ? out.toString() : QStringLiteral("<no fold>");
-    }
 
 private slots:
-    void initTestCase()
-    {
-        QVERIFY2(loadJsFold(), "TextFold.js did not load");
-    }
-
-    void theCppFoldCoversTheCorpus()
+    void theNameFoldCoversTheCorpus()
     {
         const QString cafe = QStringLiteral("cafe zurich");
         QCOMPARE(textfold::fold(cafeComposed), cafe);
         QCOMPARE(textfold::fold(cafeDecomposed), cafe);
         QCOMPARE(textfold::fold(salamMarked), textfold::fold(salamBare));
         QCOMPARE(textfold::fold(kaamMarked), textfold::fold(kaamBare));
-        // Identifiers fold case only; every exact character stays.
-        QCOMPARE(textfold::fold(QStringLiteral("@Bob:Example.ORG")),
-                 QStringLiteral("@bob:example.org"));
         QCOMPARE(textfold::fold(lithuanianKeywords),
                  QStringLiteral("sarasas sonas"));
     }
 
-    void theQmlFoldCoversTheCorpusAndCollapsesPunctuation()
+    void theHumanReadableFoldTokenizesAndFoldsCase()
     {
-        QCOMPARE(jsFoldOf(cafeComposed), QStringLiteral("cafe zurich"));
-        QCOMPARE(jsFoldOf(cafeDecomposed), QStringLiteral("cafe zurich"));
-        QCOMPARE(jsFoldOf(salamMarked), jsFoldOf(salamBare));
-        QCOMPARE(jsFoldOf(kaamMarked), jsFoldOf(kaamBare));
-        // Tokens: a query typed with punctuation and case noise still lands.
-        QCOMPARE(jsFoldOf(QStringLiteral("THEME: Indigo-Night")),
-                 QStringLiteral("theme indigo night"));
-        QCOMPARE(jsFoldOf(lithuanianKeywords),
+        QCOMPARE(textfold::foldForSearch(cafeComposed),
+                 QStringLiteral("cafe zurich"));
+        QCOMPARE(textfold::foldForSearch(cafeDecomposed),
+                 QStringLiteral("cafe zurich"));
+        QCOMPARE(textfold::foldForSearch(salamMarked),
+                 textfold::foldForSearch(salamBare));
+        QCOMPARE(textfold::foldForSearch(kaamMarked),
+                 textfold::foldForSearch(kaamBare));
+        QCOMPARE(textfold::foldForSearch(lithuanianKeywords),
                  QStringLiteral("sarasas sonas"));
+        // Punctuation is never something the reader has to type.
+        QCOMPARE(textfold::foldForSearch(QStringLiteral("THEME: Indigo-Night")),
+                 QStringLiteral("theme indigo night"));
+        QCOMPARE(textfold::searchTokens(QStringLiteral("open  privacy!")),
+                 (QStringList{QStringLiteral("open"), QStringLiteral("privacy")}));
+    }
+
+    void reversedTokensMatchTheSameText()
+    {
+        const QString hay = textfold::foldForSearch(
+            QStringLiteral("Theme: Indigo Night"));
+        const QStringList orders = {
+            QStringLiteral("theme indigo night"),
+            QStringLiteral("night indigo theme"),
+            QStringLiteral("indigo theme night"),
+        };
+        for (const QString &query : orders) {
+            const QStringList tokens = textfold::searchTokens(query);
+            QCOMPARE(tokens.size(), 3);
+            for (const QString &token : tokens)
+                QVERIFY2(hay.contains(token), qPrintable(token));
+        }
+    }
+
+    void greekFinalSigmaFoldsLikeItsNonFinalForm()
+    {
+        QCOMPARE(textfold::foldForSearch(greekFinal),
+                 textfold::foldForSearch(greekTyped));
+        QCOMPARE(textfold::fold(greekFinal), textfold::fold(greekTyped));
+        QVERIFY(textfold::foldForSearch(greekFinal).contains(
+            textfold::searchTokens(QStringLiteral("\u03c3\u03bf\u03c6\u03b9\u03b1"))
+                .first()));
+    }
+
+    void identifiersKeepTheirExactCharacters()
+    {
+        // The name fold may strip marks from display names, but an identifier's
+        // punctuation and structure survive so routing can compare it exactly.
+        QCOMPARE(textfold::fold(QStringLiteral("@Bob:Example.ORG")),
+                 QStringLiteral("@bob:example.org"));
+        QCOMPARE(textfold::fold(QStringLiteral("!room:example.org")),
+                 QStringLiteral("!room:example.org"));
+        // The human-readable fold is for searching only: it separates an id
+        // into tokens and must never be used as its identity.
+        QCOMPARE(textfold::searchTokens(QStringLiteral("@bob:example.org")),
+                 (QStringList{QStringLiteral("bob"), QStringLiteral("example"),
+                              QStringLiteral("org")}));
+        QCOMPARE(textfold::fold(QStringLiteral("@bob:example.org")),
+                 QStringLiteral("@bob:example.org"));
     }
 };
 
