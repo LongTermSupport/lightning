@@ -8,6 +8,7 @@
 
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QThread>
 
 #ifdef HAVE_LIGHTNING_WEBRTC
 #include "calls/GstBootstrap.h"
@@ -448,6 +449,39 @@ private Q_SLOTS:
                                         Q_RETURN_ARG(bool, running))
               && running),
             8000);
+    }
+
+    void aBusyGuiThreadDoesNotQueueCameraFrames()
+    {
+        if (!gstreamerWithMeter())
+            QSKIP("GStreamer or its `level` element is absent");
+        AudioDeviceTester tester;
+        tester.setTestSourceMode(true);
+        tester.setRuntimeAvailable(true);
+        bool started = false;
+        QVERIFY(QMetaObject::invokeMethod(&tester, "startCameraPreview",
+                                          Q_RETURN_ARG(bool, started)));
+        QVERIFY(started);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            tester.property("cameraPreviewRunning").toBool(), 8000);
+        int frames = 0;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            QMetaObject::invokeMethod(&tester, "cameraFramesForTest",
+                                      Q_RETURN_ARG(int, frames))
+                && frames > 0,
+            8000);
+        const int before = frames;
+
+        QThread::msleep(1000);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        int after = before;
+        QVERIFY(QMetaObject::invokeMethod(&tester, "cameraFramesForTest",
+                                          Q_RETURN_ARG(int, after)));
+        QVERIFY2(after - before <= 2,
+                 qPrintable(QStringLiteral("queued %1 camera frames while "
+                                           "the GUI thread was busy")
+                                .arg(after - before)));
+        QVERIFY(QMetaObject::invokeMethod(&tester, "stopCameraPreview"));
     }
 
     void aCallStartingStopsTheCameraPreview()

@@ -62,6 +62,11 @@ struct AudioDeviceTester::Relay {
     std::mutex mutex;
     AudioDeviceTester *target = nullptr;
 
+    std::mutex cameraMutex;
+    QVideoFrame latestCameraFrame;
+    quint64 latestCameraGeneration = 0;
+    bool cameraDeliveryPending = false;
+
     template <typename Fn>
     void post(Fn &&fn)
     {
@@ -128,10 +133,28 @@ struct AudioDeviceTester::Relay {
                 target->onCameraFailed(generation, category);
         });
     }
+    // One queued delivery, newest frame only: a busy GUI must not grow a queue.
     void deliverCameraFrame(quint64 generation, const QVideoFrame &frame)
     {
-        post([this, generation, frame] {
-            if (target)
+        {
+            std::lock_guard<std::mutex> lock(cameraMutex);
+            latestCameraFrame = frame;
+            latestCameraGeneration = generation;
+            if (cameraDeliveryPending)
+                return;
+            cameraDeliveryPending = true;
+        }
+        post([this] {
+            QVideoFrame frame;
+            quint64 generation = 0;
+            {
+                std::lock_guard<std::mutex> lock(cameraMutex);
+                frame = latestCameraFrame;
+                generation = latestCameraGeneration;
+                latestCameraFrame = QVideoFrame();
+                cameraDeliveryPending = false;
+            }
+            if (target && frame.isValid())
                 target->onCameraFrame(generation, frame);
         });
     }
@@ -241,12 +264,14 @@ QString AudioDeviceTester::Relay::composeCamera(const CameraPlan &plan)
     QString front;
     if (plan.useTestSource) {
         front = (plan.testSource.isEmpty()
-                     ? QStringLiteral("videotestsrc is-live=true pattern=smpte")
+                     ? QStringLiteral(
+                           "videotestsrc is-live=true pattern=smpte "
+                           "! video/x-raw,framerate=30/1 "
+                           "! identity sleep-time=33000")
                      : plan.testSource)
                 + QStringLiteral(" name=capsrc");
     } else if (plan.portalFd >= 0) {
-        // A portal camera's frame rate is whatever the compositor sends; the
-        // rate stage is what the call uses, so the preview matches it.
+        // Match the call's rate stage: a portal sends whatever rate it likes.
         front = SfuMediaEngine::cameraSource(plan.portalFd)
                 + QStringLiteral(" name=capsrc ! ")
                 + SfuMediaEngine::portalCameraEntry()
@@ -386,6 +411,7 @@ void AudioDeviceTester::Relay::runCamera(
             g_error_free(error);
         if (pipeline)
             gst_object_unref(pipeline);
+        teardownCamera(nullptr, plan.portalFd);
         relay->deliverCameraFailed(generation,
                                    QStringLiteral("camera_failed"));
         return;
