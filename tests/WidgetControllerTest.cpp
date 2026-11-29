@@ -71,14 +71,14 @@ void cancel(WidgetController &model)
 
 // Keep the shared tests compilable against the pre-ticket controller, where the
 // opener seam does not exist yet; there every new case fails at prepareOpen.
-template <typename F>
-auto installOpener(WidgetController &model, F opener, int)
+template <typename C, typename F>
+auto installOpener(C &model, F opener, int)
     -> decltype(model.setOpenerForTest(opener), void())
 {
     model.setOpenerForTest(opener);
 }
-template <typename F>
-void installOpener(WidgetController &, F, long) {}
+template <typename C, typename F>
+void installOpener(C &, F, long) {}
 
 bool reload(WidgetController &model, int rows,
             const QString &firstStateKey = {})
