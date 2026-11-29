@@ -780,7 +780,7 @@ mod tests {
                 .await
                 .expect("recorded")
                 .iter()
-                .filter(|request| request.url.path().ends_with("/upload"))
+                .filter(|request| request.url.path() == "/_matrix/media/v3/upload")
                 .count()
         });
         assert_eq!(uploads, 1, "the spoiler upload was attempted once");
