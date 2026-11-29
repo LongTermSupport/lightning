@@ -5743,6 +5743,7 @@ Rectangle {
             ContextView {
                 id: contextView
                 pane: root.pane
+                visible: app.eventContext.active && root.pane === app.focusedPane
                 anchors.fill: parent
                 z: 100
                 currentRoom: root.currentRoom
@@ -6075,7 +6076,7 @@ Rectangle {
                                                             : sideSurface.infoWidth)
                                : 0
         Layout.fillWidth: sideSurface.infoTakesPane
-        visible: root.infoOpen
+        visible: root.infoOpen && root.pane === app.focusedPane
         onCloseRequested: {
             root.infoOpen = false
             root.rememberMemberPanel()
@@ -6094,7 +6095,7 @@ Rectangle {
     SearchPanel {
         id: searchPanel
         objectName: "roomSearchPanel"
-        visible: root.searchOpen
+        visible: root.searchOpen && root.pane === app.focusedPane
         Layout.fillHeight: true
         Layout.preferredWidth: sideSurface.beside ? sideSurface.width
                                                   : root.width
