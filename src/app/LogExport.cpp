@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QSet>
 #include <QSettings>
 
 #include <algorithm>
@@ -682,6 +683,8 @@ struct Inflater {
     qsizetype inPos = 0;
     quint32 bitBuf = 0;
     int bitCnt = 0;
+    qsizetype maxOut = 0;
+    qint64 *produced = nullptr;
     QByteArray out;
     bool err = false;
 
@@ -699,6 +702,21 @@ struct Inflater {
         bitBuf = val >> need;
         bitCnt -= need;
         return int(val & ((1u << need) - 1));
+    }
+
+    bool fits(qsizetype bytes)
+    {
+        if (bytes < 0 || bytes > maxOut - out.size()) {
+            err = true;
+            return false;
+        }
+        return true;
+    }
+
+    void sync()
+    {
+        if (produced)
+            *produced = out.size();
     }
 };
 
@@ -768,7 +786,10 @@ bool inflateCodes(Inflater &s, const Huffman &lencode, const Huffman &distcode)
         if (symbol < 0)
             return false;
         if (symbol < 256) {
+            if (!s.fits(1))
+                return false;
             s.out += char(symbol);
+            s.sync();
         } else if (symbol == 256) {
             return true;
         } else {
@@ -780,17 +801,23 @@ bool inflateCodes(Inflater &s, const Huffman &lencode, const Huffman &distcode)
             if (dsym < 0 || dsym >= 30)
                 return false;
             const int dist = dists[dsym] + s.bits(dext[dsym]);
-            if (s.err || dist > s.out.size())
+            if (s.err || dist > s.out.size() || !s.fits(len))
                 return false;
             for (int i = 0; i < len; ++i)
                 s.out += s.out[s.out.size() - dist];
+            s.sync();
         }
     }
 }
 
-bool inflateRaw(const QByteArray &data, QByteArray *result)
+bool inflateRaw(const QByteArray &data, QByteArray *result, qsizetype maxOut,
+                qint64 *produced)
 {
     Inflater s{reinterpret_cast<const quint8 *>(data.constData()), data.size()};
+    s.maxOut = maxOut;
+    s.produced = produced;
+    if (produced)
+        *produced = 0;
     int last;
     do {
         last = s.bits(1);
@@ -805,9 +832,12 @@ bool inflateRaw(const QByteArray &data, QByteArray *result)
             const int len = s.in[s.inPos] | (s.in[s.inPos + 1] << 8);
             const int nlen = s.in[s.inPos + 2] | (s.in[s.inPos + 3] << 8);
             s.inPos += 4;
-            if (len != (~nlen & 0xFFFF) || s.inPos + len > s.inLen)
+            if (len != (~nlen & 0xFFFF) || s.inPos + len > s.inLen
+                || !s.fits(len)) {
                 return false;
+            }
             s.out.append(reinterpret_cast<const char *>(s.in + s.inPos), len);
+            s.sync();
             s.inPos += len;
         } else if (type == 1) {
             static Huffman lencode, distcode;
@@ -958,17 +988,57 @@ QByteArray writeZip(const QList<ZipEntry> &entries, const QDateTime &when)
     return out;
 }
 
+namespace {
+
+bool isSafeZipEntryName(const QString &name, const ZipLimits &limits)
+{
+    if (name.isEmpty() || name.size() > limits.maxNameLength)
+        return false;
+    for (const QChar c : name) {
+        const ushort u = c.unicode();
+        if (u < 0x20 || u == 0x7F)
+            return false;
+    }
+    if (name.startsWith(QLatin1Char('/')) || name.contains(QLatin1Char('\\')))
+        return false;
+    if (name.size() >= 2 && name.at(1) == QLatin1Char(':')
+        && name.at(0).isLetter()) {
+        return false;
+    }
+    const QStringList parts = name.split(QLatin1Char('/'));
+    if (parts.size() > limits.maxPathDepth)
+        return false;
+    for (const QString &part : parts) {
+        if (part.isEmpty() || part == QLatin1String(".")
+            || part == QLatin1String("..")) {
+            return false;
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
 QList<ZipEntry> readZip(const QByteArray &zip, bool *ok)
 {
+    return readZip(zip, ZipLimits{}, nullptr, ok);
+}
+
+QList<ZipEntry> readZip(const QByteArray &zip, const ZipLimits &limits,
+                        ZipReadStats *stats, bool *ok)
+{
+    if (stats)
+        *stats = {};
     const auto fail = [ok]() -> QList<ZipEntry> {
         if (ok)
             *ok = false;
         return {};
     };
-    if (zip.size() < 22)
+    if (zip.size() < 22 || zip.size() > limits.maxArchiveBytes)
         return fail();
     qsizetype eocd = -1;
-    for (qsizetype i = zip.size() - 22; i >= 0 && i >= zip.size() - 22 - 65535; --i) {
+    const qsizetype lowest = std::max<qsizetype>(0, zip.size() - 22 - 65535);
+    for (qsizetype i = zip.size() - 22; i >= lowest; --i) {
         if (get32(zip, i) == 0x06054b50) {
             eocd = i;
             break;
@@ -976,43 +1046,127 @@ QList<ZipEntry> readZip(const QByteArray &zip, bool *ok)
     }
     if (eocd < 0)
         return fail();
-    const int count = int(get16(zip, eocd + 10));
-    qsizetype at = qsizetype(get32(zip, eocd + 16));
+    if (get16(zip, eocd + 4) != 0 || get16(zip, eocd + 6) != 0)
+        return fail();
+    const quint32 entriesOnDisk = get16(zip, eocd + 8);
+    const quint32 totalEntries = get16(zip, eocd + 10);
+    const qint64 cdSize = get32(zip, eocd + 12);
+    const qint64 cdOffset = get32(zip, eocd + 16);
+    const qint64 commentLen = get16(zip, eocd + 20);
+    if (entriesOnDisk != totalEntries || totalEntries == 0xFFFF
+        || cdSize == 0xFFFFFFFF || cdOffset == 0xFFFFFFFF) {
+        return fail();
+    }
+    if (eocd + 22 + commentLen != zip.size())
+        return fail();
+    if (cdOffset > eocd || cdSize != eocd - cdOffset)
+        return fail();
+    if (totalEntries > quint32(limits.maxEntries))
+        return fail();
+
+    const qsizetype cdEnd = qsizetype(cdOffset + cdSize);
+    qsizetype at = qsizetype(cdOffset);
+    qint64 total = 0;
+    qint64 inflated = 0;
     QList<ZipEntry> result;
-    for (int n = 0; n < count; ++n) {
-        if (at + 46 > zip.size() || get32(zip, at) != 0x02014b50)
+    QSet<QString> names;
+    for (quint32 n = 0; n < totalEntries; ++n) {
+        if (at + 46 > cdEnd || get32(zip, at) != 0x02014b50)
             return fail();
+        const quint32 madeBy = get16(zip, at + 4);
+        const quint32 flags = get16(zip, at + 8);
         const quint32 method = get16(zip, at + 10);
         const quint32 crc = get32(zip, at + 16);
-        const qsizetype csize = qsizetype(get32(zip, at + 20));
-        const qsizetype usize = qsizetype(get32(zip, at + 24));
+        const qint64 csize = qint64(get32(zip, at + 20));
+        const qint64 usize = qint64(get32(zip, at + 24));
         const qsizetype nameLen = qsizetype(get16(zip, at + 28));
         const qsizetype extraLen = qsizetype(get16(zip, at + 30));
-        const qsizetype commentLen = qsizetype(get16(zip, at + 32));
-        const qsizetype local = qsizetype(get32(zip, at + 42));
-        if (at + 46 + nameLen > zip.size() || local + 30 > zip.size()
-            || get32(zip, local) != 0x04034b50) {
+        const qsizetype entryCommentLen = qsizetype(get16(zip, at + 32));
+        const quint32 external = get32(zip, at + 38);
+        const qint64 local = qint64(get32(zip, at + 42));
+        const qsizetype next = at + 46 + nameLen + extraLen + entryCommentLen;
+        if (next > cdEnd || nameLen == 0 || nameLen > limits.maxNameLength)
+            return fail();
+        if ((flags & ~quint32(0x0800 | 0x0006)) != 0)
+            return fail();
+        if (method != 0 && method != 8)
+            return fail();
+        const quint32 host = (madeBy >> 8) & 0xFF;
+        if ((host == 3 || host == 19) && ((external >> 16) & 0xF000) == 0xA000)
+            return fail();
+
+        const QString name = QString::fromUtf8(zip.mid(at + 46, nameLen));
+        if (!isSafeZipEntryName(name, limits) || names.contains(name))
+            return fail();
+        if (!limits.allowedNames.isEmpty()
+            && !limits.allowedNames.contains(name)) {
             return fail();
         }
-        const QString name = QString::fromUtf8(zip.mid(at + 46, nameLen));
-        const qsizetype dataAt = local + 30 + qsizetype(get16(zip, local + 26))
-            + qsizetype(get16(zip, local + 28));
-        if (dataAt + csize > zip.size())
+        const qint64 entryCap =
+            limits.perEntryBytes.value(name, limits.maxEntryBytes);
+        if (usize > entryCap)
             return fail();
-        const QByteArray packed = zip.mid(dataAt, csize);
+        if (usize > limits.maxTotalBytes - total)
+            return fail();
+
+        if (local + 30 > cdOffset || get32(zip, local) != 0x04034b50)
+            return fail();
+        const qsizetype localNameLen = qsizetype(get16(zip, local + 26));
+        const qsizetype localExtraLen = qsizetype(get16(zip, local + 28));
+        if (get16(zip, local + 6) != flags || get16(zip, local + 8) != method
+            || get32(zip, local + 14) != crc
+            || qint64(get32(zip, local + 18)) != csize
+            || qint64(get32(zip, local + 22)) != usize) {
+            return fail();
+        }
+        if (local + 30 + localNameLen + localExtraLen > cdOffset)
+            return fail();
+        if (localNameLen != nameLen
+            || zip.mid(local + 30, localNameLen) != zip.mid(at + 46, nameLen)) {
+            return fail();
+        }
+
+        const qint64 dataAt = local + 30 + localNameLen + localExtraLen;
+        if (dataAt > cdOffset || csize > cdOffset - dataAt)
+            return fail();
+        if (method == 0 && csize != usize)
+            return fail();
+
         QByteArray data;
         if (method == 0) {
-            data = packed;
-        } else if (method == 8) {
-            if (!inflateRaw(packed, &data))
+            data = zip.mid(qsizetype(dataAt), qsizetype(csize));
+            if (data.size() != usize)
                 return fail();
+            inflated += data.size();
         } else {
-            return fail();
+            const QByteArray packed =
+                zip.mid(qsizetype(dataAt), qsizetype(csize));
+            qint64 produced = 0;
+            if (!inflateRaw(packed, &data, qsizetype(usize), &produced)) {
+                if (stats)
+                    stats->inflatedBytes = inflated + produced;
+                return fail();
+            }
+            if (produced != usize)
+                return fail();
+            inflated += produced;
         }
-        if (data.size() != usize || crc32Of(data) != crc)
+        if (crc32Of(data) != crc)
             return fail();
+        total += usize;
+        names.insert(name);
         result.append({name, data});
-        at += 46 + nameLen + extraLen + commentLen;
+        if (stats) {
+            stats->inflatedBytes = inflated;
+            stats->entries = result.size();
+        }
+        at = next;
+    }
+    if (at != cdEnd)
+        return fail();
+    for (const QString &required : limits.requiredNames) {
+        if (!names.contains(required))
+            return fail();
     }
     if (ok)
         *ok = true;
