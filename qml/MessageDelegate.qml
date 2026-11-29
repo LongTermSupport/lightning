@@ -7482,7 +7482,7 @@ Item {
             }
             readonly property string accessibleText:
                 app.pollDecision.summary(pollEnded, showCounts, sortedAnswers.length,
-                                         totalVoters, leadingText(), leadingVotes(),
+                                         voterCount, leadingText(), leadingVotes(),
                                          datePoll)
             function localWhen(answer) {
                 var parsed = app.pollDecision.decodeAnswerId(
@@ -7511,7 +7511,7 @@ Item {
                                                  app.roomCards.systemTimeZone())
                     : ""
                 root.copyToClipboard(app.pollDecision.copyText(
-                    model.pollQuestion || "", sortedAnswers, totalVoters,
+                    model.pollQuestion || "", sortedAnswers, voterCount,
                     pollEnded, showCounts, closeText))
             }
             readonly property int maxSelections:
@@ -7521,6 +7521,7 @@ Item {
                 !pollEnded && !root.readOnlyView && app.composer.pollsSupported()
             readonly property string pollThreadRoot:
                 root.inThreadPanel ? (app.thread.rootEventId || "") : ""
+            readonly property int voterCount: model.pollTotalVoters || 0
             readonly property int totalVotes: {
                 var sum = 0
                 for (var i = 0; i < pollAnswers.length; ++i)

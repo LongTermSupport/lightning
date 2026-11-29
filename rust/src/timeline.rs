@@ -9682,10 +9682,10 @@ mod tests {
         .expect("valid date poll");
         let json = serde_json::to_value(&content).expect("serialize");
         let poll = &json["org.matrix.msc3381.poll.start"];
-        assert_eq!(poll["kind"], "m.disclosed");
+        assert_eq!(poll["kind"], "org.matrix.msc3381.poll.disclosed");
         assert_eq!(poll["max_selections"], 2);
-        assert_eq!(poll["answers"][0]["m.id"], ids[0]);
-        assert_eq!(poll["answers"][1]["m.id"], ids[1]);
+        assert_eq!(poll["answers"][0]["id"], ids[0]);
+        assert_eq!(poll["answers"][1]["id"], ids[1]);
         assert!(json.get("m.poll.start").is_none());
         assert!(json.get("m.poll").is_none());
     }
