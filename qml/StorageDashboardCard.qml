@@ -29,6 +29,7 @@ ColumnLayout {
         case "scratch": return qsTr("Media scratch space")
         case "cache": return qsTr("App cache")
         case "updates": return qsTr("Staged app updates")
+        case "logs": return qsTr("Saved logs")
         case "account": return qsTr("Account data")
         case "downloads": return qsTr("Downloaded files")
         }
@@ -41,12 +42,14 @@ ColumnLayout {
             + "Cleaning removes leftovers only: anything a running view or "
             + "send still holds, and anything younger than an hour, stays. "
             + "The media itself can be fetched again.")
-        case "cache": return qsTr("Working files Lightning regenerates: logs, "
-            + "shader and QML caches and similar. Cleaning removes everything "
-            + "except staged updates.")
+        case "cache": return qsTr("Working files Lightning regenerates: QML "
+            + "and shader caches and similar. Cleaning removes everything "
+            + "except staged updates and the saved logs.")
         case "updates": return qsTr("Staged app updates, owned by the updater, "
             + "which sweeps its own stale files. Not removed here so an update "
             + "in progress is never lost.")
+        case "logs": return qsTr("Kept for diagnostics. They are deleted from "
+            + "the log settings, not here.")
         case "account": return qsTr("This account's encryption keys, room "
             + "history and account files. Locally unique — never removed here.")
         case "downloads": return qsTr("Files you chose to save. Locally unique "

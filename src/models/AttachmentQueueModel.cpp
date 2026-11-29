@@ -1538,8 +1538,9 @@ quint64 AttachmentQueueModel::inspectPhoto(int row, const QString &mode)
         if (bytes.isEmpty() || bytes.size() > limit) {
             summary.insert(QStringLiteral("error"), tr("Inspection requires a readable photo of 16 MiB or less."));
         } else {
-            const QString visibleName = QFileInfo(path).fileName().isEmpty()
-                ? fileName : QFileInfo(path).fileName();
+            // The room receives the entry's name; the staged copy may differ.
+            const QString visibleName = fileName.isEmpty()
+                ? QFileInfo(path).fileName() : fileName;
             if (!visibleName.isEmpty())
                 summary.insert(QStringLiteral("filename"), visibleName);
             const auto result = imagemeta::strip(bytes, imagemeta::modeFromString(mode));

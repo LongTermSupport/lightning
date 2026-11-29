@@ -174,6 +174,7 @@ void SettingsMediaCardsQmlTest::theStorageDashboardOffersCleaningOnlyWhereItIsSa
     QVERIFY(!cleanOffered(QStringLiteral("account")));
     QVERIFY(!cleanOffered(QStringLiteral("downloads")));
     QVERIFY(!cleanOffered(QStringLiteral("updates")));
+    QVERIFY(!cleanOffered(QStringLiteral("logs")));
 
     QSignalSpy scanned(&storage, &StorageController::categoriesChanged);
     QObject *scanButton =

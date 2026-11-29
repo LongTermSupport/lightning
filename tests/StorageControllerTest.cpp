@@ -98,7 +98,8 @@ void StorageControllerTest::scanMeasuresEveryPurposeSeparately()
     writeFile(scratch + QStringLiteral("/lightning-stripped-a/f.bin"), 120);
 
     writeFile(cacheRoot() + QStringLiteral("/updates/a.bin"), 700);
-    writeFile(cacheRoot() + QStringLiteral("/logs/b.log"), 300);
+    writeFile(cacheRoot() + QStringLiteral("/logs/lightning.log"), 77);
+    writeFile(cacheRoot() + QStringLiteral("/qmlcache/regenerable.bin"), 300);
 
     QTemporaryDir account;
     QVERIFY(account.isValid());
@@ -117,7 +118,7 @@ void StorageControllerTest::scanMeasuresEveryPurposeSeparately()
     QVERIFY(!controller.scanning());
 
     const QVariantList categories = controller.categories();
-    QCOMPARE(categories.size(), 5);
+    QCOMPARE(categories.size(), 6);
     const QVariantMap scratchRow = categoryOf(categories, QStringLiteral("scratch"));
     QCOMPARE(scratchRow.value("bytes").toLongLong(), 120);
     QCOMPARE(scratchRow.value("cleanable").toBool(), true);
@@ -127,6 +128,9 @@ void StorageControllerTest::scanMeasuresEveryPurposeSeparately()
     const QVariantMap updatesRow = categoryOf(categories, QStringLiteral("updates"));
     QCOMPARE(updatesRow.value("bytes").toLongLong(), 700);
     QCOMPARE(updatesRow.value("cleanable").toBool(), false);
+    const QVariantMap logsRow = categoryOf(categories, QStringLiteral("logs"));
+    QCOMPARE(logsRow.value("bytes").toLongLong(), 77);
+    QCOMPARE(logsRow.value("cleanable").toBool(), false);
     const auto accountRow = categoryOf(categories, QStringLiteral("account"));
     QCOMPARE(accountRow.value("bytes").toLongLong(), 4096);
     QCOMPARE(accountRow.value("cleanable").toBool(), false);
@@ -186,7 +190,7 @@ void StorageControllerTest::cleanupScratchFreesStaleLeftoversAndKeepsLiveAndFres
 void StorageControllerTest::cleanupCacheSparesStagedUpdates()
 {
     writeFile(cacheRoot() + QStringLiteral("/updates/a.bin"), 700);
-    writeFile(cacheRoot() + QStringLiteral("/logs/b.log"), 300);
+    writeFile(cacheRoot() + QStringLiteral("/logs/lightning.log"), 300);
     writeFile(cacheRoot() + QStringLiteral("/qmlcache/c.bin"), 100);
 
     StorageController controller;
@@ -202,8 +206,19 @@ void StorageControllerTest::cleanupCacheSparesStagedUpdates()
     QCOMPARE(cleaned.first().at(2).toString(), QString());
 
     QVERIFY(QFileInfo(cacheRoot() + QStringLiteral("/updates/a.bin")).isFile());
-    QVERIFY(!QFileInfo(cacheRoot() + QStringLiteral("/logs/b.log")).exists());
+    // The rolling log belongs to the log sink, which deletes it from the log
+    // settings; this cleanup must never unlink it.
+    QVERIFY(QFileInfo(cacheRoot() + QStringLiteral("/logs/lightning.log")).isFile());
     QVERIFY(!QFileInfo(cacheRoot() + QStringLiteral("/qmlcache/c.bin")).exists());
+    QTRY_VERIFY_WITH_TIMEOUT(!controller.scanning(), 30000);
+
+    QSignalSpy refused(&controller, &StorageController::cleaned);
+    controller.cleanup(QStringLiteral("logs"));
+    QTRY_COMPARE_WITH_TIMEOUT(refused.count(), 1, 30000);
+    QCOMPARE(refused.first().at(0).toString(), QStringLiteral("logs"));
+    QCOMPARE(refused.first().at(1).toLongLong(), 0);
+    QCOMPARE(refused.first().at(2).toString(), QStringLiteral("not_cleanable"));
+    QVERIFY(QFileInfo(cacheRoot() + QStringLiteral("/logs/lightning.log")).isFile());
 }
 
 void StorageControllerTest::cleanupRefusesWhatNothingHereMayDelete()
