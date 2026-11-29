@@ -332,9 +332,14 @@ private Q_SLOTS:
             ev.eventId = QStringLiteral("$e");
             ev.sender = kSender;
             for (const QString &room : { kRoomA, kRoomB }) {
-                QCOMPARE(NotificationContextBuilder::build(
-                             gather(w, room, ev, false)),
-                         oldContextFor(w, room, ev, false));
+                const NotificationManager::Context built =
+                    NotificationContextBuilder::build(gather(w, room, ev, false));
+                const NotificationManager::Context oracle =
+                    oldContextFor(w, room, ev, false);
+                QVERIFY2(built == oracle,
+                         qPrintable(QStringLiteral("room %1:\n  old: %2\n  new: %3")
+                                        .arg(room, describe(oracle),
+                                             describe(built))));
             }
         }
     }

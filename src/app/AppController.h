@@ -2,6 +2,8 @@
 
 #include "app/ConversationController.h"
 #include "app/ConversationPane.h"
+#include "app/PaneManager.h"
+#include "app/WorkspaceController.h"
 #include "app/RoomDiscoveryController.h"
 #include "app/DraftStore.h"
 #include "app/ForwardController.h"
@@ -152,9 +154,6 @@ class QSettings;
 class QWindow;
 class ReverseListProxyModel;
 class SecretStore;
-
-class PaneManager;
-class WorkspaceController;
 
 class AppController : public QObject
 {
