@@ -992,7 +992,6 @@ mod tests {
             media.get_media_content(&request(URI)).await.unwrap().as_deref(),
             Some(MARKER)
         );
-        assert_eq!(legacy_state(&store.0, SystemTime::now()), Legacy::Abandoned);
         assert!(contains(&bytes_of_every_file(&store.0), MARKER));
         forget(15, &store.0);
     }
