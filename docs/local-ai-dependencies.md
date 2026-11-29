@@ -245,7 +245,6 @@ fixed-output hash; release tarballs use a flat file hash):
 |---|---|---|---|---|
 | ICU | 78.3 | `github.com/unicode-org/icu/releases/download/release-78.3/icu4c-78.3-sources.tgz` | `sha256-Oi56R2BLpwLzRYeDCOb+/sphLuiVz0pfIi55Vfq/4MA=` | Unicode-3.0 / ICU |
 | PCRE2 | 10.48 | `github.com/PCRE2Project/pcre2/releases/download/pcre2-10.48/pcre2-10.48.tar.bz2` | `sha256-tsaP3286wxOItQqon/D8ScAMmHwW57UUZJHRIAPyyO0=` | BSD-3-Clause |
-| zlib | 1.3.2 | `github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz` | `sha256-uzKaCizQJ00FUZ1hxmfAYuBpkNcuEl7i36jeZPARnRY=` | Zlib |
 
 PCRE2 is required by ssplit; pin it with the package rather than inheriting the
 host. Ruy is the Linux aarch64 SGEMM path; intgemm is the x86_64 path. The macOS
