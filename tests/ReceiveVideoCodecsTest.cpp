@@ -72,13 +72,16 @@ private Q_SLOTS:
 
     void aMissingVp9FactoryDropsVp9OnAnEncryptedCall()
     {
-        const QList<QByteArray> base{"rtpvp8depay", "vp8dec", "rtph264depay",
-                                    "h264parse", "vp9dec"};
-        QCOMPARE(encodings(base, true), (QStringList{"VP8", "H264"}));
+        const QList<QByteArray> h264{"rtph264depay", "h264parse", "avdec_h264"};
+        const QList<QByteArray> base = QList<QByteArray>{"rtpvp8depay", "vp8dec"}
+            + h264;
+        QCOMPARE(encodings(base + QList<QByteArray>{"vp9dec"}, true),
+                 (QStringList{"VP8", "H264"}));
         QCOMPARE(encodings(base + QList<QByteArray>{"rtpvp9depay"}, true),
+                 (QStringList{"VP8", "H264"}));
+        QCOMPARE(encodings(base + QList<QByteArray>{"rtpvp9depay", "vp9dec"},
+                           true),
                  (QStringList{"VP8", "H264", "VP9"}));
-        QCOMPARE(encodings({"rtpvp8depay", "vp8dec", "rtpvp9depay"}, true),
-                 QStringList{"VP8"});
         QCOMPARE(encodings({"rtpvp8depay", "vp8dec"}, true),
                  QStringList{"VP8"});
     }
