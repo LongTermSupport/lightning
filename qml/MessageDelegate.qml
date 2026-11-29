@@ -1138,6 +1138,24 @@ Item {
         root.timelineView
         && root.timelineView.navigationHighlightEventId !== undefined
         ? root.timelineView.navigationHighlightEventId : ""
+    readonly property int replyCount: model.repliesCount || 0
+    function openReplies(rows) {
+        if (rows === undefined)
+            rows = root.timelineModel
+                ? root.timelineModel.repliesForEvent(root.eventIdForActions())
+                : []
+        if (!rows || rows.length === 0)
+            return
+        repliesPopup.rows = rows
+        repliesPopup.open()
+    }
+    function navigateToReplyEvent(eventId) {
+        if (!eventId)
+            return
+        repliesPopup.close()
+        if (root.timelineView && root.timelineView.navigateToEvent)
+            root.timelineView.navigateToEvent(eventId)
+    }
     function navigateToReplyTarget() {
         var target = model.replyToEventId || ""
         if (target.length === 0)
@@ -3457,6 +3475,85 @@ Item {
             }
         }
 
+        Loader {
+            id: repliesChipLoader
+            objectName: "messageRepliesChipLoader"
+            readonly property bool followsOwnBubble:
+                root.bubbleMode && model.isOwn === true
+            active: root.replyCount > 0 && !model.redacted
+            visible: active
+            Layout.fillWidth: true
+            Layout.alignment: Qt.AlignLeft
+            Layout.leftMargin: repliesChipLoader.followsOwnBubble
+                ? Math.max(root.avatarGutterWidth, bubble.logicalX)
+                : root.avatarGutterWidth
+            Layout.topMargin: AppTheme.spacingXS
+            sourceComponent: Rectangle {
+                id: repliesChip
+                objectName: "messageRepliesChip"
+                readonly property color baseFill: AppTheme.reactionBackground
+                color: repliesChipHover.hovered
+                       ? (AppTheme.dark ? Qt.lighter(baseFill, 1.35)
+                                        : Qt.darker(baseFill, 1.07))
+                       : baseFill
+                Behavior on color { ColorAnimation { duration: 80 } }
+                radius: AppTheme.radiusPill
+                border.width: 1
+                border.color: repliesChipHover.hovered
+                              ? (AppTheme.dark ? AppTheme.borderStrong
+                                               : AppTheme.textMuted)
+                              : AppTheme.reactionBorder
+                implicitWidth: repliesChipRow.implicitWidth + 14
+                implicitHeight: Math.max(AppTheme.scaled(22),
+                                         repliesChipRow.implicitHeight + 4)
+                activeFocusOnTab: true
+                HoverHandler { id: repliesChipHover }
+                Keys.onReturnPressed: (event) => {
+                    root.openReplies(); event.accepted = true
+                }
+                Keys.onEnterPressed: (event) => {
+                    root.openReplies(); event.accepted = true
+                }
+                Keys.onSpacePressed: (event) => {
+                    root.openReplies(); event.accepted = true
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    visible: repliesChip.activeFocus
+                    color: "transparent"
+                    radius: repliesChip.radius
+                    border.width: 2
+                    border.color: AppTheme.focusRing
+                }
+                RowLayout {
+                    id: repliesChipRow
+                    anchors.centerIn: parent
+                    spacing: 4
+                    Icon {
+                        name: "forum"
+                        size: AppTheme.scaled(13)
+                        color: AppTheme.textMuted
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+                    Label {
+                        objectName: "messageRepliesChipLabel"
+                        text: qsTr("Replies (%1)").arg(root.replyCount)
+                        color: AppTheme.textSecondary
+                        font.pixelSize: AppTheme.textMeta
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+                }
+                TapHandler {
+                    enabled: root.rowActionsEnabled
+                    cursorShape: Qt.PointingHandCursor
+                    onTapped: root.openReplies()
+                }
+                Accessible.role: Accessible.Button
+                Accessible.name: qsTr("View replies")
+                Accessible.onPressAction: root.openReplies()
+            }
+        }
+
     }
 
     Loader {
@@ -4286,6 +4383,15 @@ Item {
                          && !root.timelineModel.messageDetails(
                              root.menuEventId).redacted
                 onTriggered: root.replyInThread(root.menuEventId)
+            }
+            AppMenuItem {
+                id: viewRepliesMenuItem
+                objectName: "viewRepliesMenuItem"
+                iconName: "forum"
+                text: qsTr("View replies")
+                visible: root.replyCount > 0 && model.redacted !== true
+                enabled: visible
+                onTriggered: root.openReplies()
             }
             AppMenuItem {
                 iconName: "arrow_forward"
@@ -7742,6 +7848,111 @@ Item {
         active: false
         sourceComponent: PrivateImageRepublishDialog {
             onClosed: Qt.callLater(function () { republishLoader.active = false })
+        }
+    }
+
+    Popup {
+        id: repliesPopup
+        objectName: "messageRepliesPopup"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        focus: true
+        padding: AppTheme.spacing12
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        width: Math.min(AppTheme.scaled(420),
+                        parent ? parent.width - 32 : AppTheme.scaled(420))
+        property var rows: []
+        background: Rectangle {
+            color: AppTheme.surface
+            radius: AppTheme.radiusTile
+            border.color: AppTheme.borderStrong
+            border.width: 1
+        }
+        contentItem: ColumnLayout {
+            spacing: AppTheme.spacing8
+            Label {
+                text: qsTr("Replies (%1)").arg(repliesPopup.rows.length)
+                color: AppTheme.textPrimary
+                font.pixelSize: AppTheme.textBody
+                font.weight: AppTheme.weightStrong
+                Layout.fillWidth: true
+            }
+            ListView {
+                id: repliesPopupList
+                objectName: "messageRepliesList"
+                Layout.fillWidth: true
+                Layout.preferredHeight:
+                    Math.min(contentHeight, AppTheme.scaled(320))
+                clip: true
+                spacing: 2
+                model: repliesPopup.rows
+                delegate: Item {
+                    id: repliesPopupRow
+                    required property var modelData
+                    width: ListView.view ? ListView.view.width : 0
+                    implicitHeight: repliesPopupRowLayout.implicitHeight + 10
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: AppTheme.radiusSm
+                        color: repliesPopupRowHover.hovered
+                               ? AppTheme.hover : "transparent"
+                    }
+                    RowLayout {
+                        id: repliesPopupRowLayout
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.margins: 5
+                        spacing: AppTheme.spacing8
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 1
+                            Label {
+                                objectName: "messageRepliesRowSender"
+                                Layout.fillWidth: true
+                                text: modelData.senderDisplayName
+                                      || modelData.sender || ""
+                                color: AppTheme.textPrimary
+                                font.pixelSize: AppTheme.textMeta
+                                font.weight: AppTheme.weightStrong
+                                elide: Label.ElideRight
+                                textFormat: Text.PlainText
+                                maximumLineCount: 1
+                            }
+                            Label {
+                                objectName: "messageRepliesRowPreview"
+                                Layout.fillWidth: true
+                                text: modelData.preview || ""
+                                color: AppTheme.textSecondary
+                                font.pixelSize: AppTheme.textMeta
+                                elide: Label.ElideRight
+                                textFormat: Text.PlainText
+                                maximumLineCount: 1
+                            }
+                        }
+                        Label {
+                            text: Qt.formatDateTime(modelData.timestamp,
+                                                    app.settings.clockTimeFormat)
+                            color: AppTheme.textMuted
+                            font.pixelSize: AppTheme.textMicro
+                            Layout.alignment: Qt.AlignTop
+                        }
+                    }
+                    HoverHandler { id: repliesPopupRowHover }
+                    TapHandler {
+                        enabled: root.rowActionsEnabled
+                        cursorShape: Qt.PointingHandCursor
+                        onTapped: root.navigateToReplyEvent(modelData.eventId)
+                    }
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Go to message from %1")
+                        .arg(modelData.senderDisplayName
+                             || modelData.sender || "")
+                    Accessible.onPressAction:
+                        root.navigateToReplyEvent(modelData.eventId)
+                }
+            }
         }
     }
 }

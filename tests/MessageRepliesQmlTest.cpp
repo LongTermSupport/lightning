@@ -1,0 +1,172 @@
+#include <QtTest/QtTest>
+
+#include <memory>
+
+#include <QDateTime>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QSettings>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QUrl>
+
+#include "app/AppController.h"
+#include "models/TimelineModel.h"
+
+class MessageRepliesQmlTest : public QObject
+{
+    Q_OBJECT
+
+private:
+    struct Delegate {
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        std::unique_ptr<QQuickWindow> window;
+        QQuickItem *root = nullptr;
+    };
+
+    static QVariantMap baseFixture(AppController &controller)
+    {
+        QVariantMap fixture;
+        const auto roles = controller.timeline()->roleNames();
+        for (auto it = roles.cbegin(); it != roles.cend(); ++it)
+            fixture.insert(QString::fromUtf8(it.value()), QVariant{});
+        fixture.insert(QStringLiteral("isVirtual"), false);
+        fixture.insert(QStringLiteral("isStateActivity"), false);
+        fixture.insert(QStringLiteral("stateGroupEntries"), QVariantList{});
+        fixture.insert(QStringLiteral("showSenderIdentity"), true);
+        fixture.insert(QStringLiteral("eventId"), QStringLiteral("$fixture"));
+        fixture.insert(QStringLiteral("itemId"), QStringLiteral("fixture-item"));
+        fixture.insert(QStringLiteral("sender"),
+                       QStringLiteral("@fixture:mock.local"));
+        fixture.insert(QStringLiteral("senderDisplayName"),
+                       QStringLiteral("Fixture"));
+        fixture.insert(QStringLiteral("senderInitials"), QStringLiteral("F"));
+        fixture.insert(QStringLiteral("body"), QStringLiteral("question"));
+        fixture.insert(QStringLiteral("eventType"), 0);
+        fixture.insert(QStringLiteral("status"), 0);
+        fixture.insert(QStringLiteral("isOwn"), false);
+        fixture.insert(QStringLiteral("timestamp"),
+                       QDateTime::currentDateTimeUtc());
+        fixture.insert(QStringLiteral("redacted"), false);
+        fixture.insert(QStringLiteral("edited"), false);
+        fixture.insert(QStringLiteral("isEncrypted"), false);
+        fixture.insert(QStringLiteral("isDecrypted"), true);
+        fixture.insert(QStringLiteral("undecryptable"), false);
+        fixture.insert(QStringLiteral("errorKind"), QString{});
+        for (const char *flag : { "isImage", "isFile", "isVideo", "isAudio",
+                                  "isSticker", "mediaIsVoice", "isThreadRoot",
+                                  "mentionsMe", "mentionsRoom", "isLocalEcho",
+                                  "mediaSourceAvailable", "mediaThumbAvailable",
+                                  "replyToRedacted", "sentReceipt" })
+            fixture.insert(QString::fromLatin1(flag), false);
+        for (const char *zero : { "mediaDurationMs", "mediaWidth", "mediaHeight",
+                                  "mediaSize", "repliesCount" })
+            fixture.insert(QString::fromLatin1(zero), 0);
+        for (const char *empty : { "mediaKey", "mediaFilename", "mediaMimetype",
+                                   "replyToEventId", "replyToSender",
+                                   "replyToSenderId", "replyToPreview",
+                                   "replyToKind" })
+            fixture.insert(QString::fromLatin1(empty), QString{});
+        fixture.insert(QStringLiteral("mediaUrl"), QUrl{});
+        fixture.insert(QStringLiteral("mediaThumbUrl"), QUrl{});
+        fixture.insert(QStringLiteral("reactions"), QVariantList{});
+        fixture.insert(QStringLiteral("readReceipts"), QVariantList{});
+        return fixture;
+    }
+
+    bool createDelegate(AppController &controller, const QVariantMap &fixture,
+                        Delegate &out)
+    {
+        out.engine = std::make_unique<QQmlApplicationEngine>();
+        out.engine->rootContext()->setContextProperty("app", &controller);
+        out.engine->rootContext()->setContextProperty("model", fixture);
+        QSignalSpy created(out.engine.get(),
+                           &QQmlApplicationEngine::objectCreated);
+        out.engine->loadFromModule(QStringLiteral("MatrixClient"),
+                                   QStringLiteral("MessageDelegate"));
+        if (created.isEmpty() && !created.wait(3000))
+            return false;
+        out.root = qobject_cast<QQuickItem *>(
+            created.at(0).at(0).value<QObject *>());
+        if (!out.root)
+            return false;
+        out.window = std::make_unique<QQuickWindow>();
+        out.window->resize(760, 640);
+        out.root->setParentItem(out.window->contentItem());
+        out.root->setWidth(700);
+        out.window->show();
+        return settle();
+    }
+
+    static bool settle()
+    {
+        for (int i = 0; i < 4; ++i) {
+            QCoreApplication::processEvents();
+            QTest::qWait(20);
+        }
+        return true;
+    }
+
+    static QQuickItem *find(const Delegate &d, const char *name)
+    {
+        return d.root->findChild<QQuickItem *>(QLatin1String(name));
+    }
+
+    QTemporaryDir m_configHome;
+    QTemporaryDir m_dataHome;
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        QVERIFY(m_configHome.isValid());
+        QVERIFY(m_dataHome.isValid());
+        qputenv("XDG_CONFIG_HOME", m_configHome.path().toUtf8());
+        qputenv("XDG_DATA_HOME", m_dataHome.path().toUtf8());
+        QCoreApplication::setOrganizationName(
+            QStringLiteral("MatrixClientTests"));
+        QCoreApplication::setApplicationName(
+            QStringLiteral("message-replies-qml-test"));
+    }
+
+    void init()
+    {
+        QSettings settings;
+        settings.clear();
+        settings.sync();
+    }
+
+    void aRowWithNoRepliesShowsNoChip()
+    {
+        AppController controller(AppController::MockBackend);
+        Delegate d;
+        QVERIFY(createDelegate(controller, baseFixture(controller), d));
+        QVERIFY(settle());
+        QQuickItem *chip = find(d, "messageRepliesChip");
+        QVERIFY2(!chip || !chip->isVisible(),
+                 "a message with no loaded replies must not show a reply chip");
+    }
+
+    void aRowWithLoadedRepliesShowsTheirCount()
+    {
+        AppController controller(AppController::MockBackend);
+        QVariantMap fixture = baseFixture(controller);
+        fixture.insert(QStringLiteral("repliesCount"), 2);
+        Delegate d;
+        QVERIFY(createDelegate(controller, fixture, d));
+        QVERIFY(settle());
+        QQuickItem *chip = find(d, "messageRepliesChip");
+        QVERIFY2(chip && chip->isVisible(),
+                 "a message with loaded replies must show the reply chip");
+        QQuickItem *label = find(d, "messageRepliesChipLabel");
+        QVERIFY(label);
+        const QString text = label->property("text").toString();
+        QVERIFY2(text.contains(QStringLiteral("2")),
+                 qPrintable(QStringLiteral("chip text %1 has no count").arg(text)));
+    }
+};
+
+QTEST_MAIN(MessageRepliesQmlTest)
+#include "MessageRepliesQmlTest.moc"
