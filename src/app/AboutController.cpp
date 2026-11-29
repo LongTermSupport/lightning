@@ -311,6 +311,11 @@ void AboutController::finishReset(bool timedOut)
             m_clearSummary = tr("Cleared the event cache and the search index; "
                                 "the media cache had nothing to remove. Your "
                                 "sign-in and encryption keys were not touched.");
+        } else if (m_mediaOutcome == QLatin1String("clean_unverified")) {
+            m_clearSummary = tr("Cleared the event cache and the search index. "
+                                "The media cache clear could not be verified. "
+                                "Your sign-in and encryption keys were not "
+                                "touched.");
         } else {
             m_clearSummary = tr("Cleared the event cache, the media cache and "
                                 "the search index. Your sign-in and encryption "

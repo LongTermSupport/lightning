@@ -5771,6 +5771,8 @@ fn media_may_be_from_encrypted_room(
 pub(crate) enum ClearOutcome {
     Cleaned,
     NothingToClean,
+    /// The SDK store was cleaned, but it reports no eviction count.
+    CleanUnverified,
     CleanFailed,
     PolicyRestoreFailed,
 }
@@ -5780,13 +5782,19 @@ impl ClearOutcome {
         match self {
             ClearOutcome::Cleaned => "cleaned",
             ClearOutcome::NothingToClean => "nothing_to_clean",
+            ClearOutcome::CleanUnverified => "clean_unverified",
             ClearOutcome::CleanFailed => "clean_failed",
             ClearOutcome::PolicyRestoreFailed => "policy_restore_failed",
         }
     }
 
     pub(crate) fn ok(self) -> bool {
-        matches!(self, ClearOutcome::Cleaned | ClearOutcome::NothingToClean)
+        matches!(
+            self,
+            ClearOutcome::Cleaned
+                | ClearOutcome::NothingToClean
+                | ClearOutcome::CleanUnverified
+        )
     }
 }
 
@@ -5795,10 +5803,6 @@ pub(crate) struct ClearReport {
     pub outcome: ClearOutcome,
     pub files: u64,
     pub bytes: u64,
-    /// Measured before the clear, for the caller's compaction.
-    pub store_before: u64,
-    /// Present when this call ran the compaction that decided the outcome.
-    pub compaction: Option<crate::aboutinfo::Compaction>,
 }
 
 /// The SDK media-store calls `clear_kept_media` makes, so a test can fail one.
@@ -5827,12 +5831,6 @@ impl MediaCacheClear for matrix_sdk::Media {
     }
 }
 
-async fn media_store_size(client: &matrix_sdk::Client) -> Option<usize> {
-    use matrix_sdk_base::media::store::MediaStore;
-    let guard = client.media_store().lock().await.ok()?;
-    guard.get_size().await.ok().flatten()
-}
-
 async fn clear_kept_files(store_path: &std::path::Path) -> (u64, u64, bool) {
     let Some(dir) = crate::cachelayout::kept_files_dir(store_path) else {
         return (0, 0, true);
@@ -5847,80 +5845,38 @@ pub(crate) async fn clear_kept_media(
     client: &matrix_sdk::Client,
     store_path: &std::path::Path,
 ) -> ClearReport {
-    let store_before = if store_path.as_os_str().is_empty() {
-        0
-    } else {
-        let path = store_path.to_path_buf();
-        tokio::task::spawn_blocking(move || crate::aboutinfo::media_store_disk_bytes(&path))
-            .await
-            .unwrap_or(0)
-    };
-    let size_before = media_store_size(client).await;
+    // A persisted media store can hold rows this clear evicted, but the SDK
+    // exposes no count, so only the kept-file removals can be verified.
+    let persisted = !store_path.as_os_str().is_empty()
+        && crate::mediastore::active(store_path).persists();
     let (files, bytes, kept_ok) = clear_kept_files(store_path).await;
-    clear_media(
-        &client.media(),
-        client,
-        store_path,
-        store_before,
-        size_before,
-        files,
-        bytes,
-        kept_ok,
-    )
-    .await
+    clear_media(&client.media(), files, bytes, kept_ok, persisted).await
 }
 
-/// The SDK has no eviction count, so "nothing to clean" is only reported when
-/// the post-clean vacuum proves the store did not shrink.
-#[allow(clippy::too_many_arguments)]
 async fn clear_media<M: MediaCacheClear>(
     media: &M,
-    client: &matrix_sdk::Client,
-    store_path: &std::path::Path,
-    store_before: u64,
-    size_before: Option<usize>,
     files: u64,
     bytes: u64,
     kept_ok: bool,
+    persisted: bool,
 ) -> ClearReport {
     let empty = matrix_sdk::media::MediaRetentionPolicy::new()
         .with_max_cache_size(Some(0))
         .with_max_file_size(Some(0));
     let clean_ok = media.set_retention_policy(empty).await && media.clean().await;
     let restored = media.set_retention_policy(media_retention_policy()).await;
-    let failed = if !kept_ok || !clean_ok {
-        Some(ClearOutcome::CleanFailed)
+    let outcome = if !kept_ok || !clean_ok {
+        ClearOutcome::CleanFailed
     } else if !restored {
-        Some(ClearOutcome::PolicyRestoreFailed)
+        ClearOutcome::PolicyRestoreFailed
+    } else if files > 0 {
+        ClearOutcome::Cleaned
+    } else if persisted {
+        ClearOutcome::CleanUnverified
     } else {
-        None
+        ClearOutcome::NothingToClean
     };
-    if let Some(outcome) = failed {
-        return ClearReport { outcome, files, bytes, store_before, compaction: None };
-    }
-    if files > 0 {
-        return ClearReport {
-            outcome: ClearOutcome::Cleaned,
-            files,
-            bytes,
-            store_before,
-            compaction: None,
-        };
-    }
-    let compaction =
-        crate::aboutinfo::compact_media_store(client, store_path, store_before).await;
-    let removed = match (size_before, media_store_size(client).await) {
-        (Some(before), Some(after)) => after < before,
-        _ => compaction.outcome == crate::aboutinfo::Outcome::Compacted,
-    };
-    let outcome = match compaction.outcome {
-        crate::aboutinfo::Outcome::Failed | crate::aboutinfo::Outcome::TimedOut => {
-            ClearOutcome::CleanFailed
-        }
-        _ if removed => ClearOutcome::Cleaned,
-        _ => ClearOutcome::NothingToClean,
-    };
-    ClearReport { outcome, files, bytes, store_before, compaction: Some(compaction) }
+    ClearReport { outcome, files, bytes }
 }
 
 fn emit_media_failed(
@@ -9380,8 +9336,8 @@ mod rel_s04 {
         let report = clear_kept_media(&client, &store.0).await;
         assert_eq!(
             report.outcome,
-            ClearOutcome::Cleaned,
-            "a store that evicted an unpinned row reported {:?}",
+            ClearOutcome::CleanUnverified,
+            "a persisted store without verified removals reported {:?}",
             report.outcome
         );
         assert_eq!(
@@ -9421,13 +9377,17 @@ mod rel_s04 {
             "the thumbnail did not survive the restart"
         );
 
+        // The first clear freed pages without vacuuming; a persisted store with
+        // only pinned rows must not be called either cleaned or a proven no-op.
         let again = clear_kept_media(&restarted, &store.0).await;
         assert_eq!(
             again.outcome,
-            ClearOutcome::NothingToClean,
-            "a store holding only pinned media reported {:?}",
+            ClearOutcome::CleanUnverified,
+            "a store with free pages and only pinned media reported {:?}",
             again.outcome
         );
+        assert_ne!(again.outcome, ClearOutcome::Cleaned);
+        assert_ne!(again.outcome, ClearOutcome::NothingToClean);
         assert_eq!(
             store_bytes(&restarted, &after_file).await.as_deref(),
             Some(&b"queued attachment bytes"[..]),
@@ -9480,13 +9440,22 @@ mod rel_s04 {
         assert_eq!(cleaned.outcome, ClearOutcome::Cleaned);
         assert_eq!((cleaned.files, cleaned.bytes), (1, 5));
 
+        let unverified = FakeMedia {
+            clean_ok: true,
+            restore_ok: true,
+            sets: AtomicUsize::new(0),
+        };
+        let report = clear_media(&unverified, 0, 0, true, true).await;
+        assert_eq!(report.outcome, ClearOutcome::CleanUnverified);
+        assert_ne!(report.outcome, ClearOutcome::Cleaned);
+        assert_ne!(report.outcome, ClearOutcome::NothingToClean);
+
         let clean_failed = FakeMedia {
             clean_ok: false,
             restore_ok: true,
             sets: AtomicUsize::new(0),
         };
-        let report =
-            clear_media(&clean_failed, &client, Path::new(""), 0, None, 0, 0, true).await;
+        let report = clear_media(&clean_failed, 0, 0, true, false).await;
         assert_eq!(report.outcome, ClearOutcome::CleanFailed);
 
         let restore_failed = FakeMedia {
@@ -9494,8 +9463,7 @@ mod rel_s04 {
             restore_ok: false,
             sets: AtomicUsize::new(0),
         };
-        let report =
-            clear_media(&restore_failed, &client, Path::new(""), 0, None, 0, 0, true).await;
+        let report = clear_media(&restore_failed, 0, 0, true, false).await;
         assert_eq!(report.outcome, ClearOutcome::PolicyRestoreFailed);
     }
 }

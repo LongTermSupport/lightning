@@ -482,6 +482,28 @@ private Q_SLOTS:
                  qPrintable(summary));
     }
 
+    void anUnverifiedMediaClearIsNotReportedAsCleared()
+    {
+        ResetClient client;
+        MessageSearchController search;
+        search.setClient(&client);
+        AboutController about;
+        about.setClient(&client);
+        about.setSearch(&search);
+
+        about.resetLocalCache();
+        QTest::qWait(30);
+        Q_EMIT client.storedMediaCleared(client.mediaOp, true, 0, 0,
+                                         QStringLiteral("clean_unverified"));
+        QCOMPARE(about.resetState(), QStringLiteral("done"));
+        const QString summary = about.resetSummary();
+        QVERIFY2(summary.contains(QStringLiteral("could not be verified")),
+                 qPrintable(summary));
+        QVERIFY2(!summary.contains(
+                     QStringLiteral("Cleared the event cache, the media cache")),
+                 qPrintable(summary));
+    }
+
     void aPolicyRestoreFailureIsAnErrorNotASuccess()
     {
         ResetClient client;

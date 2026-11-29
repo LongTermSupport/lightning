@@ -51,6 +51,7 @@ Item {
     property bool showRecoveryDiagnostics: false
     property bool storedMediaClearing: false
     property string storedMediaStatus: ""
+    property var storedMediaClearOp: 0
 
     // FontManager, or null. `fonts` is a context property from main.cpp that
     // several suites do not install, and `visible: false` does not stop
@@ -7087,8 +7088,10 @@ Item {
                                     enabled: !root.storedMediaClearing
                                     onClicked: {
                                         root.storedMediaStatus = ""
-                                        root.storedMediaClearing =
+                                        root.storedMediaClearOp =
                                             app.clearStoredMedia()
+                                        root.storedMediaClearing =
+                                            root.storedMediaClearOp !== 0
                                         if (!root.storedMediaClearing)
                                             root.storedMediaStatus = qsTr(
                                                 "Nothing was cleared: no account "
@@ -7106,9 +7109,26 @@ Item {
                                     font.pixelSize: AppTheme.settingsHintSize
                                     text: root.storedMediaStatus
                                 }
+                                Label {
+                                    objectName: "clearStoredMediaPendingNote"
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("Protected pending data: "
+                                               + "attachments that have not been "
+                                               + "uploaded yet are kept. This "
+                                               + "screen cannot show how much "
+                                               + "space they use.")
+                                }
                                 Connections {
                                     target: app
-                                    function onStoredMediaCleared(ok, files, bytes, outcome) {
+                                    function onStoredMediaCleared(opId, ok, files, bytes, outcome) {
+                                        if (opId !== root.storedMediaClearOp)
+                                            return
+                                        root.storedMediaClearOp = 0
                                         root.storedMediaClearing = false
                                         if (!ok || outcome === "clean_failed"
                                                 || outcome === "policy_restore_failed")
@@ -7122,6 +7142,13 @@ Item {
                                                 "No kept media needed removing. "
                                                 + "Attachments that have not been "
                                                 + "uploaded were kept.")
+                                        else if (outcome === "clean_unverified")
+                                            root.storedMediaStatus = qsTr(
+                                                "Cleaning finished. This build "
+                                                + "cannot verify how much media "
+                                                + "was removed. Attachments that "
+                                                + "have not been uploaded were "
+                                                + "kept.")
                                         else if (files > 0)
                                             root.storedMediaStatus = qsTr(
                                                 "Kept media removed, including "

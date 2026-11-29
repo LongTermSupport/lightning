@@ -11041,6 +11041,12 @@ pub unsafe extern "C" fn mx_rust_media_cache_clear(
         let events = Arc::clone(&bridge.events);
         let store_path = bridge.store_path.clone();
         bridge.spawn_room_action(async move {
+            let store_before = {
+                let path = store_path.clone();
+                tokio::task::spawn_blocking(move || aboutinfo::media_store_disk_bytes(&path))
+                    .await
+                    .unwrap_or(0)
+            };
             let report = rooms::clear_kept_media(&client, &store_path).await;
             enqueue(&events, json!({
                 "type": "media_cache_cleared", "op_id": op_id,
@@ -11048,12 +11054,9 @@ pub unsafe extern "C" fn mx_rust_media_cache_clear(
                 "outcome": report.outcome.as_str(),
                 "files": report.files, "bytes": report.bytes,
             }));
-            if let Some(result) = report.compaction {
-                aboutinfo::report_compaction(&events, op_id, "media_store", result);
-            } else if report.outcome.ok() {
+            if report.outcome.ok() {
                 let result =
-                    aboutinfo::compact_media_store(&client, &store_path, report.store_before)
-                        .await;
+                    aboutinfo::compact_media_store(&client, &store_path, store_before).await;
                 aboutinfo::report_compaction(&events, op_id, "media_store", result);
             }
         });
