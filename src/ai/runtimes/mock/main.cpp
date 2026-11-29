@@ -59,8 +59,13 @@ public:
                  QJsonArray{QJsonArray{QStringLiteral("de"), QStringLiteral("en")}}}};
     }
 
-    bool load(const QString &modelPath, Capability, int, QString *) override
+    bool load(const QString &modelPath, Capability, int, QString *errorId) override
     {
+        if (modelPath.isEmpty() || modelPath.contains(QLatin1String("missing"))) {
+            if (errorId)
+                *errorId = QStringLiteral("model_missing");
+            return false;
+        }
         QMutexLocker lock(&m_mutex);
         m_loadedModels = {modelPath};
         return true;
@@ -86,6 +91,17 @@ public:
         if (mode == QLatin1String("stderr")) {
             std::fprintf(stderr, "sk-live-MOCK-STDERR-secret\n");
             std::fflush(stderr);
+        }
+        if (mode == QLatin1String("wait")) {
+            const int delayMs = params.value(QStringLiteral("delayMs")).toInt(2000);
+            std::this_thread::sleep_for(std::chrono::milliseconds(delayMs));
+            if (context.cancelled.load())
+                return cancelledResult(capability);
+        }
+        if (mode == QLatin1String("late")) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(400));
+            context.partial(QStringLiteral("late partial"));
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
         if (mode == QLatin1String("slow")) {
             for (int step = 1; step <= 10; ++step) {

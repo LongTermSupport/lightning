@@ -89,6 +89,7 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
     const auto output = std::make_shared<Output>();
     auto backendPtr = std::shared_ptr<EngineBackend>(std::move(backend));
     auto cancelled = std::make_shared<std::atomic_bool>(false);
+    auto currentJob = std::make_shared<std::atomic<qint64>>(0);
     FrameReader reader;
     char buffer[64 * 1024];
 
@@ -169,7 +170,9 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                 continue;
             }
             if (op == QLatin1String("cancel")) {
-                cancelled->store(true);
+                const qint64 job = header.value(QStringLiteral("job")).toInteger();
+                if (job != 0 && job == currentJob->load())
+                    cancelled->store(true);
                 continue;
             }
             if (op == QLatin1String("shutdown")) {
@@ -192,6 +195,7 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                 const QJsonObject payloadInfo =
                     header.value(QStringLiteral("payloadInfo")).toObject();
                 QByteArray payload = frame->payload;
+                currentJob->store(job);
                 cancelled->store(false);
 
                 auto lastProgress = std::make_shared<std::chrono::steady_clock::time_point>(

@@ -53,16 +53,25 @@ private:
         EngineInfo answer;
     };
 
+    struct InFlightHello {
+        quint64 serial = 0;
+        QString path;
+        qint64 size = 0;
+        QDateTime modified;
+    };
+
     QStringList searchDirectories() const;
-    void applyHello(const QString &engineId, bool ok, const QJsonObject &hello);
-    void finishHello(const QString &engineId, bool ok, const QJsonObject &hello);
+    void finishHello(const QString &engineId, quint64 serial, bool ok,
+                     const QJsonObject &hello);
 
     AiRuntimeFactory *m_factory = nullptr;
     QMap<QString, EngineInfo> m_engines;
     QHash<QString, CacheEntry> m_cache;
-    QHash<QString, AiRuntime *> m_connected;
+    QHash<AiRuntime *, quint64> m_runtimeSerial;
+    QSet<AiRuntime *> m_connections;
+    QHash<QString, InFlightHello> m_inFlight;
     QHash<QString, QList<std::function<void(const EngineInfo &)>>> m_pending;
-    QSet<QString> m_inFlight;
+    quint64 m_helloSerial = 0;
     QStringList m_searchOverride;
     bool m_searchOverrideSet = false;
     int m_spawnCount = 0;

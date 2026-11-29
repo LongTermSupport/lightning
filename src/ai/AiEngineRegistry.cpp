@@ -151,52 +151,71 @@ void AiEngineRegistry::ensureHello(const QString &engineId,
     }
 
     m_pending[engineId].append(std::move(callback));
-    if (m_inFlight.contains(engineId))
+    const InFlightHello inFlight = m_inFlight.value(engineId);
+    if (inFlight.serial != 0 && inFlight.path == it->path
+        && inFlight.size == file.size() && inFlight.modified == file.lastModified()) {
         return;
+    }
 
-    m_inFlight.insert(engineId);
+    const quint64 serial = ++m_helloSerial;
+    m_inFlight.insert(engineId, InFlightHello{serial, it->path, file.size(),
+                                              file.lastModified()});
     ++m_spawnCount;
     AiRuntime *runtime = m_factory ? m_factory->runtimeFor(engineId, it->path) : nullptr;
     if (!runtime) {
-        finishHello(engineId, false, {});
+        finishHello(engineId, serial, false, {});
         return;
     }
 
-    if (m_connected.value(engineId) != runtime) {
-        if (AiRuntime *old = m_connected.value(engineId))
-            disconnect(old, nullptr, this, nullptr);
+    if (!m_connections.contains(runtime)) {
+        m_connections.insert(runtime);
         connect(runtime, &AiRuntime::helloFinished, this,
-                [this, engineId](bool ok, const QJsonObject &hello) {
-                    finishHello(engineId, ok, hello);
+                [this, engineId, runtime](bool ok, const QJsonObject &hello) {
+                    finishHello(engineId, m_runtimeSerial.value(runtime), ok, hello);
                 });
-        m_connected.insert(engineId, runtime);
     }
+    m_runtimeSerial.insert(runtime, serial);
     runtime->hello();
 }
 
-void AiEngineRegistry::finishHello(const QString &engineId, bool ok,
+void AiEngineRegistry::finishHello(const QString &engineId, quint64 serial, bool ok,
                                    const QJsonObject &hello)
 {
-    m_inFlight.remove(engineId);
+    const InFlightHello inFlight = m_inFlight.value(engineId);
+    if (serial == 0 || inFlight.serial != serial)
+        return;
 
     auto it = m_engines.find(engineId);
-    if (it != m_engines.end()) {
-        if (ok)
-            applyHelloFields(*it, hello);
-
-        CacheEntry cache;
-        cache.path = it->path;
-        const QFileInfo file(it->path);
-        cache.size = file.size();
-        cache.modified = file.lastModified();
-        cache.helloDone = true;
-        cache.answer = it.value();
-        m_cache.insert(engineId, cache);
+    if (it == m_engines.end()) {
+        m_inFlight.remove(engineId);
+        const auto callbacks = m_pending.take(engineId);
+        for (const auto &callback : callbacks) {
+            if (callback)
+                callback(EngineInfo{});
+        }
+        return;
     }
+
+    const QFileInfo file(it->path);
+    if (inFlight.path != it->path || inFlight.size != file.size()
+        || inFlight.modified != file.lastModified())
+        return;
+
+    m_inFlight.remove(engineId);
+    if (ok)
+        applyHelloFields(*it, hello);
+
+    CacheEntry cache;
+    cache.path = it->path;
+    cache.size = file.size();
+    cache.modified = file.lastModified();
+    cache.helloDone = true;
+    cache.answer = it.value();
+    m_cache.insert(engineId, cache);
 
     const QList<std::function<void(const EngineInfo &)>> callbacks =
         m_pending.take(engineId);
-    const EngineInfo answer = it != m_engines.end() ? it.value() : EngineInfo{};
+    const EngineInfo answer = it.value();
     for (const auto &callback : callbacks) {
         if (callback)
             callback(answer);
