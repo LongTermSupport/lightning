@@ -3437,10 +3437,30 @@ void SfuCallController::onMediaKeyReceived(const QString &roomId,
 
 void SfuCallController::pruneDepartedInboundRings()
 {
-    // Without a membership view nobody can be shown to have left.
-    if (!m_rtc || !m_rtc->hasLiveSession(m_roomId) || !m_ringClock.isValid())
+    if (!m_rtc || !m_ringClock.isValid())
         return;
+    const bool membershipKnown = m_rtc->hasLiveSession(m_roomId);
+    const auto inSfu = [this](const QString &userId, const QString &deviceId) {
+        const QString direct = userId + QLatin1Char(':') + deviceId;
+        for (const QVariant &row : std::as_const(m_participants)) {
+            const QString identity =
+                row.toMap().value(QStringLiteral("identity")).toString();
+            if (identity.isEmpty())
+                continue;
+            if (identity == direct)
+                return true;
+            const QVariantMap person =
+                m_rtc->participantForIdentity(m_roomId, identity);
+            if (person.value(QStringLiteral("userId")).toString() == userId
+                && person.value(QStringLiteral("deviceId")).toString()
+                    == deviceId) {
+                return true;
+            }
+        }
+        return false;
+    };
     const qint64 now = m_ringClock.elapsed();
+    bool rereadWanted = false;
     int pruned = 0;
     for (auto it = m_inboundRingKeys.begin(); it != m_inboundRingKeys.end();) {
         // The grace covers a key that arrives before its sender's membership.
@@ -3450,9 +3470,23 @@ void SfuCallController::pruneDepartedInboundRings()
             ++it;
             continue;
         }
+        // A membership gap does not prove departure while the SFU still lists
+        // the sender: keep its keys and ask for one authoritative reread.
+        if (inSfu(it->userId, it->deviceId)) {
+            rereadWanted = true;
+            ++it;
+            continue;
+        }
+        // An unknown or incomplete membership view cannot show absence either.
+        if (!membershipKnown) {
+            ++it;
+            continue;
+        }
         it = m_inboundRingKeys.erase(it);
         ++pruned;
     }
+    if (rereadWanted)
+        m_rtc->refreshFromServer(m_roomId);
     if (pruned > 0)
         qCInfo(lcSfuCall) << "media key rings of departed senders retired count="
                           << pruned;
