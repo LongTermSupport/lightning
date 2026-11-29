@@ -214,12 +214,22 @@ void VoiceRecorder::triggerDurationCapForTest()
     hitDurationCap();
 }
 
-void VoiceRecorder::fireCapWarningForTest()
+void VoiceRecorder::armCapWarning(qint64 elapsedMs)
 {
-    if (!recording() || m_capWarned)
+    if (m_capWarned)
         return;
-    m_capWarned = true;
-    Q_EMIT capApproaching();
+    const qint64 warnIn = kMaxDurationMs - elapsedMs - kCapWarningLeadMs;
+    if (warnIn <= 0) {
+        m_capWarned = true;
+        Q_EMIT capApproaching();
+    } else {
+        m_capWarningGuard.start(static_cast<int>(warnIn));
+    }
+}
+
+void VoiceRecorder::armCapWarningForTest(qint64 elapsedMs)
+{
+    armCapWarning(elapsedMs);
 }
 
 void VoiceRecorder::setRecordingForTest(const QByteArray &deviceId,
@@ -375,16 +385,7 @@ bool VoiceRecorder::resume()
     const qint64 remaining =
         std::max<qint64>(1000, kMaxDurationMs - m_recorder->duration());
     m_maxDurationGuard.start(static_cast<int>(remaining));
-    if (!m_capWarned) {
-        const qint64 warnIn =
-            kMaxDurationMs - m_recorder->duration() - kCapWarningLeadMs;
-        if (warnIn <= 0) {
-            m_capWarned = true;
-            Q_EMIT capApproaching();
-        } else {
-            m_capWarningGuard.start(static_cast<int>(warnIn));
-        }
-    }
+    armCapWarning(m_recorder->duration());
     Q_EMIT stateChanged();
     qCDebug(lcVoice, "recording resumed");
     return true;

@@ -64,7 +64,7 @@ public:
         m_startNowForTest = std::move(start);
     }
     Q_INVOKABLE void triggerDurationCapForTest();
-    Q_INVOKABLE void fireCapWarningForTest();
+    Q_INVOKABLE void armCapWarningForTest(qint64 elapsedMs);
     struct InputInfo {
         QByteArray id;
         bool isDefault = false;
@@ -101,6 +101,7 @@ private:
     void watchInputDevices();
     void inputLost();
     void hitDurationCap();
+    void armCapWarning(qint64 elapsedMs);
     enum class State { Idle, Recording, Processing };
 
     bool ensureRecorder();

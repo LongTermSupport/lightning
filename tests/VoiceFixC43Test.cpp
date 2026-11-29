@@ -75,13 +75,28 @@ private Q_SLOTS:
         QVERIFY2(QFile::exists(clip), "the capped take must survive");
     }
 
-    void theCapWarningFiresOncePerTake()
+    void theCapWarningFollowsTheRealLeadOncePerTake()
     {
         VoiceRecorder rec;
         rec.setRecordingForTest("mic-1");
         QSignalSpy warning(&rec, SIGNAL(capApproaching()));
-        QVERIFY(QMetaObject::invokeMethod(&rec, "fireCapWarningForTest"));
-        QVERIFY(QMetaObject::invokeMethod(&rec, "fireCapWarningForTest"));
+        // Outside the 60 s lead: nothing yet.
+        QVERIFY(QMetaObject::invokeMethod(
+            &rec, "armCapWarningForTest",
+            Q_ARG(qint64,
+                  VoiceRecorder::kMaxDurationMs
+                      - VoiceRecorder::kCapWarningLeadMs - 1000)));
+        QCOMPARE(warning.count(), 0);
+        // Resuming inside the lead warns immediately, and only once.
+        QVERIFY(QMetaObject::invokeMethod(
+            &rec, "armCapWarningForTest",
+            Q_ARG(qint64,
+                  VoiceRecorder::kMaxDurationMs
+                      - VoiceRecorder::kCapWarningLeadMs + 1000)));
+        QCOMPARE(warning.count(), 1);
+        QVERIFY(QMetaObject::invokeMethod(
+            &rec, "armCapWarningForTest",
+            Q_ARG(qint64, VoiceRecorder::kMaxDurationMs - 1000)));
         QCOMPARE(warning.count(), 1);
     }
 
