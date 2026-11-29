@@ -208,7 +208,7 @@ ColumnLayout {
                         implicitHeight: chipLabel.implicitHeight + 2
                         Layout.preferredWidth: implicitWidth
                         Layout.minimumWidth: Math.min(96, implicitWidth)
-                        Layout.maximumWidth: 160
+                        Layout.maximumWidth: 128
                         Label {
                             id: chipLabel
                             objectName: "unifiedInboxAccountLabel"
@@ -233,6 +233,7 @@ ColumnLayout {
                         objectName: "unifiedInboxRoomName"
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
+                        Layout.preferredWidth: 0
                         text: row.roomName
                         // Attacker-chosen: never rendered as markup.
                         textFormat: Text.PlainText
@@ -244,6 +245,7 @@ ColumnLayout {
                     Label {
                         objectName: "unifiedInboxTime"
                         Layout.minimumWidth: Math.min(implicitWidth, 40)
+                        Layout.maximumWidth: 64
                         text: section.timeLabel(row.timestampMs)
                         color: AppTheme.stormTextMuted
                         font.pixelSize: AppTheme.textMeta
