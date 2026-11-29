@@ -52,6 +52,9 @@ public:
     void sendReadReceipt(const QString &, const QString &) override {}
     void sendImage(const QString &, const QString &) override {}
     void sendFile(const QString &, const QString &) override {}
+    void loadOlderMessages(const QString &) override {}
+    bool canPaginate(const QString &) const override { return false; }
+    bool paginating(const QString &) const override { return false; }
 };
 }
 
