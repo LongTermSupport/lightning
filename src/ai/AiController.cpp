@@ -9,6 +9,7 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <utility>
 
 namespace lightning::ai {
 
@@ -491,6 +492,8 @@ quint64 AiController::runForEvent(const QString &capability, const QString &room
     if (availabilityFor(*cap) != QLatin1String("ready"))
         return 0;
 
+    const SourceScope scope =
+        m_captureSource ? m_captureSource(roomId, eventId) : SourceScope{};
     const QString key = resultKey(eventId, capability);
     PendingResult pending;
     pending.state = QStringLiteral("queued");
@@ -498,6 +501,7 @@ quint64 AiController::runForEvent(const QString &capability, const QString &room
     pending.eventId = eventId;
     pending.params = params;
     pending.capability = capability;
+    pending.scope = scope;
     m_pending.insert(key, pending);
     bump();
 
@@ -506,8 +510,8 @@ quint64 AiController::runForEvent(const QString &capability, const QString &room
     const QString event = eventId;
     preparer.value()->prepare(
         roomId, eventId, params,
-        [this, key, room, event, generation](std::optional<JobRequest> request,
-                                             ErrorCode error) {
+        [this, key, room, event, generation, scope](
+            std::optional<JobRequest> request, ErrorCode error) {
             if (generation != m_generation) {
                 m_pending.remove(key);
                 return;
@@ -516,6 +520,10 @@ quint64 AiController::runForEvent(const QString &capability, const QString &room
                 finishWithError(key, error == ErrorCode::None
                                         ? ErrorCode::SourceUnavailable
                                         : error);
+                return;
+            }
+            if (sourceStale(scope)) {
+                finishWithError(key, ErrorCode::SourceChanged);
                 return;
             }
             request->source.roomId = request->source.roomId.isEmpty()
@@ -534,6 +542,10 @@ void AiController::submitRequest(const QString &key, JobRequest request)
     auto pendingIt = m_pending.find(key);
     if (pendingIt == m_pending.end())
         return;
+    if (sourceStale(pendingIt->scope)) {
+        finishWithError(key, ErrorCode::SourceChanged);
+        return;
+    }
     const auto capabilityValue = capabilityFromId(pendingIt->capability);
     if (!capabilityValue)
         return;
@@ -587,6 +599,10 @@ void AiController::submitRequest(const QString &key, JobRequest request)
 
     request.capability = capability;
     request.source.sessionGeneration = m_generation;
+    if (request.source.accountId.isEmpty())
+        request.source.accountId = pendingIt->scope.accountId;
+    if (request.source.threadRootId.isEmpty())
+        request.source.threadRootId = pendingIt->scope.threadRootId;
     if (request.source.eventIds.isEmpty())
         request.source.eventIds = {pendingIt->eventId};
     request.params.insert(QStringLiteral("models"),
@@ -628,7 +644,8 @@ void AiController::onJobFinished(const JobResult &result)
     auto it = m_pending.find(key);
     if (it == m_pending.end())
         return;
-    if (result.source.sessionGeneration != m_generation) {
+    if (result.source.sessionGeneration != m_generation
+        || sourceStale(it->scope)) {
         m_pending.erase(it);
         return;
     }
@@ -772,6 +789,8 @@ void AiController::invalidateSource(const QString &roomId, const QString &eventI
         if (it == m_pending.end() || it->roomId != roomId
             || it->eventId != eventId)
             continue;
+        if (it->jobId != 0)
+            m_jobKeys.remove(it->jobId);
         if (redacted) {
             m_pending.erase(it);
         } else {
@@ -779,6 +798,60 @@ void AiController::invalidateSource(const QString &roomId, const QString &eventI
             it->error = ErrorCode::SourceChanged;
         }
     }
+    bump();
+}
+
+void AiController::setSourceResolver(SourceCapture capture,
+                                     SourceIsCurrent isCurrent)
+{
+    m_captureSource = std::move(capture);
+    m_sourceIsCurrent = std::move(isCurrent);
+}
+
+bool AiController::sourceStale(const SourceScope &scope) const
+{
+    return scope.isValid() && m_sourceIsCurrent && !m_sourceIsCurrent(scope);
+}
+
+void AiController::revalidateSources()
+{
+    if (!m_sourceIsCurrent)
+        return;
+    bool changed = false;
+    const QStringList keys = m_pending.keys();
+    for (const QString &key : keys) {
+        auto it = m_pending.find(key);
+        if (it == m_pending.end() || !it->scope.isValid())
+            continue;
+        if (m_sourceIsCurrent(it->scope))
+            continue;
+        if (it->jobId != 0) {
+            m_jobs->cancel(it->jobId);
+            m_jobKeys.remove(it->jobId);
+        }
+        m_pending.erase(it);
+        changed = true;
+    }
+    if (changed)
+        bump();
+}
+
+void AiController::invalidateRoom(const QString &roomId)
+{
+    if (roomId.isEmpty())
+        return;
+    const QStringList keys = m_pending.keys();
+    for (const QString &key : keys) {
+        auto it = m_pending.find(key);
+        if (it == m_pending.end() || it->roomId != roomId)
+            continue;
+        if (it->jobId != 0) {
+            m_jobs->cancel(it->jobId);
+            m_jobKeys.remove(it->jobId);
+        }
+        m_pending.erase(it);
+    }
+    m_results.removeRoom(roomId);
     bump();
 }
 

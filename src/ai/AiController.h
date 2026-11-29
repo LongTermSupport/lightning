@@ -83,6 +83,14 @@ public:
     void registerPreparer(Capability capability,
                           std::unique_ptr<SourcePreparer> preparer);
 
+    using SourceCapture =
+        std::function<SourceScope(const QString &roomId, const QString &eventId)>;
+    using SourceIsCurrent = std::function<bool(const SourceScope &)>;
+    void setSourceResolver(SourceCapture capture, SourceIsCurrent isCurrent);
+    // Cancels requests whose originating pane is no longer the captured one.
+    void revalidateSources();
+    void invalidateRoom(const QString &roomId);
+
     AiEngineRegistry *engineRegistry() const { return m_registry; }
     AiModelManager *modelManager() const { return m_models; }
     AiSettings *settings() const { return m_settings; }
@@ -113,6 +121,7 @@ private:
         ErrorCode error = ErrorCode::None;
         QVariantMap params;
         QString capability;
+        SourceScope scope;
     };
 
     static QString resultKey(const QString &eventId, const QString &capability);
@@ -126,6 +135,7 @@ private:
     void onJobFinished(const JobResult &result);
     void finishWithError(const QString &key, ErrorCode error);
     QString availabilityFor(Capability capability) const;
+    bool sourceStale(const SourceScope &scope) const;
 
     std::unique_ptr<ProcessRuntimeFactory> m_ownedRuntimes;
     AiRuntimeFactory *m_runtimes = nullptr;
@@ -133,6 +143,8 @@ private:
     AiEngineRegistry *m_registry = nullptr;
     AiModelManager *m_models = nullptr;
     AiJobManager *m_jobs = nullptr;
+    SourceCapture m_captureSource;
+    SourceIsCurrent m_sourceIsCurrent;
     mutable AiResultStore m_results;
     QHash<Capability, std::shared_ptr<SourcePreparer>> m_preparers;
     QHash<QString, PendingResult> m_pending;

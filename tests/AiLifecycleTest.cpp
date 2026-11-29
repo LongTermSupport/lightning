@@ -1,0 +1,625 @@
+#include "support/LabsAppHarness.h"
+
+#include "ai/AiController.h"
+#include "ai/AiEngineRegistry.h"
+#include "ai/AiRuntimeClient.h"
+#include "ai/AiSettings.h"
+#include "ai/AiTypes.h"
+#include "app/AppController.h"
+#include "app/AppLockController.h"
+#include "app/ConversationPane.h"
+#include "app/PaneManager.h"
+#include "app/RoomInfoController.h"
+#include "app/SettingsManager.h"
+#include "app/WorkspaceController.h"
+#include "matrix/MockMatrixClient.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSettings>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include <memory>
+#include <optional>
+
+using namespace labstest;
+using lightning::ai::AiController;
+using lightning::ai::AiRuntime;
+using lightning::ai::AiRuntimeFactory;
+using lightning::ai::Capability;
+using lightning::ai::ErrorCode;
+using lightning::ai::JobRequest;
+using lightning::ai::JobResult;
+using lightning::ai::SourcePreparer;
+
+namespace {
+
+const QString kRoomA = QStringLiteral("!general:mock.local");
+const QString kRoomB = QStringLiteral("!devs:mock.local");
+
+QString engineDirectory()
+{
+    return QFileInfo(QString::fromUtf8(AI_MOCK_RUNTIME)).absolutePath();
+}
+
+class DeferredPreparer final : public SourcePreparer
+{
+public:
+    bool accepts(const QString &roomId, const QString &eventId) const override
+    {
+        return !roomId.isEmpty() && !eventId.isEmpty();
+    }
+
+    void prepare(const QString &roomId, const QString &eventId,
+                 const QVariantMap &params,
+                 std::function<void(std::optional<JobRequest>, ErrorCode)> done) override
+    {
+        m_roomId = roomId;
+        m_eventId = eventId;
+        m_params = params;
+        m_done = std::move(done);
+    }
+
+    bool waiting() const { return bool(m_done); }
+
+    void complete()
+    {
+        if (!m_done)
+            return;
+        JobRequest request;
+        request.capability = Capability::Transcription;
+        request.source.roomId = m_roomId;
+        request.source.eventIds = {m_eventId};
+        request.payload = QByteArrayLiteral("hello");
+        request.params = QJsonObject::fromVariantMap(m_params);
+        auto done = std::move(m_done);
+        m_done = {};
+        done(request, ErrorCode::None);
+    }
+
+private:
+    std::function<void(std::optional<JobRequest>, ErrorCode)> m_done;
+    QString m_roomId;
+    QString m_eventId;
+    QVariantMap m_params;
+};
+
+class ImmediatePreparer final : public SourcePreparer
+{
+public:
+    bool accepts(const QString &roomId, const QString &eventId) const override
+    {
+        return !roomId.isEmpty() && !eventId.isEmpty();
+    }
+
+    void prepare(const QString &roomId, const QString &eventId,
+                 const QVariantMap &params,
+                 std::function<void(std::optional<JobRequest>, ErrorCode)> done) override
+    {
+        JobRequest request;
+        request.capability = Capability::Transcription;
+        request.source.roomId = roomId;
+        request.source.eventIds = {eventId};
+        request.payload = QByteArrayLiteral("hello");
+        request.params = QJsonObject::fromVariantMap(params);
+        done(request, ErrorCode::None);
+    }
+};
+
+class FakeRuntime final : public AiRuntime
+{
+    Q_OBJECT
+
+public:
+    void hello() override
+    {
+        QJsonArray capabilities;
+        for (const char *id : { "transcription", "ocr", "translation", "dictation",
+                                "summarization" })
+            capabilities.append(QString::fromLatin1(id));
+        QJsonObject helloValue{
+            { QStringLiteral("protocol"), 1 },
+            { QStringLiteral("engine"), QStringLiteral("mock") },
+            { QStringLiteral("engineVersion"), QStringLiteral("1.0.0") },
+            { QStringLiteral("capabilities"), capabilities },
+            { QStringLiteral("modelFormats"), QJsonArray{ QStringLiteral("mock") } },
+        };
+        emit helloFinished(true, helloValue);
+    }
+    quint64 probe(const QString &, Capability) override { return 0; }
+    quint64 load(const QString &, Capability, int) override { return 0; }
+    void run(quint64 jobId, const JobRequest &request) override
+    {
+        runs.append(request);
+        requests.insert(jobId, request);
+        pending.append(jobId);
+    }
+    void cancel(quint64 jobId) override { cancels.append(jobId); }
+    void shutdown() override {}
+
+    void finishNext()
+    {
+        if (pending.isEmpty())
+            return;
+        const quint64 id = pending.takeFirst();
+        const JobRequest request = requests.take(id);
+        JobResult result;
+        result.jobId = id;
+        result.capability = request.capability;
+        result.text = QStringLiteral("mock transcript");
+        result.engineId = QStringLiteral("mock");
+        result.engineVersion = QStringLiteral("1.0.0");
+        result.source = request.source;
+        emit jobFinished(result);
+    }
+
+    void resetState()
+    {
+        runs.clear();
+        pending.clear();
+        cancels.clear();
+        requests.clear();
+    }
+
+    QList<JobRequest> runs;
+    QList<quint64> pending;
+    QList<quint64> cancels;
+    QHash<quint64, JobRequest> requests;
+};
+
+class FakeFactory final : public AiRuntimeFactory
+{
+public:
+    AiRuntime *runtimeFor(const QString &, const QString &) override
+    {
+        return &runtime;
+    }
+
+    FakeRuntime runtime;
+};
+
+QVariantMap aiResult(const AiController *controller, const QString &eventId)
+{
+    return controller->result(eventId, QStringLiteral("transcription"));
+}
+
+QString aiState(const AiController *controller, const QString &eventId)
+{
+    return aiResult(controller, eventId).value(QStringLiteral("state")).toString();
+}
+
+} // namespace
+
+class AiLifecycleTest : public QObject
+{
+    Q_OBJECT
+
+private:
+    QTemporaryDir m_configHome;
+    QTemporaryDir m_dataHome;
+    FakeFactory m_factory;
+    std::unique_ptr<AiController> m_controller;
+
+    QString storeRoot() const
+    {
+        return QString::fromUtf8(qgetenv("XDG_DATA_HOME"))
+            + QStringLiteral("/MatrixClient/matrix-client/ai/models");
+    }
+
+    void writeModel(const QString &id, Capability capability)
+    {
+        const QString dir = storeRoot() + QStringLiteral("/mock/") + id;
+        QVERIFY(QDir().mkpath(dir));
+        QFile file(dir + QStringLiteral("/model.bin"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("MOCKMODEL");
+        file.close();
+
+        QJsonObject record{
+            { QStringLiteral("id"), id },
+            { QStringLiteral("engine"), QStringLiteral("mock") },
+            { QStringLiteral("format"), QStringLiteral("mock") },
+            { QStringLiteral("displayName"), id },
+            { QStringLiteral("size"), 9 },
+            { QStringLiteral("capabilities"),
+              QJsonArray{ lightning::ai::capabilityId(capability) } },
+            { QStringLiteral("languages"), QJsonArray{ QStringLiteral("en") } },
+            { QStringLiteral("files"),
+              QJsonArray{ QJsonObject{ { QStringLiteral("name"),
+                                        QStringLiteral("model.bin") },
+                                      { QStringLiteral("size"), 9 } } } },
+        };
+        QFile modelJson(dir + QStringLiteral("/model.json"));
+        QVERIFY(modelJson.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        modelJson.write(QJsonDocument(record).toJson());
+    }
+
+    AiController *makeController()
+    {
+        writeModel(QStringLiteral("mock-a"), Capability::Transcription);
+        m_controller = std::make_unique<AiController>(nullptr, &m_factory);
+        m_controller->engineRegistry()->setSearchDirectoriesForTest(
+            { engineDirectory() });
+        m_controller->modelManager()->rescan();
+        enable(m_controller.get());
+        m_controller->registerPreparer(
+            Capability::Transcription,
+            std::make_unique<ImmediatePreparer>());
+        return m_controller.get();
+    }
+
+    static void enable(AiController *controller)
+    {
+        controller->setEnabled(true);
+        controller->setCapabilityEnabled(QStringLiteral("transcription"), true);
+        controller->setLabsVisible(true);
+        controller->selectModel(QStringLiteral("transcription"),
+                                QStringLiteral("mock-a"));
+    }
+
+    AiController *aiForApp(AppController &app)
+    {
+        writeModel(QStringLiteral("mock-a"), Capability::Transcription);
+        auto *ai = qobject_cast<AiController *>(app.ai());
+        if (!ai)
+            return nullptr;
+        ai->engineRegistry()->setSearchDirectoriesForTest({ engineDirectory() });
+        ai->modelManager()->rescan();
+        enable(ai);
+        return ai;
+    }
+
+    bool signIn(AppController &app, const QString &userId)
+    {
+        if (!app.settings()->hasSavedAccount(userId)) {
+            const QString hs = userId == kBob ? kHsTwo : kHsOne;
+            const QString device = userId == kBob
+                ? QStringLiteral("BOBDEV") : QStringLiteral("ALICEDEV");
+            const QString token = userId == kBob
+                ? QStringLiteral("bob-token-fixture")
+                : QStringLiteral("alice-token-fixture");
+            app.settings()->saveSession(hs, userId, device, token);
+        }
+        app.switchToAccount(userId);
+        if (!QTest::qWaitFor([&app, userId] {
+                return !app.accountSwitching()
+                    && app.auth()->currentUserId() == userId;
+            }, 5000))
+            return false;
+        return true;
+    }
+
+    static void saveBob(SettingsManager *settings)
+    {
+        settings->saveSession(kHsTwo, kBob, QStringLiteral("BOBDEV"),
+                              QStringLiteral("bob-token-fixture"));
+    }
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        QVERIFY(m_configHome.isValid());
+        QVERIFY(m_dataHome.isValid());
+        isolateSettings(m_configHome.path(), m_dataHome.path(),
+                        "ai-lifecycle-test");
+        qputenv("LIGHTNING_AI_ALLOW_MOCK", "1");
+        qRegisterMetaType<JobResult>("lightning::ai::JobResult");
+    }
+
+    void init()
+    {
+        m_controller.reset();
+        clearSettings();
+        QDir(storeRoot()).removeRecursively();
+        qputenv("LIGHTNING_AI_ALLOW_MOCK", "1");
+        m_factory.runtime.resetState();
+    }
+
+    void cleanup() { m_controller.reset(); }
+
+    void retargetingThePaneDuringPreparationDropsTheRequest()
+    {
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        app.setCurrentRoomId(kRoomA);
+        auto *ai = aiForApp(app);
+        QVERIFY(ai);
+        auto preparer = std::make_unique<DeferredPreparer>();
+        DeferredPreparer *deferred = preparer.get();
+        ai->registerPreparer(Capability::Transcription, std::move(preparer));
+        QTRY_COMPARE_WITH_TIMEOUT(ai->availability(QStringLiteral("transcription")),
+                                  QStringLiteral("ready"), 5000);
+
+        const QString eventId = QStringLiteral("$preparing");
+        ai->runForEvent(QStringLiteral("transcription"), kRoomA, eventId,
+                        { { QStringLiteral("mock"), QStringLiteral("slow") } });
+        QVERIFY(deferred->waiting());
+        QCOMPARE(aiState(ai, eventId), QStringLiteral("queued"));
+
+        app.setCurrentRoomId(kRoomB);
+        QTRY_COMPARE_WITH_TIMEOUT(app.focusedPane()->roomId(), kRoomB, 3000);
+        QCOMPARE(aiState(ai, eventId), QStringLiteral("none"));
+
+        deferred->complete();
+        QTest::qWait(1500);
+        QCOMPARE(aiState(ai, eventId), QStringLiteral("none"));
+        QVERIFY(!aiResult(ai, eventId).contains(QStringLiteral("text")));
+    }
+
+    void retargetingThePaneDuringRunDropsTheResult()
+    {
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        app.setCurrentRoomId(kRoomA);
+        auto *ai = aiForApp(app);
+        QVERIFY(ai);
+        ai->registerPreparer(Capability::Transcription,
+                             std::make_unique<ImmediatePreparer>());
+        QTRY_COMPARE_WITH_TIMEOUT(ai->availability(QStringLiteral("transcription")),
+                                  QStringLiteral("ready"), 5000);
+
+        const QString eventId = QStringLiteral("$running");
+        ai->runForEvent(QStringLiteral("transcription"), kRoomA, eventId,
+                        { { QStringLiteral("mock"), QStringLiteral("slow") } });
+        QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("running"),
+                                  5000);
+
+        app.setCurrentRoomId(kRoomB);
+        QTRY_COMPARE_WITH_TIMEOUT(app.focusedPane()->roomId(), kRoomB, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("none"),
+                                  3000);
+
+        QTest::qWait(1500);
+        QCOMPARE(aiState(ai, eventId), QStringLiteral("none"));
+        QVERIFY(!aiResult(ai, eventId).contains(QStringLiteral("text")));
+    }
+
+    void closingThePaneDuringRunDropsTheResult()
+    {
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        app.setCurrentRoomId(kRoomA);
+        auto *ai = aiForApp(app);
+        QVERIFY(ai);
+        ai->registerPreparer(Capability::Transcription,
+                             std::make_unique<ImmediatePreparer>());
+        QTRY_COMPARE_WITH_TIMEOUT(ai->availability(QStringLiteral("transcription")),
+                                  QStringLiteral("ready"), 5000);
+
+        app.workspaces()->openInNewPane(kRoomB);
+        QTRY_COMPARE_WITH_TIMEOUT(app.panes()->rowCount(), 2, 3000);
+        ConversationPane *second = app.focusedPane();
+        QVERIFY(second);
+        QCOMPARE(second->roomId(), kRoomB);
+        const QString secondPaneId = second->paneId();
+
+        const QString eventId = QStringLiteral("$closing");
+        ai->runForEvent(QStringLiteral("transcription"), kRoomB, eventId,
+                        { { QStringLiteral("mock"), QStringLiteral("slow") } });
+        QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("running"),
+                                  5000);
+
+        QVERIFY(app.workspaces()->closePane(secondPaneId));
+        QTRY_COMPARE_WITH_TIMEOUT(app.panes()->rowCount(), 1, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("none"),
+                                  3000);
+        QTest::qWait(1500);
+        QCOMPARE(aiState(ai, eventId), QStringLiteral("none"));
+        QVERIFY(!aiResult(ai, eventId).contains(QStringLiteral("text")));
+    }
+
+    void leavingTheRoomDropsTheRunningResult()
+    {
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        app.setCurrentRoomId(kRoomA);
+        auto *ai = aiForApp(app);
+        QVERIFY(ai);
+        ai->registerPreparer(Capability::Transcription,
+                             std::make_unique<ImmediatePreparer>());
+        QTRY_COMPARE_WITH_TIMEOUT(ai->availability(QStringLiteral("transcription")),
+                                  QStringLiteral("ready"), 5000);
+
+        ConversationPane *first = app.panes()->paneForRoom(kRoomA);
+        QVERIFY(first);
+        app.workspaces()->openInNewPane(kRoomB);
+        QTRY_COMPARE_WITH_TIMEOUT(app.panes()->rowCount(), 2, 3000);
+        QCOMPARE(app.focusedPane()->roomId(), kRoomB);
+
+        const QString eventId = QStringLiteral("$leaving");
+        ai->runForEvent(QStringLiteral("transcription"), kRoomB, eventId,
+                        { { QStringLiteral("mock"), QStringLiteral("slow") } });
+        QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("running"),
+                                  5000);
+
+        app.panes()->focusPane(first->paneId());
+        QCOMPARE(app.focusedPane()->roomId(), kRoomA);
+        Q_EMIT app.roomInfo()->roomLeft(kRoomB);
+        QCOMPARE(aiState(ai, eventId), QStringLiteral("none"));
+        QTest::qWait(1500);
+        QCOMPARE(aiState(ai, eventId), QStringLiteral("none"));
+        QVERIFY(!aiResult(ai, eventId).contains(QStringLiteral("text")));
+    }
+
+    void lockingDropsTheRunningResultAndRejectsTheLateCompletion()
+    {
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        app.setCurrentRoomId(kRoomA);
+        auto *ai = aiForApp(app);
+        QVERIFY(ai);
+        ai->registerPreparer(Capability::Transcription,
+                             std::make_unique<ImmediatePreparer>());
+        QTRY_COMPARE_WITH_TIMEOUT(ai->availability(QStringLiteral("transcription")),
+                                  QStringLiteral("ready"), 5000);
+
+        auto *lock = app.appLock();
+        QVERIFY(lock);
+        lock->setScryptLogNForTest(10);
+        QSignalSpy lockSpy(lock, &AppLockController::operationFinished);
+        lock->setPasscode(QStringLiteral("secret12"));
+        QVERIFY(lockSpy.wait(8000));
+        QVERIFY(lock->enabled());
+        QVERIFY(!lock->locked());
+
+        const QString eventId = QStringLiteral("$locking");
+        ai->runForEvent(QStringLiteral("transcription"), kRoomA, eventId,
+                        { { QStringLiteral("mock"), QStringLiteral("slow") } });
+        QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("running"),
+                                  5000);
+
+        lock->lockNow();
+        QVERIFY(lock->locked());
+        QCOMPARE(aiState(ai, eventId), QStringLiteral("none"));
+        QTest::qWait(1500);
+        QCOMPARE(aiState(ai, eventId), QStringLiteral("none"));
+        QVERIFY(!aiResult(ai, eventId).contains(QStringLiteral("text")));
+    }
+
+    void switchingAccountDropsTheRunningResult()
+    {
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        saveBob(app.settings());
+        QVERIFY(signIn(app, kAlice));
+        app.setCurrentRoomId(kRoomA);
+        auto *ai = aiForApp(app);
+        QVERIFY(ai);
+        ai->registerPreparer(Capability::Transcription,
+                             std::make_unique<ImmediatePreparer>());
+        QTRY_COMPARE_WITH_TIMEOUT(ai->availability(QStringLiteral("transcription")),
+                                  QStringLiteral("ready"), 5000);
+
+        const QString eventId = QStringLiteral("$switching");
+        ai->runForEvent(QStringLiteral("transcription"), kRoomA, eventId,
+                        { { QStringLiteral("mock"), QStringLiteral("slow") } });
+        QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("running"),
+                                  5000);
+
+        app.switchToAccount(kBob);
+        QTRY_VERIFY_WITH_TIMEOUT(!app.accountSwitching(), 5000);
+        QCOMPARE(aiState(ai, eventId), QStringLiteral("none"));
+        QTest::qWait(1500);
+        QCOMPARE(aiState(ai, eventId), QStringLiteral("none"));
+    }
+
+    void openingAnotherPaneKeepsTheRunningSource()
+    {
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        app.setCurrentRoomId(kRoomA);
+        auto *ai = aiForApp(app);
+        QVERIFY(ai);
+        ai->registerPreparer(Capability::Transcription,
+                             std::make_unique<ImmediatePreparer>());
+        QTRY_COMPARE_WITH_TIMEOUT(ai->availability(QStringLiteral("transcription")),
+                                  QStringLiteral("ready"), 5000);
+
+        const QString eventId = QStringLiteral("$open-pane");
+        ai->runForEvent(QStringLiteral("transcription"), kRoomA, eventId,
+                        { { QStringLiteral("mock"), QStringLiteral("slow") } });
+        QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("running"),
+                                  5000);
+
+        app.workspaces()->openInNewPane(kRoomB);
+        QTRY_COMPARE_WITH_TIMEOUT(app.panes()->rowCount(), 2, 3000);
+
+        QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("done"),
+                                  8000);
+        QCOMPARE(aiResult(ai, eventId).value(QStringLiteral("text")).toString(),
+                 QStringLiteral("mock transcript"));
+    }
+
+    void editInvalidatesAndALateSuccessCannotRestoreTheResult()
+    {
+        auto *controller = makeController();
+        const QString eventId = QStringLiteral("$edited");
+        controller->runForEvent(QStringLiteral("transcription"), kRoomA, eventId);
+        QTRY_COMPARE(aiState(controller, eventId), QStringLiteral("running"));
+        QCOMPARE(int(m_factory.runtime.runs.size()), 1);
+
+        controller->invalidateSource(kRoomA, eventId, false);
+        QCOMPARE(aiState(controller, eventId), QStringLiteral("failed"));
+        QCOMPARE(aiResult(controller, eventId)
+                     .value(QStringLiteral("errorId")).toString(),
+                 QStringLiteral("source_changed"));
+
+        m_factory.runtime.finishNext();
+        QCOMPARE(aiState(controller, eventId), QStringLiteral("failed"));
+        QCOMPARE(aiResult(controller, eventId)
+                     .value(QStringLiteral("errorId")).toString(),
+                 QStringLiteral("source_changed"));
+        QVERIFY(!aiResult(controller, eventId).contains(QStringLiteral("text")));
+    }
+
+    void redactionRemovesTheStoredResult()
+    {
+        auto *controller = makeController();
+        const QString eventId = QStringLiteral("$redacted");
+        controller->runForEvent(QStringLiteral("transcription"), kRoomA, eventId);
+        QTRY_COMPARE(aiState(controller, eventId), QStringLiteral("running"));
+        m_factory.runtime.finishNext();
+        QTRY_COMPARE(aiState(controller, eventId), QStringLiteral("done"));
+        QVERIFY(aiResult(controller, eventId).contains(QStringLiteral("text")));
+
+        controller->invalidateSource(kRoomA, eventId, true);
+        QCOMPARE(aiState(controller, eventId), QStringLiteral("none"));
+        QVERIFY(!aiResult(controller, eventId).contains(QStringLiteral("text")));
+    }
+
+    void lockClearsTheResultAndALateSuccessCannotRestoreIt()
+    {
+        auto *controller = makeController();
+        const QString eventId = QStringLiteral("$locked");
+        controller->runForEvent(QStringLiteral("transcription"), kRoomA, eventId);
+        QTRY_COMPARE(aiState(controller, eventId), QStringLiteral("running"));
+
+        controller->clearAll();
+        QCOMPARE(aiState(controller, eventId), QStringLiteral("none"));
+
+        m_factory.runtime.finishNext();
+        QCOMPARE(aiState(controller, eventId), QStringLiteral("none"));
+        QVERIFY(!aiResult(controller, eventId).contains(QStringLiteral("text")));
+    }
+
+    void disabledAiIsNotConstructedByLifecycleEvents()
+    {
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        QCOMPARE(int(app.findChildren<AiController *>().size()), 0);
+
+        auto *mock = app.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        Q_EMIT mock->eventEdited(kRoomA, QStringLiteral("$edited"));
+        Q_EMIT mock->eventRedacted(kRoomA, QStringLiteral("$redacted"));
+        Q_EMIT app.roomInfo()->roomLeft(kRoomA);
+        app.setCurrentRoomId(kRoomA);
+        app.setCurrentRoomId(kRoomB);
+        QCOMPARE(int(app.findChildren<AiController *>().size()), 0);
+
+        saveBob(app.settings());
+        app.switchToAccount(kBob);
+        QTRY_VERIFY_WITH_TIMEOUT(!app.accountSwitching(), 5000);
+        QCOMPARE(app.findChildren<AiController *>().size(), 0);
+
+        auto *lock = app.appLock();
+        QVERIFY(lock);
+        lock->setScryptLogNForTest(10);
+        QSignalSpy lockSpy(lock, &AppLockController::operationFinished);
+        lock->setPasscode(QStringLiteral("secret12"));
+        QVERIFY(lockSpy.wait(8000));
+        QVERIFY(lock->enabled());
+        lock->lockNow();
+        QVERIFY(lock->locked());
+        QCOMPARE(int(app.findChildren<AiController *>().size()), 0);
+    }
+};
+
+QTEST_MAIN(AiLifecycleTest)
+#include "AiLifecycleTest.moc"

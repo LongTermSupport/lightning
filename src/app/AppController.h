@@ -1245,6 +1245,9 @@ private:
     void onFocusedPaneChanged();
     ConversationPane *createExtraPane(const QString &paneId);
     void wireExtraPane(ConversationPane *pane);
+    void wireAiPane(ConversationPane *pane);
+    ConversationPane *paneForAiEvent(const QString &roomId,
+                                     const QString &eventId) const;
     bool masterMuteIsOn() const;
     void resetSessionNotificationState();
     QSet<QString> m_memberHydratedRooms;

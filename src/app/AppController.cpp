@@ -337,6 +337,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_primaryPane = std::make_unique<ConversationPane>(this);
     m_panes = std::make_unique<PaneManager>(this);
     m_panes->setPrimaryPane(m_primaryPane.get());
+    wireAiPane(m_primaryPane.get());
     m_panes->setClient(m_client.get());
     m_panes->setSettings(m_settings.get());
     m_panes->setAccountContextProvider(
@@ -3576,6 +3577,9 @@ AppController::~AppController()
         primaryPane()->timelineScroll()->disconnect(this);
     if (m_rtc)
         m_rtc->disconnect(this);
+    // Panes are QObject children and die after the AI member they would call.
+    for (ConversationPane *pane : findChildren<ConversationPane *>())
+        pane->disconnect(this);
 }
 
 bool AppController::notificationActionIsForCurrentAccount(
@@ -3649,7 +3653,48 @@ ConversationPane *AppController::createExtraPane(const QString &paneId)
     auto *pane = new ConversationPane(this);
     pane->setPaneId(paneId);
     wireExtraPane(pane);
+    wireAiPane(pane);
     return pane;
+}
+
+void AppController::wireAiPane(ConversationPane *pane)
+{
+    if (!pane)
+        return;
+    connect(pane, &ConversationPane::targetChanged, this, [this] {
+        if (m_ai)
+            m_ai->revalidateSources();
+    });
+    connect(pane, &QObject::destroyed, this, [this] {
+        if (m_ai)
+            m_ai->revalidateSources();
+    });
+}
+
+ConversationPane *AppController::paneForAiEvent(const QString &roomId,
+                                                const QString &eventId) const
+{
+    if (!m_panes || roomId.isEmpty())
+        return nullptr;
+    const auto hasEvent = [&eventId](ConversationPane *pane) {
+        ThreadController *thread = pane->thread();
+        return (thread && thread->active()
+                && !thread->model()->messageDetails(eventId).isEmpty())
+            || !pane->timeline()->messageDetails(eventId).isEmpty();
+    };
+    ConversationPane *focused = m_panes->focusedPane();
+    if (focused && focused->roomId() == roomId && hasEvent(focused))
+        return focused;
+    ConversationPane *fallback = nullptr;
+    for (ConversationPane *pane : m_panes->panes()) {
+        if (!pane || pane->roomId() != roomId)
+            continue;
+        if (hasEvent(pane))
+            return pane;
+        if (!fallback)
+            fallback = pane;
+    }
+    return fallback;
 }
 
 void AppController::wireExtraPane(ConversationPane *pane)
@@ -4332,23 +4377,44 @@ QObject *AppController::ai()
         context.ai = m_ai.get();
         context.modelFor = [this](const QString &roomId, const QString &eventId)
             -> TimelineModel * {
-            if (!m_panes)
+            ConversationPane *pane = paneForAiEvent(roomId, eventId);
+            if (!pane)
                 return nullptr;
-            const auto contains = [&eventId](TimelineModel *model) {
-                return model && !model->messageDetails(eventId).isEmpty();
-            };
-            for (ConversationPane *pane : m_panes->panes()) {
-                if (!pane || pane->roomId() != roomId)
-                    continue;
-                ThreadController *thread = pane->thread();
-                if (thread && thread->active() && contains(thread->model()))
-                    return thread->model();
-                if (contains(pane->timeline()))
-                    return pane->timeline();
-            }
-            return nullptr;
+            ThreadController *thread = pane->thread();
+            if (thread && thread->active()
+                && !thread->model()->messageDetails(eventId).isEmpty())
+                return thread->model();
+            return pane->timeline();
         };
         lightning::ai::registerAvailablePreparers(*m_ai, context);
+
+        m_ai->setSourceResolver(
+            [this](const QString &roomId, const QString &eventId) {
+                lightning::ai::SourceScope scope;
+                ConversationPane *pane = paneForAiEvent(roomId, eventId);
+                if (!pane || !m_panes)
+                    return scope;
+                const PaneSourceRef ref = m_panes->captureSource(pane->paneId());
+                scope.accountId = ref.accountUserId;
+                scope.accountGeneration = ref.generation;
+                scope.paneId = ref.paneId;
+                scope.roomId = ref.roomId;
+                scope.threadRootId = ref.threadRootId;
+                scope.composerGeneration = ref.composerGeneration;
+                return scope;
+            },
+            [this](const lightning::ai::SourceScope &scope) {
+                if (!m_panes)
+                    return false;
+                PaneSourceRef ref;
+                ref.accountUserId = scope.accountId;
+                ref.generation = scope.accountGeneration;
+                ref.paneId = scope.paneId;
+                ref.roomId = scope.roomId;
+                ref.threadRootId = scope.threadRootId;
+                ref.composerGeneration = scope.composerGeneration;
+                return m_panes->isCurrent(ref);
+            });
 
         if (m_client) {
             connect(m_client.get(), &MatrixClient::loggedOut, m_ai.get(), [this] {
@@ -4370,6 +4436,20 @@ QObject *AppController::ai()
                            const TimelineEvent &newEvent) {
                         if (m_ai)
                             m_ai->invalidateSource(roomId, newEvent.eventId, false);
+                    });
+        }
+        if (m_roomInfo) {
+            connect(m_roomInfo.get(), &RoomInfoController::roomLeft, m_ai.get(),
+                    [this](const QString &roomId) {
+                        if (m_ai)
+                            m_ai->invalidateRoom(roomId);
+                    });
+        }
+        if (m_appLock) {
+            connect(m_appLock.get(), &AppLockController::lockedChanged, m_ai.get(),
+                    [this] {
+                        if (m_ai && m_appLock && m_appLock->locked())
+                            m_ai->clearAll();
                     });
         }
     }
