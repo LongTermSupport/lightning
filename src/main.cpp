@@ -560,11 +560,13 @@ PreflightResult preflightParse(int argc, char *argv[])
                 "                       -DLIGHTNING_ENABLE_SCREENSHOT_DEMO=ON (never a\n"
                 "                       release build). See docs/screenshot-demo.md.\n"
                 "  --call-media-status  Probe the call media engines exactly as a\n"
-                "                       normal launch does and print the result, then\n"
-                "                       exit. Exit 0 only when the group-call (SFU)\n"
-                "                       engine is available. Names the first missing\n"
-                "                       GStreamer element when it is not. No network,\n"
-                "                       no GUI, no window.\n"
+                "                       normal launch does and print a separate\n"
+                "                       verdict for the 1:1 (legacy) and group-call\n"
+                "                       (SFU) lanes, then exit. Exit 0 only when\n"
+                "                       both lanes can start media. Names a lane as\n"
+                "                       not built, unsupported or missing a plugin.\n"
+                "                       This is a status probe, not a call result.\n"
+                "                       No network, no GUI, no window.\n"
                 "  --call-queue-selftest\n"
                 "                       Measure the voice-delay property directly: run\n"
                 "                       every queue this build's publish pipeline uses\n"
@@ -1670,6 +1672,154 @@ static int printImageFormatStatus()
     return 0;
 }
 
+enum class CallMediaLaneState {
+    Available,
+    MissingPlugin,
+    Unsupported,
+    NotBuilt,
+    RuntimeUnavailable,
+};
+
+struct CallMediaLaneStatus {
+    CallMediaLaneState state = CallMediaLaneState::NotBuilt;
+    QString detail;
+};
+
+static QString callMediaLaneStatusText(const CallMediaLaneStatus &lane)
+{
+    switch (lane.state) {
+    case CallMediaLaneState::Available:
+        return QStringLiteral("available");
+    case CallMediaLaneState::MissingPlugin:
+        return lane.detail.isEmpty()
+            ? QStringLiteral("unavailable (a required GStreamer plugin is "
+                             "missing)")
+            : QStringLiteral("unavailable (missing GStreamer element %1)")
+                  .arg(lane.detail);
+    case CallMediaLaneState::Unsupported:
+        return lane.detail.isEmpty()
+            ? QStringLiteral("unsupported on this platform")
+            : QStringLiteral("unsupported on this platform (%1)")
+                  .arg(lane.detail);
+    case CallMediaLaneState::NotBuilt:
+        return QStringLiteral("not built into this binary");
+    case CallMediaLaneState::RuntimeUnavailable:
+        return lane.detail.isEmpty()
+            ? QStringLiteral("unavailable (the media runtime did not "
+                             "initialise)")
+            : QStringLiteral("unavailable (%1)").arg(lane.detail);
+    }
+    return {};
+}
+
+static CallMediaLaneStatus callMediaLaneFromProbe(bool available,
+                                                  const QString &whyNot)
+{
+    if (available)
+        return {CallMediaLaneState::Available, {}};
+    const QString missing = QStringLiteral("missing_element");
+    if (whyNot.startsWith(missing)) {
+        QString name = whyNot.mid(missing.size());
+        if (name.startsWith(QLatin1Char(':'))
+            || name.startsWith(QLatin1Char('_')))
+            name.remove(0, 1);
+        return {CallMediaLaneState::MissingPlugin, name};
+    }
+    if (whyNot == QLatin1String("gstreamer_init_failed")) {
+        return {CallMediaLaneState::RuntimeUnavailable,
+                QStringLiteral("GStreamer did not initialise")};
+    }
+    return {CallMediaLaneState::RuntimeUnavailable, whyNot};
+}
+
+static QString callMediaVerdict(const CallMediaLaneStatus &oneToOne,
+                                const CallMediaLaneStatus &sfu)
+{
+    const bool legacy = oneToOne.state == CallMediaLaneState::Available;
+    const bool group = sfu.state == CallMediaLaneState::Available;
+    if (legacy && group)
+        return QStringLiteral("calls can be placed and answered.");
+    if (legacy) {
+        return QStringLiteral(
+                   "1:1 calls can start media; group calls cannot (%1). No "
+                   "call was placed.")
+            .arg(callMediaLaneStatusText(sfu));
+    }
+    if (group) {
+        return QStringLiteral(
+                   "group calls can start media; 1:1 calls cannot (%1). No "
+                   "call was placed.")
+            .arg(callMediaLaneStatusText(oneToOne));
+    }
+    return QStringLiteral(
+        "neither call lane can start media; no call was placed.");
+}
+
+// Test seam: the diagnostic tests force lane states without a media device.
+static bool parseCallMediaLaneOverride(const QString &value,
+                                       CallMediaLaneStatus *lane)
+{
+    if (value == QLatin1String("available")) {
+        *lane = {CallMediaLaneState::Available, {}};
+        return true;
+    }
+    if (value == QLatin1String("not_built")) {
+        *lane = {CallMediaLaneState::NotBuilt, {}};
+        return true;
+    }
+    if (value == QLatin1String("unsupported")) {
+        *lane = {CallMediaLaneState::Unsupported, {}};
+        return true;
+    }
+    const QString unsupported = QStringLiteral("unsupported:");
+    if (value.startsWith(unsupported)) {
+        *lane = {CallMediaLaneState::Unsupported,
+                 value.mid(unsupported.size())};
+        return true;
+    }
+    if (value == QLatin1String("missing_plugin")) {
+        *lane = {CallMediaLaneState::MissingPlugin, {}};
+        return true;
+    }
+    const QString missing = QStringLiteral("missing_plugin:");
+    if (value.startsWith(missing)) {
+        *lane = {CallMediaLaneState::MissingPlugin, value.mid(missing.size())};
+        return true;
+    }
+    if (value == QLatin1String("runtime_unavailable")) {
+        *lane = {CallMediaLaneState::RuntimeUnavailable, {}};
+        return true;
+    }
+    const QString runtime = QStringLiteral("runtime_unavailable:");
+    if (value.startsWith(runtime)) {
+        *lane = {CallMediaLaneState::RuntimeUnavailable,
+                 value.mid(runtime.size())};
+        return true;
+    }
+    return false;
+}
+
+static void applyCallMediaLaneTestSeam(CallMediaLaneStatus *oneToOne,
+                                       CallMediaLaneStatus *sfu)
+{
+    const QString seam =
+        qEnvironmentVariable("LIGHTNING_TEST_CALL_MEDIA_LANES");
+    if (seam.isEmpty())
+        return;
+    for (const QString &token :
+         seam.split(QLatin1Char(';'), Qt::SkipEmptyParts)) {
+        const int eq = token.indexOf(QLatin1Char('='));
+        if (eq <= 0)
+            continue;
+        const QString lane = token.left(eq).trimmed();
+        CallMediaLaneStatus *target = lane == QLatin1String("legacy")
+            ? oneToOne
+            : lane == QLatin1String("sfu") ? sfu : nullptr;
+        if (target)
+            parseCallMediaLaneOverride(token.mid(eq + 1).trimmed(), target);
+    }
+}
+
 #ifdef HAVE_LIGHTNING_WEBRTC
 static int printCallMediaStatus()
 {
@@ -1696,25 +1846,31 @@ static int printCallMediaStatus()
                 : scanner)
         << "\n";
     if (!inited) {
+        const CallMediaLaneStatus failed{
+            CallMediaLaneState::RuntimeUnavailable,
+            QStringLiteral("GStreamer did not initialise: ") + whyNot};
         out << "gstreamer: FAILED (" << whyNot << ")\n"
-            << "\nRESULT: calls will be refused by this build.\n";
+            << "1:1 call engine: " << callMediaLaneStatusText(failed) << "\n"
+            << "group call (SFU) engine: " << callMediaLaneStatusText(failed)
+            << "\n"
+            << "\nRESULT: " << callMediaVerdict(failed, failed) << "\n";
         return 1;
     }
     out << "gstreamer: initialised, " << lightning::gst::versionString()
         << "\n";
 
     QString oneToOneWhy;
-    const bool oneToOne = GstCallMediaBackend::runtimeAvailable(&oneToOneWhy);
-    out << "1:1 call engine: "
-        << (oneToOne ? QStringLiteral("available")
-                     : QStringLiteral("unavailable (%1)").arg(oneToOneWhy))
-        << "\n";
+    CallMediaLaneStatus oneToOne = callMediaLaneFromProbe(
+        GstCallMediaBackend::runtimeAvailable(&oneToOneWhy), oneToOneWhy);
 
     QString sfuWhy;
-    const bool sfu = SfuMediaEngine::runtimeAvailable(&sfuWhy);
-    out << "group call (SFU) engine: "
-        << (sfu ? QStringLiteral("available")
-                : QStringLiteral("unavailable (%1)").arg(sfuWhy))
+    CallMediaLaneStatus sfu = callMediaLaneFromProbe(
+        SfuMediaEngine::runtimeAvailable(&sfuWhy), sfuWhy);
+    applyCallMediaLaneTestSeam(&oneToOne, &sfu);
+    const bool sfuAvailable = sfu.state == CallMediaLaneState::Available;
+
+    out << "1:1 call engine: " << callMediaLaneStatusText(oneToOne) << "\n"
+        << "group call (SFU) engine: " << callMediaLaneStatusText(sfu)
         << "\n";
 
     {
@@ -1723,7 +1879,7 @@ static int printCallMediaStatus()
              {calls::noise::Mode::Off, calls::noise::Mode::WebRtc,
               calls::noise::Mode::RNNoise,
               calls::noise::Mode::DeepFilterNet}) {
-            const auto reason = calls::noise::availability(mode, sfu);
+            const auto reason = calls::noise::availability(mode, sfuAvailable);
             modes << QStringLiteral("%1=%2").arg(
                 QLatin1String(calls::noise::modeKey(mode)),
                 reason == calls::noise::Unavailable::None
@@ -1789,11 +1945,12 @@ static int printCallMediaStatus()
                lightning::shareaudio::systemExclusion())
         << "\n";
 
-    out << "\nRESULT: "
-        << (sfu ? QStringLiteral("calls can be placed and answered.")
-                : QStringLiteral("calls will be refused by this build."))
-        << "\n";
-    return sfu ? 0 : 1;
+    out << "\nRESULT: " << callMediaVerdict(oneToOne, sfu) << "\n"
+        << "STATUS PROBE: no call was placed; this only reports whether each "
+           "lane can start media. Runtime probes skipped: live capture, "
+           "playback and call setup.\n";
+    return oneToOne.state == CallMediaLaneState::Available && sfuAvailable ? 0
+                                                                          : 1;
 }
 #endif
 
@@ -1907,10 +2064,15 @@ int main(int argc, char *argv[])
         QCoreApplication probeApp(argc, argv);
         return printCallMediaStatus();
 #else
+        const CallMediaLaneStatus notBuilt{CallMediaLaneState::NotBuilt, {}};
         DiagnosticStream(stdout)
             << "call media engine built in: no\n"
-            << "\nRESULT: calls will be refused by this build "
-               "(configured without GStreamer).\n";
+            << "1:1 call engine: " << callMediaLaneStatusText(notBuilt) << "\n"
+            << "group call (SFU) engine: " << callMediaLaneStatusText(notBuilt)
+            << "\n"
+            << "\nRESULT: " << callMediaVerdict(notBuilt, notBuilt) << "\n"
+            << "STATUS PROBE: no call was placed; this build was configured "
+               "without GStreamer.\n";
         return 1;
 #endif
     }
