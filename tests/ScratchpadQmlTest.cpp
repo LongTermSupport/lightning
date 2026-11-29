@@ -106,9 +106,10 @@ private slots:
         QVERIFY(mock);
         const int sendsBefore = mock->property("roomTextSends").toInt();
 
-        QTest::keyClicks(m_window, QStringLiteral("unsent context"));
-        QTRY_COMPARE(pad->property("scratchpadText").toString(),
-                     QStringLiteral("unsent context"));
+        const QString typed = QStringLiteral("unsent context");
+        for (const QChar c : typed)
+            QTest::keyClick(m_window, c.toLatin1());
+        QTRY_COMPARE(pad->property("scratchpadText").toString(), typed);
 
         QTest::keyClick(m_window, Qt::Key_Return);
         const QString afterOne = input->property("text").toString();
