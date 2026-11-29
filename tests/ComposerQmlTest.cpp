@@ -750,6 +750,13 @@ private slots:
     {
         m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
         auto *composer = m_controller->composer();
+        auto *settings = m_controller->settings();
+        QVERIFY(settings);
+        const QString oldMode = settings->composerMode();
+        settings->setComposerMode(QStringLiteral("markdown"));
+        const auto restoreMode = qScopeGuard([&] {
+            settings->setComposerMode(oldMode);
+        });
         composer->clear();
         auto *mock = m_controller->findChild<MockMatrixClient *>();
         QVERIFY(mock);
@@ -760,12 +767,10 @@ private slots:
             QVERIFY(spy.wait(4000));
             QTest::qWait(50);
         }
-        if (auto *settings = m_controller->settings()) {
-            settings->saveSession(QStringLiteral("https://mock.local"),
-                                  QStringLiteral("@alice:mock.local"),
-                                  QStringLiteral("DEVICE"),
-                                  QStringLiteral("token-fixture"));
-        }
+        settings->saveSession(QStringLiteral("https://mock.local"),
+                              QStringLiteral("@alice:mock.local"),
+                              QStringLiteral("DEVICE"),
+                              QStringLiteral("token-fixture"));
         auto *snippets = qobject_cast<SnippetStore *>(m_controller->snippets());
         QVERIFY(snippets);
         const QString id = snippets->saveSnippet(
@@ -781,10 +786,6 @@ private slots:
         QVERIFY(input);
         QTRY_COMPARE(input->property("text").toString(),
                      QStringLiteral("existing text"));
-        input->setProperty("selectionStart", 0);
-        input->setProperty("selectionEnd", 0);
-        input->setProperty("cursorPosition", 0);
-        QTRY_COMPARE(input->property("cursorPosition").toInt(), 0);
 
         QObject *picker = m_root->findChild<QObject *>(
             QStringLiteral("snippetPicker"));
@@ -795,6 +796,11 @@ private slots:
         QCOMPARE(rows.size(), 1);
         picker->setProperty("selected", rows.first());
         QCoreApplication::processEvents();
+
+        input->setProperty("selectionStart", 0);
+        input->setProperty("selectionEnd", 0);
+        input->setProperty("cursorPosition", 0);
+        QTRY_COMPARE(input->property("cursorPosition").toInt(), 0);
         QSignalSpy sent(composer, &MessageComposer::ownMessageSent);
         QVERIFY(QMetaObject::invokeMethod(picker, "insertSnippet"));
         QTRY_VERIFY2(composer->text().startsWith(QStringLiteral("//me waves")),
