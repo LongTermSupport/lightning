@@ -827,6 +827,8 @@ set(APP_SOURCES
     src/models/UserLookup.cpp
     src/models/PaginationController.h
     src/models/PaginationController.cpp
+    src/models/ScrollAnchorStore.h
+    src/models/ScrollAnchorStore.cpp
     src/models/RoomExport.cpp
     src/models/RoomExportHtml.h
     src/models/RoomExportHtml.cpp
@@ -5401,6 +5403,8 @@ if(BUILD_TESTING)
         src/models/ContextController.cpp
         src/models/PaginationController.h
         src/models/PaginationController.cpp
+        src/models/ScrollAnchorStore.h
+        src/models/ScrollAnchorStore.cpp
         src/models/SlashCommands.h
         src/models/SlashCommands.cpp
         src/threads/ThreadManager.h
@@ -6256,6 +6260,8 @@ if(BUILD_TESTING)
         tests/PaginationControllerTest.cpp
         src/models/PaginationController.h
         src/models/PaginationController.cpp
+        src/models/ScrollAnchorStore.h
+        src/models/ScrollAnchorStore.cpp
         src/models/TimelineModel.h
         src/models/TimelineModel.cpp
         src/profile/UserProfileResolver.h

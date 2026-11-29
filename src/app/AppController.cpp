@@ -303,6 +303,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
             });
     m_allRooms->setDirectAvatarResolver(m_directAvatars.get());
     m_quickSwitcher = std::make_unique<QuickSwitcherModel>(this);
+    m_primaryAnchorStore = std::make_unique<ScrollAnchorStore>(this);
     m_timeline     = std::make_unique<TimelineModel>(this);
     connect(AppLocale::instance(), &AppLocale::changed,
             m_timeline.get(), &TimelineModel::retranslate);
@@ -2393,6 +2394,7 @@ true, ringSeconds, acceptOffered,
     m_spaceModeration->setClient(m_client.get());
     m_roomClosure->setClient(m_client.get());
     m_mediaBridge->setClient(m_client.get());
+    m_pagination->setAnchorStore(m_primaryAnchorStore.get());
     m_pagination->setClient(m_client.get());
     m_pagination->setTimelineModel(m_timeline.get());
     m_pagination->setAnchorFileResolver([this](const QString &userId) {

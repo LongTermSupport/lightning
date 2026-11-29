@@ -93,6 +93,7 @@
 #include "models/DirectAvatarResolver.h"
 #include "models/RoomListModel.h"
 #include "models/SpaceChannelModel.h"
+#include "models/ScrollAnchorStore.h"
 #include "models/TimelineModel.h"
 #include "app/PinnedMessagesController.h"
 #include "app/SavedMessagesController.h"
@@ -1466,6 +1467,8 @@ private:
     bool m_voicePrefetchOwned = false;
     bool m_voicePrefetchQueued = false;
     int m_voicePrefetchDrops = 0;
+    // The anchor store outlives the controller that flushes it.
+    std::unique_ptr<ScrollAnchorStore> m_primaryAnchorStore;
     std::unique_ptr<PaginationController> m_pagination;
     std::unique_ptr<ReadReceiptCoordinator> m_readReceipts;
     std::unique_ptr<LinkPreviewController> m_linkPreviews;
