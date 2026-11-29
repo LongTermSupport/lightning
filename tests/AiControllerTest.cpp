@@ -231,8 +231,7 @@ private:
 
     QVariantMap result(const QString &eventId, const char *capability) const
     {
-        return m_controller->result(QString::fromLatin1(eventId),
-                                    QString::fromLatin1(capability));
+        return m_controller->result(eventId, QString::fromLatin1(capability));
     }
 
 private Q_SLOTS:
