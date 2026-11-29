@@ -511,15 +511,15 @@ CallSignal freshInvite(const QString &callId,
     return s;
 }
 
-QByteArray callEndedSignature()
+QMetaMethod callEndedMethod()
 {
     const QMetaObject &meta = CallController::staticMetaObject;
-    for (int i = meta.methodOffset(); i < meta.methodCount(); ++i) {
+    for (int i = 0; i < meta.methodCount(); ++i) {
         const QMetaMethod method = meta.method(i);
         if (QByteArray(method.name()) == "callEnded")
-            return QByteArray(method.methodSignature());
+            return method;
     }
-    return QByteArrayLiteral("callEnded()");
+    return QMetaMethod();
 }
 
 CallSignal peerCallSignal(CallSignal::Kind kind, const QString &callId,
@@ -9660,7 +9660,7 @@ false);
         CallController calls;
         calls.setClient(&client);
         calls.setMediaBackend(&media);
-        QSignalSpy terminal(&calls, callEndedSignature());
+        QSignalSpy terminal(&calls, callEndedMethod());
         QSignalSpy incoming(&calls, &CallController::incomingCallEnded);
 
         using C = CallController;
@@ -9837,7 +9837,7 @@ false);
         CallController calls;
         calls.setClient(&client);
         calls.setMediaBackend(&media);
-        QSignalSpy terminal(&calls, callEndedSignature());
+        QSignalSpy terminal(&calls, callEndedMethod());
         QSignalSpy incoming(&calls, &CallController::incomingCallEnded);
 
         QVERIFY(calls.placeCallWithOffer(QStringLiteral("!r:x"),
@@ -9886,7 +9886,7 @@ false);
         RecordingCallClient client;
         CallController calls;
         calls.setClient(&client);
-        QSignalSpy terminal(&calls, callEndedSignature());
+        QSignalSpy terminal(&calls, callEndedMethod());
         QSignalSpy incoming(&calls, &CallController::incomingCallEnded);
 
         const CallSignal invite = freshInvite(QStringLiteral("missed-1"));
