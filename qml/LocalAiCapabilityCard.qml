@@ -123,7 +123,6 @@ Rectangle {
             model: root.modelList
             delegate: ColumnLayout {
                 id: modelRow
-                required property var modelData
                 Layout.fillWidth: true
                 spacing: AppTheme.spacing4
                 objectName: "localAiModelRow_" + modelData.id

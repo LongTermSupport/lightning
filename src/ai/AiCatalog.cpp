@@ -55,18 +55,36 @@ AiCatalog::AiCatalog()
     const bool allowMock =
         qEnvironmentVariable("LIGHTNING_AI_ALLOW_MOCK") == QLatin1String("1");
 
-    QStringList files = QDir(QString::fromLatin1(kCatalogDir))
+    QString directory = QString::fromLatin1(kCatalogDir);
+    QStringList files = QDir(directory)
                             .entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name);
-    if (allowMock && !files.contains(QStringLiteral("catalog-mock.json"))
-        && QFile::exists(QString::fromLatin1(kMockCatalog))) {
-        files.append(QStringLiteral("catalog-mock.json"));
+#ifdef LIGHTNING_AI_TEST_CATALOG_DIR
+    if (files.isEmpty()) {
+        directory = QStringLiteral(LIGHTNING_AI_TEST_CATALOG_DIR);
+        files = QDir(directory)
+                    .entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name);
+    }
+#endif
+    QString mockPath = QString::fromLatin1(kMockCatalog);
+#ifdef LIGHTNING_AI_TEST_MOCK_CATALOG
+    if (!QFile::exists(mockPath))
+        mockPath = QStringLiteral(LIGHTNING_AI_TEST_MOCK_CATALOG);
+#endif
+    QStringList scan = files;
+    if (allowMock && !scan.contains(QStringLiteral("catalog-mock.json"))
+        && QFile::exists(mockPath)) {
+        scan.append(QStringLiteral("catalog-mock.json"));
     }
 
-    for (const QString &name : files) {
+    for (const QString &name : scan) {
         if (name == QLatin1String("catalog-mock.json") && !allowMock)
             continue;
 
-        QFile file(QString::fromLatin1(kCatalogDir) + QLatin1Char('/') + name);
+        const QString path = (name == QLatin1String("catalog-mock.json")
+                              && !files.contains(name))
+            ? mockPath
+            : directory + QLatin1Char('/') + name;
+        QFile file(path);
         if (!file.open(QIODevice::ReadOnly)) {
             qCWarning(lightningAi) << "catalog file unreadable";
             continue;

@@ -118,10 +118,8 @@ Rectangle {
                 model: root.segments
                 delegate: AppButton {
                     id: segmentButton
-                    required property var modelData
-                    required property int index
                     Layout.fillWidth: true
-                    objectName: "localAiSegment_" + segmentButton.index
+                    objectName: "localAiSegment_" + index
                     kind: "ghost"
                     text: modelData.text || qsTr("Segment %1").arg(index + 1)
                     Accessible.name: modelData.text || text

@@ -1810,6 +1810,14 @@ endfunction()
 # recompiling all of APP_LIB_SOURCES per target. Linking the generated
 # ...plugin target is what runs the static QML module's type registration.
 function(lightning_configure_qml_test target)
+    # The catalog resource is compiled into lightning-app-testlib, and a static
+    # library's resource is only initialised through a referenced symbol; the
+    # test binaries read the same files from the source tree instead.
+    if(LIGHTNING_ENABLE_LOCAL_AI)
+        target_compile_definitions(${target} PRIVATE
+            LIGHTNING_AI_TEST_CATALOG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/ai/catalog"
+            LIGHTNING_AI_TEST_MOCK_CATALOG="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/ai/catalog-mock.json")
+    endif()
     # qmlimportscanner runs serially at configure time for every QML-linking
     # executable and dominated configure time. It only matters for static Qt
     # plugins; with a shared Qt, tests resolve plugins at runtime, and the
