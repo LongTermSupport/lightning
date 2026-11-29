@@ -504,6 +504,94 @@ Popup {
             visible: root.hasActiveAccount
         }
 
+        ColumnLayout {
+            id: workspaceSection
+            objectName: "accountWorkspaceSection"
+            Layout.fillWidth: true
+            spacing: 0
+            visible: root.hasActiveAccount && !!app.workspaces
+
+            MenuSectionLabel {
+                Layout.fillWidth: true
+                text: qsTr("Workspaces")
+            }
+            Repeater {
+                model: app.workspaces ? app.workspaces.workspaces : []
+                delegate: AppMenuItem {
+                    objectName: "accountWorkspaceRow_" + modelData.id
+                    Layout.fillWidth: true
+                    text: modelData.name
+                    checkable: true
+                    checked: modelData.active
+                    onTriggered: {
+                        root.close()
+                        app.workspaces.switchWorkspace(modelData.id)
+                    }
+                }
+            }
+            AppMenuSeparator { Layout.fillWidth: true }
+            AppMenuItem {
+                objectName: "accountWorkspaceNew"
+                Layout.fillWidth: true
+                iconName: "add"
+                text: qsTr("New workspace")
+                onTriggered: {
+                    root.close()
+                    app.workspaces.createWorkspace("")
+                }
+            }
+            AppMenuItem {
+                objectName: "accountWorkspaceRename"
+                Layout.fillWidth: true
+                iconName: "edit_square"
+                text: qsTr("Rename workspace…")
+                onTriggered: {
+                    const id = app.workspaces.activeWorkspaceId
+                    const list = app.workspaces.workspaces
+                    let name = ""
+                    for (let i = 0; i < list.length; ++i) {
+                        if (list[i].id === id) {
+                            name = list[i].name
+                            break
+                        }
+                    }
+                    root.close()
+                    workspaceNameDialog.openFor(id, name)
+                }
+            }
+            AppMenuItem {
+                objectName: "accountWorkspaceDuplicate"
+                Layout.fillWidth: true
+                iconName: "content_copy"
+                text: qsTr("Duplicate workspace")
+                onTriggered: {
+                    root.close()
+                    app.workspaces.duplicateWorkspace(
+                        app.workspaces.activeWorkspaceId)
+                }
+            }
+            AppMenuItem {
+                objectName: "accountWorkspaceDelete"
+                Layout.fillWidth: true
+                enabled: app.workspaces && app.workspaces.workspaces.length > 1
+                iconName: "delete"
+                text: qsTr("Delete workspace…")
+                onTriggered: {
+                    const id = app.workspaces.activeWorkspaceId
+                    const list = app.workspaces.workspaces
+                    let name = ""
+                    for (let i = 0; i < list.length; ++i) {
+                        if (list[i].id === id) {
+                            name = list[i].name
+                            break
+                        }
+                    }
+                    root.close()
+                    workspaceDeleteDialog.openFor(id, name)
+                }
+            }
+        }
+
         // The look of the app needs no account, so its row stays when none is
         // attached (seen on the mock, 2026-10-07: the menu was header, Add,
         // Settings, Sign out and nothing else). The account's own rows need one.
@@ -577,6 +665,16 @@ Popup {
     }
 
     StatusDialog { id: statusDialog }
+    WorkspaceNameDialog {
+        id: workspaceNameDialog
+        objectName: "workspaceNameDialog"
+        parent: Overlay.overlay
+    }
+    WorkspaceDeleteDialog {
+        id: workspaceDeleteDialog
+        objectName: "workspaceDeleteDialog"
+        parent: Overlay.overlay
+    }
 
     Dialog {
         id: removeConfirm
