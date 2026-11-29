@@ -208,6 +208,18 @@ Q_SIGNALS:
                                 int height);
     void playableSizeLearned(const QString &mediaKey, qint64 bytes);
 
+    // The exact name and file the user approved for replacement when a save
+    // started; a leaf, parent or identity change makes it a fresh conflict.
+    struct SaveApproval
+    {
+        bool replace = false;
+        QString parentPath;
+        QString leaf;
+        qint64 size = 0;
+        qint64 modifiedMs = 0;
+        qint64 changedMs = 0;
+    };
+
 private Q_SLOTS:
     void onMediaReady(quint64 opId, const QString &mediaKey, int kind,
                       const QByteArray &bytes, const QString &mimetype,
@@ -229,7 +241,7 @@ private:
         bool saveRequest = false;
         QUrl saveDestination;
         bool saveUniquify = false;
-        bool saveReplaceExisting = false;
+        SaveApproval saveApproval;
         bool starRequest = false;
         bool speculative = false;
         int timeoutClass = 0;
@@ -271,7 +283,7 @@ private:
     static QString sanitizedFileName(const QString &name);
     void writeSaveFile(const QUrl &destination, const QByteArray &bytes,
                        const QString &mediaKey, bool uniquify,
-                       bool replaceExisting);
+                       const SaveApproval &approval);
 public:
     enum class SaveWriteOutcome { Saved, FolderUnavailable, NotWritable, WriteFailed, Cancelled };
 private:

@@ -311,11 +311,18 @@ void DownloadsController::setSettings(SettingsManager *settings)
         disconnect(m_settings, nullptr, this, nullptr);
     m_settings = settings;
     m_restored = false;
+    m_accountKey = m_settings ? m_settings->activeAccountUserId() : QString();
+    m_sessionGeneration = 0;
     if (m_settings) {
         connect(m_settings, &SettingsManager::alwaysAskWhereToSaveChanged,
                 this, &DownloadsController::configurationChanged);
         connect(m_settings, &SettingsManager::downloadFolderChanged, this,
                 &DownloadsController::configurationChanged);
+        connect(m_settings, &SettingsManager::sessionChanged, this, [this] {
+            ++m_sessionGeneration;
+            m_accountKey =
+                m_settings ? m_settings->activeAccountUserId() : QString();
+        });
     }
     restorePending();
     Q_EMIT configurationChanged();
@@ -329,8 +336,13 @@ void DownloadsController::persistPending()
     for (const Item &item : m_items) {
         if (item.state == State::Done)
             continue;
+        // A switch has already moved the account-scoped key; never write the
+        // previous account's list into the new account's slot.
+        if (item.accountKey != m_accountKey)
+            return;
         QJsonObject entry;
         entry.insert(QStringLiteral("mediaKey"), item.mediaKey);
+        entry.insert(QStringLiteral("account"), item.accountKey);
         entry.insert(QStringLiteral("rawName"), item.rawName);
         entry.insert(QStringLiteral("mime"), item.mime);
         entry.insert(QStringLiteral("asked"), item.asked);
@@ -376,8 +388,13 @@ void DownloadsController::restorePending()
         item.mediaKey = mediaKey;
         item.rawName = entry.value(QStringLiteral("rawName")).toString();
         item.mime = entry.value(QStringLiteral("mime")).toString();
+        const QString account =
+            entry.value(QStringLiteral("account")).toString();
+        if (!account.isEmpty() && account != m_accountKey)
+            continue;
         item.asked = entry.value(QStringLiteral("asked")).toBool();
         item.fileName = entry.value(QStringLiteral("fileName")).toString();
+        item.accountKey = m_accountKey;
         item.state = State::Failed;
         const bool wasSaving =
             entry.value(QStringLiteral("state")).toString()
@@ -483,10 +500,16 @@ void DownloadsController::startAsking(const QString &mediaKey,
     if (!folder.isEmpty() && QFileInfo(folder).isDir())
         request.folder = QUrl::fromLocalFile(folder);
     QPointer<DownloadsController> self(this);
-    m_chooser->open(request, [self, mediaKey, rawName, mime, extension](
-                                 bool accepted, const QList<QUrl> &urls,
-                                 const QString &) {
-        if (!self || !accepted || urls.isEmpty() || !self->m_bridge)
+    const QString account = m_accountKey;
+    const quint64 generation = m_sessionGeneration;
+    m_chooser->open(request, [self, mediaKey, rawName, mime, extension, account,
+                              generation](bool accepted, const QList<QUrl> &urls,
+                                          const QString &) {
+        // The dialog outlived a session or account change: the request belongs
+        // to the previous account and must not reach this one.
+        if (!self || !accepted || urls.isEmpty() || !self->m_bridge
+            || self->m_sessionGeneration != generation
+            || self->m_accountKey != account)
             return;
         const QUrl chosen = urls.constFirst();
         if (!chosen.isLocalFile()) {
@@ -533,6 +556,7 @@ int DownloadsController::addItem(const QString &mediaKey, const QString &rawName
     item.mime = mime;
     item.asked = asked;
     item.fileName = fileName;
+    item.accountKey = m_accountKey;
     m_items.append(item);
     persistPending();
     Q_EMIT itemsChanged();

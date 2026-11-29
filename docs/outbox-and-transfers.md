@@ -85,4 +85,12 @@ they appear as failed with "Interrupted when Lightning closed. Retrying starts
 the download from the beginning." and Retry makes a new fetch from the start.
 A Save As whose chosen name did not exist when the dialog closed is written
 under a free numbered sibling if another file takes that name before the
-write; an existing file the user chose to replace is replaced atomically.
+write; an existing file the user chose to replace is replaced atomically only
+while its leaf, parent and size/modification/change times still match the file
+approved in the dialog. A changed leaf (including a sniffed extension), parent
+or file identity is a fresh conflict and never overwrites. Publication uses an
+atomic create-if-absent primitive (hard link, or a no-replace move on Windows)
+with no copy fallback; a destination without one fails rather than risk a
+partial or symlink-followed write. A save dialog answered after a session or
+account change is dropped before any item, fetch or settings write, and
+pending descriptors are stored only under the account that started them.

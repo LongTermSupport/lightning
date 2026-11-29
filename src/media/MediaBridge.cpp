@@ -31,8 +31,15 @@
 #include <QUuid>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstring>
 #include <utility>
+
+#if defined(Q_OS_UNIX)
+#include <unistd.h>
+#elif defined(Q_OS_WIN)
+#include <windows.h>
+#endif
 
 Q_LOGGING_CATEGORY(lcMedia, "lightning.media")
 
@@ -1728,7 +1735,7 @@ void MediaBridge::onMediaReady(quint64 opId, const QString &mediaKey, int kind,
 
     if (request.saveRequest) {
         writeSaveFile(request.saveDestination, bytes, request.mediaKey,
-                      request.saveUniquify, request.saveReplaceExisting);
+                      request.saveUniquify, request.saveApproval);
         return;
     }
     if (request.starRequest) {
@@ -2305,13 +2312,20 @@ void MediaBridge::startSave(const QString &mediaKey, const QUrl &destination,
         Q_EMIT saveFinished(false, tr("No destination selected."), mediaKey);
         return;
     }
-    // Whether the user chose to replace a file that existed when the dialog
-    // closed; a file that appears at that name later is unrelated to the save.
-    const bool replaceExisting =
-        !uniquify && QFileInfo(destination.toLocalFile()).exists();
+    SaveApproval approval;
+    const QFileInfo approved(destination.toLocalFile());
+    approval.leaf = sanitizedFileName(approved.fileName());
+    approval.parentPath =
+        QFileInfo(approved.absolutePath()).canonicalFilePath();
+    approval.replace = !uniquify && approved.exists();
+    if (approval.replace) {
+        approval.size = approved.size();
+        approval.modifiedMs = approved.lastModified().toMSecsSinceEpoch();
+        approval.changedMs = approved.metadataChangeTime().toMSecsSinceEpoch();
+    }
     const QByteArray cached = cachedBytes(fullContentCacheKey(mediaKey));
     if (!cached.isEmpty()) {
-        writeSaveFile(destination, cached, mediaKey, uniquify, replaceExisting);
+        writeSaveFile(destination, cached, mediaKey, uniquify, approval);
         return;
     }
     Pending request;
@@ -2322,7 +2336,7 @@ void MediaBridge::startSave(const QString &mediaKey, const QUrl &destination,
     request.saveRequest = true;
     request.saveDestination = destination;
     request.saveUniquify = uniquify;
-    request.saveReplaceExisting = replaceExisting;
+    request.saveApproval = approval;
     request.timeoutClass = 2;
     request.priority = 0;
     m_activeSaves.append({mediaKey,
@@ -2481,6 +2495,32 @@ struct SaveWriteResult
     QString path;
 };
 
+enum class SavePublish { Done, NameTaken, Unsupported, Failed };
+
+SavePublish publishSaveNoReplace(const QString &tempPath, const QString &target)
+{
+#if defined(Q_OS_WIN)
+    if (::MoveFileW(reinterpret_cast<LPCWSTR>(tempPath.utf16()),
+                    reinterpret_cast<LPCWSTR>(target.utf16())))
+        return SavePublish::Done;
+    const DWORD error = ::GetLastError();
+    if (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS)
+        return SavePublish::NameTaken;
+    return SavePublish::Failed;
+#else
+    // A hard link is an atomic create-if-absent; there is no copy fallback,
+    // which could publish through a symlink or leave a partial destination.
+    if (::link(QFile::encodeName(tempPath).constData(),
+               QFile::encodeName(target).constData()) == 0)
+        return SavePublish::Done;
+    if (errno == EEXIST)
+        return SavePublish::NameTaken;
+    if (errno == EPERM || errno == EOPNOTSUPP)
+        return SavePublish::Unsupported;
+    return SavePublish::Failed;
+#endif
+}
+
 SaveWriteResult writeSaveFileNoReplace(const QDir &parent, const QString &leaf,
                                        const QByteArray &bytes,
                                        const std::atomic<bool> &cancelled)
@@ -2502,22 +2542,22 @@ SaveWriteResult writeSaveFileNoReplace(const QDir &parent, const QString &leaf,
         return result(Outcome::WriteFailed);
     }
     temp.close();
-    if (cancelled.load()) {
-        QFile::remove(tempPath);
-        return result(Outcome::Cancelled);
-    }
     for (int n = 0; n < 1000; ++n) {
         const QString candidate =
             parent.filePath(savenaming::numberedName(leaf, n));
         if (QFileInfo::exists(candidate))
             continue;
-        // QFile::rename refuses an existing destination; it is the atomic
-        // create-if-absent publish.
-        if (QFile::rename(tempPath, candidate)) {
+        if (cancelled.load()) {
+            QFile::remove(tempPath);
+            return result(Outcome::Cancelled);
+        }
+        const SavePublish published = publishSaveNoReplace(tempPath, candidate);
+        if (published == SavePublish::Done) {
+            QFile::remove(tempPath);
             savenaming::markAsDownloaded(candidate);
             return result(Outcome::Saved, QFileInfo(candidate).absoluteFilePath());
         }
-        if (QFileInfo::exists(candidate))
+        if (published == SavePublish::NameTaken)
             continue;
         QFile::remove(tempPath);
         return result(Outcome::NotWritable);
@@ -2528,7 +2568,7 @@ SaveWriteResult writeSaveFileNoReplace(const QDir &parent, const QString &leaf,
 
 SaveWriteResult writeSaveFileBlocking(const QString &folder, const QString &leaf,
                                       const QByteArray &bytes, bool uniquify,
-                                      bool replaceExisting,
+                                      const MediaBridge::SaveApproval &approval,
                                       const std::atomic<bool> &cancelled)
 {
     stalltrace::noteGuiWork("media-save", bytes.size());
@@ -2540,12 +2580,20 @@ SaveWriteResult writeSaveFileBlocking(const QString &folder, const QString &leaf
     if (parentPath.isEmpty() || !QFileInfo(parentPath).isDir())
         return result(Outcome::FolderUnavailable);
     const QDir parent(parentPath);
-    if (uniquify || !replaceExisting)
+    bool replace = approval.replace && leaf == approval.leaf
+        && parentPath == approval.parentPath;
+    if (replace) {
+        const QFileInfo current(parent.filePath(leaf));
+        replace = current.exists() && current.size() == approval.size
+            && current.lastModified().toMSecsSinceEpoch() == approval.modifiedMs
+            && current.metadataChangeTime().toMSecsSinceEpoch()
+                == approval.changedMs;
+    }
+    if (uniquify || !replace)
         return writeSaveFileNoReplace(parent, leaf, bytes, cancelled);
-    // The user chose to replace a file that existed when the dialog closed.
-    // QSaveFile writes a hidden sibling and renames it into place, so the
-    // destination only ever holds complete bytes; direct-write fallback would
-    // write into the destination itself and leave a partial file on failure.
+    // The user approved replacing exactly this file; QSaveFile writes a hidden
+    // sibling and renames it into place, so the destination only ever holds
+    // complete bytes; direct-write fallback would write into it.
     const QString target = parent.filePath(leaf);
     QSaveFile file(target);
     if (!file.open(QIODevice::WriteOnly))
@@ -2568,7 +2616,7 @@ SaveWriteResult writeSaveFileBlocking(const QString &folder, const QString &leaf
 
 void MediaBridge::writeSaveFile(const QUrl &destination, const QByteArray &bytes,
                                 const QString &mediaKey, bool uniquify,
-                                bool replaceExisting)
+                                const SaveApproval &approval)
 {
     const QFileInfo chosen(destination.toLocalFile());
     const QString folder = chosen.absolutePath();
@@ -2585,12 +2633,12 @@ void MediaBridge::writeSaveFile(const QUrl &destination, const QByteArray &bytes
     m_saveWrites.insert(serial, {mediaKey, cancelled});
     QPointer<MediaBridge> self(this);
     QThreadPool::globalInstance()->start(
-        [self, folder, leaf, bytes, uniquify, replaceExisting, cancelled,
-         serial, hook = m_saveWriteHook] {
+        [self, folder, leaf, bytes, uniquify, approval, cancelled, serial,
+         hook = m_saveWriteHook] {
             if (hook)
                 hook();
             const SaveWriteResult result = writeSaveFileBlocking(
-                folder, leaf, bytes, uniquify, replaceExisting, *cancelled);
+                folder, leaf, bytes, uniquify, approval, *cancelled);
             if (!self)
                 return;
             QMetaObject::invokeMethod(

@@ -1009,6 +1009,53 @@ private Q_SLOTS:
         QTRY_VERIFY(QFileInfo::exists(dir.path() + QStringLiteral("/Q3.pdf")));
     }
 
+    void aChooserAnsweredAfterAnAccountSwitchWritesNothing()
+    {
+        QTemporaryDir dir;
+        Fixture f(dir.path(), {}, true);
+        QVERIFY(f.settings->saveSession(QStringLiteral("https://one.example"),
+                                        QStringLiteral("@a:one.example"),
+                                        QStringLiteral("ADEV"),
+                                        QStringLiteral("token-a")));
+        QVERIFY(f.settings->saveSession(QStringLiteral("https://two.example"),
+                                        QStringLiteral("@b:two.example"),
+                                        QStringLiteral("BDEV"),
+                                        QStringLiteral("token-b")));
+        f.settings->setAccountScopedValue(kPendingDownloads,
+                                          QStringLiteral("keep-b"));
+        f.settings->setActiveAccountUserId(QStringLiteral("@a:one.example"));
+        QCOMPARE(f.settings->activeAccountUserId(),
+                 QStringLiteral("@a:one.example"));
+
+        QList<QPair<int, QVariantMap>> asked;
+        QObject::connect(f.chooser.get(), &FileChooser::inAppRequested,
+                         f.chooser.get(),
+                         [&](int id, const QVariantMap &request) {
+                             asked.append({id, request});
+                         });
+        f.downloads->saveAs(QStringLiteral("$doc"),
+                            QStringLiteral("notes.txt"),
+                            QStringLiteral("text/plain"));
+        QTRY_COMPARE(asked.size(), 1);
+
+        f.settings->setActiveAccountUserId(QStringLiteral("@b:two.example"));
+        QCOMPARE(f.settings->activeAccountUserId(),
+                 QStringLiteral("@b:two.example"));
+        f.downloads->clear();
+
+        const QUrl chosen =
+            QUrl::fromLocalFile(dir.path() + QStringLiteral("/Q3.txt"));
+        f.chooser->answerInApp(asked.at(0).first, true, {chosen}, QString());
+        QTest::qWait(50);
+        QVERIFY(f.client.fetches.isEmpty());
+        QVERIFY(f.downloads->items().isEmpty());
+        QCOMPARE(f.settings
+                     ->accountScopedValue(kPendingDownloads, QString())
+                     .toString(),
+                 QStringLiteral("keep-b"));
+        QVERIFY(!QFileInfo::exists(chosen.toLocalFile()));
+    }
+
     void saveAsAlwaysAsksEvenWhenDownloadWouldNot()
     {
         QTemporaryDir dir;

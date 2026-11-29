@@ -100,6 +100,7 @@ private:
         QString mime;
         bool asked = false;
         QString fileName;
+        QString accountKey;
         QString path;
         QString hostPath;
         State state = State::Saving;
@@ -137,6 +138,8 @@ private:
     Sandbox m_sandbox;
     bool m_sandboxBlocks = false;
     QList<Item> m_items;
+    QString m_accountKey;
+    quint64 m_sessionGeneration = 0;
     bool m_restored = false;
     int m_nextId = 1;
 };
