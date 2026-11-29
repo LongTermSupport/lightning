@@ -111,17 +111,13 @@ class MessageRowA11yQmlTest : public QObject
         QQuickItem *root = nullptr;
     };
 
-    std::unique_ptr<AppController> buildController()
+    static bool login(AppController &controller)
     {
-        auto controller = std::make_unique<AppController>(
-            AppController::MockBackend);
-        QSignalSpy loggedIn(controller->auth(), &AuthManager::loginSucceeded);
-        controller->auth()->login(QStringLiteral("https://mock.local"),
-                                  QStringLiteral("alice"),
-                                  QStringLiteral("unused"));
-        QVERIFY(loggedIn.wait(kSignalTimeoutMs));
-        controller->settings()->setClockFormat(2); // 24h: "HH:mm"
-        return controller;
+        QSignalSpy loggedIn(controller.auth(), &AuthManager::loginSucceeded);
+        controller.auth()->login(QStringLiteral("https://mock.local"),
+                                 QStringLiteral("alice"),
+                                 QStringLiteral("unused"));
+        return loggedIn.wait(kSignalTimeoutMs);
     }
 
     // Builds the real delegate against the fixture, as the timeline's rows
@@ -192,8 +188,10 @@ private slots:
 
     void theRowReadsAuthorTimeContentStatusInOrder()
     {
-        auto controller = buildController();
-        QVERIFY(controller);
+        auto controller = std::make_unique<AppController>(
+            AppController::MockBackend);
+        QVERIFY(login(*controller));
+        controller->settings()->setClockFormat(2); // 24h: "HH:mm"
         QVariantMap f = baseFixture();
         const QString body =
             QStringLiteral("Legal review at noon, see the brief");
@@ -217,6 +215,7 @@ private slots:
                  qPrintable(QStringLiteral("row name must carry the time: %1")
                                 .arg(name)));
         const qsizetype authorAt = name.indexOf(QStringLiteral("Alice"));
+        const qsizetype timeAt = name.indexOf(time);
         const qsizetype bodyAt = name.indexOf(body);
         QVERIFY2(authorAt >= 0 && timeAt > authorAt && bodyAt > timeAt,
                  qPrintable(QStringLiteral("reading order must be author, "
@@ -231,8 +230,10 @@ private slots:
 
     void aMediaRowNamesTheKindAndTheFileNotAnEmptyBody()
     {
-        auto controller = buildController();
-        QVERIFY(controller);
+        auto controller = std::make_unique<AppController>(
+            AppController::MockBackend);
+        QVERIFY(login(*controller));
+        controller->settings()->setClockFormat(2);
         QVariantMap f = baseFixture();
         f.insert(QStringLiteral("body"), QString{});
         f.insert(QStringLiteral("isImage"), true);
@@ -251,8 +252,10 @@ private slots:
 
     void aFailedOwnMessageSaysSo()
     {
-        auto controller = buildController();
-        QVERIFY(controller);
+        auto controller = std::make_unique<AppController>(
+            AppController::MockBackend);
+        QVERIFY(login(*controller));
+        controller->settings()->setClockFormat(2);
         QVariantMap f = baseFixture();
         f.insert(QStringLiteral("isOwn"), true);
         f.insert(QStringLiteral("status"), 2);
@@ -266,8 +269,10 @@ private slots:
 
     void aSendingOwnMessageSaysSo()
     {
-        auto controller = buildController();
-        QVERIFY(controller);
+        auto controller = std::make_unique<AppController>(
+            AppController::MockBackend);
+        QVERIFY(login(*controller));
+        controller->settings()->setClockFormat(2);
         QVariantMap f = baseFixture();
         f.insert(QStringLiteral("isOwn"), true);
         f.insert(QStringLiteral("status"), 1);
@@ -280,8 +285,10 @@ private slots:
 
     void aVirtualRowExposesNoName()
     {
-        auto controller = buildController();
-        QVERIFY(controller);
+        auto controller = std::make_unique<AppController>(
+            AppController::MockBackend);
+        QVERIFY(login(*controller));
+        controller->settings()->setClockFormat(2);
         QVariantMap f = baseFixture();
         f.insert(QStringLiteral("isVirtual"), true);
         Row row;
@@ -292,8 +299,10 @@ private slots:
 
     void keyboardSelectionAnnouncesTheRowName()
     {
-        auto controller = buildController();
-        QVERIFY(controller);
+        auto controller = std::make_unique<AppController>(
+            AppController::MockBackend);
+        QVERIFY(login(*controller));
+        controller->settings()->setClockFormat(2);
         QVariantMap f = baseFixture();
         const QString body = QStringLiteral("announce me");
         f.insert(QStringLiteral("body"), body);

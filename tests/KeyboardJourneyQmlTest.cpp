@@ -6,6 +6,10 @@
 #include <QtTest/QtTest>
 #include <QGuiApplication>
 
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickWindow>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 
@@ -48,7 +52,7 @@ class KeyboardJourneyQmlTest : public QObject
 
     QTemporaryDir m_home;
     AppController *m_controller = nullptr;
-    QQmlEngine *m_engine = nullptr;
+    QQmlApplicationEngine *m_engine = nullptr;
     QQuickWindow *m_window = nullptr;
 
     QQuickItem *item(const char *name) const
@@ -101,11 +105,12 @@ class KeyboardJourneyQmlTest : public QObject
         QObject *s = switcher();
         QVERIFY(s);
         QTRY_VERIFY(s->property("opened").toBool());
-        QTRY_VERIFY(item("quickSwitcherField")->hasActiveFocus());
+        QTRY_VERIFY(item("quickSwitcherField")
+                    && item("quickSwitcherField")->hasActiveFocus());
         type(name);
         auto *model = m_controller->quickSwitcher();
         int row = -1;
-        QTRY_VERIFY2([&]() {
+        auto scan = [&]() {
             for (int i = 0; i < model->rowCount(); ++i) {
                 if (model->resultAt(i).value(QStringLiteral("roomId"))
                         == roomId) {
@@ -114,11 +119,24 @@ class KeyboardJourneyQmlTest : public QObject
                 }
             }
             return false;
-        }(), "the room never appeared in the quick switcher");
+        };
+        QTRY_VERIFY2(scan(), qPrintable([&]() {
+            QStringList names;
+            for (int i = 0; i < model->rowCount() && i < 5; ++i)
+                names << model->resultAt(i)
+                             .value(QStringLiteral("name")).toString();
+            return QStringLiteral(
+                       "the room never appeared; field=%1 query=%2 count=%3 names=%4")
+                .arg(item("quickSwitcherField")->property("text").toString(),
+                     model->query(), QString::number(model->rowCount()),
+                     names.join(QLatin1Char('|')));
+        }()));
         QVERIFY(item("quickSwitcherList")->setProperty("currentIndex", row));
         QTest::keyClick(m_window, Qt::Key_Return);
         QTRY_COMPARE(m_controller->currentRoomId(), roomId);
-        QTRY_VERIFY_WITH_TIMEOUT(item("composerInput")->hasActiveFocus(), 1500);
+        QTRY_VERIFY_WITH_TIMEOUT(item("composerInput")
+                                 && item("composerInput")->hasActiveFocus(),
+                                 1500);
     }
 
     void waitForSendAck(int sentBefore)
@@ -135,14 +153,16 @@ class KeyboardJourneyQmlTest : public QObject
         QVERIFY(mock);
         const int sentBefore = mock->property("roomTextSends").toInt();
         QTest::keyClick(m_window, Qt::Key_L, Qt::ControlModifier);
-        QTRY_VERIFY(item("composerInput")->hasActiveFocus());
+        QTRY_VERIFY(item("composerInput")
+                    && item("composerInput")->hasActiveFocus());
         const int before = m_controller->timeline()->realEventCount();
         type(body);
         QTest::keyClick(m_window, Qt::Key_Return);
         QTRY_VERIFY2(m_controller->timeline()->realEventCount() > before,
                      "Return in the composer did not send the message");
         waitForSendAck(sentBefore);
-        QTRY_VERIFY(item("composerInput")->hasActiveFocus());
+        QTRY_VERIFY(item("composerInput")
+                    && item("composerInput")->hasActiveFocus());
         QCOMPARE(m_controller->composer()->text(), QString());
     }
 
@@ -168,45 +188,35 @@ private slots:
     void init()
     {
         QSettings().clear();
-        m_controller = new AppController(AppController::MockBackend, true);
-        auto *mock = m_controller->findChild<MockMatrixClient *>();
-        QVERIFY(mock);
-        mock->setScreenshotDemoMode(true);
-        QSignalSpy loggedIn(m_controller->auth(), &AuthManager::loginSucceeded);
-        m_controller->auth()->login(QStringLiteral("https://lightning.example"),
-                                    QStringLiteral("alex"),
-                                    QStringLiteral("unused"));
-        QVERIFY(loggedIn.wait(kSignalTimeoutMs));
-        QTRY_VERIFY(m_controller->roomList()->rowCount() > 0);
-        m_engine = new QQmlEngine;
+        m_controller = new AppController(AppController::MockBackend);
+        m_engine = new QQmlApplicationEngine;
         m_engine->rootContext()->setContextProperty(QStringLiteral("app"),
                                                     m_controller);
-        QQmlComponent scene(m_engine);
-        scene.setData(R"QML(
-import QtQuick
-import QtQuick.Controls
-import MatrixClient
-ApplicationWindow {
-    width: 1100
-    height: 800
-    visible: true
-    MainScreen { anchors.fill: parent }
-}
-)QML", QUrl(QStringLiteral("keyboard-journey-scene.qml")));
-        QObject *root = scene.create();
-        QVERIFY2(root, qPrintable(scene.errorString()));
-        m_window = qobject_cast<QQuickWindow *>(root);
+        QSignalSpy created(m_engine, &QQmlApplicationEngine::objectCreated);
+        m_engine->loadFromModule(QStringLiteral("MatrixClient"),
+                                 QStringLiteral("Main"));
+        if (created.isEmpty() && !created.wait(kSignalTimeoutMs))
+            QFAIL("the shell did not load");
+        m_window = qobject_cast<QQuickWindow *>(
+            created.at(0).at(0).value<QObject *>());
         QVERIFY(m_window);
-        m_window->requestActivate();
+        m_window->setWidth(1100);
+        m_window->setHeight(800);
         QVERIFY(QTest::qWaitForWindowExposed(m_window));
+        QSignalSpy loggedIn(m_controller->auth(), &AuthManager::loginSucceeded);
+        m_controller->auth()->login(QStringLiteral("https://mock.local"),
+                                    QStringLiteral("alice"),
+                                    QStringLiteral("unused"));
+        QVERIFY(loggedIn.wait(kSignalTimeoutMs));
+        QTRY_VERIFY(m_controller->loggedIn());
+        QTRY_VERIFY(m_controller->roomList()->rowCount() > 0);
     }
 
     void cleanup()
     {
-        delete m_window;
+        m_window = nullptr;
         delete m_engine;
         delete m_controller;
-        m_window = nullptr;
         m_engine = nullptr;
         m_controller = nullptr;
     }
@@ -230,16 +240,24 @@ ApplicationWindow {
         QTRY_VERIFY(m_controller->composer()->isReplying());
         QVERIFY2(!m_controller->composer()->replyingToEventId().isEmpty(),
                  "R on the keyboard selection did not begin a reply");
-        QTRY_VERIFY(item("composerInput")->hasActiveFocus());
+        QTRY_VERIFY(item("composerInput")
+                    && item("composerInput")->hasActiveFocus());
         QTest::keyClick(m_window, Qt::Key_Escape);
         QTRY_VERIFY(!m_controller->composer()->isReplying());
-        QTRY_VERIFY(item("composerInput")->hasActiveFocus());
+        QTRY_VERIFY(item("composerInput")
+                    && item("composerInput")->hasActiveFocus());
     }
 
     void editOwnMessageByKeyboard()
     {
         openRoomByKeyboard(kGeneral, QStringLiteral("General"));
         sendByKeyboard(QStringLiteral("draft one"));
+        // The local echo becomes the acknowledged row a moment later; the
+        // selection must land on the acknowledged row or E edits nothing.
+        QTRY_VERIFY2(m_controller->timeline()->canEditEvent(
+                         m_controller->timeline()->eventIdAt(
+                             m_controller->timeline()->rowCount() - 1)),
+                     "the acknowledged message never became editable");
         selectNewestByKeyboard();
         QTest::keyClick(m_window, Qt::Key_E);
         QTRY_VERIFY(m_controller->composer()->isEditing());
@@ -260,7 +278,8 @@ ApplicationWindow {
         QVERIFY(dialog);
         QTRY_VERIFY(dialog->property("visible").toBool());
         QTRY_VERIFY_WITH_TIMEOUT(
-            item("globalMessageSearchField")->hasActiveFocus(), 1500);
+            item("globalMessageSearchField")
+                && item("globalMessageSearchField")->hasActiveFocus(), 1500);
         QTest::keyClick(m_window, Qt::Key_Escape);
         QTRY_VERIFY(!dialog->property("visible").toBool());
     }
@@ -271,10 +290,16 @@ ApplicationWindow {
         QTest::keyClick(m_window, Qt::Key_Comma, Qt::ControlModifier);
         QTRY_COMPARE(m_controller->currentScreen(),
                      AppController::Screen::SettingsScreen);
+        // The settings view builds asynchronously; Escape's Shortcut only
+        // exists once it is loaded.
+        QTRY_VERIFY_WITH_TIMEOUT(item("settingsSearchField")
+                                 && item("settingsSearchField")->hasActiveFocus(),
+                                 5000);
         QTest::keyClick(m_window, Qt::Key_Escape);
         QTRY_COMPARE(m_controller->currentScreen(),
                      AppController::Screen::MainScreen);
-        QTRY_VERIFY(item("composerInput")->hasActiveFocus());
+        QTRY_VERIFY(item("composerInput")
+                    && item("composerInput")->hasActiveFocus());
     }
 
     void callJoinsAndLeavesByKeyboard()
