@@ -15,7 +15,7 @@
           "name": "mock-model.bin",
           "url": "https://example.org/mock-model.bin",
           "size": 9,
-          "sha256": "0b647964d7ec84d4076e954277de8d756e0de27f5d0bdb927e36d9329133b084"
+          "sha256": "f1894a19458a6f66d50575ed1378388944515a3de2d927f8038eb802135ec5a5"
         }
       ],
       "allowedHosts": ["example.org"],

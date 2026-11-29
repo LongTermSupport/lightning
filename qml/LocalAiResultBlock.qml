@@ -14,10 +14,11 @@ Rectangle {
 
     readonly property var ai: (typeof app !== "undefined" && app && app.ai)
                               ? app.ai : null
+    property int revisionTick: 0
     readonly property var state: {
         if (!ai)
             return ({ state: "none" })
-        ai.revision
+        revisionTick
         return ai.result(eventId, capability)
     }
     readonly property string titlePrefix: capability === "transcription"
@@ -34,6 +35,11 @@ Rectangle {
 
     LayoutMirroring.enabled: bodyText.horizontalAlignment === Text.AlignRight
     LayoutMirroring.childrenInherit: true
+
+    Connections {
+        target: root.ai
+        function onRevisionChanged() { root.revisionTick++ }
+    }
 
     Accessible.name: titlePrefix + " " + resultText
 

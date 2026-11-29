@@ -365,7 +365,7 @@ private Q_SLOTS:
 
         QSignalSpy finished(m_manager.get(), &AiModelManager::importFinished);
         m_manager->importModel(path, Capability::Transcription);
-        QVERIFY(finished.wait(5000));
+        QTRY_COMPARE(finished.count(), 1);
         const QList<QVariant> args = finished.takeFirst();
         QVERIFY(!args.at(1).toBool());
         QCOMPARE(args.at(2).toString(), QStringLiteral("model_incompatible"));

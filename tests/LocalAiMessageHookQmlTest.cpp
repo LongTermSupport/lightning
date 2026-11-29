@@ -314,6 +314,11 @@ private Q_SLOTS:
     {
         loadRow(true);
         ai()->runForEvent(QStringLiteral("transcription"), kRoomId, kEventId);
+        QTRY_COMPARE(ai()->result(kEventId, QStringLiteral("transcription"))
+                         .value(QStringLiteral("state")).toString(),
+                     QStringLiteral("done"));
+        QCOMPARE(int(ai()->result(kEventId, QStringLiteral("transcription"))
+                     .value(QStringLiteral("segments")).toList().size()), 2);
         QQuickItem *loader = nullptr;
         QTRY_VERIFY((loader = findItem(m_row,
                                        QStringLiteral("localAiResultLoader_transcription"))));

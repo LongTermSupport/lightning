@@ -19,7 +19,7 @@ Rectangle {
         revision
         return ai ? ai.models(capability) : []
     }
-    readonly property bool enabled: {
+    readonly property bool capabilityOn: {
         revision
         return ai ? ai.capabilityEnabled(capability) : false
     }

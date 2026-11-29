@@ -100,7 +100,7 @@ private:
     {
         auto *master = item(QStringLiteral("localAiMasterSwitch"));
         QVERIFY(master);
-        master->setProperty("checked", true);
+        QVERIFY(QMetaObject::invokeMethod(master, "toggle"));
         QTRY_VERIFY(ai() && ai()->enabled());
     }
 
