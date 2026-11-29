@@ -72,7 +72,7 @@ private slots:
             const QString body = bodyAfter(s, QStringLiteral("Keys.onShortcutOverride"), at);
             QVERIFY2(body.contains(QStringLiteral("Qt.Key_Escape")),
                      qPrintable(editor + ": ShortcutOverride must accept Escape"));
-            QVERIFY2(body.contains(QStringLiteral("app.thread.inReply"))
+            QVERIFY2(body.contains(QStringLiteral("pane.thread.inReply"))
                          && body.contains(QStringLiteral("threadMentionPopup.visible")),
                      qPrintable(editor + ": Escape claim must be conditional"));
             ++found;
@@ -113,7 +113,7 @@ private slots:
         const QString body = bodyAfter(s, QStringLiteral("MiddleClickScroller {"));
         QVERIFY2(!body.isEmpty(), "no MiddleClickScroller in ThreadPanel");
         QVERIFY(body.contains(QRegularExpression(QStringLiteral("view:\\s*replyList"))));
-        QVERIFY(body.contains(QStringLiteral("app.threadScroll.cancel()")));
+        QVERIFY(body.contains(QStringLiteral("pane.threadScroll.cancel()")));
         QVERIFY(body.contains(QStringLiteral("afterWheelSettled()")));
     }
 

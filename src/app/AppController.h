@@ -595,6 +595,8 @@ public:
     QuickSwitcherModel *quickSwitcher() const;
     ConversationPane *primaryPane() const { return m_primaryPane.get(); }
     ConversationPane *focusedPane() const { return m_primaryPane.get(); }
+    // Test-only: a second pane sharing the live client, settings and drafts.
+    Q_INVOKABLE ConversationPane *createDetachedPaneForTest();
     TimelineModel *timeline() const { return focusedPane()->timeline(); }
     QAbstractItemModel *timelineView() const
     { return focusedPane()->timelineView(); }
@@ -1359,6 +1361,7 @@ private:
     // on destruction.
     std::unique_ptr<ScrollAnchorStore> m_primaryAnchorStore;
     std::unique_ptr<ConversationPane> m_primaryPane;
+    std::vector<std::unique_ptr<ConversationPane>> m_testPanes;
     std::unique_ptr<DraftStore> m_draftStore;
     std::unique_ptr<EmojiCatalog> m_emojiCatalog;
     std::unique_ptr<NotificationManager> m_notifications;

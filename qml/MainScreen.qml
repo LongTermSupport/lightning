@@ -815,6 +815,7 @@ Item {
         TimelinePane {
             id: timelinePane
             objectName: "timelinePane"
+            pane: app.primaryPane
             SplitView.fillWidth:  true
             SplitView.minimumWidth: 320
             onNewConversationRequested:
