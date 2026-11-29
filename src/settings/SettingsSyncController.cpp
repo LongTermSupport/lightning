@@ -962,28 +962,26 @@ QVariantMap SettingsSyncController::applyImport()
 
 bool SettingsSyncController::undoLastImport()
 {
-    const QVariantMap undoSettings = m_undoSettings;
-    const QMap<QString, QString> undoShortcuts = m_undoShortcuts;
-    if (undoSettings.isEmpty() && undoShortcuts.isEmpty())
+    if (m_undoSettings.isEmpty() && m_undoShortcuts.isEmpty())
         return false;
-    m_undoSettings.clear();
-    m_undoShortcuts.clear();
-
-    if (m_settings && !undoSettings.isEmpty()) {
+    if (m_settings && !m_undoSettings.isEmpty()) {
         m_applying = true;
-        const QStringList failed = writeSettings(m_settings.data(), undoSettings);
+        const QStringList failed = writeSettings(m_settings.data(), m_undoSettings);
         m_applying = false;
         if (!failed.isEmpty())
             return false;
     }
     if (m_shortcuts) {
-        for (auto it = undoShortcuts.constBegin(); it != undoShortcuts.constEnd(); ++it) {
+        for (auto it = m_undoShortcuts.constBegin(); it != m_undoShortcuts.constEnd(); ++it) {
             if (m_shortcuts->sequenceFor(it.key()) == it.value())
                 continue;
             if (!m_shortcuts->setBinding(it.key(), it.value()).isEmpty())
                 return false;
         }
     }
+    // Cleared only after the writes succeeded, so a failed undo can be retried.
+    m_undoSettings.clear();
+    m_undoShortcuts.clear();
     onLocalTouched();
     Q_EMIT changed();
     return true;

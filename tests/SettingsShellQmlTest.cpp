@@ -2059,6 +2059,52 @@ private slots:
         QCOMPARE(settings->callPictureInPicture(), false);
     }
 
+    void chainedStarterLayoutsRevertToTheUsersOwnValues()
+    {
+        openSection(QStringLiteral("layout"));
+        auto *settings = m_controller->settings();
+        const int preset0 = settings->layoutPreset();
+        const int layout0 = settings->messageLayout();
+        const int spacing0 = settings->messageSpacing();
+        const bool collapse0 = settings->collapseEmbeds();
+        const bool list0 = settings->roomListVisible();
+        const auto restore = qScopeGuard([&] {
+            settings->setMessageLayout(layout0);
+            settings->setMessageSpacing(spacing0);
+            settings->setCollapseEmbeds(collapse0);
+            settings->setRoomListVisible(list0);
+            settings->setLayoutPreset(preset0);
+            openSection(QStringLiteral("appearance"));
+        });
+        settings->setLayoutPreset(SettingsManager::kLayoutPresetLightning);
+        settings->setMessageLayout(1);
+        settings->setMessageSpacing(SettingsManager::kSpacingCompact);
+        settings->setCollapseEmbeds(false);
+        settings->setRoomListVisible(true);
+        QCoreApplication::processEvents();
+
+        auto *compact = item("starterLayoutButton_compactChat");
+        QVERIFY2(compact, "the starter layout buttons are missing");
+        clickItem(compact);
+        QCoreApplication::processEvents();
+        QCOMPARE(settings->messageLayout(), 2);
+        auto *reading = item("starterLayoutButton_reading");
+        QVERIFY2(reading, "the focused reading starter is missing");
+        clickItem(reading);
+        QCoreApplication::processEvents();
+        QCOMPARE(settings->roomListVisible(), false);
+        QCOMPARE(settings->messageSpacing(), SettingsManager::kSpacingRoomy);
+
+        auto *revert = item("starterLayoutRevertButton");
+        QVERIFY2(revert && revert->isVisible(), "the revert button is missing");
+        clickItem(revert);
+        QCoreApplication::processEvents();
+        QCOMPARE(settings->messageLayout(), 1);
+        QCOMPARE(settings->messageSpacing(), SettingsManager::kSpacingCompact);
+        QCOMPARE(settings->collapseEmbeds(), false);
+        QCOMPARE(settings->roomListVisible(), true);
+    }
+
     void starterLayoutsAreFindableInSettingsSearch()
     {
         auto *screen = item("settingsScreenRoot");

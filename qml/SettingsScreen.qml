@@ -1239,10 +1239,20 @@ Item {
             app.settings.callPictureInPicture = value
     }
     function applyStarterLayout(plan) {
-        var snapshot = []
+        // One snapshot per applied-preset session: a key already recorded keeps
+        // the value it had before the first preset touched it.
+        var snapshot = root.starterLayoutSnapshot.slice()
         for (var i = 0; i < plan.keys.length; ++i) {
             var key = plan.keys[i]
-            snapshot.push({ key: key, value: app.settings[key] })
+            var recorded = false
+            for (var j = 0; j < snapshot.length; ++j) {
+                if (snapshot[j].key === key) {
+                    recorded = true
+                    break
+                }
+            }
+            if (!recorded)
+                snapshot.push({ key: key, value: app.settings[key] })
         }
         plan.apply()
         root.starterLayoutSnapshot = snapshot
