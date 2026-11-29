@@ -104,9 +104,11 @@ class CreatePollDialogKeysTest : public QObject
                      "  property string lastQuestion: \"\"\n"
                      "  property var lastAnswers: []\n"
                      "  property var lastIds: []\n"
+                     "  property int lastMax: 0\n"
                      "  function createPollWithIds(q, answers, ids, undisclosed, maxSelections) {\n"
                      "    dateCalls = dateCalls + 1; lastQuestion = q;\n"
-                     "    lastAnswers = answers; lastIds = ids; return false\n"
+                     "    lastAnswers = answers; lastIds = ids;\n"
+                     "    lastMax = maxSelections; return false\n"
                      "  }\n"
                      "  function createPoll(q, answers, undisclosed, maxSelections) {\n"
                      "    lastQuestion = q; lastAnswers = answers; return false\n"
@@ -478,7 +480,7 @@ private Q_SLOTS:
         teardown();
     }
 
-    void datePollIdsEncodeTheLocalDateAndMinuteOfDay()
+    void datePollIdsEncodeTheStartAndDuration()
     {
         setup();
         eval(QStringLiteral(
@@ -486,24 +488,26 @@ private Q_SLOTS:
             "questionField.text = 'Lunch?';"
             "answerModel.setProperty(0,'dateText','2026-12-01');"
             "answerModel.setProperty(0,'timeText','18:00');"
+            "answerModel.setProperty(0,'durationIndex',2);"
             "answerModel.setProperty(1,'dateText','2026-12-02');"
-            "answerModel.setProperty(1,'timeText','');"
+            "answerModel.setProperty(1,'timeText','09:30');"
+            "answerModel.setProperty(1,'durationIndex',8);"
             "bumpAnswerRevision()"));
         QCOMPARE(eval(QStringLiteral("dateOptions().length")).toInt(), 2);
-        const qint64 day1 = eval(QStringLiteral("dateOptions()[0].dayMs")).toLongLong();
-        const qint64 day2 = eval(QStringLiteral("dateOptions()[1].dayMs")).toLongLong();
-        QVERIFY(day1 > 0 && day2 > day1);
+        const qint64 start1 = eval(QStringLiteral(
+            "app.roomCards.toUtcMs('2026-12-01','18:00', tzBox.currentText)")).toLongLong();
+        const qint64 start2 = eval(QStringLiteral(
+            "app.roomCards.toUtcMs('2026-12-02','09:30', tzBox.currentText)")).toLongLong();
+        QVERIFY(start1 > 0 && start2 > start1);
         QCOMPARE(eval(QStringLiteral("dateOptions()[0].id")).toString(),
-                 QStringLiteral("ltdt1.%1.1080").arg(day1));
+                 QStringLiteral("ltdt1.%1.30").arg(start1));
         QCOMPARE(eval(QStringLiteral("dateOptions()[1].id")).toString(),
-                 QStringLiteral("ltdt1.%1.0").arg(day2));
-        QCOMPARE(eval(QStringLiteral("dateOptions()[0].text")).toString(),
-                 eval(QStringLiteral("Qt.formatDate(new Date(%1), Locale.ShortFormat) "
-                                     "+ ', ' + Qt.formatTime(new Date(%1 + 1080*60000), "
-                                     "Locale.ShortFormat)").arg(day1)).toString());
-        QCOMPARE(eval(QStringLiteral("dateOptions()[1].text")).toString(),
-                 eval(QStringLiteral("Qt.formatDate(new Date(%1), Locale.ShortFormat)")
-                          .arg(day2)).toString());
+                 QStringLiteral("ltdt1.%1.1440").arg(start2));
+        const QString text = eval(QStringLiteral("dateOptions()[0].text")).toString();
+        QVERIFY2(text.contains(QStringLiteral("18:00")), qPrintable(text));
+        QVERIFY2(text.contains(QStringLiteral("18:30")), qPrintable(text));
+        QVERIFY2(text.contains(eval(QStringLiteral("tzBox.currentText")).toString()),
+                 qPrintable(text));
         teardown();
     }
 
@@ -531,15 +535,50 @@ private Q_SLOTS:
         QCOMPARE(eval(QStringLiteral("target.dateCalls")).toInt(), 1);
         const QString sent = eval(QStringLiteral("target.lastQuestion")).toString();
         QCOMPARE(sent, eval(QStringLiteral("submittedQuestion()")).toString());
-        QVERIFY2(sent.startsWith(QStringLiteral("Lunch?\n")),
-                 qPrintable(QStringLiteral("question without a close time: %1").arg(sent)));
-        QVERIFY2(sent.contains(QStringLiteral("Closes")),
+        QVERIFY2(sent.startsWith(QStringLiteral("Lunch? — closes ")),
                  qPrintable(QStringLiteral("close time not appended: %1").arg(sent)));
         const QStringList ids = eval(QStringLiteral("target.lastIds")).toStringList();
         QCOMPARE(ids.size(), 2);
         QCOMPARE(ids[0], eval(QStringLiteral("dateOptions()[0].id")).toString());
         QCOMPARE(ids[1], eval(QStringLiteral("dateOptions()[1].id")).toString());
         QCOMPARE(eval(QStringLiteral("target.lastAnswers")).toStringList().size(), 2);
+        QCOMPARE(eval(QStringLiteral("target.lastMax")).toInt(), 2);
+        teardown();
+    }
+
+    void datePollRejectsDstAndOutOfBoundsStartsAndCapsAtTwenty()
+    {
+        setup();
+        eval(QStringLiteral(
+            "dateMode = true;"
+            "questionField.text = 'When?';"
+            "tzBox.currentIndex = Math.max(0, tzBox.model.indexOf('Europe/Vilnius'));"
+            "answerModel.setProperty(0,'dateText','2026-03-29');"
+            "answerModel.setProperty(0,'timeText','03:30');"
+            "answerModel.setProperty(1,'dateText','2026-12-02');"
+            "answerModel.setProperty(1,'timeText','09:30');"
+            "bumpAnswerRevision()"));
+        QVERIFY2(!eval(QStringLiteral("formValid")).toBool(),
+                 "a DST-skipped start was accepted");
+        QVERIFY(eval(QStringLiteral("dateErrorText()")).toString()
+                    .contains(QStringLiteral("does not exist")));
+        eval(QStringLiteral(
+            "answerModel.setProperty(0,'dateText','2026-12-01');"
+            "answerModel.setProperty(0,'timeText','18:00');"
+            "answerModel.setProperty(1,'dateText','2099-12-02');"
+            "bumpAnswerRevision()"));
+        QVERIFY2(!eval(QStringLiteral("formValid")).toBool(),
+                 "an out-of-bounds start was accepted");
+        QVERIFY(eval(QStringLiteral("dateErrorText()")).toString()
+                    .contains(QStringLiteral("five years")));
+        eval(QStringLiteral(
+            "answerModel.setProperty(1,'dateText','2026-12-02');"
+            "for (var i=2;i<maxAnswers;++i) answerModel.append({"
+            " answerText:'', dateText:'2026-12-'+(i+1 < 10 ? '0' : '')+(i+1),"
+            " timeText:'10:00', durationIndex:3 });"
+            "bumpAnswerRevision()"));
+        QCOMPARE(eval(QStringLiteral("dateOptions().length")).toInt(), 20);
+        QVERIFY(eval(QStringLiteral("formValid")).toBool());
         teardown();
     }
 
