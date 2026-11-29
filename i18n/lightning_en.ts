@@ -335,9 +335,9 @@
     <message numerus="yes">
         <location line="+3"/>
         <source> and %n more (see Developer tools)</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform> and %n more (see Developer tools)</numerusform>
+            <numerusform> and %n more (see Developer tools)</numerusform>
         </translation>
     </message>
     <message>
@@ -11814,15 +11814,20 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message numerus="yes">
-        <location line="+11"/>
-        <source>%n line(s) were removed and %1 id(s) replaced with codes that match only inside this bundle.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <location line="+16"/>
+        <source>%n line(s) were removed before export.</source>
+        <translation>
+            <numerusform>%n line was removed before export.</numerusform>
+            <numerusform>%n lines were removed before export.</numerusform>
         </translation>
     </message>
     <message>
-        <location line="+56"/>
+        <location line="+3"/>
+        <source>Identifiers replaced: %1.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+53"/>
         <source>Close</source>
         <translation type="unfinished"></translation>
     </message>

@@ -302,7 +302,7 @@ void SessionDiagnosticsTest::theReportShowsCapabilitiesAsEvidenceNotOneLabel()
     QVERIFY(text.contains(QLatin1String("[capabilities]")));
     QVERIFY(text.contains(QLatin1String(
         "No capability is called working from compiled code alone")));
-    QVERIFY(text.contains(QLatin1String("threads (Threads)")));
+    QVERIFY(text.contains(QLatin1String("Threads (threads)")));
     QVERIFY(text.contains(QLatin1String("state: unverified")));
     QVERIFY(text.contains(QLatin1String("state: server-blocked")));
     QVERIFY(text.contains(QLatin1String("implementation: yes")));

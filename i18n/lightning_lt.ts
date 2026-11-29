@@ -11876,8 +11876,8 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message numerus="yes">
-        <location line="+11"/>
-        <source>%n line(s) were removed and %1 id(s) replaced with codes that match only inside this bundle.</source>
+        <location line="+16"/>
+        <source>%n line(s) were removed before export.</source>
         <translation type="unfinished">
             <numerusform></numerusform>
             <numerusform></numerusform>
@@ -11885,7 +11885,12 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         </translation>
     </message>
     <message>
-        <location line="+56"/>
+        <location line="+3"/>
+        <source>Identifiers replaced: %1.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+53"/>
         <source>Close</source>
         <translation type="unfinished">Uždaryti</translation>
     </message>

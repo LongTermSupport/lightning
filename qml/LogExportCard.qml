@@ -321,12 +321,17 @@ ColumnLayout {
                 textFormat: Text.PlainText
                 color: AppTheme.stormTextMuted
                 font.pixelSize: AppTheme.textMeta
-                text: qsTr("%n line(s) were removed and %1 id(s) replaced with "
-                           + "codes that match only inside this bundle.",
-                           "", root.preview.redactions
-                               ? root.preview.redactions.removedLines : 0)
-                      .arg(root.preview.redactions
-                           ? root.preview.redactions.idsReplaced : 0)
+                text: {
+                    const removed = root.preview.redactions
+                        ? root.preview.redactions.removedLines : 0
+                    const ids = root.preview.redactions
+                        ? root.preview.redactions.idsReplaced : 0
+                    let line = qsTr("%n line(s) were removed before export.",
+                                    "", removed)
+                    if (ids > 0)
+                        line += " " + qsTr("Identifiers replaced: %1.").arg(ids)
+                    return line
+                }
             }
             RowLayout {
                 Layout.fillWidth: true
