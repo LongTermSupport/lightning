@@ -969,10 +969,11 @@ RoomListCompactPresenter { width: 64; height: 320 }
         const int savedLayout = settings->roomNavigationLayout();
         const auto restoreLayout = qScopeGuard(
             [settings, savedLayout] { settings->setRoomNavigationLayout(savedLayout); });
-        const QString savedScope = f.controller->spaceChannels()->scopeSpaceId();
+        auto *spaceChannels = f.controller->spaceChannels();
+        const QString savedScope = spaceChannels->scopeSpaceId();
         const auto restoreScope = qScopeGuard(
-            [f, savedScope] {
-                f.controller->spaceChannels()->setScopeSpaceId(savedScope);
+            [spaceChannels, savedScope] {
+                spaceChannels->setScopeSpaceId(savedScope);
             });
         settings->setRoomNavigationLayout(1);
         f.controller->spaceChannels()->setScopeSpaceId(
