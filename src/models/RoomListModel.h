@@ -135,7 +135,7 @@ public:
     // the same setters; it never touches anything else.
     bool canUndoTagChange() const { return !m_tagUndo.isEmpty(); }
     Q_INVOKABLE bool undoTagChange();
-    void clearTagUndoHistory();
+    Q_INVOKABLE void clearTagUndoHistory();
     void beginTagUndoBatch();
     void endTagUndoBatch();
     void discardTagUndoBatch();

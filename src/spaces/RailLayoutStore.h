@@ -97,7 +97,7 @@ public:
     bool canUndo() const { return !m_undo.isEmpty(); }
     QString undoLabel() const;
     Q_INVOKABLE bool undo();
-    void clearUndoHistory();
+    Q_INVOKABLE void clearUndoHistory();
 
     static constexpr int kMaxFolders = 32;
     static constexpr int kMaxNameLength = 40;
