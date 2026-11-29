@@ -847,6 +847,7 @@ void BackgroundHostTest::aMutedSenderNotifiesNothingButStaysInTheInbox()
     notifications.setTrayShowsForTest(true);
     notifications.setAccountUserId(kBob);
     notifications.setLiveAccountsMode(true);
+    notifications.setBalloonHoldMsForTest(0);
     m_settings->setActiveAccountUserId(kBob);
     m_activity->setActiveUserId(kBob);
     auto host = makeHost(kAlice, QStringLiteral("Alice"), &notifications);
@@ -869,15 +870,21 @@ void BackgroundHostTest::aMutedSenderNotifiesNothingButStaysInTheInbox()
         raw.sync();
     }
 
-    m_fake->pushEvent(handleOf(*host),
-                      timelineEvent(room, QStringLiteral("$c1"), carol));
-    host->drainOnce();
+    // A balloon still on screen defers the next one; let each expire so the
+    // tray count measures the notification rule, not the hold.
+    auto deliver = [&](const QString &where, const QString &eventId,
+                       const QString &sender) {
+        m_fake->pushEvent(handleOf(*host),
+                          timelineEvent(where, eventId, sender));
+        host->drainOnce();
+        QTRY_VERIFY_WITH_TIMEOUT(!notifications.balloonOnScreenForTest(), 2000);
+    };
+
+    deliver(room, QStringLiteral("$c1"), carol);
     QCOMPARE(m_inbox->count(), 1);
     QCOMPARE(notifications.trayAttemptsForTest(), 0);
 
-    m_fake->pushEvent(handleOf(*host),
-                      timelineEvent(room, QStringLiteral("$e1"), eve));
-    host->drainOnce();
+    deliver(room, QStringLiteral("$e1"), eve);
     QCOMPARE(m_inbox->count(), 2);
     QCOMPARE(notifications.trayAttemptsForTest(), 1);
 
@@ -890,9 +897,7 @@ void BackgroundHostTest::aMutedSenderNotifiesNothingButStaysInTheInbox()
     m_settings->setActiveAccountUserId(kAlice);
     QVERIFY(invokeMuteApi(m_settings.get(), "unmuteSender", carol));
     m_settings->setActiveAccountUserId(kBob);
-    m_fake->pushEvent(handleOf(*host),
-                      timelineEvent(after, QStringLiteral("$c2"), carol));
-    host->drainOnce();
+    deliver(after, QStringLiteral("$c2"), carol);
     QCOMPARE(m_inbox->count(), 3);
     QCOMPARE(notifications.trayAttemptsForTest(), 2);
     QCOMPARE(m_inbox->entryAt(2).value(QStringLiteral("eventId")).toString(),
