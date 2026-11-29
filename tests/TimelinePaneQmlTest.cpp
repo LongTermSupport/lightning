@@ -567,21 +567,18 @@ private:
         return root;
     }
 
-    // Sender grouping compares dates; keep the six events off a midnight boundary.
-    static int secondsToYesterdayNoon()
-    {
-        const QDateTime noon(QDate::currentDate().addDays(-1), QTime(12, 0),
-                             QTimeZone::UTC);
-        return static_cast<int>(QDateTime::currentDateTimeUtc().secsTo(noon));
-    }
-
     static QList<TimelineEvent> textFixture(const QString &roomId, int count,
                                             const QString &prefix,
                                             const QString &body,
-                                            int baseSecondsAgo = 40000)
+                                            int baseSecondsAgo = 40000,
+                                            bool sameDate = false)
     {
-        const QDateTime base =
-            QDateTime::currentDateTimeUtc().addSecs(-baseSecondsAgo);
+        // Sender grouping compares dates; a wall-clock base can put events 3
+        // and 4 across midnight.
+        const QDateTime base = sameDate
+            ? QDateTime(QDateTime::currentDateTimeUtc().date().addDays(-1),
+                        QTime(12, 0), QTimeZone::UTC)
+            : QDateTime::currentDateTimeUtc().addSecs(-baseSecondsAgo);
         QList<TimelineEvent> events;
         for (int i = 0; i < count; ++i) {
             TimelineEvent e;
@@ -8217,6 +8214,23 @@ kFilteredPages + 6);
         return rows;
     }
 
+    void theRowBandFixtureKeepsItsEventsOnOneDate()
+    {
+        const QString roomId = QStringLiteral("!general:mock.local");
+        const QDate yesterday =
+            QDateTime::currentDateTimeUtc().date().addDays(-1);
+        const QDateTime justBeforeMidnight(yesterday, QTime(23, 59),
+                                           QTimeZone::UTC);
+        const int baseSecondsAgo = static_cast<int>(
+            QDateTime::currentDateTimeUtc().secsTo(justBeforeMidnight));
+        const auto events = textFixture(roomId, 6, QStringLiteral("date"),
+                                        QStringLiteral("date probe"),
+                                        baseSecondsAgo, true);
+        QCOMPARE(events.size(), 6);
+        for (const auto &event : events)
+            QCOMPARE(event.timestamp.date(), events.first().timestamp.date());
+    }
+
     void theBoundaryPixelBetweenTwoRowsBelongsToTheLowerRow_data()
     {
         QTest::addColumn<int>("layout");
@@ -8244,8 +8258,7 @@ kFilteredPages + 6);
 
         const QString roomId = QStringLiteral("!general:mock.local");
         auto events = textFixture(roomId, 6, QStringLiteral("edge"),
-                                  QStringLiteral("boundary"),
-                                  secondsToYesterdayNoon());
+                                  QStringLiteral("boundary"), 40000, true);
         if (group) {
             for (int i = 1; i < events.size(); i += 2) {
                 events[i].sender = QStringLiteral("@bob:mock.local");
@@ -8326,8 +8339,7 @@ kFilteredPages + 6);
 
         const QString roomId = QStringLiteral("!general:mock.local");
         auto events = textFixture(roomId, 6, QStringLiteral("hband"),
-                                  QStringLiteral("hover band"),
-                                  secondsToYesterdayNoon());
+                                  QStringLiteral("hover band"), 40000, true);
         if (group) {
             for (int i = 1; i < events.size(); i += 2) {
                 events[i].sender = QStringLiteral("@bob:mock.local");
