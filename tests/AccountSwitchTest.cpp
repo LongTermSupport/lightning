@@ -1397,6 +1397,7 @@ private Q_SLOTS:
         mock->indexAllHoldCalls = 0;
 
         const auto start = [&](const QString &id) {
+            const int before = mock->indexAllHoldCalls;
             CallSignal invite;
             invite.kind = CallSignal::Kind::Invite;
             invite.roomId = QStringLiteral("!call:mock.local");
@@ -1414,16 +1415,17 @@ private Q_SLOTS:
                          int(CallController::State::Ringing));
             QTRY_COMPARE(mock->indexAllHold,
                          unsigned(MatrixClient::IndexAllHoldCall));
-            QCOMPARE(mock->indexAllHoldCalls, 1);
+            QCOMPARE(mock->indexAllHoldCalls, before + 1);
             QTest::qWait(80);
-            QCOMPARE(mock->indexAllHoldCalls, 1);
+            QCOMPARE(mock->indexAllHoldCalls, before + 1);
         };
         const auto end = [&] {
+            const int before = mock->indexAllHoldCalls;
             QVERIFY(calls->rejectIncoming());
             QTRY_COMPARE(mock->indexAllHold, 0u);
-            QCOMPARE(mock->indexAllHoldCalls, 1);
+            QCOMPARE(mock->indexAllHoldCalls, before + 1);
             QTest::qWait(80);
-            QCOMPARE(mock->indexAllHoldCalls, 1);
+            QCOMPARE(mock->indexAllHoldCalls, before + 1);
         };
 
         start(QStringLiteral("call-1"));
