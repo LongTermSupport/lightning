@@ -909,19 +909,34 @@ QtObject {
     ]
     readonly property color railNestSurface: railNestSurfaces[1]
 
-    // Permanent, quiet ground so a Space row never reads as a room. 7% text
-    // clears 1.1:1 on every preset while staying clear of the selected fill.
+    // Permanent ground so a Space row never reads as a room.
     readonly property color spaceHeaderPlate:
-        Qt.tint(roomList, Qt.rgba(text.r, text.g, text.b, 0.07))
-    // Tints of this theme's inks, so the offered palette follows the theme.
-    readonly property var spaceColourSwatches: {
-        var inks = [accent, success, warning, danger, link,
-                    textSecondary, textPrimary]
-        var out = []
-        for (var i = 0; i < inks.length; ++i)
-            out.push(Qt.tint(roomList,
-                             Qt.rgba(inks[i].r, inks[i].g, inks[i].b, 0.32)))
-        return out
+        Qt.tint(roomList, Qt.rgba(text.r, text.g, text.b, 0.27))
+    // Stable keys keep a saved choice readable after a theme switch.
+    readonly property var spaceColourKeys: [
+        "accent", "success", "warning", "danger", "link", "neutral"
+    ]
+    readonly property var spaceColourAlphas: ({
+        accent: 0.35, success: 0.32, warning: 0.40,
+        danger: 0.32, link: 0.32, neutral: 0.32
+    })
+    function spaceColourInk(key) {
+        switch (key) {
+        case "accent": return accent
+        case "success": return success
+        case "warning": return warning
+        case "danger": return danger
+        case "link": return link
+        case "neutral": return textPrimary
+        }
+        return "transparent"
+    }
+    function spaceColourFor(key) {
+        var alpha = spaceColourAlphas[key]
+        if (alpha === undefined)
+            return "transparent"
+        var ink = spaceColourInk(key)
+        return Qt.tint(roomList, Qt.rgba(ink.r, ink.g, ink.b, alpha))
     }
 
     readonly property color surface:             _p.surface

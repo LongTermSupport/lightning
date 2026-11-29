@@ -1056,7 +1056,7 @@ private Q_SLOTS:
         f.selectSpace(QStringLiteral("!work:x"));
 
         QVERIFY2(setSpaceColourVia(f.settings, QStringLiteral("!work:x"),
-                                   QStringLiteral("#3a6ea5")),
+                                   QStringLiteral("accent")),
                  "SettingsManager has no setSpaceColour");
         const int colourRole = f.model.roleNames().key("spaceColour", -1);
         QVERIFY2(colourRole >= 0,
@@ -1066,12 +1066,12 @@ private Q_SLOTS:
         };
         const int spaceRow = rowOfName(f.model, QStringLiteral("Work"));
         QVERIFY(spaceRow >= 0);
-        QCOMPARE(colourAt(spaceRow), QStringLiteral("#3A6EA5"));
+        QCOMPARE(colourAt(spaceRow), QStringLiteral("accent"));
 
         QVERIFY(setSpaceColourVia(f.settings, QStringLiteral("!general:x"),
-                                  QStringLiteral("#B05C2A")));
+                                  QStringLiteral("danger")));
         QVERIFY(setSpaceColourVia(f.settings, QStringLiteral("!removed:x"),
-                                  QStringLiteral("#B05C2A")));
+                                  QStringLiteral("link")));
         const int roomRow = rowOfName(f.model, QStringLiteral("general"));
         QVERIFY(roomRow >= 0);
         for (int row = 0; row < f.model.rowCount(); ++row) {
@@ -1084,10 +1084,24 @@ private Q_SLOTS:
         QCOMPARE(colourAt(roomRow), QString());
 
         QVERIFY(setSpaceColourVia(f.settings, QStringLiteral("!work:x"),
-                                  QStringLiteral("not-a-colour")));
+                                  QStringLiteral("not-a-key")));
+        QVERIFY(setSpaceColourVia(f.settings, QStringLiteral("!work:x"),
+                                  QStringLiteral("#3A6EA5")));
         bool ok = false;
         QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!work:x"), &ok),
-                 QStringLiteral("#3A6EA5"));
+                 QStringLiteral("accent"));
+        QVERIFY(ok);
+
+        {
+            QSettings raw;
+            raw.setValue(QStringLiteral("spaces/colours"),
+                         QVariantMap{ { QStringLiteral("!work:x"),
+                                        QStringLiteral("#3A6EA5") } });
+            raw.sync();
+        }
+        SettingsManager fresh;
+        QCOMPARE(spaceColourVia(fresh, QStringLiteral("!work:x"), &ok),
+                 QString());
         QVERIFY(ok);
 
         QVERIFY2(clearSpaceColourVia(f.settings, QStringLiteral("!work:x")),
@@ -1109,29 +1123,29 @@ private Q_SLOTS:
 
         f.settings.setActiveAccountUserId(alice);
         QVERIFY2(setSpaceColourVia(f.settings, QStringLiteral("!work:x"),
-                                   QStringLiteral("#3A6EA5")),
+                                   QStringLiteral("accent")),
                  "SettingsManager has no setSpaceColour");
         bool ok = false;
         QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!work:x"), &ok),
-                 QStringLiteral("#3A6EA5"));
+                 QStringLiteral("accent"));
         QVERIFY(ok);
 
         f.settings.setActiveAccountUserId(bob);
         QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!work:x")),
                  QString());
         QVERIFY(setSpaceColourVia(f.settings, QStringLiteral("!work:x"),
-                                  QStringLiteral("#B05C2A")));
+                                  QStringLiteral("success")));
 
         f.settings.setActiveAccountUserId(alice);
         QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!work:x")),
-                 QStringLiteral("#3A6EA5"));
+                 QStringLiteral("accent"));
         QVERIFY(clearSpaceColourVia(f.settings, QStringLiteral("!work:x")));
         QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!work:x")),
                  QString());
 
         f.settings.setActiveAccountUserId(bob);
         QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!work:x")),
-                 QStringLiteral("#B05C2A"));
+                 QStringLiteral("success"));
     }
 
     void theAttentionLocatorFindsUnreadRoomsAndCollapsedFolders()

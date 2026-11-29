@@ -15,7 +15,6 @@
 #include "matrix/MediaStoreKey.h"
 #include "models/ConversationOrder.h"
 
-#include <QColor>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -138,6 +137,11 @@ constexpr auto kDisableCursorBlink  = "ui/disableCursorBlink";
 constexpr auto kShowProfileColors   = "ui/showProfileColors";
 constexpr auto kShowBridgeBadges    = "ui/showBridgeBadges";
 constexpr auto kSpaceColours        = "spaces/colours";
+const QStringList kSpaceColourKeys = {
+    QStringLiteral("accent"), QStringLiteral("success"),
+    QStringLiteral("warning"), QStringLiteral("danger"),
+    QStringLiteral("link"), QStringLiteral("neutral"),
+};
 constexpr auto kCompactRoomList     = "ui/compactRoomList";
 constexpr auto kHiddenComposerButtons = "ui/hiddenComposerButtons";
 constexpr auto kClockFormat         = "ui/clockFormat";
@@ -4104,26 +4108,24 @@ QString SettingsManager::spaceColour(const QString &spaceId) const
 {
     if (spaceId.isEmpty())
         return {};
-    return accountScopedValue(kSpaceColours, QVariantMap())
+    const QString key = accountScopedValue(kSpaceColours, QVariantMap())
         .toMap()
         .value(spaceId)
         .toString();
+    return kSpaceColourKeys.contains(key) ? key : QString();
 }
 
 void SettingsManager::setSpaceColour(const QString &spaceId,
-                                     const QString &colour)
+                                     const QString &key)
 {
-    if (!spaceId.startsWith(QLatin1Char('!')))
+    if (!spaceId.startsWith(QLatin1Char('!'))
+        || !kSpaceColourKeys.contains(key))
         return;
-    const QColor parsed(colour);
-    if (!parsed.isValid())
-        return;
-    const QString stored = parsed.name(QColor::HexRgb).toUpper();
     QVariantMap colours =
         accountScopedValue(kSpaceColours, QVariantMap()).toMap();
-    if (colours.value(spaceId).toString() == stored)
+    if (colours.value(spaceId).toString() == key)
         return;
-    colours.insert(spaceId, stored);
+    colours.insert(spaceId, key);
     setAccountScopedValue(kSpaceColours, colours);
     Q_EMIT spaceColoursChanged();
 }

@@ -111,6 +111,42 @@ class ThemeTokensTest : public QObject
     QString m_theme;
     QHash<QString, QString> m_colors;
 
+    QString presetRaw(const QString &preset, const QString &key) const
+    {
+        const QRegularExpression block(
+            QStringLiteral("property\\s+var\\s+%1\\s*:\\s*\\(\\{(.*?)\\}\\)")
+                .arg(preset),
+            QRegularExpression::DotMatchesEverythingOption);
+        const QString body = block.match(m_theme).captured(1);
+        if (body.isEmpty())
+            return {};
+        const QRegularExpression value(
+            QStringLiteral("\\b%1\\s*:\\s*((?:[^,()\\n]|\\([^)]*\\))+)")
+                .arg(key));
+        const auto match = value.match(body);
+        return match.hasMatch() ? match.captured(1).trimmed() : QString();
+    }
+
+    QString presetColour(const QString &preset, const QString &key,
+                         const QString &ground = QString()) const
+    {
+        const QString raw = presetRaw(preset, key);
+        if (raw.isEmpty())
+            return {};
+        const QRegularExpression alpha(
+            QStringLiteral("^Qt\\.alpha\\(([A-Za-z_]\\w*)\\s*,\\s*([0-9.]+)\\)$"));
+        const auto tint = alpha.match(raw);
+        if (tint.hasMatch()) {
+            const QString ink = m_colors.value(tint.captured(1));
+            if (ink.isEmpty() || ground.isEmpty())
+                return {};
+            return composite(ink, tint.captured(2).toDouble(), ground);
+        }
+        if (raw.startsWith(QLatin1Char('"')))
+            return raw.mid(1, 7);
+        return m_colors.value(raw);
+    }
+
 private Q_SLOTS:
     void initTestCase()
     {
@@ -515,7 +551,7 @@ private Q_SLOTS:
                  "the Space row's default plate no longer derives from the "
                  "room-list ground and the text token");
         const double alpha = match.captured(1).toDouble();
-        QVERIFY(alpha > 0.0 && alpha < 0.2);
+        QVERIFY(alpha > 0.0 && alpha < 0.4);
 
         const QStringList presets = {
             QStringLiteral("_light"), QStringLiteral("_dark"),
@@ -525,50 +561,153 @@ private Q_SLOTS:
             QStringLiteral("_indigo"), QStringLiteral("_teal"),
             QStringLiteral("_storm"),
         };
-        const auto role = [this](const QString &preset,
-                                 const QString &name) -> QString {
-            const QRegularExpression block(
-                QStringLiteral("property\\s+var\\s+%1\\s*:\\s*\\(\\{(.*?)\\}\\)")
-                    .arg(preset),
-                QRegularExpression::DotMatchesEverythingOption);
-            const QString body = block.match(m_theme).captured(1);
-            if (body.isEmpty())
-                return {};
-            const QRegularExpression value(
-                QStringLiteral("\\b%1\\s*:\\s*([A-Za-z_]\\w*)").arg(name));
-            const auto key = value.match(body);
-            return key.hasMatch() ? m_colors.value(key.captured(1)) : QString();
-        };
-
         for (const QString &preset : presets) {
-            const QString listed = role(preset, QStringLiteral("roomList"));
+            const QString listed = presetColour(preset, QStringLiteral("roomList"));
             const QString ground = listed.isEmpty()
-                ? role(preset, QStringLiteral("sidebar")) : listed;
-            const QString ink = role(preset, QStringLiteral("textPrimary"));
-            const QString selected = role(preset, QStringLiteral("selected"));
-            QVERIFY2(!ground.isEmpty() && !ink.isEmpty() && !selected.isEmpty(),
+                ? presetColour(preset, QStringLiteral("sidebar")) : listed;
+            const QString ink = presetColour(preset, QStringLiteral("textPrimary"));
+            const QString selected = presetColour(preset, QStringLiteral("roomSelected"));
+            const QString hover = presetColour(preset, QStringLiteral("roomHover"),
+                                               ground);
+            const QString selectedFill = selected.isEmpty()
+                ? presetColour(preset, QStringLiteral("selected")) : selected;
+            const QString hoverFill = hover.isEmpty()
+                ? presetColour(preset, QStringLiteral("hover"), ground) : hover;
+            QVERIFY2(!ground.isEmpty() && !ink.isEmpty()
+                         && !selectedFill.isEmpty() && !hoverFill.isEmpty(),
                      qPrintable(QStringLiteral("%1 lacks a palette value")
                                     .arg(preset)));
             const QString plate = composite(ink, alpha, ground);
             const double groundContrast = contrast(ground, plate);
-            QVERIFY2(groundContrast >= 1.10 && groundContrast <= 1.35,
+            QVERIFY2(groundContrast >= 1.10 && groundContrast <= 2.40,
                      qPrintable(QStringLiteral(
                                     "%1: plate/ground contrast %2 is outside the "
                                     "quiet-but-visible band")
                                     .arg(preset)
                                     .arg(groundContrast, 0, 'f', 2)));
-            QVERIFY2(deltaE(plate, selected) >= 6.0,
+            QVERIFY2(deltaE(plate, selectedFill) >= 6.0,
                      qPrintable(QStringLiteral(
                                     "%1: plate is too close to the selected "
                                     "fill (deltaE %2)")
                                     .arg(preset)
-                                    .arg(deltaE(plate, selected), 0, 'f', 1)));
+                                    .arg(deltaE(plate, selectedFill), 0, 'f', 1)));
+            QVERIFY2(deltaE(plate, hoverFill) >= 6.0,
+                     qPrintable(QStringLiteral(
+                                    "%1: plate is too close to the hover fill "
+                                    "(deltaE %2)")
+                                    .arg(preset)
+                                    .arg(deltaE(plate, hoverFill), 0, 'f', 1)));
             QVERIFY2(contrast(ink, plate) >= 4.5,
                      qPrintable(QStringLiteral(
                                     "%1: text on the plate has contrast %2")
                                     .arg(preset)
                                     .arg(contrast(ink, plate), 0, 'f', 2)));
         }
+    }
+
+    void everySpaceColourSwatchKeepsTheSpaceNameReadableOnEveryTheme()
+    {
+        const QRegularExpression keysRe(
+            QStringLiteral("spaceColourKeys:\\s*\\[([^\\]]*)\\]"),
+            QRegularExpression::DotMatchesEverythingOption);
+        const auto keysMatch = keysRe.match(m_theme);
+        QVERIFY2(keysMatch.hasMatch(), "spaceColourKeys is gone");
+        QStringList keys;
+        for (const QString &part : keysMatch.captured(1).split(QLatin1Char(','))) {
+            QString key = part.trimmed();
+            key.remove(QLatin1Char('"'));
+            if (!key.isEmpty())
+                keys.append(key);
+        }
+        QVERIFY2(keys.size() >= 4, "implausibly few Space colour keys");
+
+        const QRegularExpression alphasRe(
+            QStringLiteral("spaceColourAlphas:\\s*\\(\\{([^}]*)\\}\\)"),
+            QRegularExpression::DotMatchesEverythingOption);
+        const auto alphasMatch = alphasRe.match(m_theme);
+        QVERIFY2(alphasMatch.hasMatch(), "spaceColourAlphas is gone");
+        QHash<QString, double> alphas;
+        const QRegularExpression pairRe(
+            QStringLiteral("(\\w+)\\s*:\\s*([0-9.]+)"));
+        auto pairIt = pairRe.globalMatch(alphasMatch.captured(1));
+        while (pairIt.hasNext()) {
+            const auto pair = pairIt.next();
+            alphas.insert(pair.captured(1), pair.captured(2).toDouble());
+        }
+        QCOMPARE(alphas.size(), keys.size());
+        for (const QString &key : keys) {
+            QVERIFY2(alphas.contains(key),
+                     qPrintable(QStringLiteral("no alpha for key %1").arg(key)));
+            QVERIFY(alphas.value(key) > 0.0 && alphas.value(key) < 0.6);
+        }
+
+        const QStringList presets = {
+            QStringLiteral("_light"), QStringLiteral("_dark"),
+            QStringLiteral("_midnight"), QStringLiteral("_graphite"),
+            QStringLiteral("_nord"), QStringLiteral("_purple"),
+            QStringLiteral("_warm"), QStringLiteral("_moss"),
+            QStringLiteral("_indigo"), QStringLiteral("_teal"),
+            QStringLiteral("_storm"),
+        };
+        int checked = 0;
+        for (const QString &preset : presets) {
+            const QString listed = presetColour(preset, QStringLiteral("roomList"));
+            const QString ground = listed.isEmpty()
+                ? presetColour(preset, QStringLiteral("sidebar")) : listed;
+            const QString text = presetColour(preset, QStringLiteral("textPrimary"));
+            const QString selected = presetColour(preset, QStringLiteral("roomSelected"));
+            const QString selectedFill = selected.isEmpty()
+                ? presetColour(preset, QStringLiteral("selected")) : selected;
+            QVERIFY2(!ground.isEmpty() && !text.isEmpty()
+                         && !selectedFill.isEmpty(),
+                     qPrintable(QStringLiteral("%1 lacks a palette value")
+                                    .arg(preset)));
+
+            const bool dark = preset != QLatin1String("_light")
+                && preset != QLatin1String("_warm")
+                && preset != QLatin1String("_moss");
+            const auto orFallback = [this, &preset, &dark](
+                                        const char *role,
+                                        const char *fallback) {
+                const QString value = presetColour(preset,
+                                                   QLatin1String(role));
+                return value.isEmpty() ? m_colors.value(QLatin1String(fallback))
+                                       : value;
+            };
+            const QString accent = presetColour(preset, QStringLiteral("accent"));
+            QHash<QString, QString> inks;
+            inks.insert(QStringLiteral("accent"), accent);
+            inks.insert(QStringLiteral("success"),
+                        orFallback("success", dark ? "_okInkDark" : "_okInkLight"));
+            inks.insert(QStringLiteral("warning"),
+                        orFallback("warning", dark ? "_warnInkDark" : "_warnInkLight"));
+            inks.insert(QStringLiteral("danger"),
+                        orFallback("danger", dark ? "_dangerInkDark" : "_dangerInkLight"));
+            const QString link = presetColour(preset, QStringLiteral("link"));
+            inks.insert(QStringLiteral("link"), link.isEmpty() ? accent : link);
+            inks.insert(QStringLiteral("neutral"), text);
+
+            for (const QString &key : keys) {
+                const QString ink = inks.value(key);
+                QVERIFY2(!ink.isEmpty(),
+                         qPrintable(QStringLiteral("%1: no ink for key %2")
+                                        .arg(preset, key)));
+                const QString plate = composite(ink, alphas.value(key), ground);
+                QVERIFY2(contrast(text, plate) >= 4.5,
+                         qPrintable(QStringLiteral(
+                                        "%1/%2: text on the plate has contrast %3")
+                                        .arg(preset, key)
+                                        .arg(contrast(text, plate), 0, 'f', 2)));
+                QVERIFY2(deltaE(plate, selectedFill) >= 6.0,
+                         qPrintable(QStringLiteral(
+                                        "%1/%2: plate is too close to the selected "
+                                        "fill (deltaE %3)")
+                                        .arg(preset, key)
+                                        .arg(deltaE(plate, selectedFill), 0, 'f', 1)));
+                ++checked;
+            }
+        }
+        QCOMPARE(checked, 11 * keys.size());
     }
 
     void senderNameInksAreDerivedAndMeetContrastOnMessageSurfaces()

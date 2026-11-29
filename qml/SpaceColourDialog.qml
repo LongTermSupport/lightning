@@ -7,24 +7,24 @@ AppDialog {
     id: root
 
     property string spaceId: ""
-    property string currentColour: ""
+    property string currentKey: ""
+    readonly property var colourNames: ({
+        accent: qsTr("Accent"),
+        success: qsTr("Green"),
+        warning: qsTr("Amber"),
+        danger: qsTr("Red"),
+        link: qsTr("Blue"),
+        neutral: qsTr("Grey")
+    })
 
     objectName: "spaceColourDialog"
     title: qsTr("Space colour")
     standardButtons: Dialog.Close
 
-    function openFor(spaceId, colour) {
+    function openFor(spaceId, key) {
         root.spaceId = spaceId
-        root.currentColour = colour || ""
+        root.currentKey = key || ""
         open()
-    }
-
-    function hexOf(colour) {
-        function two(value) {
-            var text = Math.round(value * 255).toString(16).toUpperCase()
-            return text.length < 2 ? "0" + text : text
-        }
-        return "#" + two(colour.r) + two(colour.g) + two(colour.b)
     }
 
     contentItem: ColumnLayout {
@@ -36,20 +36,18 @@ AppDialog {
             columnSpacing: AppTheme.spacing8
 
             Repeater {
-                model: AppTheme.spaceColourSwatches
+                model: AppTheme.spaceColourKeys
 
                 delegate: Rectangle {
                     id: swatch
-                    required property var modelData
-                    readonly property string hex: root.hexOf(modelData)
-                    readonly property bool current:
-                        root.currentColour.toUpperCase() === hex
+                    required property string modelData
+                    readonly property bool current: root.currentKey === modelData
 
                     objectName: "spaceColourSwatch"
                     implicitWidth: 44
                     implicitHeight: 44
                     radius: AppTheme.radiusMd
-                    color: modelData
+                    color: AppTheme.spaceColourFor(modelData)
                     border.width: current || activeFocus || hover.hovered ? 2 : 1
                     border.color: current ? AppTheme.accent
                                 : activeFocus || hover.hovered
@@ -57,12 +55,12 @@ AppDialog {
                                   : AppTheme.borderStrong
                     activeFocusOnTab: true
                     Accessible.role: Accessible.Button
-                    Accessible.name: qsTr("Use %1").arg(hex)
+                    Accessible.name: root.colourNames[modelData] || modelData
                     Keys.onPressed: (event) => {
                         if (event.key === Qt.Key_Return
                                 || event.key === Qt.Key_Enter
                                 || event.key === Qt.Key_Space) {
-                            app.settings.setSpaceColour(root.spaceId, hex)
+                            app.settings.setSpaceColour(root.spaceId, modelData)
                             root.close()
                             event.accepted = true
                         }
@@ -70,7 +68,7 @@ AppDialog {
                     HoverHandler { id: hover }
                     TapHandler {
                         onTapped: {
-                            app.settings.setSpaceColour(root.spaceId, swatch.hex)
+                            app.settings.setSpaceColour(root.spaceId, modelData)
                             root.close()
                         }
                     }

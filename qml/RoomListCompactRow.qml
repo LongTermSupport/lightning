@@ -61,7 +61,8 @@ ItemDelegate {
         color: root.selected ? AppTheme.roomSelected
              : root.hovered ? AppTheme.roomHover
              : root.spaceHeader ? (root.spaceColour.length > 0
-                                   ? root.spaceColour : AppTheme.spaceHeaderPlate)
+                                   ? AppTheme.spaceColourFor(root.spaceColour)
+                                   : AppTheme.spaceHeaderPlate)
              : "transparent"
         border.width: root.activeFocus ? 2 : 0
         border.color: AppTheme.focusRing

@@ -21,6 +21,7 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQmlExpression>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSet>
@@ -975,6 +976,14 @@ RoomListCompactPresenter { width: 64; height: 320 }
             [spaceChannels, savedScope] {
                 spaceChannels->setScopeSpaceId(savedScope);
             });
+        auto *theme = f.engine.singletonInstance<QObject *>(
+            QStringLiteral("MatrixClient"), QStringLiteral("AppTheme"));
+        QVERIFY(theme);
+        const int savedMode = theme->property("mode").toInt();
+        const auto restoreMode = qScopeGuard(
+            [theme, savedMode] { theme->setProperty("mode", savedMode); });
+        theme->setProperty("mode", 1);
+
         settings->setRoomNavigationLayout(1);
         f.controller->spaceChannels()->setScopeSpaceId(
             QStringLiteral("!space-team:mock.local"));
@@ -996,8 +1005,14 @@ RoomListCompactPresenter { width: 64; height: 320 }
             }
             return nullptr;
         };
-
         QQuickItem *spaceRow = nullptr;
+        auto themePlate = [&](const QString &key) {
+            QQmlExpression expression(
+                qmlContext(f.item.get()), f.item.get(),
+                QStringLiteral("AppTheme.spaceColourFor(\"%1\")").arg(key));
+            return expression.evaluate().value<QColor>();
+        };
+
         QTRY_VERIFY_WITH_TIMEOUT(
             (spaceRow = rowFor(QStringLiteral("!space-team:mock.local")))
                 != nullptr,
@@ -1009,7 +1024,7 @@ RoomListCompactPresenter { width: 64; height: 320 }
         const QColor defaultPlate = spacePlate->property("color").value<QColor>();
         QVERIFY(defaultPlate.alpha() > 0);
 
-        const QString stored = QStringLiteral("#3A6EA5");
+        const QString stored = QStringLiteral("accent");
         QVERIFY2(QMetaObject::invokeMethod(
                      settings, "setSpaceColour",
                      Q_ARG(QString, QStringLiteral("!space-team:mock.local")),
@@ -1017,8 +1032,16 @@ RoomListCompactPresenter { width: 64; height: 320 }
                  "SettingsManager has no setSpaceColour");
         QTRY_COMPARE_WITH_TIMEOUT(
             spacePlate->property("color").value<QColor>().name(),
-            QColor(stored).name(), kTimeoutMs);
+            themePlate(stored).name(), kTimeoutMs);
         QCOMPARE(spaceRow->property("spaceColour").toString(), stored);
+        const QColor lightPlate = spacePlate->property("color").value<QColor>();
+
+        theme->setProperty("mode", 2);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            spacePlate->property("color").value<QColor>().name(),
+            themePlate(stored).name(), kTimeoutMs);
+        QVERIFY(lightPlate.name()
+                != spacePlate->property("color").value<QColor>().name());
 
         QQuickItem *roomRow = nullptr;
         QTRY_VERIFY_WITH_TIMEOUT(
@@ -1036,6 +1059,7 @@ RoomListCompactPresenter { width: 64; height: 320 }
                  "SettingsManager has no clearSpaceColour");
         QTRY_VERIFY_WITH_TIMEOUT(
             spaceRow->property("spaceColour").toString().isEmpty(), kTimeoutMs);
+        theme->setProperty("mode", 1);
         QTRY_COMPARE_WITH_TIMEOUT(
             spacePlate->property("color").value<QColor>().name(),
             defaultPlate.name(), kTimeoutMs);
