@@ -481,7 +481,10 @@ private Q_SLOTS:
 
         composer.setRoomId(kPlainRoom);
         composer.setText(QStringLiteral("hi @bo"));
-        QTest::qWait(1300);
+        QTRY_COMPARE_WITH_TIMEOUT(store.load(kPlainRoom)
+                                      .value(QStringLiteral("text"))
+                                      .toString(),
+                                  QStringLiteral("hi @bo"), 3000);
         QCOMPARE(store.load(kPlainRoom)
                      .value(QStringLiteral("mentions"))
                      .toList()
@@ -489,12 +492,11 @@ private Q_SLOTS:
                  0);
         composer.insertMention(QStringLiteral("@bob:mock.local"),
                                QStringLiteral("Bob"), 3, 6);
-        QTest::qWait(1300);
-        QCOMPARE(store.load(kPlainRoom)
-                     .value(QStringLiteral("mentions"))
-                     .toList()
-                     .size(),
-                 1);
+        QTRY_COMPARE_WITH_TIMEOUT(store.load(kPlainRoom)
+                                      .value(QStringLiteral("mentions"))
+                                      .toList()
+                                      .size(),
+                                  1, 3000);
     }
 
     void mentionRefsRestoreFailClosed()
