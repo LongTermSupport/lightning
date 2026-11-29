@@ -1592,6 +1592,11 @@ private slots:
 
         auto *search = item("settingsSearchField");
         QVERIFY(search);
+        const auto clearOnExit = qScopeGuard([search] {
+            search->setProperty("text", QString());
+            QCoreApplication::processEvents();
+        });
+        Q_UNUSED(clearOnExit);
         auto *layoutNav = item("settingsNavRow_layout");
         auto *accountNav = item("settingsNavRow_account");
         QVERIFY(layoutNav && accountNav);

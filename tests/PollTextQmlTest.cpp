@@ -615,7 +615,8 @@ private Q_SLOTS:
         QQuickItem *pending = findVisual(root, QStringLiteral("pollVotePending"));
         QVERIFY2(pending && pending->isVisible(),
                  "a retried vote did not go back to the submitting state");
-        QVERIFY(!findVisual(root, QStringLiteral("pollVoteFailed"))->isVisible());
+        QQuickItem *noFail = findVisual(root, QStringLiteral("pollVoteFailed"));
+        QVERIFY(!noFail || !noFail->isVisible());
     }
 
     void aMatchingEchoSettlesThePendingVoteAndAnnouncesIt()
@@ -653,8 +654,10 @@ private Q_SLOTS:
                                   Q_RETURN_ARG(QVariant, own));
         QCOMPARE(own.toStringList(), QStringList{QStringLiteral("a1")});
         QCOMPARE(card->property("pendingSelection").toList().size(), 0);
-        QVERIFY(!findVisual(root, QStringLiteral("pollVotePending"))->isVisible());
-        QVERIFY(!findVisual(root, QStringLiteral("pollVoteFailed"))->isVisible());
+        QQuickItem *noPending = findVisual(root, QStringLiteral("pollVotePending"));
+        QVERIFY(!noPending || !noPending->isVisible());
+        QQuickItem *noFail = findVisual(root, QStringLiteral("pollVoteFailed"));
+        QVERIFY(!noFail || !noFail->isVisible());
         QCOMPARE(card->property("lastVoteAnnouncement").toString(),
                  QStringLiteral("Your vote was recorded."));
         QVERIFY2(s_announcements.contains(QStringLiteral("Your vote was recorded.")),
@@ -710,8 +713,10 @@ private Q_SLOTS:
         timer->setProperty("interval", 0);
         QVERIFY(QMetaObject::invokeMethod(timer, "restart"));
         settle();
-        QVERIFY(!findVisual(root, QStringLiteral("pollVotePending"))->isVisible());
-        QVERIFY(findVisual(root, QStringLiteral("pollVoteFailed"))->isVisible());
+        QQuickItem *noPending = findVisual(root, QStringLiteral("pollVotePending"));
+        QVERIFY(!noPending || !noPending->isVisible());
+        QQuickItem *failedNow = findVisual(root, QStringLiteral("pollVoteFailed"));
+        QVERIFY(failedNow && failedNow->isVisible());
         QCOMPARE(card->property("lastVoteAnnouncement").toString(),
                  QStringLiteral("Your vote may not have been sent."));
 
@@ -720,7 +725,8 @@ private Q_SLOTS:
         QCOMPARE(recorder.lastAnswers, QStringList{});
         QVERIFY2(s_announcements.contains(QStringLiteral("Recording your vote…")),
                  "the retried request was not announced");
-        QVERIFY(!findVisual(root, QStringLiteral("pollVoteFailed"))->isVisible());
+        QQuickItem *noFail = findVisual(root, QStringLiteral("pollVoteFailed"));
+        QVERIFY(!noFail || !noFail->isVisible());
         QQuickItem *pending = findVisual(root, QStringLiteral("pollVotePending"));
         QVERIFY2(pending && pending->isVisible(),
                  "the retried empty request shows no submitting state");
@@ -743,7 +749,8 @@ private Q_SLOTS:
         QQuickItem *card = findVisual(root, QStringLiteral("pollCard"));
         QVERIFY(QMetaObject::invokeMethod(
             card, "toggleAnswer", Q_ARG(QVariant, QStringLiteral("a1"))));
-        QVERIFY(findVisual(root, QStringLiteral("pollVotePending"))->isVisible());
+        QQuickItem *pendingNow = findVisual(root, QStringLiteral("pollVotePending"));
+        QVERIFY(pendingNow && pendingNow->isVisible());
 
         // The poll ends while the screen still shows the vote as sending.
         model->insert(QStringLiteral("pollAnswers"),
@@ -753,10 +760,13 @@ private Q_SLOTS:
         model->insert(QStringLiteral("pollTotalVoters"), 3);
         settle();
 
-        QVERIFY2(!findVisual(root, QStringLiteral("pollVotePending"))->isVisible(),
+        QQuickItem *endedPending = findVisual(root, QStringLiteral("pollVotePending"));
+        QVERIFY2(!endedPending || !endedPending->isVisible(),
                  "a vote still showed as sending after the poll ended");
-        QVERIFY(!findVisual(root, QStringLiteral("pollVoteFailed"))->isVisible());
-        QVERIFY(!findVisual(root, QStringLiteral("pollVoteRetry"))->isVisible());
+        QQuickItem *noFail = findVisual(root, QStringLiteral("pollVoteFailed"));
+        QVERIFY(!noFail || !noFail->isVisible());
+        QQuickItem *noRetry = findVisual(root, QStringLiteral("pollVoteRetry"));
+        QVERIFY(!noRetry || !noRetry->isVisible());
         QVariant own;
         QMetaObject::invokeMethod(card, "ownSelection",
                                   Q_RETURN_ARG(QVariant, own));

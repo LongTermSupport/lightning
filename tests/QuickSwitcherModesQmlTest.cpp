@@ -454,6 +454,13 @@ private slots:
 
     void anArabicMarkedActionMatchesItsBareQuery()
     {
+        if (switcher()->property("opened").toBool())
+            closeSwitcher();
+        const auto closeOnExit = qScopeGuard([this] {
+            if (switcher()->property("opened").toBool())
+                closeSwitcher();
+        });
+        Q_UNUSED(closeOnExit);
         struct ArabicStub : QTranslator {
             QString translate(const char *context, const char *source,
                               const char *, int) const override
@@ -490,6 +497,13 @@ private slots:
 
     void aGreekFinalSigmaQueryFindsTheAction()
     {
+        if (switcher()->property("opened").toBool())
+            closeSwitcher();
+        const auto closeOnExit = qScopeGuard([this] {
+            if (switcher()->property("opened").toBool())
+                closeSwitcher();
+        });
+        Q_UNUSED(closeOnExit);
         struct GreekStub : QTranslator {
             QString translate(const char *context, const char *source,
                               const char *, int) const override
