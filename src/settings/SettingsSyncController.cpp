@@ -736,7 +736,8 @@ QStringList SettingsSyncController::deviceProfiles() const
     QStringList names;
     for (const QString &key : m_store.allKeys()) {
         if (key.startsWith(prefix))
-            names.append(key.mid(prefix.size()));
+            names.append(QUrl::fromPercentEncoding(
+                key.mid(prefix.size()).toUtf8()));
     }
     names.sort();
     names.removeDuplicates();
