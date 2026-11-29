@@ -9830,6 +9830,34 @@ false);
         QCOMPARE(result.at(6).toBool(), wasActive);
     }
 
+    void aGlareReplacedOutboundCallIsReportedOnce()
+    {
+        RecordingCallClient client;
+        FakeMediaBackend media;
+        CallController calls;
+        calls.setClient(&client);
+        calls.setMediaBackend(&media);
+        QSignalSpy terminal(&calls, callEndedMethod());
+        QSignalSpy incoming(&calls, &CallController::incomingCallEnded);
+
+        QVERIFY(calls.placeCallWithOffer(QStringLiteral("!r:x"),
+                                         QStringLiteral("v=0 sdp")));
+        const QString replaced = calls.activeCallId();
+        const CallSignal winner = freshInvite(QStringLiteral("0000-smaller"));
+        client.emitSignal(winner);
+        QCOMPARE(calls.state(), CallController::State::Ringing);
+        QCOMPARE(calls.activeCallId(), winner.callId);
+        QCOMPARE(terminal.count(), 1);
+        QCOMPARE(incoming.count(), 0);
+        const QList<QVariant> result = terminal.at(0);
+        QCOMPARE(result.at(2).toString(), QStringLiteral("!r:x"));
+        QCOMPARE(result.at(3).toString(), replaced);
+        QCOMPARE(result.at(4).toInt(), 1);
+        QCOMPARE(result.at(5).toInt(),
+                 static_cast<int>(CallController::EndReason::GlareReplaced));
+        QCOMPARE(result.at(6).toBool(), false);
+    }
+
     void anEndedCallCannotReportAgainOrAffectTheNextCall()
     {
         RecordingCallClient client;
