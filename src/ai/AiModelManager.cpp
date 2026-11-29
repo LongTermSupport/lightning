@@ -808,7 +808,8 @@ void AiModelManager::importModel(const QString &localPath, Capability capability
         if (!self)
             return;
         QMetaObject::invokeMethod(self, [self, stagingDir, payload, storedName,
-                                         originalName, format, capability, hash] {
+                                         originalName, format, capability, hash,
+                                         sourceSize] {
             if (!self)
                 return;
             if (format.isEmpty()) {
