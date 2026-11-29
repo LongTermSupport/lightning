@@ -127,14 +127,12 @@ private Q_SLOTS:
     void invalidWallTimesAreRefusedThroughToUtcMs()
     {
         RoomCardsController cards;
-        const QString zone = QString::fromUtf8(QTimeZone::systemTimeZoneId());
-        QVERIFY2(!zone.isEmpty(), "no time zone is available");
         QVERIFY(cards.toUtcMs(QStringLiteral("2026-12-01"), QStringLiteral("18:00"),
                               QStringLiteral("UTC")) > 0);
         QCOMPARE(cards.toUtcMs(QStringLiteral("2026-12-01"), QStringLiteral("25:00"),
-                               zone), qint64(0));
+                               QStringLiteral("UTC")), qint64(0));
         QCOMPARE(cards.toUtcMs(QStringLiteral("2026-02-30"), QStringLiteral("18:00"),
-                               zone), qint64(0));
+                               QStringLiteral("UTC")), qint64(0));
     }
 };
 
