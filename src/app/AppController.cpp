@@ -6728,7 +6728,7 @@ QString AppController::sessionDiagnosticsText() const
         return false;
     };
     const auto addCapability =
-        [&r](const QString &id, const QString &label, bool implemented,
+        [&r, serverChecked](const QString &id, const QString &label, bool implemented,
              bool enabled, bool experimental, bool platformSupported,
              bool serverRequired, bool serverSupported,
              const QString &verification) {
