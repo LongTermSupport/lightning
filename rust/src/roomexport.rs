@@ -25,6 +25,16 @@ pub(crate) enum PageEnd {
     Stalled,
 }
 
+impl PageEnd {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            PageEnd::More => "more",
+            PageEnd::End => "end",
+            PageEnd::Stalled => "stalled",
+        }
+    }
+}
+
 /// Backward `/messages` continuation. An empty chunk with an `end` is not the
 /// end of history (Matrix allows it); a repeated token or a run of empty
 /// pages is a stall, never the start of the room.
@@ -946,6 +956,44 @@ mod tests {
             from = end;
         }
         assert_eq!(last, PageEnd::Stalled);
+    }
+
+    #[test]
+    fn pagination_fixtures_match_the_export_walker() {
+        use crate::derived_fixtures::pagination;
+
+        for case in pagination() {
+            let range = case.range.as_ref().map_or(Range::All, |range| Range::Between {
+                from_ms: range.from_ms,
+                to_ms: range.to_ms,
+            });
+            let mut state = WalkState::new(range);
+            let mut pager = Pager::default();
+            let mut from: Option<String> = None;
+            let mut ids = Vec::new();
+            let mut last = PageEnd::More;
+            for page in &case.pages {
+                for event in &page.events {
+                    if let Some(row) = state.consume(event, false) {
+                        ids.push(row.event_id);
+                    }
+                }
+                last = pager.after_page(from.as_deref(), page.end.as_deref(), page.events.len());
+                state.end_of_page(last);
+                from = page.end.clone();
+                if state.stop.is_some() {
+                    break;
+                }
+            }
+            assert_eq!(last.as_str(), case.expected.pager, "{}", case.name);
+            assert_eq!(ids, case.expected.export_rows, "{}", case.name);
+            assert_eq!(
+                state.stop.map(StopReason::as_str).unwrap_or(""),
+                case.expected.export_stop,
+                "{}",
+                case.name
+            );
+        }
     }
 
     fn file_event(id: &str, name: &str, url: &str) -> Value {

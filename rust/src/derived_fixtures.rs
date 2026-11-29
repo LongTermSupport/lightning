@@ -33,29 +33,66 @@ pub(crate) struct Scenario {
     pub notification: Option<String>,
 }
 
+#[derive(Clone, Deserialize)]
+pub(crate) struct PageRange {
+    pub from_ms: u64,
+    pub to_ms: u64,
+}
+
+#[derive(Clone, Deserialize)]
+pub(crate) struct FixturePage {
+    pub end: Option<String>,
+    pub events: Vec<Value>,
+}
+
+#[derive(Clone, Deserialize)]
+pub(crate) struct PaginationExpect {
+    pub pager: String,
+    pub export_stop: String,
+    pub export_rows: Vec<String>,
+    pub media_rows: Vec<String>,
+}
+
+#[derive(Clone, Deserialize)]
+pub(crate) struct PaginationCase {
+    pub name: String,
+    pub spec: String,
+    pub range: Option<PageRange>,
+    pub pages: Vec<FixturePage>,
+    pub expected: PaginationExpect,
+}
+
 #[derive(Deserialize)]
 struct Corpus {
     version: u32,
     spec_version: String,
     scenarios: Vec<Scenario>,
+    #[serde(default)]
+    pagination: Vec<PaginationCase>,
 }
 
 /// The one versioned corpus every projection test reads. Behaviour is asserted
 /// through each projection's own entry point; nothing here names an
 /// implementation function.
+fn corpus() -> &'static Corpus {
+    static CORPUS: OnceLock<Corpus> = OnceLock::new();
+    CORPUS.get_or_init(|| {
+        let corpus: Corpus = serde_json::from_str(include_str!(
+            "../../tests/data/derived-events-v1.json"
+        ))
+        .expect("the shared derived-event corpus parses");
+        assert_eq!(corpus.version, CORPUS_VERSION, "unexpected corpus version");
+        assert_eq!(corpus.spec_version, SPEC_VERSION, "the pinned spec moved");
+        corpus
+    })
+}
+
 pub(crate) fn scenarios() -> &'static [Scenario] {
-    static CORPUS: OnceLock<Vec<Scenario>> = OnceLock::new();
-    CORPUS
-        .get_or_init(|| {
-            let corpus: Corpus = serde_json::from_str(include_str!(
-                "../../tests/data/derived-events-v1.json"
-            ))
-            .expect("the shared derived-event corpus parses");
-            assert_eq!(corpus.version, CORPUS_VERSION, "unexpected corpus version");
-            assert_eq!(corpus.spec_version, SPEC_VERSION, "the pinned spec moved");
-            corpus.scenarios
-        })
-        .as_slice()
+    &corpus().scenarios
+}
+
+pub(crate) fn pagination() -> &'static [PaginationCase] {
+    &corpus().pagination
 }
 
 impl Scenario {
@@ -147,6 +184,27 @@ mod tests {
             }
             if let Some(before) = &case.before_redaction {
                 synthetic(before, &case.name);
+            }
+        }
+    }
+
+    #[test]
+    fn the_pagination_fixtures_are_spec_cited_and_synthetic() {
+        assert!(!pagination().is_empty());
+        for case in pagination() {
+            assert!(!case.name.is_empty());
+            assert!(case.spec.contains("v1.11"), "{}: {}", case.name, case.spec);
+            assert!(!case.pages.is_empty(), "{}", case.name);
+            assert!(
+                matches!(case.expected.pager.as_str(), "more" | "end" | "stalled"),
+                "{}: {}",
+                case.name,
+                case.expected.pager
+            );
+            for page in &case.pages {
+                for event in &page.events {
+                    synthetic(event, &case.name);
+                }
             }
         }
     }

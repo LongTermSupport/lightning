@@ -506,6 +506,33 @@ mod tests {
     }
 
     #[test]
+    fn pagination_fixtures_match_the_media_history_scan() {
+        use crate::derived_fixtures::pagination;
+        use crate::roomexport::{PageEnd, Pager};
+
+        for case in pagination() {
+            let mut pager = Pager::default();
+            let mut edits = PendingEdits::default();
+            let mut from: Option<String> = None;
+            let mut ids = Vec::new();
+            let mut last = PageEnd::More;
+            for page in &case.pages {
+                for event in &page.events {
+                    let found = classify_with_edits(event, false, &mut edits);
+                    ids.extend(found.entries.into_iter().map(|entry| entry.event_id));
+                }
+                last = pager.after_page(from.as_deref(), page.end.as_deref(), page.events.len());
+                from = page.end.clone();
+                if last != PageEnd::More {
+                    break;
+                }
+            }
+            assert_eq!(last.as_str(), case.expected.pager, "{}", case.name);
+            assert_eq!(ids, case.expected.media_rows, "{}", case.name);
+        }
+    }
+
+    #[test]
     fn a_spoiler_attachment_carries_the_marker_and_an_edit_cannot_drop_it() {
         let mut event = image_event(false);
         assert!(!classify(&event).entries[0].spoiler);

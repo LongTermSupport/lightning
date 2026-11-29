@@ -1645,5 +1645,165 @@
       "timeline": true,
       "notification": "https://fixture.invalid/emote"
     }
+  ],
+  "pagination": [
+    {
+      "name": "an empty advancing page is not the end",
+      "spec": "CS v1.11 (matrix.org) /rooms/{roomId}/messages: an empty chunk with an end token is not the end of history; no end token means no more history",
+      "pages": [
+        {
+          "end": "t1",
+          "events": []
+        },
+        {
+          "end": null,
+          "events": [
+            {
+              "type": "m.room.message",
+              "room_id": "!history:localhost",
+              "sender": "@owner:localhost",
+              "event_id": "$a",
+              "origin_server_ts": 150,
+              "content": {
+                "msgtype": "m.text",
+                "body": "https://fixture.invalid/page-a"
+              }
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "pager": "end",
+        "export_stop": "history_end",
+        "export_rows": [
+          "$a"
+        ],
+        "media_rows": [
+          "$a"
+        ]
+      }
+    },
+    {
+      "name": "a repeated end token is a stall",
+      "spec": "CS v1.11 (matrix.org) /rooms/{roomId}/messages: an empty chunk with an end token is not the end of history; no end token means no more history",
+      "pages": [
+        {
+          "end": "t1",
+          "events": []
+        },
+        {
+          "end": "t1",
+          "events": []
+        }
+      ],
+      "expected": {
+        "pager": "stalled",
+        "export_stop": "stalled",
+        "export_rows": [],
+        "media_rows": []
+      }
+    },
+    {
+      "name": "no end token ends history",
+      "spec": "CS v1.11 (matrix.org) /rooms/{roomId}/messages: an empty chunk with an end token is not the end of history; no end token means no more history",
+      "pages": [
+        {
+          "end": null,
+          "events": [
+            {
+              "type": "m.room.message",
+              "room_id": "!history:localhost",
+              "sender": "@owner:localhost",
+              "event_id": "$a",
+              "origin_server_ts": 150,
+              "content": {
+                "msgtype": "m.text",
+                "body": "https://fixture.invalid/page-a"
+              }
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "pager": "end",
+        "export_stop": "history_end",
+        "export_rows": [
+          "$a"
+        ],
+        "media_rows": [
+          "$a"
+        ]
+      }
+    },
+    {
+      "name": "non-monotonic pages keep server order before the date grace ends",
+      "spec": "CS v1.11 (matrix.org) /rooms/{roomId}/messages: an empty chunk with an end token is not the end of history; no end token means no more history",
+      "range": {
+        "from_ms": 100,
+        "to_ms": 200
+      },
+      "pages": [
+        {
+          "end": "t1",
+          "events": [
+            {
+              "type": "m.room.message",
+              "room_id": "!history:localhost",
+              "sender": "@owner:localhost",
+              "event_id": "$a",
+              "origin_server_ts": 150,
+              "content": {
+                "msgtype": "m.text",
+                "body": "https://fixture.invalid/page-a"
+              }
+            }
+          ]
+        },
+        {
+          "end": "t2",
+          "events": [
+            {
+              "type": "m.room.member",
+              "room_id": "!history:localhost",
+              "sender": "@owner:localhost",
+              "event_id": "$m",
+              "origin_server_ts": 50,
+              "content": {
+                "membership": "join"
+              },
+              "state_key": "@owner:localhost"
+            }
+          ]
+        },
+        {
+          "end": null,
+          "events": [
+            {
+              "type": "m.room.message",
+              "room_id": "!history:localhost",
+              "sender": "@owner:localhost",
+              "event_id": "$c",
+              "origin_server_ts": 130,
+              "content": {
+                "msgtype": "m.text",
+                "body": "https://fixture.invalid/page-c"
+              }
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "pager": "end",
+        "export_stop": "history_end",
+        "export_rows": [
+          "$a",
+          "$c"
+        ],
+        "media_rows": [
+          "$a",
+          "$c"
+        ]
+      }
+    }
   ]
 }

@@ -24,14 +24,29 @@ bool redacted(const QJsonObject &event)
         .contains(QStringLiteral("redacted_because"));
 }
 
-TimelineEvent message(const QString &body, const QString &msgtype)
+QJsonObject selectedContent(const QJsonObject &scenario)
+{
+    const QJsonObject expected = scenario.value(QStringLiteral("expected")).toObject();
+    for (const QJsonValue &value : scenario.value(QStringLiteral("edits")).toArray()) {
+        const QJsonObject next = value.toObject()
+            .value(QStringLiteral("content")).toObject()
+            .value(QStringLiteral("m.new_content")).toObject();
+        if (!next.isEmpty() && next == expected)
+            return next;
+    }
+    return scenario.value(QStringLiteral("original")).toObject()
+        .value(QStringLiteral("content")).toObject();
+}
+
+TimelineEvent eventFromContent(const QJsonObject &content)
 {
     TimelineEvent event;
     event.eventId = QStringLiteral("$original");
     event.sender = QStringLiteral("@owner:localhost");
     event.senderDisplayName = QStringLiteral("Owner");
-    event.body = body;
+    event.body = content.value(QStringLiteral("body")).toString();
     event.status = TimelineEvent::Sent;
+    const QString msgtype = content.value(QStringLiteral("msgtype")).toString();
     if (msgtype == QLatin1String("m.notice"))
         event.type = TimelineEvent::Notice;
     else if (msgtype == QLatin1String("m.emote"))
@@ -80,12 +95,13 @@ void DerivedFixtureCorpusTest::textProjectionsAgreeWithTheCorpus()
         if (original.isEmpty() || expected.isEmpty() || redacted(original)
             || original.contains(QStringLiteral("state_key")))
             continue;
-        const QString msgtype = expected.value(QStringLiteral("msgtype")).toString();
+        const QJsonObject content = selectedContent(scenario);
+        const QString msgtype = content.value(QStringLiteral("msgtype")).toString();
         if (msgtype != QLatin1String("m.text") && msgtype != QLatin1String("m.notice")
             && msgtype != QLatin1String("m.emote"))
             continue;
-        const QString body = expected.value(QStringLiteral("body")).toString();
-        QCOMPARE(matrix::preview::oneLineSummary(message(body, msgtype)), body);
+        QCOMPARE(matrix::preview::oneLineSummary(eventFromContent(content)),
+                 expected.value(QStringLiteral("body")).toString());
         ++checked;
     }
     QVERIFY2(checked > 0, "the corpus carried no text projection to check");
@@ -100,9 +116,8 @@ void DerivedFixtureCorpusTest::aRedactedOriginalIsNotShownAsItsRetainedBody()
         if (!redacted(original))
             continue;
         const QJsonObject content = original.value(QStringLiteral("content")).toObject();
-        TimelineEvent event = message(content.value(QStringLiteral("body")).toString(),
-                                      content.value(QStringLiteral("msgtype")).toString());
-        event.redacted = true;
+        TimelineEvent event = eventFromContent(content);
+        event.redacted = redacted(original);
         QCOMPARE(matrix::preview::oneLineSummary(event),
                  QStringLiteral("Message removed"));
         ++checked;
