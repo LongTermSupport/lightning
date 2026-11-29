@@ -548,6 +548,7 @@ ConversationPane *PaneManager::paneForSource(const PaneSourceRef &source) const
     const QString account = m_accountUserId ? m_accountUserId() : QString();
     const quint64 generation = m_accountGeneration ? m_accountGeneration() : 0;
     if (source.accountUserId != account || source.generation != generation
+        || source.paneId != pane->paneId()
         || source.roomId != pane->roomId()
         || source.threadRootId != pane->threadRootId()
         || source.composerGeneration != pane->composerGeneration())
