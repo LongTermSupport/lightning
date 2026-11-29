@@ -273,21 +273,23 @@ void CallCaptionController::onAvailabilityChanged()
 
 void CallCaptionController::onLoading(const CaptionStreamId &id)
 {
-    if (id != streamId() || !m_userEnabled || !m_callActive)
+    if (id != streamId() || !m_userEnabled || !m_callActive
+        || m_mixer.tainted())
         return;
     setState(QStringLiteral("loading"));
 }
 
 void CallCaptionController::onRunning(const CaptionStreamId &id)
 {
-    if (id != streamId() || !m_userEnabled || !m_callActive)
+    if (id != streamId() || !m_userEnabled || !m_callActive
+        || m_mixer.tainted())
         return;
     setState(QStringLiteral("running"));
 }
 
 void CallCaptionController::onSegment(const CaptionSegment &segment)
 {
-    if (segment.id != streamId())
+    if (segment.id != streamId() || m_mixer.tainted())
         return;
     CaptionSegment clean = segment;
     clean.text = sanitize(segment.text);
@@ -298,7 +300,7 @@ void CallCaptionController::onSegment(const CaptionSegment &segment)
 
 void CallCaptionController::onLagging(const CaptionStreamId &id, bool lagging)
 {
-    if (id != streamId())
+    if (id != streamId() || m_mixer.tainted())
         return;
     if (lagging) {
         setGap(true);
@@ -311,7 +313,7 @@ void CallCaptionController::onLagging(const CaptionStreamId &id, bool lagging)
 void CallCaptionController::onFailed(const CaptionStreamId &id,
                                      const QString &category)
 {
-    if (id != streamId())
+    if (id != streamId() || m_mixer.tainted())
         return;
     m_streamStarted = false;
     qCInfo(lcCallCaptions) << "recognition failed" << category;

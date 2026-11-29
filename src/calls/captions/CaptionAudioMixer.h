@@ -2,11 +2,12 @@
 
 #include "calls/captions/CaptionTypes.h"
 
-#include <QByteArray>
 #include <QHash>
 #include <QList>
+#include <QMap>
 #include <QMutex>
 #include <QString>
+#include <QVector>
 
 class CaptionAudioMixer
 {
@@ -36,17 +37,16 @@ private:
     struct Track
     {
         quint64 generation = 0;
-        QByteArray pcm;
-        qint64 headArrivalUs = 0;
+        QMap<qint64, QVector<qint16>> frames;
     };
-
-    static int framesIn(const QByteArray &pcm);
 
     mutable QMutex m_mutex;
     QHash<QString, Track> m_tracks;
+    // Kept across clear(): a removed track's streaming callback must not
+    // re-enter the replacement stream with its old generation.
+    QHash<QString, quint64> m_removedGenerations;
     quint64 m_droppedSamples = 0;
     quint64 m_consumedSamples = 0;
-    qint64 m_outputSamples = 0;
     bool m_gap = false;
     bool m_tainted = false;
 };
