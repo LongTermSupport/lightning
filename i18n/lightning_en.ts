@@ -22631,9 +22631,9 @@ These links remain in room state. Open the successor from the room&apos;s replac
     <message numerus="yes">
         <location line="+13"/>
         <source>No saved messages match these filters. %n saved message(s) are hidden by them.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>No saved messages match these filters. %n saved message is hidden by them.</numerusform>
+            <numerusform>No saved messages match these filters. %n saved messages are hidden by them.</numerusform>
         </translation>
     </message>
     <message>
