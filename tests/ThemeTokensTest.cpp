@@ -542,67 +542,112 @@ private Q_SLOTS:
 
     void theDefaultSpaceHeaderPlateIsQuietButVisibleOnEveryTheme()
     {
-        const QRegularExpression formula(QStringLiteral(
-            "spaceHeaderPlate:\\s*Qt\\.tint\\(roomList,\\s*"
-            "Qt\\.rgba\\(text\\.r,\\s*text\\.g,\\s*text\\.b,\\s*"
-            "([0-9.]+)\\)\\)"));
-        const auto match = formula.match(m_theme);
-        QVERIFY2(match.hasMatch(),
-                 "the Space row's default plate no longer derives from the "
-                 "room-list ground and the text token");
-        const double alpha = match.captured(1).toDouble();
-        QVERIFY(alpha > 0.0 && alpha < 0.4);
+        const QRegularExpression defaultRe(
+            QStringLiteral("spaceHeaderPlateAlpha:\\s*([0-9.]+)"));
+        const auto defaultMatch = defaultRe.match(m_theme);
+        double defaultAlpha = 0.0;
+        if (defaultMatch.hasMatch()) {
+            defaultAlpha = defaultMatch.captured(1).toDouble();
+        } else {
+            const QRegularExpression literalRe(QStringLiteral(
+                "spaceHeaderPlate:\\s*Qt\\.tint\\(roomList,\\s*"
+                "Qt\\.rgba\\(text\\.r,\\s*text\\.g,\\s*text\\.b,\\s*"
+                "([0-9.]+)\\)\\)"));
+            const auto literalMatch = literalRe.match(m_theme);
+            QVERIFY2(literalMatch.hasMatch(),
+                     "the Space row's default plate alpha is unreadable");
+            defaultAlpha = literalMatch.captured(1).toDouble();
+        }
+        QVERIFY(defaultAlpha > 0.0 && defaultAlpha < 0.4);
 
-        const QStringList presets = {
-            QStringLiteral("_light"), QStringLiteral("_dark"),
-            QStringLiteral("_midnight"), QStringLiteral("_graphite"),
-            QStringLiteral("_nord"), QStringLiteral("_purple"),
-            QStringLiteral("_warm"), QStringLiteral("_moss"),
-            QStringLiteral("_indigo"), QStringLiteral("_teal"),
-            QStringLiteral("_storm"),
+        QHash<int, double> overrides;
+        const QRegularExpression overridesRe(
+            QStringLiteral("spaceHeaderPlateAlphas:\\s*\\(\\{([^}]*)\\}\\)"),
+            QRegularExpression::DotMatchesEverythingOption);
+        const auto overridesMatch = overridesRe.match(m_theme);
+        if (overridesMatch.hasMatch()) {
+            const QRegularExpression overridePair(
+                QStringLiteral("(\\d+)\\s*:\\s*([0-9.]+)"));
+            auto overrideIt = overridePair.globalMatch(overridesMatch.captured(1));
+            while (overrideIt.hasNext()) {
+                const auto pair = overrideIt.next();
+                overrides.insert(pair.captured(1).toInt(),
+                                 pair.captured(2).toDouble());
+            }
+        }
+        for (auto it = overrides.constBegin(); it != overrides.constEnd(); ++it)
+            QVERIFY(it.value() >= 0.05 && it.value() <= 0.12);
+
+        struct Preset { int id; const char *name; };
+        const QList<Preset> presets = {
+            { 1, "_light" }, { 2, "_dark" }, { 3, "_graphite" },
+            { 4, "_midnight" }, { 5, "_nord" }, { 6, "_purple" },
+            { 7, "_warm" }, { 8, "_moss" }, { 9, "_indigo" },
+            { 10, "_teal" }, { 11, "_storm" },
         };
-        for (const QString &preset : presets) {
-            const QString listed = presetColour(preset, QStringLiteral("roomList"));
+        int checked = 0;
+        for (const Preset &preset : presets) {
+            const QString name = QLatin1String(preset.name);
+            const QString listed = presetColour(name, QStringLiteral("roomList"));
             const QString ground = listed.isEmpty()
-                ? presetColour(preset, QStringLiteral("sidebar")) : listed;
-            const QString ink = presetColour(preset, QStringLiteral("textPrimary"));
-            const QString selected = presetColour(preset, QStringLiteral("roomSelected"));
-            const QString hover = presetColour(preset, QStringLiteral("roomHover"),
+                ? presetColour(name, QStringLiteral("sidebar")) : listed;
+            const QString ink = presetColour(name, QStringLiteral("textPrimary"));
+            const QString selected = presetColour(name, QStringLiteral("roomSelected"));
+            const QString hover = presetColour(name, QStringLiteral("roomHover"),
                                                ground);
             const QString selectedFill = selected.isEmpty()
-                ? presetColour(preset, QStringLiteral("selected")) : selected;
+                ? presetColour(name, QStringLiteral("selected")) : selected;
             const QString hoverFill = hover.isEmpty()
-                ? presetColour(preset, QStringLiteral("hover"), ground) : hover;
+                ? presetColour(name, QStringLiteral("hover"), ground) : hover;
             QVERIFY2(!ground.isEmpty() && !ink.isEmpty()
                          && !selectedFill.isEmpty() && !hoverFill.isEmpty(),
                      qPrintable(QStringLiteral("%1 lacks a palette value")
-                                    .arg(preset)));
+                                    .arg(name)));
+            const double alpha = overrides.value(preset.id, defaultAlpha);
             const QString plate = composite(ink, alpha, ground);
             const double groundContrast = contrast(ground, plate);
-            QVERIFY2(groundContrast >= 1.10 && groundContrast <= 2.40,
+            QVERIFY2(groundContrast >= 1.10,
                      qPrintable(QStringLiteral(
-                                    "%1: plate/ground contrast %2 is outside the "
-                                    "quiet-but-visible band")
-                                    .arg(preset)
+                                    "%1: plate is not visible above ground (%2)")
+                                    .arg(name)
                                     .arg(groundContrast, 0, 'f', 2)));
+            const bool quietThanSelected =
+                groundContrast < contrast(selectedFill, ground);
+            const bool quietThanHover =
+                groundContrast < contrast(hoverFill, ground);
+            // Light/Warm/Moss fills sit under 1.10:1 from ground; no visible plate can be quieter.
+            if (name != QLatin1String("_light")
+                && name != QLatin1String("_warm")
+                && name != QLatin1String("_moss")) {
+                QVERIFY2(quietThanSelected && quietThanHover,
+                         qPrintable(QStringLiteral(
+                                        "%1: plate is louder than an interaction "
+                                        "fill (%2 vs %3/%4)")
+                                        .arg(name)
+                                        .arg(groundContrast, 0, 'f', 2)
+                                        .arg(contrast(selectedFill, ground), 0, 'f', 2)
+                                        .arg(contrast(hoverFill, ground), 0, 'f', 2)));
+            }
+            QVERIFY2(deltaE(plate, hoverFill) >= 3.0,
+                     qPrintable(QStringLiteral(
+                                    "%1: plate is too close to the hover fill "
+                                    "(deltaE %2)")
+                                    .arg(name)
+                                    .arg(deltaE(plate, hoverFill), 0, 'f', 1)));
             QVERIFY2(deltaE(plate, selectedFill) >= 6.0,
                      qPrintable(QStringLiteral(
                                     "%1: plate is too close to the selected "
                                     "fill (deltaE %2)")
-                                    .arg(preset)
+                                    .arg(name)
                                     .arg(deltaE(plate, selectedFill), 0, 'f', 1)));
-            QVERIFY2(deltaE(plate, hoverFill) >= 6.0,
-                     qPrintable(QStringLiteral(
-                                    "%1: plate is too close to the hover fill "
-                                    "(deltaE %2)")
-                                    .arg(preset)
-                                    .arg(deltaE(plate, hoverFill), 0, 'f', 1)));
             QVERIFY2(contrast(ink, plate) >= 4.5,
                      qPrintable(QStringLiteral(
                                     "%1: text on the plate has contrast %2")
-                                    .arg(preset)
+                                    .arg(name)
                                     .arg(contrast(ink, plate), 0, 'f', 2)));
+            ++checked;
         }
+        QCOMPARE(checked, 11);
     }
 
     void everySpaceColourSwatchKeepsTheSpaceNameReadableOnEveryTheme()

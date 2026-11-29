@@ -909,9 +909,15 @@ QtObject {
     ]
     readonly property color railNestSurface: railNestSurfaces[1]
 
-    // Permanent ground so a Space row never reads as a room.
+    // Warm and Moss hover sits under 1.10:1 from ground, so raise their alpha.
+    readonly property real spaceHeaderPlateAlpha: 0.07
+    readonly property var spaceHeaderPlateAlphas: ({
+        7: 0.09, 8: 0.09
+    })
     readonly property color spaceHeaderPlate:
-        Qt.tint(roomList, Qt.rgba(text.r, text.g, text.b, 0.27))
+        Qt.tint(roomList, Qt.rgba(text.r, text.g, text.b,
+            spaceHeaderPlateAlphas[effectiveTheme] !== undefined
+            ? spaceHeaderPlateAlphas[effectiveTheme] : spaceHeaderPlateAlpha))
     // Stable keys keep a saved choice readable after a theme switch.
     readonly property var spaceColourKeys: [
         "accent", "success", "warning", "danger", "link", "neutral"

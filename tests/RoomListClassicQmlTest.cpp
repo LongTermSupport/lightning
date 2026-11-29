@@ -1019,6 +1019,9 @@ RoomListCompactPresenter { width: 64; height: 320 }
             kTimeoutMs);
         QVERIFY(spaceRow->property("spaceHeader").toBool());
         QVERIFY(spaceRow->property("spaceColour").toString().isEmpty());
+        auto *spaceDivider = byName(spaceRow, QStringLiteral("compactSpaceDivider"));
+        QVERIFY(spaceDivider);
+        QVERIFY(spaceDivider->isVisible());
         auto *spacePlate = byName(spaceRow, QStringLiteral("compactRoomPlate"));
         QVERIFY(spacePlate);
         const QColor defaultPlate = spacePlate->property("color").value<QColor>();
@@ -1049,6 +1052,9 @@ RoomListCompactPresenter { width: 64; height: 320 }
             kTimeoutMs);
         QVERIFY(!roomRow->property("spaceHeader").toBool());
         QCOMPARE(roomRow->property("spaceColour").toString(), QString());
+        auto *roomDivider = byName(roomRow, QStringLiteral("compactSpaceDivider"));
+        QVERIFY(roomDivider);
+        QVERIFY(!roomDivider->isVisible());
         auto *roomPlate = byName(roomRow, QStringLiteral("compactRoomPlate"));
         QVERIFY(roomPlate);
         QCOMPARE(roomPlate->property("color").value<QColor>().alpha(), 0);
