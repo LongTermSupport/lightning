@@ -538,7 +538,7 @@ mod tests {
             hasher.update([0u8]);
             hasher.update(bytes);
         }
-        format!("{:x}", hasher.finalize())
+        hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
     fn sqlite_with_row(path: &Path, table: &str, value: &str) {
