@@ -16,6 +16,9 @@
 #include "app/AppController.h"
 #include "app/SettingsManager.h"
 #include "auth/AuthManager.h"
+#include "matrix/MockMatrixClient.h"
+#include "matrix/TimelineEvent.h"
+#include "models/TimelineModel.h"
 
 namespace {
 constexpr int kSignalTimeoutMs = 5000;
@@ -281,6 +284,53 @@ private slots:
         const QString name = rowName(row);
         QVERIFY2(name.contains(QStringLiteral("sending")),
                  qPrintable(name));
+    }
+
+    void aCoveredSpoilerIsNotSpoken()
+    {
+        auto controller = std::make_unique<AppController>(
+            AppController::MockBackend);
+        QVERIFY(login(*controller));
+        controller->settings()->setClockFormat(2);
+        auto *mock = controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString room = QStringLiteral("!general:mock.local");
+        controller->setCurrentRoomId(room);
+        TimelineEvent event;
+        event.eventId = QStringLiteral("$spoiler-a11y:mock.local");
+        event.itemId = QStringLiteral("uid-spoiler-a11y");
+        event.roomId = room;
+        event.sender = QStringLiteral("@a:mock.local");
+        event.senderDisplayName = QStringLiteral("Alice");
+        event.body = QStringLiteral("secret plan");
+        event.formattedBody =
+            QStringLiteral("<span data-mx-spoiler>secret plan</span>");
+        event.timestamp = QDateTime::currentDateTimeUtc().addSecs(-60);
+        event.type = TimelineEvent::TextMessage;
+        event.status = TimelineEvent::Sent;
+        mock->resetTimelineForTest(room, { event }, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !controller->timeline()->copyTextForEvent(event.eventId).isEmpty(),
+            kSignalTimeoutMs);
+
+        QVariantMap f = baseFixture();
+        f.insert(QStringLiteral("eventId"), event.eventId);
+        f.insert(QStringLiteral("body"), event.body);
+        f.insert(QStringLiteral("formattedBody"), event.formattedBody);
+        Row row;
+        QVERIFY(buildRow(*controller, f, row));
+        const QString covered = rowName(row);
+        QVERIFY2(!covered.contains(QStringLiteral("secret plan")),
+                 qPrintable(QStringLiteral("a covered spoiler was spoken: %1")
+                                .arg(covered)));
+        QVERIFY2(covered.contains(QStringLiteral("hidden spoiler")),
+                 qPrintable(covered));
+
+        controller->timeline()->toggleSpoilers(event.eventId);
+        Row revealed;
+        QVERIFY(buildRow(*controller, f, revealed));
+        QVERIFY2(rowName(revealed).contains(QStringLiteral("secret plan")),
+                 qPrintable(rowName(revealed)));
     }
 
     void aVirtualRowExposesNoName()

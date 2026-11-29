@@ -269,6 +269,14 @@ Item {
             var detail = root.mediaEmbedDetail()
             content = root.mediaEmbedKind()
                       + (detail.length > 0 ? " " + detail : "")
+        } else if (model.formattedBody !== undefined) {
+            // A covered spoiler must not be spoken, so ask the model for the
+            // readable text; reading formattedBody keeps this bound to the
+            // reveal state (toggleSpoilers emits that role).
+            var readable =
+                root.timelineModel.accessibleTextForEvent(model.eventId)
+            if (readable.length > 0)
+                content = readable
         }
         if (content.length > 0)
             parts.push(content)
