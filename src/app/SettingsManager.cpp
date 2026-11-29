@@ -762,6 +762,7 @@ void SettingsManager::setActiveAccountUserId(const QString &userId)
     Q_EMIT reducedMotionChanged();
     Q_EMIT focusModeChanged();
     Q_EMIT lowVisionChanged();
+    Q_EMIT lowVisionPriorChanged();
     Q_EMIT highContrastChanged();
     Q_EMIT underlineLinksChanged();
     Q_EMIT nameColorCorrectionChanged();
@@ -4637,8 +4638,7 @@ void SettingsManager::setLowVision(bool on)
         setHighContrast(true);
         setUnderlineLinks(true);
     } else {
-        const QVariantMap prior =
-            appearanceValue(kLowVisionPrior, QVariantMap()).toMap();
+        const QVariantMap prior = lowVisionPrior();
         setTextScale(prior.value(QStringLiteral("textScale"), 100).toInt());
         setHighContrast(
             prior.value(QStringLiteral("highContrast"), false).toBool());
@@ -4648,6 +4648,12 @@ void SettingsManager::setLowVision(bool on)
     }
     setAppearanceValue(kLowVision, on);
     Q_EMIT lowVisionChanged();
+    Q_EMIT lowVisionPriorChanged();
+}
+
+QVariantMap SettingsManager::lowVisionPrior() const
+{
+    return appearanceValue(kLowVisionPrior, QVariantMap()).toMap();
 }
 
 bool SettingsManager::highContrast() const

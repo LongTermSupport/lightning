@@ -880,6 +880,7 @@ public:
     void setFocusMode(bool v);
     bool lowVision() const;
     void setLowVision(bool on);
+    QVariantMap lowVisionPrior() const;
 
     static constexpr int kClockFormatSystem = 0;
     static constexpr int kClockFormat12Hour = 1;
@@ -1170,6 +1171,7 @@ Q_SIGNALS:
     void reducedMotionChanged();
     void focusModeChanged();
     void lowVisionChanged();
+    void lowVisionPriorChanged();
     void highContrastChanged();
     void underlineLinksChanged();
     void nameColorCorrectionChanged();

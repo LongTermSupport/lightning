@@ -556,10 +556,12 @@ ApplicationWindow {
             warm = true
             if (visible) {
                 // The first, asynchronous open makes `visible` true while
-                // item is still null, so onVisibleChanged recorded no
-                // return focus; record it now, before this view takes it.
+                // item is still null, so onVisibleChanged recorded neither the
+                // return focus nor that the view was shown; record both now,
+                // before this view takes the focus.
                 if (!returnFocusTo)
                     returnFocusTo = window.lastMainFocus
+                settingsWasShown = true
                 item.forceActiveFocus()
             }
         }
