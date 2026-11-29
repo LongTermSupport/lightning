@@ -4619,10 +4619,12 @@ void AppController::setCurrentRoomId(const QString &roomId)
         if (m_settings && m_client && !m_accountSwitching && !m_screenshotDemo) {
             const QString uid = m_client->currentUserId();
             m_settings->setLastOpenedRoom(uid, roomId);
-            if (!m_reopeningRestoredRoom)
-                m_settings->setLastOpenedRoomInScope(
-                    uid, m_spaces ? m_spaces->activeSpaceId() : QString(),
-                    roomId);
+            const QString scope =
+                m_spaces ? m_spaces->activeSpaceId() : QString();
+            // Only a room the Space actually lists can be its remembered one.
+            if (!m_reopeningRestoredRoom
+                && (scope.isEmpty() || m_spaces->includesRoom(scope, roomId)))
+                m_settings->setLastOpenedRoomInScope(uid, scope, roomId);
         }
     }
     if (!m_roomHistoryNavigating)
@@ -5352,7 +5354,8 @@ void AppController::openSpace(const QString &spaceId)
             ? m_settings->lastOpenedRoomInScope(m_client->currentUserId(),
                                                 spaceId)
             : QString();
-    if (!remembered.isEmpty()) {
+    if (!remembered.isEmpty()
+        && (spaceId.isEmpty() || m_spaces->includesRoom(spaceId, remembered))) {
         const RoomInfo info = m_client->roomInfo(remembered);
         if (!info.id.isEmpty() && info.membership == RoomInfo::Joined) {
             openRoom(remembered);
