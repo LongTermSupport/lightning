@@ -240,13 +240,13 @@ pub(crate) async fn own_homeserver_transports(
     store_path: &std::path::Path,
 ) -> Option<Vec<LivekitTransport>> {
     match transports_endpoint::get(client, store_path, DISCOVERY_TIMEOUT).await {
-        Ok(answer) if (200..300).contains(&answer.status) => Some(answer
+        Ok(answer) => Some(answer
             .transports
             .iter()
             .filter_map(parse_transport)
             .take(MAX_TRANSPORTS)
             .collect()),
-        Ok(answer) if answer.status == 404 => Some(Vec::new()),
+        Err(err) if err.status_code() == Some(404) => Some(Vec::new()),
         _ => None,
     }
 }
@@ -701,11 +701,85 @@ pub(crate) fn select_focus(members: &[RtcMember]) -> Option<LivekitTransport> {
 }
 
 mod transports_endpoint {
+    use matrix_sdk::ruma::api::FeatureFlag;
     use matrix_sdk::Client;
 
     pub(super) struct Answer {
-        pub status: u16,
         pub transports: Vec<serde_json::Value>,
+    }
+
+    /// A discovery failure that is not a usable answer. `unsupported` is the
+    /// one category that also exists as a settled "no RTC here" answer.
+    #[derive(Debug, Clone, Copy)]
+    pub(super) struct DiscoveryError {
+        category: &'static str,
+        status: Option<u16>,
+    }
+
+    impl DiscoveryError {
+        fn new(category: &'static str) -> Self {
+            Self { category, status: None }
+        }
+
+        fn with_status(category: &'static str, status: u16) -> Self {
+            Self { category, status: Some(status) }
+        }
+
+        fn invalid() -> Self {
+            Self::new("invalid")
+        }
+
+        fn network() -> Self {
+            Self::new("network")
+        }
+
+        pub(super) fn category(self) -> &'static str {
+            self.category
+        }
+
+        pub(super) fn status_code(self) -> Option<u16> {
+            self.status
+        }
+    }
+
+    /// The three discovery paths. `Legacy` is the public well-known, the only
+    /// one that was ever known before MSC4143's endpoint.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum DiscoveryPath {
+        Stable,
+        Unstable,
+        Legacy,
+    }
+
+    impl DiscoveryPath {
+        fn segments(self) -> Option<&'static [&'static str]> {
+            match self {
+                Self::Stable => Some(&["_matrix", "client", "v1", "rtc", "transports"]),
+                Self::Unstable => Some(&[
+                    "_matrix",
+                    "client",
+                    "unstable",
+                    "org.matrix.msc4143",
+                    "rtc",
+                    "transports",
+                ]),
+                Self::Legacy => None,
+            }
+        }
+
+        /// Stable answers use `transports`; the reference unstable endpoint
+        /// exported the same list as `rtc_transports`.
+        fn keys(self) -> &'static [&'static str] {
+            match self {
+                Self::Stable => &["transports"],
+                Self::Unstable => &["rtc_transports"],
+                Self::Legacy => &["org.matrix.msc4143.rtc_foci", "m.rtc_foci"],
+            }
+        }
+
+        fn key_required(self) -> bool {
+            !matches!(self, Self::Legacy)
+        }
     }
 
     fn endpoints(client: &Client) -> Result<(String, Option<String>), String> {
@@ -786,66 +860,305 @@ mod transports_endpoint {
             .map_err(|_| "invalid_request".to_owned())
     }
 
+    /// The endpoint carries the access token, so it must never follow a
+    /// redirect: a same-host redirect could still be a downgrade.
+    fn endpoint_http_client(
+        store_path: &std::path::Path,
+    ) -> Result<reqwest::Client, DiscoveryError> {
+        let builder = match crate::route::client_for_builder(store_path)
+            .map_err(|_| DiscoveryError::invalid())?
+        {
+            Some(builder) => builder,
+            None => reqwest::Client::builder()
+                .user_agent(crate::USER_AGENT)
+                .min_tls_version(reqwest::tls::Version::TLS_1_2),
+        };
+        builder
+            .https_only(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|_| DiscoveryError::invalid())
+    }
+
+    async fn discovery_path(client: &Client) -> Result<DiscoveryPath, DiscoveryError> {
+        let features = client
+            .unstable_features()
+            .await
+            .map_err(|err| sdk_error(&err))?;
+        if features.contains(&FeatureFlag::from("org.matrix.msc4143.stable")) {
+            Ok(DiscoveryPath::Stable)
+        } else if features.contains(&FeatureFlag::from("org.matrix.msc4143")) {
+            Ok(DiscoveryPath::Unstable)
+        } else {
+            Ok(DiscoveryPath::Legacy)
+        }
+    }
+
+    fn sdk_error(err: &matrix_sdk::HttpError) -> DiscoveryError {
+        match err.as_client_api_error() {
+            Some(api) => {
+                let status = api.status_code.as_u16();
+                DiscoveryError::with_status(super::status_category(status), status)
+            }
+            None => DiscoveryError::network(),
+        }
+    }
+
+    fn endpoint_at(
+        base: &url::Url,
+        path: DiscoveryPath,
+    ) -> Result<Option<(String, DiscoveryPath)>, DiscoveryError> {
+        let Some(segments) = path.segments() else {
+            return Ok(None);
+        };
+        let mut url = base.clone();
+        url.path_segments_mut()
+            .map_err(|_| DiscoveryError::invalid())?
+            .pop_if_empty()
+            .extend(segments);
+        Ok(Some((url.to_string(), path)))
+    }
+
+    fn homeserver_endpoint(
+        client: &Client,
+        path: DiscoveryPath,
+    ) -> Result<Option<(String, DiscoveryPath)>, DiscoveryError> {
+        let base = client.homeserver();
+        if base.scheme() != "https"
+            || !base.username().is_empty()
+            || base.password().is_some()
+            || base.query().is_some()
+            || base.fragment().is_some()
+        {
+            return Err(DiscoveryError::invalid());
+        }
+        endpoint_at(&base, path)
+    }
+
+    #[cfg(test)]
+    fn test_base(client: &Client) -> Option<url::Url> {
+        let base = client.homeserver();
+        (base.scheme() == "http" && base.host_str() == Some("127.0.0.1")).then_some(base)
+    }
+
     pub(super) async fn get(
         client: &Client,
         store_path: &std::path::Path,
         timeout: std::time::Duration,
-    ) -> Result<Answer, String> {
-        let (url, fallback) = endpoints(client)?;
-        let http = http_client(store_path)?;
-        let first = get_once(&http, url, timeout).await;
-        if let Some(fallback) = fallback {
-            if !matches!(&first, Ok(answer)
-                if (200..300).contains(&answer.status) && !answer.transports.is_empty())
-            {
-                return get_once(&http, fallback, timeout).await;
-            }
+    ) -> Result<Answer, DiscoveryError> {
+        let path = discovery_path(client).await?;
+        let token = client.access_token();
+
+        #[cfg(test)]
+        if let Some(base) = test_base(client) {
+            let endpoint = endpoint_at(&base, path)?;
+            let well_known = base
+                .join("/.well-known/matrix/client")
+                .map_err(|_| DiscoveryError::invalid())?
+                .to_string();
+            let well_known = vec![well_known];
+            let http = reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|_| DiscoveryError::invalid())?;
+            return discover(
+                endpoint,
+                token.as_deref(),
+                &http,
+                &http,
+                &well_known,
+                timeout,
+            )
+            .await;
         }
-        first
+
+        let endpoint = homeserver_endpoint(client, path)?;
+        let (well_known, fallback) = endpoints(client)?;
+        let mut well_known = vec![well_known];
+        if let Some(fallback) = fallback {
+            well_known.push(fallback);
+        }
+        let endpoint_http = endpoint_http_client(store_path)?;
+        let well_known_http = http_client(store_path)?;
+        discover(
+            endpoint,
+            token.as_deref(),
+            &endpoint_http,
+            &well_known_http,
+            &well_known,
+            timeout,
+        )
+        .await
     }
 
-    async fn get_once(
-        http: &reqwest::Client,
-        url: String,
+    async fn discover(
+        endpoint: Option<(String, DiscoveryPath)>,
+        bearer: Option<&str>,
+        endpoint_http: &reqwest::Client,
+        well_known_http: &reqwest::Client,
+        well_known_urls: &[String],
         timeout: std::time::Duration,
-    ) -> Result<Answer, String> {
-        // No Authorization header: the file is public, and a bearer token would
-        // leak to whatever host the MXID's domain resolves to.
-        let response = http
-            .get(url)
-            .timeout(timeout)
-            .send()
-            .await
-            .map_err(|err| err.to_string())?;
+    ) -> Result<Answer, DiscoveryError> {
+        if let Some((url, path)) = endpoint {
+            match fetch(endpoint_http, &url, path, bearer, timeout).await {
+                Ok(fetched) if fetched.succeeded() => return Ok(fetched.into_answer()),
+                Ok(fetched) if fetched.is_absent() => {}
+                Ok(fetched) => return Err(fetched.failure()),
+                Err(err) => return Err(err),
+            }
+        }
+        well_known(well_known_http, well_known_urls, timeout).await
+    }
+
+    async fn well_known(
+        http: &reqwest::Client,
+        urls: &[String],
+        timeout: std::time::Duration,
+    ) -> Result<Answer, DiscoveryError> {
+        let Some(first) = urls.first() else {
+            return Err(DiscoveryError::invalid());
+        };
+        let first = fetch(http, first, DiscoveryPath::Legacy, None, timeout).await;
+        if let Some(fallback) = urls.get(1) {
+            if !matches!(&first,
+                Ok(fetched) if fetched.succeeded() && !fetched.transports.is_empty())
+            {
+                return finish(
+                    fetch(http, fallback, DiscoveryPath::Legacy, None, timeout).await,
+                );
+            }
+        }
+        finish(first)
+    }
+
+    fn finish(result: Result<Fetched, DiscoveryError>) -> Result<Answer, DiscoveryError> {
+        match result {
+            Ok(fetched) if fetched.succeeded() => Ok(fetched.into_answer()),
+            Ok(fetched) => Err(fetched.failure()),
+            Err(err) => Err(err),
+        }
+    }
+
+    struct Fetched {
+        status: u16,
+        transports: Vec<serde_json::Value>,
+        errcode: Option<String>,
+        invalid: bool,
+        oversized: bool,
+    }
+
+    impl Fetched {
+        fn succeeded(&self) -> bool {
+            (200..300).contains(&self.status) && !self.invalid && !self.oversized
+        }
+
+        /// A well-formed "I do not have this endpoint" reply, as opposed to
+        /// any other refusal. Only this may fall back to the well-known.
+        fn is_absent(&self) -> bool {
+            matches!(self.status, 404 | 405)
+                || (self.status == 400
+                    && self.errcode.as_deref() == Some("M_UNRECOGNIZED"))
+        }
+
+        fn into_answer(self) -> Answer {
+            Answer { transports: self.transports }
+        }
+
+        fn failure(self) -> DiscoveryError {
+            if (200..300).contains(&self.status) && (self.invalid || self.oversized) {
+                DiscoveryError::with_status("invalid", self.status)
+            } else {
+                DiscoveryError::with_status(
+                    super::status_category(self.status),
+                    self.status,
+                )
+            }
+        }
+    }
+
+    async fn fetch(
+        http: &reqwest::Client,
+        url: &str,
+        path: DiscoveryPath,
+        bearer: Option<&str>,
+        timeout: std::time::Duration,
+    ) -> Result<Fetched, DiscoveryError> {
+        let mut request = http.get(url).timeout(timeout);
+        if let Some(token) = bearer {
+            request = request.header(
+                reqwest::header::AUTHORIZATION,
+                format!("Bearer {token}"),
+            );
+        }
+        let response = request.send().await.map_err(|_| DiscoveryError::network())?;
         let status = response.status().as_u16();
         if response
             .content_length()
             .is_some_and(|len| len > super::MAX_DISCOVERY_BODY as u64)
         {
-            return Ok(Answer { status, transports: Vec::new() });
+            return Ok(Fetched {
+                status,
+                transports: Vec::new(),
+                errcode: None,
+                invalid: false,
+                oversized: true,
+            });
         }
         let mut body = Vec::with_capacity(1024);
         let mut stream = response;
         while let Some(chunk) =
-            stream.chunk().await.map_err(|err| err.to_string())?
+            stream.chunk().await.map_err(|_| DiscoveryError::network())?
         {
             if body.len() + chunk.len() > super::MAX_DISCOVERY_BODY {
-                return Ok(Answer { status, transports: Vec::new() });
+                return Ok(Fetched {
+                    status,
+                    transports: Vec::new(),
+                    errcode: None,
+                    invalid: false,
+                    oversized: true,
+                });
             }
             body.extend_from_slice(&chunk);
         }
-        let body = String::from_utf8_lossy(&body).into_owned();
-        let transports = serde_json::from_str::<serde_json::Value>(&body)
-            .ok()
-            .and_then(|value| {
-                value
-                    .get("org.matrix.msc4143.rtc_foci")
-                    .or_else(|| value.get("m.rtc_foci"))
-                    .and_then(|list| list.as_array())
-                    .cloned()
-            })
-            .unwrap_or_default();
-        Ok(Answer { status, transports })
+        Ok(parse_body(&body, status, path))
+    }
+
+    fn parse_body(body: &[u8], status: u16, path: DiscoveryPath) -> Fetched {
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
+            return Fetched {
+                status,
+                transports: Vec::new(),
+                errcode: None,
+                invalid: true,
+                oversized: false,
+            };
+        };
+        let Some(object) = value.as_object() else {
+            return Fetched {
+                status,
+                transports: Vec::new(),
+                errcode: None,
+                invalid: true,
+                oversized: false,
+            };
+        };
+        let transports = path.keys().iter().find_map(|key| {
+            object
+                .get(*key)
+                .and_then(|value| value.as_array())
+                .cloned()
+        });
+        Fetched {
+            status,
+            transports: transports.clone().unwrap_or_default(),
+            errcode: object
+                .get("errcode")
+                .and_then(|value| value.as_str())
+                .map(ToOwned::to_owned),
+            invalid: transports.is_none() && path.key_required(),
+            oversized: false,
+        }
     }
 }
 
@@ -1375,6 +1688,7 @@ async fn read_slot(room: &Room) -> (bool, bool) {
 
 fn status_category(status: u16) -> &'static str {
     match status {
+        300..=399 => "redirect",
         400 | 404 | 405 => "unsupported",
         401 | 403 => "forbidden",
         429 => "rate_limited",
@@ -1447,14 +1761,13 @@ pub(crate) fn request_transports(
         let advertised = match transports_endpoint::get(&client, &store_path, DISCOVERY_TIMEOUT)
             .await
         {
-            Ok(answer) if (200..300).contains(&answer.status) => Ok(answer
+            Ok(answer) => Ok(answer
                 .transports
                 .iter()
                 .filter_map(parse_transport)
                 .take(MAX_TRANSPORTS)
                 .collect::<Vec<_>>()),
-            Ok(answer) => Err(status_category(answer.status).to_owned()),
-            Err(err) => Err(classify_room_error(&err).to_owned()),
+            Err(err) => Err(err.category().to_owned()),
         };
 
         let mut participant_focus = None;
@@ -5448,6 +5761,454 @@ mod tests {
         let accepted = tokio::time::timeout(
             std::time::Duration::from_millis(200), listener.accept()).await;
         assert!(accepted.is_err(), "nothing may connect over plain http");
+    }
+
+    const VERSIONS_PATH: &str = "/_matrix/client/versions";
+    const STABLE_PATH: &str = "/_matrix/client/v1/rtc/transports";
+    const UNSTABLE_PATH: &str =
+        "/_matrix/client/unstable/org.matrix.msc4143/rtc/transports";
+    const WELL_KNOWN_PATH: &str = "/.well-known/matrix/client";
+
+    const STABLE_TRANSPORT: &str = r#"{"transports":[
+        {"type":"livekit","livekit_service_url":"https://sfu.example.org"}]}"#;
+    const UNSTABLE_TRANSPORT: &str = r#"{"rtc_transports":[
+        {"type":"livekit","livekit_service_url":"https://sfu.example.org"}]}"#;
+    const WELL_KNOWN_TRANSPORT: &str = r#"{"m.rtc_foci":[
+        {"type":"livekit","livekit_service_url":"https://legacy.example.org"}]}"#;
+
+    fn versions_body(features: &str) -> String {
+        format!(r#"{{"versions":["v1.11"],"unstable_features":{features}}}"#)
+    }
+
+    #[derive(Clone)]
+    struct RequestReply {
+        status: u16,
+        body: String,
+        location: Option<String>,
+    }
+
+    impl RequestReply {
+        fn ok(body: &str) -> Self {
+            Self { status: 200, body: body.to_owned(), location: None }
+        }
+
+        fn status(status: u16, body: &str) -> Self {
+            Self { status, body: body.to_owned(), location: None }
+        }
+
+        fn redirect(location: &str) -> Self {
+            Self {
+                status: 302,
+                body: String::new(),
+                location: Some(location.to_owned()),
+            }
+        }
+    }
+
+    struct DiscoveryServer {
+        base: String,
+        seen: Arc<Mutex<Vec<String>>>,
+    }
+
+    fn discovery_server(routes: Vec<(&str, RequestReply)>) -> DiscoveryServer {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")
+            .expect("bind loopback");
+        let addr = listener.local_addr().expect("addr");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&seen);
+        let routes: Vec<(String, RequestReply)> = routes
+            .into_iter()
+            .map(|(path, reply)| (path.to_owned(), reply))
+            .collect();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let routes = routes.clone();
+                let recorded = Arc::clone(&recorded);
+                std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    while !buf.windows(4).any(|window| window == b"\r\n\r\n") {
+                        match stream.read(&mut chunk) {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&buf).into_owned();
+                    recorded.lock().unwrap().push(head.clone());
+                    let path = head
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or("");
+                    let reply = routes
+                        .iter()
+                        .find(|(route, _)| route.as_str() == path)
+                        .map(|(_, reply)| reply.clone())
+                        .unwrap_or_else(|| {
+                            RequestReply::status(
+                                404,
+                                r#"{"errcode":"M_UNRECOGNIZED"}"#,
+                            )
+                        });
+                    let mut response = format!(
+                        "HTTP/1.1 {} X\r\nContent-Type: application/json\r\n\
+                         Connection: close\r\nContent-Length: {}\r\n",
+                        reply.status,
+                        reply.body.len()
+                    );
+                    if let Some(location) = reply.location {
+                        response.push_str(&format!("Location: {location}\r\n"));
+                    }
+                    response.push_str("\r\n");
+                    response.push_str(&reply.body);
+                    let _ = stream.write_all(response.as_bytes());
+                    let _ = stream.flush();
+                });
+            }
+        });
+        DiscoveryServer { base: format!("http://{addr}"), seen }
+    }
+
+    async fn discovery_client(server: &DiscoveryServer) -> Client {
+        use matrix_sdk::{
+            authentication::matrix::MatrixSession,
+            ruma::{OwnedDeviceId, OwnedUserId},
+            store::RoomLoadSettings,
+            SessionMeta, SessionTokens,
+        };
+        let client = Client::builder()
+            .homeserver_url(&server.base)
+            .build()
+            .await
+            .expect("client");
+        client
+            .matrix_auth()
+            .restore_session(
+                MatrixSession {
+                    meta: SessionMeta {
+                        user_id: OwnedUserId::try_from("@alice:example.invalid")
+                            .unwrap(),
+                        device_id: OwnedDeviceId::from("DEVICE"),
+                    },
+                    tokens: SessionTokens {
+                        access_token: "test-token".to_owned(),
+                        refresh_token: None,
+                    },
+                },
+                RoomLoadSettings::default(),
+            )
+            .await
+            .expect("session");
+        client
+    }
+
+    fn service_urls(answer: &super::transports_endpoint::Answer) -> Vec<String> {
+        answer
+            .transports
+            .iter()
+            .filter_map(parse_transport)
+            .map(|transport| transport.service_url)
+            .collect()
+    }
+
+    fn request_path(head: &str) -> &str {
+        head.lines()
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .nth(1)
+            .unwrap_or("")
+    }
+
+    fn requested(server: &DiscoveryServer, path: &str) -> bool {
+        server
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|head| request_path(head) == path)
+    }
+
+    fn head_for(server: &DiscoveryServer, path: &str) -> String {
+        server
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|head| request_path(head) == path)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn a_stable_transports_endpoint_is_requested_when_advertised() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::ok(STABLE_TRANSPORT)),
+            (UNSTABLE_PATH, RequestReply::ok(UNSTABLE_TRANSPORT)),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("the advertised stable endpoint must answer");
+        assert_eq!(service_urls(&answer), vec!["https://sfu.example.org"]);
+        assert!(requested(&server, STABLE_PATH));
+        assert!(
+            !requested(&server, UNSTABLE_PATH),
+            "only the capability-supported endpoint may be requested"
+        );
+        assert!(!requested(&server, WELL_KNOWN_PATH));
+        assert!(head_for(&server, STABLE_PATH)
+            .to_ascii_lowercase()
+            .contains("authorization: bearer test-token"));
+    }
+
+    #[tokio::test]
+    async fn an_unstable_transports_endpoint_is_requested_when_advertised() {
+        let versions = versions_body(r#"{"org.matrix.msc4143":true}"#);
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::ok(STABLE_TRANSPORT)),
+            (UNSTABLE_PATH, RequestReply::ok(UNSTABLE_TRANSPORT)),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("the advertised unstable endpoint must answer");
+        assert_eq!(service_urls(&answer), vec!["https://sfu.example.org"]);
+        assert!(!requested(&server, STABLE_PATH));
+        assert!(requested(&server, UNSTABLE_PATH));
+        assert!(!requested(&server, WELL_KNOWN_PATH));
+    }
+
+    #[tokio::test]
+    async fn an_unsupported_capability_uses_the_well_known_without_probing_the_endpoint() {
+        let versions = versions_body("{}");
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::ok(STABLE_TRANSPORT)),
+            (UNSTABLE_PATH, RequestReply::ok(UNSTABLE_TRANSPORT)),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("the well-known must answer");
+        assert_eq!(service_urls(&answer), vec!["https://legacy.example.org"]);
+        assert!(!requested(&server, STABLE_PATH));
+        assert!(!requested(&server, UNSTABLE_PATH));
+        assert!(requested(&server, WELL_KNOWN_PATH));
+    }
+
+    #[tokio::test]
+    async fn an_unrecognized_endpoint_falls_back_to_the_well_known() {
+        let versions = versions_body(r#"{"org.matrix.msc4143":true}"#);
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (
+                UNSTABLE_PATH,
+                RequestReply::status(404, r#"{"errcode":"M_UNRECOGNIZED"}"#),
+            ),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("the well-known must answer");
+        assert_eq!(service_urls(&answer), vec!["https://legacy.example.org"]);
+        assert!(requested(&server, UNSTABLE_PATH));
+        assert!(!requested(&server, STABLE_PATH));
+        assert!(requested(&server, WELL_KNOWN_PATH));
+    }
+
+    #[tokio::test]
+    async fn an_empty_transports_endpoint_is_no_transport() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::ok(r#"{"transports":[]}"#)),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("an empty answer is still an answer");
+        assert!(answer.transports.is_empty());
+        assert!(requested(&server, STABLE_PATH));
+        assert!(
+            !requested(&server, WELL_KNOWN_PATH),
+            "a valid empty answer must not fall back"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_forbidden_transports_endpoint_does_not_fall_back() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (
+                STABLE_PATH,
+                RequestReply::status(403, r#"{"errcode":"M_FORBIDDEN"}"#),
+            ),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let result = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await;
+        assert!(result.is_err(), "a forbidden endpoint is not a fallback cue");
+        assert!(!requested(&server, WELL_KNOWN_PATH));
+    }
+
+    #[tokio::test]
+    async fn a_rate_limited_transports_endpoint_does_not_fall_back() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (
+                STABLE_PATH,
+                RequestReply::status(429, r#"{"errcode":"M_LIMIT_EXCEEDED"}"#),
+            ),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let result = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await;
+        assert!(result.is_err(), "a rate limit is not a fallback cue");
+        assert!(!requested(&server, WELL_KNOWN_PATH));
+    }
+
+    #[tokio::test]
+    async fn an_invalid_transports_endpoint_body_does_not_fall_back() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::ok("not json")),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let result = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await;
+        assert!(result.is_err(), "invalid JSON is not a fallback cue");
+        assert!(!requested(&server, WELL_KNOWN_PATH));
+    }
+
+    #[tokio::test]
+    async fn an_oversized_transports_endpoint_body_is_refused_without_falling_back() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let oversized = format!(
+            r#"{{"transports":["{}"]}}"#,
+            "x".repeat(super::MAX_DISCOVERY_BODY + 1)
+        );
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::ok(&oversized)),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let result = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await;
+        assert!(result.is_err(), "an oversized body is not a fallback cue");
+        assert!(!requested(&server, WELL_KNOWN_PATH));
+    }
+
+    #[tokio::test]
+    async fn a_transports_endpoint_redirect_is_not_followed() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::redirect("/redirected")),
+            ("/redirected", RequestReply::ok(STABLE_TRANSPORT)),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let result = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await;
+        assert!(
+            result.is_err(),
+            "a redirect on the token-bearing endpoint must not be followed"
+        );
+        assert!(requested(&server, STABLE_PATH));
+        assert!(
+            !requested(&server, "/redirected"),
+            "a discovery redirect must never be followed"
+        );
+        assert!(!requested(&server, WELL_KNOWN_PATH));
+        assert!(head_for(&server, STABLE_PATH)
+            .to_ascii_lowercase()
+            .contains("authorization: bearer test-token"));
+    }
+
+    #[tokio::test]
+    async fn a_private_address_transport_from_the_endpoint_is_not_advertised() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let private = r#"{"transports":[
+            {"type":"livekit","livekit_service_url":"https://10.0.0.5"},
+            {"type":"livekit","livekit_service_url":"https://127.0.0.1"}]}"#;
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::ok(private)),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("the endpoint answer is accepted");
+        assert!(
+            service_urls(&answer).is_empty(),
+            "a private focus URL must never be advertised"
+        );
+        assert!(!requested(&server, WELL_KNOWN_PATH));
     }
 
     #[test]
