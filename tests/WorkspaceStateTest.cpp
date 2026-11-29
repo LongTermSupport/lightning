@@ -11,7 +11,7 @@ using Tab = WorkspaceState::Tab;
 
 namespace {
 QString room(int n) { return QStringLiteral("!r%1:x").arg(n); }
-QString event(int n) { return QStringLiteral("$e%1:x").arg(n); }
+QString evt(int n) { return QStringLiteral("$e%1:x").arg(n); }
 
 bool hasRoom(const WorkspaceState &state, const QString &roomId)
 {
@@ -88,16 +88,16 @@ private Q_SLOTS:
     {
         WorkspaceState state;
         state.activateRoom(room(1));
-        QVERIFY(state.setThread(room(1), event(7), true));
-        QVERIFY(state.setAnchor(room(1), event(8)));
+        QVERIFY(state.setThread(room(1), evt(7), true));
+        QVERIFY(state.setAnchor(room(1), evt(8)));
         QCOMPARE(state.count(), 1);
-        QCOMPARE(state.tabAt(0).thread, event(7));
-        QCOMPARE(state.tabAt(0).anchor, event(8));
+        QCOMPARE(state.tabAt(0).thread, evt(7));
+        QCOMPARE(state.tabAt(0).anchor, evt(8));
         QVERIFY(state.tabAt(0).threadPanel);
         QVERIFY(state.setThread(room(1), {}, false));
         QVERIFY(state.tabAt(0).thread.isEmpty());
         QVERIFY(!state.tabAt(0).threadPanel);
-        QVERIFY(state.tabAt(0).anchor == event(8));
+        QVERIFY(state.tabAt(0).anchor == evt(8));
     }
 
     void invalidThreadsAndAnchorsAreRefused()
@@ -105,7 +105,7 @@ private Q_SLOTS:
         WorkspaceState state;
         state.activateRoom(room(1));
         const QString composite =
-            room(1) + QChar(0x1f) + event(7) + QChar(0x1f) + event(8);
+            room(1) + QChar(0x1f) + evt(7) + QChar(0x1f) + evt(8);
         QVERIFY(!state.setThread(room(1), composite, true));
         QVERIFY(!state.setThread(room(1), QStringLiteral("root"), true));
         QVERIFY(!state.setAnchor(room(1), composite));
@@ -134,9 +134,9 @@ private Q_SLOTS:
     {
         WorkspaceState state;
         state.activateRoom(room(1));
-        state.setAnchor(room(1), event(1));
+        state.setAnchor(room(1), evt(1));
         state.openInNewTab(room(2));
-        state.setThread(room(2), event(2), true);
+        state.setThread(room(2), evt(2), true);
         state.select(0);
         const WorkspaceState::LoadResult loaded =
             WorkspaceState::fromJson(state.toJson(), {});
