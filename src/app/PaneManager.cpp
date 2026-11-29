@@ -436,10 +436,10 @@ bool PaneManager::focusPane(const QString &paneId)
     const QString previous = std::exchange(m_focusedId, paneId);
     const int oldIndex = indexOfEntry(previous);
     if (oldIndex >= 0) {
-        const QModelIndex idx = this->index(oldIndex);
+        const QModelIndex idx = this->index(oldIndex, 0);
         Q_EMIT dataChanged(idx, idx, { FocusedRole });
     }
-    const QModelIndex idx = this->index(index);
+    const QModelIndex idx = this->index(index, 0);
     Q_EMIT dataChanged(idx, idx, { FocusedRole });
     Q_EMIT focusedPaneChanged();
     return true;
@@ -457,7 +457,7 @@ void PaneManager::setPaneTarget(const QString &paneId, const QString &room,
     entry.threadRoot = threadRoot;
     entry.pane->setTarget(room, threadRoot);
     rebuildVisibility();
-    const QModelIndex idx = this->index(index);
+    const QModelIndex idx = this->index(index, 0);
     Q_EMIT dataChanged(idx, idx,
                        { PaneRole, PaneIdRole, FocusedRole, RenderedRole });
 }
@@ -472,7 +472,7 @@ void PaneManager::setThreadPanel(const QString &paneId, const QString &root,
     entry.threadRoot = open ? root : QString();
     if (entry.visible)
         syncThread(entry);
-    const QModelIndex idx = this->index(index);
+    const QModelIndex idx = this->index(index, 0);
     Q_EMIT dataChanged(idx, idx, { PaneRole });
 }
 
@@ -490,7 +490,7 @@ void PaneManager::setRenderedPanes(const QStringList &paneIds)
         return;
     rebuildVisibility();
     if (!m_entries.isEmpty())
-        Q_EMIT dataChanged(index(0), index(int(m_entries.size()) - 1),
+        Q_EMIT dataChanged(index(0, 0), index(int(m_entries.size()) - 1, 0),
                            { RenderedRole });
 }
 
