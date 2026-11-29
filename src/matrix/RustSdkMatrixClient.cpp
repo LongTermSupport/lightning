@@ -2388,6 +2388,7 @@ void RustSdkMatrixClient::adoptBrowserSession(
     const std::function<QString(const matrix::app_data::AccountIdentity &,
                                 const QString &)> &restore)
 {
+    m_browserAdoption = {};
 
     if (userId.isEmpty() || deviceId.isEmpty() || accessToken.isEmpty()) {
         Q_EMIT loginFailed(tr("The server finished the sign-in but did not say "
@@ -2566,6 +2567,7 @@ void RustSdkMatrixClient::adoptBrowserSession(
 
     const QString result = restore(identity, deviceId);
     if (!result.isEmpty()) {
+        m_browserAdoption = {};
         const auto store = matrix::app_data::AccountIdentity(
             std::exchange(m_freshLoginIdentity, {}));
         const auto record = matrix::app_data::AccountIdentity(
@@ -2582,6 +2584,7 @@ bool RustSdkMatrixClient::rollBackFailedAttempt(
     const matrix::app_data::AccountIdentity &store,
     const matrix::app_data::AccountIdentity &record)
 {
+    m_browserAdoption = {};
     bool complete = true;
     if (store.isValid()) {
         releaseRustHandle();
