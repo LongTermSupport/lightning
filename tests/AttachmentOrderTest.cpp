@@ -4,6 +4,8 @@
 #include "models/AttachmentQueueModel.h"
 #include "models/MessageComposer.h"
 
+#include <QBuffer>
+#include <QImage>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
@@ -23,6 +25,19 @@ public:
     QString lastFilename;
     qint64 serverLimit = 0;
     bool rejectSends = false;
+    bool capturePathBytes = false;
+    QByteArray lastPathBytes;
+
+    // The real backend reopens a path at dispatch; capture what it would read.
+    bool readPath(const QString &path)
+    {
+        if (!capturePathBytes)
+            return true;
+        QFile file(path);
+        lastPathBytes =
+            file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        return !lastPathBytes.isEmpty();
+    }
 
     void login(const QString &, const QString &, const QString &) override {}
     void logout() override { Q_EMIT loggedOut(); }
@@ -159,6 +174,8 @@ public:
     {
         if (rejectSends)
             return 0;
+        if (!readPath(localPath))
+            return 0;
         ++spoilerSends;
         lastSpoilerThread = threadRootId;
         lastSpoilerPath = localPath;
@@ -272,6 +289,38 @@ private Q_SLOTS:
         Q_EMIT client.attachmentQueueFinished(client.lastOpId, room, true, {});
         QCOMPARE(client.spoilerSends, 1);
         QCOMPARE(client.fileSends, 1);
+    }
+
+    void aSpoilerFileReplacedAfterReviewIsNotSentInstead()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        QTemporaryDir dir;
+        const QByteArray reviewed = tinyPng();
+        const QString path =
+            writeFile(dir, QStringLiteral("secret.png"), reviewed);
+        composer.addAttachment(QUrl::fromLocalFile(path));
+        auto *model = composer.attachments();
+        model->setSpoilerAt(0, true);
+        QVERIFY(model->entries().at(0).spoiler);
+
+        QImage replacement(3, 2, QImage::Format_ARGB32);
+        replacement.fill(Qt::green);
+        QByteArray replacementBytes;
+        QBuffer buffer(&replacementBytes);
+        buffer.open(QIODevice::WriteOnly);
+        QVERIFY(replacement.save(&buffer, "PNG"));
+        QVERIFY(writeFile(dir, QStringLiteral("secret.png"), replacementBytes)
+                == path);
+        QVERIFY(replacementBytes != reviewed);
+
+        client.capturePathBytes = true;
+        composer.send();
+        QCOMPARE(client.spoilerSends, 1);
+        QEXPECT_FAIL("", "REL-I gap: path reopened at dispatch", Continue);
+        QCOMPARE(client.lastPathBytes, reviewed);
     }
 
     void onlyMediaOnASupportingClientCanBeMarked()
