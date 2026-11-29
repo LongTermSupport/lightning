@@ -2,6 +2,7 @@
 #include "auth/AuthManager.h"
 #include "matrix/MockMatrixClient.h"
 
+#include <QAccessible>
 #include <QFont>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -92,6 +93,14 @@ public:
             Q_EMIT oauthBrowserUrlReady(QStringLiteral("http://example.org/authorize"));
         else if (ssoInFlight)
             Q_EMIT ssoBrowserUrlReady(QStringLiteral("http://example.org/sso"));
+    }
+    void refuseBrowserSignInForSlugCollision()
+    {
+        oauthInFlight = false;
+        Q_EMIT loginFailed(QStringLiteral(
+            "This account's local storage name collides with a different "
+            "account already saved on this device. Remove that account "
+            "first if you want to sign in with this one."));
     }
 
     bool oauthInFlight = false;
@@ -1021,9 +1030,14 @@ private slots:
         QVERIFY2(m_auth->lastError().contains(QStringLiteral("keyring")),
                  qPrintable(m_auth->lastError()));
         QVERIFY(shown(QStringLiteral("loginErrorLabelNoForm")));
+        const QString keyringMessage = text(QStringLiteral("loginErrorLabelNoForm"));
+        QVERIFY2(keyringMessage.contains(QStringLiteral("Unlock it")),
+                 qPrintable(keyringMessage));
+        QVERIFY2(keyringMessage.contains(QStringLiteral("try again")),
+                 qPrintable(keyringMessage));
         QQuickItem *error = find(QStringLiteral("loginErrorLabelNoForm"));
         QVERIFY(error);
-        QCOMPARE(accessibleName(error), text(QStringLiteral("loginErrorLabelNoForm")));
+        QCOMPARE(accessibleName(error), keyringMessage);
         QVERIFY(!shown(QStringLiteral("passwordInsteadButton")));
         QVERIFY(start->isVisible());
         QVERIFY(start->isEnabled());
@@ -1033,6 +1047,44 @@ private slots:
         click(QStringLiteral("browserLoginButton"));
         QCOMPARE(m_client->oauthStarts.size(), 1);
         QTRY_VERIFY(m_auth->browserLoginInProgress());
+    }
+
+    void aSlugCollisionAfterTheBrowserSaysTheOtherAccountMustBeRemoved()
+    {
+        m_client->answer(kServer, false, true, false, true,
+                         QStringLiteral("https://example.org/"));
+        QCoreApplication::processEvents();
+        click(QStringLiteral("browserLoginButton"));
+        QVERIFY(m_auth->browserLoginInProgress());
+        QVERIFY(shown(QStringLiteral("browserLoginWaitingLabel")));
+
+        m_client->refuseBrowserSignInForSlugCollision();
+        QTRY_VERIFY(!m_auth->browserLoginInProgress());
+        QVERIFY(!shown(QStringLiteral("browserLoginWaitingLabel")));
+        QVERIFY(shown(QStringLiteral("loginErrorLabelNoForm")));
+
+        const QString message = text(QStringLiteral("loginErrorLabelNoForm"));
+        QCOMPARE(message, m_auth->lastError());
+        QVERIFY2(message.contains(QStringLiteral("local storage name collides")),
+                 qPrintable(message));
+        QVERIFY2(message.contains(QStringLiteral("already saved on this device")),
+                 qPrintable(message));
+        QVERIFY2(message.contains(QStringLiteral("Remove that account first")),
+                 qPrintable(message));
+
+        QQuickItem *error = find(QStringLiteral("loginErrorLabelNoForm"));
+        QVERIFY(error);
+        QCOMPARE(error->property("textFormat").toInt(), int(Qt::PlainText));
+        QCOMPARE(QQmlProperty(error, QStringLiteral("Accessible.role"),
+                              qmlContext(error)).read().toInt(),
+                 int(QAccessible::AlertMessage));
+        QCOMPARE(accessibleName(error), message);
+        QVERIFY(!shown(QStringLiteral("loginRepairCard")));
+
+        QQuickItem *retry = find(QStringLiteral("browserLoginButton"));
+        QVERIFY(retry && retry->isVisible() && retry->isEnabled());
+        QVERIFY(!shown(QStringLiteral("passwordInsteadButton")));
+        QCOMPARE(m_client->oauthStarts.size(), 1);
     }
 
     void cancellingTheBrowserSignInSaysSoAndRetryStartsOneAttempt()
