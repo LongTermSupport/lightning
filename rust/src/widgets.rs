@@ -209,14 +209,7 @@ pub(crate) fn refusal(url: &str) -> Option<&'static str> {
 }
 
 fn encode_path_segment(value: &str) -> String {
-    let encoded = encode(value);
-    // A bare "." or ".." would be collapsed by URL parsers instead of naming a
-    // conference.
-    if encoded == "." || encoded == ".." {
-        encoded.replace('.', "%2E")
-    } else {
-        encoded
-    }
+    encode(value)
 }
 
 fn origin_of(url: &str) -> String {
@@ -308,6 +301,10 @@ pub(crate) fn jitsi_meeting_url(
     if conference.is_empty()
         || conference.chars().count() > MAX_TEXT
         || conference.chars().any(char::is_control)
+        // URL parsers collapse a bare dot segment, which would open the host
+        // root instead of the meeting.
+        || conference == "."
+        || conference == ".."
     {
         return Err("jitsi_conference");
     }
@@ -733,11 +730,10 @@ mod tests {
 
     #[test]
     fn a_dot_only_conference_cannot_collapse_the_meeting_path() {
-        for (conference, path) in [(".", "/%2E"), ("..", "/%2E%2E")] {
+        for conference in [".", ".."] {
             let p = adapted("meet.example", conference);
-            let url = p["url"].as_str().unwrap();
-            let parsed = url::Url::parse(url).unwrap();
-            assert_eq!(parsed.path(), path, "{conference} -> {url}");
+            assert_eq!(p["refusal"], "jitsi_wrapper_unsupported",
+                       "{conference} -> {p}");
         }
     }
 
@@ -850,7 +846,7 @@ mod tests {
         for raw in [
             "https://app.element.io/jitsi.html#conferenceId=ignored",
             "https://app.element.io/jitsi.html",
-            "https://meet.example/?conferenceId=ignored",
+            "https://meet.example/#conferenceId=ignored",
             "https://meet.example/#confId=ignored",
         ] {
             let p = payload_of(
