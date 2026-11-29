@@ -158,7 +158,7 @@ pub(crate) async fn export_to(
     .await
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) async fn export_strict_to(
     client: &matrix_sdk::Client,
     target: &Path,
