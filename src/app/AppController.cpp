@@ -4850,6 +4850,14 @@ void AppController::onFocusedPaneChanged()
         }
     }
     applyFocusedPaneGlobals();
+#ifdef ENABLE_RUST_SDK_BACKEND
+    if (m_backend == RustBackend && m_currentScreen == MainScreen && m_panes
+        && m_panes->visiblePaneCount() <= 1 && !m_currentRoomId.isEmpty()) {
+        if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get());
+            rust && !rust->openRoomViews().contains(m_currentRoomId))
+            rust->openRoomTimeline(m_currentRoomId);
+    }
+#endif
     Q_EMIT focusedPaneChanged();
 }
 
