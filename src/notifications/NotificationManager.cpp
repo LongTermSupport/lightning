@@ -3252,6 +3252,15 @@ void NotificationManager::deliverCallNotification()
 {
     if (m_activeCallId.isEmpty())
         return;
+    const QString title = m_appLocked ? QStringLiteral("Lightning")
+                                      : m_activeCallTitle;
+    const QString body = m_appLocked
+        ? QCoreApplication::translate("AppController", "Incoming call")
+        : m_activeCallBody;
+    const QStringList actions = callActions(
+        !m_appLocked && m_activeCallAcceptOffered, m_activeCallRtcLane,
+        m_activeCallSilenceOffered);
+    m_lastCallActions = actions;
 #ifdef HAVE_QT_DBUS
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (!bus.isConnected()) {
@@ -3267,15 +3276,6 @@ void NotificationManager::deliverCallNotification()
         m_callRedrawPending = true;
         return;
     }
-    const QString title = m_appLocked ? QStringLiteral("Lightning")
-                                      : m_activeCallTitle;
-    const QString body = m_appLocked
-        ? QCoreApplication::translate("AppController", "Incoming call")
-        : m_activeCallBody;
-    const QStringList actions = callActions(
-        !m_appLocked && m_activeCallAcceptOffered, m_activeCallRtcLane,
-        m_activeCallSilenceOffered);
-    m_lastCallActions = actions;
     const NotificationManager::DesktopIdentity identity = notificationIdentity();
     QVariantMap hints{
         { QStringLiteral("desktop-entry"), identity.desktopEntry },
