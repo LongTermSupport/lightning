@@ -405,10 +405,12 @@ private Q_SLOTS:
         RustSdkMatrixClient client(&settings);
         QSignalSpy failed(&client, &MatrixClient::loginFailed);
         QSignalSpy succeeded(&client, &MatrixClient::loginSucceeded);
+        QSignalSpy urlReady(&client, &MatrixClient::ssoBrowserUrlReady);
 
         client.beginSsoLogin(hs, QString());
         QVERIFY(client.m_ssoInFlight);
         QVERIFY(client.m_ssoCallback);
+        QTRY_COMPARE_WITH_TIMEOUT(urlReady.count(), 1, 30000);
         const QUrl callback(client.m_ssoCallback->redirectUri());
 
         QTcpSocket browser;
