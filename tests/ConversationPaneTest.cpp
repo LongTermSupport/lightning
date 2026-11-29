@@ -122,10 +122,10 @@ private Q_SLOTS:
         mock->clearClientRequestLogForTest();
         app.setCurrentRoomId(kRoomB);
         // Recorded on the base: the same room-scoped requests, in this order.
-        QCOMPARE(mock->clientRequestLogForTest(),
-                 QStringList{ QStringLiteral("requestRoomOwnPermissions"),
-                              QStringLiteral("requestRoomMembers"),
-                              QStringLiteral("roomBridges") });
+        const QStringList expected{ QStringLiteral("requestRoomOwnPermissions"),
+                                    QStringLiteral("requestRoomMembers"),
+                                    QStringLiteral("roomBridges") };
+        QCOMPARE(mock->clientRequestLogForTest(), expected);
     }
 
     void anchorStoreIsSharedAcrossControllers()
