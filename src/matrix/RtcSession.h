@@ -4,11 +4,31 @@
 #include <QString>
 #include <QVector>
 
+/// Identity of one call-membership instance. A legacy rejoin reuses its
+/// membership ID, so a legacy handle needs the join timestamp too.
+struct RtcMembershipHandle {
+    QString protocol;
+    QString memberId;
+    qint64 joinedAtMs = 0;
+
+    bool valid() const
+    {
+        if (memberId.isEmpty())
+            return false;
+        if (protocol == QStringLiteral("legacy3401"))
+            return joinedAtMs > 0;
+        return protocol == QStringLiteral("stable4143");
+    }
+};
+
 struct RtcParticipant {
     QString userId;
     QString deviceId;
     QString rtcIdentity;
     QString hashedRtcIdentity;
+    /// Protocol member ID (legacy `membershipID`, stable member `id`), not a
+    /// transport/SFU identity. PJ-RTC-09 bridges it from the membership event.
+    QString protocolMemberId;
     QString focusServiceUrl;
     QString focusSelection;
     QString intent;

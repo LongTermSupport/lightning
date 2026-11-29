@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QVariantMap>
 #include <algorithm>
+#include <optional>
 
 #include <QUrl>
 #include <utility>
@@ -25,22 +26,21 @@ constexpr qint64 kExpiryRereadGraceMs = 1000;
 constexpr qint64 kExpiryRereadFloorMs = 100;
 constexpr qint64 kMaxExpiryWatchMs = 24LL * 60 * 60 * 1000;
 
-QString candidateProtocol(const QString &wireFormat)
+std::optional<RtcMembershipHandle>
+membershipHandleFor(const RtcParticipant &participant)
 {
-    if (wireFormat == QLatin1String("session"))
-        return QStringLiteral("legacy3401");
-    if (wireFormat == QLatin1String("rtc"))
-        return QStringLiteral("stable4143");
-    return {};
-}
-
-QString candidateMemberId(const RtcParticipant &participant)
-{
-    if (participant.wireFormat == QLatin1String("rtc"))
-        return participant.rtcIdentity;
-    if (!participant.hashedRtcIdentity.isEmpty())
-        return participant.hashedRtcIdentity;
-    return participant.rtcIdentity;
+    RtcMembershipHandle handle;
+    if (participant.wireFormat == QLatin1String("session"))
+        handle.protocol = QStringLiteral("legacy3401");
+    else if (participant.wireFormat == QLatin1String("rtc"))
+        handle.protocol = QStringLiteral("stable4143");
+    else
+        return std::nullopt;
+    handle.memberId = participant.protocolMemberId;
+    handle.joinedAtMs = participant.joinedAtMs;
+    if (!handle.valid())
+        return std::nullopt;
+    return handle;
 }
 }
 
@@ -527,6 +527,7 @@ void RtcController::onSessionReceived(quint64 opId,
                                && a.deviceId == b.deviceId
                                && a.rtcIdentity == b.rtcIdentity
                                && a.hashedRtcIdentity == b.hashedRtcIdentity
+                               && a.protocolMemberId == b.protocolMemberId
                                && a.focusServiceUrl == b.focusServiceUrl
                                && a.focusSelection == b.focusSelection
                                && a.intent == b.intent
@@ -927,9 +928,7 @@ QVariantList RtcController::ownOtherDeviceCandidates(const QString &roomId) cons
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
 
     struct Candidate {
-        QString protocol;
-        QString memberId;
-        qint64 joinedAtMs = 0;
+        RtcMembershipHandle handle;
         QString userId;
         QString deviceId;
         QString displayName;
@@ -944,23 +943,21 @@ QVariantList RtcController::ownOtherDeviceCandidates(const QString &roomId) cons
             continue;
         if (participant.expiresAtMs > 0 && participant.expiresAtMs <= now)
             continue;
-        const QString protocol = candidateProtocol(participant.wireFormat);
-        if (protocol.isEmpty())
+        const auto handle = membershipHandleFor(participant);
+        if (!handle)
             continue;
-        const QString memberId = candidateMemberId(participant);
-        if (memberId.isEmpty())
-            continue;
-        const QString key = protocol + QChar(0x1f) + participant.deviceId;
+        QString key = handle->protocol + QChar(0x1f) + participant.deviceId;
+        // Stable members on one device are separate instances; a legacy device
+        // has one slot and a reused ID keeps only its newest join.
+        if (handle->protocol == QLatin1String("stable4143"))
+            key += QChar(0x1f) + handle->memberId;
         const auto existing = newest.constFind(key);
-        // A legacy rejoin reuses the id; only the newest instance is live.
         if (existing != newest.cend()
-            && existing->joinedAtMs >= participant.joinedAtMs) {
+            && existing->handle.joinedAtMs >= handle->joinedAtMs) {
             continue;
         }
         Candidate candidate;
-        candidate.protocol = protocol;
-        candidate.memberId = memberId;
-        candidate.joinedAtMs = participant.joinedAtMs;
+        candidate.handle = *handle;
         candidate.userId = participant.userId;
         candidate.deviceId = participant.deviceId;
         candidate.displayName = participant.displayName;
@@ -976,21 +973,23 @@ QVariantList RtcController::ownOtherDeviceCandidates(const QString &roomId) cons
         candidates.append(candidate);
     std::sort(candidates.begin(), candidates.end(),
               [](const Candidate &left, const Candidate &right) {
-                  if (left.joinedAtMs != right.joinedAtMs)
-                      return left.joinedAtMs < right.joinedAtMs;
+                  if (left.handle.joinedAtMs != right.handle.joinedAtMs)
+                      return left.handle.joinedAtMs < right.handle.joinedAtMs;
                   if (left.userId != right.userId)
                       return left.userId < right.userId;
                   if (left.deviceId != right.deviceId)
                       return left.deviceId < right.deviceId;
-                  return left.protocol < right.protocol;
+                  if (left.handle.protocol != right.handle.protocol)
+                      return left.handle.protocol < right.handle.protocol;
+                  return left.handle.memberId < right.handle.memberId;
               });
     for (const Candidate &candidate : std::as_const(candidates)) {
         if (out.size() >= kMaxPresentedParticipants)
             break;
         QVariantMap row;
-        row.insert(QStringLiteral("protocol"), candidate.protocol);
-        row.insert(QStringLiteral("memberId"), candidate.memberId);
-        row.insert(QStringLiteral("joinedAtMs"), candidate.joinedAtMs);
+        row.insert(QStringLiteral("protocol"), candidate.handle.protocol);
+        row.insert(QStringLiteral("memberId"), candidate.handle.memberId);
+        row.insert(QStringLiteral("joinedAtMs"), candidate.handle.joinedAtMs);
         row.insert(QStringLiteral("userId"), candidate.userId);
         row.insert(QStringLiteral("deviceId"), candidate.deviceId);
         row.insert(QStringLiteral("displayName"), candidate.displayName);
