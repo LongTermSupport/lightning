@@ -49,7 +49,8 @@ package. The planned components are:
 | Bergamot / Marian | MPL-2.0 / MIT |
 | SentencePiece | Apache-2.0 |
 | ssplit-cpp | Apache-2.0 (code) and LGPL-2.1 (`nonbreaking_prefixes` data) |
-| intgemm / simd_utils / pybind11 | MIT / BSD-2-Clause / BSD-3-Clause |
+| intgemm / simd_utils | MIT / BSD-2-Clause |
+| pybind11 (not built; Python bindings off) | BSD-3-Clause |
 | Ruy / cpuinfo | Apache-2.0 / BSD-2-Clause |
 | bundled Marian closure: FAISS, yaml-cpp, spdlog | MIT / MIT / MIT |
 | pathie-cpp / CLI11 | BSD-2-Clause / BSD-3-Clause |

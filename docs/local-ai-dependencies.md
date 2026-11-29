@@ -78,15 +78,16 @@ Both pinned trees use the same ggml option names and the same
 `GGML_NATIVE_DEFAULT`/`INS_ENB` logic: whisper.cpp vendors ggml 0.18.1 and
 llama.cpp vendors ggml 0.24.0. `GGML_NATIVE_DEFAULT` is ON for an ordinary build
 and OFF when `CMAKE_CROSSCOMPILING` is set or `SOURCE_DATE_EPOCH` is defined.
-`INS_ENB` is OFF when `GGML_NATIVE` is ON or `GGML_NATIVE_DEFAULT` is ON, and ON
-otherwise. Therefore a reproducible or cross build with `GGML_NATIVE=OFF`
-silently turns the optional ISA options **ON** unless they are disabled
-explicitly; an ordinary build turns them OFF.
+`INS_ENB` is OFF when `GGML_NATIVE` is ON or `GGML_NATIVE_DEFAULT` is OFF, and ON
+otherwise. Therefore an ordinary build with `GGML_NATIVE=OFF` silently turns the
+optional ISA options **ON** unless they are disabled explicitly; a reproducible
+or cross build turns them OFF. Neither default is a guarantee, so every option
+is set explicitly.
 
 | Build | `GGML_NATIVE=OFF` result without explicit ISA overrides | Effective x86 flags after the baseline block below |
 |---|---|---|
-| Ordinary (not cross, no `SOURCE_DATE_EPOCH`) | `INS_ENB=OFF`; `GGML_SSE42`, `GGML_AVX`, `GGML_AVX2`, `GGML_BMI2`, `GGML_FMA`, `GGML_F16C` default OFF | no ggml ISA flag; compiler default `-march=x86-64 -mtune=generic` (SSE2) |
-| Reproducible (`SOURCE_DATE_EPOCH` set) or cross | `INS_ENB=ON`; the same six options default ON; GCC adds `-msse4.2 -mf16c -mfma -mbmi2 -mavx -mavx2` (AVX2-class); MSVC adds `/arch:AVX2` | no ggml ISA flag; compiler default baseline |
+| Ordinary (not cross, no `SOURCE_DATE_EPOCH`) | `INS_ENB=ON`; `GGML_SSE42`, `GGML_AVX`, `GGML_AVX2`, `GGML_BMI2`, `GGML_FMA`, `GGML_F16C` default ON; GCC adds `-msse4.2 -mf16c -mfma -mbmi2 -mavx -mavx2` (AVX2-class); MSVC adds `/arch:AVX2` | no ggml ISA flag; compiler default `-march=x86-64 -mtune=generic` (SSE2) |
+| Reproducible (`SOURCE_DATE_EPOCH` set) or cross | `INS_ENB=OFF`; the same six options default OFF; baseline | no ggml ISA flag; compiler default baseline |
 | `GGML_NATIVE=ON` (any mode) | `INS_ENB=OFF`; GCC adds `-march=native`; MSVC uses native detection | not allowed; baseline block sets `GGML_NATIVE=OFF` |
 | Apple in any mode | `GGML_ACCELERATE=ON`, `GGML_BLAS=ON` and `GGML_METAL=ON` by default | all three forced OFF; no Accelerate/Metal/BLAS |
 
@@ -213,7 +214,7 @@ confuse them.
   -DGGML_ZDNN=OFF -DGGML_OPENVINO=OFF`
   plus every option in the section 2.1 baseline block. This is required even
   though llama.cpp's top level changes only the `GGML_LLAMAFILE_DEFAULT`; its
-  ggml uses the same `INS_ENB` reproducible/cross trap.
+  ggml uses the same `INS_ENB` defaulting.
 - No-network exclusion: `LLAMA_OPENSSL=OFF` and no server/tools/UI; the
   deprecated `LLAMA_CURL` switch is not compiled into the library-only target.
   Do not ship `llama-server`, `llama-cli` or the web UI.
@@ -296,10 +297,12 @@ Marian's non-native x86_64 path does not use `BUILD_ARCH` alone. In
 non-native branch appends `-msse4.1` for every x86_64 build
 (`else() if(CMAKE_SYSTEM_PROCESSOR STREQUAL x86_64 ...) set(INTRINSICS
 "-msse4.1")`). The effective flags are therefore
-`-march=x86-64 -msse4.1`: **SSE4.1 is the true floor of the shipped Bergamot
-binary**, not SSE2. The Windows packaging lane uses MinGW GCC and takes the same
-branch; an MSVC build would map `x86-64` to `/arch:SSE2`, but intgemm's Int8
-kernels still require SSSE3, so MSVC is not a lower-floor target either.
+`-march=x86-64 -msse4.1`: **SSE4.1 is the true floor of the Linux/macOS x86_64
+Bergamot binary**, not SSE2. The Windows MinGW lane must record its actual
+`CMAKE_SYSTEM_PROCESSOR` and effective flags; if Marian's branch is not taken,
+intgemm's Int8 kernels still require SSSE3, so Windows is not a lower-floor
+target either. An MSVC build would map `x86-64` to `/arch:SSE2` by fallback, but
+MSVC is not a declared Bergamot target in this record.
 
 intgemm's 8-bit dispatch chooses AVX512VNNI, then AVX512BW, then AVX2, then
 SSSE3, then `Unsupported_8bit`; its minimum Int8 kernel is **SSSE3**, but the
@@ -541,8 +544,9 @@ Re-checking an engine source record:
 5. For each engine build, list every enabled `add_subdirectory` and check
    whether its source is in the archive or a gitlink; fetch every missing
    gitlink at its pinned commit. Ruy/cpuinfo is the worked example.
-6. For ggml builds, set every option in section 2.1 explicitly; a reproducible
-   or cross build that relies on defaults is AVX2-class, not baseline.
+6. For ggml builds, set every option in section 2.1 explicitly; an ordinary
+   build that relies on defaults is AVX2-class, not baseline, while a
+   reproducible/cross build is baseline by accident of a different default.
 7. For Bergamot, run the compiled probe on an SSE4.1-only host and on an
    SSE2-only host. Record the CPUID/`lscpu` and the unavailable result; do not
    convert the SSE2 lane into a skip.
