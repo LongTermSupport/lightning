@@ -24,6 +24,8 @@ class RoomListModel : public QAbstractListModel
     Q_PROPERTY(int filterMode READ filterMode WRITE setFilterMode NOTIFY filterModeChanged)
     Q_PROPERTY(QVariantList scopeFilters READ scopeFilters NOTIFY filterScopeChanged)
     Q_PROPERTY(QString scopeSummary READ scopeSummary NOTIFY filterScopeChanged)
+    Q_PROPERTY(QString openRoomHiddenReason READ openRoomHiddenReason
+                   NOTIFY openRoomHiddenReasonChanged)
     // False on a backend that cannot write room tags; the action is then not
     // offered, since a device-local favourite would disagree with other
     // clients.
@@ -129,6 +131,7 @@ public:
     void setFilterMode(int mode);
     QVariantList scopeFilters() const;
     QString scopeSummary() const;
+    QString openRoomHiddenReason() const { return m_openRoomHiddenReason; }
     Q_INVOKABLE QString filterReasonFor(const QString &roomId) const;
     Q_INVOKABLE bool revealRoom(const QString &roomId);
     Q_INVOKABLE void clearViewFilters();
@@ -183,6 +186,7 @@ private:
     bool passesScopeFilter(const RoomInfo &r) const;
     bool passesFilter(const RoomInfo &r) const;
     static QString filterModeLabel(int mode);
+    void updateOpenRoomHiddenReason();
     bool openRoomListsAsUnread() const;
     QList<RoomInfo> desiredRooms(const QList<RoomInfo> &all,
                                  const QSet<QString> &superseded);
@@ -227,6 +231,7 @@ private:
     QString m_pendingSearchQuery;
     int m_filterMode = 0;
     QString m_pinnedRoomId;
+    QString m_openRoomHiddenReason;
     QString m_unreadKeepId;
     QString m_callRoomId;
     quint64 m_filterGeneration = 1;
@@ -249,6 +254,7 @@ Q_SIGNALS:
     void filterGenerationChanged();
     void filterModeChanged();
     void filterScopeChanged();
+    void openRoomHiddenReasonChanged();
     void roomFavouritesSupportedChanged();
     void favouritesBoundaryRoomIdChanged();
     void unreadTotalsChanged();

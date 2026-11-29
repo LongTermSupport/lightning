@@ -83,12 +83,8 @@ Item {
         color: AppTheme.roomList
         readonly property var filters: app.roomList ? app.roomList.scopeFilters : []
         readonly property bool narrowed: filters.length > 0
-        readonly property string hiddenReason: {
-            // filterGeneration is read so the reason follows every filter change.
-            const generation = app.roomList ? app.roomList.filterGeneration : 0
-            return generation >= 0 && app.roomList && currentRoomId.length > 0
-                   ? app.roomList.filterReasonFor(currentRoomId) : ""
-        }
+        readonly property string hiddenReason:
+            app.roomList ? app.roomList.openRoomHiddenReason : ""
         readonly property var hiddenRoom: app.roomList && currentRoomId.length > 0
                                           ? app.roomList.findRoom(currentRoomId) : ({})
         visible: narrowed || hiddenReason.length > 0

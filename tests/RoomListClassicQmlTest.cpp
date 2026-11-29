@@ -1504,6 +1504,7 @@ ApplicationWindow {
         const QString id = model->data(model->index(0, 0),
                                        RoomListModel::RoomIdRole).toString();
         f.item->setProperty("currentRoomId", id);
+        model->setPinnedRoomId(id);
         model->setSearchQuery(QStringLiteral("zz-no-room-matches-this"));
         QTRY_COMPARE_WITH_TIMEOUT(model->rowCount(), 0, kTimeoutMs);
 

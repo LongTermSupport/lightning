@@ -133,6 +133,7 @@ private Q_SLOTS:
     void selectedSpaceDisappearingReturnsHome();
     void searchFiltersNameAndAliasAndFindsInvites();
     void filterModeSplitsPeopleRoomsUnreads();
+    void openRoomHiddenReasonFollowsUnreadState();
     void favouritesFilterListsOnlyFavourites();
     void archivedRoomsListOnlyUnderArchived();
     void theJoinRuleReachesTheRow();
@@ -676,6 +677,37 @@ void RoomStateModelTest::theJoinRuleReachesTheRow()
     QCOMPARE(model.roleNames().value(RoomListModel::JoinRuleRole), QByteArray("joinRule"));
     QCOMPARE(model.data(model.index(0), RoomListModel::JoinRuleRole).toString(),
              QStringLiteral("public"));
+}
+
+void RoomStateModelTest::openRoomHiddenReasonFollowsUnreadState()
+{
+    FakeClient client;
+    RoomListModel model;
+    auto busy = room(QStringLiteral("!busy:example.org"));
+    busy.hasUnreadMessages = true;
+    busy.unreadCount = 1;
+    auto quiet = room(QStringLiteral("!quiet:example.org"));
+    client.mirror = { busy, quiet };
+    model.setClient(&client);
+    model.setPinnedRoomId(quiet.id);
+    model.setFilterMode(3);
+    QCOMPARE(model.property("openRoomHiddenReason").toString(),
+             QStringLiteral("It has no unread messages."));
+
+    QSignalSpy spy(&model, SIGNAL(openRoomHiddenReasonChanged()));
+    QVERIFY(spy.isValid());
+    client.mirror[1].hasUnreadMessages = true;
+    client.mirror[1].unreadCount = 1;
+    Q_EMIT client.roomsChanged();
+    QCOMPARE(model.property("openRoomHiddenReason").toString(), QString());
+    QVERIFY(spy.count() >= 1);
+
+    client.mirror[1].hasUnreadMessages = false;
+    client.mirror[1].unreadCount = 0;
+    Q_EMIT client.roomsChanged();
+    QCOMPARE(model.property("openRoomHiddenReason").toString(),
+             QStringLiteral("It has no unread messages."));
+    QVERIFY(spy.count() >= 2);
 }
 
 void RoomStateModelTest::filterModeSplitsPeopleRoomsUnreads()

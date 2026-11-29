@@ -502,6 +502,48 @@ private Q_SLOTS:
         QCOMPARE(vp->property("failureReason").toString(),
                  QStringLiteral("resource"));
         QCOMPARE(vp->property("failureRetryable").toBool(), true);
+
+        // A category this build does not know must stay recoverable, not stuck.
+        vp->play(QStringLiteral("$unknown"), kRoomA,
+                 QStringLiteral("mk-unknown"), voiceMeta(QStringLiteral("Alice")));
+        QCOMPARE(vp->fetchState(), QStringLiteral("fetching"));
+        Q_EMIT bridge->mediaFetchFailed(QStringLiteral("full:mk-unknown"),
+                                        QStringLiteral("unknown"));
+        QCOMPARE(vp->property("failureReason").toString(),
+                 QStringLiteral("failed"));
+        QCOMPARE(vp->property("failureRetryable").toBool(), true);
+        vp->togglePlayPause();
+        QCOMPARE(vp->fetchState(), QStringLiteral("fetching"));
+
+        vp->play(QStringLiteral("$empty"), kRoomA,
+                 QStringLiteral("mk-empty"), voiceMeta(QStringLiteral("Alice")));
+        QCOMPARE(vp->fetchState(), QStringLiteral("fetching"));
+        Q_EMIT bridge->mediaFetchFailed(QStringLiteral("full:mk-empty"),
+                                        QString());
+        QCOMPARE(vp->property("failureReason").toString(),
+                 QStringLiteral("failed"));
+        QCOMPARE(vp->property("failureRetryable").toBool(), true);
+        vp->togglePlayPause();
+        QCOMPARE(vp->fetchState(), QStringLiteral("fetching"));
+
+        vp->play(QStringLiteral("$unrecognized"), kRoomA,
+                 QStringLiteral("mk-unrecognized"),
+                 voiceMeta(QStringLiteral("Alice")));
+        QCOMPARE(vp->fetchState(), QStringLiteral("fetching"));
+        Q_EMIT bridge->mediaFetchFailed(QStringLiteral("full:mk-unrecognized"),
+                                        QStringLiteral("unrecognized"));
+        QCOMPARE(vp->property("failureReason").toString(),
+                 QStringLiteral("network"));
+        QCOMPARE(vp->property("failureRetryable").toBool(), true);
+
+        vp->play(QStringLiteral("$refused"), kRoomA,
+                 QStringLiteral("mk-refused"), voiceMeta(QStringLiteral("Alice")));
+        QCOMPARE(vp->fetchState(), QStringLiteral("fetching"));
+        Q_EMIT bridge->mediaFetchFailed(QStringLiteral("full:mk-refused"),
+                                        QStringLiteral("rejected"));
+        QCOMPARE(vp->property("failureReason").toString(),
+                 QStringLiteral("refused"));
+        QCOMPARE(vp->property("failureRetryable").toBool(), false);
     }
 
     void onlyANaturalEndOfAVoiceMessageAdvances()

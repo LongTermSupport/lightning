@@ -528,6 +528,16 @@ QString RoomListModel::scopeSummary() const
     return parts.join(QStringLiteral(" \u2192 "));
 }
 
+void RoomListModel::updateOpenRoomHiddenReason()
+{
+    const QString reason = m_pinnedRoomId.isEmpty()
+        ? QString() : filterReasonFor(m_pinnedRoomId);
+    if (reason == m_openRoomHiddenReason)
+        return;
+    m_openRoomHiddenReason = reason;
+    Q_EMIT openRoomHiddenReasonChanged();
+}
+
 QString RoomListModel::filterReasonFor(const QString &roomId) const
 {
     if (!m_client || roomId.isEmpty())
@@ -977,6 +987,7 @@ void RoomListModel::reconcileRooms()
     // reach the model-signal trigger. updateUnreadTotals() is a no-op when
     // nothing moved.
     updateUnreadTotals(all);
+    updateOpenRoomHiddenReason();
 }
 
 void RoomListModel::resetRooms(const QList<RoomInfo> &rooms)

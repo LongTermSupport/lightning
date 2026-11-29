@@ -898,9 +898,11 @@ void VoicePlaybackController::clearFailure()
 
 bool VoicePlaybackController::failureRetryable() const
 {
-    return m_failureReason == QLatin1String("network")
-        || m_failureReason == QLatin1String("resource")
-        || m_failureReason == QLatin1String("audio");
+    return m_failureReason != QLatin1String("unavailable")
+        && m_failureReason != QLatin1String("too_large")
+        && m_failureReason != QLatin1String("refused")
+        && m_failureReason != QLatin1String("format")
+        && m_failureReason != QLatin1String("decoder");
 }
 
 QString VoicePlaybackController::reasonForCategory(const QString &category)
@@ -911,13 +913,15 @@ QString VoicePlaybackController::reasonForCategory(const QString &category)
         || category == QLatin1String("rate_limited")
         || category == QLatin1String("request_failure")
         || category == QLatin1String("bad_request")
+        || category == QLatin1String("unrecognized")
         || category == QLatin1String("network"))
         return QStringLiteral("network");
     if (category == QLatin1String("not_found"))
         return QStringLiteral("unavailable");
     if (category == QLatin1String("too_large"))
         return QStringLiteral("too_large");
-    if (category == QLatin1String("blocked")
+    if (category == QLatin1String("rejected")
+        || category == QLatin1String("blocked")
         || category == QLatin1String("forbidden")
         || category == QLatin1String("refused"))
         return QStringLiteral("refused");
@@ -928,11 +932,9 @@ QString VoicePlaybackController::reasonForCategory(const QString &category)
         return QStringLiteral("audio");
     if (category == QLatin1String("decoder"))
         return QStringLiteral("decoder");
-    if (category == QLatin1String("rejected")
-        || category == QLatin1String("invalid_gif")
+    if (category == QLatin1String("invalid_gif")
         || category == QLatin1String("unsupported_mime")
         || category == QLatin1String("invalid")
-        || category == QLatin1String("unrecognized")
         || category == QLatin1String("format"))
         return QStringLiteral("format");
     return QStringLiteral("failed");
