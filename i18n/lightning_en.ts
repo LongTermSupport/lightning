@@ -23973,17 +23973,17 @@ These links remain in room state. Open the successor from the room&apos;s replac
     <message numerus="yes">
         <location line="+1"/>
         <source>Applying “%1” will change %n setting(s) on this device.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>Applying “%1” will change %n setting on this device.</numerusform>
+            <numerusform>Applying “%1” will change %n settings on this device.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
         <location line="+33"/>
         <source>%n entry(ies) were left out: they are not a device setting or would loosen privacy.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>%n entry was left out: it is not a device setting or would loosen privacy.</numerusform>
+            <numerusform>%n entries were left out: they are not device settings or would loosen privacy.</numerusform>
         </translation>
     </message>
     <message>
@@ -23994,17 +23994,17 @@ These links remain in room state. Open the successor from the room&apos;s replac
     <message numerus="yes">
         <location line="+6"/>
         <source>Applied %n setting(s).</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>Applied %n setting.</numerusform>
+            <numerusform>Applied %n settings.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
         <location line="+2"/>
         <source>%n entry(ies) were left out.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>%n entry was left out.</numerusform>
+            <numerusform>%n entries were left out.</numerusform>
         </translation>
     </message>
     <message>
