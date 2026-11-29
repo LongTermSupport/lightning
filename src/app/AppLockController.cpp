@@ -446,7 +446,7 @@ void AppLockController::startOperation(Operation op, const QString &current,
                             static_cast<size_t>(nextKey.size()));
             if (self) {
                 QMetaObject::invokeMethod(
-                    self,
+                    self.data(),
                     [self, serial, op, opName, ok, newVerifier] {
                         if (self)
                             self->finishOperation(serial, op, ok,
