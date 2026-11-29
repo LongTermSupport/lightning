@@ -584,6 +584,10 @@ pub struct TimelineRegistry {
     threads_in_live: AtomicBool,
     unthreaded_receipts: AtomicBool,
     stable_poll_tallies: Mutex<HashMap<String, crate::stablepoll::Tally>>,
+    /// Thread roots whose hidden-reply answer must be re-read because a shown
+    /// reply just reached an open thread panel.
+    hidden_reply_refresh: Mutex<Vec<(String, String)>>,
+    hidden_reply_notify: tokio::sync::Notify,
 }
 
 #[derive(Clone, Copy)]
@@ -644,7 +648,29 @@ impl TimelineRegistry {
             threads_in_live: AtomicBool::new(false),
             unthreaded_receipts: AtomicBool::new(false),
             stable_poll_tallies: Mutex::new(HashMap::new()),
+            hidden_reply_refresh: Mutex::new(Vec::new()),
+            hidden_reply_notify: tokio::sync::Notify::new(),
         }
+    }
+
+    fn request_hidden_reply_refresh(&self, room_id: &str, root: &str) {
+        if let Ok(mut pending) = self.hidden_reply_refresh.lock() {
+            if !pending.iter().any(|(room, id)| room == room_id && id == root) {
+                pending.push((room_id.to_owned(), root.to_owned()));
+            }
+        }
+        self.hidden_reply_notify.notify_one();
+    }
+
+    fn take_hidden_reply_refresh(&self, room_id: &str) -> Vec<String> {
+        let Ok(mut pending) = self.hidden_reply_refresh.lock() else {
+            return Vec::new();
+        };
+        let (mine, rest) = std::mem::take(&mut *pending)
+            .into_iter()
+            .partition(|(room, _)| room == room_id);
+        *pending = rest;
+        mine.into_iter().map(|(_, root)| root).collect()
     }
 
     pub fn set_threads_in_live(&self, on: bool) {
@@ -967,6 +993,9 @@ impl TimelineRegistry {
         self.close_thread();
         self.close_context();
         self.close_thread_list();
+        if let Ok(mut pending) = self.hidden_reply_refresh.lock() {
+            pending.clear();
+        }
         let room_gen = self.room_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let lifecycle = self.lifecycle_gen.load(Ordering::SeqCst);
         self.retire_media(&client);
@@ -1957,6 +1986,9 @@ impl TimelineRegistry {
         self.room_gen.fetch_add(1, Ordering::SeqCst);
         self.thread_gen.fetch_add(1, Ordering::SeqCst);
         self.clear_stable_poll_tallies();
+        if let Ok(mut pending) = self.hidden_reply_refresh.lock() {
+            pending.clear();
+        }
     }
 
     fn clear_stable_poll_tallies(&self) {
@@ -3376,6 +3408,20 @@ send queue owes nothing for them: {in_flight:?}"
                     enqueue(&events, value);
                 }
             }
+            _ = registry.hidden_reply_notify.notified() => {
+                if !registry.is_current(room_gen, lifecycle) {
+                    break;
+                }
+                for root in registry.take_hidden_reply_refresh(&room_id) {
+                    let Some((index, item)) = tail.find_event(&root) else { continue };
+                    let repaint = VectorDiff::Set { index, value: item };
+                    let mut value = diff_to_json(
+                        &room_id, room_gen, lifecycle, &repaint, &own_user, &registry,
+                    );
+                    annotate_room_gone(&room, &mut value).await;
+                    enqueue(&events, value);
+                }
+            }
             polls = stable_polls.next_update(), if stable_polls.watching() => {
                 if !registry.is_current(room_gen, lifecycle) {
                     break;
@@ -3626,6 +3672,10 @@ async fn open_thread_task(
             "items": snapshot,
         }),
     );
+    if shows_thread_reply(items.iter(), &root_event_id) {
+        forget_hidden_thread_replies(&root_event_id);
+        registry.request_hidden_reply_refresh(&room_id, &root_event_id);
+    }
 
     let poll_view = StablePollRepaint {
         room: &room, registry: &registry, events: &events, room_id: &room_id,
@@ -3664,12 +3714,14 @@ async fn open_thread_task(
                 let mut cleared = false;
                 let mut removed = false;
                 let mut polls_seen = Vec::new();
+                let mut shows_reply = false;
                 for diff in diffs {
                     cleared |= matches!(diff, VectorDiff::Clear);
                     removed |= matches!(diff, VectorDiff::Remove { .. }
                         | VectorDiff::Truncate { .. } | VectorDiff::PopFront
                         | VectorDiff::PopBack);
                     let changed = diff_items(&diff);
+                    shows_reply |= shows_thread_reply(changed.iter(), &root_event_id);
                     polls_seen.extend(stable_polls.observe(changed.iter()));
                     fetch_missing_reply_details(
                         &timeline, changed.iter(), &reply_details_fetched,
@@ -3710,6 +3762,10 @@ async fn open_thread_task(
                 }
                 if !polls_seen.is_empty() {
                     poll_view.refresh(&mut stable_polls, &polls_seen, &tail).await;
+                }
+                if shows_reply {
+                    forget_hidden_thread_replies(&root_event_id);
+                    registry.request_hidden_reply_refresh(&room_id, &root_event_id);
                 }
                 // The room's event cache was cleared under us (the own-join
                 // reopen): the thread is empty and its start is unknown again.
@@ -4692,6 +4748,19 @@ fn diff_items(diff: &VectorDiff<Arc<TimelineItem>>) -> Vec<Arc<TimelineItem>> {
     }
 }
 
+/// Whether a thread timeline row set holds a reply the panel shows (anything
+/// but its root); such a row invalidates a count-only thread card.
+fn shows_thread_reply<'a>(
+    items: impl IntoIterator<Item = &'a Arc<TimelineItem>>,
+    root: &str,
+) -> bool {
+    items.into_iter().any(|item| {
+        item.as_event()
+            .and_then(|event| event.event_id())
+            .is_some_and(|id| id.as_str() != root)
+    })
+}
+
 fn diff_to_json(
     room_id: &str,
     room_gen: u64,
@@ -4975,6 +5044,12 @@ type KeptHiddenReplies = (String, ThreadSummaryKey, Arc<HiddenReplies>, Option<s
 static HIDDEN_THREAD_REPLIES: Mutex<VecDeque<KeptHiddenReplies>> = Mutex::new(VecDeque::new());
 #[cfg(test)]
 pub(crate) static HIDDEN_THREAD_REPLY_READS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn forget_hidden_thread_replies(root: &str) {
+    if let Ok(mut kept) = HIDDEN_THREAD_REPLIES.lock() {
+        kept.retain(|(id, _, _, _)| id != root);
+    }
+}
 
 const THREAD_LATEST_FIELDS: [&str; 6] = [
     "thread_latest_preview",
