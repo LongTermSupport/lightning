@@ -67,12 +67,21 @@ Rectangle {
     property var currentRoom: ({})
     property int spacesTick: 0
     property bool readerOpen: false
+    property string readerRoomId: ""
 
     function openReaderMode() {
         if (!app.timeline || app.timeline.count === 0 || root.readerOpen)
             return
+        root.readerRoomId = app.currentRoomId
         timeline.saveRoomPosition()
         root.readerOpen = true
+    }
+    Connections {
+        target: app
+        function onCurrentRoomIdChanged() {
+            if (root.readerOpen)
+                root.readerOpen = false
+        }
     }
     Connections {
         target: (typeof app !== "undefined" && app) ? app.spaces : null
@@ -140,7 +149,11 @@ Rectangle {
     }
 
     Shortcut {
-        sequence: "Ctrl+Alt+R"
+        sequences: {
+            var _rev = app.shortcuts.bindingRevision
+            var seq = app.shortcuts.sequenceFor("timeline.readerMode")
+            return seq === "" ? [] : [seq]
+        }
         enabled: app.currentScreen === 1 && app.currentRoomId !== ""
                  && !root.focusInOverlay
         onActivated: root.openReaderMode()
@@ -7564,10 +7577,13 @@ Rectangle {
         visible: root.readerOpen
         z: 500
         timeline: app.timeline
+        roomId: app.currentRoomId
         roomName: root.currentRoom.name || ""
         onClosed: {
+            const restoreRoom = root.readerRoomId
             root.readerOpen = false
-            app.pagination.restoreScrollAnchor(app.currentRoomId)
+            if (restoreRoom !== "" && restoreRoom === app.currentRoomId)
+                app.pagination.restoreScrollAnchor(restoreRoom)
         }
         onSpoilerToggleRequested: (eventId) => {
             app.timeline.toggleSpoilers(eventId)

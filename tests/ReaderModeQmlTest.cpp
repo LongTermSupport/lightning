@@ -81,6 +81,25 @@ private Q_SLOTS:
         QCOMPARE(closed.count(), 1);
     }
 
+    void changingRoomClosesTheReader()
+    {
+        QQmlEngine engine;
+        std::unique_ptr<QQmlComponent> component(loadPane(&engine));
+        QVERIFY2(component->errors().isEmpty(),
+                 qPrintable(component->errorString()));
+        std::unique_ptr<QObject> object(component->create());
+        QVERIFY2(object, qPrintable(component->errorString()));
+        auto *pane = qobject_cast<QQuickItem *>(object.get());
+        QVERIFY(pane);
+        pane->setProperty("roomId", QStringLiteral("!a:example.org"));
+        pane->setProperty("visible", true);
+        QSignalSpy closed(pane, SIGNAL(closed()));
+        pane->setProperty("roomId", QStringLiteral("!b:example.org"));
+        QCOMPARE(closed.count(), 1);
+        pane->setProperty("roomId", QStringLiteral("!c:example.org"));
+        QCOMPARE(closed.count(), 2);
+    }
+
     void theReadingWidthAndLineHeightAreAdjustableAndBounded()
     {
         QQmlEngine engine;

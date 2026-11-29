@@ -10,6 +10,7 @@ FocusScope {
     objectName: "readerModePane"
 
     property var timeline: null
+    property string roomId: ""
     property string roomName: ""
     property var rows: []
     property real textWidth: 680
@@ -33,6 +34,10 @@ FocusScope {
                                  Math.min(list.originY + list.contentHeight
                                           - list.height,
                                           list.contentY + delta))
+    }
+    onRoomIdChanged: {
+        if (visible)
+            root.closed()
     }
     onVisibleChanged: {
         if (!visible)
