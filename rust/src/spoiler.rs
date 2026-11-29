@@ -773,14 +773,16 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         };
 
-        let uploads = server
-            .server()
-            .received_requests()
-            .await
-            .expect("recorded")
-            .iter()
-            .filter(|request| request.url.path().ends_with("/upload"))
-            .count();
+        let uploads = rt.block_on(async {
+            server
+                .server()
+                .received_requests()
+                .await
+                .expect("recorded")
+                .iter()
+                .filter(|request| request.url.path().ends_with("/upload"))
+                .count()
+        });
         assert_eq!(uploads, 1, "the spoiler upload was attempted once");
         let (queued, _updates) = rt.block_on(async {
             client
