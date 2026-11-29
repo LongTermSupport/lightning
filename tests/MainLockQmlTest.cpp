@@ -82,6 +82,12 @@ class MainLockQmlTest : public QObject
         }
         return nullptr;
     }
+    static void click(QQuickItem *item)
+    {
+        QVERIFY(item);
+        QVERIFY(QMetaObject::invokeMethod(item, "click"));
+    }
+
     QObject *makePopup(bool preserve)
     {
         QQmlComponent component(m_engine);
@@ -240,9 +246,11 @@ HandoffDialog { objectName: "lockHandoff" }
         handoff->setParent(overlay());
         handoff->setProperty("parent", QVariant::fromValue(overlay()));
         QVERIFY(QMetaObject::invokeMethod(
-            handoff, "openFor", Q_ARG(QString, QStringLiteral(
-                                          "private handoff note")),
-            Q_ARG(QString, QString()), Q_ARG(QString, QStringLiteral("uid"))));
+            handoff, "openFor",
+            Q_ARG(QVariant, QVariant::fromValue(
+                      QStringLiteral("private handoff note"))),
+            Q_ARG(QVariant, QVariant::fromValue(QString())),
+            Q_ARG(QVariant, QVariant::fromValue(QStringLiteral("uid")))));
         settle();
         auto *copy = handoff->findChild<QQuickItem *>(
             QStringLiteral("handoffCopy"));
