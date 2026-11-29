@@ -92,7 +92,7 @@ QString WorkspaceSet::sanitisedName(const QString &raw)
     QString out;
     out.reserve(raw.size());
     for (const QChar c : raw) {
-        if (!c.isControl())
+        if (c.category() != QChar::Other_Control)
             out.append(c);
     }
     return out.trimmed().left(kMaxNameChars);
