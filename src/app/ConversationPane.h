@@ -56,13 +56,13 @@ public:
     // Set by PaneManager before the pane is exposed; QML sees it as CONSTANT.
     void setPaneId(const QString &paneId) { m_paneId = paneId; }
     void setVisible(bool visible);
-    // Never reused after a retarget, close or account switch.
     void advanceComposerGeneration();
 
     QString paneId() const { return m_paneId; }
     QString roomId() const { return m_roomId; }
     QString threadRootId() const { return m_threadRootId; }
     bool isVisible() const { return m_visible; }
+    // Never reused, so a captured value identifies this pane's current source.
     quint64 composerGeneration() const { return m_composerGeneration; }
 
     TimelineModel *timeline() const { return m_timeline.get(); }
