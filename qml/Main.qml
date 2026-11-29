@@ -1039,31 +1039,10 @@ ApplicationWindow {
     property var lockedPopupsToReopen: []
 
     function closeTransientPopupsForLock() {
-        lockedPopupsToReopen = []
-        const overlay = Overlay.overlay
-        if (!overlay || !overlay.data)
-            return
-        const entries = overlay.data
-        for (var i = 0; i < entries.length; ++i) {
-            const obj = entries[i]
-            if (!obj || obj === appLockScreen || obj.visible !== true
-                    || typeof obj.close !== "function")
-                continue
-            if (obj.lockPreserveDraft === true) {
-                obj.visible = false
-                lockedPopupsToReopen.push(obj)
-            } else {
-                obj.close()
-            }
-        }
+        app.closeTransientPopupsForLock(window)
     }
     function reopenPopupsAfterUnlock() {
-        for (var i = 0; i < lockedPopupsToReopen.length; ++i) {
-            const obj = lockedPopupsToReopen[i]
-            if (obj)
-                obj.visible = true
-        }
-        lockedPopupsToReopen = []
+        app.reopenTransientPopupsAfterUnlock()
     }
     Connections {
         target: app.appLock

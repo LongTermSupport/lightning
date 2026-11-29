@@ -6888,6 +6888,34 @@ void AppController::noteClipboardCopy()
         m_appLock->rememberClipboardHash(clipboardContentHash());
 }
 
+void AppController::closeTransientPopupsForLock(QObject *window)
+{
+    m_lockHiddenPopups.clear();
+    if (!window)
+        return;
+    const QList<QObject *> objects = window->findChildren<QObject *>();
+    for (QObject *object : objects) {
+        if (!object->inherits("QQuickPopup")
+            || !object->property("visible").toBool())
+            continue;
+        if (object->property("lockPreserveDraft").toBool()) {
+            object->setProperty("visible", false);
+            m_lockHiddenPopups.append(object);
+        } else {
+            QMetaObject::invokeMethod(object, "close", Qt::DirectConnection);
+        }
+    }
+}
+
+void AppController::reopenTransientPopupsAfterUnlock()
+{
+    for (const QPointer<QObject> &object : std::as_const(m_lockHiddenPopups)) {
+        if (object)
+            object->setProperty("visible", true);
+    }
+    m_lockHiddenPopups.clear();
+}
+
 void AppController::setLocalRustResetRequired(bool required)
 {
     if (m_localRustResetRequired == required)

@@ -126,6 +126,7 @@
 #include <QObject>
 #include <QRect>
 #include <QString>
+#include <QList>
 #include <QPointer>
 #include <QSet>
 #include <QStringList>
@@ -874,6 +875,8 @@ public:
     // QML calls this after a text copy so the local lock may clear only
     // content Lightning put on the clipboard.
     Q_INVOKABLE void noteClipboardCopy();
+    Q_INVOKABLE void closeTransientPopupsForLock(QObject *window);
+    Q_INVOKABLE void reopenTransientPopupsAfterUnlock();
 
     void retryDecryptionInCurrentRoom();
 
@@ -1349,6 +1352,7 @@ private:
     std::unique_ptr<EmojiCatalog> m_emojiCatalog;
     std::unique_ptr<NotificationManager> m_notifications;
     std::unique_ptr<AppLockController> m_appLock;
+    QList<QPointer<QObject>> m_lockHiddenPopups;
     std::unique_ptr<MediaManager> m_media;
     std::unique_ptr<CryptoManager> m_crypto;
     std::unique_ptr<CryptoHealthModel> m_cryptoHealth;
