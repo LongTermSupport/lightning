@@ -5511,7 +5511,6 @@ void SfuCallController::stopScreenShare()
 {
 #ifdef HAVE_LIGHTNING_WEBRTC
     withdrawNotice(std::exchange(m_shareNotice, {}));
-    clearScreenSharePaused();
     if (screenShareStarting()) {
         qCInfo(lcSfuCall) << "screen share start cancelled";
         m_portal->cancel();
