@@ -21458,6 +21458,16 @@ mod labs_tests {
         let store = StoreDir::new("strict-background");
         unsafe {
             set_strict_trust(false);
+            let foreground = super::mx_rust_create(store.c().as_ptr());
+            restore(foreground, &homeserver);
+            let mut fg_seen = Vec::new();
+            wait_for(foreground, &mut fg_seen, "foreground login_ok", |v| {
+                assert_ne!(v["type"], "login_failed", "{v}");
+                v["type"] == "login_ok"
+            });
+            let report = retire(foreground);
+            assert!(report.starts_with("store_closed=true "), "{report}");
+
             let handle = super::mx_rust_create_background(
                 store.c().as_ptr(),
                 profile_with_trust(USER, DEVICE, true).as_ptr(),
