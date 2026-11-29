@@ -1540,22 +1540,24 @@ reads "VP9 isn't supported by this build". It waited for ever before, so this
 is no regression.
 
 VP9 needs `rtpvp9depay` and `vp9dec` (else `avdec_vp9`) in the registry at
-runtime; `libgstrtp` and `libgstvpx` are already required in every package, so
-nothing was added to a required-plugin list. The table of chains is
-`src/calls/ReceiveVideoCodecs.h`.
+runtime. The module that carries each is required (directly or through a
+package dependency) in every package, but a required module is not a verified
+factory: the table below separates the two.
+The table of chains is `src/calls/ReceiveVideoCodecs.h`.
 
-| Package | `rtpvp9depay` | `vp9dec` / `avdec_vp9` | Any AV1 element | Where |
-| --- | --- | --- | --- | --- |
-| AppImage | required (`libgstrtp`) | required (`libgstvpx`); `avdec_vp9` absent (no `libgstav` staged) | none named or probed; staged modules not inspected | `packaging-ci/scripts/build-appimage.sh:141`, staged list only (`:736`) |
-| Snap | required (inherits the AppImage) | required (inherits; `libgstvpx` checked) | inherits the AppImage; NOT TESTED | `packaging-ci/scripts/build-snap.sh:32-36`; `validate-snap.sh:228` |
-| deb | NOT TESTED: carried by the hard `gstreamer1.0-plugins-good` Depends | NOT TESTED: `vp9dec` same package; `avdec_vp9` not a declared dependency | none named; NOT TESTED | `packaging-ci/scripts/build-deb.sh:69` |
-| rpm | NOT TESTED: no element Requires; `vp8enc` pulls the package that carries it | NOT TESTED: same | none named; NOT TESTED | `packaging-ci/packaging/rpm/lightning.spec:32-37` |
-| Windows | present: staged `libgstrtp.dll`, not element-probed | present: staged `libgstvpx.dll`, no ffmpeg plugin, not element-probed | none named or probed; staged modules not inspected | `packaging-ci/scripts/stage-windows-runtime.py:82,99,120,133` |
-| macOS | present: staged `rtp`, not element-probed | present: staged `vpx`, no ffmpeg plugin, not element-probed | none named or probed; staged modules not inspected | `packaging-ci/scripts/stage-macos-gstreamer.sh:81,89,94-99` |
-| Flatpak | NOT TESTED: runtime-provided, not named | NOT TESTED: runtime-provided, not named | NOT TESTED: runtime-provided, not named | KDE 6.11 runtime (`org.lightning_matrix.Lightning.yaml:3`); plugins come from the runtime (`validate-flatpak.sh:59-60`) |
+| Package | GStreamer source/version | Required module(s) | `rtpvp9depay` factory | `vp9dec` / `avdec_vp9` factories | AV1 factories |
+| --- | --- | --- | --- | --- | --- |
+| AppImage | Debian 13.6 packages; version not pinned (`.gitlab-ci.yml:576`) | `libgstrtp`, `libgstvpx` (`build-appimage.sh:141`) | NOT TESTED: module required, factory not probed | NOT TESTED: module required, factory not probed; no `libgstav` staged, so `avdec_vp9` is not shipped | NOT TESTED: none named or probed |
+| Snap | inherits the AppImage | inherits (`build-snap.sh:32-36`); `libgstvpx` checked (`validate-snap.sh:228`) | NOT TESTED | NOT TESTED | NOT TESTED |
+| deb | Debian 13.6 / Ubuntu 26.04 packages; version not pinned (`.gitlab-ci.yml:279,338`) | `gstreamer1.0-plugins-good` hard Depends (`build-deb.sh:69`) | NOT TESTED | NOT TESTED; `gstreamer1.0-libav` not declared | NOT TESTED |
+| rpm | Fedora 44 / openSUSE Leap 16.0 packages; version not pinned (`.gitlab-ci.yml:397,505`) | `gstreamer1-plugins-good` via the `vp8enc` Requires (`lightning.spec:35`) | NOT TESTED | NOT TESTED; no libav GStreamer package required | NOT TESTED |
+| Windows | 1.28.5 (`packaging-ci/packaging/windows/Dockerfile:193`) | `libgstrtp.dll`, `libgstvpx.dll` (`stage-windows-runtime.py:99,120`) | NOT TESTED: not in the element probe (`:133-159`) | NOT TESTED: not in the element probe; no `libgstav.dll` staged | NOT TESTED: none named or probed |
+| macOS | 1.28.6 default (`install-macos-gstreamer.sh:21`) | `rtp`, `vpx` (`stage-macos-gstreamer.sh:94-99`) | NOT TESTED: not in the element probe (`validate-macos-artifacts.sh:341-345`) | NOT TESTED: not in the element probe; no `libgstav.dylib` staged | NOT TESTED: none named or probed |
+| Flatpak | KDE 6.11 runtime (freedesktop 25.08), GStreamer 1.26.11 series (`org.lightning_matrix.Lightning.yaml:3,40`) | runtime-provided, not enumerated | NOT TESTED | NOT TESTED | NOT TESTED |
 
-No package artifact was inspected for this table; a NOT TESTED row names what
-only the installed artifact could confirm.
+No package probes a VP9 or AV1 factory: the packaged element probes stop at
+`SfuMediaEngine`'s required set. No artifact was inspected, so every factory
+cell above is NOT TESTED; only the module requirements are established here.
 
 * **AV1 is never received, in any room.** livekit-client refuses to encrypt it,
   so an encrypted room cannot carry it, and an unencrypted one has the VP8
@@ -1585,10 +1587,17 @@ The reference refuses to encrypt AV1 and keeps a VP8 backup on an unencrypted
 publisher; both statements are the ones this file relies on and neither was
 re-verified upstream for this record.
 
-* No packaging file in this tree names an AV1 depayloader, parser or decoder
-  (`rtpav1depay`, `av1parse`, `dav1ddec`, `avdec_av1`) and no artifact was
-  inspected, so which AV1 factories ride inside a staged module or the Flatpak
-  runtime is NOT TESTED, as the table above says.
+* Packaged GStreamer: Windows 1.28.5
+  (`packaging-ci/packaging/windows/Dockerfile:193`), macOS 1.28.6
+  (`install-macos-gstreamer.sh:21`), Flatpak 1.26.11 series
+  (`org.lightning_matrix.Lightning.yaml:40`). AppImage, snap, deb and rpm take
+  GStreamer from a distro image (Debian 13.6, Ubuntu 26.04, Fedora 44,
+  openSUSE Leap 16.0) and pin no GStreamer version in this tree.
+* No packaging file names an AV1 depayloader, parser or decoder
+  (`rtpav1depay`, `av1parse`, `dav1ddec`, `avdec_av1`), and no package's
+  element probe checks one. A staged or runtime-provided module does not by
+  itself prove that a factory registers, so AV1 factory availability is
+  NOT TESTED in every package.
 * **Decision: AV1 receive stays disabled.** Enabling it needs a pinned sender
   that encrypts AV1, a receiver factory chain present in the shipped package,
   and a fixture that proves the encrypted frame path. An unencrypted-only
