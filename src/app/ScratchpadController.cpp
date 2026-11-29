@@ -67,17 +67,29 @@ void ScratchpadController::reloadScratchpad()
 
 bool ScratchpadController::moveToRoomDraft(const QString &roomId)
 {
+    m_moveRefusal.clear();
+    m_lastMovePersisted = false;
+    const auto refuse = [this](const char *code) {
+        m_moveRefusal = QLatin1String(code);
+        Q_EMIT moveStateChanged();
+        return false;
+    };
     const QString text = m_text;
-    if (text.isEmpty() || !m_client || !m_client->isLoggedIn())
-        return false;
+    if (text.isEmpty())
+        return refuse("empty-note");
+    if (!m_client || !m_client->isLoggedIn())
+        return refuse("signed-out");
     if (roomId.isEmpty() || m_client->roomInfo(roomId).id.isEmpty())
-        return false;
+        return refuse("unknown-room");
     const bool openHere = m_composer && m_composer->roomId() == roomId;
     if (openHere
         && (m_composer->isEditing() || m_composer->isReplying()
             || !m_composer->threadTargetRootId().isEmpty()
             || !m_composer->text().isEmpty()))
-        return false;
+        return refuse("composer-busy");
+    // A draft already in that room is someone's unsent work: never replace it.
+    if (m_drafts && !DraftStore::draftIsEmpty(m_drafts->load(roomId)))
+        return refuse("target-has-draft");
     if (openHere) {
         // The open room reads its draft back only on a room switch, so stage
         // the note into the composer; its debounced save becomes the draft.
@@ -88,6 +100,9 @@ bool ScratchpadController::moveToRoomDraft(const QString &roomId)
         if (m_drafts)
             m_drafts->save(roomId, roomId, draft);
     }
+    if (m_drafts)
+        m_lastMovePersisted = m_drafts->draftPersistsForRoom(roomId);
     setScratchpadText(QString());
+    Q_EMIT moveStateChanged();
     return true;
 }

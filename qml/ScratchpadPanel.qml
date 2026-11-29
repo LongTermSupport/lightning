@@ -36,11 +36,20 @@ Dialog {
     function moveTo(roomId, roomName) {
         if (!app.scratchpad || roomId.length === 0)
             return
-        if (app.scratchpad.moveToRoomDraft(roomId))
-            root.moveNotice = qsTr("Moved to the draft in %1. Review it there before sending.")
-                .arg(roomName)
-        else
+        if (app.scratchpad.moveToRoomDraft(roomId)) {
+            root.moveNotice = app.scratchpad.lastMoveDraftPersisted
+                ? qsTr("Moved to the draft in %1. Review it there before sending.")
+                    .arg(roomName)
+                : qsTr("Moved to the draft in %1. This room's draft is not kept after Lightning quits.")
+                    .arg(roomName)
+            return
+        }
+        if (app.scratchpad.moveRefusal === "target-has-draft")
+            root.moveNotice = qsTr("That room already has a draft. Send or clear it first, then move.")
+        else if (app.scratchpad.moveRefusal === "composer-busy")
             root.moveNotice = qsTr("That room's message box is not empty. Send or clear it first, then move.")
+        else
+            root.moveNotice = qsTr("The note could not be moved.")
     }
 
     background: Rectangle {
