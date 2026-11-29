@@ -27,6 +27,17 @@ public:
     bool rejectSends = false;
     bool capturePathBytes = false;
     QByteArray lastPathBytes;
+    QByteArray handedBytes;
+    int handoffs = 0;
+
+    void recordBytes(const QByteArray &bytes)
+    {
+        if (!capturePathBytes)
+            return;
+        handedBytes = bytes;
+        ++handoffs;
+    }
+    QByteArray payload() const { return handedBytes; }
 
     // The real backend reopens a path at dispatch; capture what it would read.
     bool readPath(const QString &path)
@@ -36,6 +47,7 @@ public:
         QFile file(path);
         lastPathBytes =
             file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        recordBytes(lastPathBytes);
         return !lastPathBytes.isEmpty();
     }
 
@@ -166,7 +178,7 @@ public:
     QString lastSpoilerPath;
     bool supportsSpoilerMedia() const override { return spoilerSupport; }
     quint64 sendSpoilerMedia(const QString &, const QString &threadRootId,
-                             const QString &localPath, const QByteArray &,
+                             const QString &localPath, const QByteArray &bytes,
                              const QString &filename, const QString &mime,
                              const QString &caption, int, int, qint64, bool,
                              const QByteArray &, int, int,
@@ -174,7 +186,9 @@ public:
     {
         if (rejectSends)
             return 0;
-        if (!readPath(localPath))
+        if (localPath.isEmpty())
+            recordBytes(bytes);
+        else if (!readPath(localPath))
             return 0;
         ++spoilerSends;
         lastSpoilerThread = threadRootId;
@@ -320,7 +334,7 @@ private Q_SLOTS:
         composer.send();
         QCOMPARE(client.spoilerSends, 1);
         QEXPECT_FAIL("", "REL-I gap: path reopened at dispatch", Continue);
-        QCOMPARE(client.lastPathBytes, reviewed);
+        QCOMPARE(client.payload(), reviewed);
     }
 
     void onlyMediaOnASupportingClientCanBeMarked()
