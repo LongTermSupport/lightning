@@ -219,6 +219,7 @@ Window {
 
                 CallControlButton {
                     objectName: "pipMuteButton"
+                    toggle: true
                     iconName: root.micMuted ? "mic_off" : "mic"
                     role: root.micMuted ? "active" : "neutral"
                     diameter: 30
@@ -234,6 +235,7 @@ Window {
                 }
                 CallControlButton {
                     objectName: "pipDeafenButton"
+                    toggle: true
                     iconName: root.deafened ? "headset_off" : "headset_mic"
                     role: root.deafened ? "active" : "neutral"
                     diameter: 30
@@ -248,6 +250,7 @@ Window {
                 }
                 CallControlButton {
                     objectName: "pipShareFillButton"
+                    toggle: true
                     visible: root.groupLive && root.shareIdShown.length > 0
                     iconName: root.shareFillActive ? "close_fullscreen"
                                                    : "fit_screen"

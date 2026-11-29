@@ -507,11 +507,25 @@ private Q_SLOTS:
 import QtQuick
 import MatrixClient
 Item {
-    implicitWidth: 44
+    implicitWidth: 132
     implicitHeight: 44
     CallControlButton {
         objectName: "accessibleToggleProbe"
+        x: 0
+        toggle: true
         tooltip: "Probe toggle"
+    }
+    CallControlButton {
+        objectName: "accessibleActiveActionProbe"
+        x: 44
+        role: "active"
+        tooltip: "Probe active action"
+    }
+    CallControlButton {
+        objectName: "accessibleDangerProbe"
+        x: 88
+        role: "danger"
+        tooltip: "Probe danger action"
     }
 }
 )"),
@@ -522,29 +536,51 @@ Item {
         QVERIFY(root != nullptr);
         auto *toggle = root->findChild<QQuickItem *>(
             QStringLiteral("accessibleToggleProbe"));
-        QVERIFY2(toggle != nullptr, "the probe control must instantiate");
+        auto *activeAction = root->findChild<QQuickItem *>(
+            QStringLiteral("accessibleActiveActionProbe"));
+        auto *danger = root->findChild<QQuickItem *>(
+            QStringLiteral("accessibleDangerProbe"));
+        QVERIFY2(toggle && activeAction && danger,
+                 "the probe controls must instantiate");
         QQuickWindow window;
-        window.resize(88, 88);
+        window.resize(132, 44);
         root->setParentItem(window.contentItem());
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
 
-        QAccessibleInterface *iface =
+        QAccessibleInterface *toggleIface =
             QAccessible::queryAccessibleInterface(toggle);
-        QVERIFY2(iface != nullptr,
+        QVERIFY2(toggleIface != nullptr,
                  "the call control must have an accessible interface");
-        QVERIFY2(!iface->state().checked,
-                 "a neutral call control must not read as checked");
+        QVERIFY2(toggleIface->state().checkable,
+                 "a toggle control must read as checkable while it is off");
+        QVERIFY2(!toggleIface->state().checked,
+                 "an off toggle must not read as checked");
         QVERIFY(toggle->setProperty("role",
                                     QVariant(QStringLiteral("active"))));
-        iface = QAccessible::queryAccessibleInterface(toggle);
-        QVERIFY2(iface->state().checked,
+        toggleIface = QAccessible::queryAccessibleInterface(toggle);
+        QVERIFY2(toggleIface->state().checkable,
+                 "a toggle control must stay checkable while it is on");
+        QVERIFY2(toggleIface->state().checked,
                  "the mute/deafen state must reach screen readers as checked");
-        QVERIFY(toggle->setProperty("role",
-                                    QVariant(QStringLiteral("danger"))));
-        iface = QAccessible::queryAccessibleInterface(toggle);
-        QVERIFY2(!iface->state().checked,
-                 "a danger control is an action, not a toggle");
+
+        QAccessibleInterface *activeIface =
+            QAccessible::queryAccessibleInterface(activeAction);
+        QVERIFY2(activeIface != nullptr,
+                 "the probe action must have an accessible interface");
+        QVERIFY2(!activeIface->state().checkable,
+                 "an action that merely looks active is not a toggle");
+        QVERIFY2(!activeIface->state().checked,
+                 "an action that merely looks active must not read as checked");
+
+        QAccessibleInterface *dangerIface =
+            QAccessible::queryAccessibleInterface(danger);
+        QVERIFY2(dangerIface != nullptr,
+                 "the danger probe must have an accessible interface");
+        QVERIFY2(!dangerIface->state().checkable,
+                 "a danger action is not a toggle");
+        QVERIFY2(!dangerIface->state().checked,
+                 "a danger action must not read as checked");
     }
 
     void theHeaderMicAndDeafenTogglesCarryTheCallStateToScreenReaders()
@@ -578,14 +614,31 @@ Item {
         QAccessibleInterface *deafenIface =
             QAccessible::queryAccessibleInterface(deafen);
         QVERIFY(micIface && deafenIface);
+        QVERIFY2(micIface->state().checkable,
+                 "the mic control must be a toggle while it is off");
+        QVERIFY2(deafenIface->state().checkable,
+                 "the deafen control must be a toggle while it is off");
         QVERIFY2(!micIface->state().checked,
                  "an unmuted microphone must not read as checked");
         QVERIFY2(!deafenIface->state().checked,
                  "an undeafened output must not read as checked");
 
+        auto *hangUp = root->findChild<QQuickItem *>(
+            QStringLiteral("callBarHangUpButton"));
+        QVERIFY2(hangUp != nullptr, "the header's leave-call control exists");
+        QAccessibleInterface *hangUpIface =
+            QAccessible::queryAccessibleInterface(hangUp);
+        QVERIFY(hangUpIface != nullptr);
+        QVERIFY2(!hangUpIface->state().checkable,
+                 "leaving the call is an action, not a toggle");
+        QVERIFY2(!hangUpIface->state().checked,
+                 "leaving the call must not read as checked");
+
         QVERIFY(QMetaObject::invokeMethod(controller.calls(),
                                           "toggleDeafened"));
         QTRY_VERIFY(deafenIface->state().checked);
+        QVERIFY2(deafenIface->state().checkable,
+                 "the deafen toggle must stay checkable while it is on");
         QVERIFY2(micIface->state().checked,
                  "deafening mutes the microphone too");
 
@@ -598,6 +651,8 @@ Item {
         QVERIFY(QMetaObject::invokeMethod(controller.calls(),
                                           "toggleMicrophoneMuted"));
         QTRY_VERIFY(micIface->state().checked);
+        QVERIFY2(micIface->state().checkable,
+                 "the mic toggle must stay checkable while it is on");
         QVERIFY2(!deafenIface->state().checked,
                  "muting must not mark the deafen control checked");
 
