@@ -5846,9 +5846,22 @@ pub(crate) async fn clear_kept_media(
     store_path: &std::path::Path,
 ) -> ClearReport {
     // A store on disk can hold rows this clear evicted, but the SDK exposes no
-    // count, so only the kept-file removals can be verified.
-    let media_on_disk = !store_path.as_os_str().is_empty()
-        && crate::mediastore::active(store_path) != crate::mediastore::Active::Memory;
+    // count, so only the kept-file removals can be verified. An unopened store
+    // still counts as on disk: then the clear cannot be a proven no-op either.
+    let media_on_disk = if store_path.as_os_str().is_empty() {
+        false
+    } else if crate::mediastore::active(store_path)
+        != crate::mediastore::Active::Memory
+    {
+        true
+    } else {
+        let path = store_path.to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            crate::aboutinfo::media_store_disk_bytes(&path)
+        })
+        .await
+        .unwrap_or(0) > 0
+    };
     let (files, bytes, kept_ok) = clear_kept_files(store_path).await;
     clear_media(&client.media(), files, bytes, kept_ok, media_on_disk).await
 }
