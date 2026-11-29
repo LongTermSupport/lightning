@@ -546,6 +546,7 @@ void MockMatrixClient::sendThreadReplyTo(const QString &roomId,
 
 quint64 MockMatrixClient::requestRoomMembers(const QString &roomId)
 {
+    recordClientRequest("requestRoomMembers");
     const quint64 op = ++m_opCounter;
     QVariantList members;
     for (const auto &room : m_rooms) {
@@ -578,6 +579,7 @@ quint64 MockMatrixClient::requestRoomOwnPermissions(const QString &roomId)
 {
     if (roomId.isEmpty())
         return 0;
+    recordClientRequest("requestRoomOwnPermissions");
     const quint64 op = ++m_opCounter;
     ++m_ownPermissionRequests;
     const QVariantMap facts = m_ownPermissionsForTest.value(roomId);
@@ -639,6 +641,7 @@ quint64 MockMatrixClient::requestPinnedMessages(const QString &roomId,
         }
     if (!known)
         return 0;
+    recordClientRequest("requestPinnedMessages");
     const quint64 op = ++m_opCounter;
     const QVariantMap snapshot = pinnedSnapshotFor(roomId);
     QTimer::singleShot(0, this, [this, op, roomId, snapshot] {
@@ -3287,6 +3290,7 @@ quint64 MockMatrixClient::roomBridges(const QString &roomId,
 {
     if (roomId.isEmpty())
         return 0;
+    recordClientRequest("roomBridges");
     bridgeReads.append({ roomId, allowNetwork });
     const quint64 op = ++m_opCounter;
     const QVariantList rows = mockRoomBridges.value(roomId);

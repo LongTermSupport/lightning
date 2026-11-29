@@ -592,6 +592,8 @@ set(APP_SOURCES
     src/models/AccountListModel.cpp
     src/app/ConversationController.h
     src/app/ConversationController.cpp
+    src/app/ConversationPane.h
+    src/app/ConversationPane.cpp
     src/app/CustomAppIcon.h
     src/app/CustomAppIcon.cpp
     src/app/CustomThemeStore.h
@@ -3361,6 +3363,7 @@ if(BUILD_TESTING)
     # merge base.
     foreach(_t removal-order:RemovalOrderTest revocation:RevocationTest
                quit-parallel:QuitParallelTest cross-account-open:CrossAccountOpenTest
+               conversation-pane:ConversationPaneTest
                flag-off-parity:FlagOffParityTest)
         string(REPLACE ":" ";" _p "${_t}")
         list(GET _p 0 _name)
