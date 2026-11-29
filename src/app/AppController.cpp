@@ -6676,6 +6676,12 @@ QString AppController::sessionDiagnosticsText() const
     r.sessionType = qEnvironmentVariable("XDG_SESSION_TYPE");
 
     if (m_settings) {
+        r.secretStoreState =
+            (m_settings->secretBackendUnavailable() || m_keyringUnavailable)
+            ? QStringLiteral("locked_or_unavailable")
+            : QStringLiteral("available");
+        r.secretStoreMissesInconclusive =
+            m_settings->secretMissesAreInconclusive();
         const QStringList ids = m_settings->savedAccountUserIds();
         r.accountCount = int(ids.size());
         for (const QString &uid : ids)
@@ -6687,6 +6693,18 @@ QString AppController::sessionDiagnosticsText() const
         }
     }
     r.storeLayoutVersion = QStringLiteral("per-account-root/v1");
+    if (m_client)
+        r.mediaCacheMode = m_client->mediaKeepState();
+    for (const auto &record
+         : lightning::accounts::StoreOwnershipRegistry::process().records()) {
+        if (record.state
+            == lightning::accounts::StoreOwnershipRegistry::State::Retiring)
+            ++r.storeHandlesRetiring;
+        else
+            ++r.storeHandlesLive;
+        if (record.closeUnconfirmed)
+            ++r.storeCloseUnconfirmed;
+    }
 
     r.connectionStatus = m_connectionStatus;
     r.syncMode = syncModeLabel();
