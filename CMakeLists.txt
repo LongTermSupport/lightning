@@ -747,6 +747,8 @@ set(APP_SOURCES
     src/matrix/SessionLifecycleGuard.h
     src/matrix/RoomInfo.h
     src/matrix/TimelineEvent.h
+    src/summaries/SummarySource.h
+    src/summaries/SummarySource.cpp
 
     src/storage/AppDataPaths.h
     src/storage/AppDataPaths.cpp
@@ -3512,6 +3514,18 @@ if(BUILD_TESTING)
     target_include_directories(timeline-model-diff-test PRIVATE src)
     target_link_libraries(timeline-model-diff-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME timeline-model-diff COMMAND timeline-model-diff-test)
+
+    # Bounded, ordered summary sources and their coverage record. Pure
+    # functions over the rows a timeline model already holds.
+    qt_add_executable(summary-source-test
+        tests/SummarySourceTest.cpp
+        src/summaries/SummarySource.cpp
+    )
+    target_include_directories(summary-source-test PRIVATE src)
+    target_link_libraries(summary-source-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME summary-source COMMAND summary-source-test)
+    set_tests_properties(summary-source PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # Room-state and membership sentences worded in the UI language from the
     # bridge's closed names: ingest, timeline row, re-wording, preview kind,
