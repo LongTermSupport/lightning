@@ -76,6 +76,24 @@ QVariantMap resolveSharedSource(
     return source;
 }
 
+QString resolvePlayableKey(TimelineModel *model, const QString &eventId)
+{
+    QString key;
+    const bool invoked = QMetaObject::invokeMethod(
+        model, "playableMediaKeyForEvent", Qt::DirectConnection,
+        Q_RETURN_ARG(QString, key), Q_ARG(QString, eventId));
+    return invoked ? key : QStringLiteral("missing");
+}
+
+bool recordSeekability(TimelineModel *model, const QString &eventId,
+                       const QString &revision, bool seekable)
+{
+    return QMetaObject::invokeMethod(
+        model, "recordSharedPlaybackSeekability", Qt::DirectConnection,
+        Q_ARG(QString, eventId), Q_ARG(QString, revision),
+        Q_ARG(bool, seekable));
+}
+
 class FakeClient : public MatrixClient
 {
     Q_OBJECT
@@ -212,13 +230,14 @@ private Q_SLOTS:
     void realCountExcludesVirtualRows();
     void aGalleryRowListsEveryItemForTheDelegateAndTheViewer();
     void sharedPlaybackResolvesAudioVideoAndPlayableFiles();
+    void sharedPlaybackResolvesARecognisedUndatedFile();
+    void sharedPlaybackGeneralisesPlayableKeyLookup();
     void sharedPlaybackRefusesImagesUnknownFilesAndOtherRows();
     void sharedPlaybackRequiresMatchingAccountRoomAndEvent();
     void sharedPlaybackRefusesRedactedUndecryptableAndUnresolvedSources();
     void sharedPlaybackHonoursSpoilerReveal();
     void sharedPlaybackRevisionTracksSourceEditsAndRedaction();
     void sharedPlaybackRefusesUntrustedMediaKeys();
-    void sharedPlaybackRefusesNonseekableMedia();
     void sharedPlaybackKeepsImageKeyAndVoiceRunBehavior();
     void appendAddsRow();
     void prependAddsRowsAtTop();
@@ -423,7 +442,7 @@ void TimelineModelDiffTest::sharedPlaybackResolvesAudioVideoAndPlayableFiles()
                   QStringLiteral("audio/ogg"), 7000);
     TimelineEvent videoFile =
         makeMedia(QStringLiteral("$vfile"), TimelineEvent::File,
-                  QStringLiteral("application/octet-stream"), 8000);
+                  QStringLiteral("application/octet-stream"), 0);
     videoFile.mediaFilename = QStringLiteral("clip.webm");
     m_client->mirror = { voice, audio, video, audioFile, videoFile };
     Q_EMIT m_client->timelineReset(kRoom);
@@ -431,12 +450,36 @@ void TimelineModelDiffTest::sharedPlaybackResolvesAudioVideoAndPlayableFiles()
 
     const auto check = [this](const QString &id, const QString &kind,
                               bool isVoice) {
-        const QVariantMap source = resolveSharedSource(m_model, id);
-        QVERIFY2(source.contains(QStringLiteral("eligible")),
+        const QVariantMap pending = resolveSharedSource(m_model, id);
+        QVERIFY2(pending.contains(QStringLiteral("eligible")),
                  qPrintable(QStringLiteral("no descriptor for ") + id));
+        QCOMPARE(pending.value(QStringLiteral("eligible")).toBool(), false);
+        QCOMPARE(pending.value(QStringLiteral("category")).toString(),
+                 QStringLiteral("not_ready"));
+        QCOMPARE(pending.value(QStringLiteral("reason")).toString(),
+                 QStringLiteral("seekability_pending"));
+        QCOMPARE(pending.value(QStringLiteral("seekability")).toString(),
+                 QStringLiteral("pending"));
+        QCOMPARE(pending.value(QStringLiteral("eventId")).toString(), id);
+        QCOMPARE(pending.value(QStringLiteral("roomId")).toString(), kRoom);
+        QCOMPARE(pending.value(QStringLiteral("accountId")).toString(),
+                 QStringLiteral("@me:example.org"));
+        QCOMPARE(pending.value(QStringLiteral("mediaKey")).toString(), id);
+        QCOMPARE(pending.value(QStringLiteral("kind")).toString(), kind);
+        const QString revision =
+            pending.value(QStringLiteral("revision")).toString();
+        QVERIFY(QRegularExpression(QStringLiteral("^[0-9a-f]{64}$"))
+                    .match(revision)
+                    .hasMatch());
+        QCOMPARE(resolvePlayableKey(m_model, id), id);
+
+        QVERIFY(recordSeekability(m_model, id, revision, true));
+        const QVariantMap source = resolveSharedSource(m_model, id);
         QCOMPARE(source.value(QStringLiteral("eligible")).toBool(), true);
         QCOMPARE(source.value(QStringLiteral("category")).toString(),
                  QStringLiteral("eligible"));
+        QCOMPARE(source.value(QStringLiteral("seekability")).toString(),
+                 QStringLiteral("verified"));
         QCOMPARE(source.value(QStringLiteral("eventId")).toString(), id);
         QCOMPARE(source.value(QStringLiteral("roomId")).toString(), kRoom);
         QCOMPARE(source.value(QStringLiteral("accountId")).toString(),
@@ -444,15 +487,116 @@ void TimelineModelDiffTest::sharedPlaybackResolvesAudioVideoAndPlayableFiles()
         QCOMPARE(source.value(QStringLiteral("mediaKey")).toString(), id);
         QCOMPARE(source.value(QStringLiteral("kind")).toString(), kind);
         QCOMPARE(source.value(QStringLiteral("isVoice")).toBool(), isVoice);
-        QVERIFY(QRegularExpression(QStringLiteral("^[0-9a-f]{64}$"))
-                    .match(source.value(QStringLiteral("revision")).toString())
-                    .hasMatch());
     };
     check(QStringLiteral("$voice"), QStringLiteral("audio"), true);
     check(QStringLiteral("$audio"), QStringLiteral("audio"), false);
     check(QStringLiteral("$video"), QStringLiteral("video"), false);
     check(QStringLiteral("$afile"), QStringLiteral("audio"), false);
     check(QStringLiteral("$vfile"), QStringLiteral("video"), false);
+}
+
+void TimelineModelDiffTest::sharedPlaybackResolvesARecognisedUndatedFile()
+{
+    TimelineEvent file =
+        makeMedia(QStringLiteral("$undated"), TimelineEvent::File,
+                  QStringLiteral("application/octet-stream"), 0);
+    file.mediaFilename = QStringLiteral("track.mp3");
+    m_client->mirror = { file };
+    Q_EMIT m_client->timelineReset(kRoom);
+    QCOMPARE(m_model->rowCount(), 1);
+
+    const QVariantMap pending =
+        resolveSharedSource(m_model, QStringLiteral("$undated"));
+    QVERIFY(pending.contains(QStringLiteral("eligible")));
+    QCOMPARE(pending.value(QStringLiteral("eligible")).toBool(), false);
+    QCOMPARE(pending.value(QStringLiteral("category")).toString(),
+             QStringLiteral("not_ready"));
+    QCOMPARE(pending.value(QStringLiteral("reason")).toString(),
+             QStringLiteral("seekability_pending"));
+    QCOMPARE(pending.value(QStringLiteral("mediaKey")).toString(),
+             QStringLiteral("$undated"));
+    QCOMPARE(pending.value(QStringLiteral("kind")).toString(),
+             QStringLiteral("audio"));
+    QCOMPARE(pending.value(QStringLiteral("durationMs")).toLongLong(), 0);
+    const QString revision =
+        pending.value(QStringLiteral("revision")).toString();
+    QCOMPARE(revision.size(), 64);
+    QCOMPARE(resolvePlayableKey(m_model, QStringLiteral("$undated")),
+             QStringLiteral("$undated"));
+
+    QVERIFY(recordSeekability(m_model, QStringLiteral("$undated"), revision,
+                              false));
+    const QVariantMap nonseekable =
+        resolveSharedSource(m_model, QStringLiteral("$undated"));
+    QCOMPARE(nonseekable.value(QStringLiteral("eligible")).toBool(), false);
+    QCOMPARE(nonseekable.value(QStringLiteral("category")).toString(),
+             QStringLiteral("unsupported"));
+    QCOMPARE(nonseekable.value(QStringLiteral("reason")).toString(),
+             QStringLiteral("nonseekable"));
+
+    QVERIFY(recordSeekability(m_model, QStringLiteral("$undated"), revision,
+                              true));
+    const QVariantMap source =
+        resolveSharedSource(m_model, QStringLiteral("$undated"));
+    QCOMPARE(source.value(QStringLiteral("eligible")).toBool(), true);
+    QCOMPARE(source.value(QStringLiteral("category")).toString(),
+             QStringLiteral("eligible"));
+    QCOMPARE(source.value(QStringLiteral("seekability")).toString(),
+             QStringLiteral("verified"));
+    QCOMPARE(source.value(QStringLiteral("mediaKey")).toString(),
+             QStringLiteral("$undated"));
+    QCOMPARE(source.value(QStringLiteral("kind")).toString(),
+             QStringLiteral("audio"));
+}
+
+void TimelineModelDiffTest::sharedPlaybackGeneralisesPlayableKeyLookup()
+{
+    const TimelineEvent image =
+        makeImage(QStringLiteral("$img"), QStringLiteral("@alice:example.org"),
+                  0);
+    const TimelineEvent audio =
+        makeMedia(QStringLiteral("$aud"), TimelineEvent::Audio,
+                  QStringLiteral("audio/mpeg"), 0);
+    const TimelineEvent video =
+        makeMedia(QStringLiteral("$vid"), TimelineEvent::Video,
+                  QStringLiteral("video/mp4"), 0);
+    const TimelineEvent audioFile =
+        makeMedia(QStringLiteral("$afile"), TimelineEvent::File,
+                  QStringLiteral("audio/ogg"), 0);
+    TimelineEvent videoFile =
+        makeMedia(QStringLiteral("$vfile"), TimelineEvent::File,
+                  QStringLiteral("application/octet-stream"), 0);
+    videoFile.mediaFilename = QStringLiteral("clip.webm");
+    TimelineEvent textFile =
+        makeMedia(QStringLiteral("$txt"), TimelineEvent::File,
+                  QStringLiteral("text/plain"), 0);
+    textFile.mediaFilename = QStringLiteral("notes.txt");
+    TimelineEvent remote =
+        makeMedia(QStringLiteral("$remote"), TimelineEvent::Audio,
+                  QStringLiteral("audio/ogg"), 0);
+    remote.mediaKey = QStringLiteral("https://evil.example/track.mp3");
+    m_client->mirror = { image, audio, video, audioFile, videoFile, textFile,
+                         remote };
+    Q_EMIT m_client->timelineReset(kRoom);
+    QCOMPARE(m_model->rowCount(), 7);
+
+    QCOMPARE(resolvePlayableKey(m_model, QStringLiteral("$aud")),
+             QStringLiteral("$aud"));
+    QCOMPARE(resolvePlayableKey(m_model, QStringLiteral("$vid")),
+             QStringLiteral("$vid"));
+    QCOMPARE(resolvePlayableKey(m_model, QStringLiteral("$afile")),
+             QStringLiteral("$afile"));
+    QCOMPARE(resolvePlayableKey(m_model, QStringLiteral("$vfile")),
+             QStringLiteral("$vfile"));
+    QCOMPARE(resolvePlayableKey(m_model, QStringLiteral("$img")), QString());
+    QCOMPARE(resolvePlayableKey(m_model, QStringLiteral("$txt")), QString());
+    QCOMPARE(resolvePlayableKey(m_model, QStringLiteral("$remote")),
+             QString());
+
+    // Reply thumbnails stay image-only.
+    QCOMPARE(m_model->mediaKeyForEvent(QStringLiteral("$img")),
+             QStringLiteral("$img"));
+    QCOMPARE(m_model->mediaKeyForEvent(QStringLiteral("$aud")), QString());
 }
 
 void TimelineModelDiffTest::sharedPlaybackRefusesImagesUnknownFilesAndOtherRows()
@@ -599,15 +743,30 @@ void TimelineModelDiffTest::sharedPlaybackHonoursSpoilerReveal()
              QStringLiteral("spoiler"));
     QVERIFY(!hidden.contains(QStringLiteral("mediaKey")));
 
+    const QVariantMap pending =
+        resolveSharedSource(m_model, QStringLiteral("$spoiler"), true);
+    QVERIFY(pending.contains(QStringLiteral("eligible")));
+    QCOMPARE(pending.value(QStringLiteral("eligible")).toBool(), false);
+    QCOMPARE(pending.value(QStringLiteral("category")).toString(),
+             QStringLiteral("not_ready"));
+    QCOMPARE(pending.value(QStringLiteral("reason")).toString(),
+             QStringLiteral("seekability_pending"));
+    QCOMPARE(pending.value(QStringLiteral("mediaKey")).toString(),
+             QStringLiteral("$spoiler"));
+    QCOMPARE(pending.value(QStringLiteral("spoiler")).toBool(), true);
+    const QString revision =
+        pending.value(QStringLiteral("revision")).toString();
+    QVERIFY(recordSeekability(m_model, QStringLiteral("$spoiler"), revision,
+                              true));
     const QVariantMap revealed =
         resolveSharedSource(m_model, QStringLiteral("$spoiler"), true);
-    QVERIFY(revealed.contains(QStringLiteral("eligible")));
     QCOMPARE(revealed.value(QStringLiteral("eligible")).toBool(), true);
     QCOMPARE(revealed.value(QStringLiteral("category")).toString(),
              QStringLiteral("eligible"));
+    QCOMPARE(revealed.value(QStringLiteral("seekability")).toString(),
+             QStringLiteral("verified"));
     QCOMPARE(revealed.value(QStringLiteral("mediaKey")).toString(),
              QStringLiteral("$spoiler"));
-    QCOMPARE(revealed.value(QStringLiteral("spoiler")).toBool(), true);
 }
 
 void TimelineModelDiffTest::sharedPlaybackRevisionTracksSourceEditsAndRedaction()
@@ -619,33 +778,58 @@ void TimelineModelDiffTest::sharedPlaybackRevisionTracksSourceEditsAndRedaction(
     Q_EMIT m_client->timelineReset(kRoom);
     QCOMPARE(m_model->rowCount(), 1);
 
-    const QString first = resolveSharedSource(m_model, QStringLiteral("$edit"))
-                              .value(QStringLiteral("revision"))
-                              .toString();
+    const QVariantMap firstPending =
+        resolveSharedSource(m_model, QStringLiteral("$edit"));
+    QCOMPARE(firstPending.value(QStringLiteral("reason")).toString(),
+             QStringLiteral("seekability_pending"));
+    const QString first =
+        firstPending.value(QStringLiteral("revision")).toString();
     QCOMPARE(first.size(), 64);
+    QVERIFY(recordSeekability(m_model, QStringLiteral("$edit"), first, true));
+    QCOMPARE(resolveSharedSource(m_model, QStringLiteral("$edit"))
+                 .value(QStringLiteral("eligible"))
+                 .toBool(),
+             true);
 
     TimelineEvent captionOnly = audio;
     captionOnly.edited = true;
     captionOnly.body = QStringLiteral("a new caption");
     Q_EMIT m_client->eventReplaced(kRoom, QStringLiteral("$edit"), captionOnly);
-    const QVariantMap secondMap =
+    const QVariantMap secondPending =
         resolveSharedSource(m_model, QStringLiteral("$edit"));
-    QCOMPARE(secondMap.value(QStringLiteral("eligible")).toBool(), true);
-    const QString second = secondMap.value(QStringLiteral("revision")).toString();
+    QCOMPARE(secondPending.value(QStringLiteral("reason")).toString(),
+             QStringLiteral("seekability_pending"));
+    QCOMPARE(secondPending.value(QStringLiteral("seekability")).toString(),
+             QStringLiteral("pending"));
+    const QString second =
+        secondPending.value(QStringLiteral("revision")).toString();
     QCOMPARE(second.size(), 64);
     QVERIFY(second != first);
+    QVERIFY(recordSeekability(m_model, QStringLiteral("$edit"), second, true));
+    QCOMPARE(resolveSharedSource(m_model, QStringLiteral("$edit"))
+                 .value(QStringLiteral("eligible"))
+                 .toBool(),
+             true);
 
     TimelineEvent swapped = captionOnly;
     swapped.mediaKey = QStringLiteral("$edit#edit:$replacement");
     swapped.mediaFilename = QStringLiteral("other.mp3");
     Q_EMIT m_client->eventReplaced(kRoom, QStringLiteral("$edit"), swapped);
-    const QVariantMap thirdMap =
+    const QVariantMap thirdPending =
         resolveSharedSource(m_model, QStringLiteral("$edit"));
-    QCOMPARE(thirdMap.value(QStringLiteral("eligible")).toBool(), true);
-    QCOMPARE(thirdMap.value(QStringLiteral("mediaKey")).toString(),
+    QCOMPARE(thirdPending.value(QStringLiteral("reason")).toString(),
+             QStringLiteral("seekability_pending"));
+    QCOMPARE(thirdPending.value(QStringLiteral("mediaKey")).toString(),
              QStringLiteral("$edit#edit:$replacement"));
-    const QString third = thirdMap.value(QStringLiteral("revision")).toString();
+    const QString third =
+        thirdPending.value(QStringLiteral("revision")).toString();
     QVERIFY(third != second);
+    QVERIFY(recordSeekability(m_model, QStringLiteral("$edit"), third, true));
+    const QVariantMap source =
+        resolveSharedSource(m_model, QStringLiteral("$edit"));
+    QCOMPARE(source.value(QStringLiteral("eligible")).toBool(), true);
+    QCOMPARE(source.value(QStringLiteral("mediaKey")).toString(),
+             QStringLiteral("$edit#edit:$replacement"));
 
     Q_EMIT m_client->eventRedacted(kRoom, QStringLiteral("$edit"));
     const QVariantMap redactedMap =
@@ -692,36 +876,6 @@ void TimelineModelDiffTest::sharedPlaybackRefusesUntrustedMediaKeys()
     check(QStringLiteral("$url"));
     check(QStringLiteral("$path"));
     check(QStringLiteral("$foreign"));
-}
-
-void TimelineModelDiffTest::sharedPlaybackRefusesNonseekableMedia()
-{
-    const TimelineEvent video =
-        makeMedia(QStringLiteral("$novideo"), TimelineEvent::Video,
-                  QStringLiteral("video/mp4"), 0);
-    const TimelineEvent audio =
-        makeMedia(QStringLiteral("$noaudio"), TimelineEvent::Audio,
-                  QStringLiteral("audio/ogg"), 0);
-    const TimelineEvent file =
-        makeMedia(QStringLiteral("$nofile"), TimelineEvent::File,
-                  QStringLiteral("audio/ogg"), 0);
-    m_client->mirror = { video, audio, file };
-    Q_EMIT m_client->timelineReset(kRoom);
-    QCOMPARE(m_model->rowCount(), 3);
-
-    const auto check = [this](const QString &id) {
-        const QVariantMap source = resolveSharedSource(m_model, id);
-        QVERIFY2(source.contains(QStringLiteral("eligible")),
-                 qPrintable(QStringLiteral("no descriptor for ") + id));
-        QCOMPARE(source.value(QStringLiteral("eligible")).toBool(), false);
-        QCOMPARE(source.value(QStringLiteral("category")).toString(),
-                 QStringLiteral("unsupported"));
-        QCOMPARE(source.value(QStringLiteral("reason")).toString(),
-                 QStringLiteral("nonseekable"));
-    };
-    check(QStringLiteral("$novideo"));
-    check(QStringLiteral("$noaudio"));
-    check(QStringLiteral("$nofile"));
 }
 
 void TimelineModelDiffTest::sharedPlaybackKeepsImageKeyAndVoiceRunBehavior()
