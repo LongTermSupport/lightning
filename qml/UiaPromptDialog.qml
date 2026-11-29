@@ -22,6 +22,7 @@ Dialog {
     readonly property bool challengeActive: app.uia.challengeActive
     onChallengeActiveChanged: {
         if (challengeActive) {
+            lockHidden = false
             open()
             passwordField.text = ""
             Qt.callLater(function() { passwordField.forceActiveFocus() })

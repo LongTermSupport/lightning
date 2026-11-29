@@ -25,6 +25,7 @@ Dialog {
     readonly property bool active: app.forward.active
     onActiveChanged: {
         if (active) {
+            lockHidden = false
             root.searchText = ""
             open()
             Qt.callLater(function() { searchField.forceActiveFocus() })

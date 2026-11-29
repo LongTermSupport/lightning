@@ -23,6 +23,7 @@ Dialog {
     readonly property bool promptActive: app.moderation.reportPromptActive
     onPromptActiveChanged: {
         if (promptActive) {
+            lockHidden = false
             reasonField.text = ""
             open()
             Qt.callLater(function() { reasonField.forceActiveFocus() })
