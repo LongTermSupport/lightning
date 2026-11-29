@@ -647,6 +647,7 @@ void AiController::onJobFinished(const JobResult &result)
     if (result.source.sessionGeneration != m_generation
         || sourceStale(it->scope)) {
         m_pending.erase(it);
+        bump();
         return;
     }
     it->progress = 1;
