@@ -9,6 +9,8 @@
 
 #include <functional>
 
+using lightning::WorkspaceSet;
+
 class ConversationPane;
 class MatrixClient;
 class SettingsManager;

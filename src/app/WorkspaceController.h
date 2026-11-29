@@ -10,6 +10,8 @@
 
 #include <functional>
 
+using lightning::WorkspaceSet;
+
 class PaneManager;
 class SettingsManager;
 
