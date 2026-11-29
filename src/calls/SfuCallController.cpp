@@ -3664,11 +3664,41 @@ QString SfuCallController::streamIdForIdentity(const QString &identity) const
     return {};
 }
 
+namespace {
+/// The join timestamps of every device this user has in the call, smallest
+/// first. A legacy membership keeps `created_ts` across a refresh, so a
+/// differing set means one of the user's memberships was replaced.
+QString joinedAtInstance(const QVariantList &rows, const QString &userId)
+{
+    QList<qint64> times;
+    for (const QVariant &value : rows) {
+        const QVariantMap row = value.toMap();
+        if (row.value(QStringLiteral("ownDevice")).toBool()
+            || row.value(QStringLiteral("userId")).toString() != userId) {
+            continue;
+        }
+        const qint64 joinedAt =
+            row.value(QStringLiteral("joinedAtMs")).toLongLong();
+        if (joinedAt > 0 && !times.contains(joinedAt))
+            times.append(joinedAt);
+    }
+    if (times.isEmpty())
+        return {};
+    std::sort(times.begin(), times.end());
+    QStringList text;
+    text.reserve(times.size());
+    for (qint64 ms : std::as_const(times))
+        text.append(QString::number(ms));
+    return text.join(QLatin1Char(','));
+}
+} // namespace
+
 QList<SfuCallController::KeyTarget> SfuCallController::mediaKeyTargets() const
 {
     QList<KeyTarget> out;
     if (!m_rtc || m_roomId.isEmpty())
         return out;
+    const QVariantList sessionRows = m_rtc->participants(m_roomId);
     QSet<QString> seen;
     for (const QVariant &row : std::as_const(m_participants)) {
         const QVariantMap participant = row.toMap();
@@ -3686,6 +3716,13 @@ QList<SfuCallController::KeyTarget> SfuCallController::mediaKeyTargets() const
         target.session = participant.value(QStringLiteral("sid")).toString();
         if (target.userId.isEmpty() || target.deviceId.isEmpty())
             continue;
+        // The SFU sid alone survives a rejoin; the membership identity and its
+        // join time do not. A stable member id changes the identity hash, a
+        // legacy rejoin keeps it and changes created_ts.
+        target.memberInstance = identity;
+        const QString joined = joinedAtInstance(sessionRows, target.userId);
+        if (!joined.isEmpty())
+            target.memberInstance += QChar(0x1f) + joined;
         const QString device = keyTargetDevice(target);
         if (seen.contains(device))
             continue;
@@ -3710,6 +3747,11 @@ QString SfuCallController::mediaKeyTargetsJson(const QList<KeyTarget> &targets)
 QString SfuCallController::keyTargetDevice(const KeyTarget &target)
 {
     return target.userId + QChar(0x1f) + target.deviceId;
+}
+
+QString SfuCallController::keyTargetSession(const KeyTarget &target)
+{
+    return target.session + QChar(0x1f) + target.memberInstance;
 }
 
 QString SfuCallController::mediaKeyRingName(const QString &userId,
@@ -3877,7 +3919,8 @@ void SfuCallController::distributeKeyIfNeeded()
     for (const KeyTarget &t : targets) {
         const QString device = keyTargetDevice(t);
         const auto r = m_keyRecipients.constFind(device);
-        const bool isNew = r == m_keyRecipients.cend() || r.value() != t.session;
+        const bool isNew =
+            r == m_keyRecipients.cend() || r.value() != keyTargetSession(t);
         if (isNew) {
             ++joined;
             if (r != m_keyRecipients.cend())
@@ -3998,8 +4041,8 @@ void SfuCallController::sendNewestKeyTo(const QList<KeyTarget> &targets)
         send.devices.append(device);
         if (m_adoptedKeyRecipients.contains(device))
             send.keyInUseHolders.append(device);
-        m_keyRecipients.insert(device, t.session);
-        m_keyHolders.insert(device, t.session);
+        m_keyRecipients.insert(device, keyTargetSession(t));
+        m_keyHolders.insert(device, keyTargetSession(t));
         if (inUse)
             m_adoptedKeyRecipients.insert(device);
     }

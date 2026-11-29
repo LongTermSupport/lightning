@@ -688,10 +688,12 @@ private:
         QString userId;
         QString deviceId;
         QString session;
+        QString memberInstance;
     };
     QList<KeyTarget> mediaKeyTargets() const;
     static QString mediaKeyTargetsJson(const QList<KeyTarget> &targets);
     static QString keyTargetDevice(const KeyTarget &target);
+    static QString keyTargetSession(const KeyTarget &target);
     static QString mediaKeyRingName(const QString &userId,
                                     const QString &deviceId);
     void noteParticipantIdentities();
