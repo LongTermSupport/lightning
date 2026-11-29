@@ -703,7 +703,8 @@ private slots:
         camera.insert(QStringLiteral("sid"), QStringLiteral("TR_h264"));
         camera.insert(QStringLiteral("muted"), false);
         camera.insert(QStringLiteral("codecs"),
-                      QStringList{QStringLiteral("video/H264")});
+                      QStringList{QStringLiteral("video/AV1"),
+                                  QStringLiteral("video/H264")});
         QVariantMap person;
         person.insert(QStringLiteral("identity"), QStringLiteral("bob"));
         person.insert(QStringLiteral("sid"), QStringLiteral("PA_bob"));
@@ -769,6 +770,9 @@ private slots:
                  "the warning carried SDP");
         QVERIFY2(!log.contains(QStringLiteral("a=ice-")),
                  "the warning carried SDP");
+        QVERIFY2(!log.contains(QStringLiteral("TR_h264")),
+                 qPrintable(QStringLiteral("the warning carried the track "
+                                           "SID: %1").arg(log)));
     }
 
     void receiveRingTraceCountsRingsAndAliases()

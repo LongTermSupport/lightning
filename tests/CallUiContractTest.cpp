@@ -5206,6 +5206,9 @@ Item {
                      QStringLiteral("H264 can't be played: this build is "
                                     "missing its decoder")),
                  qPrintable(status()->property("text").toString()));
+        QVERIFY2(!status()->property("text").toString().contains(
+                     QStringLiteral("Waiting for the picture")),
+                 "the share still waits while it has a finite reason");
         const auto badge = camera->findChild<QQuickItem *>(
             QStringLiteral("callTileUnsupportedCodec"));
         QVERIFY(badge != nullptr);
@@ -5225,6 +5228,15 @@ Item {
         QVERIFY2(badge->property("tooltip").toString().contains(
                      QStringLiteral("AV1 isn't supported")),
                  qPrintable(badge->property("tooltip").toString()));
+
+        stub.callStub()->setUnsupportedVideo(QString(), QString());
+        settle();
+        QCOMPARE(share->property("unsupportedCodec").toString(), QString());
+        QVERIFY2(status()->property("text").toString().contains(
+                     QStringLiteral("Waiting for the picture")),
+                 qPrintable(status()->property("text").toString()));
+        QTRY_VERIFY(camera->findChild<QQuickItem *>(
+                        QStringLiteral("callTileUnsupportedCodec")) == nullptr);
     }
 
     void aLateBackupCodecClearsTheNoticeAtTheSameParticipantCount()

@@ -50,6 +50,7 @@
 #include "app/SettingsManager.h"
 #include "matrix/MatrixClient.h"
 #include "calls/CallFrameCryptor.h"
+#include "crypto/E2eeDiagnostics.h"
 
 #ifdef HAVE_LIGHTNING_WEBRTC
 #include <QVideoFrame>
@@ -69,6 +70,15 @@ namespace {
 // Element caps a notification's lifetime at 90 s and the Rust side clamps to
 // the same value.
 constexpr quint64 kAnnounceLifetimeMs = 90000;
+
+QString diagnosticVideoCodec(const QString &codec)
+{
+    for (const char *known : {"VP8", "H.264", "VP9", "AV1"}) {
+        if (codec == QLatin1String(known))
+            return codec;
+    }
+    return QStringLiteral("other");
+}
 }
 
 namespace {
@@ -3638,9 +3648,8 @@ QString SfuCallController::unsupportedVideoCodec(const QString &trackKey) const
     for (const auto &codec :
          SfuMediaEngine::receivableVideoCodecs(m_roomEncrypted))
         receivable << codec.encoding;
-    return receivable.isEmpty()
-        ? QString()
-        : lightning::calls::unsupportedVideoCodec(mimes, receivable);
+    return lightning::calls::unsupportedVideo(mimes, receivable,
+                                              m_roomEncrypted).codec;
 #else
     Q_UNUSED(trackKey);
 #endif
@@ -3657,10 +3666,8 @@ QString SfuCallController::unsupportedVideoReason(const QString &trackKey) const
     for (const auto &codec :
          SfuMediaEngine::receivableVideoCodecs(m_roomEncrypted))
         receivable << codec.encoding;
-    return receivable.isEmpty()
-        ? QString()
-        : lightning::calls::unsupportedVideoReason(mimes, receivable,
-                                                   m_roomEncrypted);
+    return lightning::calls::unsupportedVideo(mimes, receivable,
+                                              m_roomEncrypted).reason;
 #else
     Q_UNUSED(trackKey);
 #endif
@@ -6079,8 +6086,9 @@ void SfuCallController::rebuildModels()
                 m_unsupportedCodecLogged.insert(key);
                 qCWarning(lcSfuCall)
                     << "call diagnosis: a video track is published only in"
-                    << codec << "which this build cannot decode; it will not"
-                    << "be shown. track=" << key
+                    << diagnosticVideoCodec(codec)
+                    << "which this build cannot decode; it will not"
+                    << "be shown. track=" << matrix::e2ee::redactId(key)
                     << "reason=" << unsupportedVideoReason(key)
                     << "encrypted=" << m_roomEncrypted;
             }

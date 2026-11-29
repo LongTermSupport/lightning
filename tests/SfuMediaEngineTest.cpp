@@ -7859,6 +7859,60 @@ true);
         engine.stop();
     }
 
+    void anUnencryptedVp9PrimaryOfferDecodesItsVp8Backup()
+    {
+        if (!gst_init_check(nullptr, nullptr, nullptr))
+            QSKIP("no GStreamer");
+        if (!SfuMediaEngine::firstMissingElement(
+                 {QByteArrayLiteral("vp8enc"), QByteArrayLiteral("rtpvp8pay"),
+                  QByteArrayLiteral("rtpvp8depay"),
+                  QByteArrayLiteral("vp8dec")}).isEmpty())
+            QSKIP("no VP8 encode/decode chain");
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        engine.setEncryptionRequired(false);
+        engine.start();
+        const QString answer =
+            answerTo(engine, subscriberOffer({QList<int>{98, 96}}, 1));
+        QVERIFY(!answer.isEmpty());
+        QCOMPARE(sdpEncodings(sdpSection(answer, 2)), QStringList{"VP8"});
+        engine.stop();
+
+        GError *error = nullptr;
+        GstElement *pipeline = gst_parse_launch(
+            "videotestsrc is-live=true pattern=ball "
+            "! video/x-raw,width=160,height=120,framerate=15/1 "
+            "! vp8enc deadline=1 keyframe-max-dist=10 ! rtpvp8pay mtu=300 "
+            "! application/x-rtp,media=video,encoding-name=VP8,"
+            "clock-rate=90000,payload=96 ! identity name=network",
+            &error);
+        QVERIFY2(pipeline && !error, error ? error->message : "no pipeline");
+        QString why;
+        GstElement *bin = SfuMediaEngine::buildReceiveBin(
+            true, QString(), true, &why, QString(), nullptr,
+            QStringLiteral("VP8"));
+        QVERIFY2(bin, qPrintable(why));
+        QVERIFY(gst_bin_add(GST_BIN(pipeline), bin));
+        GstElement *network = gst_bin_get_by_name(GST_BIN(pipeline), "network");
+        QVERIFY(network);
+        QVERIFY(gst_element_link(network, bin));
+        gst_object_unref(network);
+
+        std::atomic<int> decoded{0};
+        GstElement *sink = gst_bin_get_by_name(GST_BIN(bin), "vidsink");
+        QVERIFY(sink);
+        countBuffersAt(sink, &decoded);
+        gst_object_unref(sink);
+
+        gst_element_set_state(pipeline, GST_STATE_PLAYING);
+        const bool played = QTest::qWaitFor([&] { return decoded.load() > 10; },
+                                            10000);
+        gst_element_set_state(pipeline, GST_STATE_NULL);
+        gst_object_unref(pipeline);
+        QVERIFY2(played, "the VP8 backup of a VP9-primary offer decoded "
+                         "nothing");
+    }
+
     void onlyTheSfuReadsTheRewrittenOffer()
     {
         if (!gst_init_check(nullptr, nullptr, nullptr)
@@ -9669,6 +9723,101 @@ true);
         QTRY_VERIFY_WITH_TIMEOUT(keyless.n.load() > 20, 5000);
         const int keyedNow = keyed.n.load();
         QTRY_VERIFY_WITH_TIMEOUT(keyed.n.load() > keyedNow + 10, 5000);
+    }
+
+    void anAv1OnlyCameraOfferLeavesTheAudioAndAnotherVideoDecoding()
+    {
+        if (!gst_init_check(nullptr, nullptr, nullptr))
+            QSKIP("no GStreamer");
+        if (!SfuMediaEngine::firstMissingElement(
+                 {QByteArrayLiteral("opusenc"), QByteArrayLiteral("rtpopuspay"),
+                  QByteArrayLiteral("rtpopusdepay"),
+                  QByteArrayLiteral("opusdec"), QByteArrayLiteral("vp8enc"),
+                  QByteArrayLiteral("rtpvp8pay"),
+                  QByteArrayLiteral("rtpvp8depay"),
+                  QByteArrayLiteral("vp8dec")}).isEmpty())
+            QSKIP("no Opus/VP8 encode/decode chain");
+
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        engine.setEncryptionRequired(false);
+        engine.start();
+        const QString answer =
+            answerTo(engine, subscriberOffer({QList<int>{45}}, 1));
+        QVERIFY(!answer.isEmpty());
+        QVERIFY2(sdpSection(answer, 2).join(QLatin1Char('\n'))
+                     .contains(QLatin1String("a=inactive")),
+                 qPrintable(answer));
+        QVERIFY2(!sdpSection(answer, 1).join(QLatin1Char('\n'))
+                      .contains(QLatin1String("a=inactive")),
+                 qPrintable(answer));
+        engine.stop();
+
+        GError *error = nullptr;
+        GstElement *pipeline = gst_parse_launch(
+            "audiotestsrc is-live=true freq=500 ! opusenc ! rtpopuspay "
+            "! rtpjitterbuffer latency=100 ! tee name=ta allow-not-linked=true "
+            "videotestsrc is-live=true pattern=ball "
+            "! video/x-raw,width=160,height=120,framerate=15/1 "
+            "! vp8enc deadline=1 keyframe-max-dist=10 ! rtpvp8pay mtu=300 "
+            "! application/x-rtp,media=video,encoding-name=VP8,"
+            "clock-rate=90000,payload=96 ! rtpjitterbuffer latency=100 "
+            "! tee name=tv allow-not-linked=true",
+            &error);
+        QVERIFY2(pipeline && !error, error ? error->message : "no pipeline");
+        struct Stop {
+            GstElement *pipeline;
+            ~Stop()
+            {
+                gst_element_set_state(pipeline, GST_STATE_NULL);
+                gst_object_unref(pipeline);
+            }
+        } stop{pipeline};
+
+        QString why;
+        GstElement *audioBin = SfuMediaEngine::buildReceiveBin(
+            false, QStringLiteral("outvol_probe"), true, &why);
+        QVERIFY2(audioBin, qPrintable(why));
+        QVERIFY(gst_bin_add(GST_BIN(pipeline), audioBin));
+        GstElement *videoBin = SfuMediaEngine::buildReceiveBin(
+            true, QString(), true, &why, QString(), nullptr,
+            QStringLiteral("VP8"));
+        QVERIFY2(videoBin, qPrintable(why));
+        QVERIFY(gst_bin_add(GST_BIN(pipeline), videoBin));
+
+        const auto wire = [pipeline](GstElement *bin, const char *teeName) {
+            GstElement *tee = gst_bin_get_by_name(GST_BIN(pipeline), teeName);
+            GstPad *src = tee ? gst_element_request_pad_simple(tee, "src_%u")
+                              : nullptr;
+            GstPad *sink = src ? gst_element_get_static_pad(bin, "sink")
+                               : nullptr;
+            const bool linked = src && sink
+                && gst_pad_link(src, sink) == GST_PAD_LINK_OK;
+            if (sink)
+                gst_object_unref(sink);
+            if (src)
+                gst_object_unref(src);
+            if (tee)
+                gst_object_unref(tee);
+            if (linked)
+                gst_element_sync_state_with_parent(bin);
+            return linked;
+        };
+        QVERIFY(wire(audioBin, "ta"));
+        QVERIFY(wire(videoBin, "tv"));
+
+        std::atomic<int> audio{0};
+        std::atomic<int> video{0};
+        GstElement *audioSink = firstSinkOf(audioBin);
+        GstElement *videoSink = firstSinkOf(videoBin);
+        QVERIFY(audioSink && videoSink);
+        countBuffersAt(audioSink, &audio);
+        countBuffersAt(videoSink, &video);
+
+        QVERIFY(gst_element_set_state(pipeline, GST_STATE_PLAYING)
+                != GST_STATE_CHANGE_FAILURE);
+        QTRY_VERIFY_WITH_TIMEOUT(audio.load() > 10, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(video.load() > 10, 10000);
     }
 
     void aCameraThatNeverDeliversDoesNotStallLaterPublishes()

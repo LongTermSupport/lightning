@@ -79,25 +79,6 @@ inline QList<ReceiveVideoCodec> receivableVideoCodecs(
     return codecs;
 }
 
-/// The codec to name when none of a track's codecs can be received, else
-/// empty. `mimes` are LiveKit's ("video/VP9").
-inline QString unsupportedVideoCodec(const QStringList &mimes,
-                                     const QStringList &receivable)
-{
-    QString first;
-    for (const QString &mime : mimes) {
-        const QString name = mime.section(QLatin1Char('/'), -1).toUpper();
-        if (name.isEmpty())
-            continue;
-        if (receivable.contains(name))
-            return {};
-        if (first.isEmpty())
-            first = name == QLatin1String("H264") ? QStringLiteral("H.264")
-                                                  : name;
-    }
-    return first;
-}
-
 /// The encodings this policy would accept if the runtime had every factory.
 inline QStringList policyVideoCodecs(bool encrypted)
 {
@@ -107,31 +88,57 @@ inline QStringList policyVideoCodecs(bool encrypted)
     return names;
 }
 
-/// Why none of a track's codecs can be received, else empty. A known codec
-/// missing from `receivable` is a build without its plugin; anything else,
-/// including AV1 and VP9 on an unencrypted call, is an unsupported shape.
-inline QString unsupportedVideoReason(const QStringList &mimes,
-                                      const QStringList &receivable,
-                                      bool encrypted)
+struct UnsupportedVideo {
+    QString codec;
+    QString reason;
+};
+
+/// The codec and reason to show when none of a track's codecs can be
+/// received, else empty. A policy codec missing from `receivable` wins, so the
+/// name and the "missing plugin" reason always describe the same offer.
+inline UnsupportedVideo unsupportedVideo(const QStringList &mimes,
+                                         const QStringList &receivable,
+                                         bool encrypted)
 {
     const QStringList policy = policyVideoCodecs(encrypted);
-    bool missingPlugin = false;
+    QString first;
+    QString missing;
     for (const QString &mime : mimes) {
         const QString name = mime.section(QLatin1Char('/'), -1).toUpper();
         if (name.isEmpty())
             continue;
         if (receivable.contains(name))
             return {};
-        if (policy.contains(name))
-            missingPlugin = true;
+        const QString shown = name == QLatin1String("H264")
+            ? QStringLiteral("H.264") : name;
+        if (first.isEmpty())
+            first = shown;
+        if (missing.isEmpty() && policy.contains(name))
+            missing = shown;
     }
-    if (missingPlugin)
-        return QStringLiteral("missing_plugin");
-    for (const QString &mime : mimes) {
-        if (!mime.section(QLatin1Char('/'), -1).isEmpty())
-            return QStringLiteral("unsupported_codec");
-    }
+    if (!missing.isEmpty())
+        return {missing, QStringLiteral("missing_plugin")};
+    if (!first.isEmpty())
+        return {first, QStringLiteral("unsupported_codec")};
     return {};
+}
+
+/// The codec to name when none of a track's codecs can be received, else
+/// empty. `mimes` are LiveKit's ("video/VP9").
+inline QString unsupportedVideoCodec(const QStringList &mimes,
+                                     const QStringList &receivable,
+                                     bool encrypted = true)
+{
+    return unsupportedVideo(mimes, receivable, encrypted).codec;
+}
+
+/// Why none of a track's codecs can be received, else empty. Kept beside the
+/// codec so both name the same offered encoding.
+inline QString unsupportedVideoReason(const QStringList &mimes,
+                                      const QStringList &receivable,
+                                      bool encrypted)
+{
+    return unsupportedVideo(mimes, receivable, encrypted).reason;
 }
 
 /// True when a VP9 RTP payload ends a spatial layer's frame (the E bit).
