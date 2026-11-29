@@ -6045,6 +6045,8 @@ if(BUILD_TESTING)
     )
     lightning_configure_qml_test(focus-mode-test)
     target_include_directories(focus-mode-test PRIVATE src)
+    target_compile_definitions(focus-mode-test PRIVATE
+        LIGHTNING_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME focus-mode COMMAND focus-mode-test)
     set_tests_properties(focus-mode PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
