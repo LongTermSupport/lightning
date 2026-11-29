@@ -132,6 +132,7 @@ Rectangle {
                     Label {
                         Layout.fillWidth: true
                         text: modelData.displayName || modelData.id
+                        textFormat: Text.PlainText
                         color: AppTheme.stormText
                         font.pixelSize: AppTheme.settingsOptionSize
                         wrapMode: Text.WordWrap

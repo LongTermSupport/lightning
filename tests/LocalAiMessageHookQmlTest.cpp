@@ -11,6 +11,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQmlExpression>
 #include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -334,10 +335,11 @@ private Q_SLOTS:
         QVERIFY(repeater);
         QTRY_COMPARE(repeater->property("count").toInt(), 2);
         QQuickItem *segments = nullptr;
-        QTRY_VERIFY(block->findChild<QQuickItem *>(
-            QStringLiteral("localAiSegment_0")));
-        QTRY_VERIFY((segments = block->findChild<QQuickItem *>(
-                              QStringLiteral("localAiSegment_1"))));
+        QTRY_VERIFY((segments = [&]() -> QQuickItem * {
+            QQmlExpression expression(qmlContext(repeater), repeater,
+                                      QStringLiteral("itemAt(1)"));
+            return expression.evaluate().value<QQuickItem *>();
+        }()));
         QCOMPARE(accessibleName(segments, QStringLiteral("Accessible.description")),
                  QStringLiteral("Uncertain"));
 

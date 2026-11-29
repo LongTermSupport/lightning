@@ -410,6 +410,34 @@ Item {
         return model.mediaSpoiler === true && !SpoilerState.isRevealed(root.spoilerKey)
     }
     function revealSpoiler() { SpoilerState.reveal(root.spoilerKey) }
+    readonly property int localAiRevision:
+        (typeof app !== "undefined" && app && app.ai) ? app.ai.revision : -1
+    property var localAiBlockLoader: null
+    onLocalAiRevisionChanged: root.syncLocalAiBlocks()
+    Component.onCompleted: root.syncLocalAiBlocks()
+    function syncLocalAiBlocks() {
+        if (typeof app === "undefined" || !app || !app.ai || !app.ai.enabled) {
+            if (root.localAiBlockLoader) {
+                root.localAiBlockLoader.destroy()
+                root.localAiBlockLoader = null
+            }
+            return
+        }
+        if (root.localAiBlockLoader)
+            return
+        var component = Qt.createComponent(
+            Qt.resolvedUrl("LocalAiResultLoaders.qml"))
+        if (component.status !== Component.Ready) {
+            component.destroy()
+            return
+        }
+        root.localAiBlockLoader = component.createObject(root.bubbleContent, {
+            roomId: root.timelineModel ? root.timelineModel.roomId : "",
+            eventId: model.eventId || "",
+            mediaKey: model.mediaKey || ""
+        })
+        component.destroy()
+    }
     Connections {
         target: (typeof app !== "undefined" && app) ? app.mediaVisibility : null
         function onHiddenChanged(key, hidden) {
@@ -2500,63 +2528,6 @@ Item {
                     }
 
                     Loader {
-                        id: localAiTranscriptionLoader
-                        objectName: "localAiResultLoader_transcription"
-                        readonly property var aiResult: {
-                            if (!app.ai) return null
-                            var revision = app.ai.revision
-                            return app.ai.result(model.eventId || "", "transcription")
-                        }
-                        active: aiResult !== null && aiResult.state !== "none"
-                        visible: active
-                        Layout.fillWidth: true
-                        Layout.maximumWidth: root.bodyTextCap
-                        sourceComponent: LocalAiResultBlock {
-                            roomId: root.timelineModel ? root.timelineModel.roomId : ""
-                            eventId: model.eventId || ""
-                            capability: "transcription"
-                            mediaKey: model.mediaKey || ""
-                        }
-                    }
-                    Loader {
-                        id: localAiOcrLoader
-                        objectName: "localAiResultLoader_ocr"
-                        readonly property var aiResult: {
-                            if (!app.ai) return null
-                            var revision = app.ai.revision
-                            return app.ai.result(model.eventId || "", "ocr")
-                        }
-                        active: aiResult !== null && aiResult.state !== "none"
-                        visible: active
-                        Layout.fillWidth: true
-                        Layout.maximumWidth: root.bodyTextCap
-                        sourceComponent: LocalAiResultBlock {
-                            roomId: root.timelineModel ? root.timelineModel.roomId : ""
-                            eventId: model.eventId || ""
-                            capability: "ocr"
-                            mediaKey: model.mediaKey || ""
-                        }
-                    }
-                    Loader {
-                        id: localAiTranslationLoader
-                        objectName: "localAiResultLoader_translation"
-                        readonly property var aiResult: {
-                            if (!app.ai) return null
-                            var revision = app.ai.revision
-                            return app.ai.result(model.eventId || "", "translation")
-                        }
-                        active: aiResult !== null && aiResult.state !== "none"
-                        visible: active
-                        Layout.fillWidth: true
-                        Layout.maximumWidth: root.bodyTextCap
-                        sourceComponent: LocalAiResultBlock {
-                            roomId: root.timelineModel ? root.timelineModel.roomId : ""
-                            eventId: model.eventId || ""
-                            capability: "translation"
-                            mediaKey: model.mediaKey || ""
-                        }
-                    }
-                    Loader {
                         active: root.showsDecryptingSkeleton
                         visible: active
                         Layout.fillWidth: true
@@ -4361,7 +4332,7 @@ Item {
             AppMenuItem {
                 id: localAiExtractTextMenuItem
                 objectName: "localAiExtractTextMenuItem"
-                iconName: "document_scanner"
+                iconName: "description"
                 text: qsTr("Extract text")
                 visible: app.ai && app.ai.revision >= 0
                          && !root.spoilerHidden && !root.mediaHidden
@@ -4376,7 +4347,7 @@ Item {
             AppMenuItem {
                 id: localAiTranslateMenuItem
                 objectName: "localAiTranslateMenuItem"
-                iconName: "translate"
+                iconName: "chat_bubble"
                 text: qsTr("Translate")
                 visible: app.ai && app.ai.revision >= 0
                          && !root.spoilerHidden

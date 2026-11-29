@@ -653,6 +653,12 @@ void AiController::submitRequest(const QString &key, JobRequest request,
     identity.generation = generation;
     m_jobKeys.insert(jobId, identity);
 
+    pendingIt = m_pending.find(key);
+    if (pendingIt != m_pending.end()) {
+        pendingIt->jobId = jobId;
+        pendingIt->accountId = request.source.accountId;
+        pendingIt->modelIds = ids;
+    }
     if (m_earlyResults.contains(jobId)) {
         const JobResult rejected = m_earlyResults.take(jobId);
         onJobFinished(rejected);

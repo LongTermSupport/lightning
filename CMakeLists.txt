@@ -1479,6 +1479,7 @@ set(APP_QML_FILES
     qml/LocalAiTranslationOptions.qml
     qml/LocalAiDictationOptions.qml
     qml/LocalAiResultBlock.qml
+    qml/LocalAiResultLoaders.qml
     qml/LocalAiTranslationResultBar.qml
     qml/TrustCard.qml
     qml/RecoveryKeyEntry.qml
