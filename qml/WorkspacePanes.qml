@@ -16,8 +16,9 @@ Item {
     readonly property int paneCount: app.panes ? app.panes.count : 0
     property int slotGeneration: 0
     readonly property Item focusedPaneItem: {
-        var generation = slotGeneration
         const focusedId = app.panes.focusedPaneId
+        if (slotGeneration < 0)
+            return null
         for (var i = 0; i < paneRepeater.count; ++i) {
             var slot = paneRepeater.itemAt(i)
             if (slot && slot.paneId === focusedId)
@@ -30,8 +31,9 @@ Item {
     readonly property bool selectionShortcutAvailable:
         focusedPaneItem ? focusedPaneItem.selectionShortcutAvailable : false
     readonly property var paneRegions: {
-        var generation = slotGeneration
         var out = []
+        if (slotGeneration < 0)
+            return out
         for (var i = 0; i < paneRepeater.count; ++i) {
             var slot = paneRepeater.itemAt(i)
             if (slot && slot.visible && slot.width > 0 && slot.timeline)
