@@ -280,7 +280,7 @@ Rectangle {
                       : qsTr("No follow-ups yet. Add the actions someone "
                              + "should take.")
                 color: AppTheme.stormTextSecondary
-                font.pixelSize: 13
+                font.pixelSize: AppTheme.scaled(13)
             }
         }
 
