@@ -5639,12 +5639,12 @@ EXIF orientacija: %4</translation>
         <translation>Apklausa neišsiųsta. Jūsų klausimas ir atsakymai liko, todėl galite bandyti dar kartą.</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+22"/>
         <source>Cancel</source>
         <translation>Atšaukti</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+10"/>
         <location line="+2"/>
         <source>Send poll</source>
         <translation>Siųsti apklausą</translation>
@@ -21329,7 +21329,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
 <context>
     <name>RoomListCompactRow</name>
     <message>
-        <location filename="../qml/RoomListCompactRow.qml" line="+40"/>
+        <location filename="../qml/RoomListCompactRow.qml" line="+42"/>
         <source>%1, muted</source>
         <translation>%1, nutildytas</translation>
     </message>
@@ -30671,7 +30671,7 @@ Pastaba: importavus raktus šis seansas nepatvirtinamas.</translation>
 <context>
     <name>SpaceChannelModel</name>
     <message>
-        <location filename="../src/models/SpaceChannelModel.cpp" line="+850"/>
+        <location filename="../src/models/SpaceChannelModel.cpp" line="+861"/>
         <source>Create Room</source>
         <translation>Sukurti kambarį</translation>
     </message>
@@ -30726,6 +30726,24 @@ Pastaba: importavus raktus šis seansas nepatvirtinamas.</translation>
         <location line="+82"/>
         <source>People</source>
         <translation>Žmonės</translation>
+    </message>
+</context>
+<context>
+    <name>SpaceColourDialog</name>
+    <message>
+        <location filename="../qml/SpaceColourDialog.qml" line="+13"/>
+        <source>Space colour</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+47"/>
+        <source>Use %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+25"/>
+        <source>The colour marks this Space&apos;s row in the room list.</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -32380,15 +32398,15 @@ Siūloma auditorija
 <context>
     <name>SpacesRail</name>
     <message>
-        <location filename="../qml/SpacesRail.qml" line="+703"/>
+        <location filename="../qml/SpacesRail.qml" line="+706"/>
         <location line="+4"/>
-        <location line="+924"/>
-        <location line="+133"/>
+        <location line="+925"/>
+        <location line="+151"/>
         <source>Folder</source>
         <translation>Aplankas</translation>
     </message>
     <message>
-        <location line="-1058"/>
+        <location line="-1077"/>
         <source>Folder: %1</source>
         <translation>Aplankas: %1</translation>
     </message>
@@ -32449,13 +32467,13 @@ Siūloma auditorija
         <translation>Rodyti daugiau kambarių</translation>
     </message>
     <message>
-        <location line="-948"/>
+        <location line="-951"/>
         <location line="+19"/>
         <source>Create a Space</source>
         <translation>Sukurkite erdvę</translation>
     </message>
     <message>
-        <location line="+982"/>
+        <location line="+985"/>
         <source>Settings — this session is not verified</source>
         <translation>Nustatymai – šis seansas nepatvirtintas</translation>
     </message>
@@ -32500,7 +32518,7 @@ Siūloma auditorija
         </translation>
     </message>
     <message>
-        <location line="+69"/>
+        <location line="+70"/>
         <source>Expand folder</source>
         <translation>Išskleisti aplanką</translation>
     </message>
@@ -32546,12 +32564,12 @@ Siūloma auditorija
     </message>
     <message>
         <location line="+8"/>
-        <location line="+196"/>
+        <location line="+219"/>
         <source>Copy link</source>
         <translation>Nukopijuoti nuorodą</translation>
     </message>
     <message>
-        <location line="-186"/>
+        <location line="-209"/>
         <source>Share link…</source>
         <translation>Bendrinti nuorodą…</translation>
     </message>
@@ -32561,7 +32579,17 @@ Siūloma auditorija
         <translation>Erdvės nustatymai</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+11"/>
+        <source>Set colour…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Clear colour</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+11"/>
         <source>New folder…</source>
         <translation>Naujas aplankas…</translation>
     </message>
@@ -32601,7 +32629,7 @@ Siūloma auditorija
         <translation>Nuoroda nukopijuota</translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+36"/>
         <source>Share space</source>
         <translation>Bendrinkite erdvę</translation>
     </message>

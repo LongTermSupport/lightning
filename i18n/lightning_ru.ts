@@ -5639,12 +5639,12 @@ EXIF orientation: %4</source>
         <translation>Опрос не отправлен. Ваш вопрос и варианты ответа сохранены, можно попробовать ещё раз.</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+22"/>
         <source>Cancel</source>
         <translation>Отмена</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+10"/>
         <location line="+2"/>
         <source>Send poll</source>
         <translation>Отправить опрос</translation>
@@ -21329,7 +21329,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
 <context>
     <name>RoomListCompactRow</name>
     <message>
-        <location filename="../qml/RoomListCompactRow.qml" line="+40"/>
+        <location filename="../qml/RoomListCompactRow.qml" line="+42"/>
         <source>%1, muted</source>
         <translation>%1, без звука</translation>
     </message>
@@ -30671,7 +30671,7 @@ Note: importing keys does not verify this session.</source>
 <context>
     <name>SpaceChannelModel</name>
     <message>
-        <location filename="../src/models/SpaceChannelModel.cpp" line="+850"/>
+        <location filename="../src/models/SpaceChannelModel.cpp" line="+861"/>
         <source>Create Room</source>
         <translation>Создать комнату</translation>
     </message>
@@ -30726,6 +30726,24 @@ Note: importing keys does not verify this session.</source>
         <location line="+82"/>
         <source>People</source>
         <translation>Люди</translation>
+    </message>
+</context>
+<context>
+    <name>SpaceColourDialog</name>
+    <message>
+        <location filename="../qml/SpaceColourDialog.qml" line="+13"/>
+        <source>Space colour</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+47"/>
+        <source>Use %1</source>
+        <translation type="unfinished">Использовать %1</translation>
+    </message>
+    <message>
+        <location line="+25"/>
+        <source>The colour marks this Space&apos;s row in the room list.</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -32380,15 +32398,15 @@ Proposed audience
 <context>
     <name>SpacesRail</name>
     <message>
-        <location filename="../qml/SpacesRail.qml" line="+703"/>
+        <location filename="../qml/SpacesRail.qml" line="+706"/>
         <location line="+4"/>
-        <location line="+924"/>
-        <location line="+133"/>
+        <location line="+925"/>
+        <location line="+151"/>
         <source>Folder</source>
         <translation>Папка</translation>
     </message>
     <message>
-        <location line="-1058"/>
+        <location line="-1077"/>
         <source>Folder: %1</source>
         <translation>Папка: %1</translation>
     </message>
@@ -32449,13 +32467,13 @@ Proposed audience
         <translation>Показать больше комнат</translation>
     </message>
     <message>
-        <location line="-948"/>
+        <location line="-951"/>
         <location line="+19"/>
         <source>Create a Space</source>
         <translation>Создать пространство</translation>
     </message>
     <message>
-        <location line="+982"/>
+        <location line="+985"/>
         <source>Settings — this session is not verified</source>
         <translation>Настройки — этот сеанс не проверен</translation>
     </message>
@@ -32500,7 +32518,7 @@ Proposed audience
         </translation>
     </message>
     <message>
-        <location line="+69"/>
+        <location line="+70"/>
         <source>Expand folder</source>
         <translation>Развернуть папку</translation>
     </message>
@@ -32546,12 +32564,12 @@ Proposed audience
     </message>
     <message>
         <location line="+8"/>
-        <location line="+196"/>
+        <location line="+219"/>
         <source>Copy link</source>
         <translation>Копировать ссылку</translation>
     </message>
     <message>
-        <location line="-186"/>
+        <location line="-209"/>
         <source>Share link…</source>
         <translation>Поделиться ссылкой…</translation>
     </message>
@@ -32561,7 +32579,17 @@ Proposed audience
         <translation>Настройки пространства</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+11"/>
+        <source>Set colour…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Clear colour</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+11"/>
         <source>New folder…</source>
         <translation>Новая папка…</translation>
     </message>
@@ -32601,7 +32629,7 @@ Proposed audience
         <translation>Ссылка скопирована</translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+36"/>
         <source>Share space</source>
         <translation>Поделиться пространством</translation>
     </message>

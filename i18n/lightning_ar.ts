@@ -5741,12 +5741,12 @@ EXIF orientation: %4</source>
         <translation>لم يُرسل الاستطلاع. سؤالك وإجاباتك ما زالت هنا، لذا يمكنك المحاولة مرة أخرى.</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+22"/>
         <source>Cancel</source>
         <translation>إلغاء</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+10"/>
         <location line="+2"/>
         <source>Send poll</source>
         <translation>إرسال الاستطلاع</translation>
@@ -21614,7 +21614,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
 <context>
     <name>RoomListCompactRow</name>
     <message>
-        <location filename="../qml/RoomListCompactRow.qml" line="+40"/>
+        <location filename="../qml/RoomListCompactRow.qml" line="+42"/>
         <source>%1, muted</source>
         <translation>%1، مكتومة</translation>
     </message>
@@ -31055,7 +31055,7 @@ Note: importing keys does not verify this session.</source>
 <context>
     <name>SpaceChannelModel</name>
     <message>
-        <location filename="../src/models/SpaceChannelModel.cpp" line="+850"/>
+        <location filename="../src/models/SpaceChannelModel.cpp" line="+861"/>
         <source>Create Room</source>
         <translation>إنشاء غرفة</translation>
     </message>
@@ -31110,6 +31110,24 @@ Note: importing keys does not verify this session.</source>
         <location line="+82"/>
         <source>People</source>
         <translation>الأشخاص</translation>
+    </message>
+</context>
+<context>
+    <name>SpaceColourDialog</name>
+    <message>
+        <location filename="../qml/SpaceColourDialog.qml" line="+13"/>
+        <source>Space colour</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+47"/>
+        <source>Use %1</source>
+        <translation type="unfinished">استخدام %1</translation>
+    </message>
+    <message>
+        <location line="+25"/>
+        <source>The colour marks this Space&apos;s row in the room list.</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -32773,15 +32791,15 @@ Proposed audience
 <context>
     <name>SpacesRail</name>
     <message>
-        <location filename="../qml/SpacesRail.qml" line="+703"/>
+        <location filename="../qml/SpacesRail.qml" line="+706"/>
         <location line="+4"/>
-        <location line="+924"/>
-        <location line="+133"/>
+        <location line="+925"/>
+        <location line="+151"/>
         <source>Folder</source>
         <translation>مجلد</translation>
     </message>
     <message>
-        <location line="-1058"/>
+        <location line="-1077"/>
         <source>Folder: %1</source>
         <translation>مجلد: %1</translation>
     </message>
@@ -32845,13 +32863,13 @@ Proposed audience
         <translation>إظهار مزيد من الغرف</translation>
     </message>
     <message>
-        <location line="-948"/>
+        <location line="-951"/>
         <location line="+19"/>
         <source>Create a Space</source>
         <translation>إنشاء فضاء</translation>
     </message>
     <message>
-        <location line="+982"/>
+        <location line="+985"/>
         <source>Settings — this session is not verified</source>
         <translation>الإعدادات — هذه الجلسة غير موثّقة</translation>
     </message>
@@ -32899,7 +32917,7 @@ Proposed audience
         </translation>
     </message>
     <message>
-        <location line="+69"/>
+        <location line="+70"/>
         <source>Expand folder</source>
         <translation>توسيع المجلد</translation>
     </message>
@@ -32945,12 +32963,12 @@ Proposed audience
     </message>
     <message>
         <location line="+8"/>
-        <location line="+196"/>
+        <location line="+219"/>
         <source>Copy link</source>
         <translation>انسخ الرابط</translation>
     </message>
     <message>
-        <location line="-186"/>
+        <location line="-209"/>
         <source>Share link…</source>
         <translation>رابط المشاركة…</translation>
     </message>
@@ -32960,7 +32978,17 @@ Proposed audience
         <translation>إعدادات الفضاء</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+11"/>
+        <source>Set colour…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Clear colour</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+11"/>
         <source>New folder…</source>
         <translation>مجلد جديد…</translation>
     </message>
@@ -33000,7 +33028,7 @@ Proposed audience
         <translation>تم نسخ الرابط</translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+36"/>
         <source>Share space</source>
         <translation>مشاركة المساحة</translation>
     </message>
