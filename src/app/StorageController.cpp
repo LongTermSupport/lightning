@@ -19,8 +19,8 @@ constexpr auto kLogsDir = "logs";
 // log; neither may be deleted under its owner.
 const QStringList &cacheSkipNames()
 {
-    static const QStringList names = {QStringLiteral(kUpdatesDir),
-                                      QStringLiteral(kLogsDir)};
+    static const QStringList names = {QStringLiteral("updates"),
+                                      QStringLiteral("logs")};
     return names;
 }
 
