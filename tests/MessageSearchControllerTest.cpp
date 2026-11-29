@@ -125,10 +125,16 @@ public:
         localOp = ++nextOp;
         return localOp;
     }
-    void answerServer(const QVariantList &rows, const QString &nextBatch = QString())
+    void answerServer(const QVariantList &rows,
+                      const QString &nextBatch = QString())
+    {
+        answerServer(rows, nextBatch, static_cast<quint64>(rows.size()));
+    }
+    void answerServer(const QVariantList &rows, const QString &nextBatch,
+                      quint64 count)
     {
         Q_EMIT messageSearchFinished(serverOp, true, rows, nextBatch,
-                                     static_cast<quint64>(rows.size()), QString());
+                                     count, QString());
     }
     void answerLocal(const QVariantList &rows)
     {
@@ -1183,6 +1189,216 @@ private Q_SLOTS:
         QCOMPARE(model.rowCount(), 1);
         QCOMPARE(model.rowAt(0).value(QStringLiteral("eventId")).toString(),
                  QStringLiteral("$older"));
+    }
+
+    void aRedactedReplyTargetKeepsTheReplyAndScrubsItsFallback()
+    {
+        ManualSearchClient client;
+        QVERIFY(login(client));
+        MessageSearchController model;
+        model.setDebounceMs(0);
+        model.setClient(&client);
+        model.setSource(QStringLiteral("server"));
+        const QString room = QStringLiteral("!general:mock.local");
+        model.setQuery(QStringLiteral("answer"));
+        QTRY_COMPARE(model.state(), QStringLiteral("loading"));
+
+        QVariantMap reply = resultRow(
+            room, QStringLiteral("$reply"),
+            QStringLiteral("> <@alice:mock.local> secret\n\nmy answer"));
+        reply.insert(QStringLiteral("replyToEventId"), QStringLiteral("$orig"));
+        client.answerServer(
+            QVariantList{ reply,
+                          resultRow(room, QStringLiteral("$keep"),
+                                    QStringLiteral("keep answer")) },
+            QStringLiteral("batch2"));
+        QTRY_COMPARE(model.state(), QStringLiteral("results"));
+        QCOMPARE(model.rowCount(), 2);
+        QCOMPARE(model.totalCount(), 2);
+
+        model.loadMore();
+        QTRY_COMPARE(model.state(), QStringLiteral("loading_more"));
+        Q_EMIT client.eventRedacted(room, QStringLiteral("$orig"));
+        QCOMPARE(model.rowCount(), 2);
+        QCOMPARE(model.rowAt(0).value(QStringLiteral("body")).toString(),
+                 QStringLiteral("my answer"));
+
+        QVariantMap late = resultRow(
+            room, QStringLiteral("$lateReply"),
+            QStringLiteral("> <@alice:mock.local> secret\n\nlate answer"));
+        late.insert(QStringLiteral("replyToEventId"), QStringLiteral("$orig"));
+        client.answerServer(
+            QVariantList{ late,
+                          resultRow(room, QStringLiteral("$older"),
+                                    QStringLiteral("older answer")) });
+        QTRY_COMPARE(model.state(), QStringLiteral("results"));
+        QCOMPARE(model.rowCount(), 4);
+        bool found = false;
+        for (int row = 0; row < model.rowCount(); ++row) {
+            const QVariantMap value = model.rowAt(row);
+            if (value.value(QStringLiteral("eventId")).toString()
+                != QLatin1String("$lateReply"))
+                continue;
+            found = true;
+            QCOMPARE(value.value(QStringLiteral("body")).toString(),
+                     QStringLiteral("late answer"));
+        }
+        QVERIFY(found);
+    }
+
+    void aRedactedEditTargetDropsTheResultImmediatelyAndOnALatePage()
+    {
+        ManualSearchClient client;
+        QVERIFY(login(client));
+        MessageSearchController model;
+        model.setDebounceMs(0);
+        model.setClient(&client);
+        model.setSource(QStringLiteral("server"));
+        const QString room = QStringLiteral("!general:mock.local");
+        model.setQuery(QStringLiteral("revised"));
+        QTRY_COMPARE(model.state(), QStringLiteral("loading"));
+
+        QVariantMap edit = resultRow(room, QStringLiteral("$edit"),
+                                     QStringLiteral("* revised"));
+        edit.insert(QStringLiteral("editId"), QStringLiteral("$edit"));
+        edit.insert(QStringLiteral("replacesEventId"),
+                    QStringLiteral("$orig"));
+        client.answerServer(
+            QVariantList{ edit,
+                          resultRow(room, QStringLiteral("$keep"),
+                                    QStringLiteral("keep revised")) },
+            QStringLiteral("batch2"));
+        QTRY_COMPARE(model.state(), QStringLiteral("results"));
+        QCOMPARE(model.rowCount(), 2);
+
+        model.loadMore();
+        QTRY_COMPARE(model.state(), QStringLiteral("loading_more"));
+        Q_EMIT client.eventRedacted(room, QStringLiteral("$orig"));
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.rowAt(0).value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$keep"));
+        QCOMPARE(model.totalCount(), 1);
+
+        QVariantMap lateEdit = resultRow(room, QStringLiteral("$lateEdit"),
+                                         QStringLiteral("* late revised"));
+        lateEdit.insert(QStringLiteral("editId"),
+                        QStringLiteral("$lateEdit"));
+        lateEdit.insert(QStringLiteral("replacesEventId"),
+                        QStringLiteral("$orig"));
+        client.answerServer(
+            QVariantList{ lateEdit,
+                          resultRow(room, QStringLiteral("$older"),
+                                    QStringLiteral("older revised")) });
+        QTRY_COMPARE(model.state(), QStringLiteral("results"));
+        QCOMPARE(model.rowCount(), 2);
+        QCOMPARE(model.rowAt(0).value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$keep"));
+        QCOMPARE(model.rowAt(1).value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$older"));
+    }
+
+    void aRedactionDropsALocalEditAndItsLateAnswer()
+    {
+        ManualSearchClient client;
+        QVERIFY(login(client));
+        MessageSearchController model;
+        model.setDebounceMs(0);
+        model.setClient(&client);
+        const QString room = QStringLiteral("!general:mock.local");
+        model.setQuery(QStringLiteral("edited"));
+        QTRY_COMPARE(model.state(), QStringLiteral("loading"));
+
+        QVariantMap edit = resultRow(room, QStringLiteral("$local"),
+                                     QStringLiteral("edited body"));
+        edit.insert(QStringLiteral("editId"), QStringLiteral("$revision"));
+        client.answerLocal(
+            QVariantList{ edit,
+                          resultRow(room, QStringLiteral("$keep"),
+                                    QStringLiteral("keep edited")) });
+        QTRY_COMPARE(model.state(), QStringLiteral("results"));
+        QCOMPARE(model.rowCount(), 2);
+
+        model.search();
+        QTRY_COMPARE(model.state(), QStringLiteral("loading"));
+        Q_EMIT client.eventRedacted(room, QStringLiteral("$revision"));
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.rowAt(0).value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$keep"));
+
+        QVariantMap lateEdit = resultRow(room, QStringLiteral("$late"),
+                                         QStringLiteral("late edited"));
+        lateEdit.insert(QStringLiteral("editId"),
+                        QStringLiteral("$revision"));
+        client.answerLocal(
+            QVariantList{ lateEdit,
+                          resultRow(room, QStringLiteral("$older"),
+                                    QStringLiteral("older edited")) });
+        QTRY_COMPARE(model.state(), QStringLiteral("results"));
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.rowAt(0).value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$older"));
+    }
+
+    void aPendingAnswerCannotRaiseTheCountOverARedactedResult()
+    {
+        ManualSearchClient client;
+        QVERIFY(login(client));
+        MessageSearchController model;
+        model.setDebounceMs(0);
+        model.setClient(&client);
+        model.setSource(QStringLiteral("server"));
+        const QString room = QStringLiteral("!general:mock.local");
+        model.setQuery(QStringLiteral("count"));
+        QTRY_COMPARE(model.state(), QStringLiteral("loading"));
+        client.answerServer(
+            QVariantList{ resultRow(room, QStringLiteral("$secret"),
+                                    QStringLiteral("secret count")),
+                          resultRow(room, QStringLiteral("$keep"),
+                                    QStringLiteral("keep count")) },
+            QStringLiteral("batch2"));
+        QTRY_COMPARE(model.state(), QStringLiteral("results"));
+        QCOMPARE(model.rowCount(), 2);
+        QCOMPARE(model.totalCount(), 2);
+
+        model.loadMore();
+        QTRY_COMPARE(model.state(), QStringLiteral("loading_more"));
+        Q_EMIT client.eventRedacted(room, QStringLiteral("$secret"));
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.totalCount(), 1);
+
+        client.answerServer(QVariantList{}, QString(), 2);
+        QTRY_COMPARE(model.state(), QStringLiteral("results"));
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.totalCount(), 1);
+        QVERIFY(model.totalCount() >= static_cast<quint64>(model.rowCount()));
+    }
+
+    void aPendingPageAfterRedactionOverflowCannotRestoreAResult()
+    {
+        ManualSearchClient client;
+        QVERIFY(login(client));
+        MessageSearchController model;
+        model.setDebounceMs(0);
+        model.setClient(&client);
+        model.setSource(QStringLiteral("server"));
+        const QString room = QStringLiteral("!general:mock.local");
+        model.setQuery(QStringLiteral("overflow"));
+        QTRY_COMPARE(model.state(), QStringLiteral("loading"));
+
+        const QString secret = QStringLiteral("$secret");
+        for (int i = 0; i < 5000; ++i) {
+            Q_EMIT client.eventRedacted(
+                room, i == 0 ? secret : QStringLiteral("$r%1").arg(i));
+        }
+        client.answerServer(
+            QVariantList{ resultRow(room, secret,
+                                    QStringLiteral("secret overflow")),
+                          resultRow(room, QStringLiteral("$keep"),
+                                    QStringLiteral("keep overflow")) });
+        QTRY_COMPARE(model.state(), QStringLiteral("results"));
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.rowAt(0).value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$keep"));
     }
 };
 

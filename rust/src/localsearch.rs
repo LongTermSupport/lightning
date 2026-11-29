@@ -20,6 +20,7 @@ pub(crate) struct Hit {
     pub msgtype: String,
     pub ts: i64,
     pub filename: String,
+    pub edit_id: String,
 }
 
 const MAX_FILENAME_BYTES: usize = 255;
@@ -594,7 +595,8 @@ impl SearchIndex {
 
         let sql = if room_id.is_empty() {
             "SELECT m.event_id, m.room_id, m.sender, m.sender_name, m.body,
-                    m.msgtype, m.ts, ifnull(m.filename, '')
+                    m.msgtype, m.ts, ifnull(m.filename, ''),
+                    ifnull(m.edit_id, '')
              FROM messages m
              WHERE (m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?1)
                  OR m.id IN (SELECT rowid FROM messages_fn_fts WHERE messages_fn_fts MATCH ?1))
@@ -602,7 +604,8 @@ impl SearchIndex {
              LIMIT ?2 OFFSET ?3"
         } else {
             "SELECT m.event_id, m.room_id, m.sender, m.sender_name, m.body,
-                    m.msgtype, m.ts, ifnull(m.filename, '')
+                    m.msgtype, m.ts, ifnull(m.filename, ''),
+                    ifnull(m.edit_id, '')
              FROM messages m
              WHERE (m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?1)
                  OR m.id IN (SELECT rowid FROM messages_fn_fts WHERE messages_fn_fts MATCH ?1))
@@ -622,6 +625,7 @@ impl SearchIndex {
                 msgtype: row.get(5)?,
                 ts: row.get(6)?,
                 filename: row.get(7)?,
+                edit_id: row.get(8)?,
             })
         };
         let rows = if room_id.is_empty() {
@@ -2906,6 +2910,8 @@ mod tests {
         );
         write_batch_ok(&ix, "!r:x", &batch);
         assert_eq!(body_of(&ix, "$o"), "final wording");
+        let hit = ix.search("final wording", "", 10, 0).unwrap().remove(0);
+        assert_eq!(hit.edit_id, "$e2", "the shown revision id must reach the result");
         let before = ix.conn.total_changes();
         write_batch_ok(&ix, "!r:x", &batch);
         assert_eq!(ix.conn.total_changes(), before, "a repeat sweep wrote again");

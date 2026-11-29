@@ -199,8 +199,11 @@ private:
     void invalidatePending();
     void onRedacted(const QString &eventId);
     void rememberRedacted(const QString &eventId);
+    void pruneRedacted();
     void forgetRedacted();
     bool isRedactedRow(const QVariantMap &row) const;
+    bool replyTargetRedacted(const QVariantMap &row) const;
+    QString redactedReplyBody(const QVariantMap &row) const;
     void requestPage(bool append);
     bool matchesFilters(const QVariantMap &row, bool local) const;
     void rebuildFilterSets();
