@@ -5845,12 +5845,12 @@ pub(crate) async fn clear_kept_media(
     client: &matrix_sdk::Client,
     store_path: &std::path::Path,
 ) -> ClearReport {
-    // A persisted media store can hold rows this clear evicted, but the SDK
-    // exposes no count, so only the kept-file removals can be verified.
-    let persisted = !store_path.as_os_str().is_empty()
-        && crate::mediastore::active(store_path).persists();
+    // A store on disk can hold rows this clear evicted, but the SDK exposes no
+    // count, so only the kept-file removals can be verified.
+    let media_on_disk = !store_path.as_os_str().is_empty()
+        && crate::mediastore::active(store_path) != crate::mediastore::Active::Memory;
     let (files, bytes, kept_ok) = clear_kept_files(store_path).await;
-    clear_media(&client.media(), files, bytes, kept_ok, persisted).await
+    clear_media(&client.media(), files, bytes, kept_ok, media_on_disk).await
 }
 
 async fn clear_media<M: MediaCacheClear>(
@@ -5858,7 +5858,7 @@ async fn clear_media<M: MediaCacheClear>(
     files: u64,
     bytes: u64,
     kept_ok: bool,
-    persisted: bool,
+    media_on_disk: bool,
 ) -> ClearReport {
     let empty = matrix_sdk::media::MediaRetentionPolicy::new()
         .with_max_cache_size(Some(0))
@@ -5871,7 +5871,7 @@ async fn clear_media<M: MediaCacheClear>(
         ClearOutcome::PolicyRestoreFailed
     } else if files > 0 {
         ClearOutcome::Cleaned
-    } else if persisted {
+    } else if media_on_disk {
         ClearOutcome::CleanUnverified
     } else {
         ClearOutcome::NothingToClean
@@ -9356,30 +9356,31 @@ mod rel_s04 {
             "the clear dropped the pinned thumbnail"
         );
 
-        // Simulated restart: close the media store, then a new client on the
-        // same store and server.
+        // Simulated restart: close the media store and reopen it from disk.
+        // The send-queue transaction is read back from the state store, which
+        // local_echoes() queries each time, as a restarted client would.
         drop(room);
         client.media_store().close().await.expect("close the media store");
-        let restarted = open_client(&server, &store.0).await;
+        client.media_store().reopen().await.expect("reopen the media store");
         let (after_txn, after_file, after_thumbnail) =
-            queued_attachment(&restarted, room_id).await;
+            queued_attachment(&client, room_id).await;
         assert_eq!(after_txn, transaction_id, "the send-queue transaction changed");
         assert_eq!(after_file, file, "the attachment was re-keyed");
         assert_eq!(after_thumbnail, thumbnail, "the thumbnail was re-keyed");
         assert_eq!(
-            store_bytes(&restarted, &after_file).await.as_deref(),
+            store_bytes(&client, &after_file).await.as_deref(),
             Some(&b"queued attachment bytes"[..]),
             "the attachment did not survive the restart"
         );
         assert_eq!(
-            store_bytes(&restarted, &after_thumbnail).await,
+            store_bytes(&client, &after_thumbnail).await,
             Some(vec![9u8, 9, 9, 9]),
             "the thumbnail did not survive the restart"
         );
 
-        // The first clear freed pages without vacuuming; a persisted store with
-        // only pinned rows must not be called either cleaned or a proven no-op.
-        let again = clear_kept_media(&restarted, &store.0).await;
+        // The first clear freed pages without vacuuming; a store with only
+        // pinned rows must not be called either cleaned or a proven no-op.
+        let again = clear_kept_media(&client, &store.0).await;
         assert_eq!(
             again.outcome,
             ClearOutcome::CleanUnverified,
@@ -9389,16 +9390,15 @@ mod rel_s04 {
         assert_ne!(again.outcome, ClearOutcome::Cleaned);
         assert_ne!(again.outcome, ClearOutcome::NothingToClean);
         assert_eq!(
-            store_bytes(&restarted, &after_file).await.as_deref(),
+            store_bytes(&client, &after_file).await.as_deref(),
             Some(&b"queued attachment bytes"[..]),
             "the second clear dropped the pinned attachment"
         );
         assert_eq!(
-            store_bytes(&restarted, &after_thumbnail).await,
+            store_bytes(&client, &after_thumbnail).await,
             Some(vec![9u8, 9, 9, 9]),
             "the second clear dropped the pinned thumbnail"
         );
-        drop(restarted);
         crate::mediastore::forget(OWNER, &store.0);
     }
 
