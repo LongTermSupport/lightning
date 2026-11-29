@@ -446,6 +446,9 @@ void ThreadController::openThread(const QString &roomId,
     m_draftDebounce.stop();
     saveDraftNow();
 
+    const QString previousRoom = m_roomId;
+    const QString previousRoot = m_rootEventId;
+
     parkAttachments();
 
     stopHistoryFill();
@@ -463,7 +466,10 @@ void ThreadController::openThread(const QString &roomId,
     resetFollowState();
     m_lastMarkedReadEventId.clear();
     setState(Opening);
-    m_client->openThread(roomId, rootEventId);
+    if (!previousRoot.isEmpty()
+        && (previousRoom != roomId || previousRoot != rootEventId))
+        m_client->closeThreadView(previousRoom, previousRoot);
+    m_client->openThreadView(roomId, rootEventId);
     m_followBusy = true;
     Q_EMIT followStateChanged();
     m_client->queryThreadSubscription(roomId, rootEventId);
@@ -475,7 +481,8 @@ void ThreadController::reopen()
         || m_rootEventId.isEmpty())
         return;
     setState(Opening);
-    m_client->openThread(m_roomId, m_rootEventId);
+    m_client->closeThreadView(m_roomId, m_rootEventId);
+    m_client->openThreadView(m_roomId, m_rootEventId);
 }
 
 void ThreadController::close()
@@ -488,7 +495,7 @@ void ThreadController::close()
     if (wasActive)
         traceState("close_requested");
     if (m_client && wasActive)
-        m_client->closeThread();
+        m_client->closeThreadView(m_roomId, m_rootEventId);
     m_roomId.clear();
     m_slashJoinOp = 0;
     m_rootEventId.clear();
