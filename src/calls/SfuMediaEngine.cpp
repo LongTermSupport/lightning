@@ -1323,6 +1323,7 @@ true);
     }
     m_publishedBins.clear();
     m_shareBackups.clear();
+    m_screenVideoCids.clear();
     m_shareKeepAliveTimer.stop();
     for (auto it = m_publishWatch.cbegin(); it != m_publishWatch.cend(); ++it)
         releaseKeepAlive(it->state);

@@ -49,6 +49,26 @@ public:
     QStringList cameras;
 };
 
+class ReconnectingDeclaringClient : public DeclaringClient
+{
+public:
+    explicit ReconnectingDeclaringClient(QObject *parent = nullptr)
+        : DeclaringClient(parent) {}
+    quint64 sfuConnect(const QString &, const QString &) override
+    {
+        ++connectCalls;
+        return ++ops;
+    }
+    quint64 sfuConnectMany(const QStringList &urls, const QString &) override
+    {
+        if (urls.isEmpty())
+            return 0;
+        return sfuConnect(urls.first(), QString());
+    }
+    int connectCalls = 0;
+    quint64 ops = 100;
+};
+
 class SessionClient : public MockMatrixClient
 {
 public:
@@ -616,6 +636,43 @@ private slots:
                  "resume left the local video gate closed");
         call.stopScreenShare();
         QVERIFY(!engine.shareVideoGateClosedForTest());
+        engine.stop();
+    }
+
+    void aPausedShareStaysPausedAcrossAReusableSourceReconnect()
+    {
+        useHardware(false);
+        ReconnectingDeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setReconnectTimingForTest(1, 5000, 20000);
+        call.beginMembershipPublishForTest(QStringLiteral("!reconnect:x"),
+                                           QStringLiteral("https://sfu:x"));
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+
+        QVERIFY(call.startScreenShare(-1, -1, 0x1234, {}));
+        QTRY_VERIFY_WITH_TIMEOUT(!client.calls.isEmpty(), 10000);
+        call.setScreenSharePaused(true);
+        QVERIFY(call.screenSharePaused());
+        QVERIFY(engine.shareVideoGateClosedForTest());
+
+        Q_EMIT client.sfuStateChanged(QStringLiteral("reconnecting"),
+                                      QStringLiteral("server_leave"));
+        QCOMPARE(call.state(), SfuCallController::State::Reconnecting);
+        QTRY_COMPARE(client.connectCalls, 1);
+        Q_EMIT client.sfuStateChanged(QStringLiteral("signalling"), QString());
+        Q_EMIT client.sfuJoined(QStringLiteral("me"), {}, {}, QByteArray());
+
+        QVERIFY2(call.screenSharing(), "the reusable share was not republished");
+        QVERIFY2(call.screenSharePaused(),
+                 "a paused share started sending again after the reconnect");
+        QVERIFY2(engine.shareVideoGateClosedForTest(),
+                 "the republished share's local video gate was left open");
+        call.stopScreenShare();
         engine.stop();
     }
 

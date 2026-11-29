@@ -2773,6 +2773,7 @@ void SfuCallController::onSfuJoined(const QString &identity,
         applyAudioState();
         publishTracks();
         if (rejoin && m_screenSharing && m_shareSourceReusable) {
+            const bool wasPaused = m_screenSharePaused;
             m_screenSharing = false;
             clearScreenSharePaused();
             if (!startScreenShare(m_shareNodeId, -1, m_shareWindowHandle,
@@ -2781,6 +2782,8 @@ void SfuCallController::onSfuJoined(const QString &identity,
                     << "screen share could not be resumed after the "
                        "reconnect";
                 Q_EMIT mediaStateChanged();
+            } else if (wasPaused) {
+                setScreenSharePaused(true);
             }
         }
     }
