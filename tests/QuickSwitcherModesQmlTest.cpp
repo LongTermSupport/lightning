@@ -311,10 +311,18 @@ private slots:
         checkHintExamplesWork(2);
     }
 
-    QQuickItem *scopeChip(const QString &scopeValue) const
+    QQuickItem *scopeChip(const QString &label) const
     {
-        return m_root->findChild<QQuickItem *>(
-            QStringLiteral("quickSwitcherScope_") + scopeValue);
+        // The chips are Repeater delegates without names; the accessible name
+        // is exactly what a screen reader would pick, so it identifies them.
+        const auto all = m_root->findChildren<QQuickItem *>();
+        for (QQuickItem *item : all) {
+            QQmlExpression ex(qmlContext(item), item,
+                              QStringLiteral("Accessible.name"));
+            if (!ex.hasError() && ex.evaluate().toString() == label)
+                return item;
+        }
+        return nullptr;
     }
 
     void commandScopeListsOnlyPeopleAndActivatesTheDm()
@@ -324,7 +332,7 @@ private slots:
         QTRY_VERIFY(switcher()->property("commandMode").toBool());
         QTRY_VERIFY(commandCount() > 0);
 
-        QQuickItem *people = scopeChip(QStringLiteral("people"));
+        QQuickItem *people = scopeChip(QStringLiteral("People"));
         QVERIFY2(people, "no People scope chip");
         QQmlExpression checked(qmlContext(people), people,
                                QStringLiteral("Accessible.checked"));
