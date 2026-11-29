@@ -744,6 +744,10 @@ public:
     void setVerificationWarningDismissed(bool v);
     QStringList dismissedSpaceBanners() const;
     Q_INVOKABLE void dismissSpaceBanner(const QString &spaceId);
+    Q_INVOKABLE QString spaceColour(const QString &spaceId) const;
+    Q_INVOKABLE void setSpaceColour(const QString &spaceId,
+                                    const QString &colour);
+    Q_INVOKABLE void clearSpaceColour(const QString &spaceId);
     void setSharePresence(bool v);
     void setPresenceDisplay(int mode);
     void setBackgroundIndexing(bool v);
@@ -1144,6 +1148,7 @@ Q_SIGNALS:
     void startInTrayChanged();
     void verificationWarningDismissedChanged();
     void dismissedSpaceBannersChanged();
+    void spaceColoursChanged();
     void gifAutoplayChanged();
     void gifSafeSearchChanged();
     void storeRecentGifsChanged();

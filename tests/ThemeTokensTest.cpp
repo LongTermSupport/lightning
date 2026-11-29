@@ -504,6 +504,73 @@ private Q_SLOTS:
         }
     }
 
+    void theDefaultSpaceHeaderPlateIsQuietButVisibleOnEveryTheme()
+    {
+        const QRegularExpression formula(QStringLiteral(
+            "spaceHeaderPlate:\\s*Qt\\.tint\\(roomList,\\s*"
+            "Qt\\.rgba\\(text\\.r,\\s*text\\.g,\\s*text\\.b,\\s*"
+            "([0-9.]+)\\)\\)"));
+        const auto match = formula.match(m_theme);
+        QVERIFY2(match.hasMatch(),
+                 "the Space row's default plate no longer derives from the "
+                 "room-list ground and the text token");
+        const double alpha = match.captured(1).toDouble();
+        QVERIFY(alpha > 0.0 && alpha < 0.2);
+
+        const QStringList presets = {
+            QStringLiteral("_light"), QStringLiteral("_dark"),
+            QStringLiteral("_midnight"), QStringLiteral("_graphite"),
+            QStringLiteral("_nord"), QStringLiteral("_purple"),
+            QStringLiteral("_warm"), QStringLiteral("_moss"),
+            QStringLiteral("_indigo"), QStringLiteral("_teal"),
+            QStringLiteral("_storm"),
+        };
+        const auto role = [this](const QString &preset,
+                                 const QString &name) -> QString {
+            const QRegularExpression block(
+                QStringLiteral("property\\s+var\\s+%1\\s*:\\s*\\(\\{(.*?)\\}\\)")
+                    .arg(preset),
+                QRegularExpression::DotMatchesEverythingOption);
+            const QString body = block.match(m_theme).captured(1);
+            if (body.isEmpty())
+                return {};
+            const QRegularExpression value(
+                QStringLiteral("\\b%1\\s*:\\s*([A-Za-z_]\\w*)").arg(name));
+            const auto key = value.match(body);
+            return key.hasMatch() ? m_colors.value(key.captured(1)) : QString();
+        };
+
+        for (const QString &preset : presets) {
+            const QString listed = role(preset, QStringLiteral("roomList"));
+            const QString ground = listed.isEmpty()
+                ? role(preset, QStringLiteral("sidebar")) : listed;
+            const QString ink = role(preset, QStringLiteral("textPrimary"));
+            const QString selected = role(preset, QStringLiteral("selected"));
+            QVERIFY2(!ground.isEmpty() && !ink.isEmpty() && !selected.isEmpty(),
+                     qPrintable(QStringLiteral("%1 lacks a palette value")
+                                    .arg(preset)));
+            const QString plate = composite(ink, alpha, ground);
+            const double groundContrast = contrast(ground, plate);
+            QVERIFY2(groundContrast >= 1.10 && groundContrast <= 1.35,
+                     qPrintable(QStringLiteral(
+                                    "%1: plate/ground contrast %2 is outside the "
+                                    "quiet-but-visible band")
+                                    .arg(preset)
+                                    .arg(groundContrast, 0, 'f', 2)));
+            QVERIFY2(deltaE(plate, selected) >= 6.0,
+                     qPrintable(QStringLiteral(
+                                    "%1: plate is too close to the selected "
+                                    "fill (deltaE %2)")
+                                    .arg(preset)
+                                    .arg(deltaE(plate, selected), 0, 'f', 1)));
+            QVERIFY2(contrast(ink, plate) >= 4.5,
+                     qPrintable(QStringLiteral(
+                                    "%1: text on the plate has contrast %2")
+                                    .arg(preset)
+                                    .arg(contrast(ink, plate), 0, 'f', 2)));
+        }
+    }
+
     void senderNameInksAreDerivedAndMeetContrastOnMessageSurfaces()
     {
         struct ThemeGrounds { int id; const char *name; QStringList surfaces; };

@@ -666,6 +666,9 @@ Rectangle {
                     railMenu.spaceUnread = spaceItem.hasUnread
                                            || spaceItem.mentionCount > 0
                                            || spaceItem.unreadTotal > 0
+                    railMenu.spaceHasColour =
+                        spaceItem.isRealSpace && app.settings
+                        && app.settings.spaceColour(spaceItem.spaceId).length > 0
                     var p = spaceItem.mapToItem(Overlay.overlay, x, y)
                     railMenu.popup(Overlay.overlay, p.x, p.y)
                 }
@@ -1626,6 +1629,7 @@ Rectangle {
             !isFolder && spaceId.charAt(0) === "!"
         property bool spaceMuted: false
         property bool spaceUnread: false
+        property bool spaceHasColour: false
         contextLabel: railMenu.isFolder
                       ? (railMenu.folderName.length > 0 ? railMenu.folderName
                                                         : qsTr("Folder"))
@@ -1728,6 +1732,24 @@ Rectangle {
                 spaceSettingsLoader.active = true
                 spaceSettingsLoader.item.openFor(railMenu.spaceId)
             }
+        }
+        AppMenuItem {
+            objectName: "railSpaceColour"
+            iconName: "palette"
+            text: qsTr("Set colour…")
+            visible: railMenu.isRealSpace
+            enabled: visible
+            onTriggered: spaceColourDialog.openFor(
+                             railMenu.spaceId,
+                             app.settings.spaceColour(railMenu.spaceId))
+        }
+        AppMenuItem {
+            objectName: "railSpaceClearColour"
+            iconName: "close"
+            text: qsTr("Clear colour")
+            visible: railMenu.isRealSpace && railMenu.spaceHasColour
+            enabled: visible
+            onTriggered: app.settings.clearSpaceColour(railMenu.spaceId)
         }
 
         AppMenuSeparator { visible: railMenu.isRealSpace }
@@ -1843,6 +1865,11 @@ Rectangle {
         sourceComponent: SpaceSettingsDialog {
             onInviteRequested: (spaceId) => spaceInviteDialog.openFor(spaceId)
         }
+    }
+
+    SpaceColourDialog {
+        id: spaceColourDialog
+        parent: Overlay.overlay
     }
 
     AppDialog {

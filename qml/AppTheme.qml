@@ -909,6 +909,21 @@ QtObject {
     ]
     readonly property color railNestSurface: railNestSurfaces[1]
 
+    // Permanent, quiet ground so a Space row never reads as a room. 7% text
+    // clears 1.1:1 on every preset while staying clear of the selected fill.
+    readonly property color spaceHeaderPlate:
+        Qt.tint(roomList, Qt.rgba(text.r, text.g, text.b, 0.07))
+    // Tints of this theme's inks, so the offered palette follows the theme.
+    readonly property var spaceColourSwatches: {
+        var inks = [accent, success, warning, danger, link,
+                    textSecondary, textPrimary]
+        var out = []
+        for (var i = 0; i < inks.length; ++i)
+            out.push(Qt.tint(roomList,
+                             Qt.rgba(inks[i].r, inks[i].g, inks[i].b, 0.32)))
+        return out
+    }
+
     readonly property color surface:             _p.surface
     readonly property color card:                surface
     readonly property color cardElevated:        _p.cardElevated

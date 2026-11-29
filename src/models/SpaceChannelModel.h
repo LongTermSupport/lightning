@@ -78,6 +78,7 @@ public:
         IconNameRole,
         RawUnreadRole,
         JoinRuleRole,
+        SpaceColourRole,
     };
 
     explicit SpaceChannelModel(QObject *parent = nullptr);

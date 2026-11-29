@@ -8,6 +8,7 @@
 #include "spaces/RailLayoutStore.h"
 #include "spaces/SpaceManager.h"
 
+#include <QMetaObject>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -158,6 +159,32 @@ QStringList kindsOf(const SpaceChannelModel &model)
 int rowOfName(const SpaceChannelModel &model, const QString &name)
 {
     return namesOf(model).indexOf(name);
+}
+
+bool setSpaceColourVia(SettingsManager &settings, const QString &spaceId,
+                       const QString &colour)
+{
+    return QMetaObject::invokeMethod(&settings, "setSpaceColour",
+                                     Q_ARG(QString, spaceId),
+                                     Q_ARG(QString, colour));
+}
+
+QString spaceColourVia(SettingsManager &settings, const QString &spaceId,
+                       bool *ok = nullptr)
+{
+    QString colour;
+    const bool called = QMetaObject::invokeMethod(
+        &settings, "spaceColour", Q_RETURN_ARG(QString, colour),
+        Q_ARG(QString, spaceId));
+    if (ok)
+        *ok = called;
+    return colour;
+}
+
+bool clearSpaceColourVia(SettingsManager &settings, const QString &spaceId)
+{
+    return QMetaObject::invokeMethod(&settings, "clearSpaceColour",
+                                     Q_ARG(QString, spaceId));
 }
 
 int railUnreadTotal(const SpaceManager &spaces, const QString &spaceId)
@@ -1020,6 +1047,91 @@ private Q_SLOTS:
         QVERIFY(!f.model.keepImportantRoomsVisible());
         f.settings.setActiveAccountUserId(alice);
         QVERIFY(f.model.keepImportantRoomsVisible());
+    }
+
+    void aSpaceRowCarriesItsColourButRoomsAndUnknownIdsDoNot()
+    {
+        Fixture f;
+        f.build(workspace());
+        f.selectSpace(QStringLiteral("!work:x"));
+
+        QVERIFY2(setSpaceColourVia(f.settings, QStringLiteral("!work:x"),
+                                   QStringLiteral("#3a6ea5")),
+                 "SettingsManager has no setSpaceColour");
+        const int colourRole = f.model.roleNames().key("spaceColour", -1);
+        QVERIFY2(colourRole >= 0,
+                 "SpaceChannelModel exposes no spaceColour role");
+        const auto colourAt = [&](int row) {
+            return f.model.data(f.model.index(row, 0), colourRole).toString();
+        };
+        const int spaceRow = rowOfName(f.model, QStringLiteral("Work"));
+        QVERIFY(spaceRow >= 0);
+        QCOMPARE(colourAt(spaceRow), QStringLiteral("#3A6EA5"));
+
+        QVERIFY(setSpaceColourVia(f.settings, QStringLiteral("!general:x"),
+                                  QStringLiteral("#B05C2A")));
+        QVERIFY(setSpaceColourVia(f.settings, QStringLiteral("!removed:x"),
+                                  QStringLiteral("#B05C2A")));
+        const int roomRow = rowOfName(f.model, QStringLiteral("general"));
+        QVERIFY(roomRow >= 0);
+        for (int row = 0; row < f.model.rowCount(); ++row) {
+            if (f.model.data(f.model.index(row, 0),
+                             SpaceChannelModel::KindRole).toString()
+                == QLatin1String("space"))
+                continue;
+            QCOMPARE(colourAt(row), QString());
+        }
+        QCOMPARE(colourAt(roomRow), QString());
+
+        QVERIFY(setSpaceColourVia(f.settings, QStringLiteral("!work:x"),
+                                  QStringLiteral("not-a-colour")));
+        bool ok = false;
+        QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!work:x"), &ok),
+                 QStringLiteral("#3A6EA5"));
+        QVERIFY(ok);
+
+        QVERIFY2(clearSpaceColourVia(f.settings, QStringLiteral("!work:x")),
+                 "SettingsManager has no clearSpaceColour");
+        QCOMPARE(colourAt(spaceRow), QString());
+    }
+
+    void spaceColoursAreAccountScoped()
+    {
+        Fixture f;
+        const QString alice = QStringLiteral("@alice:example.org");
+        const QString bob = QStringLiteral("@bob:example.org");
+        f.settings.saveSession(QStringLiteral("https://example.org"), alice,
+                               QStringLiteral("Alice"),
+                               QStringLiteral("test-token-a"));
+        f.settings.saveSession(QStringLiteral("https://example.org"), bob,
+                               QStringLiteral("Bob"),
+                               QStringLiteral("test-token-b"));
+
+        f.settings.setActiveAccountUserId(alice);
+        QVERIFY2(setSpaceColourVia(f.settings, QStringLiteral("!work:x"),
+                                   QStringLiteral("#3A6EA5")),
+                 "SettingsManager has no setSpaceColour");
+        bool ok = false;
+        QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!work:x"), &ok),
+                 QStringLiteral("#3A6EA5"));
+        QVERIFY(ok);
+
+        f.settings.setActiveAccountUserId(bob);
+        QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!work:x")),
+                 QString());
+        QVERIFY(setSpaceColourVia(f.settings, QStringLiteral("!work:x"),
+                                  QStringLiteral("#B05C2A")));
+
+        f.settings.setActiveAccountUserId(alice);
+        QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!work:x")),
+                 QStringLiteral("#3A6EA5"));
+        QVERIFY(clearSpaceColourVia(f.settings, QStringLiteral("!work:x")));
+        QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!work:x")),
+                 QString());
+
+        f.settings.setActiveAccountUserId(bob);
+        QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!work:x")),
+                 QStringLiteral("#B05C2A"));
     }
 
     void theAttentionLocatorFindsUnreadRoomsAndCollapsedFolders()
