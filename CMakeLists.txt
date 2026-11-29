@@ -5545,9 +5545,9 @@ if(BUILD_TESTING)
     set_tests_properties(create-poll-dialog-keys PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-    # Renaming an outgoing attachment without touching the source file
-    # (swarm C15): the dialog edits the base name, refusals keep it open,
-    # and reset restores the source name.
+    # Renaming an outgoing attachment without touching the source file:
+    # the dialog edits the base name, refusals keep it open, and reset
+    # restores the source name.
     qt_add_executable(attachment-rename-dialog-qml-test
         tests/AttachmentRenameDialogQmlTest.cpp
     )
