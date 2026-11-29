@@ -237,8 +237,8 @@ pub(crate) fn plan(legacy: Legacy, have_key: bool, disk: OnDisk) -> Plan {
     }
     match disk {
         OnDisk::Nothing | OnDisk::Matches => Plan::Ready { drop_legacy },
-        OnDisk::Differs | OnDisk::Unmarked => Plan::KeyMismatchPreserved { drop_legacy },
-        OnDisk::Unreadable => Plan::UnreadablePreserved { drop_legacy },
+        OnDisk::Differs => Plan::KeyMismatchPreserved { drop_legacy },
+        OnDisk::Unmarked | OnDisk::Unreadable => Plan::UnreadablePreserved { drop_legacy },
     }
 }
 
@@ -413,6 +413,7 @@ pub(crate) fn restrict_tree(dir: &Path) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Prepared {
     Legacy,
+    UnknownLegacy,
     Memory,
     Encrypted,
     TemporarilyUnavailable,
@@ -468,12 +469,20 @@ fn prepare_in(
     }
     match decided {
         Plan::MigrationPending => {
-            eprintln!(
-                "lightning: media store: the old unencrypted media cache still \
-                 holds an attachment that has not been uploaded; it is preserved \
-                 and used for this session"
-            );
-            Prepared::Legacy
+            if legacy == Legacy::Unknown {
+                eprintln!(
+                    "lightning: media store: the old unencrypted media cache \
+                     could not be read; it is preserved and tried for this session"
+                );
+                Prepared::UnknownLegacy
+            } else {
+                eprintln!(
+                    "lightning: media store: the old unencrypted media cache still \
+                     holds an attachment that has not been uploaded; it is preserved \
+                     and used for this session"
+                );
+                Prepared::Legacy
+            }
         }
         Plan::KeyMismatchPreserved { .. } => {
             eprintln!(
@@ -550,6 +559,19 @@ pub(crate) async fn open_media_in(
             let store = SqliteMediaStore::open_with_config(plain).await.map_err(build_error)?;
             (OpenedMedia::Sqlite(store), Active::Legacy)
         }
+        (Prepared::UnknownLegacy, _) => {
+            match SqliteMediaStore::open_with_config(plain).await {
+                Ok(store) => (OpenedMedia::Sqlite(store), Active::Legacy),
+                Err(_) => {
+                    eprintln!(
+                        "lightning: media store: the old unencrypted media cache \
+                         could not be opened; it is preserved and media is kept in \
+                         memory only this session"
+                    );
+                    (OpenedMedia::Memory, Active::UnreadablePreserved)
+                }
+            }
+        }
         (Prepared::Encrypted, Some(key)) => {
             let dir = media_parent.join(DIR_NAME);
             let low_memory =
@@ -565,9 +587,10 @@ pub(crate) async fn open_media_in(
                     // does not open may be a passing I/O failure.
                     eprintln!(
                         "lightning: media store: the encrypted media cache could \
-                         not be opened; media is kept in memory only this session"
+                         not be opened; it is preserved and media is kept in \
+                         memory only this session"
                     );
-                    (OpenedMedia::Memory, Active::Memory)
+                    (OpenedMedia::Memory, Active::UnreadablePreserved)
                 }
             }
         }

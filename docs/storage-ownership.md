@@ -63,8 +63,14 @@ destructive path.
 | absent | none | any | `temporarily_unavailable` | memory | absent |
 | idle (no pinned row) | none | any | `temporarily_unavailable` | memory | removed |
 | absent / idle / damaged / sidecars | present | nothing or this key | `ready` | keyed store | idle removed; damaged/sidecars preserved |
-| absent / idle / damaged / sidecars | present | another key, or unmarked | `key_mismatch_preserved` | memory | idle removed; damaged/sidecars preserved |
-| absent / idle / damaged / sidecars | present | unreadable | `unreadable_preserved` | memory | idle removed; damaged/sidecars preserved |
+| absent / idle / damaged / sidecars | present | marked for another key | `key_mismatch_preserved` | memory | idle removed; damaged/sidecars preserved |
+| absent / idle / damaged / sidecars | present | unmarked, or unreadable | `unreadable_preserved` | memory | idle removed; damaged/sidecars preserved |
+
+A keyed store whose marker matches but which the SDK cannot open is kept
+unchanged and reported as `unreadable_preserved`; the session uses memory.
+Opening an `Unknown` legacy path that the SDK cannot open likewise keeps the
+bytes and falls back to memory. A readable pinned store still opens as
+`migration_pending` so its upload can finish.
 
 The state strings `ready` (`encrypted_admits`/`encrypted`), `migration_pending`,
 `temporarily_unavailable`, `key_mismatch_preserved` and `unreadable_preserved`
