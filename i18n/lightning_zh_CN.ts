@@ -1094,7 +1094,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+7628"/>
+        <location filename="../src/app/AppController.cpp" line="+7656"/>
         <source>Room invitation</source>
         <translation>房间邀请</translation>
     </message>
@@ -1214,7 +1214,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>来电</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-5767"/>
+        <location filename="../src/app/AppController.cpp" line="-5795"/>
         <source>The sign-out was cancelled because the account changed. Nothing was reset.</source>
         <translation>因账号已变更，退出登录已取消。未重置任何内容。</translation>
     </message>
@@ -1266,13 +1266,13 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     <message>
         <location line="+1"/>
         <location line="+44"/>
-        <location line="+4319"/>
+        <location line="+4347"/>
         <location line="+947"/>
         <source>Not connected</source>
         <translation>未连接</translation>
     </message>
     <message>
-        <location line="-5307"/>
+        <location line="-5335"/>
         <source>Connecting…</source>
         <translation>正在连接…</translation>
     </message>
@@ -1345,12 +1345,12 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     </message>
     <message>
         <location line="+3"/>
-        <location line="+4114"/>
+        <location line="+4142"/>
         <source>Not signed in.</source>
         <translation>尚未登录。</translation>
     </message>
     <message>
-        <location line="-4112"/>
+        <location line="-4140"/>
         <source>Room-key import failed.</source>
         <translation>房间密钥导入失败。</translation>
     </message>
@@ -1612,7 +1612,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>清除此设备的本地数据无法解决该问题，反而会销毁你仍然需要的加密密钥。</translation>
     </message>
     <message>
-        <location line="+512"/>
+        <location line="+540"/>
         <location line="+937"/>
         <location line="+755"/>
         <location line="+15"/>
@@ -1705,9 +1705,9 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     </message>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+433"/>
-        <location filename="../src/app/AppController.cpp" line="-2298"/>
+        <location filename="../src/app/AppController.cpp" line="-2326"/>
         <location line="+25"/>
-        <location line="+543"/>
+        <location line="+571"/>
         <location line="+454"/>
         <source>Lightning can&apos;t read this device&apos;s saved sign-ins right now — the system keyring is locked or unavailable. Unlock it and try again.</source>
         <translation>Lightning 目前无法读取本设备保存的登录信息：系统密钥环已锁定或不可用。请解锁后重试。</translation>
@@ -1735,13 +1735,8 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <source>Use at most %1 characters.</source>
         <translation type="unfinished"></translation>
     </message>
-    <message>
-        <location line="+556"/>
-        <source>SIGN OUT</source>
-        <translation type="unfinished"></translation>
-    </message>
     <message numerus="yes">
-        <location line="+64"/>
+        <location line="+621"/>
         <source>%n account(s) were signed out before the reset stopped; Lightning stays locked.</source>
         <translation type="unfinished">
             <numerusform></numerusform>
@@ -9541,7 +9536,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>ForwardMessageDialog</name>
     <message>
-        <location filename="../qml/ForwardMessageDialog.qml" line="+53"/>
+        <location filename="../qml/ForwardMessageDialog.qml" line="+54"/>
         <source>Forward message</source>
         <translation>转发消息</translation>
     </message>
@@ -11623,6 +11618,7 @@ Signing out and signing in again is the only fix.</source>
     <name>LockScreen</name>
     <message>
         <location filename="../qml/LockScreen.qml" line="+25"/>
+        <location filename="../src/app/AppLockController.cpp" line="-68"/>
         <source>SIGN OUT</source>
         <translation type="unfinished"></translation>
     </message>
@@ -12467,13 +12463,13 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+9"/>
-        <location line="+478"/>
+        <location line="+460"/>
         <location line="+3"/>
         <source>Dismiss</source>
         <translation>关闭</translation>
     </message>
     <message>
-        <location line="-428"/>
+        <location line="-410"/>
         <source>This message&apos;s edits could not be read. Check your connection and try again.</source>
         <translation>无法读取此消息的编辑记录。请检查网络连接后重试。</translation>
     </message>
@@ -12558,7 +12554,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>已将 :%1: 添加到你的表情</translation>
     </message>
     <message>
-        <location line="+285"/>
+        <location line="+267"/>
         <location line="+15"/>
         <source>Connected</source>
         <translation>已连接</translation>
@@ -18731,7 +18727,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>ReportMessageDialog</name>
     <message>
-        <location filename="../qml/ReportMessageDialog.qml" line="+48"/>
+        <location filename="../qml/ReportMessageDialog.qml" line="+49"/>
         <source>Report message</source>
         <translation>举报消息</translation>
     </message>
@@ -36988,7 +36984,7 @@ Proposed audience
 <context>
     <name>UiaPromptDialog</name>
     <message>
-        <location filename="../qml/UiaPromptDialog.qml" line="+48"/>
+        <location filename="../qml/UiaPromptDialog.qml" line="+49"/>
         <source>Confirm it&apos;s you</source>
         <translation>确认是你本人</translation>
     </message>

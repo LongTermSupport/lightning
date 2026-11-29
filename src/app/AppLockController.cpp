@@ -707,7 +707,7 @@ void AppLockController::resetForForgottenPasscode(
 {
     if (!m_locked || !enabled() || m_resetInProgress)
         return;
-    if (confirmation != tr("SIGN OUT"))
+    if (confirmation != QCoreApplication::translate("LockScreen", "SIGN OUT"))
         return;
     m_resetError.clear();
     m_resetRemoved = 0;

@@ -1104,7 +1104,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+7628"/>
+        <location filename="../src/app/AppController.cpp" line="+7656"/>
         <source>Room invitation</source>
         <translation>Convite para a sala</translation>
     </message>
@@ -1225,7 +1225,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <translation>Chamada recebida</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-5767"/>
+        <location filename="../src/app/AppController.cpp" line="-5795"/>
         <source>The sign-out was cancelled because the account changed. Nothing was reset.</source>
         <translation>O fim da sessão foi cancelado porque a conta mudou. Nada foi reposto.</translation>
     </message>
@@ -1277,13 +1277,13 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
     <message>
         <location line="+1"/>
         <location line="+44"/>
-        <location line="+4319"/>
+        <location line="+4347"/>
         <location line="+947"/>
         <source>Not connected</source>
         <translation>Sem ligação</translation>
     </message>
     <message>
-        <location line="-5307"/>
+        <location line="-5335"/>
         <source>Connecting…</source>
         <translation>A ligar…</translation>
     </message>
@@ -1356,12 +1356,12 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
     </message>
     <message>
         <location line="+3"/>
-        <location line="+4114"/>
+        <location line="+4142"/>
         <source>Not signed in.</source>
         <translation>Sessão não iniciada.</translation>
     </message>
     <message>
-        <location line="-4112"/>
+        <location line="-4140"/>
         <source>Room-key import failed.</source>
         <translation>A importação de chaves de sala falhou.</translation>
     </message>
@@ -1623,7 +1623,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <translation>Limpar os dados locais deste dispositivo não resolveria isto e destruiria chaves de encriptação de que ainda precisa.</translation>
     </message>
     <message>
-        <location line="+512"/>
+        <location line="+540"/>
         <location line="+937"/>
         <location line="+755"/>
         <location line="+15"/>
@@ -1716,9 +1716,9 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
     </message>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+433"/>
-        <location filename="../src/app/AppController.cpp" line="-2298"/>
+        <location filename="../src/app/AppController.cpp" line="-2326"/>
         <location line="+25"/>
-        <location line="+543"/>
+        <location line="+571"/>
         <location line="+454"/>
         <source>Lightning can&apos;t read this device&apos;s saved sign-ins right now — the system keyring is locked or unavailable. Unlock it and try again.</source>
         <translation>O Lightning não consegue ler neste momento os inícios de sessão guardados neste dispositivo — o porta-chaves do sistema está bloqueado ou indisponível. Desbloqueie-o e tente novamente.</translation>
@@ -1746,13 +1746,8 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <source>Use at most %1 characters.</source>
         <translation type="unfinished"></translation>
     </message>
-    <message>
-        <location line="+556"/>
-        <source>SIGN OUT</source>
-        <translation type="unfinished"></translation>
-    </message>
     <message numerus="yes">
-        <location line="+64"/>
+        <location line="+621"/>
         <source>%n account(s) were signed out before the reset stopped; Lightning stays locked.</source>
         <translation type="unfinished">
             <numerusform></numerusform>
@@ -9584,7 +9579,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
 <context>
     <name>ForwardMessageDialog</name>
     <message>
-        <location filename="../qml/ForwardMessageDialog.qml" line="+53"/>
+        <location filename="../qml/ForwardMessageDialog.qml" line="+54"/>
         <source>Forward message</source>
         <translation>Reencaminhar a mensagem</translation>
     </message>
@@ -11672,6 +11667,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
     <name>LockScreen</name>
     <message>
         <location filename="../qml/LockScreen.qml" line="+25"/>
+        <location filename="../src/app/AppLockController.cpp" line="-68"/>
         <source>SIGN OUT</source>
         <translation type="unfinished"></translation>
     </message>
@@ -12520,13 +12516,13 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
     </message>
     <message>
         <location line="+9"/>
-        <location line="+478"/>
+        <location line="+460"/>
         <location line="+3"/>
         <source>Dismiss</source>
         <translation>Dispensar</translation>
     </message>
     <message>
-        <location line="-428"/>
+        <location line="-410"/>
         <source>This message&apos;s edits could not be read. Check your connection and try again.</source>
         <translation>Não foi possível ler as edições desta mensagem. Verifique a sua ligação e tente novamente.</translation>
     </message>
@@ -12611,7 +12607,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
         <translation>Adicionado :%1: aos seus emojis</translation>
     </message>
     <message>
-        <location line="+285"/>
+        <location line="+267"/>
         <location line="+15"/>
         <source>Connected</source>
         <translation>Conectado</translation>
@@ -18811,7 +18807,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
 <context>
     <name>ReportMessageDialog</name>
     <message>
-        <location filename="../qml/ReportMessageDialog.qml" line="+48"/>
+        <location filename="../qml/ReportMessageDialog.qml" line="+49"/>
         <source>Report message</source>
         <translation>Denunciar a mensagem</translation>
     </message>
@@ -37181,7 +37177,7 @@ Público proposto
 <context>
     <name>UiaPromptDialog</name>
     <message>
-        <location filename="../qml/UiaPromptDialog.qml" line="+48"/>
+        <location filename="../qml/UiaPromptDialog.qml" line="+49"/>
         <source>Confirm it&apos;s you</source>
         <translation>Confirme que é você</translation>
     </message>
