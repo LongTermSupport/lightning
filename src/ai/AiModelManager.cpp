@@ -752,7 +752,7 @@ void AiModelManager::importModel(const QString &localPath, Capability capability
     QPointer<AiModelManager> self(this);
     QThreadPool::globalInstance()->start([self, localPath, stagingDir, storedName,
                                          originalName, sourceInfo, budget,
-                                         capability] {
+                                         capability, sourceSize] {
         const QString payload = sourceInfo.isDir()
             ? stagingDir : stagingDir + QLatin1Char('/') + storedName;
         qint64 remaining = budget;
