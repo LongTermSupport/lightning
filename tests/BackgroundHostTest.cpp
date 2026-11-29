@@ -139,6 +139,7 @@ private Q_SLOTS:
     void aLateDecryptionReplacesTheInboxPlaceholderInPlace();
     void aLateDecryptionCannotRecreateARedactedInboxRow();
     void aLateDecryptionCannotRecreateARowAfterItsRoomIsRead();
+    void aFirstDeliveryDecryptionStillFeedsTheInbox();
 
 private:
     std::unique_ptr<BackgroundSessionHost> makeHost(const QString &uid, const QString &label,
@@ -1004,6 +1005,22 @@ void BackgroundHostTest::aLateDecryptionCannotRecreateARowAfterItsRoomIsRead()
                                      QStringLiteral("decrypted body")));
     host->drainOnce();
     QCOMPARE(m_inbox->count(), 0);
+}
+
+void BackgroundHostTest::aFirstDeliveryDecryptionStillFeedsTheInbox()
+{
+    m_settings->setActiveAccountUserId(kBob);
+    m_activity->setActiveUserId(kBob);
+    auto host = makeHost(kAlice, QStringLiteral("Alice"));
+    m_activity->setLiveState(kAlice, AccountActivityModel::Running);
+    const QString room = QStringLiteral("!fresh-inbox:example.org");
+    m_fake->pushEvent(handleOf(*host),
+                      decryptedEvent(room, QStringLiteral("$fresh"),
+                                     QStringLiteral("decrypted body")));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$fresh"));
 }
 
 QTEST_MAIN(BackgroundHostTest)

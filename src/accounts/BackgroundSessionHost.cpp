@@ -495,7 +495,7 @@ void BackgroundSessionHost::handleTimelineEvent(const QJsonObject &event, bool d
     }
     const NotificationManager::Context context = contextFor(roomId, bg, timelineEvent);
     m_lastContext = context;
-    feedInbox(timelineEvent, context, decrypted);
+    feedInbox(timelineEvent, context, decrypted && !lateForwarded);
     ++m_notifyEvents;
     if (lateForwarded)
         ++m_lateDecryptedEvents;
