@@ -1688,37 +1688,119 @@ pub(crate) struct MembershipDelayRegistry {
     delays: BTreeMap<String, String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum MembershipWrite {
+    Join,
+    Refresh,
+    Fresh,
+    Leave,
+}
+
+#[derive(Default)]
+struct MembershipOperation {
+    latest: u64,
+    fresh_pending: bool,
+    /// The local time at which a fresh instance was accepted. A refresh that
+    /// still sees the pre-repair event in the SDK must not go back below it.
+    fresh_floor_ms: Option<u64>,
+}
+
 /// The newest publish/retract operation per (room, state key).
 ///
 /// Kept out of the async delay lock so a newer operation is admitted while an
 /// older one is still awaiting the network; the older one then abandons its
-/// completion instead of settling the current call. Op ids come from C++'s
-/// monotonically increasing nextOpId, scoped by room + account/device key.
+/// completion instead of settling the current call. A normal refresh never
+/// supersedes an accepted fresh repair (it only refreshes the same instance);
+/// a join or leave does. Op ids come from C++'s monotonically increasing
+/// nextOpId, scoped by room + account/device key.
 #[derive(Default)]
 pub(crate) struct MembershipOperations {
-    latest: BTreeMap<String, u64>,
+    latest: BTreeMap<String, MembershipOperation>,
 }
 
 impl MembershipOperations {
-    fn accept(&mut self, key: &str, operation: u64) -> bool {
+    fn accept(&mut self, key: &str, operation: u64, write: MembershipWrite)
+        -> bool
+    {
         let latest = self.latest.entry(key.to_owned()).or_default();
-        if operation < *latest { return false; }
-        *latest = operation;
+        if operation < latest.latest { return false; }
+        if write == MembershipWrite::Refresh && latest.fresh_pending {
+            return false;
+        }
+        latest.latest = operation;
+        latest.fresh_pending = write == MembershipWrite::Fresh;
         true
     }
 
     fn is_current(&self, key: &str, operation: u64) -> bool {
-        self.latest.get(key).is_some_and(|latest| *latest == operation)
+        self.latest
+            .get(key)
+            .is_some_and(|latest| latest.latest == operation)
+    }
+
+    fn settle(&mut self, key: &str, operation: u64) -> bool {
+        let Some(latest) = self.latest.get_mut(key) else { return false };
+        if latest.latest != operation { return false; }
+        latest.fresh_pending = false;
+        true
+    }
+
+    fn fresh_pending(&self, key: &str) -> bool {
+        self.latest.get(key).is_some_and(|latest| latest.fresh_pending)
+    }
+
+    fn seen(&self, key: &str) -> bool {
+        self.latest.contains_key(key)
+    }
+
+    fn note_fresh_instance(
+        &mut self, key: &str, operation: u64, accepted_ms: u64,
+    ) -> bool {
+        let Some(latest) = self.latest.get_mut(key) else { return false };
+        if latest.latest != operation { return false; }
+        latest.fresh_floor_ms = Some(
+            latest.fresh_floor_ms.map_or(accepted_ms, |old| old.max(accepted_ms)),
+        );
+        true
+    }
+
+    fn clear_instance_floor(&mut self, key: &str, operation: u64) -> bool {
+        let Some(latest) = self.latest.get_mut(key) else { return false };
+        if latest.latest != operation { return false; }
+        latest.fresh_floor_ms = None;
+        true
+    }
+
+    fn fresh_instance_floor(&self, key: &str) -> Option<u64> {
+        self.latest.get(key).and_then(|latest| latest.fresh_floor_ms)
     }
 }
 
 fn accept_membership_operation(
     operations: &Mutex<MembershipOperations>, key: &str, operation: u64,
+    write: MembershipWrite,
 ) -> bool {
     operations
         .lock()
-        .map(|mut map| map.accept(key, operation))
+        .map(|mut map| map.accept(key, operation, write))
         .unwrap_or(false)
+}
+
+fn note_fresh_membership_instance(
+    operations: &Mutex<MembershipOperations>, key: &str, operation: u64,
+    accepted_ms: u64,
+) {
+    if let Ok(mut map) = operations.lock() {
+        map.note_fresh_instance(key, operation, accepted_ms);
+    }
+}
+
+fn clear_membership_instance_floor(
+    operations: &Mutex<MembershipOperations>, key: &str, operation: u64,
+) {
+    if let Ok(mut map) = operations.lock() {
+        map.clear_instance_floor(key, operation);
+    }
 }
 
 fn membership_operation_current(
@@ -1737,8 +1819,8 @@ fn enqueue_membership_result(
     operation: u64,
     value: serde_json::Value,
 ) {
-    let Ok(map) = operations.lock() else { return };
-    if !map.is_current(key, operation) { return; }
+    let Ok(mut map) = operations.lock() else { return };
+    if !map.settle(key, operation) { return; }
     enqueue(events, value);
 }
 
@@ -1938,6 +2020,23 @@ fn publish_created_ts(
     if published_before && !fresh_session { existing } else { None }
 }
 
+fn refresh_created_ts(
+    published_before: bool,
+    fresh_session: bool,
+    existing: Option<u64>,
+    fresh_floor_ms: Option<u64>,
+) -> Option<u64> {
+    let inherited = publish_created_ts(published_before, fresh_session, existing);
+    if !published_before || fresh_session {
+        return inherited;
+    }
+    match (inherited, fresh_floor_ms) {
+        (Some(read), Some(floor)) => Some(read.max(floor)),
+        (None, Some(floor)) => Some(floor),
+        (read, None) => read,
+    }
+}
+
 fn publish_failure_is_indeterminate(category: &str) -> bool {
     matches!(category, "network" | "rate_limited")
 }
@@ -1987,7 +2086,16 @@ pub(crate) fn publish_membership(
     }
 
     let client = require_client(bridge)?;
-    let room = joined_room(&client, &room_id)?;
+    let room = match joined_room(&client, &room_id) {
+        Ok(room) => room,
+        Err(_) => {
+            let lifecycle = bridge.timelines.lifecycle();
+            enqueue(&bridge.events, membership_published_event(
+                lifecycle, &room_id, op_id, false, "not_joined",
+                "", "", "", false));
+            return Ok(());
+        }
+    };
     let user_id = client
         .user_id()
         .ok_or_else(|| "no session".to_owned())?
@@ -2032,7 +2140,20 @@ pub(crate) fn publish_membership(
 
         let publish_key =
             membership_publish_key(room.room_id().as_str(), &state_key);
-        if !accept_membership_operation(&operations, &publish_key, op_id) {
+        let published_before = membership_published_in_this_process(&publish_key);
+        let write_seen = operations
+            .lock()
+            .map(|map| map.seen(&publish_key))
+            .unwrap_or(false);
+        let write = if fresh_session {
+            MembershipWrite::Fresh
+        } else if published_before || write_seen {
+            MembershipWrite::Refresh
+        } else {
+            MembershipWrite::Join
+        };
+        if !accept_membership_operation(&operations, &publish_key, op_id, write)
+        {
             enqueue(&events, membership_published_event(
                 lifecycle, &room_id, op_id, false, "cancelled",
                 "", "", "", false));
@@ -2042,6 +2163,7 @@ pub(crate) fn publish_membership(
         if !membership_operation_current(&operations, &publish_key, op_id) {
             return;
         }
+        let is_refresh = membership_published_in_this_process(&publish_key);
         let previous_delay = registry
             .delays
             .get(&publish_key)
@@ -2061,14 +2183,21 @@ pub(crate) fn publish_membership(
             }
         };
         if reusable_delay.is_empty() { registry.delays.remove(&publish_key); }
-        let is_refresh = membership_published_in_this_process(&publish_key);
         let existing_created_ts = if is_refresh && !fresh_session {
             read_own_created_ts(&room, &state_key).await
         } else {
             None
         };
-        let created_ts =
-            publish_created_ts(is_refresh, fresh_session, existing_created_ts);
+        let fresh_floor_ms = if is_refresh && !fresh_session {
+            operations
+                .lock()
+                .ok()
+                .and_then(|map| map.fresh_instance_floor(&publish_key))
+        } else {
+            None
+        };
+        let created_ts = refresh_created_ts(
+            is_refresh, fresh_session, existing_created_ts, fresh_floor_ms);
         let focus = focus.map(|transport| LivekitTransport {
             service_url: transport.service_url.clone(),
             alias: transport
@@ -2084,7 +2213,8 @@ pub(crate) fn publish_membership(
         } else {
             MEMBERSHIP_EXPIRY_MS
         };
-        let expires_ms = expires_for_refresh(period_ms, created_ts, now_ms());
+        let accepted_ms = now_ms();
+        let expires_ms = expires_for_refresh(period_ms, created_ts, accepted_ms);
         let content = own_membership_content_with_mode(
             &device_id, &user_id, focus.as_ref(), selection, intent, created_ts,
             expires_ms);
@@ -2115,6 +2245,15 @@ pub(crate) fn publish_membership(
 
         if ok {
             mark_membership_published(&user_id, &publish_key);
+        }
+        if !event_id.is_empty() {
+            if fresh_session {
+                note_fresh_membership_instance(
+                    &operations, &publish_key, op_id, accepted_ms);
+            } else if !is_refresh {
+                clear_membership_instance_floor(
+                    &operations, &publish_key, op_id);
+            }
         }
         if !membership_operation_current(&operations, &publish_key, op_id) {
             return;
@@ -2421,7 +2560,9 @@ pub(crate) fn retract_membership(
             membership_state_key(&user_id, &device_id, &room_version);
 
         let publish_key = membership_publish_key(room.room_id().as_str(), &state_key);
-        if !accept_membership_operation(&operations, &publish_key, op_id) {
+        if !accept_membership_operation(
+            &operations, &publish_key, op_id, MembershipWrite::Leave)
+        {
             enqueue(&events, json!({
                 "type": "rtc_membership_retracted", "op_id": op_id,
                 "lifecycle": lifecycle, "room_id": room_id, "ok": false,
@@ -2462,6 +2603,9 @@ pub(crate) fn retract_membership(
             }
             Err(_) => (false, "network".to_owned()),
         };
+        if ok {
+            clear_membership_instance_floor(&operations, &publish_key, op_id);
+        }
         enqueue_membership_result(&operations, &events, &publish_key, op_id,
             json!({
                 "type": "rtc_membership_retracted",
@@ -3687,12 +3831,14 @@ mod tests {
         let mut registry = MembershipDelayRegistry::default();
         let mut operations = MembershipOperations::default();
         let key = "room\u{1f}device";
-        assert!(operations.accept(key, 20));
+        assert!(operations.accept(key, 20, MembershipWrite::Leave));
         registry.delays.insert(key.to_owned(), "current-timer".to_owned());
-        assert!(!operations.accept(key, 19));
+        assert!(!operations.accept(key, 19, MembershipWrite::Join));
         assert_eq!(registry.delays.get(key).map(String::as_str), Some("current-timer"));
-        assert!(operations.accept("other-room\u{1f}device", 18));
-        assert!(operations.accept("room\u{1f}other-device", 17));
+        assert!(operations.accept(
+            "other-room\u{1f}device", 18, MembershipWrite::Join));
+        assert!(operations.accept(
+            "room\u{1f}other-device", 17, MembershipWrite::Join));
     }
 
     #[test]
@@ -3700,19 +3846,19 @@ mod tests {
         let mut registry = MembershipDelayRegistry::default();
         let mut operations = MembershipOperations::default();
         let key = "room\u{1f}device";
-        assert!(operations.accept(key, 30));
+        assert!(operations.accept(key, 30, MembershipWrite::Leave));
         registry.delays.remove(key);
-        assert!(!operations.accept(key, 29));
-        assert!(operations.accept(key, 31));
+        assert!(!operations.accept(key, 29, MembershipWrite::Leave));
+        assert!(operations.accept(key, 31, MembershipWrite::Join));
     }
 
     #[test]
     fn a_delayed_previous_completion_cannot_settle_the_current_call() {
         let mut operations = MembershipOperations::default();
         let key = "room\u{1f}device";
-        assert!(operations.accept(key, 41));
+        assert!(operations.accept(key, 41, MembershipWrite::Refresh));
         assert!(operations.is_current(key, 41));
-        assert!(operations.accept(key, 42),
+        assert!(operations.accept(key, 42, MembershipWrite::Fresh),
                 "a fresh repair could not be admitted while a refresh ran");
         assert!(!operations.is_current(key, 41),
                 "the delayed refresh completion would settle the fresh repair");
@@ -3725,8 +3871,10 @@ mod tests {
         let operations = Mutex::new(MembershipOperations::default());
         let events = Arc::new(Mutex::new(VecDeque::new()));
         let key = "room\u{1f}device";
-        assert!(accept_membership_operation(&operations, key, 51));
-        assert!(accept_membership_operation(&operations, key, 52));
+        assert!(accept_membership_operation(
+            &operations, key, 51, MembershipWrite::Refresh));
+        assert!(accept_membership_operation(
+            &operations, key, 52, MembershipWrite::Fresh));
 
         enqueue_membership_result(&operations, &events, key, 51,
                                   json!({ "op_id": 51 }));
@@ -3739,6 +3887,67 @@ mod tests {
         enqueue_membership_result(&operations, &events, key, 52,
                                   json!({ "op_id": 52 }));
         assert_eq!(events.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_refresh_during_fresh_repair_preparation_keeps_the_repair() {
+        let mut operations = MembershipOperations::default();
+        let key = "room\u{1f}device";
+        assert!(operations.accept(key, 61, MembershipWrite::Fresh));
+        assert!(
+            !operations.accept(key, 62, MembershipWrite::Refresh),
+            "a normal refresh took over from an accepted repair, so the \
+             repair's new instance was never written"
+        );
+        assert!(operations.is_current(key, 61));
+        assert!(operations.fresh_pending(key));
+
+        assert!(operations.settle(key, 61));
+        assert!(!operations.fresh_pending(key));
+        assert!(
+            operations.accept(key, 63, MembershipWrite::Refresh),
+            "a refresh was still refused after the repair had settled"
+        );
+        assert!(operations.is_current(key, 63));
+    }
+
+    #[test]
+    fn a_leave_supersedes_an_accepted_fresh_repair() {
+        let mut operations = MembershipOperations::default();
+        let key = "room\u{1f}device";
+        assert!(operations.accept(key, 64, MembershipWrite::Fresh));
+        assert!(operations.accept(key, 65, MembershipWrite::Leave));
+        assert!(operations.is_current(key, 65));
+        assert!(!operations.fresh_pending(key));
+        assert!(!operations.is_current(key, 64));
+    }
+
+    #[test]
+    fn a_stale_sync_echo_cannot_restore_the_old_join_after_a_fresh_repair() {
+        let mut operations = MembershipOperations::default();
+        let key = "room\u{1f}device";
+        assert!(operations.accept(key, 71, MembershipWrite::Fresh));
+        assert!(operations.note_fresh_instance(key, 71, 5_000));
+        assert!(operations.settle(key, 71));
+
+        assert!(operations.accept(key, 72, MembershipWrite::Refresh));
+        let floor = operations.fresh_instance_floor(key);
+        assert_eq!(
+            refresh_created_ts(true, false, Some(111), floor),
+            Some(5_000),
+            "the refresh inherited the pre-repair SDK state, so the fresh \
+             instance lost its join timestamp before sync caught up"
+        );
+        assert_eq!(
+            refresh_created_ts(true, false, Some(6_000), floor),
+            Some(6_000),
+            "once the fresh event syncs, its own timestamp must be used"
+        );
+        assert_eq!(
+            refresh_created_ts(true, false, Some(111), None),
+            Some(111),
+            "a normal refresh without a repair still keeps the join time"
+        );
     }
 
     #[test]
