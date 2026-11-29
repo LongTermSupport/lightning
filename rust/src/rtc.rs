@@ -706,6 +706,52 @@ mod transports_endpoint {
     pub(super) struct Answer {
         pub status: u16,
         pub transports: Vec<serde_json::Value>,
+        errcode: Option<String>,
+    }
+
+    impl Answer {
+        fn succeeded(&self) -> bool {
+            (200..300).contains(&self.status)
+        }
+
+        fn is_absent(&self) -> bool {
+            self.status == 404 || self.errcode.as_deref() == Some("M_UNRECOGNIZED")
+        }
+    }
+
+    const FOCI_KEYS: [&str; 2] = ["org.matrix.msc4143.rtc_foci", "m.rtc_foci"];
+    const STABLE_TRANSPORTS_KEY: &str = "transports";
+    const UNSTABLE_TRANSPORTS_KEY: &str = "rtc_transports";
+
+    fn client_url(client: &Client, tail: &[&str]) -> Result<String, String> {
+        let mut url = client.homeserver();
+        url.path_segments_mut()
+            .map_err(|_| "homeserver url cannot carry a path".to_owned())?
+            .pop_if_empty()
+            .extend(["_matrix", "client"])
+            .extend(tail);
+        Ok(url.to_string())
+    }
+
+    fn endpoint_urls(client: &Client) -> Result<[(String, &'static str); 2], String> {
+        Ok([
+            (
+                client_url(client, &["v1", "rtc", "transports"])?,
+                STABLE_TRANSPORTS_KEY,
+            ),
+            (
+                client_url(
+                    client,
+                    &[
+                        "unstable",
+                        "org.matrix.msc4143",
+                        "rtc",
+                        "transports",
+                    ],
+                )?,
+                UNSTABLE_TRANSPORTS_KEY,
+            ),
+        ])
     }
 
     fn endpoints(client: &Client) -> Result<(String, Option<String>), String> {
@@ -792,37 +838,132 @@ mod transports_endpoint {
         timeout: std::time::Duration,
     ) -> Result<Answer, String> {
         let (url, fallback) = endpoints(client)?;
-        let http = http_client(store_path)?;
-        let first = get_once(&http, url, timeout).await;
+        let mut well_known = vec![url];
         if let Some(fallback) = fallback {
-            if !matches!(&first, Ok(answer)
-                if (200..300).contains(&answer.status) && !answer.transports.is_empty())
+            well_known.push(fallback);
+        }
+        let well_known_http = http_client(store_path)?;
+        discover(
+            client,
+            client.http_client(),
+            &well_known_http,
+            &well_known,
+            timeout,
+        )
+        .await
+    }
+
+    /// The endpoint is authenticated and authoritative; the public well-known
+    /// is the legacy fallback and is preferred over an empty endpoint answer so
+    /// dual deployments keep working.
+    pub(super) async fn discover(
+        client: &Client,
+        endpoint_http: &reqwest::Client,
+        well_known_http: &reqwest::Client,
+        well_known_urls: &[String],
+        timeout: std::time::Duration,
+    ) -> Result<Answer, String> {
+        let mut empty = None;
+        let mut status_failure = None;
+        let mut transport_failure = None;
+        let mut all_absent = true;
+        let token = client.access_token();
+        for (url, key) in endpoint_urls(client)? {
+            match fetch(
+                endpoint_http,
+                url,
+                &[key],
+                token.as_deref(),
+                timeout,
+            )
+            .await
             {
-                return get_once(&http, fallback, timeout).await;
+                Ok(answer) if answer.succeeded() && !answer.transports.is_empty() => {
+                    return Ok(answer);
+                }
+                Ok(answer) if answer.succeeded() => {
+                    empty.get_or_insert(answer);
+                }
+                Ok(answer) if answer.is_absent() => {}
+                Ok(answer) => {
+                    all_absent = false;
+                    status_failure.get_or_insert(answer);
+                }
+                Err(err) => {
+                    all_absent = false;
+                    transport_failure.get_or_insert(err);
+                }
+            }
+        }
+        match well_known(well_known_http, well_known_urls, timeout).await {
+            Ok(answer) if !answer.transports.is_empty() => Ok(answer),
+            Ok(answer) => {
+                if let Some(answer) = empty {
+                    Ok(answer)
+                } else if all_absent {
+                    Ok(answer)
+                } else if let Some(answer) = status_failure {
+                    Ok(answer)
+                } else {
+                    Err(transport_failure
+                        .unwrap_or_else(|| "discovery failed".to_owned()))
+                }
+            }
+            Err(err) => {
+                if let Some(answer) = empty {
+                    Ok(answer)
+                } else if let Some(answer) = status_failure {
+                    Ok(answer)
+                } else {
+                    Err(transport_failure.unwrap_or(err))
+                }
+            }
+        }
+    }
+
+    async fn well_known(
+        http: &reqwest::Client,
+        urls: &[String],
+        timeout: std::time::Duration,
+    ) -> Result<Answer, String> {
+        let Some(first_url) = urls.first() else {
+            return Err("no discovery url".to_owned());
+        };
+        let first = fetch(http, first_url.clone(), &FOCI_KEYS, None, timeout).await;
+        if let Some(fallback) = urls.get(1) {
+            if !matches!(&first, Ok(answer)
+                if answer.succeeded() && !answer.transports.is_empty())
+            {
+                return fetch(http, fallback.clone(), &FOCI_KEYS, None, timeout)
+                    .await;
             }
         }
         first
     }
 
-    async fn get_once(
+    async fn fetch(
         http: &reqwest::Client,
         url: String,
+        keys: &[&str],
+        bearer: Option<&str>,
         timeout: std::time::Duration,
     ) -> Result<Answer, String> {
-        // No Authorization header: the file is public, and a bearer token would
-        // leak to whatever host the MXID's domain resolves to.
-        let response = http
-            .get(url)
-            .timeout(timeout)
-            .send()
-            .await
-            .map_err(|err| err.to_string())?;
+        let mut request = http.get(url).timeout(timeout);
+        if let Some(token) = bearer {
+            request = request
+                .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        let response = request.send().await.map_err(|err| err.to_string())?;
         let status = response.status().as_u16();
         if response
             .content_length()
             .is_some_and(|len| len > super::MAX_DISCOVERY_BODY as u64)
         {
-            return Ok(Answer { status, transports: Vec::new() });
+            return Ok(Answer {
+                status,
+                transports: Vec::new(),
+                errcode: None,
+            });
         }
         let mut body = Vec::with_capacity(1024);
         let mut stream = response;
@@ -830,22 +971,34 @@ mod transports_endpoint {
             stream.chunk().await.map_err(|err| err.to_string())?
         {
             if body.len() + chunk.len() > super::MAX_DISCOVERY_BODY {
-                return Ok(Answer { status, transports: Vec::new() });
+                return Ok(Answer {
+                    status,
+                    transports: Vec::new(),
+                    errcode: None,
+                });
             }
             body.extend_from_slice(&chunk);
         }
         let body = String::from_utf8_lossy(&body).into_owned();
-        let transports = serde_json::from_str::<serde_json::Value>(&body)
-            .ok()
+        let value = serde_json::from_str::<serde_json::Value>(&body).ok();
+        let transports = value
+            .as_ref()
             .and_then(|value| {
-                value
-                    .get("org.matrix.msc4143.rtc_foci")
-                    .or_else(|| value.get("m.rtc_foci"))
-                    .and_then(|list| list.as_array())
-                    .cloned()
+                keys.iter().find_map(|key| {
+                    value.get(*key).and_then(|list| list.as_array()).cloned()
+                })
             })
             .unwrap_or_default();
-        Ok(Answer { status, transports })
+        let errcode = value
+            .as_ref()
+            .and_then(|value| value.get("errcode"))
+            .and_then(|value| value.as_str())
+            .map(ToOwned::to_owned);
+        Ok(Answer {
+            status,
+            transports,
+            errcode,
+        })
     }
 }
 
@@ -5448,6 +5601,273 @@ mod tests {
         let accepted = tokio::time::timeout(
             std::time::Duration::from_millis(200), listener.accept()).await;
         assert!(accepted.is_err(), "nothing may connect over plain http");
+    }
+
+    const STABLE_TRANSPORTS_PATH: &str = "/_matrix/client/v1/rtc/transports";
+    const UNSTABLE_TRANSPORTS_PATH: &str =
+        "/_matrix/client/unstable/org.matrix.msc4143/rtc/transports";
+    const WELL_KNOWN_PATH: &str = "/.well-known/matrix/client";
+    const STABLE_TRANSPORT: &str = r#"{"transports":[
+        {"type":"livekit","livekit_service_url":"https://sfu.example.org"}]}"#;
+    const UNSTABLE_TRANSPORT: &str = r#"{"rtc_transports":[
+        {"type":"livekit","livekit_service_url":"https://sfu.example.org"}]}"#;
+    const WELL_KNOWN_TRANSPORT: &str = r#"{"m.rtc_foci":[
+        {"type":"livekit","livekit_service_url":"https://sfu.example.org"}]}"#;
+
+    #[derive(Clone, Copy)]
+    struct Reply {
+        status: u16,
+        body: &'static str,
+    }
+
+    impl Reply {
+        fn ok(body: &'static str) -> Self {
+            Self { status: 200, body }
+        }
+
+        fn not_found() -> Self {
+            Self { status: 404, body: r#"{"errcode":"M_UNRECOGNIZED"}"# }
+        }
+
+        fn unrecognized() -> Self {
+            Self { status: 400, body: r#"{"errcode":"M_UNRECOGNIZED"}"# }
+        }
+    }
+
+    struct DiscoveryServer {
+        base: String,
+        seen: Arc<Mutex<Vec<String>>>,
+    }
+
+    fn discovery_server(routes: Vec<(&'static str, Reply)>) -> DiscoveryServer {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")
+            .expect("bind loopback");
+        let addr = listener.local_addr().expect("addr");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&seen);
+        let routes: Vec<(String, Reply)> = routes
+            .into_iter()
+            .map(|(path, reply)| (path.to_owned(), reply))
+            .collect();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let routes = routes.clone();
+                let recorded = Arc::clone(&recorded);
+                std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    while !buf.windows(4).any(|window| window == b"\r\n\r\n") {
+                        match stream.read(&mut chunk) {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&buf).into_owned();
+                    recorded.lock().unwrap().push(head.clone());
+                    let path = head
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or("");
+                    let reply = routes
+                        .iter()
+                        .find(|(route, _)| route.as_str() == path)
+                        .map(|(_, reply)| *reply)
+                        .unwrap_or(Reply::not_found());
+                    let _ = stream.write_all(
+                        format!(
+                            "HTTP/1.1 {} X\r\nContent-Type: application/json\r\n\
+                             Connection: close\r\nContent-Length: {}\r\n\r\n{}",
+                            reply.status,
+                            reply.body.len(),
+                            reply.body
+                        )
+                        .as_bytes(),
+                    );
+                });
+            }
+        });
+        DiscoveryServer { base: format!("http://{addr}"), seen }
+    }
+
+    async fn discovery_client(server: &DiscoveryServer) -> Client {
+        use matrix_sdk::{
+            authentication::matrix::MatrixSession,
+            ruma::{OwnedDeviceId, OwnedUserId},
+            store::RoomLoadSettings,
+            SessionMeta, SessionTokens,
+        };
+        let client = Client::builder()
+            .homeserver_url(&server.base)
+            .build()
+            .await
+            .expect("client");
+        client
+            .matrix_auth()
+            .restore_session(
+                MatrixSession {
+                    meta: SessionMeta {
+                        user_id: OwnedUserId::try_from("@alice:example.invalid").unwrap(),
+                        device_id: OwnedDeviceId::from("DEVICE"),
+                    },
+                    tokens: SessionTokens {
+                        access_token: "test-token".to_owned(),
+                        refresh_token: None,
+                    },
+                },
+                RoomLoadSettings::default(),
+            )
+            .await
+            .expect("session");
+        client
+    }
+
+    async fn discover_with(
+        server: &DiscoveryServer,
+    ) -> Result<super::transports_endpoint::Answer, String> {
+        let client = discovery_client(server).await;
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("http");
+        let urls = vec![format!("{}{}", server.base, WELL_KNOWN_PATH)];
+        super::transports_endpoint::discover(
+            &client,
+            &http,
+            &http,
+            &urls,
+            std::time::Duration::from_secs(2),
+        )
+        .await
+    }
+
+    fn found_transports(answer: &super::transports_endpoint::Answer) -> usize {
+        answer.transports.iter().filter_map(parse_transport).count()
+    }
+
+    fn head_for(server: &DiscoveryServer, path: &str) -> String {
+        server
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|head| {
+                head.lines()
+                    .next()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .nth(1)
+                    == Some(path)
+            })
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn a_stable_transports_endpoint_answer_needs_no_well_known() {
+        let server = discovery_server(vec![
+            (STABLE_TRANSPORTS_PATH, Reply::ok(STABLE_TRANSPORT)),
+            (UNSTABLE_TRANSPORTS_PATH, Reply::not_found()),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("the stable endpoint answered");
+        assert_eq!(found_transports(&answer), 1);
+        let stable = head_for(&server, STABLE_TRANSPORTS_PATH);
+        assert!(!stable.is_empty(), "the stable path must be requested");
+        assert!(stable
+            .to_ascii_lowercase()
+            .contains("authorization: bearer test-token"));
+        assert!(head_for(&server, WELL_KNOWN_PATH).is_empty(),
+                "the stable answer must stop discovery");
+    }
+
+    #[tokio::test]
+    async fn an_unstable_transports_endpoint_answer_needs_no_well_known() {
+        let server = discovery_server(vec![
+            (STABLE_TRANSPORTS_PATH, Reply::not_found()),
+            (UNSTABLE_TRANSPORTS_PATH, Reply::ok(UNSTABLE_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("the unstable endpoint answered");
+        assert_eq!(found_transports(&answer), 1);
+        for path in [STABLE_TRANSPORTS_PATH, UNSTABLE_TRANSPORTS_PATH] {
+            let head = head_for(&server, path);
+            assert!(!head.is_empty(), "{path} was not requested");
+            assert!(head
+                .to_ascii_lowercase()
+                .contains("authorization: bearer test-token"));
+        }
+        assert!(head_for(&server, WELL_KNOWN_PATH).is_empty(),
+                "an endpoint answer must stop discovery");
+    }
+
+    #[tokio::test]
+    async fn an_endpoint_answer_wins_over_the_well_known_foci() {
+        let server = discovery_server(vec![
+            (STABLE_TRANSPORTS_PATH, Reply::ok(STABLE_TRANSPORT)),
+            (WELL_KNOWN_PATH, Reply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let answer = discover_with(&server)
+            .await
+            .expect("the endpoint answered");
+        assert_eq!(found_transports(&answer), 1);
+        assert!(!head_for(&server, STABLE_TRANSPORTS_PATH).is_empty());
+        assert!(head_for(&server, WELL_KNOWN_PATH).is_empty(),
+                "a non-empty endpoint answer must not be overridden");
+    }
+
+    #[tokio::test]
+    async fn an_absent_endpoint_falls_back_to_the_well_known_foci() {
+        let server = discovery_server(vec![
+            (STABLE_TRANSPORTS_PATH, Reply::not_found()),
+            (UNSTABLE_TRANSPORTS_PATH, Reply::unrecognized()),
+            (WELL_KNOWN_PATH, Reply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let answer = discover_with(&server)
+            .await
+            .expect("the well-known answered");
+        assert_eq!(found_transports(&answer), 1);
+        assert!(!head_for(&server, STABLE_TRANSPORTS_PATH).is_empty());
+        assert!(!head_for(&server, UNSTABLE_TRANSPORTS_PATH).is_empty());
+        let well_known = head_for(&server, WELL_KNOWN_PATH);
+        assert!(!well_known.is_empty(), "the well-known must be tried");
+        assert!(
+            !well_known.to_ascii_lowercase().contains("authorization:"),
+            "the public well-known must never receive the access token"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_empty_endpoint_answer_falls_back_to_the_well_known_foci() {
+        let server = discovery_server(vec![
+            (STABLE_TRANSPORTS_PATH, Reply::ok(r#"{"transports":[]}"#)),
+            (UNSTABLE_TRANSPORTS_PATH, Reply::not_found()),
+            (WELL_KNOWN_PATH, Reply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let answer = discover_with(&server)
+            .await
+            .expect("the well-known answered");
+        assert_eq!(found_transports(&answer), 1);
+        assert!(!head_for(&server, STABLE_TRANSPORTS_PATH).is_empty());
+        assert!(!head_for(&server, UNSTABLE_TRANSPORTS_PATH).is_empty());
+        assert!(!head_for(&server, WELL_KNOWN_PATH).is_empty(),
+                "a dual deployment must keep using its well-known focus");
     }
 
     #[test]

@@ -173,15 +173,21 @@ There is **no hardcoded SFU anywhere in Lightning**, and no dependency on
 `call.element.io` or any other hosted instance. Resolution order matches
 element-call's own:
 
-1. The account's own server's `.well-known/matrix/client`
-   `org.matrix.msc4143.rtc_foci` (or `m.rtc_foci`), fetched without a token
-   (`transports_endpoint` in `rust/src/rtc.rs`).
-2. Otherwise the focus the **existing participants advertise** in their own
+1. The account's homeserver's authenticated transports endpoint
+   (`transports_endpoint` in `rust/src/rtc.rs`): stable
+   `GET /_matrix/client/v1/rtc/transports` answering `transports`, then the
+   unstable `/_matrix/client/unstable/org.matrix.msc4143/rtc/transports`
+   answering `rtc_transports`. A non-empty answer wins.
+2. Otherwise the account's own server's `.well-known/matrix/client`
+   `org.matrix.msc4143.rtc_foci` (or `m.rtc_foci`), fetched without a token.
+   This is also the fallback when the endpoint answers with an empty list, so
+   deployments that still publish the legacy key keep working.
+3. Otherwise the focus the **existing participants advertise** in their own
    membership `foci_preferred`. This is what `focus_selection:
    "oldest_membership"` means, and it is how every pre-endpoint deployment
    works — it is what would let Lightning join a call Element started on a
    server with no MSC4143 endpoint.
-3. Otherwise nothing. A user-configured URL is the intended third step and
+4. Otherwise nothing. A user-configured URL is the intended fourth step and
    is **not implemented yet**.
 
 Only `type: "livekit"` transports are understood, and a transport URL must be
@@ -193,8 +199,10 @@ The endpoint is called over the SDK's own HTTP client
 (`Client::http_client()`), because ruma-client-api 0.24 has no MSC4143
 endpoint and defining one requires ruma's endpoint macros, which need `ruma`
 as a *direct* dependency. Same trade `banner.rs` already made for MSC4133.
-The access token is read from the SDK, used for one request, and never
-logged, stored, enqueued, or returned.
+The access token is read from the SDK, used for those requests, and never
+logged, stored, enqueued, or returned. The public well-known is fetched by a
+separate https-only client that refuses any non-https redirect hop and sends
+no token.
 
 ### "No calling here" and "we could not check" are different facts
 
@@ -442,11 +450,11 @@ Two presentation rules worth keeping:
 
 For Lightning to report that calling is available, a homeserver needs:
 
-* **A MatrixRTC transport**, advertised either through
-  `/_matrix/client/unstable/org.matrix.msc4143/rtc/transports` or by the
-  existing participants' `foci_preferred`. In practice that means a
-  **LiveKit SFU** plus the **LiveKit JWT service** (`livekit-jwt-service`)
-  reachable over HTTPS.
+* **A MatrixRTC transport**, advertised through
+  `/_matrix/client/v1/rtc/transports` (or its unstable spelling), the
+  `.well-known/matrix/client` legacy keys, or the existing participants'
+  `foci_preferred`. In practice that means a **LiveKit SFU** plus the
+  **LiveKit JWT service** (`livekit-jwt-service`) reachable over HTTPS.
 * The JWT service authorizes with a **Matrix OpenID token**
   (`POST {livekit_service_url}/sfu/get` with `{room, openid_token,
   device_id}` answering `{url, jwt}`), so the user's Matrix **access token
