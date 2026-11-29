@@ -1335,6 +1335,73 @@ private Q_SLOTS:
         QCOMPARE(ids.count(QStringLiteral("!b:x")), 1);
     }
 
+    void revealingASpaceOpensTheFolderThatHoldsIt()
+    {
+        FakeClient client;
+        client.roomList = {
+            spaceRoom(QStringLiteral("!root:x"), QStringLiteral("Root"),
+                      { QStringLiteral("!mid:x") }),
+            spaceRoom(QStringLiteral("!mid:x"), QStringLiteral("Mid"),
+                      { QStringLiteral("!leaf:x") },
+                      { QStringLiteral("!root:x") }),
+            spaceRoom(QStringLiteral("!leaf:x"), QStringLiteral("Leaf"), {},
+                      { QStringLiteral("!mid:x") }),
+        };
+        SpaceManager spaces;
+        spaces.setClient(&client);
+        SettingsManager settings;
+        RailLayoutStore store(&settings);
+        RailEntryModel model;
+        model.setSources(&spaces, &store);
+        const QString folder = store.createFolderWithSpaces(
+            { QStringLiteral("!root:x") }, -1, QStringLiteral("Work"));
+        QVERIFY(!folder.isEmpty());
+        store.setFolderCollapsed(folder, true);
+        QCOMPARE(model.rowForEntry(QStringLiteral("!root:x")), -1);
+
+        model.revealSpace(QStringLiteral("!leaf:x"));
+
+        QVERIFY2(model.rowForEntry(QStringLiteral("!root:x")) >= 0,
+                 "revealing a Space inside a shut folder left the folder "
+                 "shut, so the rail has no row to scroll to");
+        const int root = model.rowForEntry(QStringLiteral("!root:x"));
+        const int mid = model.rowForEntry(QStringLiteral("!mid:x"));
+        const int leaf = model.rowForEntry(QStringLiteral("!leaf:x"));
+        QVERIFY(mid > root);
+        QVERIFY(leaf > mid);
+        QVERIFY2(!model.entryAt(model.rowForEntry(folder))
+                      .value(QStringLiteral("collapsed")).toBool(),
+                 "the folder stayed shut after the reveal");
+    }
+
+    void revealingATopLevelSpaceOpensItsFolder()
+    {
+        FakeClient client;
+        client.roomList = {
+            spaceRoom(QStringLiteral("!root:x"), QStringLiteral("Root")),
+        };
+        SpaceManager spaces;
+        spaces.setClient(&client);
+        SettingsManager settings;
+        RailLayoutStore store(&settings);
+        RailEntryModel model;
+        model.setSources(&spaces, &store);
+        const QString folder = store.createFolderWithSpaces(
+            { QStringLiteral("!root:x") }, -1, QStringLiteral("Work"));
+        QVERIFY(!folder.isEmpty());
+        store.setFolderCollapsed(folder, true);
+        QCOMPARE(model.rowForEntry(QStringLiteral("!root:x")), -1);
+
+        QSignalSpy revealed(&model, &RailEntryModel::revealRequested);
+        model.revealSpace(QStringLiteral("!root:x"));
+
+        QVERIFY2(model.rowForEntry(QStringLiteral("!root:x")) >= 0,
+                 "a top-level Space in a shut folder has no revealable row");
+        QCOMPARE(revealed.count(), 1);
+        QCOMPARE(revealed.at(0).at(0).toString(),
+                 QStringLiteral("!root:x"));
+    }
+
     void aSubspaceWithTwoJoinedParentsNestsUnderExactlyOne()
     {
         FakeClient client;
