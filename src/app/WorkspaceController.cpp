@@ -1,5 +1,6 @@
 #include "app/WorkspaceController.h"
 
+#include "app/ConversationPane.h"
 #include "app/PaneManager.h"
 #include "app/SettingsManager.h"
 
