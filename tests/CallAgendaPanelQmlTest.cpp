@@ -165,12 +165,15 @@ private Q_SLOTS:
                  QStringLiteral("Alice"));
         QCOMPARE(field->property("text").toString(), QString());
 
+        // A view instantiates its delegates on the next polish pass, not
+        // inside the click: wait for both the model row and its delegate.
+        QTRY_COMPARE(child(f, QStringLiteral("callAgendaList"))
+                         ->property("count").toInt(), 1);
+        QTRY_VERIFY(child(f, QStringLiteral("callAgendaRowMeta")) != nullptr);
         auto *meta = child(f, QStringLiteral("callAgendaRowMeta"));
         QVERIFY(meta);
         QTRY_VERIFY(meta->property("text").toString().contains(
             QStringLiteral("Alice")));
-        QTRY_COMPARE(child(f, QStringLiteral("callAgendaList"))
-                         ->property("count").toInt(), 1);
 
         // Follow-ups tab: the agenda row is out of the list, a new follow-up
         // is added and marked done from the row.
@@ -186,6 +189,7 @@ private Q_SLOTS:
                          ->property("count").toInt(), 1);
         QCOMPARE(f.notes->entries().size(), 2);
         QVERIFY(!f.notes->entries().at(1).done);
+        QTRY_VERIFY(child(f, QStringLiteral("callAgendaDoneToggle")) != nullptr);
         QVERIFY(QMetaObject::invokeMethod(
             child(f, QStringLiteral("callAgendaDoneToggle")), "clicked"));
         QTRY_VERIFY(f.notes->entries().at(1).done);
@@ -203,12 +207,15 @@ private Q_SLOTS:
                               QStringLiteral("Welcome")),
                  QStringLiteral("1"));
 
+        QTRY_VERIFY(child(f, QStringLiteral("callAgendaRowText")) != nullptr);
         auto *text = qobject_cast<QQuickItem *>(
             child(f, QStringLiteral("callAgendaRowText")));
         QVERIFY(text);
         QTRY_COMPARE(text->property("text").toString(),
                      QStringLiteral("Welcome"));
+        QTRY_VERIFY(text->width() > 0 && text->height() > 0);
         clickCenter(f, text);
+        QVERIFY(child(f, QStringLiteral("callAgendaEditField")) != nullptr);
         auto *edit = child(f, QStringLiteral("callAgendaEditField"));
         QVERIFY(edit);
         QTRY_VERIFY(edit->property("visible").toBool());
