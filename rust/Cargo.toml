@@ -93,6 +93,11 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 # versions whose rust-version allows the CI toolchain (1.93).
 deep_filter = { path = "../third_party/deepfilternet/libDF", default-features = false, features = ["tract"], optional = true }
 
+[dev-dependencies]
+# The gzip/deflate consumers' flate2 under the feature graph automerge creates;
+# see rust/tests/flate2_contract.rs.
+flate2 = "=1.1.9"
+
 [features]
 # `deepfilternet` is on by default; CMake passes --no-default-features when
 # configured with -DLIGHTNING_ENABLE_DEEPFILTERNET=OFF, and every mx_df_* entry

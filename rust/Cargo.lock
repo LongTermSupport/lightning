@@ -2292,6 +2292,7 @@ dependencies = [
  "base64 0.22.1",
  "deep_filter",
  "emojis",
+ "flate2",
  "futures-util",
  "html5ever",
  "livekit-protocol",

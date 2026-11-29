@@ -2042,6 +2042,13 @@ if(BUILD_TESTING)
     target_link_libraries(rust-session-lifecycle-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME rust-session-lifecycle COMMAND rust-session-lifecycle-test)
 
+    # Offline proof for the pinned Automerge source (rust/tests/offline/run.sh).
+    if(ENABLE_RUST_SDK_BACKEND)
+        add_test(NAME automerge-offline-contract
+                 COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/rust/tests/offline/run.sh)
+        set_tests_properties(automerge-offline-contract PROPERTIES TIMEOUT 1200)
+    endif()
+
     # Live accounts Phase 0 (record-only and behaviour-identical factorings):
     # store ownership keyed by file identity, the revocation classification,
     # and token custody, each with a parity test against today's rules.
