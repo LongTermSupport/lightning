@@ -61,7 +61,7 @@ Rectangle {
             SettingsCheckBox {
                 objectName: "localAiSwitch_" + root.capability
                 text: qsTr("On")
-                checked: root.enabled
+                checked: root.capabilityOn
                 onToggled: if (root.ai)
                     root.ai.setCapabilityEnabled(root.capability, checked)
             }
