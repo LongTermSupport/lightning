@@ -599,18 +599,18 @@ private Q_SLOTS:
     {
         const QString pane = read(QStringLiteral("TimelinePane.qml"));
         QVERIFY(!pane.isEmpty());
-        QVERIFY(pane.contains(QStringLiteral("app.pagination.presentationState")));
+        QVERIFY(pane.contains(QStringLiteral("pane.pagination.presentationState")));
         QVERIFY(pane.contains(QStringLiteral("PaginationController.Hidden ? 0 : 32")));
         QVERIFY(!pane.contains(QStringLiteral("header: Item {")));
         QVERIFY(pane.contains(QStringLiteral("objectName: \"paginationHeader\"")));
         QVERIFY(pane.contains(QStringLiteral("anchors.top: parent.top")));
-        QVERIFY(pane.contains(QStringLiteral("app.pagination.restoreConversation(")));
+        QVERIFY(pane.contains(QStringLiteral("pane.pagination.restoreConversation(")));
         QVERIFY(pane.contains(QStringLiteral("saveScrollAnchor(")));
         QVERIFY(pane.contains(QStringLiteral("eventIdAtViewRow(row)")));
 
         const QString delegate = read(QStringLiteral("MessageDelegate.qml"));
         QVERIFY(!delegate.contains(
-            QStringLiteral("app.pagination.jumpToEvent(model.replyToEventId")));
+            QStringLiteral("pane.pagination.jumpToEvent(model.replyToEventId")));
         QVERIFY(!delegate.contains(QStringLiteral("pane.pagination.highlightedEventId")));
         QVERIFY(delegate.contains(QStringLiteral("navigateToEvent(")));
         QVERIFY(delegate.contains(QStringLiteral("navigationHighlightEventId")));
