@@ -65,10 +65,12 @@ kept, neither is opened, and `mx_rust_media_store_state` reports
 `durable-media-v2` marker makes the account-store copy authoritative and the
 cache copy is left untouched.
 
-An older binary does not know this layout. It looks for the media store
-beneath `cache/`, may create a new empty one there, and rewrites the marker to
-`split-cache-v1`. Upgrading again then finds both locations and reports
-`layout_blocked`; neither copy is deleted automatically.
+An older binary does not know this layout. Its own migration moves
+`lightning-media-store/` back beneath `cache/` and rewrites the marker to
+`split-cache-v1`, so the store is in the disposable tree again until the next
+start of a version that knows `durable-media-v2` moves it out. If a downgrade
+leaves both locations, the newer version reports `layout_blocked` and deletes
+neither copy.
 
 ## Media-store preservation decisions
 
