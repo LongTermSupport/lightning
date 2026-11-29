@@ -548,6 +548,140 @@ async fn a_shown_reply_in_the_open_thread_refreshes_the_root_preview_immediately
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_resolved_root_preview_is_not_reread_for_every_thread_diff() {
+    let server = MatrixMockServer::new().await;
+    let client = server
+        .client_builder()
+        .on_builder(|b| {
+            b.with_threading_support(matrix_sdk::ThreadingSupport::Enabled {
+                with_subscriptions: false,
+            })
+        })
+        .build()
+        .await;
+    client.event_cache().subscribe().unwrap();
+    let in_thread = |mut event: serde_json::Value| {
+        event["content"]["m.relates_to"] = json!({"rel_type":"m.thread", "event_id":"$nroot",
+            "is_falling_back":true, "m.in_reply_to":{"event_id":"$nroot"}});
+        event
+    };
+    let earlier = in_thread(json!({"type":"m.room.message", "event_id":"$nearlier",
+        "sender":SENDER, "origin_server_ts":2000,
+        "content":{"msgtype":"m.text", "body":"earlier reply"}}));
+    let latest = in_thread(json!({"type":"m.room.message", "event_id":"$nlatest",
+        "sender":SENDER, "origin_server_ts":3000,
+        "content":{"msgtype":"m.text", "body":"latest reply"}}));
+    let mut root = message("$nroot", "root", 1000);
+    root["unsigned"] = json!({"m.relations": {"m.thread": {
+        "count": 3, "current_user_participated": false, "latest_event": latest.clone()}}});
+    sync(&client, vec![root.clone(), earlier, latest], "1").await;
+    let room = client.get_room(room_id!("!edits:localhost")).unwrap();
+    let mut fetched_root = root;
+    fetched_root["room_id"] = json!(ROOM);
+    server
+        .mock_room_event()
+        .match_event_id()
+        .ok(matrix_sdk::deserialized_responses::TimelineEvent::from_plaintext(
+            Raw::from_json_string(fetched_root.to_string()).unwrap(),
+        ))
+        .mount()
+        .await;
+
+    let events: EventQueue = Arc::new(Mutex::new(VecDeque::new()));
+    let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+    let room_gen = registry.room_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let lifecycle = registry.lifecycle_gen.load(Ordering::SeqCst);
+    *registry.active.lock().unwrap() = Some(ActiveTimeline {
+        room_id: ROOM.to_owned(),
+        room_gen,
+        timeline: None,
+        task: None,
+        pagination_busy: Arc::new(AtomicBool::new(false)),
+        reached_start: Arc::new(AtomicBool::new(false)),
+    });
+    let room_task = tokio::spawn(open_room_task(
+        Arc::clone(&registry),
+        client.clone(),
+        ROOM.to_owned(),
+        room_gen,
+        lifecycle,
+        Arc::clone(&events),
+        false,
+        None,
+    ));
+    next_event(&events, |v| v["type"] == "timeline_reset").await;
+
+    registry.thread_gen.store(1, Ordering::SeqCst);
+    *registry.active_thread.lock().unwrap() = Some(ActiveThread {
+        room_id: ROOM.to_owned(),
+        root_event_id: "$nroot".to_owned(),
+        thread_gen: 1,
+        timeline: None,
+        task: None,
+        pagination_busy: Arc::new(AtomicBool::new(false)),
+        reached_start: Arc::new(AtomicBool::new(false)),
+        clear_epoch: Arc::new(AtomicU64::new(0)),
+    });
+    let thread_task = tokio::spawn(open_thread_task(
+        Arc::clone(&registry),
+        client.clone(),
+        ROOM.to_owned(),
+        "$nroot".to_owned(),
+        1,
+        lifecycle,
+        Arc::clone(&events),
+    ));
+    next_event(&events, |v| {
+        (v["type"] == "thread_reset" || v["type"] == "thread_diff")
+            && v.to_string().contains("$nlatest")
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    events.lock().unwrap().clear();
+    crate::timeline::HIDDEN_THREAD_REPLY_READS.lock().unwrap().clear();
+
+    sync(&client, vec![edit("$nedit", "$nearlier", "edited earlier", 4000)], "2").await;
+    next_event(&events, |v| {
+        (v["type"] == "thread_reset" || v["type"] == "thread_diff")
+            && v.to_string().contains("edited earlier")
+    })
+    .await;
+
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        let reset = {
+            let mut queue = events.lock().unwrap();
+            let mut found = false;
+            while let Some(raw) = queue.pop_front() {
+                let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+                if value["type"] == "timeline_diff"
+                    && value["op"] == "set"
+                    && value["item"]["event_id"] == "$nroot"
+                {
+                    found = true;
+                    break;
+                }
+            }
+            found
+        };
+        assert!(!reset, "a resolved root was repainted for another thread diff");
+        if Instant::now() >= deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let reads = crate::timeline::HIDDEN_THREAD_REPLY_READS
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|id| id.as_str() == "$nroot")
+        .count();
+    assert_eq!(reads, 0, "a resolved preview was re-read");
+    thread_task.abort();
+    room_task.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires localhs and LIGHTNING_EDITS_LOCALHS_ACCOUNTS"]
 async fn localhs_remote_edit_over_http() {
     use matrix_sdk::{

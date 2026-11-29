@@ -3672,8 +3672,9 @@ async fn open_thread_task(
             "items": snapshot,
         }),
     );
-    if shows_thread_reply(items.iter(), &root_event_id) {
-        forget_hidden_thread_replies(&root_event_id);
+    if shows_thread_reply(items.iter(), &root_event_id)
+        && forget_hidden_thread_replies(&root_event_id)
+    {
         registry.request_hidden_reply_refresh(&room_id, &root_event_id);
     }
 
@@ -3763,8 +3764,7 @@ async fn open_thread_task(
                 if !polls_seen.is_empty() {
                     poll_view.refresh(&mut stable_polls, &polls_seen, &tail).await;
                 }
-                if shows_reply {
-                    forget_hidden_thread_replies(&root_event_id);
+                if shows_reply && forget_hidden_thread_replies(&root_event_id) {
                     registry.request_hidden_reply_refresh(&room_id, &root_event_id);
                 }
                 // The room's event cache was cleared under us (the own-join
@@ -5045,10 +5045,14 @@ static HIDDEN_THREAD_REPLIES: Mutex<VecDeque<KeptHiddenReplies>> = Mutex::new(Ve
 #[cfg(test)]
 pub(crate) static HIDDEN_THREAD_REPLY_READS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-fn forget_hidden_thread_replies(root: &str) {
-    if let Ok(mut kept) = HIDDEN_THREAD_REPLIES.lock() {
-        kept.retain(|(id, _, _, _)| id != root);
-    }
+/// Removes only count-only answers; returns whether any were removed.
+fn forget_hidden_thread_replies(root: &str) -> bool {
+    let Ok(mut kept) = HIDDEN_THREAD_REPLIES.lock() else {
+        return false;
+    };
+    let before = kept.len();
+    kept.retain(|(id, _, _, until)| id != root || until.is_none());
+    kept.len() != before
 }
 
 const THREAD_LATEST_FIELDS: [&str; 6] = [
