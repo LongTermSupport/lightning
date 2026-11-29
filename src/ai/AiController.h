@@ -38,7 +38,7 @@ class AiController : public QObject
     Q_OBJECT
     Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY settingsChanged)
     Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
-    Q_PROPERTY(QObject *models READ modelManager CONSTANT)
+    Q_PROPERTY(QObject *modelManager READ modelManager CONSTANT)
 
 public:
     explicit AiController(QObject *parent = nullptr,
@@ -48,7 +48,7 @@ public:
     bool enabled() const;
     void setEnabled(bool enabled);
 
-    bool capabilityEnabled(const QString &capability) const;
+    Q_INVOKABLE bool capabilityEnabled(const QString &capability) const;
     Q_INVOKABLE void setCapabilityEnabled(const QString &capability, bool enabled);
 
     Q_INVOKABLE QString availability(const QString &capability) const;

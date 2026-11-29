@@ -115,11 +115,13 @@ Rectangle {
             visible: root.segments.length > 0
             spacing: AppTheme.spacing4
             Repeater {
+                objectName: "localAiSegments"
                 model: root.segments
                 delegate: AppButton {
                     id: segmentButton
                     Layout.fillWidth: true
                     objectName: "localAiSegment_" + index
+                    Component.onCompleted: objectName = "localAiSegment_" + index
                     kind: "ghost"
                     text: modelData.text || qsTr("Segment %1").arg(index + 1)
                     Accessible.name: modelData.text || text

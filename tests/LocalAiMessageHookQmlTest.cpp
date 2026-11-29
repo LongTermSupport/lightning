@@ -329,6 +329,10 @@ private Q_SLOTS:
         QTRY_COMPARE(block->property("state").toMap()
                          .value(QStringLiteral("state")).toString(),
                      QStringLiteral("done"));
+        auto *repeater = block->findChild<QObject *>(
+            QStringLiteral("localAiSegments"));
+        QVERIFY(repeater);
+        QTRY_COMPARE(repeater->property("count").toInt(), 2);
         QQuickItem *segments = nullptr;
         QTRY_VERIFY((segments = block->findChild<QQuickItem *>(
                                   QStringLiteral("localAiSegment_1"))));
