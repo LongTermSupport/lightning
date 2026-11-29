@@ -5571,12 +5571,12 @@ EXIF 方向：%4</translation>
         <translation>投票未发送。你的问题和选项仍在，可以重试。</translation>
     </message>
     <message>
-        <location line="+22"/>
+        <location line="+14"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+8"/>
         <location line="+2"/>
         <source>Send poll</source>
         <translation>发送投票</translation>
@@ -8563,7 +8563,7 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+4"/>
-        <location filename="../src/models/TimelineModel.cpp" line="+3213"/>
+        <location filename="../src/models/TimelineModel.cpp" line="+3135"/>
         <source>Voice message</source>
         <translation>语音消息</translation>
     </message>
@@ -13841,7 +13841,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>MessageDelegate</name>
     <message>
-        <location filename="../qml/MessageDelegate.qml" line="+1303"/>
+        <location filename="../qml/MessageDelegate.qml" line="+1285"/>
         <source>Today</source>
         <translation>今天</translation>
     </message>
@@ -13879,25 +13879,24 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+126"/>
-        <location line="+5928"/>
         <source>Go to message from %1</source>
         <translation>跳转到 %1 的消息</translation>
     </message>
     <message>
-        <location line="-5927"/>
+        <location line="+1"/>
         <source>Go to the original message</source>
         <translation>跳转到原消息</translation>
     </message>
     <message>
         <location line="+91"/>
         <location line="+988"/>
-        <location line="+1265"/>
-        <location line="+1430"/>
+        <location line="+1186"/>
+        <location line="+1421"/>
         <source>Reply</source>
         <translation>回复</translation>
     </message>
     <message>
-        <location line="-3668"/>
+        <location line="-3580"/>
         <source>(original message not loaded)</source>
         <translation>（原消息未加载）</translation>
     </message>
@@ -13951,12 +13950,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>安全设置</translation>
     </message>
     <message>
-        <location line="-2072"/>
+        <location line="-2054"/>
         <source>Link</source>
         <translation>链接</translation>
     </message>
     <message>
-        <location line="+1417"/>
+        <location line="+1399"/>
         <source>Open this thread</source>
         <translation>打开此话题</translation>
     </message>
@@ -13997,70 +13996,70 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+14"/>
-        <location line="+2613"/>
+        <location line="+2525"/>
         <location line="+1287"/>
         <source>Retry</source>
         <translation>重试</translation>
     </message>
     <message>
-        <location line="-3883"/>
-        <location line="+1360"/>
+        <location line="-3795"/>
+        <location line="+1281"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
     <message>
-        <location line="-1355"/>
+        <location line="-1276"/>
         <source>Cancel sending this message</source>
         <translation>取消发送这条消息</translation>
     </message>
     <message>
         <location line="+224"/>
-        <location line="+1631"/>
+        <location line="+1543"/>
         <source>Hide image</source>
         <translation>隐藏图像</translation>
     </message>
     <message>
-        <location line="-1627"/>
+        <location line="-1539"/>
         <source>Hide</source>
         <translation>隐藏</translation>
     </message>
     <message>
         <location line="+16"/>
-        <location line="+2711"/>
+        <location line="+2623"/>
         <source>React to message</source>
         <translation>对消息作出回应</translation>
     </message>
     <message>
-        <location line="-2707"/>
-        <location line="+2708"/>
+        <location line="-2619"/>
+        <location line="+2620"/>
         <source>React</source>
         <translation>回应</translation>
     </message>
     <message>
-        <location line="-2685"/>
-        <location line="+2698"/>
+        <location line="-2597"/>
+        <location line="+2610"/>
         <source>Reply to message</source>
         <translation>回复消息</translation>
     </message>
     <message>
-        <location line="-2652"/>
+        <location line="-2564"/>
         <source>Edit message</source>
         <translation>编辑消息</translation>
     </message>
     <message>
         <location line="+25"/>
-        <location line="+2640"/>
+        <location line="+2552"/>
         <source>More message actions</source>
         <translation>更多消息操作</translation>
     </message>
     <message>
-        <location line="-2636"/>
-        <location line="+2637"/>
+        <location line="-2548"/>
+        <location line="+2549"/>
         <source>More</source>
         <translation>更多</translation>
     </message>
     <message>
-        <location line="-2502"/>
+        <location line="-2414"/>
         <source>%1 and %2</source>
         <translation>%1 和 %2</translation>
     </message>
@@ -14086,7 +14085,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>添加回应</translation>
     </message>
     <message>
-        <location line="+142"/>
+        <location line="+63"/>
         <source>Sent</source>
         <translation>已发送</translation>
     </message>
@@ -14121,19 +14120,19 @@ Signing out and signing in again is the only fix.</source>
         <translation>消息 · %1 · %2</translation>
     </message>
     <message>
-        <location line="-1094"/>
+        <location line="-1015"/>
         <location line="+4"/>
-        <location line="+1253"/>
+        <location line="+1174"/>
         <source>Reply in thread</source>
         <translation>在消息列中回复</translation>
     </message>
     <message>
-        <location line="-3481"/>
+        <location line="-3384"/>
         <source>Copied</source>
         <translation type="unfinished">已复制</translation>
     </message>
     <message>
-        <location line="+1228"/>
+        <location line="+1210"/>
         <source>Original message removed</source>
         <translation>原始消息已删除</translation>
     </message>
@@ -14159,31 +14158,19 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+204"/>
-        <location line="+1631"/>
+        <location line="+1543"/>
         <source>Hidden image limit reached</source>
         <translation>已达到隐藏图片上限</translation>
     </message>
     <message numerus="yes">
-        <location line="-1378"/>
+        <location line="-1290"/>
         <source>%1 and %n other(s)</source>
         <translation>
             <numerusform>%1 和另外 %n 人</numerusform>
         </translation>
     </message>
     <message>
-        <location line="+237"/>
-        <location line="+4335"/>
-        <source>Replies (%1)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="-4323"/>
-        <location line="+839"/>
-        <source>View replies</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="-221"/>
+        <location line="+788"/>
         <source>Reason (optional)</source>
         <translation type="unfinished"></translation>
     </message>
@@ -14198,7 +14185,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>复制所选内容</translation>
     </message>
     <message>
-        <location line="+46"/>
+        <location line="+37"/>
         <source>Open in room</source>
         <translation>在房间中打开</translation>
     </message>
@@ -14475,13 +14462,13 @@ Signing out and signing in again is the only fix.</source>
         <translation>尚未收到位置。</translation>
     </message>
     <message>
-        <location line="-4425"/>
-        <location line="+1261"/>
+        <location line="-4337"/>
+        <location line="+1173"/>
         <source>Edit</source>
         <translation>编辑</translation>
     </message>
     <message>
-        <location line="-3947"/>
+        <location line="-3841"/>
         <source>%1 B</source>
         <translation>%1 B</translation>
     </message>
@@ -14515,23 +14502,23 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="-607"/>
         <location line="+605"/>
-        <location line="+4003"/>
+        <location line="+3897"/>
         <location line="+405"/>
         <location line="+772"/>
         <source>GIF</source>
         <translation>GIF</translation>
     </message>
     <message>
-        <location line="-5785"/>
+        <location line="-5679"/>
         <location line="+53"/>
         <location line="+551"/>
-        <location line="+4605"/>
+        <location line="+4499"/>
         <location line="+201"/>
         <source>Image</source>
         <translation>图片</translation>
     </message>
     <message>
-        <location line="-5408"/>
+        <location line="-5302"/>
         <source>Attachment</source>
         <translation>附件</translation>
     </message>
@@ -14550,7 +14537,7 @@ Signing out and signing in again is the only fix.</source>
         </translation>
     </message>
     <message>
-        <location line="+404"/>
+        <location line="+386"/>
         <source>A reply in a thread is waiting for keys</source>
         <translation>话题中的一条回复正在等待密钥</translation>
     </message>
@@ -14595,7 +14582,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>（已编辑）</translation>
     </message>
     <message>
-        <location line="+1883"/>
+        <location line="+1795"/>
         <source>Add :%1: to my emoji</source>
         <translation>将 :%1: 添加到我的表情</translation>
     </message>
@@ -14634,14 +14621,14 @@ Signing out and signing in again is the only fix.</source>
         <translation>举报消息</translation>
     </message>
     <message>
-        <location line="-1993"/>
-        <location line="+1154"/>
-        <location line="+853"/>
+        <location line="-1905"/>
+        <location line="+1075"/>
+        <location line="+844"/>
         <source>Delete</source>
         <translation>删除</translation>
     </message>
     <message>
-        <location line="-847"/>
+        <location line="-838"/>
         <source>Remove message?</source>
         <translation>移除消息？</translation>
     </message>
@@ -14656,7 +14643,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>移除</translation>
     </message>
     <message>
-        <location line="+901"/>
+        <location line="+892"/>
         <source>Message details</source>
         <translation>消息详情</translation>
     </message>
@@ -14733,12 +14720,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>回复对象</translation>
     </message>
     <message>
-        <location line="-2268"/>
+        <location line="-2180"/>
         <source>Show preview</source>
         <translation>显示预览</translation>
     </message>
     <message>
-        <location line="+2108"/>
+        <location line="+2020"/>
         <source>Remove edits?</source>
         <translation>移除编辑？</translation>
     </message>
@@ -14758,19 +14745,19 @@ Signing out and signing in again is the only fix.</source>
         <translation>这将结束投票并公布结果。投票一旦结束便无法重新开启。</translation>
     </message>
     <message>
-        <location line="-1949"/>
-        <location line="+1154"/>
+        <location line="-1861"/>
+        <location line="+1075"/>
         <source>Delete message?</source>
         <translation>删除消息？</translation>
     </message>
     <message>
-        <location line="-1153"/>
-        <location line="+1154"/>
+        <location line="-1074"/>
+        <location line="+1075"/>
         <source>This removes the message for everyone in the room. It cannot be undone.</source>
         <translation>这将为房间中的所有人删除此消息。无法撤销。</translation>
     </message>
     <message>
-        <location line="+1120"/>
+        <location line="+1111"/>
         <source>Open link in browser</source>
         <translation>在浏览器中打开链接</translation>
     </message>
@@ -14852,10 +14839,10 @@ Signing out and signing in again is the only fix.</source>
         <translation>贴纸加载失败 — 点击重试</translation>
     </message>
     <message>
-        <location line="-6202"/>
+        <location line="-6096"/>
         <location line="+57"/>
         <location line="+554"/>
-        <location line="+4804"/>
+        <location line="+4698"/>
         <location line="+1066"/>
         <location line="+93"/>
         <source>Video</source>
@@ -14868,9 +14855,9 @@ Signing out and signing in again is the only fix.</source>
         <translation>视频</translation>
     </message>
     <message>
-        <location line="-6585"/>
+        <location line="-6479"/>
         <location line="+607"/>
-        <location line="+4907"/>
+        <location line="+4801"/>
         <location line="+1270"/>
         <location line="+2"/>
         <location line="+29"/>
@@ -35622,7 +35609,7 @@ Proposed audience
 <context>
     <name>TimelineModel</name>
     <message>
-        <location filename="../src/models/TimelineModel.cpp" line="-1851"/>
+        <location filename="../src/models/TimelineModel.cpp" line="-1773"/>
         <source>%1 changed their display name from “%2” to “%3” and changed their avatar.</source>
         <translation>%1 将显示名称从“%2”改为“%3”，并更换了头像。</translation>
     </message>
@@ -35672,7 +35659,7 @@ Proposed audience
         <translation>%1 started a call.</translation>
     </message>
     <message>
-        <location line="+1503"/>
+        <location line="+1425"/>
         <source>%1 is typing…</source>
         <translation>%1 正在输入…</translation>
     </message>

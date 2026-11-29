@@ -225,6 +225,7 @@ private Q_SLOTS:
     void aChangeThatTouchesNoReplyFieldEmitsNoReplyCount();
     void redactingATargetResignalsItsReplyCount();
     void anInsertedReplyKeepsTheRepliesInTimelineOrder();
+    void repliesForEventRequiresItsTargetToBeLoaded();
     void clientSwitchDoesNotLeakSenderProfile();
     void messageActionsUseStableIdentityAndSafeMetadata();
     void staleAndInapplicableMessageActionsAreRejected();
@@ -2943,6 +2944,24 @@ void TimelineModelDiffTest::anInsertedReplyKeepsTheRepliesInTimelineOrder()
              QStringLiteral("$rm"));
     QCOMPARE(rows.at(2).toMap().value(QStringLiteral("eventId")).toString(),
              QStringLiteral("$r2"));
+}
+
+void TimelineModelDiffTest::repliesForEventRequiresItsTargetToBeLoaded()
+{
+    TimelineEvent target = makeEvent(QStringLiteral("$a"),
+                                     QStringLiteral("target A"));
+    target.sender = QStringLiteral("@me:example.org");
+    TimelineEvent reply = makeEvent(QStringLiteral("$r"),
+                                    QStringLiteral("reply to A"));
+    reply.replyToEventId = target.eventId;
+    m_client->mirror = { target, reply };
+    Q_EMIT m_client->timelineReset(kRoom);
+    QCOMPARE(repliesFor(m_model, target.eventId).size(), 1);
+
+    m_client->mirror.removeAt(0);
+    Q_EMIT m_client->eventRemovedAt(kRoom, 0);
+    QCOMPARE(m_model->rowCount(), 1);
+    QVERIFY(repliesFor(m_model, target.eventId).isEmpty());
 }
 
 void TimelineModelDiffTest::messageSegmentsSplitCodeBlocksAndAreComputedOnce()

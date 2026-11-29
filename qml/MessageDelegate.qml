@@ -1142,13 +1142,16 @@ Item {
         ? root.timelineView.navigationHighlightEventId : ""
     readonly property int replyCount: model.repliesCount || 0
     function openReplies(rows) {
+        var target = root.eventIdForActions()
+        if (target === "")
+            return
         if (rows === undefined)
             rows = root.timelineModel
-                ? root.timelineModel.repliesForEvent(root.eventIdForActions())
-                : []
+                ? root.timelineModel.repliesForEvent(target) : []
         if (!rows || rows.length === 0)
             return
         repliesPopupLoader.active = true
+        repliesPopupLoader.item.targetEventId = target
         repliesPopupLoader.item.rows = rows
         repliesPopupLoader.item.open()
     }
@@ -7872,7 +7875,39 @@ Item {
             width: Math.min(AppTheme.scaled(420),
                             parent ? parent.width - 32 : AppTheme.scaled(420))
             property var rows: []
+            property string targetEventId: ""
             onClosed: Qt.callLater(function () { repliesPopupLoader.active = false })
+            function refreshRows() {
+                if (!opened || targetEventId === "")
+                    return
+                var model = root.timelineModel
+                if (!model) {
+                    close()
+                    return
+                }
+                var next = model.repliesForEvent(targetEventId)
+                if (!next || next.length === 0) {
+                    close()
+                    return
+                }
+                rows = next
+            }
+            Connections {
+                target: root.timelineModel
+                ignoreUnknownSignals: true
+                function onDataChanged() { repliesPopup.refreshRows() }
+                function onRowsInserted() { repliesPopup.refreshRows() }
+                function onRowsRemoved() { repliesPopup.refreshRows() }
+                function onModelReset() { repliesPopup.close() }
+                function onCountChanged() { repliesPopup.refreshRows() }
+            }
+            Connections {
+                target: root
+                function onTimelineModelChanged() {
+                    if (repliesPopup.opened)
+                        repliesPopup.close()
+                }
+            }
             background: Rectangle {
                 color: AppTheme.surface
                 radius: AppTheme.radiusTile

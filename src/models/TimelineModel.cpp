@@ -3268,7 +3268,7 @@ QVariantList TimelineModel::repliesForEvent(const QString &eventId) const
     if (eventId.isEmpty())
         return out;
     const auto *target = eventForId(eventId);
-    if (target && target->redacted)
+    if (!target || target->redacted)
         return out;
     const auto ids = m_repliesByTarget.constFind(eventId);
     if (ids == m_repliesByTarget.constEnd())

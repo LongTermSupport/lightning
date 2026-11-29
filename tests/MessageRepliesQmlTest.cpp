@@ -15,6 +15,7 @@
 #include <QUrl>
 
 #include "app/AppController.h"
+#include "matrix/MockMatrixClient.h"
 #include "models/TimelineModel.h"
 
 class MessageRepliesQmlTest : public QObject
@@ -141,6 +142,28 @@ private:
                 return item;
         }
         return popup->findChild<QQuickItem *>(QLatin1String(name));
+    }
+
+    static QObject *installTimelineModelStub(Delegate &d, QObject *model)
+    {
+        QQmlComponent component(d.engine.get());
+        component.setData(R"QML(
+import QtQuick
+QtObject {
+    property var timelineModel: null
+    property string navigatedEventId: ""
+    function navigateToEvent(eventId) { navigatedEventId = eventId }
+}
+)QML",
+                          QUrl());
+        QObject *stub = component.create();
+        if (!stub)
+            return nullptr;
+        stub->setParent(d.root);
+        stub->setProperty("timelineModel", QVariant::fromValue(model));
+        d.root->setProperty("timelineView", QVariant::fromValue(stub));
+        QCoreApplication::processEvents();
+        return stub;
     }
 
     static QObject *installTimelineStub(Delegate &d)
@@ -298,6 +321,91 @@ private Q_SLOTS:
         QVERIFY(QMetaObject::invokeMethod(row, "activate"));
         QTRY_COMPARE(stub->property("navigatedEventId").toString(),
                      QStringLiteral("$r1"));
+        QTRY_VERIFY(repliesPopup(d) == nullptr);
+    }
+
+    void popupFollowsReplyContentChanges()
+    {
+        const QString room = QStringLiteral("!replypopup:mock.local");
+        AppController controller(AppController::MockBackend);
+        MockMatrixClient client;
+        TimelineModel model;
+        model.setClient(&client);
+
+        const QDateTime base =
+            QDateTime::fromMSecsSinceEpoch(1700000000000);
+        TimelineEvent target;
+        target.eventId = QStringLiteral("$a");
+        target.roomId = room;
+        target.sender = QStringLiteral("@me:mock.local");
+        target.body = QStringLiteral("question");
+        target.timestamp = base;
+        TimelineEvent first;
+        first.eventId = QStringLiteral("$r1");
+        first.roomId = room;
+        first.sender = QStringLiteral("@bob:mock.local");
+        first.body = QStringLiteral("old secret");
+        first.replyToEventId = target.eventId;
+        first.timestamp = base.addSecs(1);
+        TimelineEvent second;
+        second.eventId = QStringLiteral("$r2");
+        second.roomId = room;
+        second.sender = QStringLiteral("@carol:mock.local");
+        second.body = QStringLiteral("second");
+        second.replyToEventId = target.eventId;
+        second.timestamp = base.addSecs(2);
+        client.resetTimelineForTest(room, { target, first, second }, 0);
+        model.setRoomId(room);
+        QCOMPARE(model.rowCount(), 3);
+
+        QVariantMap fixture = baseFixture(controller);
+        fixture.insert(QStringLiteral("eventId"), target.eventId);
+        fixture.insert(QStringLiteral("itemId"), target.eventId);
+        fixture.insert(QStringLiteral("repliesCount"), 2);
+        Delegate d;
+        QVERIFY(createDelegate(controller, fixture, d));
+        QVERIFY(settle());
+        QVERIFY(installTimelineModelStub(d, &model));
+        QQuickItem *chip = find(d, "messageRepliesChip");
+        QVERIFY(chip);
+        QVERIFY(QMetaObject::invokeMethod(chip, "activate"));
+        QTRY_VERIFY(repliesPopup(d) != nullptr);
+        QQuickItem *list = popupItem(repliesPopup(d), "messageRepliesList");
+        QVERIFY(list);
+        QTRY_COMPARE(list->property("count").toInt(), 2);
+        auto previewAt = [&list](int row) {
+            QQuickItem *item = nullptr;
+            QMetaObject::invokeMethod(
+                list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, item),
+                Q_ARG(int, row));
+            if (!item)
+                return QString{};
+            QQuickItem *label = item->findChild<QQuickItem *>(
+                QStringLiteral("messageRepliesRowPreview"));
+            return label ? label->property("text").toString() : QString{};
+        };
+        QTRY_COMPARE(previewAt(0), QStringLiteral("old secret"));
+
+        TimelineEvent edited = first;
+        edited.body = QStringLiteral("new secret");
+        client.changeEventAtForTest(room, 1, edited);
+        QTRY_COMPARE(previewAt(0), QStringLiteral("new secret"));
+        QTRY_COMPARE(list->property("count").toInt(), 2);
+        QVERIFY(!previewAt(0).contains(QStringLiteral("old secret")));
+
+        Q_EMIT client.eventRedacted(room, first.eventId);
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+        QTRY_COMPARE(previewAt(0), QStringLiteral("second"));
+        QVERIFY(!previewAt(0).contains(QStringLiteral("old secret")));
+
+        client.resetTimelineForTest(room, { target, second }, 0);
+        QTRY_VERIFY(repliesPopup(d) == nullptr);
+
+        chip = find(d, "messageRepliesChip");
+        QVERIFY(chip);
+        QVERIFY(QMetaObject::invokeMethod(chip, "activate"));
+        QTRY_VERIFY(repliesPopup(d) != nullptr);
+        Q_EMIT client.eventRedacted(room, target.eventId);
         QTRY_VERIFY(repliesPopup(d) == nullptr);
     }
 
