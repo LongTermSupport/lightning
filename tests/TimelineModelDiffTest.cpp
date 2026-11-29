@@ -222,6 +222,7 @@ private Q_SLOTS:
     void replyIndexIsBuiltFromLoadedReplyTargets();
     void replyIndexUpdatesOnAppendAndRedaction();
     void replyIndexLeavesThreadRepliesOut();
+    void aChangeThatTouchesNoReplyFieldEmitsNoReplyCount();
     void clientSwitchDoesNotLeakSenderProfile();
     void messageActionsUseStableIdentityAndSafeMetadata();
     void staleAndInapplicableMessageActionsAreRejected();
@@ -2822,6 +2823,59 @@ void TimelineModelDiffTest::replyIndexLeavesThreadRepliesOut()
     QCOMPARE(rows.size(), 1);
     QCOMPARE(rows.at(0).toMap().value(QStringLiteral("eventId")).toString(),
              QStringLiteral("$r1"));
+}
+
+void TimelineModelDiffTest::aChangeThatTouchesNoReplyFieldEmitsNoReplyCount()
+{
+    TimelineEvent target = makeEvent(QStringLiteral("$a"),
+                                     QStringLiteral("target A"));
+    target.sender = QStringLiteral("@me:example.org");
+    TimelineEvent reply = makeEvent(QStringLiteral("$r"),
+                                    QStringLiteral("reply to A"));
+    reply.sender = QStringLiteral("@bob:example.org");
+    reply.replyToEventId = target.eventId;
+    TimelineEvent other = makeEvent(QStringLiteral("$x"),
+                                    QStringLiteral("unrelated"));
+    TimelineEvent targetB = makeEvent(QStringLiteral("$b"),
+                                      QStringLiteral("target B"));
+    targetB.sender = QStringLiteral("@me:example.org");
+    m_client->mirror = { target, reply, other, targetB };
+    Q_EMIT m_client->timelineReset(kRoom);
+    QCOMPARE(m_model->rowCount(), 4);
+    const int replyRole =
+        m_model->roleNames().key(QByteArrayLiteral("repliesCount"), -1);
+    QVERIFY2(replyRole >= 0, "the model does not expose repliesCount");
+    QCOMPARE(m_model->data(m_model->index(0), replyRole).toInt(), 1);
+
+    auto sawReplyCount = [replyRole](const QSignalSpy &spy, int row) {
+        for (const auto &args : spy) {
+            if (args.at(0).value<QModelIndex>().row() == row
+                && args.at(2).value<QList<int>>().contains(replyRole))
+                return true;
+        }
+        return false;
+    };
+
+    QSignalSpy untouched(m_model, &QAbstractItemModel::dataChanged);
+    TimelineEvent editedOther = other;
+    editedOther.body = QStringLiteral("edited body");
+    m_client->mirror[2] = editedOther;
+    Q_EMIT m_client->eventChangedAt(kRoom, 2, editedOther);
+    QVERIFY(!untouched.isEmpty());
+    QVERIFY2(!sawReplyCount(untouched, 0),
+             "a non-reply edit must not re-emit the target's reply count");
+
+    QSignalSpy moved(m_model, &QAbstractItemModel::dataChanged);
+    TimelineEvent movedReply = reply;
+    movedReply.replyToEventId = targetB.eventId;
+    m_client->mirror[1] = movedReply;
+    Q_EMIT m_client->eventChangedAt(kRoom, 1, movedReply);
+    QCOMPARE(m_model->data(m_model->index(0), replyRole).toInt(), 0);
+    QCOMPARE(m_model->data(m_model->index(3), replyRole).toInt(), 1);
+    QVERIFY2(sawReplyCount(moved, 0),
+             "target A must re-read its reply count");
+    QVERIFY2(sawReplyCount(moved, 3),
+             "target B must re-read its reply count");
 }
 
 void TimelineModelDiffTest::messageSegmentsSplitCodeBlocksAndAreComputedOnce()

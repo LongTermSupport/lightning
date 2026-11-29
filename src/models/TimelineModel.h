@@ -517,6 +517,8 @@ private:
     // Target event id -> loaded rich-reply event ids, excluding thread replies.
     QHash<QString, QStringList> m_repliesByTarget;
     void rebuildReplyIndex();
+    void updateReplyIndexForRowChange(const TimelineEvent &before,
+                                      const TimelineEvent &after);
     void refreshReplyCountFor(const QString &targetEventId);
     void notifyReplyCountsChanged();
     QHash<QString, QString> m_senderAvatarIndex;

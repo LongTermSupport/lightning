@@ -33,6 +33,14 @@ inline QString shownName(const QString &raw, const QString &userId)
         matrix::presentable_name::withoutDirectionalControls(raw);
     return name == userId ? QString() : name;
 }
+
+bool replyIndexEligible(const TimelineEvent &e)
+{
+    return !e.replyToEventId.isEmpty() && !e.eventId.isEmpty()
+        && !e.redacted && !e.isVirtual()
+        && e.type != TimelineEvent::StateChange
+        && e.threadRootId.isEmpty();
+}
 }
 
 TimelineModel::TimelineModel(QObject *parent)
@@ -1557,6 +1565,42 @@ void TimelineModel::rebuildReplyIndex()
     }
 }
 
+void TimelineModel::updateReplyIndexForRowChange(const TimelineEvent &before,
+                                                 const TimelineEvent &after)
+{
+    const bool beforeEligible = replyIndexEligible(before);
+    const bool afterEligible = replyIndexEligible(after);
+    const bool idMoved = before.eventId != after.eventId
+        && (m_repliesByTarget.contains(before.eventId)
+            || m_repliesByTarget.contains(after.eventId));
+    if (beforeEligible == afterEligible
+        && !(beforeEligible
+             && (before.replyToEventId != after.replyToEventId
+                 || before.eventId != after.eventId))
+        && !idMoved)
+        return;
+
+    rebuildReplyIndex();
+    if (before.eventId != after.eventId && !before.eventId.isEmpty()
+        && !after.eventId.isEmpty()
+        && m_repliesByTarget.contains(before.eventId)) {
+        QStringList moved = m_repliesByTarget.take(before.eventId);
+        QStringList &destination = m_repliesByTarget[after.eventId];
+        for (const QString &id : std::as_const(moved)) {
+            if (!destination.contains(id))
+                destination.append(id);
+        }
+        std::stable_sort(destination.begin(), destination.end(),
+                         [this](const QString &a, const QString &b) {
+                             return rowForEventId(a) < rowForEventId(b);
+                         });
+    }
+    refreshReplyCountFor(before.replyToEventId);
+    refreshReplyCountFor(after.replyToEventId);
+    refreshReplyCountFor(before.eventId);
+    refreshReplyCountFor(after.eventId);
+}
+
 void TimelineModel::refreshReplyCountFor(const QString &targetEventId)
 {
     if (targetEventId.isEmpty())
@@ -2373,19 +2417,16 @@ void TimelineModel::onEventReplaced(const QString &roomId,
     if (row < 0)
         return;
     const QHash<QString, QString> receiptsBefore = receiptPositionsByEvent();
-    const bool groupingChanged = groupingInputsDiffer(m_events.at(row), newEvent);
+    const TimelineEvent replyBefore = m_events.at(row);
+    const bool groupingChanged = groupingInputsDiffer(replyBefore, newEvent);
     const bool hostedBefore = rowHostsReceipts(row);
-    const QString oldReplyTarget = m_events.at(row).replyToEventId;
     m_events[row] = newEvent;
     noteSenderProfile(newEvent);
     invalidateRowIndex();
     forgetRenderedHtml(oldEventId);
     forgetRenderedHtml(newEvent.eventId);
     rebuildThreadReplyIndex();
-    rebuildReplyIndex();
-    notifyReplyCountsChanged();
-    refreshReplyCountFor(oldReplyTarget);
-    refreshReplyCountFor(newEvent.replyToEventId);
+    updateReplyIndexForRowChange(replyBefore, m_events.at(row));
     const auto idx = index(row);
     Q_EMIT dataChanged(idx, idx);
     announceReceiptHost(row, receiptsBefore, hostedBefore != rowHostsReceipts(row),
@@ -2437,8 +2478,6 @@ void TimelineModel::onEventEdited(const QString &roomId, const QString &eventId)
     invalidateReceiptIndex();
     forgetRenderedHtml(eventId);
     rebuildThreadReplyIndex();
-    rebuildReplyIndex();
-    notifyReplyCountsChanged();
     const auto idx = index(row);
     Q_EMIT dataChanged(idx, idx, { BodyRole, FormattedBodyRole,
                                    MessageSegmentsRole, EditedRole });
@@ -2526,17 +2565,15 @@ void TimelineModel::onEventRedacted(const QString &roomId, const QString &eventI
         return;
     const int row = rowForEventId(eventId);
     if (row < 0) return;
-    const QString replyTarget = m_events[row].replyToEventId;
+    const TimelineEvent replyBefore = m_events[row];
     m_events[row].redacted = true;
     m_events[row].body.clear();
     m_imageGridDirty = true;
     forgetRenderedHtml(eventId);
-    rebuildReplyIndex();
+    updateReplyIndexForRowChange(replyBefore, m_events[row]);
     const auto idx = index(row);
     Q_EMIT dataChanged(idx, idx, { BodyRole, RedactedRole, ReactionsRole });
     emitPresentationGroupingChanged(row - 1, row + 1);
-    notifyReplyCountsChanged();
-    refreshReplyCountFor(replyTarget);
 }
 
 void TimelineModel::onReactionsChanged(const QString &roomId, const QString &eventId)
@@ -2680,37 +2717,33 @@ void TimelineModel::onEventChangedAt(const QString &roomId, int index,
         m_events.at(index).isVirtual() != event.isVirtual();
     const bool callnessChanged =
         isCallEventRow(m_events.at(index)) != isCallEventRow(event);
-    const QString oldReplyTarget = m_events.at(index).replyToEventId;
-    forgetRenderedHtml(m_events.at(index).eventId);
+    const TimelineEvent replyBefore = m_events.at(index);
+    forgetRenderedHtml(replyBefore.eventId);
     forgetRenderedHtml(event.eventId);
     const bool hostedBefore = rowHostsReceipts(index);
     // matrix-sdk drops the thread summary when it redacts a root in place.
     const bool keepThread = event.redacted && !event.isThreadRoot
         && m_events.at(index).isThreadRoot
         && m_events.at(index).eventId == event.eventId;
-    const TimelineEvent before = keepThread ? m_events.at(index) : TimelineEvent{};
     m_events[index] = event;
     if (keepThread) {
         auto &kept = m_events[index];
         kept.isThreadRoot = true;
-        kept.threadReplyCount = before.threadReplyCount;
-        kept.threadLatestPreview = before.threadLatestPreview;
-        kept.threadLatestKind = before.threadLatestKind;
-        kept.threadLatestSender = before.threadLatestSender;
-        kept.threadLatestSenderDisplayName = before.threadLatestSenderDisplayName;
-        kept.threadLatestSenderAvatarUrl = before.threadLatestSenderAvatarUrl;
-        kept.threadLatestTimestamp = before.threadLatestTimestamp;
-        kept.threadUnread = before.threadUnread;
+        kept.threadReplyCount = replyBefore.threadReplyCount;
+        kept.threadLatestPreview = replyBefore.threadLatestPreview;
+        kept.threadLatestKind = replyBefore.threadLatestKind;
+        kept.threadLatestSender = replyBefore.threadLatestSender;
+        kept.threadLatestSenderDisplayName = replyBefore.threadLatestSenderDisplayName;
+        kept.threadLatestSenderAvatarUrl = replyBefore.threadLatestSenderAvatarUrl;
+        kept.threadLatestTimestamp = replyBefore.threadLatestTimestamp;
+        kept.threadUnread = replyBefore.threadUnread;
     }
     noteSenderProfile(event);
     invalidateRowIndex();
     invalidateReceiptIndex();
     if (threadIndexChanged)
         rebuildThreadReplyIndex();
-    rebuildReplyIndex();
-    notifyReplyCountsChanged();
-    refreshReplyCountFor(oldReplyTarget);
-    refreshReplyCountFor(event.replyToEventId);
+    updateReplyIndexForRowChange(replyBefore, m_events.at(index));
     const auto idx = this->index(index);
     Q_EMIT dataChanged(idx, idx);
     announceReceiptHost(index, receiptsBefore, hostedBefore != rowHostsReceipts(index),
