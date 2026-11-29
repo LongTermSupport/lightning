@@ -25,11 +25,7 @@ public:
         bool operator==(const Tab &) const = default;
     };
 
-    struct LoadResult {
-        WorkspaceState state;
-        bool usable = false;
-        bool newer = false;
-    };
+    struct LoadResult;
 
     int count() const { return int(m_tabs.size()); }
     bool isEmpty() const { return m_tabs.isEmpty(); }
@@ -66,6 +62,12 @@ private:
 
     QList<Tab> m_tabs;
     int m_active = -1;
+};
+
+struct WorkspaceState::LoadResult {
+    WorkspaceState state;
+    bool usable = false;
+    bool newer = false;
 };
 
 }
