@@ -3912,6 +3912,23 @@ mod tests {
     }
 
     #[test]
+    fn a_rejected_refresh_does_not_drop_the_repair_completion() {
+        let operations = Mutex::new(MembershipOperations::default());
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let key = "room\u{1f}device";
+        assert!(accept_membership_operation(
+            &operations, key, 66, MembershipWrite::Fresh));
+        assert!(!accept_membership_operation(
+            &operations, key, 67, MembershipWrite::Refresh));
+        enqueue_membership_result(&operations, &events, key, 66,
+                                  json!({ "op_id": 66 }));
+        assert_eq!(
+            events.lock().unwrap().len(), 1,
+            "the refused refresh swallowed the accepted repair's completion"
+        );
+    }
+
+    #[test]
     fn a_leave_supersedes_an_accepted_fresh_repair() {
         let mut operations = MembershipOperations::default();
         let key = "room\u{1f}device";
