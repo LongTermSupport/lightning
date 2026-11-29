@@ -297,7 +297,7 @@ impl StickyStore {
         if self.seen.contains_key(&meta.event_id) || self.candidates.contains_key(&meta.event_id) {
             return StickyIngest::Duplicate;
         }
-        if self.redactions.contains_key(&meta.event_id) {
+        if self.redaction_applies(&meta.room_id, &meta.event_id) {
             return StickyIngest::Redacted;
         }
         if self.candidates.len() >= MAX_STICKY_CANDIDATES {
@@ -339,9 +339,6 @@ impl StickyStore {
             return StickyIngest::Retired;
         }
         let Some(candidate) = self.candidates.remove(event_id) else {
-            if self.redactions.contains_key(event_id) {
-                return StickyIngest::Redacted;
-            }
             if self.seen.contains_key(event_id) {
                 return StickyIngest::Expired;
             }
@@ -350,10 +347,10 @@ impl StickyStore {
         if candidate.generation != self.generation {
             return StickyIngest::Retired;
         }
-        if self.redactions.contains_key(event_id) {
+        let meta = candidate.meta();
+        if self.redaction_applies(&meta.room_id, event_id) {
             return StickyIngest::Redacted;
         }
-        let meta = candidate.meta();
         self.ingest(
             meta,
             content,
@@ -376,7 +373,7 @@ impl StickyStore {
         let Some(meta) = input.meta() else {
             return StickyIngest::Ignored;
         };
-        if self.redactions.contains_key(&meta.event_id) {
+        if self.redaction_applies(&meta.room_id, &meta.event_id) {
             return StickyIngest::Redacted;
         }
         if self.seen.contains_key(&meta.event_id) {
@@ -431,6 +428,9 @@ impl StickyStore {
             self.incomplete = true;
             return StickyIngest::Incomplete;
         };
+        if seen.room_id != room_id {
+            return StickyIngest::Ignored;
+        }
         let removed = seen.key.as_ref().is_some_and(|key| {
             self.members
                 .get(key)
@@ -465,6 +465,12 @@ impl StickyStore {
 
     pub(crate) fn is_incomplete(&self) -> bool {
         self.incomplete
+    }
+
+    fn redaction_applies(&self, room_id: &str, event_id: &str) -> bool {
+        self.redactions
+            .get(event_id)
+            .is_some_and(|redaction| redaction.room_id == room_id)
     }
 
     fn clear(&mut self) {
@@ -1061,6 +1067,14 @@ mod tests {
             StickyIngest::Redacted
         );
         assert!(store.view(2).members.is_empty());
+    }
+
+    #[test]
+    fn redaction_only_affects_its_room() {
+        let mut store = StickyStore::new(1);
+        join(&mut store, "!r:x", "$a", "m1", "D", 10_000, 0, 1, 1);
+        assert_eq!(store.redact(1, "!other:x", "$a", 2), StickyIngest::Ignored);
+        assert_eq!(store.view(2).members.len(), 1);
     }
 
     #[test]
