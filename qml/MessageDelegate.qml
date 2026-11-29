@@ -7869,6 +7869,7 @@ Item {
 
             Loader {
                 id: votersLoader
+                objectName: "pollVotersLoader"
                 active: false
                 sourceComponent: Component {
                     Popup {

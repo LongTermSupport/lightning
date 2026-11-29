@@ -341,6 +341,8 @@ public:
     void changeEventAtForTest(const QString &roomId, int index,
                               const TimelineEvent &event);
     void appendEventForTest(const QString &roomId, const TimelineEvent &event);
+    void appendEventPreservingIdForTest(const QString &roomId,
+                                        const TimelineEvent &event);
     void addRoomForTest(const RoomInfo &room) { m_rooms.append(room); Q_EMIT roomsChanged(); }
     void setCurrentUserIdForTest(const QString &userId) { m_userId = userId; }
     int pollEndsForTest() const { return m_pollEnds; }

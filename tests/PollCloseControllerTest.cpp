@@ -137,7 +137,7 @@ private Q_SLOTS:
         TimelineEvent echo = pollEvent();
         echo.eventId.clear();
         m_client->resetTimelineForTest(kRoom, {}, 0);
-        m_client->appendEventForTest(kRoom, echo);
+        m_client->appendEventPreservingIdForTest(kRoom, echo);
         m_client->changeEventAtForTest(kRoom, 0, pollEvent());
         QCOMPARE(m_close->entries().size(), 1);
         QCOMPARE(m_close->closeAt(kRoom, kEvent), m_now + 1000);
@@ -194,13 +194,13 @@ private Q_SLOTS:
         m_client->resetTimelineForTest(kRoom, {}, 0);
         TimelineEvent echo = pollEvent();
         echo.eventId.clear();
-        m_client->appendEventForTest(kRoom, echo);
+        m_client->appendEventPreservingIdForTest(kRoom, echo);
         TimelineEvent first = pollEvent();
         first.eventId = QStringLiteral("$first:test.local");
         m_client->changeEventAtForTest(kRoom, 0, first);
         TimelineEvent echo2 = pollEvent();
         echo2.eventId.clear();
-        m_client->appendEventForTest(kRoom, echo2);
+        m_client->appendEventPreservingIdForTest(kRoom, echo2);
         TimelineEvent second = pollEvent();
         second.eventId = QStringLiteral("$second:test.local");
         m_client->changeEventAtForTest(kRoom, 1, second);
@@ -222,7 +222,7 @@ private Q_SLOTS:
         echo.eventId.clear();
         echo.sender = bob;
         m_client->resetTimelineForTest(kRoom, {}, 0);
-        m_client->appendEventForTest(kRoom, echo);
+        m_client->appendEventPreservingIdForTest(kRoom, echo);
         TimelineEvent done = pollEvent();
         done.sender = bob;
         m_client->changeEventAtForTest(kRoom, 0, done);
@@ -255,7 +255,7 @@ private Q_SLOTS:
         TimelineEvent echo = pollEvent();
         echo.eventId.clear();
         m_client->resetTimelineForTest(kRoom, {}, 0);
-        m_client->appendEventForTest(kRoom, echo);
+        m_client->appendEventPreservingIdForTest(kRoom, echo);
         m_client->changeEventAtForTest(kRoom, 0, pollEvent());
         QCOMPARE(m_close->entries().size(), 1);
         m_close->checkNowForTest();

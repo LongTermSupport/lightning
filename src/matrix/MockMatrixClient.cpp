@@ -3103,6 +3103,15 @@ void MockMatrixClient::changeEventAtForTest(const QString &roomId, int index,
     Q_EMIT eventChangedAt(roomId, index, stamped);
 }
 
+void MockMatrixClient::appendEventPreservingIdForTest(
+    const QString &roomId, const TimelineEvent &event)
+{
+    TimelineEvent stamped = event;
+    stamped.roomId = roomId;
+    m_timelines[roomId].append(stamped);
+    Q_EMIT eventAppended(roomId, stamped);
+}
+
 void MockMatrixClient::appendEventForTest(const QString &roomId,
                                           const TimelineEvent &event)
 {

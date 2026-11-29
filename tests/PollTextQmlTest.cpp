@@ -483,8 +483,10 @@ private Q_SLOTS:
         QVERIFY(who && who->isVisible());
         QVERIFY(QMetaObject::invokeMethod(card, "showVoters"));
         settle();
-        QObject *popup = window.findChild<QObject *>(QStringLiteral("pollVotersPopup"));
-        QVERIFY2(popup, "Who voted did not open its lazy popup");
+        QQuickItem *votersLoader = findVisual(root, QStringLiteral("pollVotersLoader"));
+        QVERIFY2(votersLoader, "no lazy voters loader");
+        QObject *popup = votersLoader->property("item").value<QObject *>();
+        QVERIFY2(popup, "Who voted did not load its lazy popup");
         QVERIFY(popup->property("visible").toBool());
 
         QVariant answer = answers.at(0);

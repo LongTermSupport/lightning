@@ -1883,6 +1883,13 @@ impl TimelineRegistry {
         thread_root_id: &str,
         poll_id: &str,
     ) -> Result<String, String> {
+        if !thread_root_id.is_empty() {
+            let thread = self.active_thread.lock().map_err(|_| "thread lock".to_owned())?;
+            let Some(thread) = thread.as_ref() else { return Ok("{}".to_owned()) };
+            if thread.room_id != room_id || thread.root_event_id != thread_root_id {
+                return Ok("{}".to_owned());
+            }
+        }
         if let Ok(map) = self.stable_poll_tallies.lock() {
             if let Some(tally) = map.get(poll_id) {
                 return serde_json::to_string(&tally.votes)
@@ -10452,7 +10459,7 @@ mod thread_utd_tests {
     use matrix_sdk_base::RequestedRequiredStates;
     use matrix_sdk_ui::timeline::{TimelineBuilder, TimelineFocus};
     use serde_json::{json, Value};
-    use std::collections::VecDeque;
+    use std::collections::{HashMap, VecDeque};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
@@ -11138,7 +11145,7 @@ mod hidden_event_tests {
     use matrix_sdk_base::RequestedRequiredStates;
     use matrix_sdk_ui::timeline::{Timeline, TimelineBuilder, TimelineFocus};
     use serde_json::{json, Value};
-    use std::collections::VecDeque;
+    use std::collections::{HashMap, VecDeque};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -11321,6 +11328,13 @@ mod hidden_event_tests {
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
+            assert!(
+                timeline.items().await.iter().any(|item| {
+                    item.as_event().and_then(|e| e.event_id())
+                        .map(|id| id.as_str() == poll_id).unwrap_or(false)
+                }),
+                "the thread timeline did not contain the poll"
+            );
             timeline
         });
         let registry = Arc::new(TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new()))));
@@ -11334,11 +11348,22 @@ mod hidden_event_tests {
             reached_start: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             clear_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         });
+        if let Ok(mut map) = registry.stable_poll_tallies.lock() {
+            let mut votes = HashMap::new();
+            votes.insert("a".to_owned(), vec!["@bob:hidden.example".to_owned()]);
+            map.insert("$tpoll:localhost".to_owned(),
+                       crate::stablepoll::Tally { votes, ended: false });
+        }
         let voters = registry
             .poll_voters(&runtime, "!threadpoll:localhost", ROOT, "$tpoll:localhost")
             .expect("voters");
         let value: Value = serde_json::from_str(&voters).expect("json");
         assert_eq!(value["a"], json!(["@bob:hidden.example"]));
+        let wrong = registry
+            .poll_voters(&runtime, "!threadpoll:localhost", "$other:localhost",
+                         "$tpoll:localhost")
+            .expect("wrong root");
+        assert_eq!(wrong, "{}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

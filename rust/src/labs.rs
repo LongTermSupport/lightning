@@ -683,6 +683,7 @@ const CLASSES: &[(&str, EventClass)] = {
         ("scheduled_send_result", UiOnly),
         ("scheduled_media_prepared", UiOnly),
         ("scheduled_update_result", UiOnly),
+        ("poll_end_background_result", UiOnly),
         ("search_index_all", UiOnly),
         ("search_index_deepened", UiOnly),
         ("room_search_coverage", UiOnly),
