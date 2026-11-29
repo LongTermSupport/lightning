@@ -161,18 +161,8 @@ async fn a_recoverable_send_error_keeps_the_request_and_retries_the_same_transac
     let (_client, room) = room_with_echoes(&server, room_id!("!recoverable:localhost")).await;
     let queue = room.send_queue();
     queue.set_enabled(false);
-    // The queue's own RequestConfig::short_retry() spends several attempts.
-    server
-        .mock_room_send()
-        .error500()
-        .up_to_n_times(4)
-        .mount()
-        .await;
-    server
-        .mock_room_send()
-        .ok(event_id!("$retried"))
-        .mount()
-        .await;
+    // Scoped so the success reply cannot exist until the error is observed.
+    let failure = server.mock_room_send().error500().mount_as_scoped().await;
 
     let (_, mut updates) = queue.subscribe().await.unwrap();
     queue
@@ -182,37 +172,27 @@ async fn a_recoverable_send_error_keeps_the_request_and_retries_the_same_transac
     let (txn, _handle) = wait_for_new_event(&mut updates, Duration::from_secs(10)).await;
     queue.set_enabled(true);
 
-    let deadline = Instant::now() + Duration::from_secs(25);
-    let (sent_txn, event_id) = loop {
-        match tokio::time::timeout_at(deadline, updates.recv()).await {
-            Ok(Ok(RoomSendQueueUpdate::SendError {
-                transaction_id,
-                is_recoverable,
-                ..
-            })) => {
-                assert_eq!(transaction_id, txn, "a send error names another request");
-                assert!(is_recoverable, "a 5xx send error was reported as terminal");
-                let echoes = snapshot(&queue).await;
-                let echo = echoes
-                    .iter()
-                    .find(|echo| echo.transaction_id == txn)
-                    .expect("a recoverable failure removed the request");
-                assert!(
-                    wedge_of(echo).is_none(),
-                    "a recoverable failure wedged the request"
-                );
-                queue.set_enabled(true);
-            }
-            Ok(Ok(RoomSendQueueUpdate::SentEvent {
-                transaction_id,
-                event_id,
-            })) => {
-                break (transaction_id, event_id.to_string());
-            }
-            Ok(Ok(_)) | Ok(Err(RecvError::Lagged(_))) => {}
-            Ok(Err(RecvError::Closed)) | Err(_) => panic!("the retried request was never sent"),
-        }
-    };
+    let (error_txn, is_recoverable) = wait_for_error(&mut updates, Duration::from_secs(25)).await;
+    assert_eq!(error_txn, txn, "the send error names another request");
+    assert!(is_recoverable, "a 5xx send error was reported as terminal");
+    let echoes = snapshot(&queue).await;
+    let echo = echoes
+        .iter()
+        .find(|echo| echo.transaction_id == txn)
+        .expect("a recoverable failure removed the request");
+    assert!(
+        wedge_of(echo).is_none(),
+        "a recoverable failure wedged the request"
+    );
+
+    drop(failure);
+    server
+        .mock_room_send()
+        .ok(event_id!("$retried"))
+        .mount()
+        .await;
+    queue.set_enabled(true);
+    let (sent_txn, event_id) = wait_for_sent(&mut updates, Duration::from_secs(25)).await;
     assert_eq!(sent_txn, txn, "the retry used a new transaction id");
     assert_eq!(event_id, "$retried");
 
@@ -422,51 +402,50 @@ impl Drop for StoreDir {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_restarted_client_respawns_the_persisted_request() {
-    let server = MatrixMockServer::new().await;
-    let store = StoreDir::new("respawn");
-    let rid = room_id!("!restart:localhost");
-
-    let txn = {
-        let path = store.0.clone();
-        let client = server
-            .client_builder()
-            .on_builder(move |builder| builder.sqlite_store(&path, None))
-            .build()
-            .await;
-        let room = server.sync_joined_room(&client, rid).await;
-        server.mock_room_state_encryption().plain().mount().await;
-        let queue = room.send_queue();
-        queue.set_enabled(false);
-        queue
-            .send(RoomMessageEventContent::text_plain("survives").into())
-            .await
-            .unwrap();
-        let txn = snapshot(&queue).await[0].transaction_id.clone();
-        drop(room);
-        txn
-    };
-    tokio::time::sleep(Duration::from_millis(100)).await;
-
+async fn persist_request(
+    server: &MatrixMockServer,
+    store: &StoreDir,
+    rid: &RoomId,
+) -> OwnedTransactionId {
     let path = store.0.clone();
     let client = server
         .client_builder()
         .on_builder(move |builder| builder.sqlite_store(&path, None))
         .build()
         .await;
+    let room = server.sync_joined_room(&client, rid).await;
+    server.mock_room_state_encryption().plain().mount().await;
+    let queue = room.send_queue();
+    queue.set_enabled(false);
+    queue
+        .send(RoomMessageEventContent::text_plain("survives").into())
+        .await
+        .unwrap();
+    let txn = snapshot(&queue).await[0].transaction_id.clone();
+    drop(room);
+    txn
+}
+
+async fn reopened_client(server: &MatrixMockServer, store: &StoreDir) -> Client {
+    let path = store.0.clone();
     server
-        .mock_room_send()
-        .ok_with_delay(event_id!("$respawned"), Duration::from_secs(5))
-        .mount()
-        .await;
-    let mut updates = client.send_queue().subscribe();
+        .client_builder()
+        .on_builder(move |builder| builder.sqlite_store(&path, None))
+        .build()
+        .await
+}
 
-    client
-        .send_queue()
-        .respawn_tasks_for_rooms_with_unsent_requests()
-        .await;
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restarted_client_sees_the_persisted_request() {
+    let server = MatrixMockServer::new().await;
+    let store = StoreDir::new("persisted");
+    let rid = room_id!("!persisted:localhost");
+    let txn = persist_request(&server, &store, rid).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
 
+    let client = reopened_client(&server, &store).await;
+    // Keep the queue disabled so reading the snapshot cannot start a send.
+    client.send_queue().set_enabled(false);
     let echoes = client
         .send_queue()
         .local_echoes()
@@ -476,27 +455,55 @@ async fn a_restarted_client_respawns_the_persisted_request() {
         .get(rid)
         .and_then(|room| room.iter().find(|echo| echo.transaction_id == txn))
         .expect("the restarted client does not see the persisted request");
+    assert_eq!(echo.transaction_id, txn);
     assert!(
         wedge_of(echo).is_none(),
         "the persisted request came back wedged"
     );
+    assert!(
+        send_paths(&server).await.is_empty(),
+        "reading the persisted request sent it"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restarted_client_respawns_the_persisted_request() {
+    let server = MatrixMockServer::new().await;
+    let store = StoreDir::new("respawn");
+    let rid = room_id!("!restart:localhost");
+    let txn = persist_request(&server, &store, rid).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let client = reopened_client(&server, &store).await;
+    server
+        .mock_room_send()
+        .ok_with_delay(event_id!("$respawned"), Duration::from_secs(5))
+        .mount()
+        .await;
+    // Nothing else opens the room queue: only the startup respawn may.
+    let mut updates = client.send_queue().subscribe();
+    client
+        .send_queue()
+        .respawn_tasks_for_rooms_with_unsent_requests()
+        .await;
 
     let deadline = Instant::now() + Duration::from_secs(20);
-    let (sent_txn, event_id) = loop {
+    let event_id = loop {
         match tokio::time::timeout_at(deadline, updates.recv()).await {
             Ok(Ok(matrix_sdk::send_queue::SendQueueUpdate {
+                room_id,
                 update:
                     RoomSendQueueUpdate::SentEvent {
                         transaction_id,
                         event_id,
                     },
-                ..
-            })) => break (transaction_id, event_id.to_string()),
+            })) if room_id.as_ref() == rid && transaction_id == txn => {
+                break event_id.to_string();
+            }
             Ok(Ok(_)) | Ok(Err(RecvError::Lagged(_))) => continue,
             Ok(Err(RecvError::Closed)) | Err(_) => panic!("the respawned request was never sent"),
         }
     };
-    assert_eq!(sent_txn, txn, "the respawn used a new transaction id");
     assert_eq!(event_id, "$respawned");
     let paths = send_paths(&server).await;
     assert_eq!(

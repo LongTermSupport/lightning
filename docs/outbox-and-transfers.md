@@ -20,6 +20,9 @@ per-room updates (`NewLocalEvent`, `ReplacedLocalEvent`,
 `CancelledLocalEvent`, `SendError`, `RetryEvent`, `SentEvent`). Take the
 subscription before reading the snapshot, or an update can fall between them.
 `SendQueue::local_echoes()` returns `Result<BTreeMap<RoomId, Vec<LocalEcho>>>`.
+It also instantiates a send queue for every room with unsent requests
+(`for_room`), and a room queue spawned while the queue is enabled starts
+sending: a global snapshot is not side-effect free.
 
 **Empty is not healthy.** `local_echoes()` (and the startup respawn) swallow a
 storage error while loading room ids and substitute an empty list:
@@ -53,12 +56,17 @@ as `LocalEchoContent::Event { send_error: Some(..) }`; the queue skips it.
 `SendHandle::unwedge()` clears the wedge and wakes the queue, but the room
 queue must also be re-enabled or the wake is lost.
 
-**Abort and un-wedge.** `SendHandle::abort()` returns `true` and removes an
-unsent request. For a request already in flight it also returns `true`, but by
-queueing a redaction that runs after the send; Lightning's `cancel_unsent`
-removes that dependent redaction and reports "too late" instead. After
-`SentEvent` the request is gone and `abort()` returns `false`. Aborting a sent
-event must never silently become a redaction.
+**Abort and un-wedge.** `SendHandle::abort()` on a still-unsent request removes
+it from the store and returns `true`. On a request already in flight,
+`cancel_event` does not remove it: it stores a dependent `RedactEvent` and
+returns `true`, so the redaction is sent after the event if the send succeeds.
+Lightning's `cancel_unsent` deletes that dependent request and reports
+`TooLate(event_id)` instead of redacting. If the in-flight send turns out to
+have failed, `cancel_unsent` retries `abort()` and reports `Aborted` or
+`TooLate(None)`; a lagged or closed update channel reports `TooLate(None)`,
+which is an unknown outcome. After `SentEvent` the request is gone and
+`abort()` returns `false`. Aborting a sent event must never silently become a
+redaction.
 
 **Send routes.** Reaching the queue today:
 
