@@ -2608,10 +2608,18 @@ Item {
         QQmlComponent component(d.engine.get());
         component.setData(R"QML(
 import QtQuick
+import MatrixClient
 Item {
     id: view
     property int openCalls: 0
-    function openImage(mediaKey, httpUrl) { openCalls++ }
+    readonly property bool isOpen: viewer.opened
+    readonly property string currentKey:
+        viewer.current ? (viewer.current.mediaKey || "") : ""
+    function openImage(mediaKey, httpUrl) {
+        openCalls++
+        viewer.openFor(mediaKey, httpUrl)
+    }
+    ImageViewerOverlay { id: viewer }
 }
 )QML", QUrl());
         QObject *view = component.create();
@@ -2638,14 +2646,25 @@ Item {
         QTRY_VERIFY2((hiddenPlaceholder = second->findChild<QQuickItem *>(
                           QStringLiteral("mediaHiddenPlaceholder"))),
                      "a hidden tile offers no reveal control");
-        QQuickItem *reveal = hiddenPlaceholder->parentItem();
-        QVERIFY(reveal && reveal->activeFocusOnTab());
+        QQuickItem *reveal = hiddenPlaceholder;
+        while (reveal && !reveal->activeFocusOnTab())
+            reveal = reveal->parentItem();
+        QVERIFY2(reveal, "the reveal control is not a Tab stop");
         reveal->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY(reveal->hasActiveFocus());
         QTest::keyClick(d.window.get(), Qt::Key_Return);
         QTRY_VERIFY(!controller.mediaVisibility()->isHidden(
             QStringLiteral("$second")));
-        QCOMPARE(view->property("openCalls").toInt(), 0);
+
+        QTRY_VERIFY2(second->activeFocusOnTab(),
+                     "a revealed tile did not become a Tab stop");
+        second->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(second->hasActiveFocus());
+        QTest::keyClick(d.window.get(), Qt::Key_Return);
+        QTRY_COMPARE(view->property("openCalls").toInt(), 1);
+        QTRY_VERIFY(view->property("isOpen").toBool());
+        QCOMPARE(view->property("currentKey").toString(),
+                 QStringLiteral("$second"));
         QCOMPARE(d.warnings, QStringList{});
     }
 
