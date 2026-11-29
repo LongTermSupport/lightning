@@ -153,6 +153,9 @@ class QWindow;
 class ReverseListProxyModel;
 class SecretStore;
 
+class PaneManager;
+class WorkspaceController;
+
 class AppController : public QObject
 {
     Q_OBJECT
@@ -317,6 +320,8 @@ class AppController : public QObject
     Q_PROPERTY(SpaceChannelModel* spaceChannels READ spaceChannels CONSTANT)
     Q_PROPERTY(WidgetController* widgets READ widgets CONSTANT)
     Q_PROPERTY(QuickSwitcherModel* quickSwitcher READ quickSwitcher CONSTANT)
+    Q_PROPERTY(PaneManager* panes READ panes CONSTANT)
+    Q_PROPERTY(WorkspaceController* workspaces READ workspaces CONSTANT)
     Q_PROPERTY(ConversationPane* focusedPane READ focusedPane
                    NOTIFY focusedPaneChanged)
     Q_PROPERTY(TimelineModel* timeline READ timeline
@@ -594,7 +599,11 @@ public:
     WidgetController *widgets() const { return m_widgets.get(); }
     QuickSwitcherModel *quickSwitcher() const;
     ConversationPane *primaryPane() const { return m_primaryPane.get(); }
-    ConversationPane *focusedPane() const { return m_primaryPane.get(); }
+    ConversationPane *focusedPane() const;
+    PaneManager *panes() const;
+    WorkspaceController *workspaces() const;
+    quint64 accountLifecycleGeneration() const
+    { return m_paneLifecycleGeneration; }
     TimelineModel *timeline() const { return focusedPane()->timeline(); }
     QAbstractItemModel *timelineView() const
     { return focusedPane()->timelineView(); }
@@ -1218,6 +1227,10 @@ private:
         const QString &roomId, const TimelineEvent &event,
         bool fromThread) const;
     int noticePreviewFor(const QString &roomId) const;
+    void applyFocusedPaneGlobals();
+    void onFocusedPaneChanged();
+    ConversationPane *createExtraPane(const QString &paneId);
+    void wireExtraPane(ConversationPane *pane);
     bool masterMuteIsOn() const;
     void resetSessionNotificationState();
     QSet<QString> m_memberHydratedRooms;
@@ -1238,6 +1251,7 @@ private:
     QString m_queuedSwitchTarget;
     QString m_adoptTarget;
     quint64 m_queuedSwitchEpoch = 0;
+    quint64 m_paneLifecycleGeneration = 0;
     bool m_keyringUnavailable = false;
     // An account whose removal was refused at sign-out; Try again must not
     // reopen it in place of the accounts the keyring hid.
@@ -1359,6 +1373,10 @@ private:
     // on destruction.
     std::unique_ptr<ScrollAnchorStore> m_primaryAnchorStore;
     std::unique_ptr<ConversationPane> m_primaryPane;
+    std::unique_ptr<PaneManager> m_panes;
+    std::unique_ptr<WorkspaceController> m_workspaces;
+    ConversationPane *m_lastFocusedPane = nullptr;
+    bool m_workspaceLoading = false;
     std::unique_ptr<DraftStore> m_draftStore;
     std::unique_ptr<EmojiCatalog> m_emojiCatalog;
     std::unique_ptr<NotificationManager> m_notifications;
