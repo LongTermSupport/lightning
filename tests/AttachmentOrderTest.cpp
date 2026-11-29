@@ -45,8 +45,11 @@ public:
         if (!capturePathBytes)
             return true;
         QFile file(path);
-        lastPathBytes =
-            file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        if (!file.open(QIODevice::ReadOnly)) {
+            lastPathBytes.clear();
+            return false;
+        }
+        lastPathBytes = file.readAll();
         recordBytes(lastPathBytes);
         return !lastPathBytes.isEmpty();
     }
