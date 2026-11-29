@@ -6210,6 +6210,7 @@ pub unsafe extern "C" fn mx_rust_poll_end_in_background(
             .end_poll_in_background(
                 &bridge.runtime, client, room_id, poll_start,
             )
+            .map(|_| String::new())
     })
 }
 

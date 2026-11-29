@@ -7319,15 +7319,25 @@ QVariantList AppController::pollVoters(const QString &roomId,
                                        const QString &threadRootId,
                                        const QString &pollEventId) const
 {
+    return pollVoterRows(m_client.get(), roomId, threadRootId, pollEventId);
+}
+
+QVariantList AppController::pollVoterRows(MatrixClient *client,
+                                          const QString &roomId,
+                                          const QString &threadRootId,
+                                          const QString &pollEventId)
+{
     QVariantList out;
-    if (!m_client || roomId.isEmpty() || pollEventId.isEmpty())
+    if (!client || roomId.isEmpty() || pollEventId.isEmpty())
         return out;
+    const QString lookup = threadRootId.isEmpty()
+        ? roomId : MatrixClient::threadTimelineId(roomId, threadRootId);
     QStringList order;
     QStringList texts;
     bool found = false;
     bool ended = false;
     bool disclosed = false;
-    for (const TimelineEvent &event : m_client->timeline(roomId)) {
+    for (const TimelineEvent &event : client->timeline(lookup)) {
         if (event.eventId != pollEventId || event.type != TimelineEvent::Poll)
             continue;
         found = true;
@@ -7341,7 +7351,7 @@ QVariantList AppController::pollVoters(const QString &roomId,
     }
     if (!found || !PollDecision::votersVisible(ended, disclosed))
         return out;
-    const QVariantMap byAnswer = m_client->pollVoters(roomId, threadRootId, pollEventId);
+    const QVariantMap byAnswer = client->pollVoters(roomId, threadRootId, pollEventId);
     if (order.isEmpty()) {
         order = byAnswer.keys();
         order.sort();
@@ -7354,7 +7364,7 @@ QVariantList AppController::pollVoters(const QString &roomId,
             const QString userId = value.toString();
             voters.append(QVariantMap{
                 {QStringLiteral("userId"), userId},
-                {QStringLiteral("name"), m_client->displayNameFor(roomId, userId)},
+                {QStringLiteral("name"), client->displayNameFor(roomId, userId)},
             });
         }
         out.append(QVariantMap{

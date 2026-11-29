@@ -497,6 +497,43 @@ private Q_SLOTS:
         QCOMPARE(title->property("text").toString(), QStringLiteral("When?"));
     }
 
+    void pollVotersReadsThreadPollsAndHidesRunningUndisclosed()
+    {
+        const QString room = QStringLiteral("!poll:mock.local");
+        const QString root = QStringLiteral("$root:mock.local");
+        const QString event = QStringLiteral("$poll:mock.local");
+        MockMatrixClient client;
+        TimelineEvent poll;
+        poll.eventId = event;
+        poll.roomId = room;
+        poll.sender = QStringLiteral("@alice:mock.local");
+        poll.type = TimelineEvent::Poll;
+        poll.pollKind = QStringLiteral("disclosed");
+        poll.pollEnded = false;
+        poll.pollQuestion = QStringLiteral("When?");
+        poll.pollAnswers.append({QStringLiteral("a"), QStringLiteral("A")});
+        poll.pollAnswers.append({QStringLiteral("b"), QStringLiteral("B")});
+        client.resetTimelineForTest(MatrixClient::threadTimelineId(room, root),
+                                    {poll}, 0);
+        client.setPollVotersForTest(
+            room, root, event,
+            QVariantMap{{QStringLiteral("a"), QStringList{QStringLiteral("@bob:test")}}});
+        const QVariantList rows = AppController::pollVoterRows(&client, room, root, event);
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(rows.first().toMap().value(QStringLiteral("voters")).toList().size(), 1);
+
+        poll.pollKind = QStringLiteral("undisclosed");
+        poll.pollEnded = false;
+        client.resetTimelineForTest(MatrixClient::threadTimelineId(room, root),
+                                    {poll}, 0);
+        QVERIFY(AppController::pollVoterRows(&client, room, root, event).isEmpty());
+
+        poll.pollEnded = true;
+        client.resetTimelineForTest(MatrixClient::threadTimelineId(room, root),
+                                    {poll}, 0);
+        QCOMPARE(AppController::pollVoterRows(&client, room, root, event).size(), 2);
+    }
+
     void aPollRowNeverRaisesALinkPreview()
     {
         struct PreviewClient : MockMatrixClient {

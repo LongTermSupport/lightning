@@ -59,6 +59,11 @@ public:
                        const QString &question, const QStringList &answers,
                        const QStringList &answerIds, bool undisclosed,
                        int maxSelections) override;
+    QVariantMap pollVoters(const QString &roomId, const QString &threadRootId,
+                           const QString &pollStartEventId) override;
+    void setPollVotersForTest(const QString &roomId, const QString &threadRootId,
+                              const QString &pollStartEventId,
+                              const QVariantMap &voters);
     void acceptInvite(const QString &roomId) override;
     void rejectInvite(const QString &roomId) override;
     void setRoomMarkedUnread(const QString &roomId, bool unread) override;
@@ -340,6 +345,7 @@ public:
     void setCurrentUserIdForTest(const QString &userId) { m_userId = userId; }
     int pollEndsForTest() const { return m_pollEnds; }
     int pollBackgroundEndsForTest() const { return m_pollBackgroundEnds; }
+    void setEndPollInBackgroundResultForTest(bool ok) { m_backgroundPollEndFails = !ok; }
     bool endPollInBackground(const QString &roomId,
                              const QString &pollStartEventId) override;
     void endPoll(const QString &roomId, const QString &threadRootId,
@@ -405,6 +411,8 @@ private:
     int m_pollCreates = 0;
     int m_pollEnds = 0;
     int m_pollBackgroundEnds = 0;
+    bool m_backgroundPollEndFails = false;
+    QHash<QString, QVariantMap> m_pollVotersForTest;
     QString m_lastPollThreadRoot;
     QString m_lastThreadSendBody;
     QString m_lastThreadSendReplyTo;

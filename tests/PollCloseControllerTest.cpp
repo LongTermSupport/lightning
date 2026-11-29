@@ -130,7 +130,8 @@ private Q_SLOTS:
         m_close->schedulePending(kRoom, QStringLiteral("When?"), m_now + 1000);
         TimelineEvent echo = pollEvent();
         echo.eventId.clear();
-        m_client->resetTimelineForTest(kRoom, {echo}, 0);
+        m_client->resetTimelineForTest(kRoom, {}, 0);
+        m_client->appendEventForTest(kRoom, echo);
         m_client->changeEventAtForTest(kRoom, 0, pollEvent());
         QCOMPARE(m_close->entries().size(), 1);
         QCOMPARE(m_close->closeAt(kRoom, kEvent), m_now + 1000);
@@ -174,6 +175,42 @@ private Q_SLOTS:
         m_client->appendEventForTest(kRoom, pollEvent(true));
         QVERIFY(m_close->entries().isEmpty());
         QCOMPARE(m_client->pollEndsForTest(), 0);
+        teardown();
+    }
+
+    void aRefusedBackgroundEndKeepsTheEntryAndRetries()
+    {
+        setup();
+        m_close->schedule(kRoom, kEvent, m_now - 1);
+        m_client->setEndPollInBackgroundResultForTest(false);
+        m_close->checkNowForTest();
+        QCOMPARE(m_client->pollBackgroundEndsForTest(), 0);
+        QCOMPARE(m_close->entries().size(), 1);
+        QVERIFY(!m_settings->pollCloseSchedule(kUser).isEmpty());
+        m_client->setEndPollInBackgroundResultForTest(true);
+        m_close->checkNowForTest();
+        QCOMPARE(m_client->pollBackgroundEndsForTest(), 1);
+        QVERIFY(m_close->entries().isEmpty());
+        teardown();
+    }
+
+    void aPendingCloseThatBecomesDueSendsOneEnd()
+    {
+        setup();
+        m_client->setCurrentUserIdForTest(kUser);
+        m_close->schedulePending(kRoom, QStringLiteral("When?"), m_now - 1);
+        TimelineEvent echo = pollEvent();
+        echo.eventId.clear();
+        m_client->resetTimelineForTest(kRoom, {}, 0);
+        m_client->appendEventForTest(kRoom, echo);
+        m_client->changeEventAtForTest(kRoom, 0, pollEvent());
+        QCOMPARE(m_close->entries().size(), 1);
+        m_close->checkNowForTest();
+        QCOMPARE(m_client->pollBackgroundEndsForTest(), 1);
+        QCOMPARE(m_client->pollEndsForTest(), 1);
+        QVERIFY(m_close->entries().isEmpty());
+        m_close->checkNowForTest();
+        QCOMPARE(m_client->pollEndsForTest(), 1);
         teardown();
     }
 

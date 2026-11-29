@@ -1819,7 +1819,8 @@ impl TimelineRegistry {
         let content = AnyMessageLikeEventContent::UnstablePollEnd(
             UnstablePollEndEventContent::new("The poll has ended.", poll_start),
         );
-        runtime.spawn(async move {
+        let lane = send_lane_key(&room_id, "");
+        self.spawn_ordered(runtime, lane, async move {
             let _ = room.send(content).await;
         });
         Ok(())
@@ -8515,6 +8516,7 @@ mod tests {
             "pub fn send_thread_text(",
             "pub fn send_thread_attachment(",
             "fn send_content_to_timeline(",
+            "pub fn end_poll_in_background(",
         ] {
             let body = source
                 .split(name)

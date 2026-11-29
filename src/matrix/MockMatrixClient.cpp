@@ -2850,9 +2850,31 @@ void MockMatrixClient::endPoll(const QString &roomId,
 bool MockMatrixClient::endPollInBackground(const QString &roomId,
                                            const QString &pollStartEventId)
 {
+    if (m_backgroundPollEndFails)
+        return false;
     ++m_pollBackgroundEnds;
     endPoll(roomId, QString(), pollStartEventId);
     return true;
+}
+
+QVariantMap MockMatrixClient::pollVoters(const QString &roomId,
+                                          const QString &threadRootId,
+                                          const QString &pollStartEventId)
+{
+    return m_pollVotersForTest.value(
+        roomId + QLatin1Char('\x1f') + threadRootId + QLatin1Char('\x1f')
+            + pollStartEventId);
+}
+
+void MockMatrixClient::setPollVotersForTest(const QString &roomId,
+                                            const QString &threadRootId,
+                                            const QString &pollStartEventId,
+                                            const QVariantMap &voters)
+{
+    m_pollVotersForTest.insert(
+        roomId + QLatin1Char('\x1f') + threadRootId + QLatin1Char('\x1f')
+            + pollStartEventId,
+        voters);
 }
 
 void MockMatrixClient::sendPollResponse(const QString &roomId,

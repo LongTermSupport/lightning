@@ -834,6 +834,10 @@ public:
     Q_INVOKABLE QVariantList pollVoters(const QString &roomId,
                                        const QString &threadRootId,
                                        const QString &pollEventId) const;
+    static QVariantList pollVoterRows(MatrixClient *client,
+                                      const QString &roomId,
+                                      const QString &threadRootId,
+                                      const QString &pollEventId);
     Q_INVOKABLE bool submitOwnDisplayName(const QString &name);
     Q_INVOKABLE bool clearOwnDisplayName();
     Q_INVOKABLE void dismissOwnDisplayNameError();
