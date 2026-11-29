@@ -1436,7 +1436,7 @@ int MediaBridge::heavyInflightCount() const
 bool MediaBridge::isInteractiveRequest(const Pending &request)
 {
     return !request.speculative
-        && (request.priority == 0 || request.priority == 2);
+        && (request.priority == 2 || request.saveRequest);
 }
 
 int MediaBridge::interactiveInflightCount() const
