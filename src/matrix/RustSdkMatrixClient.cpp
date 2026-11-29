@@ -13381,8 +13381,6 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
                   event.value(QStringLiteral("edit_unreadable")).toBool() },
                 { QStringLiteral("retryable"),
                   event.value(QStringLiteral("retryable")).toBool() },
-                { QStringLiteral("category"),
-                  event.value(QStringLiteral("category")).toString() },
             });
         return true;
     }

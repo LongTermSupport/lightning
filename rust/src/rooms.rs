@@ -114,11 +114,9 @@ pub(crate) fn classify_send_error(err: &matrix_sdk::Error) -> &'static str {
     }
 }
 
-/// Whether an event-source lookup may succeed on a retry. Only a transport
-/// failure or a rate limit is worth repeating; a refusal (not found,
-/// forbidden) is the event being gone or inaccessible, not a hiccup.
+/// A lookup is retryable unless the server definitely refused it.
 pub(crate) fn event_source_retryable(category: &str) -> bool {
-    matches!(category, "network" | "rate_limited")
+    !matches!(category, "not_found" | "forbidden")
 }
 
 pub(crate) fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
@@ -4627,7 +4625,6 @@ pub(crate) fn request_event_source(
                 enqueue(&events, json!({
                     "type": "event_source", "lifecycle": lifecycle, "op_id": op_id,
                     "room_id": room_id, "event_id": event_id, "ok": false,
-                    "category": category,
                     "retryable": event_source_retryable(category),
                 }));
                 return;
@@ -7289,14 +7286,15 @@ mod tests {
     }
 
     #[test]
-    fn only_a_transient_lookup_failure_offers_a_retry() {
+    fn only_a_definite_refusal_withholds_a_lookup_retry() {
         use matrix_sdk::ruma::api::error::ErrorKind;
         assert!(event_source_retryable(classify_send_error(&matrix_sdk::Error::Timeout)));
         assert!(event_source_retryable(
             classify_send_error(&send_error(429, ErrorKind::LimitExceeded(Default::default())))));
+        assert!(event_source_retryable(classify_send_error(&matrix_sdk::Error::InsufficientData)));
+        assert!(event_source_retryable(classify_send_error(&send_error(401, ErrorKind::Unknown))));
         assert!(!event_source_retryable(classify_send_error(&send_error(404, ErrorKind::NotFound))));
         assert!(!event_source_retryable(classify_send_error(&send_error(403, ErrorKind::Forbidden))));
-        assert!(!event_source_retryable(classify_send_error(&matrix_sdk::Error::InsufficientData)));
     }
 
     #[test]
