@@ -338,6 +338,8 @@ void PaneManager::applyWorkspace(const WorkspaceSet::Workspace &workspace)
             entry.pane = m_factory(record.id);
         if (!entry.pane)
             continue;
+        if (entry.pane != m_primary)
+            entry.pane->setParent(this);
         entry.id = record.id;
         entry.size = record.size;
         entry.threadRoot = record.thread;
@@ -540,6 +542,7 @@ QString PaneManager::paneLimitReason() const
 
 void PaneManager::clearForAccountSwitch()
 {
+    ConversationPane *oldFocused = focusedPane();
     releaseAllViews();
     for (Entry &entry : m_entries) {
         if (entry.pane && entry.pane->readReceipts()) {
@@ -572,5 +575,6 @@ void PaneManager::clearForAccountSwitch()
     for (ConversationPane *pane : std::as_const(extras))
         pane->deleteLater();
     Q_EMIT countChanged();
-    Q_EMIT focusedPaneChanged();
+    if (oldFocused != m_primary)
+        Q_EMIT focusedPaneChanged();
 }

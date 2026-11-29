@@ -481,6 +481,7 @@ void ThreadController::reopen()
         || m_rootEventId.isEmpty())
         return;
     setState(Opening);
+    m_client->closeThreadView(m_roomId, m_rootEventId);
     m_client->openThreadView(m_roomId, m_rootEventId);
 }
 

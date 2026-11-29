@@ -457,6 +457,13 @@ private Q_SLOTS:
 private:
     bool signIn(AppController &app, const QString &userId)
     {
+        if (!app.settings()->hasSavedAccount(userId)) {
+            const QString hs = userId == kBob ? kHsTwo : kHsOne;
+            const QString device = userId == kBob
+                ? QStringLiteral("BOBDEV") : QStringLiteral("ALICEDEV");
+            app.settings()->saveSession(hs, userId, device,
+                                        QStringLiteral("test-token"));
+        }
         app.switchToAccount(userId);
         if (!QTest::qWaitFor([&app, userId] {
                 return !app.accountSwitching()

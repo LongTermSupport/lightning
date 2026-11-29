@@ -7092,12 +7092,14 @@ void AppController::onLoginSucceeded()
     m_accounts->setActiveUser(uid);
     m_accounts->clearSessionRevoked(uid);
     m_restoreRoomId.clear();
+    ConversationPane *focusBeforeLoad = focusedPane();
     m_workspaceLoading = true;
     if (m_workspaces)
         m_workspaces->loadForAccount(uid);
     m_workspaceLoading = false;
     m_lastFocusedPane = focusedPane();
-    Q_EMIT focusedPaneChanged();
+    if (focusedPane() != focusBeforeLoad)
+        Q_EMIT focusedPaneChanged();
     if (!m_auth->lastSignInWasInteractive() && !m_screenshotDemo && m_settings
         && m_currentRoomId.isEmpty()) {
         const QString focused = m_workspaces ? m_workspaces->focusedRoom()
