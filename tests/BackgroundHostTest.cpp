@@ -84,6 +84,29 @@ QJsonObject timelineEvent(const QString &roomId, const QString &eventId, const Q
                      {QStringLiteral("sender_display_name"), QStringLiteral("Carol")}}}};
 }
 
+QJsonObject undecryptableEvent(const QString &roomId, const QString &eventId)
+{
+    QJsonObject payload =
+        timelineEvent(roomId, eventId, QStringLiteral("@carol:example.org"), true);
+    QJsonObject event = payload.value(QStringLiteral("event")).toObject();
+    event.insert(QStringLiteral("undecryptable"), true);
+    event.insert(QStringLiteral("body"), QString());
+    payload.insert(QStringLiteral("event"), event);
+    return payload;
+}
+
+QJsonObject decryptedEvent(const QString &roomId, const QString &eventId,
+                           const QString &body)
+{
+    QJsonObject payload =
+        timelineEvent(roomId, eventId, QStringLiteral("@carol:example.org"), true);
+    payload.insert(QStringLiteral("type"), QStringLiteral("event_decrypted"));
+    QJsonObject event = payload.value(QStringLiteral("event")).toObject();
+    event.insert(QStringLiteral("body"), body);
+    payload.insert(QStringLiteral("event"), event);
+    return payload;
+}
+
 }
 
 class BackgroundHostTest : public QObject
@@ -111,6 +134,11 @@ private Q_SLOTS:
     void aBackgroundEventFeedsTheUnifiedInboxUnderItsOwnAccount();
     void inboxEditsRequireTheOriginalRoomAndSender();
     void caughtUpHistoryReachesTheInboxOnlyWhileItsRoomIsUnread();
+    void twoAccountsInTheSameRoomRedactIndependently();
+    void aRetiredHostsLateEventCannotReachTheInbox();
+    void aLateDecryptionReplacesTheInboxPlaceholderInPlace();
+    void aLateDecryptionCannotRecreateARedactedInboxRow();
+    void aLateDecryptionCannotRecreateARowAfterItsRoomIsRead();
 
 private:
     std::unique_ptr<BackgroundSessionHost> makeHost(const QString &uid, const QString &label,
@@ -830,6 +858,152 @@ void BackgroundHostTest::caughtUpHistoryReachesTheInboxOnlyWhileItsRoomIsUnread(
     QCOMPARE(m_inbox->count(), 1);
     QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("eventId")).toString(),
              QStringLiteral("$missed"));
+}
+
+void BackgroundHostTest::twoAccountsInTheSameRoomRedactIndependently()
+{
+    m_activity->setActiveUserId(QStringLiteral("@carol:example.org"));
+    auto alice = makeHost(kAlice, QStringLiteral("Alice"));
+    auto bob = makeHost(kBob, QStringLiteral("Bob"));
+    m_activity->setLiveState(kAlice, AccountActivityModel::Running);
+    m_activity->setLiveState(kBob, AccountActivityModel::Running);
+    const QString room = QStringLiteral("!shared-inbox:example.org");
+    m_fake->pushEvent(handleOf(*alice),
+                      timelineEvent(room, QStringLiteral("$same"),
+                                    QStringLiteral("@carol:example.org"), true));
+    m_fake->pushEvent(handleOf(*bob),
+                      timelineEvent(room, QStringLiteral("$same"),
+                                    QStringLiteral("@carol:example.org"), true));
+    alice->drainOnce();
+    bob->drainOnce();
+    QCOMPARE(m_inbox->count(), 2);
+    m_fake->pushEvent(handleOf(*alice),
+                      QJsonObject{{QStringLiteral("type"), QStringLiteral("event_redacted")},
+                                  {QStringLiteral("room_id"), room},
+                                  {QStringLiteral("redacts"), QStringLiteral("$same")}});
+    alice->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("accountUserId")).toString(), kBob);
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$same"));
+    m_fake->pushEvent(handleOf(*bob),
+                      QJsonObject{{QStringLiteral("type"), QStringLiteral("event_redacted")},
+                                  {QStringLiteral("room_id"), room},
+                                  {QStringLiteral("redacts"), QStringLiteral("$same")}});
+    bob->drainOnce();
+    QCOMPARE(m_inbox->count(), 0);
+}
+
+void BackgroundHostTest::aRetiredHostsLateEventCannotReachTheInbox()
+{
+    m_settings->setActiveAccountUserId(kBob);
+    m_activity->setActiveUserId(kBob);
+    m_inbox->setEpochSource([](const QString &uid) {
+        return uid == kAlice ? quint64(2) : quint64(1);
+    });
+    const QString room = QStringLiteral("!epoch-inbox:example.org");
+    auto retired = makeHost(kAlice, QStringLiteral("Alice"));
+    m_activity->setLiveState(kAlice, AccountActivityModel::Running);
+    UnifiedInboxModel::Entry current;
+    current.accountUserId = kAlice;
+    current.accountLabel = QStringLiteral("Alice");
+    current.roomId = room;
+    current.eventId = QStringLiteral("$current");
+    current.timestampMs = 100;
+    QVERIFY(m_inbox->add(2, current));
+    m_fake->pushEvent(handleOf(*retired),
+                      timelineEvent(room, QStringLiteral("$late"),
+                                    QStringLiteral("@carol:example.org"), true));
+    QVERIFY(retired->drainOnce());
+    QCOMPARE(m_inbox->count(), 1);
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$current"));
+}
+
+void BackgroundHostTest::aLateDecryptionReplacesTheInboxPlaceholderInPlace()
+{
+    m_settings->setActiveAccountUserId(kBob);
+    m_activity->setActiveUserId(kBob);
+    auto host = makeHost(kAlice, QStringLiteral("Alice"));
+    m_activity->setLiveState(kAlice, AccountActivityModel::Running);
+    const QString room = QStringLiteral("!late-inbox:example.org");
+    m_fake->pushEvent(handleOf(*host), undecryptableEvent(room, QStringLiteral("$e")));
+    QJsonObject newer = timelineEvent(room, QStringLiteral("$newer"),
+                                      QStringLiteral("@carol:example.org"));
+    {
+        QJsonObject inner = newer.value(QStringLiteral("event")).toObject();
+        inner.insert(QStringLiteral("timestamp_ms"), 1760000003000.0);
+        newer.insert(QStringLiteral("event"), inner);
+    }
+    m_fake->pushEvent(handleOf(*host), newer);
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 2);
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$newer"));
+    QCOMPARE(m_inbox->entryAt(1).value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$e"));
+    QVERIFY(m_inbox->entryAt(1).value(QStringLiteral("undecryptable")).toBool());
+
+    m_fake->pushEvent(handleOf(*host),
+                      decryptedEvent(room, QStringLiteral("$e"),
+                                     QStringLiteral("decrypted body")));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 2);
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$newer"));
+    QCOMPARE(m_inbox->entryAt(1).value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$e"));
+    QCOMPARE(m_inbox->entryAt(1).value(QStringLiteral("undecryptable")).toBool(), false);
+    QCOMPARE(m_inbox->entryAt(1).value(QStringLiteral("preview")).toString(),
+             QStringLiteral("decrypted body"));
+}
+
+void BackgroundHostTest::aLateDecryptionCannotRecreateARedactedInboxRow()
+{
+    m_settings->setActiveAccountUserId(kBob);
+    m_activity->setActiveUserId(kBob);
+    auto host = makeHost(kAlice, QStringLiteral("Alice"));
+    m_activity->setLiveState(kAlice, AccountActivityModel::Running);
+    const QString room = QStringLiteral("!resurrect-inbox:example.org");
+    m_fake->pushEvent(handleOf(*host), undecryptableEvent(room, QStringLiteral("$e")));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+    m_fake->pushEvent(handleOf(*host),
+                      QJsonObject{{QStringLiteral("type"), QStringLiteral("event_redacted")},
+                                  {QStringLiteral("room_id"), room},
+                                  {QStringLiteral("redacts"), QStringLiteral("$e")}});
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 0);
+    m_fake->pushEvent(handleOf(*host),
+                      decryptedEvent(room, QStringLiteral("$e"),
+                                     QStringLiteral("decrypted body")));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 0);
+}
+
+void BackgroundHostTest::aLateDecryptionCannotRecreateARowAfterItsRoomIsRead()
+{
+    m_settings->setActiveAccountUserId(kBob);
+    m_activity->setActiveUserId(kBob);
+    auto host = makeHost(kAlice, QStringLiteral("Alice"));
+    m_activity->setLiveState(kAlice, AccountActivityModel::Running);
+    const QString room = QStringLiteral("!read-inbox:example.org");
+    m_fake->setCounts(handleOf(*host),
+                      QJsonArray{QJsonArray{room, 1, 0, kHasUnread | kEncryptionKnown}},
+                      0, true);
+    host->drainOnce();
+    m_fake->pushEvent(handleOf(*host), undecryptableEvent(room, QStringLiteral("$e")));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+    m_fake->setCounts(handleOf(*host),
+                      QJsonArray{QJsonArray{room, 0, 0, kEncryptionKnown}});
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 0);
+    m_fake->pushEvent(handleOf(*host),
+                      decryptedEvent(room, QStringLiteral("$e"),
+                                     QStringLiteral("decrypted body")));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 0);
 }
 
 QTEST_MAIN(BackgroundHostTest)

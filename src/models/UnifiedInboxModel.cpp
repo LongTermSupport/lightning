@@ -74,7 +74,8 @@ bool UnifiedInboxModel::accepts(const QString &uid, quint64 epoch) const
     return !m_epochOf || m_epochOf(uid) == epoch;
 }
 
-bool UnifiedInboxModel::add(quint64 epoch, const Entry &entry, const QString &replaces)
+bool UnifiedInboxModel::add(quint64 epoch, const Entry &entry, const QString &replaces,
+                            bool onlyIfPresent)
 {
     if (entry.roomId.isEmpty() || entry.eventId.isEmpty()
         || !accepts(entry.accountUserId, epoch))
@@ -105,6 +106,8 @@ bool UnifiedInboxModel::add(quint64 epoch, const Entry &entry, const QString &re
         Q_EMIT dataChanged(idx, idx);
         return true;
     }
+    if (onlyIfPresent)
+        return false;
     int at = 0;
     while (at < m_entries.size() && m_entries.at(at).timestampMs >= entry.timestampMs)
         ++at;

@@ -75,7 +75,10 @@ public:
 
     // A second copy of an event (its late decryption) replaces the first; an
     // edit updates its original's row only when the room and sender match.
-    bool add(quint64 epoch, const Entry &entry, const QString &replaces = {});
+    // onlyIfPresent refuses to insert: a decryption cannot recreate a row that
+    // was removed (redacted, or its room read) since the placeholder landed.
+    bool add(quint64 epoch, const Entry &entry, const QString &replaces = {},
+             bool onlyIfPresent = false);
     void dropAccount(const QString &uid);
     void dropRoom(const QString &uid, const QString &roomId);
     void dropRoomPlaceholder(const QString &uid, const QString &roomId, const QString &eventId);
