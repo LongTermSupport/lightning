@@ -6,6 +6,7 @@ import MatrixClient
 Dialog {
     id: root
     property bool lockPreserveDraft: false
+    property bool lockHidden: false
     objectName: "forwardMessageDialog"
     modal: true
     focus: true
@@ -32,6 +33,8 @@ Dialog {
         }
     }
     onClosed: {
+        if (lockHidden)
+            return
         root.searchText = ""
         if (app.forward.active)
             app.forward.cancel()

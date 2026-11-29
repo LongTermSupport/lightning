@@ -6,6 +6,7 @@ import MatrixClient
 Dialog {
     id: root
     property bool lockPreserveDraft: false
+    property bool lockHidden: false
     objectName: "uiaPromptDialog"
     modal: true
     Overlay.modal: Rectangle { color: AppTheme.modalScrim }
@@ -30,6 +31,8 @@ Dialog {
         }
     }
     onClosed: {
+        if (lockHidden)
+            return
         passwordField.text = ""
         if (app.uia.challengeActive)
             app.uia.cancel()

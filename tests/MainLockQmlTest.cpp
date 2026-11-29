@@ -15,6 +15,8 @@
 #include "app/AppLockController.h"
 #include "app/SettingsManager.h"
 #include "auth/AuthManager.h"
+#include "matrix/CallSignal.h"
+#include "matrix/MockMatrixClient.h"
 
 namespace {
 constexpr int kSignalTimeoutMs = 8000;
@@ -25,6 +27,23 @@ void settle()
         QCoreApplication::processEvents();
         QTest::qWait(20);
     }
+}
+
+CallSignal invite(const QString &callId)
+{
+    CallSignal signal;
+    signal.kind = CallSignal::Kind::Invite;
+    signal.roomId = QStringLiteral("!general:mock.local");
+    signal.eventId = QStringLiteral("$invite-") + callId;
+    signal.sender = QStringLiteral("@peer:mock.local");
+    signal.callId = callId;
+    signal.partyId = QStringLiteral("peer-party");
+    signal.lifetimeMs = 60000;
+    signal.originServerTs = QDateTime::currentMSecsSinceEpoch();
+    signal.version = QStringLiteral("1");
+    signal.sessionType = QStringLiteral("offer");
+    signal.hasDescription = true;
+    return signal;
 }
 
 }
@@ -203,6 +222,61 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(draft->property("visible").toBool(), 3000);
         QCOMPARE(draftText->property("text").toString(),
                  QStringLiteral("draft text"));
+    }
+
+    void theRealReportDialogKeepsItsDraftAcrossALock()
+    {
+        auto *moderation = m_controller->moderation();
+        QVERIFY(moderation);
+        QVERIFY(moderation->reportSupported());
+        moderation->beginReport(QStringLiteral("!report:mock.local"),
+                                QStringLiteral("$report-event"));
+        QTRY_VERIFY_WITH_TIMEOUT(moderation->reportPromptActive(), 3000);
+        auto *dialog = m_window->findChild<QObject *>(
+            QStringLiteral("reportMessageDialog"));
+        QVERIFY(dialog);
+        QTRY_VERIFY_WITH_TIMEOUT(dialog->property("visible").toBool(), 3000);
+        auto *reason = dialog->findChild<QQuickItem *>(
+            QStringLiteral("reportReasonField"));
+        QVERIFY(reason);
+        reason->setProperty("text", QStringLiteral("kept report reason"));
+        QCoreApplication::processEvents();
+
+        lockNow();
+        QTRY_VERIFY_WITH_TIMEOUT(!dialog->property("visible").toBool(), 3000);
+        QVERIFY(moderation->reportPromptActive());
+
+        unlockNow();
+        QTRY_VERIFY_WITH_TIMEOUT(dialog->property("visible").toBool(), 3000);
+        QCOMPARE(reason->property("text").toString(),
+                 QStringLiteral("kept report reason"));
+        QVERIFY(moderation->reportPromptActive());
+        moderation->cancelReport();
+        QTRY_VERIFY_WITH_TIMEOUT(!dialog->property("visible").toBool(), 3000);
+    }
+
+    void answeringALockedCallWaitsForUnlock()
+    {
+        auto *client = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(client);
+        auto *notifications = m_controller->notificationsForTest();
+        QVERIFY(notifications);
+        lockNow();
+        client->emitCallSignalForTest(invite(QStringLiteral("call-locked")));
+        QTRY_COMPARE_WITH_TIMEOUT(m_controller->calls()->state(),
+                                  CallController::State::Ringing, 3000);
+        QVERIFY2(!notifications->callAcceptOfferedForTest(),
+                 "a locked call card still offered Accept");
+
+        Q_EMIT notifications->callAcceptRequested(
+            QStringLiteral("call-locked"));
+        QCOMPARE(m_controller->calls()->state(),
+                 CallController::State::Ringing);
+        QCOMPARE(m_controller->currentRoomId(), QString());
+
+        unlockNow();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            notifications->callAcceptOfferedForTest(), 3000);
     }
 
     void everyEnabledShortcutIsOnTheLockAllowlist()

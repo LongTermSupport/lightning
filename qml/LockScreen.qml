@@ -17,6 +17,8 @@ Item {
         && (app.calls.state === CallController.Active
             || app.calls.state === CallController.Connecting)
     readonly property bool callLive: groupLive || oneToOneLive
+    readonly property bool incomingRinging: !!app.calls
+        && (app.calls.ringing === true || app.calls.rtcRing === true)
     readonly property bool muted: groupLive
         ? app.groupCall.microphoneMuted : app.calls.microphoneMuted
 
@@ -32,6 +34,8 @@ Item {
         passcodeField.forceActiveFocus()
     }
     function tryUnlock() {
+        if (app.appLock.verifying)
+            return
         errorText = ""
         app.appLock.unlock(passcodeField.text)
     }
@@ -352,6 +356,16 @@ Item {
             }
         }
 
+        Label {
+            objectName: "lockIncomingCallHint"
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
+            visible: root.incomingRinging
+            text: qsTr("Unlock to answer")
+            color: AppTheme.stormText
+            font.pixelSize: AppTheme.textBody
+            font.weight: AppTheme.weightStrong
+        }
         Label {
             Layout.fillWidth: true
             Layout.topMargin: AppTheme.spacing8

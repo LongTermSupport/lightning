@@ -264,6 +264,7 @@ public:
                             quint32 id, const QVariantMap &payload);
     bool callRingActiveForTest() const { return m_callRingTimer.isActive(); }
     bool callSoundActiveForTest() const { return m_activeCallSound; }
+    bool callAcceptOfferedForTest() const { return m_activeCallAcceptOffered; }
     bool callSilenceOfferedForTest() const
     { return m_activeCallSilenceOffered; }
     QString activeCallIdForTest() const { return m_activeCallId; }

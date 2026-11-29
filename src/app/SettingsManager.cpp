@@ -91,6 +91,8 @@ constexpr auto kAppLockVerifier     = "security/appLockVerifier";
 constexpr auto kAppLockFailures     = "security/appLockFailures";
 constexpr auto kAppLockRetryAfter   = "security/appLockRetryAfterMs";
 constexpr auto kAppLockTimeout      = "security/appLockTimeoutMinutes";
+constexpr auto kAppLockWhenHidden   = "security/appLockWhenHidden";
+constexpr auto kAppLockClearClipboard = "security/appLockClearClipboard";
 constexpr auto kMediaVolume         = "media/volume";
 constexpr auto kMediaPlaybackRate   = "media/playbackRate";
 constexpr auto kVoiceMiniPlayerCorner = "media/miniPlayerCorner";
@@ -4117,6 +4119,26 @@ int SettingsManager::appLockTimeoutMinutes() const
 void SettingsManager::setAppLockTimeoutMinutes(int minutes)
 {
     m_store->setValue(kAppLockTimeout, minutes);
+}
+
+bool SettingsManager::appLockWhenHidden() const
+{
+    return m_store->value(kAppLockWhenHidden, true).toBool();
+}
+
+void SettingsManager::setAppLockWhenHidden(bool on)
+{
+    m_store->setValue(kAppLockWhenHidden, on);
+}
+
+bool SettingsManager::appLockClearClipboard() const
+{
+    return m_store->value(kAppLockClearClipboard, true).toBool();
+}
+
+void SettingsManager::setAppLockClearClipboard(bool on)
+{
+    m_store->setValue(kAppLockClearClipboard, on);
 }
 
 QStringList SettingsManager::dismissedSpaceBanners() const

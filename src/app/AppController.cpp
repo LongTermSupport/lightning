@@ -503,6 +503,15 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 }
             }
         } else {
+            if (!m_announcedCallId.isEmpty() && m_calls
+                && m_calls->activeCallId() == m_announcedCallId
+                && m_calls->state() == CallController::State::Ringing) {
+                const QString roomId = m_calls->activeRoomId();
+                const bool rtcLane = m_calls->rtcRing();
+                m_notifications->setCallAcceptOffered(
+                    m_announcedCallId,
+                    callAcceptOffered(roomId, rtcLane), rtcLane);
+            }
             const AppLockController::PendingActivation pending =
                 m_appLock->takePendingActivation();
             if (pending.valid()) {
@@ -1977,6 +1986,15 @@ true, ringSeconds, acceptOffered,
                 if (m_calls->activeCallId() != callId)
                     return;
                 const QString roomId = m_calls->activeRoomId();
+                if (m_appLock && m_appLock->locked()) {
+                    if (!roomId.isEmpty()) {
+                        m_appLock->setPendingActivation(
+                            m_settings->activeAccountUserId(), roomId,
+                            QString());
+                    }
+                    Q_EMIT trayShowRequested();
+                    return;
+                }
                 routeNotificationOpen(roomId, QString(), QString());
                 const bool rtcLane = m_calls->rtcRing();
                 const bool ok = rtcLane
@@ -5114,6 +5132,8 @@ void AppController::applyControlPalette(const QVariantMap &roles)
 bool AppController::callAcceptOffered(const QString &roomId,
                                       bool rtcLane) const
 {
+    if (m_appLock && m_appLock->locked())
+        return false;
     if (roomId.isEmpty())
         return false;
     if (!rtcLane) {
@@ -6899,6 +6919,7 @@ void AppController::closeTransientPopupsForLock(QObject *window)
             || !object->property("visible").toBool())
             continue;
         if (object->property("lockPreserveDraft").toBool()) {
+            object->setProperty("lockHidden", true);
             object->setProperty("visible", false);
             m_lockHiddenPopups.append(object);
         } else {
@@ -6910,8 +6931,10 @@ void AppController::closeTransientPopupsForLock(QObject *window)
 void AppController::reopenTransientPopupsAfterUnlock()
 {
     for (const QPointer<QObject> &object : std::as_const(m_lockHiddenPopups)) {
-        if (object)
-            object->setProperty("visible", true);
+        if (!object)
+            continue;
+        object->setProperty("visible", true);
+        object->setProperty("lockHidden", false);
     }
     m_lockHiddenPopups.clear();
 }

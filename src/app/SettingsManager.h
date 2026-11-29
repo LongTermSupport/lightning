@@ -748,6 +748,10 @@ public:
     void setAppLockRetryAfterMs(qint64 epochMs);
     int appLockTimeoutMinutes() const;
     void setAppLockTimeoutMinutes(int minutes);
+    bool appLockWhenHidden() const;
+    void setAppLockWhenHidden(bool on);
+    bool appLockClearClipboard() const;
+    void setAppLockClearClipboard(bool on);
     QStringList dismissedSpaceBanners() const;
     Q_INVOKABLE void dismissSpaceBanner(const QString &spaceId);
     void setSharePresence(bool v);

@@ -65,6 +65,7 @@ QtObject {
         property int accountCount: 3
         signal operationFinished(string op, bool ok, string error)
         function unlock(p) {
+            unlockCalls += 1
             verifying = true
             if (p === "secret1" || p === "1234") {
                 locked = false
@@ -100,9 +101,12 @@ QtObject {
     property var calls: QtObject {
         objectName: "stubCalls"
         property int state: 0
+        property bool ringing: false
+        property bool rtcRing: false
         property bool microphoneMuted: false
         property int muteCalls: 0
         property int hangupCalls: 0
+        property int unlockCalls: 0
         function toggleMicrophoneMuted() {
             microphoneMuted = !microphoneMuted
             muteCalls += 1
@@ -213,6 +217,29 @@ ApplicationWindow {
         QVERIFY(item("lockResetButton")->property("enabled").toBool());
         click(item("lockResetButton"));
         QVERIFY(stub("stubLock")->property("resetCalled").toBool());
+    }
+
+    void aRingingCallAsksForAnUnlock()
+    {
+        stub("stubCalls")->setProperty("ringing", true);
+        settle();
+        auto *hint = item("lockIncomingCallHint");
+        QVERIFY(hint);
+        QVERIFY(hint->isVisible());
+        QCOMPARE(hint->property("text").toString(),
+                 QStringLiteral("Unlock to answer"));
+    }
+
+    void anUnlockWhileVerifyingStartsNothing()
+    {
+        auto *lock = stub("stubLock");
+        lock->setProperty("verifying", true);
+        auto *field = item("lockPasscodeField");
+        QVERIFY(field);
+        field->setProperty("text", QStringLiteral("1234"));
+        click(item("lockUnlockButton"));
+        QCOMPARE(lock->property("unlockCalls").toInt(), 0);
+        lock->setProperty("verifying", false);
     }
 
     void anActiveGroupCallKeepsMuteAndLeaveOnTheLock()

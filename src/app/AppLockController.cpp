@@ -55,6 +55,8 @@ AppLockController::AppLockController(SettingsManager *settings, QObject *parent)
     , m_settings(settings)
     , m_timeoutMinutes(normalizedTimeout(
           settings ? settings->appLockTimeoutMinutes() : kDefaultTimeoutMinutes))
+    , m_lockWhenHidden(settings ? settings->appLockWhenHidden() : true)
+    , m_clearClipboard(settings ? settings->appLockClearClipboard() : true)
     , m_failedAttempts(settings ? settings->appLockFailures() : 0)
 {
     m_idleTimer.setSingleShot(true);
@@ -317,6 +319,8 @@ void AppLockController::clearLockMaterial()
 void AppLockController::startOperation(Operation op, const QString &current,
                                        const QString &next)
 {
+    if (m_verifying)
+        return;
     const QString opName = operationName(op);
     if (throttled()) {
         setLastError(QStringLiteral("throttled"));
@@ -583,6 +587,8 @@ void AppLockController::setLockWhenHidden(bool on)
     if (m_lockWhenHidden == on)
         return;
     m_lockWhenHidden = on;
+    if (m_settings)
+        m_settings->setAppLockWhenHidden(on);
     Q_EMIT stateChanged();
 }
 
@@ -591,6 +597,8 @@ void AppLockController::setClearClipboard(bool on)
     if (m_clearClipboard == on)
         return;
     m_clearClipboard = on;
+    if (m_settings)
+        m_settings->setAppLockClearClipboard(on);
     Q_EMIT stateChanged();
 }
 

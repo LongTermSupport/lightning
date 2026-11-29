@@ -9,6 +9,7 @@ import MatrixClient
 Dialog {
     id: root
     property bool lockPreserveDraft: false
+    property bool lockHidden: false
     objectName: "reportMessageDialog"
     modal: true
     Overlay.modal: Rectangle { color: AppTheme.modalScrim }
@@ -30,6 +31,8 @@ Dialog {
         }
     }
     onClosed: {
+        if (lockHidden)
+            return
         reasonField.text = ""
         if (app.moderation.reportPromptActive)
             app.moderation.cancelReport()

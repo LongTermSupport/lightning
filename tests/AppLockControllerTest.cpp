@@ -262,19 +262,37 @@ private Q_SLOTS:
         }
     }
 
-    void aStaleKdfResultIsDropped()
+    void aSecondUnlockWhileVerifyingIsIgnored()
     {
         auto store = settings();
         AppLockController lock(store.get());
         lockWith(lock, QStringLiteral("secret1"));
         lock.setKdfDelayMsForTest(150);
         QSignalSpy spy(&lock, &AppLockController::operationFinished);
-        lock.unlock(QStringLiteral("wrong-pass"));
         lock.unlock(QStringLiteral("secret1"));
-        QTRY_VERIFY_WITH_TIMEOUT(!lock.locked(), 4000);
+        lock.unlock(QStringLiteral("wrong-pass"));
+        QTRY_VERIFY_WITH_TIMEOUT(!lock.verifying(), 4000);
         QCOMPARE(spy.size(), 1);
         QCOMPARE(spy.first().at(1).toBool(), true);
         QCOMPARE(lock.failedAttempts(), 0);
+        QVERIFY(!lock.locked());
+    }
+
+    void hiddenAndClipboardChoicesPersist()
+    {
+        auto store = settings();
+        {
+            AppLockController lock(store.get());
+            QVERIFY(lock.lockWhenHidden());
+            QVERIFY(lock.clearClipboard());
+            lock.setLockWhenHidden(false);
+            lock.setClearClipboard(false);
+        }
+        store->flushPendingWrites();
+        auto second = settings();
+        AppLockController restarted(second.get());
+        QVERIFY(!restarted.lockWhenHidden());
+        QVERIFY(!restarted.clearClipboard());
     }
 
     void timeoutIsAnEnumNotAClamp()
@@ -520,6 +538,9 @@ private Q_SLOTS:
                  "the local lock verifier must not be exported by settings sync");
         QVERIFY2(!table.contains("passcode"),
                  "the local lock verifier must not be exported by settings sync");
+        QVERIFY2(!table.contains("appLockWhenHidden")
+                 && !table.contains("appLockClearClipboard"),
+                 "a device-local lock choice must not be exported by settings sync");
     }
 
     void theLockScreenAndWindowWiringUseTheFinalBehaviour()
