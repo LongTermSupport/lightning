@@ -4495,6 +4495,17 @@ if(BUILD_TESTING)
         Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Test)
     add_test(NAME draft-store COMMAND draft-store-test)
 
+    # The scratchpad's editor is not the composer: Enter adds a newline and
+    # nothing there can send.
+    qt_add_executable(scratchpad-qml-test
+        tests/ScratchpadQmlTest.cpp
+    )
+    lightning_configure_qml_test(scratchpad-qml-test)
+    target_link_libraries(scratchpad-qml-test PRIVATE Qt6::Test)
+    add_test(NAME scratchpad-qml COMMAND scratchpad-qml-test)
+    set_tests_properties(scratchpad-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # Opt-in GUI stall heartbeat (LIGHTNING_GUI_STALL_TRACE).
     qt_add_executable(gui-stall-trace-test
         tests/GuiStallTraceTest.cpp
