@@ -310,8 +310,12 @@ SSSE3 but without SSE4.1 is not a supported target for this build.
 
 On an older x86-64 CPU without SSE4.1 the helper must report the translation
 capability unavailable (probe/load failure) and the package must not advertise
-it. It must not be described as SSE2- or SSSE3-compatible, and there is no
-source-backed SSE2 Bergamot/Int8 selection in the pinned revision. Supporting
+it. The helper must check the feature before engine initialization (CPUID or
+`__builtin_cpu_supports("sse4.1")`) because the statically linked binary can
+contain SSE4.1 instructions; without that guard the honest result is a failed
+process launch, which the controller must surface as unavailable, never as a
+translation result. It must not be described as SSE2- or SSSE3-compatible, and
+there is no source-backed SSE2 Bergamot/Int8 selection in the pinned revision. Supporting
 SSE2 would require a reviewed upstream patch or a different engine/model, not a
 flag tweak. PKG-AI-02/03 and the packaging lane must run the dependency smoke on
 an SSE4.1-only host (record CPUID/`lscpu`) and record the unavailable result on
