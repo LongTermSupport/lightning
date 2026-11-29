@@ -36,7 +36,8 @@ public:
     // Persists a held send only for the still-active account and only when the
     // room is known unencrypted; memory-only drafts are lost with the session.
     void saveOnLogout(const QString &draftKey, const QString &realRoomId,
-                      const QVariantMap &draft, const QString &accountId);
+                      const QVariantMap &draft, const QString &accountId,
+                      bool persistable);
     QVariantMap load(const QString &draftKey) const;
     void clear(const QString &draftKey);
 

@@ -85,8 +85,11 @@ public:
     void startSync() override {}
     void stopSync() override {}
     ConnectionState connectionState() const override { return Syncing; }
+    bool roomsVisible = true;
     QList<RoomInfo> rooms() const override
     {
+        if (!roomsVisible)
+            return {};
         RoomInfo info;
         info.id = kRoom;
         info.name = QStringLiteral("Room");
@@ -1022,7 +1025,41 @@ private Q_SLOTS:
         m_composer->setDraftStore(nullptr);
     }
 
-    void signingOutKeepsAHeldSendAsADraft()
+    void anAccountSwitchKeepsAHeldSendInTheOldAccountsDrafts()
+    {
+        TestSecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        settings.saveSession(QStringLiteral("https://mock.local"), kAccount,
+                             QStringLiteral("DEVICE"),
+                             QStringLiteral("token-fixture"));
+        DraftStore drafts;
+        drafts.setSettings(&settings);
+        drafts.setClient(m_client);
+        m_composer->setClient(m_client);
+        m_composer->setDraftStore(&drafts);
+        m_composer->setUndoSendSeconds(5);
+        m_composer->setText(QStringLiteral("held over a switch"));
+        m_composer->send();
+        QVERIFY(m_composer->undoPending());
+
+        // detachSession clears the client's rooms before loggedOut.
+        m_client->roomsVisible = false;
+        m_client->logout();
+        QCOMPARE(m_client->sends.size(), 0);
+        QCOMPARE(drafts.load(kRoom)
+                     .value(QStringLiteral("text"))
+                     .toString(),
+                 QStringLiteral("held over a switch"));
+        QCOMPARE(settings.roomDraft(kRoom)
+                     .value(QStringLiteral("text"))
+                     .toString(),
+                 QStringLiteral("held over a switch"));
+        QVERIFY(!m_composer->undoPending());
+        m_composer->setDraftStore(nullptr);
+    }
+
+    void aSignOutRemovesTheHeldSendWithTheAccount()
     {
         TestSecretStore secrets;
         SettingsManager settings;
@@ -1040,16 +1077,13 @@ private Q_SLOTS:
         m_composer->send();
         QVERIFY(m_composer->undoPending());
 
+        // finishSignOut removes the account record before loggedOut.
+        m_client->roomsVisible = false;
+        QVERIFY(settings.clearSessionForAccount(kAccount));
         m_client->logout();
         QCOMPARE(m_client->sends.size(), 0);
-        QCOMPARE(drafts.load(kRoom)
-                     .value(QStringLiteral("text"))
-                     .toString(),
-                 QStringLiteral("held over sign out"));
-        QCOMPARE(settings.roomDraft(kRoom)
-                     .value(QStringLiteral("text"))
-                     .toString(),
-                 QStringLiteral("held over sign out"));
+        QVERIFY(drafts.load(kRoom).isEmpty());
+        QVERIFY(settings.roomDraft(kRoom).isEmpty());
         QVERIFY(!m_composer->undoPending());
         m_composer->setDraftStore(nullptr);
     }

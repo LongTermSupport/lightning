@@ -150,6 +150,13 @@ private Q_SLOTS:
                                       { { QStringLiteral("who"),
                                           QStringLiteral("Bob") } }, false),
                  QStringLiteral("/me Bob"));
+        QCOMPARE(store.insertableText(QStringLiteral("  /me waves"), {}, true),
+                 QStringLiteral("  //me waves"));
+        QCOMPARE(store.insertableText(QStringLiteral("\n\t/me waves"), {},
+                                      true),
+                 QStringLiteral("\n\t//me waves"));
+        QCOMPARE(store.insertableText(QStringLiteral("  //already"), {}, true),
+                 QStringLiteral("  //already"));
     }
 
     void multilineAndRightToLeftTextSurviveStorage()

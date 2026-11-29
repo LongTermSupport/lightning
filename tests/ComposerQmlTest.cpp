@@ -746,6 +746,64 @@ private slots:
         m_controller->setCurrentRoomId(QString());
     }
 
+    void aSnippetAtTheStartOfExistingTextDoublesOnlyThere()
+    {
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        auto *composer = m_controller->composer();
+        composer->clear();
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        if (!mock->isLoggedIn()) {
+            QSignalSpy spy(mock, &MatrixClient::loginSucceeded);
+            mock->login(QStringLiteral("https://mock.local"),
+                        QStringLiteral("alice"), QStringLiteral("x"));
+            QVERIFY(spy.wait(4000));
+            QTest::qWait(50);
+        }
+        if (auto *settings = m_controller->settings()) {
+            settings->saveSession(QStringLiteral("https://mock.local"),
+                                  QStringLiteral("@alice:mock.local"),
+                                  QStringLiteral("DEVICE"),
+                                  QStringLiteral("token-fixture"));
+        }
+        auto *snippets = qobject_cast<SnippetStore *>(m_controller->snippets());
+        QVERIFY(snippets);
+        const QString id = snippets->saveSnippet(
+            QString(), QStringLiteral("Slash me"),
+            QStringLiteral("/me waves"));
+        QVERIFY(!id.isEmpty());
+        const auto removeSnippet = qScopeGuard([&] {
+            snippets->removeSnippet(id);
+        });
+
+        composer->setText(QStringLiteral("existing text"));
+        auto *input = item("composerInput");
+        QVERIFY(input);
+        QTRY_COMPARE(input->property("text").toString(),
+                     QStringLiteral("existing text"));
+        input->setProperty("selectionStart", 0);
+        input->setProperty("selectionEnd", 0);
+        input->setProperty("cursorPosition", 0);
+        QTRY_COMPARE(input->property("cursorPosition").toInt(), 0);
+
+        QObject *picker = m_root->findChild<QObject *>(
+            QStringLiteral("snippetPicker"));
+        QVERIFY(picker);
+        QVERIFY(QMetaObject::invokeMethod(picker, "openPicker"));
+        QTRY_VERIFY(picker->property("visible").toBool());
+        QVariantList rows = snippets->snippets();
+        QCOMPARE(rows.size(), 1);
+        picker->setProperty("selected", rows.first());
+        QCoreApplication::processEvents();
+        QSignalSpy sent(composer, &MessageComposer::ownMessageSent);
+        QVERIFY(QMetaObject::invokeMethod(picker, "insertSnippet"));
+        QTRY_VERIFY2(composer->text().startsWith(QStringLiteral("//me waves")),
+                     qPrintable(composer->text()));
+        QCOMPARE(sent.count(), 0);
+        composer->clear();
+        m_controller->setCurrentRoomId(QString());
+    }
+
     void sendingCollapsesTheBox()
     {
         m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));

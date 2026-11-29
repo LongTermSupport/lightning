@@ -99,9 +99,14 @@ QString SnippetStore::insertableText(const QString &body,
                                      bool atStart) const
 {
     const QString text = render(body, values);
-    if (atStart && text.size() > 1 && text.startsWith(QLatin1Char('/'))
-        && !text.startsWith(QLatin1String("//")) && text.at(1).isLetter())
-        return QLatin1Char('/') + text;
+    if (!atStart)
+        return text;
+    qsizetype i = 0;
+    while (i < text.size() && text.at(i).isSpace())
+        ++i;
+    if (i + 1 < text.size() && text.at(i) == QLatin1Char('/')
+        && text.at(i + 1).isLetter())
+        return text.left(i) + QLatin1Char('/') + text.mid(i);
     return text;
 }
 

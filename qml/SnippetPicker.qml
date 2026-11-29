@@ -81,7 +81,11 @@ Dialog {
         var atStart = true
         if (root.composer && root.composer.activeInput) {
             var editor = root.composer.activeInput()
-            atStart = !editor || editor.text.length === 0
+            if (editor) {
+                var pos = editor.selectionStart !== editor.selectionEnd
+                          ? editor.selectionStart : editor.cursorPosition
+                atStart = editor.text.substring(0, pos).trim().length === 0
+            }
         }
         var text = app.snippets.insertableText(selected.body,
                                                placeholderValues, atStart)

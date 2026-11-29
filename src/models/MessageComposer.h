@@ -467,6 +467,7 @@ private:
         QStringList mentionIds;
         QVariantMap bodySpec;
         QString accountId;
+        bool persistable = false;
         QVariantMap draft;
         QString draftKey;
         QString text;

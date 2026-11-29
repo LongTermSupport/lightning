@@ -116,11 +116,11 @@ void DraftStore::save(const QString &draftKey, const QString &realRoomId,
 void DraftStore::saveOnLogout(const QString &draftKey,
                               const QString &realRoomId,
                               const QVariantMap &draft,
-                              const QString &accountId)
+                              const QString &accountId, bool persistable)
 {
     if (draftKey.isEmpty() || accountId.isEmpty() || draftIsEmpty(draft))
         return;
-    if (!m_settings || !m_client || !persistAllowed(realRoomId))
+    if (!m_settings || !persistable)
         return;
     if (m_settings->activeAccountUserId() != accountId)
         return;
