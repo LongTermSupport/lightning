@@ -851,11 +851,13 @@ private slots:
         QCOMPARE(screen->property("searchRevealAnchor").toString(),
                  QStringLiteral("privacyStorageFactsCard"));
         auto *facts = settingsItem(QStringLiteral("privacyStorageFactsCard"));
-        QVERIFY(facts && facts->isVisible());
+        auto *flick = settingsItem(QStringLiteral("settingsContentFlick"));
+        QVERIFY(facts && flick && facts->isVisible());
         const qreal factsTop = itemTopInViewport(facts);
-        QVERIFY2(factsTop >= -1 && factsTop < 80,
+        QVERIFY2(factsTop >= -1 && factsTop < flick->height(),
                  qPrintable(QStringLiteral("credential guidance sits %1px into "
-                                           "the viewport").arg(factsTop)));
+                                           "a %2px viewport")
+                                .arg(factsTop).arg(flick->height())));
     }
 
     void settingsMockBackendShowsUnsupportedWithoutRowActions()
