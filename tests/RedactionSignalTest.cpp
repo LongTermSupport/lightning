@@ -16,23 +16,23 @@ private Q_SLOTS:
     {
         SettingsManager settings;
         RustSdkMatrixClient client(&settings);
-        QSignalSpy signals(&client, &MatrixClient::eventRedacted);
+        QSignalSpy redactions(&client, &MatrixClient::eventRedacted);
 
         client.handleRustEventForTest(redaction_fixture::redaction());
         client.handleRustEventForTest(redaction_fixture::redaction());
 
-        QCOMPARE(signals.count(), 1);
-        QCOMPARE(signals.at(0).at(1).toString(), redaction_fixture::kEvent);
+        QCOMPARE(redactions.count(), 1);
+        QCOMPARE(redactions.at(0).at(1).toString(), redaction_fixture::kEvent);
     }
 
     void aStaleDiffAfterTheDirectRedactionEmitsNothing()
     {
         SettingsManager settings;
         RustSdkMatrixClient client(&settings);
-        QSignalSpy signals(&client, &MatrixClient::eventRedacted);
+        QSignalSpy redactions(&client, &MatrixClient::eventRedacted);
 
         client.handleRustEventForTest(redaction_fixture::redaction());
-        QCOMPARE(signals.count(), 1);
+        QCOMPARE(redactions.count(), 1);
 
         client.m_timelineTracker.request(redaction_fixture::kRoom);
         client.handleRustEventForTest(redaction_fixture::timelineReset(
@@ -42,7 +42,7 @@ private Q_SLOTS:
             redaction_fixture::kRoom, 1, QStringLiteral("set"), 0,
             redaction_fixture::item(redaction_fixture::kEvent, QString(), true)));
 
-        QCOMPARE(signals.count(), 1);
+        QCOMPARE(redactions.count(), 1);
     }
 
     void aSigningOutRedactionDoesNotReachTheNextSession()
@@ -51,32 +51,32 @@ private Q_SLOTS:
         RustSdkMatrixClient client(&settings);
         const quint64 oldGeneration = client.m_lifecycle.beginSession();
         client.m_lifecycle.beginSignOut(oldGeneration);
-        QSignalSpy signals(&client, &MatrixClient::eventRedacted);
+        QSignalSpy redactions(&client, &MatrixClient::eventRedacted);
 
         client.handleRustEvent(redaction_fixture::redaction(), oldGeneration);
 
-        QCOMPARE(signals.count(), 0);
+        QCOMPARE(redactions.count(), 0);
     }
 
     void theSameEventInTheNextGenerationIsSignalledAgain()
     {
         SettingsManager settings;
         RustSdkMatrixClient client(&settings);
-        QSignalSpy signals(&client, &MatrixClient::eventRedacted);
+        QSignalSpy redactions(&client, &MatrixClient::eventRedacted);
 
         client.handleRustEvent(redaction_fixture::redaction(),
                                client.m_lifecycle.beginSession());
         client.handleRustEvent(redaction_fixture::redaction(),
                                client.m_lifecycle.beginSession());
 
-        QCOMPARE(signals.count(), 2);
+        QCOMPARE(redactions.count(), 2);
     }
 
     void aRejectedRedactionRequestEmitsNoSignal()
     {
         SettingsManager settings;
         RustSdkMatrixClient client(&settings);
-        QSignalSpy signals(&client, &MatrixClient::eventRedacted);
+        QSignalSpy redactions(&client, &MatrixClient::eventRedacted);
         QSignalSpy finished(&client, &MatrixClient::redactionFinished);
 
         client.handleRustEventForTest(QJsonObject{
@@ -88,7 +88,7 @@ private Q_SLOTS:
             { QStringLiteral("category"), QStringLiteral("rejected") },
         });
 
-        QCOMPARE(signals.count(), 0);
+        QCOMPARE(redactions.count(), 0);
         QCOMPARE(finished.count(), 1);
         QCOMPARE(finished.at(0).at(2).toBool(), false);
     }
