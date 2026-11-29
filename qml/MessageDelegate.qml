@@ -414,7 +414,6 @@ Item {
         (typeof app !== "undefined" && app && app.ai) ? app.ai.revision : -1
     property var localAiBlockLoader: null
     onLocalAiRevisionChanged: root.syncLocalAiBlocks()
-    Component.onCompleted: root.syncLocalAiBlocks()
     function syncLocalAiBlocks() {
         if (typeof app === "undefined" || !app || !app.ai || !app.ai.enabled) {
             if (root.localAiBlockLoader) {
@@ -1341,6 +1340,7 @@ Item {
         refreshPreview()
         refreshMediaHidden()
         refreshReactions()
+        syncLocalAiBlocks()
     }
     onActionKeyChanged: {
         refreshHeightSeed()
