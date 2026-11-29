@@ -974,13 +974,15 @@ mod transports_endpoint {
         }
 
         let endpoint = homeserver_endpoint(client, path)?;
-        let (well_known, fallback) = endpoints(client)?;
+        let (well_known, fallback) =
+            endpoints(client).map_err(|_| DiscoveryError::invalid())?;
         let mut well_known = vec![well_known];
         if let Some(fallback) = fallback {
             well_known.push(fallback);
         }
         let endpoint_http = endpoint_http_client(store_path)?;
-        let well_known_http = http_client(store_path)?;
+        let well_known_http =
+            http_client(store_path).map_err(|_| DiscoveryError::invalid())?;
         discover(
             endpoint,
             token.as_deref(),
