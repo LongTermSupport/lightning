@@ -153,7 +153,7 @@ pub(crate) fn report_room(
 ) -> Result<(), String> {
     let client = require_client(bridge)?;
     let room_id = RoomId::parse(room_id.trim()).map_err(|_| "invalid room id".to_owned())?;
-    let room = client.get_room(room_id).ok_or_else(|| "unknown room".to_owned())?;
+    let room = client.get_room(&room_id).ok_or_else(|| "unknown room".to_owned())?;
     let reason = reason.trim().to_owned();
     if reason.is_empty() {
         return Err("reason required".to_owned());
