@@ -1,6 +1,7 @@
 #include <QtTest/QtTest>
 
 #include <QClipboard>
+#include <QDateTime>
 #include <QGuiApplication>
 #include <QQuickItem>
 #include <QQuickWindow>
