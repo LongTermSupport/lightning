@@ -848,6 +848,8 @@ void BackgroundHostTest::aMutedSenderNotifiesNothingButStaysInTheInbox()
     notifications.setAccountUserId(kBob);
     notifications.setLiveAccountsMode(true);
     notifications.setBalloonHoldMsForTest(0);
+    // Background-account cards are spaced out; the rule is what is under test.
+    notifications.setHostCardIntervalMsForTest(0);
     m_settings->setActiveAccountUserId(kBob);
     m_activity->setActiveUserId(kBob);
     auto host = makeHost(kAlice, QStringLiteral("Alice"), &notifications);
@@ -878,15 +880,18 @@ void BackgroundHostTest::aMutedSenderNotifiesNothingButStaysInTheInbox()
                           timelineEvent(where, eventId, sender));
         host->drainOnce();
         QTRY_VERIFY_WITH_TIMEOUT(!notifications.balloonOnScreenForTest(), 2000);
+        QTRY_COMPARE_WITH_TIMEOUT(notifications.deferredHostCardCountForTest(),
+                                  0, 2000);
     };
 
     deliver(room, QStringLiteral("$c1"), carol);
     QCOMPARE(m_inbox->count(), 1);
+    QTest::qWait(200);
     QCOMPARE(notifications.trayAttemptsForTest(), 0);
 
     deliver(room, QStringLiteral("$e1"), eve);
     QCOMPARE(m_inbox->count(), 2);
-    QCOMPARE(notifications.trayAttemptsForTest(), 1);
+    QTRY_COMPARE_WITH_TIMEOUT(notifications.trayAttemptsForTest(), 1, 3000);
 
     {
         QSettings raw;
@@ -899,7 +904,7 @@ void BackgroundHostTest::aMutedSenderNotifiesNothingButStaysInTheInbox()
     m_settings->setActiveAccountUserId(kBob);
     deliver(after, QStringLiteral("$c2"), carol);
     QCOMPARE(m_inbox->count(), 3);
-    QCOMPARE(notifications.trayAttemptsForTest(), 2);
+    QTRY_COMPARE_WITH_TIMEOUT(notifications.trayAttemptsForTest(), 2, 3000);
     QCOMPARE(m_inbox->entryAt(2).value(QStringLiteral("eventId")).toString(),
              QStringLiteral("$c2"));
 }
