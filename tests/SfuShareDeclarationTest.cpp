@@ -624,7 +624,7 @@ private slots:
         f.call.ingestParticipantsForTest(
             {sfuRow(target + QLatin1Char(':') + targetDev, targetSid)});
         QCOMPARE(f.client.reads, readsBeforeGap + 1);
-        // The gap is still unresolved: the SFU row has no membership to bind.
+        // The reread comes back without the sender: the gap stays unresolved.
         f.deliverMembers({{anchor, anchorDev}});
 
         f.fillerKeys(kRingBudget - 1, QStringLiteral("gapfill"));
