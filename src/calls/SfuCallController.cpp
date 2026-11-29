@@ -3665,31 +3665,27 @@ QString SfuCallController::streamIdForIdentity(const QString &identity) const
 }
 
 namespace {
-/// The join timestamps of every device this user has in the call, smallest
-/// first. A legacy membership keeps `created_ts` across a refresh, so a
-/// differing set means one of the user's memberships was replaced.
-QString joinedAtInstance(const QVariantList &rows, const QString &userId)
+/// The authoritative membership instance behind one resolved participant:
+/// the stable member id when the row is stable, otherwise the legacy join
+/// time. A refresh keeps both, a rejoin replaces them.
+QString membershipInstanceFor(const QVariantMap &person,
+                              const QString &identity)
 {
-    QList<qint64> times;
-    for (const QVariant &value : rows) {
-        const QVariantMap row = value.toMap();
-        if (row.value(QStringLiteral("ownDevice")).toBool()
-            || row.value(QStringLiteral("userId")).toString() != userId) {
-            continue;
-        }
-        const qint64 joinedAt =
-            row.value(QStringLiteral("joinedAtMs")).toLongLong();
-        if (joinedAt > 0 && !times.contains(joinedAt))
-            times.append(joinedAt);
+    if (person.value(QStringLiteral("wireFormat")).toString()
+        == QLatin1String("rtc")) {
+        const QString hashed =
+            person.value(QStringLiteral("hashedRtcIdentity")).toString();
+        const QString memberId = hashed.isEmpty()
+            ? person.value(QStringLiteral("rtcIdentity")).toString()
+            : hashed;
+        if (!memberId.isEmpty())
+            return QStringLiteral("stable:") + memberId;
     }
-    if (times.isEmpty())
-        return {};
-    std::sort(times.begin(), times.end());
-    QStringList text;
-    text.reserve(times.size());
-    for (qint64 ms : std::as_const(times))
-        text.append(QString::number(ms));
-    return text.join(QLatin1Char(','));
+    const qint64 joinedAt =
+        person.value(QStringLiteral("joinedAtMs")).toLongLong();
+    if (joinedAt > 0)
+        return QStringLiteral("legacy:") + QString::number(joinedAt);
+    return identity;
 }
 } // namespace
 
@@ -3698,7 +3694,6 @@ QList<SfuCallController::KeyTarget> SfuCallController::mediaKeyTargets() const
     QList<KeyTarget> out;
     if (!m_rtc || m_roomId.isEmpty())
         return out;
-    const QVariantList sessionRows = m_rtc->participants(m_roomId);
     QSet<QString> seen;
     for (const QVariant &row : std::as_const(m_participants)) {
         const QVariantMap participant = row.toMap();
@@ -3716,13 +3711,9 @@ QList<SfuCallController::KeyTarget> SfuCallController::mediaKeyTargets() const
         target.session = participant.value(QStringLiteral("sid")).toString();
         if (target.userId.isEmpty() || target.deviceId.isEmpty())
             continue;
-        // The SFU sid alone survives a rejoin; the membership identity and its
-        // join time do not. A stable member id changes the identity hash, a
-        // legacy rejoin keeps it and changes created_ts.
-        target.memberInstance = identity;
-        const QString joined = joinedAtInstance(sessionRows, target.userId);
-        if (!joined.isEmpty())
-            target.memberInstance += QChar(0x1f) + joined;
+        // The SFU sid alone survives a rejoin; the per-participant membership
+        // instance does not.
+        target.memberInstance = membershipInstanceFor(person, identity);
         const QString device = keyTargetDevice(target);
         if (seen.contains(device))
             continue;

@@ -677,17 +677,25 @@ struct KeyLaneCall {
         call.setCallStateForTest(SfuCallController::State::Connected);
         call.setOwnIdentityForTest(QStringLiteral("@me:example.org:MEDEV"));
     }
+    static RtcParticipant participant(const QString &userId,
+                                      const QString &device,
+                                      qint64 joinedAtMs = 0,
+                                      const QString &wireFormat =
+                                          QStringLiteral("session"))
+    {
+        RtcParticipant member;
+        member.userId = userId;
+        member.deviceId = device;
+        member.rtcIdentity = userId + QLatin1Char(':') + device;
+        member.intent = QStringLiteral("audio");
+        member.wireFormat = wireFormat;
+        member.joinedAtMs = joinedAtMs;
+        return member;
+    }
     static RtcParticipant memberFor(const QString &device,
                                     qint64 joinedAtMs = 0)
     {
-        RtcParticipant member;
-        member.userId = userFor(device);
-        member.deviceId = device;
-        member.rtcIdentity = identityFor(device);
-        member.intent = QStringLiteral("audio");
-        member.wireFormat = QStringLiteral("session");
-        member.joinedAtMs = joinedAtMs;
-        return member;
+        return participant(userFor(device), device, joinedAtMs);
     }
     void answerMembership(const QList<RtcParticipant> &members)
     {
@@ -2178,41 +2186,97 @@ private Q_SLOTS:
         QCOMPARE(c.newest(), first);
     }
 
-    void aMembershipInstanceChangeSendsTheKeyOnceAndRefreshDoesNot()
+    void aMembershipInstanceChangeResendsOnlyToTheAffectedDevice()
     {
-        KeyLaneCall c({ QStringLiteral("ADEV") });
+        KeyLaneCall c({});
         c.call.setKeyTimingForTest(100, 60000);
-        c.sfuJoin(QStringLiteral("ADEV"), QStringLiteral("PA_A1"));
+        const QString alice = QStringLiteral("@alice:example.org");
+        QList<RtcParticipant> members{
+            KeyLaneCall::participant(alice, QStringLiteral("ALICE1"), 1000),
+            KeyLaneCall::participant(alice, QStringLiteral("ALICE2"), 1000),
+        };
+        c.answerMembership(members);
+        c.deliver({
+            sfuParticipant(members.at(0).rtcIdentity,
+                           QStringLiteral("PA_A1"), {}),
+            sfuParticipant(members.at(1).rtcIdentity,
+                           QStringLiteral("PA_A2"), {}),
+        });
         c.call.startKeyLaneForTest();
+        QCOMPARE(c.client.keySends.size(), 1);
+        QCOMPARE(c.lastSend().devices,
+                 (QStringList{ QStringLiteral("ALICE1"),
+                               QStringLiteral("ALICE2") }));
         const int first = c.newest();
-        const KeyRecordingClient::KeySend firstSend = c.lastSend();
         const qsizetype before = c.client.keySends.size();
 
-        // Same SFU sid, same device, same user: only the join time changed.
-        RtcParticipant member =
-            KeyLaneCall::memberFor(QStringLiteral("ADEV"), 1000);
-        c.answerMembership(member);
-        c.sfuJoin(QStringLiteral("ADEV"), QStringLiteral("PA_A1"));
+        // Only ALICE1's membership was replaced; ALICE2 keeps its instance.
+        members[0] =
+            KeyLaneCall::participant(alice, QStringLiteral("ALICE1"), 2000);
+        c.answerMembership(members);
+        c.deliver({ sfuParticipant(members.at(0).rtcIdentity,
+                                   QStringLiteral("PA_A1"), {}) });
         QVERIFY2(c.client.keySends.size() == before + 1,
-                 "a new legacy membership instance on the same SFU sid never "
-                 "got our key");
-        QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("ADEV") });
+                 "a replaced legacy membership on the same SFU sid never got "
+                 "the key");
+        QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("ALICE1") });
         QCOMPARE(c.lastSend().index, first);
-        QCOMPARE(c.lastSend().key, firstSend.key);
-        QCOMPARE(c.newest(), first);
 
-        // A refresh keeps created_ts, so it is the same instance.
-        c.answerMembership(member);
-        c.sfuJoin(QStringLiteral("ADEV"), QStringLiteral("PA_A1"));
+        c.answerMembership(members);
+        c.deliver({ sfuParticipant(members.at(0).rtcIdentity,
+                                   QStringLiteral("PA_A1"), {}) });
         QCOMPARE(c.client.keySends.size(), before + 1);
 
-        // Nor does a display-name or avatar change mint a new instance.
-        member.displayName = QStringLiteral("Renamed");
-        member.avatarMxc = QStringLiteral("mxc://example.org/avatar");
-        c.answerMembership(member);
-        c.sfuJoin(QStringLiteral("ADEV"), QStringLiteral("PA_A1"));
-        QCOMPARE(c.client.keySends.size(), before + 1);
+        members[1] =
+            KeyLaneCall::participant(alice, QStringLiteral("ALICE2"), 3000);
+        c.answerMembership(members);
+        c.deliver({ sfuParticipant(members.at(1).rtcIdentity,
+                                   QStringLiteral("PA_A2"), {}) });
+        QCOMPARE(c.client.keySends.size(), before + 2);
+        QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("ALICE2") });
+        QCOMPARE(c.lastSend().index, first);
         QCOMPARE(c.newest(), first);
+    }
+
+    void aMembershipInstanceBeyondThePresentationCapIsAuthoritative()
+    {
+        KeyLaneCall c({});
+        c.call.setKeyTimingForTest(100, 60000);
+        const QString alice = QStringLiteral("@alice:example.org");
+        QList<RtcParticipant> members;
+        for (int i = 0; i < 64; ++i) {
+            RtcParticipant filler;
+            filler.userId =
+                QStringLiteral("@filler%1:example.org").arg(i);
+            filler.deviceId = QStringLiteral("FILLER%1").arg(i);
+            filler.rtcIdentity =
+                filler.userId + QLatin1Char(':') + filler.deviceId;
+            filler.intent = QStringLiteral("audio");
+            filler.wireFormat = QStringLiteral("session");
+            filler.joinedAtMs = 100 + i;
+            members.append(filler);
+        }
+        members.append(
+            KeyLaneCall::participant(alice, QStringLiteral("ALICE1"), 1000));
+        c.answerMembership(members);
+        c.deliver({ sfuParticipant(members.last().rtcIdentity,
+                                   QStringLiteral("PA_A1"), {}) });
+        c.call.startKeyLaneForTest();
+        QCOMPARE(c.client.keySends.size(), 1);
+        QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("ALICE1") });
+        const qsizetype before = c.client.keySends.size();
+
+        // The participant is past RtcController's 64-row presentation cap, so
+        // only the authoritative per-participant lookup sees the join time.
+        members[64] =
+            KeyLaneCall::participant(alice, QStringLiteral("ALICE1"), 2000);
+        c.answerMembership(members);
+        c.deliver({ sfuParticipant(members.at(64).rtcIdentity,
+                                   QStringLiteral("PA_A1"), {}) });
+        QVERIFY2(c.client.keySends.size() == before + 1,
+                 "a membership instance beyond the presentation cap was not "
+                 "authoritative");
+        QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("ALICE1") });
     }
 
     void aStableMemberIdChangeOnTheSameSidSendsTheKeyOnce()
@@ -2258,31 +2322,57 @@ private Q_SLOTS:
         QCOMPARE(c.client.keySends.size(), before + 1);
     }
 
-    void anAccountSwitchResetsTheKeyTargetInstances()
+    void anAccountSwitchDropsStalePriorAccountMembership()
     {
-        KeyLaneCall c({ QStringLiteral("ADEV") });
+        KeyLaneCall c({});
         c.call.setKeyTimingForTest(100, 60000);
-        c.sfuJoin(QStringLiteral("ADEV"), QStringLiteral("PA_A1"));
+        RtcParticipant peerA = KeyLaneCall::participant(
+            QStringLiteral("@peer:example.org"), QStringLiteral("PEERA"),
+            1000);
+        c.answerMembership(peerA);
+        c.deliver(
+            { sfuParticipant(peerA.rtcIdentity, QStringLiteral("PA_A"), {}) });
         c.call.startKeyLaneForTest();
+        QCOMPARE(c.client.keySends.size(), 1);
+        QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("PEERA") });
         const qsizetype before = c.client.keySends.size();
 
-        c.answerMembership(
-            KeyLaneCall::memberFor(QStringLiteral("ADEV"), 1000));
-        c.sfuJoin(QStringLiteral("ADEV"), QStringLiteral("PA_A1"));
+        RtcParticipant peerARejoined = peerA;
+        peerARejoined.joinedAtMs = 2000;
+        c.answerMembership(peerARejoined);
+        c.deliver({ sfuParticipant(peerA.rtcIdentity,
+                                   QStringLiteral("PA_A"), {}) });
         QCOMPARE(c.client.keySends.size(), before + 1);
 
-        // The switch tears the call down; the next one starts clean instead of
-        // resuming the previous account's key-target instances.
-        c.call.leave();
-        QCOMPARE(c.newest(), -1);
-        c.enterCall();
-        c.sfuJoin(QStringLiteral("ADEV"), QStringLiteral("PA_A1"));
+        // A real account switch reuses the client and controller: loggedOut
+        // clears every prior-account membership, and the call is torn down.
+        c.client.simulatedUserId = QStringLiteral("@bob:example.org");
+        c.client.emitLoggedOut();
+        c.call.setMembershipForTest(c.room, QString());
+        c.call.setCallStateForTest(SfuCallController::State::Connected);
+        c.call.setOwnIdentityForTest(
+            QStringLiteral("@bob:example.org:BDEV"));
+        const qsizetype afterSwitch = c.client.keySends.size();
+
+        // A stale SFU row from the previous account must not become a target.
+        c.deliver(
+            { sfuParticipant(peerA.rtcIdentity, QStringLiteral("PA_A"), {}) });
+        QCOMPARE(c.client.keySends.size(), afterSwitch);
+
+        // Only the new account's own membership is a recipient.
+        RtcParticipant peerB = KeyLaneCall::participant(
+            QStringLiteral("@peer-b:example.org"), QStringLiteral("PEERB"),
+            5000);
+        c.answerMembership(peerB);
+        c.deliver(
+            { sfuParticipant(peerB.rtcIdentity, QStringLiteral("PA_B"), {}) });
         c.call.startKeyLaneForTest();
-        QVERIFY2(c.client.keySends.size() == before + 2,
-                 "the account after a switch was not sent a key");
-        QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("ADEV") });
-        c.sfuJoin(QStringLiteral("ADEV"), QStringLiteral("PA_A1"));
-        QCOMPARE(c.client.keySends.size(), before + 2);
+        QCOMPARE(c.client.keySends.size(), afterSwitch + 1);
+        QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("PEERB") });
+
+        c.deliver(
+            { sfuParticipant(peerA.rtcIdentity, QStringLiteral("PA_A"), {}) });
+        QCOMPARE(c.client.keySends.size(), afterSwitch + 1);
     }
 
     void aKeyThatReachedNobodyIsNeverSwitchedToWhileAPeerHoldsOurs()
