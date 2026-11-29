@@ -1546,12 +1546,12 @@ nothing was added to a required-plugin list. The table of chains is
 
 | Package | `rtpvp9depay` | `vp9dec` / `avdec_vp9` | Any AV1 element | Where |
 | --- | --- | --- | --- | --- |
-| AppImage | required (`libgstrtp`) | required (`libgstvpx`); `avdec_vp9` absent (no `libgstav`) | absent | `packaging-ci/scripts/build-appimage.sh:141`, staged list only (`:736`) |
-| Snap | required (inherits the AppImage) | required (inherits; `libgstvpx` checked) | absent (inherits) | `packaging-ci/scripts/build-snap.sh:32-36`; `validate-snap.sh:228` |
-| deb | NOT TESTED: carried by the hard `gstreamer1.0-plugins-good` Depends | NOT TESTED: `vp9dec` same package; `avdec_vp9` not a declared dependency | NOT TESTED: not named | `packaging-ci/scripts/build-deb.sh:69` |
-| rpm | NOT TESTED: no element Requires; `vp8enc` pulls the package that carries it | NOT TESTED: same | NOT TESTED: not named | `packaging-ci/packaging/rpm/lightning.spec:32-37` |
-| Windows | present: staged `libgstrtp.dll`, not element-probed | present: staged `libgstvpx.dll`, no ffmpeg plugin, not element-probed | absent: no AV1 plugin staged, optional list empty | `packaging-ci/scripts/stage-windows-runtime.py:82,99,120,133` |
-| macOS | present: staged `rtp`, not element-probed | present: staged `vpx`, no ffmpeg plugin, not element-probed | absent: not in `PLUGINS` | `packaging-ci/scripts/stage-macos-gstreamer.sh:81,89,94-99` |
+| AppImage | required (`libgstrtp`) | required (`libgstvpx`); `avdec_vp9` absent (no `libgstav` staged) | none named or probed; staged modules not inspected | `packaging-ci/scripts/build-appimage.sh:141`, staged list only (`:736`) |
+| Snap | required (inherits the AppImage) | required (inherits; `libgstvpx` checked) | inherits the AppImage; NOT TESTED | `packaging-ci/scripts/build-snap.sh:32-36`; `validate-snap.sh:228` |
+| deb | NOT TESTED: carried by the hard `gstreamer1.0-plugins-good` Depends | NOT TESTED: `vp9dec` same package; `avdec_vp9` not a declared dependency | none named; NOT TESTED | `packaging-ci/scripts/build-deb.sh:69` |
+| rpm | NOT TESTED: no element Requires; `vp8enc` pulls the package that carries it | NOT TESTED: same | none named; NOT TESTED | `packaging-ci/packaging/rpm/lightning.spec:32-37` |
+| Windows | present: staged `libgstrtp.dll`, not element-probed | present: staged `libgstvpx.dll`, no ffmpeg plugin, not element-probed | none named or probed; staged modules not inspected | `packaging-ci/scripts/stage-windows-runtime.py:82,99,120,133` |
+| macOS | present: staged `rtp`, not element-probed | present: staged `vpx`, no ffmpeg plugin, not element-probed | none named or probed; staged modules not inspected | `packaging-ci/scripts/stage-macos-gstreamer.sh:81,89,94-99` |
 | Flatpak | NOT TESTED: runtime-provided, not named | NOT TESTED: runtime-provided, not named | NOT TESTED: runtime-provided, not named | KDE 6.11 runtime (`org.lightning_matrix.Lightning.yaml:3`); plugins come from the runtime (`validate-flatpak.sh:59-60`) |
 
 No package artifact was inspected for this table; a NOT TESTED row names what
@@ -1586,8 +1586,9 @@ publisher; both statements are the ones this file relies on and neither was
 re-verified upstream for this record.
 
 * No packaging file in this tree names an AV1 depayloader, parser or decoder
-  (`rtpav1depay`, `av1parse`, `dav1ddec`, `avdec_av1`); which AV1 factories
-  the Flatpak runtime carries is NOT TESTED, as the table above says.
+  (`rtpav1depay`, `av1parse`, `dav1ddec`, `avdec_av1`) and no artifact was
+  inspected, so which AV1 factories ride inside a staged module or the Flatpak
+  runtime is NOT TESTED, as the table above says.
 * **Decision: AV1 receive stays disabled.** Enabling it needs a pinned sender
   that encrypts AV1, a receiver factory chain present in the shipped package,
   and a fixture that proves the encrypted frame path. An unencrypted-only
