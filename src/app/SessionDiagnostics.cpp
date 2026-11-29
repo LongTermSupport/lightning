@@ -196,8 +196,8 @@ CapabilityServerEvidence capabilityServerEvidence(const QString &id,
     if (id == QLatin1String("threads")) {
         evidence.required = true;
         evidence.checked = homeserverAnswered;
-        evidence.supported =
-            serverVersionAtLeast(versions, QStringLiteral("v1.4"));
+        evidence.supported = homeserverAnswered
+            && serverVersionAtLeast(versions, QStringLiteral("v1.4"));
     } else if (id == QLatin1String("calls")) {
         evidence.required = true;
         // MatrixRTC is discovered from rtc_foci, not from unstable_features.
