@@ -574,7 +574,7 @@ pub(crate) fn parse_session_membership(
 
 /// Protocol of a parsed RTC membership. The supported unstable alias normalises
 /// to `Stable4143` because its content is identical to the stable schema.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum RtcProtocol {
     #[allow(dead_code)]
     Legacy3401,
@@ -623,9 +623,31 @@ impl StableCallMembership {
     }
 }
 
+struct BoundedJsonWriter {
+    written: usize,
+}
+
+impl std::io::Write for BoundedJsonWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let total = self.written.saturating_add(bytes.len());
+        if total > MAX_STABLE_CONTENT_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "membership content exceeds bound",
+            ));
+        }
+        self.written = total;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn stable_content_within_bound(content: &serde_json::Value) -> bool {
-    serde_json::to_vec(content)
-        .is_ok_and(|encoded| encoded.len() <= MAX_STABLE_CONTENT_BYTES)
+    let mut writer = BoundedJsonWriter { written: 0 };
+    serde_json::to_writer(&mut writer, content).is_ok()
 }
 
 fn stable_transports(value: Option<&serde_json::Value>) -> Option<Vec<LivekitTransport>> {
@@ -706,13 +728,16 @@ pub(crate) fn parse_stable_call_membership(
             if sane_string(application.get("type"), MAX_WIRE_LEN)? != APPLICATION_CALL {
                 return None;
             }
-            let intent = match application.get("intent").and_then(|value| value.as_str()) {
-                Some("m.video") => CallIntent::Video,
-                Some("m.audio") | None => CallIntent::Audio,
-                Some(_) => return None,
+            let intent = match application.get("intent") {
+                Some(value) => match value.as_str() {
+                    Some("m.audio") => Some(CallIntent::Audio),
+                    Some("m.video") => Some(CallIntent::Video),
+                    _ => return None,
+                },
+                None => None,
             };
             let transports = stable_transports(object.get("transports"))?;
-            (Some(intent), transports)
+            (intent, transports)
         }
     };
     let authenticated = authenticated.filter(|auth| {
@@ -4936,7 +4961,7 @@ mod tests {
         });
         let member = parse_stable_call_membership(&content, "@a:x", None)
             .expect("a minimal join parses");
-        assert_eq!(member.intent, Some(CallIntent::Audio));
+        assert_eq!(member.intent, None);
         assert!(member.transports.is_empty());
         content["member"]["user_id"] = json!("@a:x");
         content["member"]["device_id"] = json!("DRAFTDEV");
@@ -4992,9 +5017,22 @@ mod tests {
             parse_stable_call_membership(&audio, "@a:x", None).map(|member| member.intent),
             Some(Some(CallIntent::Audio))
         );
-        for bad in ["audio", "video", "m.screen"] {
+        let mut video = stable_membership_content();
+        video["application"]["intent"] = json!("m.video");
+        assert_eq!(
+            parse_stable_call_membership(&video, "@a:x", None).map(|member| member.intent),
+            Some(Some(CallIntent::Video))
+        );
+        let mut missing = stable_membership_content();
+        missing["application"].as_object_mut().unwrap().remove("intent");
+        assert_eq!(
+            parse_stable_call_membership(&missing, "@a:x", None).map(|member| member.intent),
+            Some(None)
+        );
+        for bad in [json!("audio"), json!("video"), json!("m.screen"), json!(null),
+                    json!(true), json!({ "type": "m.audio" })] {
             let mut content = stable_membership_content();
-            content["application"]["intent"] = json!(bad);
+            content["application"]["intent"] = bad.clone();
             assert!(
                 parse_stable_call_membership(&content, "@a:x", None).is_none(),
                 "intent {bad} must be refused"
@@ -5022,6 +5060,21 @@ mod tests {
         let mut too_large = stable_membership_content();
         too_large["padding"] = json!("x".repeat(MAX_STABLE_CONTENT_BYTES));
         assert!(parse_stable_call_membership(&too_large, "@a:x", None).is_none());
+
+        let base = stable_membership_content();
+        let base_len = serde_json::to_vec(&base).expect("fixture serializes").len();
+        let padding_len = MAX_STABLE_CONTENT_BYTES
+            .checked_sub(base_len + 13)
+            .expect("fixture leaves room for the boundary padding");
+        let mut exact = base.clone();
+        exact["padding"] = json!("x".repeat(padding_len));
+        assert_eq!(
+            serde_json::to_vec(&exact).expect("boundary serializes").len(),
+            MAX_STABLE_CONTENT_BYTES
+        );
+        assert!(parse_stable_call_membership(&exact, "@a:x", None).is_some());
+        exact["padding"] = json!("x".repeat(padding_len + 1));
+        assert!(parse_stable_call_membership(&exact, "@a:x", None).is_none());
     }
 
     #[test]
