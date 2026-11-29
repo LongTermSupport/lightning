@@ -313,8 +313,25 @@ private slots:
 
     QQuickItem *scopeChip(const QString &scopeValue) const
     {
-        return m_root->findChild<QQuickItem *>(
-            QStringLiteral("quickSwitcherScope_") + scopeValue);
+        if (auto *named = m_root->findChild<QQuickItem *>(
+                QStringLiteral("quickSwitcherScope_") + scopeValue))
+            return named;
+        // Fall back to the reader-facing name if the chip was not named.
+        const auto all = m_root->findChildren<QQuickItem *>();
+        for (QQuickItem *item : std::as_const(all)) {
+            if (!item->property("selected").isValid())
+                continue;
+            QQmlContext *ctx = qmlContext(item);
+            if (!ctx)
+                continue;
+            QQmlExpression ex(ctx, item,
+                              QStringLiteral("Accessible.name"));
+            if (!ex.hasError()
+                && ex.evaluate().toString().compare(scopeValue,
+                                                    Qt::CaseInsensitive) == 0)
+                return item;
+        }
+        return nullptr;
     }
 
     void commandScopeListsOnlyPeopleAndActivatesTheDm()
