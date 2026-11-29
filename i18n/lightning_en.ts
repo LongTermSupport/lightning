@@ -1005,9 +1005,9 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     <message numerus="yes">
         <location line="+9"/>
         <source>Resumes automatically in %n minute(s).</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>Resumes automatically in %n minute.</numerusform>
+            <numerusform>Resumes automatically in %n minutes.</numerusform>
         </translation>
     </message>
     <message>

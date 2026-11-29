@@ -76,6 +76,7 @@ struct Fixture {
     // it activates the next account.
     void switchTo(const QString &userId)
     {
+        presence.setClient(&client);
         presence.setClient(nullptr);
         settings.setActiveAccountUserId(userId);
     }
