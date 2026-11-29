@@ -638,7 +638,7 @@ private Q_SLOTS:
 private:
     bool startScreenShareWithTarget(int nodeId, int pipewireFd, quint64 windowHandle,
                                     const QRect &captureRect, std::optional<quint64> serial,
-                                    bool viaPortal = false);
+                                    bool viaPortal = false, bool paused = false);
     void applyScreenSharePauseToTrack();
     void applyShareAudioMuteState();
     void clearScreenSharePaused();

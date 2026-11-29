@@ -2775,15 +2775,15 @@ void SfuCallController::onSfuJoined(const QString &identity,
         if (rejoin && m_screenSharing && m_shareSourceReusable) {
             const bool wasPaused = m_screenSharePaused;
             m_screenSharing = false;
-            clearScreenSharePaused();
-            if (!startScreenShare(m_shareNodeId, -1, m_shareWindowHandle,
-                                  m_shareCaptureRect)) {
+            if (!startScreenShareWithTarget(m_shareNodeId, -1,
+                                            m_shareWindowHandle,
+                                            m_shareCaptureRect, std::nullopt,
+                                            false, wasPaused)) {
                 qCWarning(lcSfuCall)
                     << "screen share could not be resumed after the "
                        "reconnect";
+                clearScreenSharePaused();
                 Q_EMIT mediaStateChanged();
-            } else if (wasPaused) {
-                setScreenSharePaused(true);
             }
         }
     }
@@ -4856,7 +4856,8 @@ bool SfuCallController::startScreenShare(int pipewireNodeId, int pipewireFd,
 
 bool SfuCallController::startScreenShareWithTarget(int pipewireNodeId, int pipewireFd,
                                                    quint64 windowHandle, const QRect &captureRect,
-                                                   std::optional<quint64> serial, bool viaPortal)
+                                                   std::optional<quint64> serial, bool viaPortal,
+                                                   bool paused)
 {
 #ifdef HAVE_LIGHTNING_WEBRTC
     if (!active() || m_engine.isNull() || !m_client)
@@ -4877,7 +4878,7 @@ bool SfuCallController::startScreenShareWithTarget(int pipewireNodeId, int pipew
     m_shareNodeId = pipewireNodeId;
     m_shareWindowHandle = windowHandle;
     m_shareCaptureRect = captureRect;
-    clearScreenSharePaused();
+    m_screenSharePaused = paused;
     m_shareBoundary.clear();
     m_sharePointerIncluded = false;
 #if defined(Q_OS_WIN)
@@ -4935,6 +4936,7 @@ bool SfuCallController::startScreenShareWithTarget(int pipewireNodeId, int pipew
                 m_client->sfuAddShareWithBackupFor(m_sfuGeneration, cid,
                     backupCid, shareW, shareH, m_roomEncrypted);
         });
+    m_engine->setScreenShareVideoPaused(m_screenSharePaused);
     m_engine->publishVideo(cid,true, pipewireNodeId,
                            pipewireFd, windowHandle, captureRect, serial);
     disconnect(declaration);
@@ -4980,7 +4982,7 @@ void SfuCallController::publishShareAudioTrack()
 0, 0, 0,
 true, m_roomEncrypted);
     resetShareAudioLevel();
-    m_engine->setShareAudioMuted(m_shareAudioMuted);
+    applyShareAudioMuteState();
     m_engine->publishShareAudio(audioCid, selection);
     Q_EMIT shareAudioStatusChanged();
 #endif

@@ -8,6 +8,7 @@
 
 #include <QLoggingCategory>
 #include <atomic>
+#include <utility>
 #include <QSignalSpy>
 #include <QtTest/QtTest>
 
@@ -490,6 +491,9 @@ private slots:
 
     void aPortalShareReportsTheNegotiatedPointerAndBoundary()
     {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+        QSKIP("these expectations describe the Linux ScreenCast portal lane");
+#endif
         QFETCH(uint, cursorMode);
         QFETCH(uint, sourceType);
         QFETCH(bool, pointer);
@@ -660,6 +664,21 @@ private slots:
         QVERIFY(call.screenSharePaused());
         QVERIFY(engine.shareVideoGateClosedForTest());
 
+        QList<bool> gatesAtPublication;
+        QList<bool> pausedSeenByUi;
+        bool observe = false;
+        QObject::connect(&engine, &SfuMediaEngine::shareTrackReady, &call,
+            [&](const QString &, const QString &) {
+                if (observe)
+                    gatesAtPublication.append(
+                        engine.shareVideoGateClosedForTest());
+            });
+        QObject::connect(&call, &SfuCallController::mediaStateChanged, &call,
+            [&] {
+                if (observe)
+                    pausedSeenByUi.append(call.screenSharePaused());
+            });
+        observe = true;
         Q_EMIT client.sfuStateChanged(QStringLiteral("reconnecting"),
                                       QStringLiteral("server_leave"));
         QCOMPARE(call.state(), SfuCallController::State::Reconnecting);
@@ -668,10 +687,24 @@ private slots:
         Q_EMIT client.sfuJoined(QStringLiteral("me"), {}, {}, QByteArray());
 
         QVERIFY2(call.screenSharing(), "the reusable share was not republished");
+        QVERIFY2(!gatesAtPublication.isEmpty(),
+                 "the share was never published after the reconnect");
+        for (bool closed : std::as_const(gatesAtPublication))
+            QVERIFY2(closed,
+                     "the republished share reached its encoder with the gate "
+                     "open");
+        QVERIFY2(!pausedSeenByUi.isEmpty(),
+                 "the UI was not told about the republished share");
+        QVERIFY2(!pausedSeenByUi.contains(false),
+                 "the UI was told the share resumed while it was still paused");
         QVERIFY2(call.screenSharePaused(),
                  "a paused share started sending again after the reconnect");
         QVERIFY2(engine.shareVideoGateClosedForTest(),
                  "the republished share's local video gate was left open");
+
+        call.setScreenSharePaused(false);
+        QVERIFY(!call.screenSharePaused());
+        QVERIFY(!engine.shareVideoGateClosedForTest());
         call.stopScreenShare();
         engine.stop();
     }
