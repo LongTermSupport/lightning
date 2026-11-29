@@ -1,5 +1,5 @@
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -1665,8 +1665,9 @@ fn delayed_refusal_recorded_for_client(client: &Client) -> bool {
 
 /// Which (room, state key) memberships this process has published.
 ///
-/// Decides whether a publish is a join or a refresh (the FFI carries no
-/// flag). A refresh must inherit `created_ts`, which orders
+/// Decides whether an ordinary publish is a join or a refresh; an explicit
+/// fresh-session request overrides it. A refresh must inherit `created_ts`,
+/// which orders
 /// `oldest_membership` focus selection and anchors `expires_for_refresh`. A
 /// join must not: after an unclean exit on a server without MSC4140, our old
 /// membership lingers, and inheriting its `created_ts` makes peers see an
@@ -1680,23 +1681,65 @@ fn delayed_refusal_recorded_for_client(client: &Client) -> bool {
 static OWN_MEMBERSHIP_PUBLISHED: Mutex<BTreeSet<String>> =
     Mutex::new(BTreeSet::new());
 
-/// A bridge's membership writes share one lock. Operation tombstones survive
-/// a successful leave, so a queued old publish cannot recreate that call and
-/// a queued old leave cannot retract a newer join. Op ids come from C++'s
-/// monotonically increasing nextOpId, scoped by room + account/device key.
+/// A bridge's membership writes share one lock, serialising the state-key
+/// write against the delayed retraction that retracts it.
 #[derive(Default)]
 pub(crate) struct MembershipDelayRegistry {
     delays: BTreeMap<String, String>,
-    operations: BTreeMap<String, u64>,
 }
 
-impl MembershipDelayRegistry {
-    fn accept_operation(&mut self, key: &str, operation: u64) -> bool {
-        let latest = self.operations.entry(key.to_owned()).or_default();
+/// The newest publish/retract operation per (room, state key).
+///
+/// Kept out of the async delay lock so a newer operation is admitted while an
+/// older one is still awaiting the network; the older one then abandons its
+/// completion instead of settling the current call. Op ids come from C++'s
+/// monotonically increasing nextOpId, scoped by room + account/device key.
+#[derive(Default)]
+pub(crate) struct MembershipOperations {
+    latest: BTreeMap<String, u64>,
+}
+
+impl MembershipOperations {
+    fn accept(&mut self, key: &str, operation: u64) -> bool {
+        let latest = self.latest.entry(key.to_owned()).or_default();
         if operation < *latest { return false; }
         *latest = operation;
         true
     }
+
+    fn is_current(&self, key: &str, operation: u64) -> bool {
+        self.latest.get(key).is_some_and(|latest| *latest == operation)
+    }
+}
+
+fn accept_membership_operation(
+    operations: &Mutex<MembershipOperations>, key: &str, operation: u64,
+) -> bool {
+    operations
+        .lock()
+        .map(|mut map| map.accept(key, operation))
+        .unwrap_or(false)
+}
+
+fn membership_operation_current(
+    operations: &Mutex<MembershipOperations>, key: &str, operation: u64,
+) -> bool {
+    operations
+        .lock()
+        .map(|map| map.is_current(key, operation))
+        .unwrap_or(false)
+}
+
+fn enqueue_membership_result(
+    operations: &Mutex<MembershipOperations>,
+    events: &Arc<Mutex<VecDeque<String>>>,
+    key: &str,
+    operation: u64,
+    value: serde_json::Value,
+) {
+    let Ok(map) = operations.lock() else { return };
+    if !map.is_current(key, operation) { return; }
+    enqueue(events, value);
 }
 
 fn membership_publish_key(room_id: &str, state_key: &str) -> String {
@@ -1860,14 +1903,89 @@ fn own_membership_content(
         FocusSelection::OldestMembership, intent, created_ts, expires_ms)
 }
 
+pub(crate) const RTC_PROTOCOL_LEGACY: &str = "legacy3401";
+pub(crate) const RTC_PROTOCOL_STABLE: &str = "stable4143";
+const UNSUPPORTED_PROTOCOL_CATEGORY: &str = "unsupported_protocol";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum RtcProtocol {
+    Legacy3401,
+    Stable4143,
+}
+
+fn parse_rtc_protocol(value: &str) -> Result<RtcProtocol, &'static str> {
+    match value {
+        "" | RTC_PROTOCOL_LEGACY => Ok(RtcProtocol::Legacy3401),
+        RTC_PROTOCOL_STABLE => Ok(RtcProtocol::Stable4143),
+        _ => Err(UNSUPPORTED_PROTOCOL_CATEGORY),
+    }
+}
+
+fn protocol_supports_publication(protocol: RtcProtocol) -> bool {
+    matches!(protocol, RtcProtocol::Legacy3401)
+}
+
+fn unsupported_protocol_category(value: &str) -> Option<&'static str> {
+    match parse_rtc_protocol(value) {
+        Ok(protocol) if protocol_supports_publication(protocol) => None,
+        _ => Some(UNSUPPORTED_PROTOCOL_CATEGORY),
+    }
+}
+
+fn publish_created_ts(
+    published_before: bool, fresh_session: bool, existing: Option<u64>,
+) -> Option<u64> {
+    if published_before && !fresh_session { existing } else { None }
+}
+
+fn publish_failure_is_indeterminate(category: &str) -> bool {
+    matches!(category, "network" | "rate_limited")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn membership_published_event(
+    lifecycle: u64,
+    room_id: &str,
+    op_id: u64,
+    ok: bool,
+    category: &str,
+    event_id: &str,
+    delay_id: &str,
+    delayed_category: &str,
+    indeterminate: bool,
+) -> serde_json::Value {
+    json!({
+        "type": "rtc_membership_published",
+        "op_id": op_id,
+        "lifecycle": lifecycle,
+        "room_id": room_id,
+        "ok": ok,
+        "category": category,
+        "event_id": event_id,
+        "delay_id": delay_id,
+        "delayed_category": delayed_category,
+        "indeterminate": indeterminate,
+    })
+}
+
 pub(crate) fn publish_membership(
     bridge: &RustClient,
     room_id: String,
     focus_url: String,
     intent: String,
     multi_sfu: bool,
+    fresh_session: bool,
+    protocol: &str,
     op_id: u64,
 ) -> Result<(), String> {
+    if let Some(category) = unsupported_protocol_category(protocol) {
+        let lifecycle = bridge.timelines.lifecycle();
+        enqueue(&bridge.events, membership_published_event(
+            lifecycle, &room_id, op_id, false, category,
+            "", "", "", false));
+        return Ok(());
+    }
+
     let client = require_client(bridge)?;
     let room = joined_room(&client, &room_id)?;
     let user_id = client
@@ -1892,12 +2010,12 @@ pub(crate) fn publish_membership(
     };
 
     let delays = Arc::clone(&bridge.rtc_membership_delays);
+    let operations = Arc::clone(&bridge.rtc_membership_operations);
     let events = Arc::clone(&bridge.events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
 
     bridge.spawn_room_action(async move {
-        let mut registry = delays.lock().await;
         if !timelines.lifecycle_current(lifecycle) { return; }
         let selection = if multi_sfu {
             FocusSelection::MultiSfu
@@ -1914,38 +2032,43 @@ pub(crate) fn publish_membership(
 
         let publish_key =
             membership_publish_key(room.room_id().as_str(), &state_key);
-        if !registry.accept_operation(&publish_key, op_id) {
-            enqueue(&events, json!({
-                "type": "rtc_membership_published", "op_id": op_id,
-                "lifecycle": lifecycle, "room_id": room_id, "ok": false,
-                "category": "cancelled", "event_id": "", "delay_id": "",
-                "delayed_category": "",
-            }));
+        if !accept_membership_operation(&operations, &publish_key, op_id) {
+            enqueue(&events, membership_published_event(
+                lifecycle, &room_id, op_id, false, "cancelled",
+                "", "", "", false));
             return;
         }
-        let delays = &mut registry.delays;
-        let previous_delay = delays.get(&publish_key).cloned().unwrap_or_default();
+        let mut registry = delays.lock().await;
+        if !membership_operation_current(&operations, &publish_key, op_id) {
+            return;
+        }
+        let previous_delay = registry
+            .delays
+            .get(&publish_key)
+            .cloned()
+            .unwrap_or_default();
         let reusable_delay = match reuse_membership_delay(&previous_delay, |id| {
             restart_membership_delay(&client, id)
         }).await {
             Ok(id) => id,
             Err(category) => {
-                enqueue(&events, json!({
-                    "type": "rtc_membership_published", "op_id": op_id,
-                    "lifecycle": lifecycle, "room_id": room_id, "ok": false,
-                    "category": category, "event_id": "", "delay_id": previous_delay,
-                    "delayed_category": "",
-                }));
+                let indeterminate = publish_failure_is_indeterminate(&category);
+                enqueue_membership_result(&operations, &events, &publish_key,
+                    op_id, membership_published_event(
+                        lifecycle, &room_id, op_id, false, &category,
+                        "", &previous_delay, "", indeterminate));
                 return;
             }
         };
-        if reusable_delay.is_empty() { delays.remove(&publish_key); }
+        if reusable_delay.is_empty() { registry.delays.remove(&publish_key); }
         let is_refresh = membership_published_in_this_process(&publish_key);
-        let created_ts = if is_refresh {
+        let existing_created_ts = if is_refresh && !fresh_session {
             read_own_created_ts(&room, &state_key).await
         } else {
             None
         };
+        let created_ts =
+            publish_created_ts(is_refresh, fresh_session, existing_created_ts);
         let focus = focus.map(|transport| LivekitTransport {
             service_url: transport.service_url.clone(),
             alias: transport
@@ -1966,6 +2089,9 @@ pub(crate) fn publish_membership(
             &device_id, &user_id, focus.as_ref(), selection, intent, created_ts,
             expires_ms);
 
+        if !membership_operation_current(&operations, &publish_key, op_id) {
+            return;
+        }
         let result = tokio::time::timeout(
             DISCOVERY_TIMEOUT,
             room.send_state_event_raw(EV_MEMBER_LEGACY, &state_key,
@@ -1989,6 +2115,9 @@ pub(crate) fn publish_membership(
 
         if ok {
             mark_membership_published(&user_id, &publish_key);
+        }
+        if !membership_operation_current(&operations, &publish_key, op_id) {
+            return;
         }
 
         // The delayed retraction is a `{}` PUT to our own state key, marked delayed
@@ -2014,7 +2143,7 @@ pub(crate) fn publish_membership(
                     if !id.is_empty() {
                         mark_delayed_refusal_for_client(&client, false);
                     }
-                    delays.insert(publish_key.clone(), id.clone());
+                    registry.delays.insert(publish_key.clone(), id.clone());
                     delay_id = id;
                 }
                 Err(reason) if !reusable_delay.is_empty() => {
@@ -2071,17 +2200,11 @@ pub(crate) fn publish_membership(
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        enqueue(&events, json!({
-            "type": "rtc_membership_published",
-            "op_id": op_id,
-            "lifecycle": lifecycle,
-            "room_id": room_id,
-            "ok": ok,
-            "category": category,
-            "event_id": event_id,
-            "delay_id": delay_id,
-            "delayed_category": delayed_category,
-        }));
+        let indeterminate = !ok && publish_failure_is_indeterminate(&category);
+        enqueue_membership_result(&operations, &events, &publish_key, op_id,
+            membership_published_event(
+                lifecycle, &room_id, op_id, ok, &category, &event_id,
+                &delay_id, &delayed_category, indeterminate));
     });
     Ok(())
 }
@@ -2283,12 +2406,12 @@ pub(crate) fn retract_membership(
         .to_string();
 
     let delays = Arc::clone(&bridge.rtc_membership_delays);
+    let operations = Arc::clone(&bridge.rtc_membership_operations);
     let events = Arc::clone(&bridge.events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
 
     bridge.spawn_room_action(async move {
-        let mut registry = delays.lock().await;
         let room_version = room
             .clone_info()
             .room_version()
@@ -2298,12 +2421,16 @@ pub(crate) fn retract_membership(
             membership_state_key(&user_id, &device_id, &room_version);
 
         let publish_key = membership_publish_key(room.room_id().as_str(), &state_key);
-        if !registry.accept_operation(&publish_key, op_id) {
+        if !accept_membership_operation(&operations, &publish_key, op_id) {
             enqueue(&events, json!({
                 "type": "rtc_membership_retracted", "op_id": op_id,
                 "lifecycle": lifecycle, "room_id": room_id, "ok": false,
                 "category": "cancelled",
             }));
+            return;
+        }
+        let mut registry = delays.lock().await;
+        if !membership_operation_current(&operations, &publish_key, op_id) {
             return;
         }
         let delays = &mut registry.delays;
@@ -2335,14 +2462,15 @@ pub(crate) fn retract_membership(
             }
             Err(_) => (false, "network".to_owned()),
         };
-        enqueue(&events, json!({
-            "type": "rtc_membership_retracted",
-            "op_id": op_id,
-            "lifecycle": lifecycle,
-            "room_id": room_id,
-            "ok": ok,
-            "category": category,
-        }));
+        enqueue_membership_result(&operations, &events, &publish_key, op_id,
+            json!({
+                "type": "rtc_membership_retracted",
+                "op_id": op_id,
+                "lifecycle": lifecycle,
+                "room_id": room_id,
+                "ok": ok,
+                "category": category,
+            }));
     });
     Ok(())
 }
@@ -3557,23 +3685,60 @@ mod tests {
     #[test]
     fn membership_out_of_order_leave_cannot_cancel_a_new_join() {
         let mut registry = MembershipDelayRegistry::default();
+        let mut operations = MembershipOperations::default();
         let key = "room\u{1f}device";
-        assert!(registry.accept_operation(key, 20));
+        assert!(operations.accept(key, 20));
         registry.delays.insert(key.to_owned(), "current-timer".to_owned());
-        assert!(!registry.accept_operation(key, 19));
+        assert!(!operations.accept(key, 19));
         assert_eq!(registry.delays.get(key).map(String::as_str), Some("current-timer"));
-        assert!(registry.accept_operation("other-room\u{1f}device", 18));
-        assert!(registry.accept_operation("room\u{1f}other-device", 17));
+        assert!(operations.accept("other-room\u{1f}device", 18));
+        assert!(operations.accept("room\u{1f}other-device", 17));
     }
 
     #[test]
     fn membership_out_of_order_publish_cannot_resurrect_a_left_call() {
         let mut registry = MembershipDelayRegistry::default();
+        let mut operations = MembershipOperations::default();
         let key = "room\u{1f}device";
-        assert!(registry.accept_operation(key, 30));
+        assert!(operations.accept(key, 30));
         registry.delays.remove(key);
-        assert!(!registry.accept_operation(key, 29));
-        assert!(registry.accept_operation(key, 31));
+        assert!(!operations.accept(key, 29));
+        assert!(operations.accept(key, 31));
+    }
+
+    #[test]
+    fn a_delayed_previous_completion_cannot_settle_the_current_call() {
+        let mut operations = MembershipOperations::default();
+        let key = "room\u{1f}device";
+        assert!(operations.accept(key, 41));
+        assert!(operations.is_current(key, 41));
+        assert!(operations.accept(key, 42),
+                "a fresh repair could not be admitted while a refresh ran");
+        assert!(!operations.is_current(key, 41),
+                "the delayed refresh completion would settle the fresh repair");
+        assert!(operations.is_current(key, 42));
+        assert!(!operations.is_current("room\u{1f}other-device", 42));
+    }
+
+    #[test]
+    fn a_superseded_completion_is_not_enqueued() {
+        let operations = Mutex::new(MembershipOperations::default());
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let key = "room\u{1f}device";
+        assert!(accept_membership_operation(&operations, key, 51));
+        assert!(accept_membership_operation(&operations, key, 52));
+
+        enqueue_membership_result(&operations, &events, key, 51,
+                                  json!({ "op_id": 51 }));
+        assert!(
+            events.lock().unwrap().is_empty(),
+            "the delayed completion of the superseded refresh was delivered \
+             after the fresh repair had been admitted"
+        );
+
+        enqueue_membership_result(&operations, &events, key, 52,
+                                  json!({ "op_id": 52 }));
+        assert_eq!(events.lock().unwrap().len(), 1);
     }
 
     #[test]
@@ -4900,6 +5065,109 @@ mod tests {
             .expect("valid");
         assert_eq!(member.created_ts, 111);
         assert_eq!(member.expires_at_ms, 111 + MEMBERSHIP_EXPIRY_MS);
+    }
+
+    #[test]
+    fn a_fresh_publish_replaces_the_legacy_join_time() {
+        let existing = Some(111_u64);
+        assert_eq!(
+            publish_created_ts(true, false, existing),
+            Some(111),
+            "an ordinary refresh must keep the instance peers already keyed"
+        );
+        let refresh = own_membership_content(
+            "DEVICE", "@a:x", None, "audio",
+            publish_created_ts(true, false, existing), MEMBERSHIP_EXPIRY_MS);
+        assert_eq!(
+            parse_session_membership(&refresh, "@a:x", 999_000)
+                .expect("valid")
+                .created_ts,
+            111
+        );
+
+        assert_eq!(
+            publish_created_ts(true, true, existing),
+            None,
+            "an explicit fresh request must not inherit the old instance"
+        );
+        let fresh = own_membership_content(
+            "DEVICE", "@a:x", None, "audio",
+            publish_created_ts(true, true, existing), MEMBERSHIP_EXPIRY_MS);
+        let member = parse_session_membership(&fresh, "@a:x", 999_000)
+            .expect("valid");
+        assert_eq!(
+            member.created_ts, 999_000,
+            "the fresh membership kept the old created_ts, so peers see the \
+             same instance and send no new media key"
+        );
+        assert_ne!(member.created_ts, 111);
+    }
+
+    #[test]
+    fn a_first_publish_is_never_a_refresh() {
+        assert_eq!(publish_created_ts(false, false, Some(111)), None);
+        assert_eq!(publish_created_ts(false, true, Some(111)), None);
+    }
+
+    #[test]
+    fn a_transport_failure_is_indeterminate_but_a_refusal_is_not() {
+        assert!(publish_failure_is_indeterminate("network"));
+        assert!(publish_failure_is_indeterminate("rate_limited"));
+        assert!(!publish_failure_is_indeterminate("forbidden"));
+        assert!(!publish_failure_is_indeterminate("not_joined"));
+    }
+
+    #[test]
+    fn the_membership_outcome_carries_its_correlation_and_determinacy() {
+        let event = membership_published_event(
+            9, "!r:x", 17, false, "network", "", "", "", true);
+        assert_eq!(event["type"], json!("rtc_membership_published"));
+        assert_eq!(event["op_id"], json!(17));
+        assert_eq!(event["lifecycle"], json!(9));
+        assert_eq!(event["room_id"], json!("!r:x"));
+        assert_eq!(event["ok"], json!(false));
+        assert_eq!(event["category"], json!("network"));
+        assert_eq!(event["indeterminate"], json!(true));
+
+        let refused = membership_published_event(
+            9, "!r:x", 18, false, UNSUPPORTED_PROTOCOL_CATEGORY,
+            "", "", "", false);
+        assert_eq!(refused["indeterminate"], json!(false));
+        assert_eq!(refused["category"], json!("unsupported_protocol"));
+    }
+
+    #[test]
+    fn a_stable_membership_request_is_refused_clearly() {
+        assert_eq!(parse_rtc_protocol(""), Ok(RtcProtocol::Legacy3401));
+        assert_eq!(
+            parse_rtc_protocol(RTC_PROTOCOL_LEGACY),
+            Ok(RtcProtocol::Legacy3401)
+        );
+        assert_eq!(
+            parse_rtc_protocol(RTC_PROTOCOL_STABLE),
+            Ok(RtcProtocol::Stable4143)
+        );
+        assert!(protocol_supports_publication(RtcProtocol::Legacy3401));
+        assert!(
+            !protocol_supports_publication(RtcProtocol::Stable4143),
+            "the stable writer does not exist yet, so it must refuse instead \
+             of publishing a legacy-shaped event under the stable name"
+        );
+        assert_eq!(
+            parse_rtc_protocol("nonsense"),
+            Err(UNSUPPORTED_PROTOCOL_CATEGORY)
+        );
+        assert_eq!(unsupported_protocol_category(""), None);
+        assert_eq!(unsupported_protocol_category(RTC_PROTOCOL_LEGACY), None);
+        assert_eq!(
+            unsupported_protocol_category(RTC_PROTOCOL_STABLE),
+            Some(UNSUPPORTED_PROTOCOL_CATEGORY),
+            "a stable request would fall through to the legacy writer"
+        );
+        assert_eq!(
+            unsupported_protocol_category("nonsense"),
+            Some(UNSUPPORTED_PROTOCOL_CATEGORY)
+        );
     }
 
     #[test]

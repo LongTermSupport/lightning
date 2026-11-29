@@ -2,6 +2,7 @@
 #include "app/SettingsManager.h"
 
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
 #include <QScopeGuard>
@@ -26,13 +27,25 @@ private:
         out.insert(QStringLiteral("type"),
                    QStringLiteral("rtc_membership_published"));
         out.insert(QStringLiteral("op_id"), 7);
+        out.insert(QStringLiteral("lifecycle"), 1);
         out.insert(QStringLiteral("room_id"), QStringLiteral("!r:example.org"));
         out.insert(QStringLiteral("ok"), true);
+        out.insert(QStringLiteral("indeterminate"), false);
         out.insert(QStringLiteral("category"), QString());
         out.insert(QStringLiteral("event_id"), QStringLiteral("$evt"));
         out.insert(QStringLiteral("delay_id"), delayId);
         out.insert(QStringLiteral("delayed_category"), delayedCategory);
         return out;
+    }
+
+    static QJsonObject takeRustEvent(void *handle)
+    {
+        char *raw = mx_rust_poll_event(handle);
+        if (!raw)
+            return {};
+        const QByteArray bytes(raw);
+        mx_rust_free_cstring(raw);
+        return QJsonDocument::fromJson(bytes).object();
     }
 #endif
 
@@ -474,6 +487,95 @@ private slots:
         const QList<QVariant> args = spy.takeFirst();
         QCOMPARE(args.at(4).toString(), QStringLiteral("delay-1"));
         QVERIFY(args.at(5).toString().isEmpty());
+#endif
+    }
+
+    void anUnsupportedProtocolIsRefusedOnceWithItsOperation()
+    {
+#ifndef ENABLE_RUST_SDK_BACKEND
+        QSKIP("needs the Rust backend");
+#else
+        QTemporaryDir store;
+        QVERIFY(store.isValid());
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        client.m_rustHandle = mx_rust_create(store.path().toUtf8().constData());
+        QVERIFY(client.m_rustHandle);
+        const auto cleanup = qScopeGuard([&] {
+            mx_rust_destroy(client.m_rustHandle);
+            client.m_rustHandle = nullptr;
+        });
+        QSignalSpy outcome(&client, &MatrixClient::rtcMembershipPublishOutcome);
+        QSignalSpy published(&client, &MatrixClient::rtcMembershipPublished);
+
+        const QString room = QStringLiteral("!r:example.org");
+        const quint64 op = client.rtcPublishMembership(
+            room, QString(), QStringLiteral("audio"), false, false,
+            QStringLiteral("stable4143"));
+        QVERIFY2(op != 0, "a refused start must still return the op it settles");
+
+        QList<QJsonObject> outcomes;
+        for (int i = 0; i < 64; ++i) {
+            const QJsonObject next = takeRustEvent(client.m_rustHandle);
+            if (next.isEmpty())
+                break;
+            if (next.value(QStringLiteral("type")).toString()
+                == QLatin1String("rtc_membership_published"))
+                outcomes.append(next);
+        }
+        QCOMPARE(outcomes.size(), 1);
+        const QJsonObject event = outcomes.first();
+        QCOMPARE(static_cast<quint64>(
+                     event.value(QStringLiteral("op_id")).toDouble()),
+                 op);
+        QVERIFY(event.contains(QStringLiteral("lifecycle")));
+        QCOMPARE(event.value(QStringLiteral("room_id")).toString(), room);
+        QCOMPARE(event.value(QStringLiteral("ok")).toBool(), false);
+        QCOMPARE(event.value(QStringLiteral("category")).toString(),
+                 QStringLiteral("unsupported_protocol"));
+        QCOMPARE(event.value(QStringLiteral("indeterminate")).toBool(), false);
+
+        const quint64 lifecycle = static_cast<quint64>(
+            event.value(QStringLiteral("lifecycle")).toDouble());
+        client.handleRustEventForTest(event);
+        QCOMPARE(outcome.count(), 1);
+        const QList<QVariant> outcomeArgs = outcome.takeFirst();
+        QCOMPARE(outcomeArgs.at(0).toULongLong(), op);
+        QCOMPARE(outcomeArgs.at(1).toULongLong(), lifecycle);
+        QCOMPARE(outcomeArgs.at(2).toBool(), false);
+        QCOMPARE(outcomeArgs.at(3).toBool(), false);
+        QCOMPARE(outcomeArgs.at(4).toString(),
+                 QStringLiteral("unsupported_protocol"));
+        QCOMPARE(published.count(), 1);
+        QCOMPARE(published.takeFirst().at(0).toULongLong(), op);
+#endif
+    }
+
+    void aBackendCompletionCarriesOneCorrelatedOutcome()
+    {
+#ifndef ENABLE_RUST_SDK_BACKEND
+        QSKIP("needs the Rust backend");
+#else
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy outcome(&client, &MatrixClient::rtcMembershipPublishOutcome);
+        QSignalSpy published(&client, &MatrixClient::rtcMembershipPublished);
+
+        QJsonObject event = publishedEvent(QString(), QString());
+        event.insert(QStringLiteral("ok"), false);
+        event.insert(QStringLiteral("category"), QStringLiteral("network"));
+        event.insert(QStringLiteral("indeterminate"), true);
+        client.handleRustEventForTest(event);
+
+        QCOMPARE(outcome.count(), 1);
+        const QList<QVariant> outcomeArgs = outcome.takeFirst();
+        QCOMPARE(outcomeArgs.at(0).toULongLong(), 7ULL);
+        QCOMPARE(outcomeArgs.at(1).toULongLong(), 1ULL);
+        QCOMPARE(outcomeArgs.at(2).toBool(), false);
+        QCOMPARE(outcomeArgs.at(3).toBool(), true);
+        QCOMPARE(outcomeArgs.at(4).toString(), QStringLiteral("network"));
+        QCOMPARE(published.count(), 1);
+        QCOMPARE(published.takeFirst().at(0).toULongLong(), 7ULL);
 #endif
     }
 };
