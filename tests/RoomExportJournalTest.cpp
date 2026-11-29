@@ -276,6 +276,42 @@ private Q_SLOTS:
                  "the superseded partial export was not cleaned up");
     }
 
+    void aCancelDoesNotReplaceAnExistingFileAtTheTarget()
+    {
+        JournalClient client;
+        RoomExportController controller;
+        controller.setClient(&client);
+        QTemporaryDir outDir;
+        const QString target = outDir.filePath(QStringLiteral("room.html"));
+        const QString partial = outDir.filePath(
+            QStringLiteral("room.partial.html"));
+        const QByteArray sentinel = QByteArrayLiteral("the user's own file\n");
+        QFile existing(target);
+        QVERIFY(existing.open(QIODevice::WriteOnly));
+        QCOMPARE(existing.write(sentinel), sentinel.size());
+        existing.close();
+
+        QCOMPARE(controller.start(htmlJob(target)), QString());
+        client.emitPage({ imageRow(QStringLiteral("$m2"),
+                                   QStringLiteral("$media")),
+                          textRow(QStringLiteral("$m1"),
+                                  QStringLiteral("SECRET-BODY")) },
+                        true);
+        QTRY_VERIFY_WITH_TIMEOUT(client.fetches() >= 1, kTimeoutMs);
+        QVERIFY(controller.busy());
+        controller.cancel();
+        QVERIFY(!controller.busy());
+
+        QFile kept(target);
+        QVERIFY2(kept.exists(), "the target the user already had was removed");
+        QVERIFY2(kept.open(QIODevice::ReadOnly), "the target was replaced");
+        QCOMPARE(kept.readAll(), sentinel);
+        QVERIFY2(!QFile::exists(partial),
+                 "a cancelled export left a partial beside the user's file");
+        QFile journal(journalFile());
+        QVERIFY(!journal.exists());
+    }
+
     void aFailedExportStaysResumableUntilTheUserDiscardsIt()
     {
         JournalClient client;

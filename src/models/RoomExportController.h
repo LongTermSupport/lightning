@@ -194,4 +194,5 @@ private:
     QList<JournalEntry> m_journal;
     JournalEntry m_resumable;
     int m_journalWritten = 0;
+    bool m_targetExisted = false;
 };

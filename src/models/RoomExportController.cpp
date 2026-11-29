@@ -353,6 +353,7 @@ void RoomExportController::onWalkFailed(quint64 opId, const QString &roomId,
 bool RoomExportController::openSaveFile()
 {
     const bool existed = QFileInfo::exists(m_job.filePath);
+    m_targetExisted = existed;
     m_file = std::make_unique<QSaveFile>(m_job.filePath);
     if (!m_file->open(QIODevice::WriteOnly)) {
         fail(tr("Could not write that file."));
@@ -684,9 +685,10 @@ void RoomExportController::cancel()
         return;
     qCInfo(lcRoomExport) << "room export cancelled phase=" << m_phase;
     // Keep the rows that reached disk under a name that admits it is partial;
-    // never hand back a final-looking file.
+    // never hand back a final-looking file. A file the user already had is
+    // never replaced or moved.
     QString partial;
-    if (m_writer && m_file && m_written > 0) {
+    if (!m_targetExisted && m_writer && m_file && m_written > 0) {
         if (!m_writingPayload)
             m_writer->writeFooter();
         if (m_writer->ok() && m_file->commit()) {
@@ -704,7 +706,9 @@ void RoomExportController::cancel()
     }
     const QString account = m_client ? m_client->currentUserId() : QString();
     if (partial.isEmpty()) {
-        dropJournalEntry(account, m_job.roomId, true);
+        // A kept partial from an earlier run is the user's; only the record
+        // goes.
+        dropJournalEntry(account, m_job.roomId, false);
     } else {
         writeJournalEntry(QStringLiteral("cancelled"));
         setJournalPartial(partial);
@@ -766,6 +770,7 @@ void RoomExportController::reset()
     m_attachmentsTotal = 0;
     m_attachmentsDone = 0;
     m_attachmentsEmbedded = 0;
+    m_targetExisted = false;
     m_busy = false;
     m_phase.clear();
     if (!m_progressText.isEmpty()) {
