@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QtTest/QtTest>
 
 namespace {
@@ -90,6 +91,76 @@ private Q_SLOTS:
         AboutController about;
         QCOMPARE(about.reportIssueUrl(),
                  QStringLiteral("https://github.com/lightning-matrix/lightning/issues"));
+    }
+
+    void featureTipsAreSparseScopedAndResettable()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString store = dir.filePath(QStringLiteral("tips.ini"));
+        MockMatrixClient client;
+
+        AboutController about;
+        QVERIFY(QMetaObject::invokeMethod(&about, "setFeatureStorePathForTesting",
+                                          Q_ARG(QString, store)));
+        about.setClient(&client);
+        QVERIFY(QMetaObject::invokeMethod(&about, "setFeatureAccountKeyForTesting",
+                                          Q_ARG(QString, QStringLiteral("alice"))));
+        const QVariantList all = about.property("featureTips").toList();
+        QVERIFY(all.size() >= 4);
+        QVERIFY(!about.property("dismissedTips").toStringList().contains(
+                    QStringLiteral("support")));
+
+        QVariantMap first;
+        QVERIFY(QMetaObject::invokeMethod(&about, "tipForTask",
+                                          Q_RETURN_ARG(QVariantMap, first),
+                                          Q_ARG(QString, QStringLiteral("support"))));
+        QCOMPARE(first.value("id").toString(), QStringLiteral("support"));
+        QVERIFY(!first.value("title").toString().isEmpty());
+
+        QVariantMap repeated;
+        QVERIFY(QMetaObject::invokeMethod(&about, "tipForTask",
+                                          Q_RETURN_ARG(QVariantMap, repeated),
+                                          Q_ARG(QString, QStringLiteral("support"))));
+        QVERIFY(repeated.isEmpty());
+
+        QVERIFY(QMetaObject::invokeMethod(&about, "dismissTip",
+                                          Q_ARG(QString, QStringLiteral("support"))));
+        QVERIFY(about.property("dismissedTips").toStringList().contains(
+                    QStringLiteral("support")));
+
+        AboutController sameAccount;
+        QVERIFY(QMetaObject::invokeMethod(&sameAccount, "setFeatureStorePathForTesting",
+                                          Q_ARG(QString, store)));
+        sameAccount.setClient(&client);
+        QVERIFY(QMetaObject::invokeMethod(&sameAccount, "setFeatureAccountKeyForTesting",
+                                          Q_ARG(QString, QStringLiteral("alice"))));
+        QVariantMap stored;
+        QVERIFY(QMetaObject::invokeMethod(&sameAccount, "tipForTask",
+                                          Q_RETURN_ARG(QVariantMap, stored),
+                                          Q_ARG(QString, QStringLiteral("support"))));
+        QVERIFY(stored.isEmpty());
+        QVERIFY(sameAccount.property("dismissedTips").toStringList().contains(
+                    QStringLiteral("support")));
+
+        AboutController otherAccount;
+        QVERIFY(QMetaObject::invokeMethod(&otherAccount, "setFeatureStorePathForTesting",
+                                          Q_ARG(QString, store)));
+        otherAccount.setClient(&client);
+        QVERIFY(QMetaObject::invokeMethod(&otherAccount, "setFeatureAccountKeyForTesting",
+                                          Q_ARG(QString, QStringLiteral("bob"))));
+        QVariantMap bobTip;
+        QVERIFY(QMetaObject::invokeMethod(&otherAccount, "tipForTask",
+                                          Q_RETURN_ARG(QVariantMap, bobTip),
+                                          Q_ARG(QString, QStringLiteral("support"))));
+        QCOMPARE(bobTip.value("id").toString(), QStringLiteral("support"));
+
+        QVERIFY(QMetaObject::invokeMethod(&sameAccount, "resetTips"));
+        QVariantMap reset;
+        QVERIFY(QMetaObject::invokeMethod(&sameAccount, "tipForTask",
+                                          Q_RETURN_ARG(QVariantMap, reset),
+                                          Q_ARG(QString, QStringLiteral("support"))));
+        QCOMPARE(reset.value("id").toString(), QStringLiteral("support"));
     }
 
     void theHomeserverCardLoadsAndIgnoresAStaleAnswer()
