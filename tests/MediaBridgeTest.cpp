@@ -3008,8 +3008,8 @@ private Q_SLOTS:
         FakeClient client;
         MediaBridge bridge;
         bridge.setClient(&client);
-        std::atomic<int> writes{0};
-        bridge.setSaveWriteHookForTest([&] { ++writes; });
+        auto writes = std::make_shared<std::atomic<int>>(0);
+        bridge.setSaveWriteHookForTest([writes] { ++*writes; });
         QSignalSpy cancelled(&bridge, &MediaBridge::saveCancelled);
         QSignalSpy completed(&bridge, &MediaBridge::saveCompleted);
         const QByteArray payload(64 * 1024 * 1024, 'c');
@@ -3024,9 +3024,9 @@ private Q_SLOTS:
 
         QElapsedTimer start;
         start.start();
-        while (writes.load() == 0 && start.elapsed() < 5000)
+        while (writes->load() == 0 && start.elapsed() < 5000)
             QCoreApplication::processEvents();
-        QCOMPARE(writes.load(), 1);
+        QCOMPARE(writes->load(), 1);
 
         bool sawFinal = false;
         QElapsedTimer clock;
@@ -3051,12 +3051,12 @@ private Q_SLOTS:
         FakeClient client;
         MediaBridge bridge;
         bridge.setClient(&client);
-        QSemaphore gate;
-        const auto openGate = qScopeGuard([&] { gate.release(8); });
-        std::atomic<int> writes{0};
-        bridge.setSaveWriteHookForTest([&] {
-            ++writes;
-            gate.acquire();
+        auto gate = std::make_shared<QSemaphore>();
+        const auto openGate = qScopeGuard([gate] { gate->release(8); });
+        auto writes = std::make_shared<std::atomic<int>>(0);
+        bridge.setSaveWriteHookForTest([gate, writes] {
+            ++*writes;
+            gate->acquire();
         });
         QSignalSpy saved(&bridge, &MediaBridge::saveFinished);
         QSignalSpy completed(&bridge, &MediaBridge::saveCompleted);
@@ -3067,14 +3067,14 @@ private Q_SLOTS:
         QCOMPARE(client.fetches.size(), 1);
         client.succeed(client.fetches.at(0).opId, QByteArray("payload"),
                        QStringLiteral("application/octet-stream"));
-        QTRY_COMPARE(writes.load(), 1);
+        QTRY_COMPARE(writes->load(), 1);
         {
             // A different program took the chosen name after the dialog closed.
             QFile unrelated(target);
             QVERIFY(unrelated.open(QIODevice::WriteOnly));
             unrelated.write("unrelated");
         }
-        gate.release();
+        gate->release();
         QTRY_COMPARE(saved.count(), 1);
         QCOMPARE(saved.at(0).at(0).toBool(), true);
         QCOMPARE(completed.count(), 1);
@@ -3095,12 +3095,12 @@ private Q_SLOTS:
         FakeClient client;
         MediaBridge bridge;
         bridge.setClient(&client);
-        QSemaphore gate;
-        const auto openGate = qScopeGuard([&] { gate.release(8); });
-        std::atomic<int> writes{0};
-        bridge.setSaveWriteHookForTest([&] {
-            ++writes;
-            gate.acquire();
+        auto gate = std::make_shared<QSemaphore>();
+        const auto openGate = qScopeGuard([gate] { gate->release(8); });
+        auto writes = std::make_shared<std::atomic<int>>(0);
+        bridge.setSaveWriteHookForTest([gate, writes] {
+            ++*writes;
+            gate->acquire();
         });
         QSignalSpy saved(&bridge, &MediaBridge::saveFinished);
         QSignalSpy completed(&bridge, &MediaBridge::saveCompleted);
@@ -3111,10 +3111,10 @@ private Q_SLOTS:
         QCOMPARE(client.fetches.size(), 1);
         client.succeed(client.fetches.at(0).opId, payload,
                        QStringLiteral("application/octet-stream"));
-        QTRY_COMPARE(writes.load(), 1);
+        QTRY_COMPARE(writes->load(), 1);
         bridge.clear();
         QVERIFY(bridge.savingKeys().isEmpty());
-        gate.release();
+        gate->release();
 
         bool sawFinal = false;
         QElapsedTimer clock;
