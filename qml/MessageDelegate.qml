@@ -5494,8 +5494,25 @@ Item {
                     height: imageGrid.tile
                     radius: AppTheme.radiusSm
                     color: AppTheme.embedSurface
-                    border.color: highlighted ? AppTheme.accent : AppTheme.border
-                    border.width: highlighted ? 2 : 1
+                    border.color: activeFocus ? AppTheme.focusRing
+                                  : highlighted ? AppTheme.accent : AppTheme.border
+                    border.width: activeFocus || highlighted ? 2 : 1
+                    activeFocusOnTab: !hiddenNow
+                    Keys.onPressed: (event) => {
+                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                                || event.key === Qt.Key_Space) {
+                            gridTile.activate()
+                            event.accepted = true
+                            return
+                        }
+                        if (event.key === Qt.Key_Menu
+                                || (event.key === Qt.Key_F10
+                                    && (event.modifiers & Qt.ShiftModifier))) {
+                            gridTile.openMenu(gridTile.width / 2,
+                                              gridTile.height / 2)
+                            event.accepted = true
+                        }
+                    }
 
                     readonly property string eventId: modelData.eventId || ""
                     readonly property string stableId: modelData.stableId || ""
@@ -5565,6 +5582,8 @@ Item {
                     }
 
                     function activate() {
+                        if (gridTile.hiddenNow)
+                            return
                         if (gridTile.failed && gridTile.usesBridge) {
                             app.mediaBridge.retry(gridTile.fetchKind + ":" + gridTile.key)
                             gridTile.failed = false
@@ -5588,8 +5607,11 @@ Item {
                     }
 
                     Accessible.role: Accessible.Button
-                    Accessible.name: (modelData.filename || "").length > 0
-                                     ? modelData.filename : qsTr("Image")
+                    Accessible.name: qsTranslate("ImageViewerOverlay",
+                                                 "Image %1 of %2")
+                                         .arg(index + 1)
+                                         .arg(imageGrid.items.length)
+                    Accessible.description: modelData.filename || ""
                     Accessible.onPressAction: gridTile.activate()
 
                     Image {

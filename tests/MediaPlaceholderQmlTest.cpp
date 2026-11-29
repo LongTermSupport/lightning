@@ -122,6 +122,17 @@ private:
             collectItems(child, name, out);
     }
 
+    static QList<QQuickItem *> gridTiles(QQuickItem *root)
+    {
+        auto *grid = root->findChild<QQuickItem *>(QStringLiteral("imageGrid"));
+        QList<QQuickItem *> tiles;
+        collectItems(grid, QStringLiteral("imageGridTile"), tiles);
+        std::sort(tiles.begin(), tiles.end(), [](QQuickItem *a, QQuickItem *b) {
+            return a->property("index").toInt() < b->property("index").toInt();
+        });
+        return tiles;
+    }
+
     static QVariantMap galleryItem(const QString &key, const QString &kind,
                                    const QString &filename)
     {
@@ -2375,6 +2386,267 @@ Item {
         QCOMPARE(d.root->property("menuEventId").toString(), QStringLiteral("$fixture"));
         QCOMPARE(view->property("memberMenus").toInt(), 1);
         QVERIFY(view->property("askedId").toString().isEmpty());
+    }
+
+    void gridTilesAreInOrderAsKeyboardStops()
+    {
+        AppController controller(AppController::MockBackend);
+        Delegate d;
+        QVERIFY(createDelegate(controller, gridLeaderFixture(controller), d));
+        QTRY_VERIFY(d.root->height() > 0);
+
+        auto *next = new QQuickItem(d.window->contentItem());
+        next->setObjectName(QStringLiteral("gridNextControl"));
+        next->setWidth(10);
+        next->setHeight(10);
+        next->setActiveFocusOnTab(true);
+
+        const auto tiles = gridTiles(d.root);
+        QCOMPARE(tiles.size(), 3);
+        for (int i = 0; i < tiles.size(); ++i) {
+            QVERIFY2(tiles.at(i)->activeFocusOnTab(),
+                     qPrintable(QStringLiteral("tile %1 is not a Tab stop")
+                                    .arg(i + 1)));
+            QCOMPARE(QQmlProperty(tiles.at(i),
+                                  QStringLiteral("Accessible.name"),
+                                  qmlContext(tiles.at(i))).read().toString(),
+                     QStringLiteral("Image %1 of 3").arg(i + 1));
+        }
+
+        const QColor idle = QQmlProperty(tiles.at(0),
+                                         QStringLiteral("border.color"),
+                                         qmlContext(tiles.at(0)))
+                               .read().value<QColor>();
+        tiles.at(0)->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(tiles.at(0)->hasActiveFocus());
+        QTRY_COMPARE(QQmlProperty(tiles.at(0), QStringLiteral("border.width"),
+                                  qmlContext(tiles.at(0))).read().toInt(), 2);
+        const QColor focused = QQmlProperty(tiles.at(0),
+                                            QStringLiteral("border.color"),
+                                            qmlContext(tiles.at(0)))
+                                  .read().value<QColor>();
+        QVERIFY2(focused != idle,
+                 "a focused tile does not draw the focus ring");
+
+        QTest::keyClick(d.window.get(), Qt::Key_Tab);
+        QTRY_VERIFY(tiles.at(1)->hasActiveFocus());
+        QTest::keyClick(d.window.get(), Qt::Key_Tab);
+        QTRY_VERIFY(tiles.at(2)->hasActiveFocus());
+        QTest::keyClick(d.window.get(), Qt::Key_Tab);
+        QTRY_VERIFY2(next->hasActiveFocus(),
+                     "Tab past the last tile did not reach the next control");
+        QTest::keyClick(d.window.get(), Qt::Key_Backtab, Qt::ShiftModifier);
+        QTRY_VERIFY(tiles.at(2)->hasActiveFocus());
+        QTest::keyClick(d.window.get(), Qt::Key_Backtab, Qt::ShiftModifier);
+        QTRY_VERIFY(tiles.at(1)->hasActiveFocus());
+        QCOMPARE(d.warnings, QStringList{});
+    }
+
+    void gridTileEnterOpensThatTilesImage()
+    {
+        AppController controller(AppController::MockBackend);
+        Delegate d;
+        QVERIFY(createDelegate(controller, gridLeaderFixture(controller), d));
+        QQmlComponent component(d.engine.get());
+        component.setData(R"QML(
+import QtQuick
+import MatrixClient
+Item {
+    id: view
+    property int openCalls: 0
+    property string openedKey: ""
+    readonly property bool isOpen: viewer.opened
+    readonly property string currentKey:
+        viewer.current ? (viewer.current.mediaKey || "") : ""
+    function openImage(mediaKey, httpUrl) {
+        openCalls++
+        openedKey = mediaKey
+        viewer.openFor(mediaKey, httpUrl)
+    }
+    function closeViewer() { viewer.close() }
+    ImageViewerOverlay { id: viewer }
+}
+)QML", QUrl());
+        QObject *view = component.create();
+        QVERIFY2(view, qPrintable(component.errorString()));
+        view->setParent(d.root);
+        d.root->setProperty("timelineView", QVariant::fromValue(view));
+        QCoreApplication::processEvents();
+
+        const auto tiles = gridTiles(d.root);
+        QCOMPARE(tiles.size(), 3);
+        tiles.at(2)->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(tiles.at(2)->hasActiveFocus());
+        QTest::keyClick(d.window.get(), Qt::Key_Return);
+        QTRY_COMPARE(view->property("openCalls").toInt(), 1);
+        QCOMPARE(view->property("openedKey").toString(),
+                 QStringLiteral("$third"));
+        QTRY_VERIFY(view->property("isOpen").toBool());
+        QCOMPARE(view->property("currentKey").toString(),
+                 QStringLiteral("$third"));
+        QMetaObject::invokeMethod(view, "closeViewer");
+        QTRY_VERIFY(!view->property("isOpen").toBool());
+
+        tiles.at(1)->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(tiles.at(1)->hasActiveFocus());
+        QTest::keyClick(d.window.get(), Qt::Key_Space);
+        QTRY_COMPARE(view->property("openCalls").toInt(), 2);
+        QCOMPARE(view->property("openedKey").toString(),
+                 QStringLiteral("$second"));
+        QTRY_VERIFY(view->property("isOpen").toBool());
+        QCOMPARE(view->property("currentKey").toString(),
+                 QStringLiteral("$second"));
+        QMetaObject::invokeMethod(view, "closeViewer");
+        QTRY_VERIFY(!view->property("isOpen").toBool());
+        QCOMPARE(d.warnings, QStringList{});
+    }
+
+    void gridTileMenuKeyOpensThatTilesMenu()
+    {
+        AppController controller(AppController::MockBackend);
+        Delegate d;
+        QVERIFY(createDelegate(controller, gridLeaderFixture(controller), d));
+        QQmlComponent component(d.engine.get());
+        component.setData(R"QML(
+import QtQuick
+Item {
+    id: view
+    property string askedId: ""
+    property int memberMenus: 0
+    property bool memberMenuInOverlay: false
+    property Item member: Item {
+        function openContextMenu(x, y, inOverlay) {
+            view.memberMenus++
+            view.memberMenuInOverlay = inOverlay === true
+        }
+    }
+    function delegateForStableId(stableId) {
+        askedId = stableId
+        return member
+    }
+}
+)QML", QUrl());
+        QObject *view = component.create();
+        QVERIFY2(view, qPrintable(component.errorString()));
+        view->setParent(d.root);
+        d.root->setProperty("timelineView", QVariant::fromValue(view));
+        QCoreApplication::processEvents();
+
+        const auto tiles = gridTiles(d.root);
+        QCOMPARE(tiles.size(), 3);
+        QQuickItem *third = tiles.at(2);
+        third->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(third->hasActiveFocus());
+        QTest::keyClick(d.window.get(), Qt::Key_Menu);
+        QTRY_COMPARE(view->property("memberMenus").toInt(), 1);
+        QCOMPARE(view->property("askedId").toString(),
+                 QStringLiteral("third-item"));
+        QVERIFY(view->property("memberMenuInOverlay").toBool());
+
+        view->setProperty("askedId", QString());
+        QTest::keyClick(d.window.get(), Qt::Key_F10, Qt::ShiftModifier);
+        QTRY_COMPARE(view->property("memberMenus").toInt(), 2);
+        QCOMPARE(view->property("askedId").toString(),
+                 QStringLiteral("third-item"));
+        QCOMPARE(d.warnings, QStringList{});
+    }
+
+    void gridTileEscapeReturnsFocusToTheTile()
+    {
+        AppController controller(AppController::MockBackend);
+        Delegate d;
+        QVERIFY(createDelegate(controller, gridLeaderFixture(controller), d));
+        QQmlComponent component(d.engine.get());
+        component.setData(R"QML(
+import QtQuick
+import MatrixClient
+Item {
+    id: view
+    readonly property bool isOpen: viewer.opened
+    function openImage(mediaKey, httpUrl) { viewer.openFor(mediaKey, httpUrl) }
+    ImageViewerOverlay { id: viewer }
+}
+)QML", QUrl());
+        QObject *view = component.create();
+        QVERIFY2(view, qPrintable(component.errorString()));
+        view->setParent(d.root);
+        d.root->setProperty("timelineView", QVariant::fromValue(view));
+        QCoreApplication::processEvents();
+
+        const auto tiles = gridTiles(d.root);
+        QCOMPARE(tiles.size(), 3);
+        QQuickItem *third = tiles.at(2);
+        third->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(third->hasActiveFocus());
+        QTest::keyClick(d.window.get(), Qt::Key_Return);
+        QTRY_VERIFY(view->property("isOpen").toBool());
+        QTest::keyClick(d.window.get(), Qt::Key_Escape);
+        QTRY_VERIFY(!view->property("isOpen").toBool());
+        QTRY_VERIFY2(third->hasActiveFocus(),
+                     "Escape did not return focus to the tile");
+
+        QQuickItem *own = tiles.at(0);
+        own->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(own->hasActiveFocus());
+        QTest::keyClick(d.window.get(), Qt::Key_F10, Qt::ShiftModifier);
+        QObject *menu = nullptr;
+        QTRY_VERIFY((menu = d.root->findChild<QObject *>(
+                         QStringLiteral("messageContextMenu"))) != nullptr);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTest::keyClick(d.window.get(), Qt::Key_Escape);
+        QTRY_VERIFY(!menu->property("opened").toBool());
+        QTRY_VERIFY2(own->hasActiveFocus(),
+                     "Escape from the menu did not return focus to the tile");
+        QCOMPARE(d.warnings, QStringList{});
+    }
+
+    void hiddenGridTileStaysGuardedFromTheKeyboard()
+    {
+        AppController controller(AppController::MockBackend);
+        Delegate d;
+        QVERIFY(createDelegate(controller, gridLeaderFixture(controller), d));
+        QQmlComponent component(d.engine.get());
+        component.setData(R"QML(
+import QtQuick
+Item {
+    id: view
+    property int openCalls: 0
+    function openImage(mediaKey, httpUrl) { openCalls++ }
+}
+)QML", QUrl());
+        QObject *view = component.create();
+        QVERIFY2(view, qPrintable(component.errorString()));
+        view->setParent(d.root);
+        d.root->setProperty("timelineView", QVariant::fromValue(view));
+        QCoreApplication::processEvents();
+
+        controller.mediaVisibility()->hide(QStringLiteral("$second"));
+        const auto tiles = gridTiles(d.root);
+        QCOMPARE(tiles.size(), 3);
+        QQuickItem *second = tiles.at(1);
+        QTRY_VERIFY(second->property("hiddenNow").toBool());
+        QVERIFY2(!second->activeFocusOnTab(),
+                 "a hidden tile is a Tab stop");
+
+        second->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(second->hasActiveFocus());
+        QTest::keyClick(d.window.get(), Qt::Key_Return);
+        QTest::keyClick(d.window.get(), Qt::Key_Space);
+        QCOMPARE(view->property("openCalls").toInt(), 0);
+
+        QQuickItem *hiddenPlaceholder = nullptr;
+        QTRY_VERIFY2((hiddenPlaceholder = second->findChild<QQuickItem *>(
+                          QStringLiteral("mediaHiddenPlaceholder"))),
+                     "a hidden tile offers no reveal control");
+        QQuickItem *reveal = hiddenPlaceholder->parentItem();
+        QVERIFY(reveal && reveal->activeFocusOnTab());
+        reveal->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(reveal->hasActiveFocus());
+        QTest::keyClick(d.window.get(), Qt::Key_Return);
+        QTRY_VERIFY(!controller.mediaVisibility()->isHidden(
+            QStringLiteral("$second")));
+        QCOMPARE(view->property("openCalls").toInt(), 0);
+        QCOMPARE(d.warnings, QStringList{});
     }
 
 private:
