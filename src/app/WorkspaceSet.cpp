@@ -8,6 +8,7 @@
 #include <QPair>
 #include <QRegularExpression>
 #include <QSet>
+#include <QStringList>
 
 #include <cmath>
 #include <utility>
@@ -134,12 +135,10 @@ bool WorkspaceSet::normaliseSizes(QList<PaneRecord> &panes)
     for (qsizetype guard = 0; guard <= n; ++guard) {
         double fixedSum = 0.0;
         double freeSum = 0.0;
-        qsizetype fixedCount = 0;
         qsizetype freeCount = 0;
         for (qsizetype i = 0; i < n; ++i) {
             if (fixed.at(i)) {
                 fixedSum += values.at(i);
-                ++fixedCount;
             } else {
                 freeSum += values.at(i);
                 ++freeCount;
