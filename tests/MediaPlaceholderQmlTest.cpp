@@ -2472,7 +2472,9 @@ Item {
 )QML", QUrl());
         QObject *view = component.create();
         QVERIFY2(view, qPrintable(component.errorString()));
-        view->setParent(d.root);
+        auto *viewItem = qobject_cast<QQuickItem *>(view);
+        QVERIFY(viewItem);
+        viewItem->setParentItem(d.root);
         d.root->setProperty("timelineView", QVariant::fromValue(view));
         QVERIFY(QMetaObject::invokeMethod(view, "attachViewer"));
         QCoreApplication::processEvents();
@@ -2485,7 +2487,9 @@ Item {
         QTRY_COMPARE(view->property("openCalls").toInt(), 1);
         QCOMPARE(view->property("openedKey").toString(),
                  QStringLiteral("$third"));
-        QTRY_VERIFY(view->property("isOpen").toBool());
+        QTRY_VERIFY2(view->property("isOpen").toBool(),
+                     qPrintable(QStringLiteral("viewer did not open: %1")
+                                    .arg(d.warnings.join(QStringLiteral(" | ")))));
         QCOMPARE(view->property("currentKey").toString(),
                  QStringLiteral("$third"));
         QMetaObject::invokeMethod(view, "closeViewer");
@@ -2576,7 +2580,9 @@ Item {
 )QML", QUrl());
         QObject *view = component.create();
         QVERIFY2(view, qPrintable(component.errorString()));
-        view->setParent(d.root);
+        auto *viewItem = qobject_cast<QQuickItem *>(view);
+        QVERIFY(viewItem);
+        viewItem->setParentItem(d.root);
         d.root->setProperty("timelineView", QVariant::fromValue(view));
         QVERIFY(QMetaObject::invokeMethod(view, "attachViewer"));
         QCoreApplication::processEvents();
@@ -2587,7 +2593,9 @@ Item {
         third->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY(third->hasActiveFocus());
         QTest::keyClick(d.window.get(), Qt::Key_Return);
-        QTRY_VERIFY(view->property("isOpen").toBool());
+        QTRY_VERIFY2(view->property("isOpen").toBool(),
+                     qPrintable(QStringLiteral("viewer did not open: %1")
+                                    .arg(d.warnings.join(QStringLiteral(" | ")))));
         QTest::keyClick(d.window.get(), Qt::Key_Escape);
         QTRY_VERIFY(!view->property("isOpen").toBool());
         QTRY_VERIFY2(third->hasActiveFocus(),
@@ -2635,7 +2643,9 @@ Item {
 )QML", QUrl());
         QObject *view = component.create();
         QVERIFY2(view, qPrintable(component.errorString()));
-        view->setParent(d.root);
+        auto *viewItem = qobject_cast<QQuickItem *>(view);
+        QVERIFY(viewItem);
+        viewItem->setParentItem(d.root);
         d.root->setProperty("timelineView", QVariant::fromValue(view));
         QVERIFY(QMetaObject::invokeMethod(view, "attachViewer"));
         QCoreApplication::processEvents();
@@ -2674,7 +2684,9 @@ Item {
         QTRY_VERIFY(second->hasActiveFocus());
         QTest::keyClick(d.window.get(), Qt::Key_Return);
         QTRY_COMPARE(view->property("openCalls").toInt(), 1);
-        QTRY_VERIFY(view->property("isOpen").toBool());
+        QTRY_VERIFY2(view->property("isOpen").toBool(),
+                     qPrintable(QStringLiteral("viewer did not open: %1")
+                                    .arg(d.warnings.join(QStringLiteral(" | ")))));
         QCOMPARE(view->property("currentKey").toString(),
                  QStringLiteral("$second"));
         QCOMPARE(d.warnings, QStringList{});
