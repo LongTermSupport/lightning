@@ -6,6 +6,64 @@
 
 namespace lightning {
 
+QString aiAdmissionStateId(AiAdmissionState state)
+{
+    switch (state) {
+    case AiAdmissionState::Hold:
+        return QStringLiteral("hold");
+    case AiAdmissionState::Admit:
+        return QStringLiteral("admit");
+    case AiAdmissionState::Busy:
+        return QStringLiteral("busy");
+    }
+    return QStringLiteral("busy");
+}
+
+QString aiAdmissionReasonId(AiAdmissionReason reason)
+{
+    switch (reason) {
+    case AiAdmissionReason::None:
+        return QStringLiteral("none");
+    case AiAdmissionReason::FeatureDisabled:
+        return QStringLiteral("feature_disabled");
+    case AiAdmissionReason::InvalidOrigin:
+        return QStringLiteral("invalid_origin");
+    case AiAdmissionReason::InvalidSource:
+        return QStringLiteral("invalid_source");
+    case AiAdmissionReason::InvalidRequest:
+        return QStringLiteral("invalid_request");
+    case AiAdmissionReason::CallActive:
+        return QStringLiteral("call_active");
+    case AiAdmissionReason::SlotBusy:
+        return QStringLiteral("slot_busy");
+    case AiAdmissionReason::InteractiveActive:
+        return QStringLiteral("interactive_active");
+    case AiAdmissionReason::PreparedByteBudget:
+        return QStringLiteral("prepared_byte_budget");
+    case AiAdmissionReason::LowResource:
+        return QStringLiteral("low_resource");
+    case AiAdmissionReason::CancellingLowerPriority:
+        return QStringLiteral("cancelling_lower_priority");
+    case AiAdmissionReason::StopUnconfirmed:
+        return QStringLiteral("stop_unconfirmed");
+    }
+    return QStringLiteral("invalid_request");
+}
+
+namespace {
+
+AiAdmission admission(AiAdmissionState state, AiAdmissionReason reason,
+                     bool requiresRetry = false)
+{
+    AiAdmission decision;
+    decision.state = state;
+    decision.reason = reason;
+    decision.requiresRetry = requiresRetry;
+    return decision;
+}
+
+} // namespace
+
 ResourcePolicy::ResourcePolicy(QObject *parent)
     : QObject(parent)
     , m_coalesce(new QTimer(this))
@@ -75,6 +133,140 @@ void ResourcePolicy::setCoalesceDelayMs(int ms)
     m_coalesceMs = std::max(0, ms);
     if (m_pending)
         m_coalesce->start(m_coalesceMs);
+}
+
+void ResourcePolicy::setAiEnabled(bool enabled)
+{
+    if (m_aiEnabled == enabled)
+        return;
+    m_aiEnabled = enabled;
+    if (!enabled)
+        m_aiPreemptionActive = false;
+}
+
+AiAdmission ResourcePolicy::requestAiWork(const AiWorkRequest &request,
+                                          quint64 monotonicMs)
+{
+    if (!m_aiEnabled)
+        return admission(AiAdmissionState::Busy,
+                         AiAdmissionReason::FeatureDisabled);
+    if (!ai::isValidWorkOrigin(request.origin))
+        return admission(AiAdmissionState::Busy,
+                         AiAdmissionReason::InvalidOrigin);
+    if (request.accountId.isEmpty() || request.sessionGeneration == 0
+        || request.jobId == 0) {
+        return admission(AiAdmissionState::Busy,
+                         AiAdmissionReason::InvalidSource);
+    }
+    if (request.preparedBytes < 0)
+        return admission(AiAdmissionState::Busy,
+                         AiAdmissionReason::InvalidRequest);
+
+    const auto existing = m_aiGrants.constFind(request.jobId);
+    if (existing != m_aiGrants.constEnd()) {
+        const bool sameOwner = existing->accountId == request.accountId
+            && existing->sessionGeneration == request.sessionGeneration;
+        return sameOwner ? admission(AiAdmissionState::Admit,
+                                     AiAdmissionReason::None)
+                         : admission(AiAdmissionState::Busy,
+                                     AiAdmissionReason::InvalidRequest);
+    }
+
+    const bool interactive = ai::workOriginIsInteractive(request.origin);
+
+    if (request.origin == ai::WorkOrigin::Dictation && m_callActive)
+        return admission(AiAdmissionState::Busy, AiAdmissionReason::CallActive);
+
+    if (!interactive) {
+        if (m_callActive)
+            return admission(AiAdmissionState::Hold,
+                             AiAdmissionReason::CallActive);
+        if (m_lowResourceMode)
+            return admission(AiAdmissionState::Hold,
+                             AiAdmissionReason::LowResource);
+    }
+
+    if (request.preparedBytes > kAiPreparedByteBudget
+        || m_aiPreparedBytes + request.preparedBytes > kAiPreparedByteBudget) {
+        return admission(AiAdmissionState::Hold,
+                         AiAdmissionReason::PreparedByteBudget);
+    }
+
+    if (request.origin == ai::WorkOrigin::ModelDownload
+        && m_aiHeavyJobId != 0
+        && ai::workOriginIsInteractive(
+            m_aiGrants.value(m_aiHeavyJobId).origin)) {
+        return admission(AiAdmissionState::Hold,
+                         AiAdmissionReason::InteractiveActive);
+    }
+
+    if (ai::workOriginUsesHeavySlot(request.origin) && m_aiHeavyJobId != 0) {
+        const AiGrant holder = m_aiGrants.value(m_aiHeavyJobId);
+        if (!interactive)
+            return admission(AiAdmissionState::Hold,
+                             AiAdmissionReason::SlotBusy);
+        if (holder.origin != ai::WorkOrigin::DeferrableWork) {
+            return admission(AiAdmissionState::Busy,
+                             AiAdmissionReason::SlotBusy, true);
+        }
+
+        if (!m_aiPreemptionActive
+            || m_aiPreemption.targetJobId != m_aiHeavyJobId) {
+            m_aiPreemptionActive = true;
+            m_aiPreemption.targetJobId = m_aiHeavyJobId;
+            m_aiPreemption.startedMs = monotonicMs;
+        }
+
+        const quint64 elapsed = monotonicMs >= m_aiPreemption.startedMs
+            ? monotonicMs - m_aiPreemption.startedMs : 0;
+
+        if (elapsed < kAiStopGraceMs) {
+            AiAdmission decision = admission(
+                AiAdmissionState::Hold,
+                AiAdmissionReason::CancellingLowerPriority);
+            decision.cancelJobId = m_aiHeavyJobId;
+            return decision;
+        }
+
+        AiAdmission decision = admission(
+            AiAdmissionState::Busy, AiAdmissionReason::StopUnconfirmed, true);
+        decision.cancelJobId = m_aiHeavyJobId;
+        decision.terminateJobId = m_aiHeavyJobId;
+        return decision;
+    }
+
+    AiGrant grant;
+    grant.origin = request.origin;
+    grant.accountId = request.accountId;
+    grant.sessionGeneration = request.sessionGeneration;
+    grant.preparedBytes = request.preparedBytes;
+    m_aiGrants.insert(request.jobId, grant);
+    m_aiPreparedBytes += request.preparedBytes;
+    if (ai::workOriginUsesHeavySlot(request.origin)) {
+        m_aiHeavyJobId = request.jobId;
+        m_aiPreemptionActive = false;
+    }
+    return admission(AiAdmissionState::Admit, AiAdmissionReason::None);
+}
+
+bool ResourcePolicy::releaseAiWork(quint64 jobId, const QString &accountId,
+                                   quint64 sessionGeneration)
+{
+    auto it = m_aiGrants.find(jobId);
+    if (it == m_aiGrants.end())
+        return false;
+    if (it->accountId != accountId
+        || it->sessionGeneration != sessionGeneration) {
+        return false;
+    }
+
+    m_aiPreparedBytes -= it->preparedBytes;
+    if (m_aiHeavyJobId == jobId)
+        m_aiHeavyJobId = 0;
+    if (m_aiPreemptionActive && m_aiPreemption.targetJobId == jobId)
+        m_aiPreemptionActive = false;
+    m_aiGrants.erase(it);
+    return true;
 }
 
 quint32 ResourcePolicy::holdBits() const

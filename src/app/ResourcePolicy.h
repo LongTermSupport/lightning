@@ -1,11 +1,63 @@
 #pragma once
 
+#include "ai/AiTypes.h"
+
+#include <QHash>
 #include <QObject>
+#include <QString>
 #include <QtGlobal>
 
 class QTimer;
 
 namespace lightning {
+
+enum class AiAdmissionState {
+    Hold,
+    Admit,
+    Busy,
+};
+
+enum class AiAdmissionReason {
+    None,
+    FeatureDisabled,
+    InvalidOrigin,
+    InvalidSource,
+    InvalidRequest,
+    CallActive,
+    SlotBusy,
+    InteractiveActive,
+    PreparedByteBudget,
+    LowResource,
+    CancellingLowerPriority,
+    StopUnconfirmed,
+};
+
+QString aiAdmissionStateId(AiAdmissionState state);
+QString aiAdmissionReasonId(AiAdmissionReason reason);
+
+struct AiWorkRequest {
+    ai::WorkOrigin origin = ai::WorkOrigin::DeferrableWork;
+    QString accountId;
+    quint64 sessionGeneration = 0;
+    quint64 jobId = 0;
+    qint64 preparedBytes = 0;
+};
+
+struct AiAdmission {
+    AiAdmissionState state = AiAdmissionState::Hold;
+    AiAdmissionReason reason = AiAdmissionReason::None;
+    quint64 cancelJobId = 0;
+    quint64 terminateJobId = 0;
+    bool requiresRetry = false;
+
+    bool operator==(const AiAdmission &other) const
+    {
+        return state == other.state && reason == other.reason
+            && cancelJobId == other.cancelJobId
+            && terminateJobId == other.terminateJobId
+            && requiresRetry == other.requiresRetry;
+    }
+};
 
 // Admission limits for optional background work. Consumers keep their own
 // queues; protocol traffic, audio, send acknowledgements and cancellation do
@@ -28,6 +80,9 @@ public:
     static constexpr quint32 kIndexHoldCall = 1u;
     static constexpr quint32 kIndexHoldScroll = 2u;
     static constexpr int kDefaultCoalesceMs = 40;
+    static constexpr int kAiHeavyInferenceSlots = 1;
+    static constexpr qint64 kAiPreparedByteBudget = 128 * 1024 * 1024;
+    static constexpr quint64 kAiStopGraceMs = 1500;
 
     explicit ResourcePolicy(QObject *parent = nullptr);
 
@@ -38,6 +93,7 @@ public:
     void setLowResourceMode(bool low);
     void setExplicitUserWork(bool active);
     void setCoalesceDelayMs(int ms);
+    void setAiEnabled(bool enabled);
 
     bool windowActive() const { return m_windowActive; }
     bool windowHidden() const { return m_windowHidden; }
@@ -45,6 +101,14 @@ public:
     bool interacting() const { return m_interacting; }
     bool lowResourceMode() const { return m_lowResourceMode; }
     bool explicitUserWork() const { return m_explicitUserWork; }
+    bool aiEnabled() const { return m_aiEnabled; }
+
+    AiAdmission requestAiWork(const AiWorkRequest &request, quint64 monotonicMs);
+    bool releaseAiWork(quint64 jobId, const QString &accountId,
+                       quint64 sessionGeneration);
+    quint64 aiHeavyJobId() const { return m_aiHeavyJobId; }
+    bool aiHeavySlotBusy() const { return m_aiHeavyJobId != 0; }
+    qint64 aiPreparedBytesUsed() const { return m_aiPreparedBytes; }
 
     quint32 holds() const { return holdBits(); }
     int mediaMaxConcurrent() const { return m_current.mediaMaxConcurrent; }
@@ -74,6 +138,18 @@ private:
         }
     };
 
+    struct AiGrant {
+        ai::WorkOrigin origin = ai::WorkOrigin::DeferrableWork;
+        QString accountId;
+        quint64 sessionGeneration = 0;
+        qint64 preparedBytes = 0;
+    };
+
+    struct AiPreemption {
+        quint64 targetJobId = 0;
+        quint64 startedMs = 0;
+    };
+
     quint32 holdBits() const;
     Limits compute() const;
     void refresh();
@@ -89,6 +165,13 @@ private:
     QTimer *m_coalesce = nullptr;
     int m_coalesceMs = kDefaultCoalesceMs;
     bool m_pending = false;
+
+    bool m_aiEnabled = false;
+    QHash<quint64, AiGrant> m_aiGrants;
+    quint64 m_aiHeavyJobId = 0;
+    qint64 m_aiPreparedBytes = 0;
+    AiPreemption m_aiPreemption;
+    bool m_aiPreemptionActive = false;
 };
 
 }
