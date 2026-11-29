@@ -63,6 +63,7 @@ QtObject {
         property string lastError: ""
         property int retryAfterSeconds: 0
         property int accountCount: 3
+        property int unlockCalls: 0
         signal operationFinished(string op, bool ok, string error)
         function unlock(p) {
             unlockCalls += 1
@@ -106,7 +107,6 @@ QtObject {
         property bool microphoneMuted: false
         property int muteCalls: 0
         property int hangupCalls: 0
-        property int unlockCalls: 0
         function toggleMicrophoneMuted() {
             microphoneMuted = !microphoneMuted
             muteCalls += 1

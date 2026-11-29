@@ -503,14 +503,24 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 }
             }
         } else {
-            if (!m_announcedCallId.isEmpty() && m_calls
-                && m_calls->activeCallId() == m_announcedCallId
+            const QString ringingId = m_calls ? m_calls->activeCallId()
+                                              : QString{};
+            if (!ringingId.isEmpty() && m_calls
                 && m_calls->state() == CallController::State::Ringing) {
                 const QString roomId = m_calls->activeRoomId();
                 const bool rtcLane = m_calls->rtcRing();
                 m_notifications->setCallAcceptOffered(
-                    m_announcedCallId,
-                    callAcceptOffered(roomId, rtcLane), rtcLane);
+                    ringingId, callAcceptOffered(roomId, rtcLane), rtcLane);
+                QTimer::singleShot(0, this, [this, ringingId] {
+                    if (!m_appLock || m_appLock->locked() || !m_calls
+                        || m_calls->activeCallId() != ringingId
+                        || m_calls->state() != CallController::State::Ringing)
+                        return;
+                    const QString room = m_calls->activeRoomId();
+                    const bool rtc = m_calls->rtcRing();
+                    m_notifications->setCallAcceptOffered(
+                        ringingId, callAcceptOffered(room, rtc), rtc);
+                });
             }
             const AppLockController::PendingActivation pending =
                 m_appLock->takePendingActivation();

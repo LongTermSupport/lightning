@@ -275,6 +275,8 @@ private Q_SLOTS:
         QCOMPARE(m_controller->currentRoomId(), QString());
 
         unlockNow();
+        QCOMPARE(m_controller->calls()->state(),
+                 CallController::State::Ringing);
         QTRY_VERIFY_WITH_TIMEOUT(
             notifications->callAcceptOfferedForTest(), 3000);
     }
