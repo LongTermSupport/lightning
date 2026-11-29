@@ -279,11 +279,11 @@ class PollTextQmlTest : public QObject
         return answers;
     }
 
-    QQmlPropertyMap *loadPollDelegate(QQmlApplicationEngine &engine,
-                                      QQuickWindow &window, QQuickItem **root,
-                                      AppController &app,
-                                      ResponseRecorder &recorder,
-                                      int maxSelections = 1)
+    void loadPollDelegate(QQmlApplicationEngine &engine, QQuickWindow &window,
+                          QQuickItem **root, AppController &app,
+                          ResponseRecorder &recorder,
+                          QQmlPropertyMap **modelOut = nullptr,
+                          int maxSelections = 1)
     {
         // The mock only answers polls in its demo mode; the recorder keeps
         // the responses out of any timeline by overriding the call itself.
@@ -291,6 +291,7 @@ class PollTextQmlTest : public QObject
         app.composer()->setClient(&recorder);
         app.composer()->setRoomId(QStringLiteral("!poll:mock.local"));
         QQmlPropertyMap *model = rowModel(pollFixture(), maxSelections);
+        model->setParent(&engine);
         engine.rootContext()->setContextProperty(QStringLiteral("app"), &app);
         engine.rootContext()->setContextProperty(QStringLiteral("model"), model);
         QSignalSpy created(&engine, &QQmlApplicationEngine::objectCreated);
@@ -309,7 +310,8 @@ class PollTextQmlTest : public QObject
         QVERIFY2(card && card->property("canVote").toBool(),
                  "the mock composer must allow voting for this test to mean "
                  "anything");
-        return model;
+        if (modelOut)
+            *modelOut = model;
     }
 
 private Q_SLOTS:
@@ -630,8 +632,8 @@ private Q_SLOTS:
         QQmlApplicationEngine engine;
         QQuickWindow window;
         QQuickItem *root = nullptr;
-        QQmlPropertyMap *model = loadPollDelegate(engine, window, &root, app,
-                                                  recorder);
+        QQmlPropertyMap *model = nullptr;
+        loadPollDelegate(engine, window, &root, app, recorder, &model);
         if (!root)
             return;
 
@@ -733,8 +735,8 @@ private Q_SLOTS:
         QQmlApplicationEngine engine;
         QQuickWindow window;
         QQuickItem *root = nullptr;
-        QQmlPropertyMap *model = loadPollDelegate(engine, window, &root, app,
-                                                  recorder);
+        QQmlPropertyMap *model = nullptr;
+        loadPollDelegate(engine, window, &root, app, recorder, &model);
         if (!root)
             return;
 
