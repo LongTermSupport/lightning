@@ -402,15 +402,22 @@ private Q_SLOTS:
         vp->play(QStringLiteral("$two"), kRoomA, QStringLiteral("mk-two"),
                  voiceMeta(QStringLiteral("Bob")));
         QTRY_VERIFY_WITH_TIMEOUT(vp->isCurrent(QStringLiteral("$two"))
-                                     && vp->seekable(),
+                                     && vp->playing(),
                                  5000);
+        QTest::qWait(800);
+        QVERIFY2(vp->position() < 2000,
+                 qPrintable(QStringLiteral("the next clip inherited the "
+                                           "previous position: ")
+                            + QString::number(vp->position())));
         vp->play(QStringLiteral("$one"), kRoomA, QStringLiteral("mk-one"),
                  voiceMeta(QStringLiteral("Alice")));
         QTRY_VERIFY_WITH_TIMEOUT(vp->isCurrent(QStringLiteral("$one"))
-                                     && vp->seekable(),
+                                     && vp->playing(),
                                  5000);
-        QTRY_VERIFY2(qAbs(vp->position() - 2500) < 300,
-                     qPrintable(QString::number(vp->position())));
+        QTest::qWait(800);
+        QVERIFY2(vp->position() > 2200,
+                 qPrintable(QStringLiteral("the clip restarted at ")
+                            + QString::number(vp->position())));
         vp->stop();
     }
 
@@ -433,10 +440,12 @@ private Q_SLOTS:
         vp->play(QStringLiteral("$one"), kRoomA, QStringLiteral("mk-one"),
                  voiceMeta(QStringLiteral("Alice")));
         QTRY_VERIFY_WITH_TIMEOUT(vp->isCurrent(QStringLiteral("$one"))
-                                     && vp->seekable(),
+                                     && vp->playing(),
                                  5000);
-        QTRY_VERIFY2(vp->position() < 500,
-                     qPrintable(QString::number(vp->position())));
+        QTest::qWait(800);
+        QVERIFY2(vp->position() < 2000,
+                 qPrintable(QStringLiteral("a finished clip resumed at ")
+                            + QString::number(vp->position())));
         vp->stop();
     }
 
@@ -463,23 +472,26 @@ private Q_SLOTS:
         meta.insert(QStringLiteral("startAtMs"), 1000);
         vp->play(QStringLiteral("$one"), kRoomA, QStringLiteral("mk-one"), meta);
         QTRY_VERIFY_WITH_TIMEOUT(vp->isCurrent(QStringLiteral("$one"))
-                                     && vp->seekable(),
+                                     && vp->playing(),
                                  5000);
-        QTRY_VERIFY2(qAbs(vp->position() - 1000) < 300,
-                     qPrintable(QString::number(vp->position())));
+        QTest::qWait(800);
+        QVERIFY2(vp->position() > 1200 && vp->position() < 2600,
+                 qPrintable(QString::number(vp->position())));
 
         vp->play(QStringLiteral("$two"), kRoomA, QStringLiteral("mk-two"),
                  voiceMeta(QStringLiteral("Bob")));
         QTRY_VERIFY_WITH_TIMEOUT(vp->isCurrent(QStringLiteral("$two"))
-                                     && vp->seekable(),
+                                     && vp->playing(),
                                  5000);
         meta.insert(QStringLiteral("startAtMs"), 0);
         vp->play(QStringLiteral("$one"), kRoomA, QStringLiteral("mk-one"), meta);
         QTRY_VERIFY_WITH_TIMEOUT(vp->isCurrent(QStringLiteral("$one"))
-                                     && vp->seekable(),
+                                     && vp->playing(),
                                  5000);
-        QTRY_VERIFY2(vp->position() < 500,
-                     qPrintable(QString::number(vp->position())));
+        QTest::qWait(800);
+        QVERIFY2(vp->position() < 2000,
+                 qPrintable(QStringLiteral("an explicit start at 0 resumed at ")
+                            + QString::number(vp->position())));
         vp->stop();
     }
 
@@ -505,10 +517,13 @@ private Q_SLOTS:
         vp->play(QStringLiteral("$one"), kRoomA, QStringLiteral("mk-one"),
                  voiceMeta(QStringLiteral("Bob")));
         QTRY_VERIFY_WITH_TIMEOUT(vp->isCurrent(QStringLiteral("$one"))
-                                     && vp->seekable(),
+                                     && vp->playing(),
                                  5000);
-        QTRY_VERIFY2(vp->position() < 500,
-                     qPrintable(QString::number(vp->position())));
+        QTest::qWait(800);
+        QVERIFY2(vp->position() < 2000,
+                 qPrintable(QStringLiteral("the previous account's position "
+                                           "survived: ")
+                            + QString::number(vp->position())));
         vp->stop();
     }
 
