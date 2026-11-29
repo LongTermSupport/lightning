@@ -94,7 +94,7 @@ public:
     using SourceResolver = std::function<QString(const QString &mediaKey)>;
     using RoomNameResolver = std::function<QString(const QString &roomId)>;
 
-    static constexpr qint64 kMinResumeMs = 3000;
+    static constexpr qint64 kMinResumeMs = 2000;
     static constexpr qint64 kEndSlackMs = 2000;
     static constexpr int kMaxResumeEntries = 256;
 
