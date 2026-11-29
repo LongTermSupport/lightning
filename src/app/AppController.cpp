@@ -4049,10 +4049,12 @@ QObject *AppController::ai()
             -> TimelineModel * {
             if (roomId != m_currentRoomId)
                 return nullptr;
-            if (m_thread && m_thread->active() && m_thread->model()
-                && m_thread->model()->rowForEventId(eventId) >= 0)
+            const auto contains = [&eventId](TimelineModel *model) {
+                return model && !model->messageDetails(eventId).isEmpty();
+            };
+            if (m_thread && m_thread->active() && contains(m_thread->model()))
                 return m_thread->model();
-            if (m_timeline && m_timeline->rowForEventId(eventId) >= 0)
+            if (contains(m_timeline.get()))
                 return m_timeline.get();
             return nullptr;
         };
