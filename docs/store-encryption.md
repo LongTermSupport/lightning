@@ -55,7 +55,7 @@ inherits a stale claim.
 | §2 `.key()` on a plaintext SDK database is not migration | Confirmed: matrix-sdk-sqlite 0.18.0 `get_or_create_store_cipher` mints a new cipher when none exists. |
 | §2 a complete generic `CryptoStore`-trait copy is not established | Confirmed: no complete namespace enumerators in matrix-sdk-crypto 0.18.0. |
 | §2 store lifecycle guards can prove closure | Confirmed: `StoreProbe`, reservations and `wait_released`; a timeout is not proof. |
-| §3 seven computed account states and the marker contract | Not present; adopted here as the design contract. Today the visible storage state is limited to the media-store state string (including `layout_blocked`). |
+| §3 seven computed account states and the marker contract | Not present; adopted here, plus the marker's `NeedsInspection` for ambiguous ownership. Today the visible storage state is limited to the media-store state string (including `layout_blocked`). |
 | §4 `StoreKeyKind`, `KeyCustody` and `lightning-store-protection.json` | Not present; adopted here. Existing media key remains the same bytes. |
 | §5 fresh SDK-keyed stores, SQLCipher search and whole-database migration | Not present. Search is plain SQLite; state/crypto/event-cache have no key; the SDK SQLite pool has no connection initializer (section 7). All are gates, not implemented behaviour. |
 
@@ -113,22 +113,21 @@ never be treated as interchangeable. In particular:
 
 ## 3. Account states
 
-The state is computed from per-store markers, key resolution and open results,
-never from the Labs preference. `Protected` requires state, crypto, event-cache,
-media and search to have passed their checks. Disabled search counts only when
-no old plaintext index remains. The labels below are design strings, not shipped
+The state is computed from per-store markers, key resolution, a read-only
+classification of the recognized layout, and open results. It is never derived
+from the Labs preference. The labels below are design strings, not shipped
 translations.
 
 | Computed state | UI label | Condition | Residual disclosure | Action |
 |---|---|---|---|---|
-| `Unprotected` | Not protected | No store is protected; a key held by the insecure QSettings fallback or the portable file does not count. | This account's stores are readable by anyone who copies the directory. | Protect storage |
+| `Unprotected` | Not protected | No store is protected; a key held by the insecure QSettings fallback or the portable file does not count. A recognized pre-feature account with no protection marker is this state, not `NeedsInspection`. | This account's stores are readable by anyone who copies the directory. | Protect storage |
 | `Protecting` | Protecting… | A migration or fresh key setup is in progress; the destination is not active yet. | The old plaintext generation is still authoritative until activation. | Cancel before activation; keep the account in use |
-| `Protected` | Protected | All five stores passed their marker/key/open checks. | Unlocked process, OS, swap/crash, old backups and snapshots, exported files and metadata remain exposed. | Change passphrase; protection details |
-| `ProtectedWithPlaintextRollbackCopy` | Protected — old plaintext copy retained | The verified destination is active and the old plaintext generation is retained pending cleanup. | The old plaintext bytes remain readable. | Finish cleanup |
-| `PartialProtection` | Partly protected | At least one store is protected and at least one is not, or search is disabled with an old plaintext index still present. | Name every store that is still plaintext; never imply the whole account is protected. | Protect storage, or finish cleanup |
-| `Locked` | Locked | The keyring or vault is locked/unavailable, so protected stores are not opened. | The data is unreadable, not missing; no bytes were changed. | Unlock, or Unlock with passphrase |
-| `MigrationBlocked` | Protection cannot migrate this account | Existing plaintext stores are present and the migration preflight, hook or provider failed or is unsupported. | Every current plaintext store remains as it is. | Keep using the account; retry after an update. Never sign in again |
-| `NeedsInspection` | Storage needs inspection | The marker is missing while a database exists, or generation/mode records disagree. | Unknown; nothing may be created or deleted until classified. | Restore the marker from a backup; no create, no cache clean |
+| `Protected` | Protected | All five stores passed their marker/key/open checks, no active legacy plaintext media exists, no sibling plaintext copy is retained, and search is either protected or disabled with no old plaintext index. | Unlocked process, OS, swap/crash, old backups and snapshots, exported files and metadata remain exposed. | Change passphrase; protection details |
+| `ProtectedWithPlaintextRollbackCopy` | Protected — old plaintext copy retained | All selected stores are protected and active, but a sibling plaintext generation or copy from migration is retained pending cleanup. | The old plaintext bytes remain readable. | Finish cleanup |
+| `PartialProtection` | Partly protected | At least one store is unprotected, or active legacy plaintext media exists, or search is disabled while an old plaintext index remains. | Name every store that is still plaintext, including legacy media and the search index. | Protect storage, or finish cleanup |
+| `Locked` | Locked | The keyring or vault is locked/unavailable, so protected stores are not opened. Ownership may still be recognized; this is not `NeedsInspection`. | The data is unreadable, not missing; no bytes were changed. | Unlock, or Unlock with passphrase |
+| `MigrationBlocked` | Protection cannot migrate this account | A recognized existing plaintext account whose migration preflight, hook or provider failed or is unsupported. The session, stores and queued work stay in place. | Every current plaintext store remains as it is. | Keep using the account; retry after an update. Never sign in again |
+| `NeedsInspection` | Storage needs inspection | Ownership is ambiguous or inconsistent: an unrecognized store set, both media locations without an authoritative marker, conflicting generation/mode records, a malformed marker beside data, or multiple candidate roots. A missing marker on the recognized pre-feature layout alone is not this state. | Unknown; nothing may be created, recreated, re-keyed or cleaned until classified read-only. | Preserve and inspect; restore the marker from a backup; no create, no cache clean, no key creation |
 
 D8: no state, including `MigrationBlocked`, `Locked` or `NeedsInspection`, tells
 the user to log in again. The account, device and queued work stay in place.
@@ -139,6 +138,56 @@ exists; `Unprotected` offers `Protect storage` (which creates the vault) when
 none does. The UI recommends the OS keyring where one is available. A locked or
 unavailable keyring is never shown as a missing account and never triggers
 deletion.
+
+### 3.1 Precedence: legacy media, retained copies, disabled search
+
+The per-store checks are facts; the account state is their most severe truthful
+summary. For the three residuals that decide between `Protected` and the honest
+alternatives:
+
+1. `NeedsInspection` outranks every other state when ownership cannot be
+   classified without writing. No key is created, no store is recreated and no
+   cleanup runs on a guess.
+2. `PartialProtection` is the state when any store is unprotected, an active
+   legacy plaintext media store is in use, or search is disabled while an old
+   plaintext index remains. An active legacy store is one used this session
+   because it holds a pinned, not-yet-uploaded attachment, with or without a
+   keyed media store beside it; the keyed store is preserved but not used for
+   the pinned rows, and neither store is deleted or re-keyed.
+3. `ProtectedWithPlaintextRollbackCopy` applies only when every selected store
+   is protected and the only remaining plaintext is a retained sibling copy
+   (an old generation or a copy produced by an interrupted migration). It is
+   never reported `Protected`.
+4. `Protected` is allowed only when none of 1–3 applies and all five store
+   checks pass.
+5. Disabled search with no old plaintext index is a passed search check and may
+   be part of `Protected`; the UI says search is disabled. Disabled search with
+   an old index is a `PartialProtection` residual (rule 2).
+
+### 3.2 Worked outcomes
+
+| Situation | Authoritative data | Computed state | Required behaviour |
+|---|---|---|---|
+| Queued/unsent attachment in the legacy plaintext media DB, and a keyed media DB also exists | the legacy plaintext DB for the pinned rows; the keyed DB preserved | `PartialProtection` | Use the legacy store for this session so the upload can finish. Do not open the keyed store for those rows by guessing, and do not delete or re-key either. After the pin clears, the legacy store is idle and may be removed only under the reviewed retention/cleanup rules with disclosure. At `83f82652` a pin untouched for 7 days is treated as abandoned and deleted; rel-2 preserves any pinned row. Migration is not authorized on the `83f82652` cleanup behaviour. |
+| Disabled search, old plaintext `lightning-search.sqlite3` present | old plaintext index | `PartialProtection` | Do not count the search check as passed; do not silently delete the index to claim `Protected`. Offer an explicit clear/reindex or the SQLCipher path, and name search as plaintext until then. |
+| Disabled search, no old plaintext index | none | may be `Protected` | The search check passes only with the UI saying search is disabled. If an old index appears later, the state drops back to `PartialProtection`. |
+| Retained old generation after activation | new protected generation; old plaintext copy read-only | `ProtectedWithPlaintextRollbackCopy` | Never send from the old generation; never auto-rollback after new writes; clean up only after validation and one successful restart; report remaining plaintext on failure. |
+
+### 3.3 Downstream state acceptance checks
+
+- Ambiguous or inconsistent ownership fails closed to `NeedsInspection`; it
+  never creates a key or cleans a store to resolve the ambiguity.
+- A recognized pre-feature account with no protection marker reports
+  `Unprotected` or `MigrationBlocked`, preserves its session and stores, and
+  offers the migration route. Marker absence alone is not `NeedsInspection`.
+- `Protected` requires no active legacy plaintext media, no retained sibling
+  plaintext copy, and either protected search or disabled search with no old
+  plaintext index.
+- `PartialProtection` names every plaintext residual, including legacy media
+  and search.
+- The state tests include the worked outcomes above. A mutation that removes
+  the preservation prerequisite must fail the legacy-media case, not silently
+  delete the only attachment copy.
 
 ## 4. Key custody and marker
 
@@ -205,12 +254,20 @@ never keys or raw account ids (the same shape as
 directories are validated relative to the recorded account root. Unknown
 version/mode combinations are refused without writes.
 
-The marker is routing metadata, not proof of authenticity. Missing marker plus
-an existing database is `NeedsInspection`, never `CreateKeyed`. Wrong key,
-absent key, unsupported mode or malformed marker yields a locked/error state
-with all bytes untouched. No retry path calls cache cleanup before classifying
-ownership. The fresh-account path writes and confirms keys before creating any
-protected database.
+The marker is routing metadata, not proof of authenticity. A missing marker is
+not by itself a reason to inspect or repair. The read-only classifier recognizes
+a pre-feature account from the recorded account identity, the known plaintext
+store set and one media location consistent with the recorded layout. That
+account is `Unprotected` (or `MigrationBlocked` when migration is unavailable):
+its existing session, stores and queued work are preserved, no key is created,
+no database is recreated and no cleanup runs. `NeedsInspection` is reserved for
+ownership that is genuinely ambiguous or inconsistent — an unrecognized store
+set, both media locations without an authoritative marker, conflicting
+generation/mode records, a malformed marker beside data, or multiple candidate
+roots. In either case, no wrong key, absent key, unsupported mode or malformed
+marker is allowed to create, recreate or delete a store. No retry path calls
+cache cleanup before classifying ownership. The fresh-account path writes and
+confirms keys before creating any protected database.
 
 ### 4.4 No secret-bearing QML state
 
@@ -311,39 +368,64 @@ a permanent product deferral.
 
 **Migration transaction (when unblocked).**
 
-1. Quiesce the account's call, export/import, send/upload and UI operation
+1. **Preservation prerequisite, before any preflight.** The build must not run
+   account retention, key-mismatch or layout-migration cleanup that can delete,
+   re-key or move a copy of user data. At `83f82652`,
+   `mediastore::prepare` deletes an idle, abandoned (pinned but untouched for
+   7 days), damaged or lone-sidecar legacy plaintext media store and wipes a
+   keyed media store on a key mismatch or missing key id; `cachelayout`'s
+   media-store move removes the cache copy and renames the root copy when both
+   exist. Either the rel-2/rel-3 preservation behaviour (`c48e2a34`) or an
+   equivalent account-scoped preservation mode must be in force and proved by
+   tests before migration preflight. Migration is not authorized on the
+   `83f82652` cleanup behaviour.
+2. Quiesce the account's call, export/import, send/upload and UI operation
    owners through their existing lifecycle contracts; do not silently cancel a
    call. Pause new work; in-flight sends settle or show indeterminate before the
    snapshot. Preserve local-echo transaction ids and upload jobs.
-2. Acquire the existing exclusive profile/account store lock and prove
+3. Acquire the existing exclusive profile/account store lock and prove
    `StoreProbe` release. A timeout aborts before copying.
-3. Preflight keys, provider/account binding, free space and same-filesystem
+4. **Read-only classification probe.** Classify the recognized layout and both
+   generations without mutating either: no `cachelayout::prepare`/`migrate`
+   (its `resolve` caller records placement and the migration path moves
+   directories), no `mediastore::prepare`/`clean`, no key creation, no marker
+   write, no rename, and no SQLite open that can write (the baseline
+   `legacy_state` opens `READ_WRITE`, so it is not a probe). Read file metadata
+   and SQLite read-only. Record: recognized pre-feature vs ambiguous ownership;
+   legacy media `Pending`/`Abandoned`/`Idle`/`Damaged`/`Leftovers`; keyed media
+   `Matches`/`Differs`/`Unmarked`/`Unreadable`; both media locations; marker
+   present/absent/malformed; search plain/protected; sibling plaintext
+   generations. Ambiguous or inconsistent ownership is `NeedsInspection`;
+   unavailable migration is `MigrationBlocked`. In both cases the existing
+   session and stores are preserved and nothing is created, recreated,
+   re-keyed or cleaned.
+5. Preflight keys, provider/account binding, free space and same-filesystem
    staging. The estimate is advisory; every write still handles ENOSPC. Never
    remove a store file to make room.
-4. Copy the whole account store set into a new generation with the reviewed
+6. Copy the whole account store set into a new generation with the reviewed
    adapter, preserving each store's value-cipher mode and the media key. Do not
    toggle the SDK value cipher on old plaintext values. Checkpoint/close every
    WAL through supported connection handling; copying an open main database
    alone is forbidden.
-5. Verify the destination offline with the same user/device identity: account
+7. Verify the destination offline with the same user/device identity: account
    and cross-signing identity, secrets, selected decryptions, session behaviour,
    room state, pending transaction ids and attachment digests, plus generic
    integrity/schema checks as supporting evidence only. No sync, upload or
    request loop during verification.
-6. Journal `Planned → Copied → Verified → Activated → CleanupPending → Complete`,
+8. Journal `Planned → Copied → Verified → Activated → CleanupPending → Complete`,
    recording only relative generation identifiers, public fingerprints and
    phase, flushed to file and parent. One durable `active_generation` pointer
    activates all stores together; never rename state/crypto/event stores into a
    mixed generation.
-7. Before activation, cancellation or crash uses the old generation. After
+9. Before activation, cancellation or crash uses the old generation. After
    activation, the old generation is read-only rollback material and must never
    resume network sends. Automatic rollback after new writes is forbidden.
    Failure after activation opens the new generation in maintenance/recovery,
    not a sign-out and not stale data.
-8. Original plaintext bytes are retained until destination validation and one
-   successful restart, then offered for explicit cleanup. While retained, the
-   state is `ProtectedWithPlaintextRollbackCopy`. Cleanup failure reports the
-   remaining plaintext. No secure erase.
+10. Original plaintext bytes are retained until destination validation and one
+    successful restart, then offered for explicit cleanup. While retained, the
+    state is `ProtectedWithPlaintextRollbackCopy`. Cleanup failure reports the
+    remaining plaintext. No secure erase.
 
 ## 8. Persistent store inventory
 
@@ -358,24 +440,46 @@ can exist nowhere else. All rows exist on every supported desktop lane (section
 | `matrix-sdk-crypto.sqlite3` (+`-wal`, `-shm`) | matrix-sdk-sqlite through `mediastore::open_account_stores` | none now; `StoreKeyKind::Crypto` after PJ-EHM-02 | plain | `sdk-values-v1` fresh / `sqlcipher-v4-v1` migrated | SDK close only; no periodic delete | yes: Olm account and Megolm sessions cannot be fetched again | yes | `rust/src/mediastore.rs:open_account_stores_with` |
 | `cache/` and `cache/CACHEDIR.TAG` | `cachelayout::create_cache_dir` | none | plain directory tag | unchanged | A tag-aware backup/cleaner may delete the tree; `cachelayout` removes it only when a failed migration left it empty. At the baseline the media store is under `cache/` for split installs; rel-3 moves it outside, so a tag-aware cleaner must not assume the whole tree is disposable | mixed at baseline: the media store beneath it can hold the only copy of an unuploaded attachment; after rel-3 it holds only cache data and re-fetchable kept media files | yes | `rust/src/cachelayout.rs:create_cache_dir` |
 | `cache/matrix-sdk-event-cache.sqlite3` (+`-wal`, `-shm`, `-journal`) | matrix-sdk-sqlite, placed by `cachelayout` | none now; `StoreKeyKind::EventCache` after PJ-EHM-02 | plain | `sdk-values-v1` fresh / `sqlcipher-v4-v1` migrated | `cachelayout::migrate_event_cache` drops damaged/stale copies; SDK event-cache clear; account removal. Older/unsplit installs keep it at the store root until that migration | no: refetched from the homeserver (encrypted rooms need the crypto store) | yes | `rust/src/cachelayout.rs:migrate_event_cache` |
-| `lightning-media-store/`: `matrix-sdk-media.sqlite3` (+`-wal`, `-shm`) and `lightning-key-id`. At the baseline, and on installs migrated by older builds, it lives at `cache/lightning-media-store/`; rel-3 moves it to the account-store root under `durable-media-v2`. | `mediastore::ensure_marked` and matrix-sdk-sqlite | the C++ `mediaStoreKey` secret (32 bytes, per account), handed over by `mx_rust_set_media_store_key`; `StoreKeyKind::Media` keeps those bytes | `sdk-values-v1` | `sdk-values-v1` | SDK `clean()` under the retention policy (pinned rows survive); preserved in place when the key is missing, unreadable or belongs to another key; account removal. `cachelayout::migrate_media_out_of_cache` moves an older cache copy with one rename and never deletes a copy | **mixed**: yes for an attachment the send queue has not uploaded, no for received media | yes | `rust/src/cachelayout.rs:migrate_media_out_of_cache`, `rust/src/mediastore.rs:prepare`, `src/matrix/MediaStoreKey.cpp:resolve` |
+| `lightning-media-store/`: `matrix-sdk-media.sqlite3` (+`-wal`, `-shm`) and `lightning-key-id`. At the baseline, and on installs migrated by older builds, it lives at `cache/lightning-media-store/`; rel-3 moves it to the account-store root under `durable-media-v2`. | `mediastore::ensure_marked` and matrix-sdk-sqlite | the C++ `mediaStoreKey` secret (32 bytes, per account), handed over by `mx_rust_set_media_store_key`; `StoreKeyKind::Media` keeps those bytes | `sdk-values-v1` | `sdk-values-v1` | At `c48e2a34`: SDK `clean()` under the retention policy (pinned rows survive); preserved in place when the key is missing, unreadable or belongs to another key; account removal. `cachelayout::migrate_media_out_of_cache` moves only when the destination is absent and preserves both on an ambiguous layout. At `83f82652`: a keyed store whose key differs or is unmarked is wiped, and the old plaintext store is deleted unless a fresh pin keeps it; migration is not authorized on that behaviour (section 8.0) | **mixed**: yes for an attachment the send queue has not uploaded, no for received media | yes | `rust/src/cachelayout.rs:migrate_media_out_of_cache`, `rust/src/mediastore.rs:prepare`, `src/matrix/MediaStoreKey.cpp:resolve` |
 | `cache/lightning-media-files/` | `mediafiles::write` | none (plaintext; never from an encrypted room) | plain | plain | `mediafiles::trim` on every open (60 days unused, 1 GiB total); `rooms::clear_kept_media` through `mediafiles::clear`; account removal | no: refetched from the homeserver | yes | `rust/src/mediafiles.rs:write` |
-| Legacy plaintext `matrix-sdk-media.sqlite3` (+`-wal`, `-shm`) in the store directory | the old SDK media store | none | plain | plain until migrated or cleaned | `mediastore::legacy_state`/`plan`: kept and used while it holds a pinned row, whatever its `last_access`; removed only when it is a readable idle store with no pinned row; damaged files and lone sidecars are preserved; account removal | **mixed**: yes while it holds a pin for an unuploaded attachment | yes | `rust/src/mediastore.rs:legacy_state`, `rust/src/mediastore.rs:plan` |
-| `lightning-search.sqlite3` (+`-wal`, `-shm`) | `localsearch` | none now; `StoreKeyKind::Search` after PJ-EHM-02 | plain FTS5/WAL | `sqlcipher-v4-v1` when section 6 passes; otherwise plain and search-disabled is disclosed | rebuilt from the local timeline; account removal | no: derived from events the client already has | yes | `rust/src/localsearch.rs:INDEX_FILE` |
+| Legacy plaintext `matrix-sdk-media.sqlite3` (+`-wal`, `-shm`) in the store directory | the old SDK media store | none | plain | plain until migrated or cleaned | At `c48e2a34`: `mediastore::legacy_state`/`plan` keeps and uses the store while it holds a pinned row, whatever its `last_access`; removes only a readable idle store with no pinned row; preserves damaged files and lone sidecars; account removal. At `83f82652`: a pinned row untouched for 7 days is `Abandoned` and the store is deleted; damaged and sidecar-only stores are also deleted; a fresh pin keeps it. Migration must use the preservation behaviour (section 8.0) | **mixed**: yes while it holds a pin for an unuploaded attachment | yes | `rust/src/mediastore.rs:legacy_state`, `rust/src/mediastore.rs:plan` |
+| `lightning-search.sqlite3` (+`-wal`, `-shm`) | `localsearch` | none now; `StoreKeyKind::Search` after PJ-EHM-02 | plain FTS5/WAL | `sqlcipher-v4-v1` when section 6 passes; otherwise plain and search-disabled is disclosed | rebuilt from the local timeline; explicit clear; account removal. Disabled search with an old plaintext index is a `PartialProtection` residual and must not be silently deleted to claim `Protected` (section 3.2) | no: derived from events the client already has | yes | `rust/src/localsearch.rs:INDEX_FILE` |
 | `lightning-index-all.json` | `indexall` | none | plain | plain | progress file, rewritten; account removal | no | yes | `rust/src/indexall.rs:PROGRESS_FILE` |
 | `lightning-homeserver-url`, `lightning-store-layout` | `lib.rs`, `cachelayout::write_atomically` | none | plain | plain | written atomically; `lightning-store-layout` is `durable-media-v2` after the media-store move, otherwise an older value or absent; account removal | no | yes | `rust/src/lib.rs:resolved_homeserver_path`, `rust/src/cachelayout.rs:write_atomically` |
 | `lightning-stripped-*/`, stripped image copies under the queued entry's original filename | `ImageSendPrep::nextSub` / `run` through `ScratchFile` | none | plain | plain | `ImageSendPrep::finished`/`discard`, destructor `releaseAll`, `portable::cleanStaleTempDirs` at next start, OS temp cleaner | **mixed**: the only copy of the stripped rendition, never the user's original; removal before dispatch loses that queued send | no: session scratch, not account-scoped | `src/media/ImageSendPrep.cpp:nextSub` |
 | `lightning-animated-*/` and the `lightning-*` scratch directories under `mediaScratchRoot()`: crop, voice, SVG raster/send, sticker republish | `MediaBridge`, `PlayableFileWriter`, `ImageCropper`, `VoiceRecorder`, `SvgRasterJob`, `StickerPackManager` | none | plain | plain | per-owner release, `portable::cleanStaleTempDirs` at next start, OS temp cleaner | no: decrypted previews and conversions of media fetched again | no | `src/storage/PortableMode.cpp:mediaScratchRoot` |
 | Unprefixed `QTemporaryDir` in the system temp directory, `.gif` preview files | `GifPreviewCache::store` | none | plain | plain | deleted with the cache/process; not covered by `cleanStaleTempDirs` | no | no | `src/gif/GifPreviewCache.cpp:store` |
 
+### 8.0 Cleanup by source SHA
+
+The media decisions differ between the baseline and `c48e2a34`; this table is
+the reconciliation the migration cards must obey. "Preserve" means no key
+creation, no re-keying, no rename and no deletion.
+
+| Decision | `83f82652` | `c48e2a34` | Migration consequence |
+|---|---|---|---|
+| Legacy plaintext media with a fresh pinned row (within 7 days) | Keep and use for the session | Keep and use | Preserve; use legacy for the queued send |
+| Legacy plaintext media with a pinned row older than 7 days | `Abandoned`: deleted | Keep and use, whatever its age | Do not migrate on the baseline; require rel-2 preservation first |
+| Legacy plaintext media with no pinned row (idle) | Deleted | Deleted, only when readable and no pinned row | Delete only after the read-only probe proves idle; never on a guess |
+| Legacy plaintext media damaged, or only `-wal`/`-shm` | Deleted | Preserved | Preserve; classify `Damaged`/`Leftovers`; media may still come from the keyed store |
+| Keyed media store for another key, unmarked or unreadable | `Differs`/`Unmarked` wipes the directory; `Unreadable` uses memory | Preserved in place; media stays in memory | Preserve and stay in memory; never re-key |
+| Both media locations (account store and `cache/`) | `cachelayout::migrate_dir` removes the cache copy and renames the root copy into `cache/` | `layout_blocked`: neither opened, both preserved | Use the read-only probe; never call the layout migration to classify |
+| Old plaintext search index with search disabled | Plain; no automatic cleanup | Plain; no automatic cleanup | Never delete it to claim `Protected`; `PartialProtection` until cleared or encrypted |
+| Sibling plaintext generation retained after activation | Not present | Not present (design target) | Preserve read-only; `ProtectedWithPlaintextRollbackCopy` until cleanup |
+
 **Mixed media is not disposable.** The current media store and the legacy
 plaintext media store can each hold the only copy of an attachment the send
-queue has not uploaded. Neither may be deleted by a layout migration, a cache
-cleaner, a key mismatch or a rollback cleanup. `cachelayout` moves the store
-with one rename and keeps both copies when the layout is ambiguous; only
-account removal is destructive. Media is admitted to the keyed store only under
-a key held by a secure provider (or the passphrase vault), never the insecure
-fallback or the portable file.
+queue has not uploaded. In the target, neither may be deleted by a layout
+migration, a cache cleaner, a key mismatch or a rollback cleanup; only account
+removal is destructive, and the ambiguous two-location case opens neither.
+At `83f82652` this is not true yet: the baseline deletes abandoned, damaged and
+lone-sidecar legacy stores, wipes a keyed store for another key, and its layout
+move removes one of two media copies. A queued attachment in the legacy store
+beside a keyed store uses the legacy store for that session and preserves both;
+it is `PartialProtection`, not `Protected`. Migration is not authorized until
+the preservation prerequisite (section 8.0 and step 1 of section 7) is in force.
+Media is admitted to the keyed store only under a key held by a secure provider
+(or the passphrase vault), never the insecure fallback or the portable file.
 
 ### 8.1 Owners outside the rel-1 SDK-store inventory
 
@@ -414,6 +518,7 @@ assumed from another platform's result.
 |---|---|---|---|
 | SQLCipher-capable provider selection, single SQLite provider, FTS5 parity, package linkage and byte delta per platform | PJ-EHM-08 | NOT STARTED / UNPROVEN | search encryption, migration, any package claim |
 | Search A/B resource measurement against the section 6 thresholds | PJ-EHM-18 | NOT STARTED | enabling SQLCipher search |
+| Preservation prerequisite: rel-2/rel-3 (or an equivalent account-scoped mode) must stop destructive legacy/key-mismatch/layout cleanup before preflight | rel-2, rel-3, migration cards | BASELINE BEHAVIOUR IS DESTRUCTIVE; not in force at `83f82652` | every existing-store migration card |
 | Upstream-compatible connection hook in the pinned SDK SQLite crate, with Opus-approved patch/licence/provenance and negative tests | PJ-EHM-09 | NOT STARTED / UNRESOLVED | every existing-store migration card |
 | `age` release pin, source/lock hashes, licence and KDF bounds for the passphrase vault | PJ-EHM-12 | NOT PINNED; no `age` in `rust/Cargo.lock` | keyringless protected path |
 | Keyring and keyringless existing-account migration on packaged builds | PJ-EHM-25 | NOT RUN | any live support claim |
