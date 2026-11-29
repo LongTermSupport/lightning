@@ -1476,7 +1476,7 @@ void SettingsSessionTest::lowBandwidthMediaProfileBundlesTheAutoLoadingChoicesAn
     {
         SettingsManager settings;
         settings.setAutoLoadLinkPreviews(true);
-        settings.setShowLinkMediaInline(false);
+        settings.setShowLinkMediaInline(true);
         settings.setGifAutoplay(1);
         settings.setVideoPrefetchMaxMb(3);
 
@@ -1509,7 +1509,7 @@ void SettingsSessionTest::lowBandwidthMediaProfileBundlesTheAutoLoadingChoicesAn
         settings.setLowBandwidthMedia(false);
         QCOMPARE(settings.lowBandwidthMedia(), false);
         QCOMPARE(settings.autoLoadLinkPreviews(), true);
-        QCOMPARE(settings.showLinkMediaInline(), false);
+        QCOMPARE(settings.showLinkMediaInline(), true);
         QCOMPARE(settings.animateGifPreviews(), true);
         QCOMPARE(settings.gifAutoplay(), 1);
         QCOMPARE(settings.videoPrefetchEnabled(), true);
@@ -1534,10 +1534,14 @@ void SettingsSessionTest::anExplicitChoiceUnderTheLowBandwidthProfileSurvivesTur
     settings.setLowBandwidthMedia(false);
     QCOMPARE(settings.videoPrefetchEnabled(), true);
     QCOMPARE(settings.autoLoadLinkPreviews(), true);
-    // And the next profile run starts from the remembered choice.
+    // The profile still applies its preset next time; the remembered explicit
+    // choice comes back when it is turned off again.
     settings.setLowBandwidthMedia(true);
-    QCOMPARE(settings.videoPrefetchEnabled(), true);
+    QCOMPARE(settings.videoPrefetchEnabled(), false);
     QCOMPARE(settings.autoLoadLinkPreviews(), false);
+    settings.setLowBandwidthMedia(false);
+    QCOMPARE(settings.videoPrefetchEnabled(), true);
+    QCOMPARE(settings.autoLoadLinkPreviews(), true);
 }
 
 void SettingsSessionTest::theLowBandwidthProfileSwitchStaysOutOfExportsAndSync()

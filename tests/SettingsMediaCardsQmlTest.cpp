@@ -164,11 +164,16 @@ void SettingsMediaCardsQmlTest::theStorageDashboardOffersCleaningOnlyWhereItIsSa
     auto *rootItem = qobject_cast<QQuickItem *>(root);
     QVERIFY(rootItem);
     QVERIFY(root->findChild<QObject *>(QStringLiteral("storageScanButton")));
-    QVERIFY(findVisualItem(rootItem, QStringLiteral("storageCleanButton_scratch")));
-    QVERIFY(findVisualItem(rootItem, QStringLiteral("storageCleanButton_cache")));
-    QVERIFY(!findVisualItem(rootItem, QStringLiteral("storageCleanButton_account")));
-    QVERIFY(!findVisualItem(rootItem, QStringLiteral("storageCleanButton_downloads")));
-    QVERIFY(!findVisualItem(rootItem, QStringLiteral("storageCleanButton_updates")));
+    const auto cleanOffered = [rootItem](const QString &key) {
+        QQuickItem *button = findVisualItem(
+            rootItem, QStringLiteral("storageCleanButton_") + key);
+        return button && button->property("visible").toBool();
+    };
+    QVERIFY(cleanOffered(QStringLiteral("scratch")));
+    QVERIFY(cleanOffered(QStringLiteral("cache")));
+    QVERIFY(!cleanOffered(QStringLiteral("account")));
+    QVERIFY(!cleanOffered(QStringLiteral("downloads")));
+    QVERIFY(!cleanOffered(QStringLiteral("updates")));
 
     QSignalSpy scanned(&storage, &StorageController::categoriesChanged);
     QObject *scanButton =
