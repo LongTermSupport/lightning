@@ -2362,12 +2362,24 @@ Item {
         QVERIFY2(anchor != selected,
                  "fixture: the page move did not leave the selection behind");
         QVERIFY(!rowIntersectsViewport(view, selected));
+        QVERIFY2(m_controller->pagination()->hasHistoricalScrollAnchor(roomA),
+                 "fixture: the settle never saved a viewport anchor");
 
         const QString roomB = otherJoinedRoom(roomA);
         QVERIFY(!roomB.isEmpty());
         m_controller->openRoom(roomB);
         QTRY_COMPARE(m_controller->currentRoomId(), roomB);
         QTest::qWait(300);
+        QVERIFY2(!m_controller->pagination()
+                        ->selectionWasOnScreen(roomA),
+                 qPrintable(QStringLiteral("fixture: the leave recorded the "
+                                          "selection as on screen=%1")
+                                .arg(m_controller->pagination()
+                                         ->selectionWasOnScreen(roomA))));
+        QSignalSpy located(m_controller->pagination(),
+                           &PaginationController::targetLocated);
+        QSignalSpy latest(m_controller->pagination(),
+                          &PaginationController::restoreLatestRequested);
         m_controller->openRoom(roomA);
         QTRY_COMPARE(m_controller->currentRoomId(), roomA);
         qreal settledY = view->property("contentY").toReal();
@@ -2379,11 +2391,13 @@ Item {
                  qPrintable(QStringLiteral("the reader returned to y=%1 "
                                           "instead of the saved y=%2 "
                                           "(live y=%3, anchor row=%4, "
-                                          "selection=%5, stick=%6)")
+                                          "selection=%5, stick=%6, "
+                                          "located=%7, latest=%8)")
                                 .arg(settledY).arg(leftY).arg(liveY)
                                 .arg(anchor, selected)
                                 .arg(view->property("stickToBottom")
-                                         .toBool())));
+                                         .toBool())
+                                .arg(located.count()).arg(latest.count())));
         // The selection is still the resume point; it just no longer owns
         // the landing place.
         QTRY_COMPARE(pane->property("resumeSelectedEventId").toString(),
