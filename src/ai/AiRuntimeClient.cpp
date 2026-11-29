@@ -141,7 +141,6 @@ void AiRuntimeClient::startIfNeeded()
         });
 #endif
     ++m_spawnCount;
-    qCInfo(lightningAi) << "start generation" << m_generation << "spawn" << m_spawnCount;
     m_process.start();
     if (m_idleMs > 0)
         m_idleTimer.start(m_idleMs);
@@ -222,8 +221,6 @@ void AiRuntimeClient::hello()
     const quint64 id = m_nextRequestId++;
     m_requests.insert(id, {RequestKind::Hello,
                            defer ? m_generation + 1 : m_generation});
-    qCInfo(lightningAi) << "hello generation" << m_generation << "defer" << defer
-                        << "state" << m_process.state() << "spawn" << m_spawnCount;
     QJsonObject header;
     header.insert(QStringLiteral("op"), QStringLiteral("hello"));
     header.insert(QStringLiteral("protocol"), 1);
@@ -447,7 +444,6 @@ void AiRuntimeClient::handleFrame(const runtime::Frame &frame)
 
         if (state.kind == RequestKind::Hello) {
             const bool ok = header.value(QStringLiteral("protocol")).toInt() == 1;
-            qCInfo(lightningAi) << "hello reply" << ok << "generation" << m_generation;
             if (ok) {
                 m_hello = header;
                 m_helloValid = true;
@@ -545,7 +541,6 @@ void AiRuntimeClient::onProcessStopped()
     onStandardError();
 
     const int stoppedGeneration = m_generation;
-    qCInfo(lightningAi) << "process stopped generation" << stoppedGeneration;
     m_shuttingDown = false;
     m_idleTimer.stop();
     m_reader = runtime::FrameReader();
@@ -620,8 +615,6 @@ void ProcessRuntimeFactory::retire(AiRuntimeClient *runtime)
 {
     if (!runtime)
         return;
-    qCInfo(lightningAi) << "retire spawn" << runtime->spawnCount()
-                        << "running" << runtime->isRunning();
     if (runtime->spawnCount() == 0) {
         delete runtime;
         return;

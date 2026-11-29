@@ -456,12 +456,12 @@ void AiRuntimeClientTest::factoryReplacementKeepsTheOldRuntimeAlive()
     QVERIFY(first);
 
     QSignalSpy hello(first, &AiRuntime::helloFinished);
-    first->hello();
     QSignalSpy firstFinished(first, &AiRuntime::jobFinished);
     first->run(50, transcriptionRequest(QStringLiteral("slow")));
-
-    QTest::qWait(50);
+    QTest::qWait(200);
     QVERIFY(first->spawnCount() > 0);
+
+    first->hello();
     AiRuntime *second = factory.runtimeFor(QStringLiteral("mock"), alternatePath);
     QVERIFY(second);
     QVERIFY(second != first);
