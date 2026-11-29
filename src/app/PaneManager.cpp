@@ -54,6 +54,13 @@ void PaneManager::setReturnModeProvider(std::function<int()> provider)
     m_returnMode = std::move(provider);
 }
 
+void PaneManager::setAccountContextProvider(std::function<QString()> userId,
+                                            std::function<quint64()> generation)
+{
+    m_accountUserId = std::move(userId);
+    m_accountGeneration = std::move(generation);
+}
+
 int PaneManager::rowCount(const QModelIndex &parent) const
 {
     return parent.isValid() ? 0 : int(m_entries.size());
@@ -375,6 +382,8 @@ void PaneManager::applyWorkspace(const WorkspaceSet::Workspace &workspace)
                           entry.pane ? entry.pane->threadRootId() : QString());
     }
     for (ConversationPane *pane : std::as_const(leftovers)) {
+        if (pane)
+            pane->advanceComposerGeneration();
         for (Entry &entry : m_entries) {
             if (entry.pane == pane)
                 hideEntry(entry);
@@ -512,6 +521,45 @@ void PaneManager::setPaneAtLatest(const QString &paneId, bool atLatest)
     m_entries[index].atLatest = atLatest;
 }
 
+PaneSourceRef PaneManager::captureSource(const QString &paneId) const
+{
+    PaneSourceRef source;
+    const int index = indexOfEntry(paneId);
+    if (index < 0 || !m_entries.at(index).pane)
+        return source;
+    const Entry &entry = m_entries.at(index);
+    source.accountUserId = m_accountUserId ? m_accountUserId() : QString();
+    source.generation = m_accountGeneration ? m_accountGeneration() : 0;
+    source.paneId = entry.id;
+    source.roomId = entry.pane->roomId();
+    source.threadRootId = entry.pane->threadRootId();
+    source.composerGeneration = entry.pane->composerGeneration();
+    return source;
+}
+
+ConversationPane *PaneManager::paneForSource(const PaneSourceRef &source) const
+{
+    if (source.paneId.isEmpty())
+        return nullptr;
+    const int index = indexOfEntry(source.paneId);
+    if (index < 0 || !m_entries.at(index).pane)
+        return nullptr;
+    ConversationPane *pane = m_entries.at(index).pane;
+    const QString account = m_accountUserId ? m_accountUserId() : QString();
+    const quint64 generation = m_accountGeneration ? m_accountGeneration() : 0;
+    if (source.accountUserId != account || source.generation != generation
+        || source.roomId != pane->roomId()
+        || source.threadRootId != pane->threadRootId()
+        || source.composerGeneration != pane->composerGeneration())
+        return nullptr;
+    return pane;
+}
+
+bool PaneManager::isCurrent(const PaneSourceRef &source) const
+{
+    return paneForSource(source) != nullptr;
+}
+
 PaneManager::OpenLimit PaneManager::openLimit() const
 {
     if (!m_client || m_client->maxRoomViews() < 2)
@@ -551,8 +599,10 @@ void PaneManager::clearForAccountSwitch()
         }
         if (entry.pane && entry.pane->thread() && entry.pane->thread()->active())
             entry.pane->thread()->close();
-        if (entry.pane)
+        if (entry.pane) {
+            entry.pane->advanceComposerGeneration();
             entry.pane->setVisible(false);
+        }
     }
     beginResetModel();
     QList<ConversationPane *> extras;
@@ -565,6 +615,7 @@ void PaneManager::clearForAccountSwitch()
     if (m_primary) {
         m_primary->setTarget(QString());
         m_primary->timeline()->setRoomId(QString());
+        m_primary->setPaneId(QStringLiteral("p1"));
         Entry entry;
         entry.pane = m_primary;
         entry.id = QStringLiteral("p1");
