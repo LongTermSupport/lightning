@@ -1023,8 +1023,8 @@ ApplicationWindow {
         parent: Overlay.overlay
     }
 
-    ReportMessageDialog {
-        id: reportMessageDialog
+    ReportDialog {
+        id: reportDialog
         parent: Overlay.overlay
     }
 
