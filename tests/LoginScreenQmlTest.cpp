@@ -2,12 +2,16 @@
 #include "auth/AuthManager.h"
 #include "matrix/MockMatrixClient.h"
 
+#include <QFont>
+#include <QFontDatabase>
+#include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQmlExpression>
 #include <QQmlProperty>
+#include <QRectF>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSignalSpy>
@@ -344,6 +348,17 @@ class LoginScreenQmlTest : public QObject
     }
 
 private slots:
+    void initTestCase()
+    {
+        QVERIFY2(QFontDatabase::addApplicationFont(
+                     QStringLiteral(":/qt/qml/MatrixClient/data/fonts/"
+                                    "Manrope[wght].ttf")) >= 0,
+                 "the bundled Manrope face is not available");
+        QFont uiFont(QStringLiteral("Manrope"));
+        uiFont.setPixelSize(14);
+        QGuiApplication::setFont(uiFont);
+    }
+
     void init()
     {
         m_warnings.clear();
@@ -978,8 +993,12 @@ private slots:
     {
         m_client->answer(kServer, false, false, false, true);
         QCoreApplication::processEvents();
+        QVERIFY(shown(QStringLiteral("serverStatusLabel")));
         QCOMPARE(text(QStringLiteral("serverStatusLabel")),
                  QStringLiteral("This server has no sign-in method Lightning supports."));
+        QQuickItem *status = find(QStringLiteral("serverStatusLabel"));
+        QVERIFY(status);
+        QCOMPARE(accessibleName(status), text(QStringLiteral("serverStatusLabel")));
         QVERIFY(shown(QStringLiteral("homeserverField")));
         QVERIFY(!shown(QStringLiteral("browserLoginButton")));
         QVERIFY(!shown(QStringLiteral("passwordForm")));
@@ -1002,6 +1021,9 @@ private slots:
         QVERIFY2(m_auth->lastError().contains(QStringLiteral("keyring")),
                  qPrintable(m_auth->lastError()));
         QVERIFY(shown(QStringLiteral("loginErrorLabelNoForm")));
+        QQuickItem *error = find(QStringLiteral("loginErrorLabelNoForm"));
+        QVERIFY(error);
+        QCOMPARE(accessibleName(error), text(QStringLiteral("loginErrorLabelNoForm")));
         QVERIFY(!shown(QStringLiteral("passwordInsteadButton")));
         QVERIFY(start->isVisible());
         QVERIFY(start->isEnabled());
@@ -1029,9 +1051,13 @@ private slots:
         QTRY_VERIFY(!m_auth->browserLoginInProgress());
         QCOMPARE(m_client->oauthCancels, 1);
         QVERIFY(!shown(QStringLiteral("browserLoginWaitingLabel")));
+        QVERIFY(shown(QStringLiteral("loginErrorLabelNoForm")));
         QVERIFY2(text(QStringLiteral("loginErrorLabelNoForm"))
                      .contains(QStringLiteral("cancelled")),
                  qPrintable(text(QStringLiteral("loginErrorLabelNoForm"))));
+        QQuickItem *error = find(QStringLiteral("loginErrorLabelNoForm"));
+        QVERIFY(error);
+        QCOMPARE(accessibleName(error), text(QStringLiteral("loginErrorLabelNoForm")));
         QQuickItem *retry = find(QStringLiteral("browserLoginButton"));
         QVERIFY(retry && retry->isVisible() && retry->isEnabled());
 
@@ -1054,9 +1080,13 @@ private slots:
         QCOMPARE(m_client->oauthCancels, 1);
         QVERIFY(!shown(QStringLiteral("browserLoginWaitingLabel")));
         QVERIFY(shown(QStringLiteral("browserLoginButton")));
+        QVERIFY(shown(QStringLiteral("loginErrorLabelNoForm")));
         QVERIFY2(text(QStringLiteral("loginErrorLabelNoForm"))
                      .contains(QStringLiteral("cancelled")),
                  qPrintable(text(QStringLiteral("loginErrorLabelNoForm"))));
+        QQuickItem *error = find(QStringLiteral("loginErrorLabelNoForm"));
+        QVERIFY(error);
+        QCOMPARE(accessibleName(error), text(QStringLiteral("loginErrorLabelNoForm")));
     }
 
     void tabReachesTheBrowserSignInCancelAndTheRetry()
@@ -1089,11 +1119,71 @@ private slots:
         QCOMPARE(m_client->oauthCancels, 1);
 
         QQuickItem *retry = find(QStringLiteral("browserLoginButton"));
-        QTRY_VERIFY(effectivelyVisible(retry));
-        retry->forceActiveFocus();
-        QTRY_VERIFY(retry->hasActiveFocus());
+        QQuickItem *beforeRetry = find(QStringLiteral("serverChangeButton"));
+        QVERIFY(retry && beforeRetry && retry->isVisible() && retry->isEnabled());
+        QVERIFY(beforeRetry->isVisible() && beforeRetry->isEnabled());
+        beforeRetry->forceActiveFocus();
+        QTRY_VERIFY(beforeRetry->hasActiveFocus());
+        reached = m_window->activeFocusItem() == retry;
+        for (int i = 0; i < 12 && !reached; ++i) {
+            QTest::keyClick(m_window, Qt::Key_Tab);
+            QCoreApplication::processEvents();
+            reached = m_window->activeFocusItem() == retry;
+        }
+        QVERIFY2(reached,
+                 qPrintable(QStringLiteral("Tab never reached the retry button; focus is %1")
+                                .arg(m_window->activeFocusItem()
+                                     ? m_window->activeFocusItem()->objectName()
+                                     : QStringLiteral("<none>"))));
         QTest::keyClick(m_window, Qt::Key_Return);
         QTRY_COMPARE(m_client->oauthStarts.size(), 2);
+    }
+
+    void tabReachesTheBrowserSignInButton()
+    {
+        m_client->answer(kServer, false, true, false, true,
+                         QStringLiteral("https://example.org/"));
+        QCoreApplication::processEvents();
+        QQuickItem *before = find(QStringLiteral("serverChangeButton"));
+        QQuickItem *button = find(QStringLiteral("browserLoginButton"));
+        QVERIFY(before && button && button->isVisible() && button->isEnabled());
+        before->forceActiveFocus();
+        QTRY_VERIFY(before->hasActiveFocus());
+
+        bool reached = m_window->activeFocusItem() == button;
+        for (int i = 0; i < 12 && !reached; ++i) {
+            QTest::keyClick(m_window, Qt::Key_Tab);
+            QCoreApplication::processEvents();
+            reached = m_window->activeFocusItem() == button;
+        }
+        QVERIFY2(reached, qPrintable(QStringLiteral("Tab never reached the browser button; focus is %1")
+                                        .arg(m_window->activeFocusItem()
+                                             ? m_window->activeFocusItem()->objectName()
+                                             : QStringLiteral("<none>"))));
+    }
+
+    void tabReachesThePasswordSignInButton()
+    {
+        m_client->answer(kServer, true, false, false, true,
+                         QStringLiteral("https://example.org/"));
+        QCoreApplication::processEvents();
+        QVERIFY(shown(QStringLiteral("passwordForm")));
+        QQuickItem *before = find(QStringLiteral("passField"));
+        QQuickItem *submit = find(QStringLiteral("loginSubmitButton"));
+        QVERIFY(before && submit && submit->isVisible() && submit->isEnabled());
+        before->forceActiveFocus();
+        QTRY_VERIFY(before->hasActiveFocus());
+
+        bool reached = m_window->activeFocusItem() == submit;
+        for (int i = 0; i < 12 && !reached; ++i) {
+            QTest::keyClick(m_window, Qt::Key_Tab);
+            QCoreApplication::processEvents();
+            reached = m_window->activeFocusItem() == submit;
+        }
+        QVERIFY2(reached, qPrintable(QStringLiteral("Tab never reached the sign-in button; focus is %1")
+                                        .arg(m_window->activeFocusItem()
+                                             ? m_window->activeFocusItem()->objectName()
+                                             : QStringLiteral("<none>"))));
     }
 
     void theWaitingMessageFitsItsColumnAtNarrowWidthAndLargeText()
@@ -1107,7 +1197,20 @@ private slots:
         m_client->answer(kServer, false, true, false, true,
                          QStringLiteral("https://example.org/"));
         QCoreApplication::processEvents();
-        QVERIFY(shown(QStringLiteral("browserLoginButton")));
+        QQuickItem *start = find(QStringLiteral("browserLoginButton"));
+        QVERIFY(start && start->isVisible() && start->width() > 0 && start->height() > 0);
+        (void)placed(start);
+        QQuickItem *windowContent = m_window->contentItem();
+        QVERIFY(windowContent);
+        const QRectF startRect(start->mapToItem(windowContent, QPointF(0, 0)),
+                               QSizeF(start->width(), start->height()));
+        QVERIFY2(startRect.left() >= -0.5 && startRect.top() >= -0.5
+                     && startRect.right() <= windowContent->width() + 0.5
+                     && startRect.bottom() <= windowContent->height() + 0.5,
+                 qPrintable(QStringLiteral("the browser button is %1..%2 x %3..%4 in a %5x%6 window")
+                                .arg(startRect.left()).arg(startRect.right())
+                                .arg(startRect.top()).arg(startRect.bottom())
+                                .arg(windowContent->width()).arg(windowContent->height())));
         click(QStringLiteral("browserLoginButton"));
         QVERIFY(m_auth->browserLoginInProgress());
 
@@ -1144,6 +1247,16 @@ private slots:
 
         QQuickItem *cancel = find(QStringLiteral("browserLoginCancelButton"));
         QVERIFY(cancel && effectivelyVisible(cancel));
+        (void)placed(cancel);
+        const QRectF cancelRect(cancel->mapToItem(windowContent, QPointF(0, 0)),
+                                QSizeF(cancel->width(), cancel->height()));
+        QVERIFY2(cancelRect.left() >= -0.5 && cancelRect.top() >= -0.5
+                     && cancelRect.right() <= windowContent->width() + 0.5
+                     && cancelRect.bottom() <= windowContent->height() + 0.5,
+                 qPrintable(QStringLiteral("the cancel button is %1..%2 x %3..%4 in a %5x%6 window")
+                                .arg(cancelRect.left()).arg(cancelRect.right())
+                                .arg(cancelRect.top()).arg(cancelRect.bottom())
+                                .arg(windowContent->width()).arg(windowContent->height())));
         const QPointF cancelLeft = cancel->mapToItem(column, QPointF(0, 0));
         QVERIFY2(cancelLeft.x() >= -0.5
                      && cancelLeft.x() + cancel->width() <= column->width() + 0.5,
