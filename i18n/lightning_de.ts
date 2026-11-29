@@ -5605,12 +5605,12 @@ EXIF-Ausrichtung: %4</translation>
         <translation>Die Umfrage wurde nicht gesendet. Deine Frage und Antworten sind noch da, du kannst es erneut versuchen.</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+22"/>
         <source>Cancel</source>
         <translation>Abbrechen</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+10"/>
         <location line="+2"/>
         <source>Send poll</source>
         <translation>Umfrage senden</translation>
@@ -38319,6 +38319,24 @@ Vorgeschlagene Zielgruppe
         <location line="+6"/>
         <source>Open in browser</source>
         <translation>Im Browser öffnen</translation>
+    </message>
+</context>
+<context>
+    <name>WorkspaceSet</name>
+    <message>
+        <location filename="../src/app/WorkspaceSet.cpp" line="+50"/>
+        <source>Default</source>
+        <translation type="unfinished">Standard</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Workspace %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>%1 copy</source>
+        <translation type="unfinished">%1 (Kopie)</translation>
     </message>
 </context>
 <context>

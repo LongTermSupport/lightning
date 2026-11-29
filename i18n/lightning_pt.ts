@@ -5605,12 +5605,12 @@ Orientação EXIF: %4</translation>
         <translation>A enquete não foi enviada. Sua pergunta e suas respostas continuam aqui, então você pode tentar de novo.</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+22"/>
         <source>Cancel</source>
         <translation>Cancelar</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+10"/>
         <location line="+2"/>
         <source>Send poll</source>
         <translation>Enviar a sondagem</translation>
@@ -38319,6 +38319,24 @@ Público proposto
         <location line="+6"/>
         <source>Open in browser</source>
         <translation>Abrir no navegador</translation>
+    </message>
+</context>
+<context>
+    <name>WorkspaceSet</name>
+    <message>
+        <location filename="../src/app/WorkspaceSet.cpp" line="+50"/>
+        <source>Default</source>
+        <translation type="unfinished">Padrão</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Workspace %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>%1 copy</source>
+        <translation type="unfinished">Cópia de %1</translation>
     </message>
 </context>
 <context>
