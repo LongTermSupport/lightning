@@ -57,6 +57,23 @@ Dialog {
         open()
         titleField.forceActiveFocus()
     }
+    function openCreateEvent(room, title, startMs, endMs, zone) {
+        roomId = room
+        kind = "event"
+        editEventId = ""
+        original = ({})
+        resetFields()
+        titleField.text = title
+        var z = zone || app.roomCards.systemTimeZone()
+        tzBox.currentIndex = Math.max(0, tzBox.model.indexOf(z))
+        var when = app.roomCards.wallClock(startMs, z)
+        dateField.text = when.date
+        startField.text = when.time
+        endField.text = endMs > startMs
+            ? app.roomCards.wallClock(endMs, z).time : ""
+        open()
+        titleField.forceActiveFocus()
+    }
     function openEdit(room, eventId, cardKind, info) {
         roomId = room
         kind = cardKind

@@ -768,6 +768,12 @@ char *mx_rust_timeline_poll_end(void *client,
                                 const char *room_id,
                                 const char *thread_root_id,
                                 const char *poll_start_event_id);
+/* On demand: JSON {answer_id: [user_id, ...]} for the open room, {} if the
+ * poll is not there. Voter ids never enter timeline row JSON. */
+char *mx_rust_timeline_poll_voters(void *client,
+                                   const char *room_id,
+                                   const char *thread_root_id,
+                                   const char *poll_start_event_id);
 /* Answered by acked_send_result {op_id, room_id, ok, category}, where ok
  * means the send queue holds the poll. */
 char *mx_rust_timeline_poll_create(void *client,

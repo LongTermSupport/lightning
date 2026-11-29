@@ -1742,15 +1742,27 @@ most failure branches are **NOT TESTED**. The full inventory is at the end of
   The row is a real row now, so the automatic receipt no longer skips it; it
   still skips an `m.poll.start` the filter refused (threaded aside), by the
   same predicate.
-- **Date and time polls (2026-11-28).** The create dialog can take dates and
-  optional times instead of text answers. It stays an ordinary MSC3381 poll,
-  so other clients show the readable answer text. An answer id is
-  `ltdt1.<local-midnight-ms>.<minute-of-day>`; a time left empty is minute 0
-  and reads as a date only. The optional close time has no protocol field, so
-  the dialog appends `Closes <local date and time>` to the question text,
-  which also reaches the plain-text fallback. There is no ranked choice. An
-  undisclosed poll hides the tallies, not who voted; the preview does not
-  call it anonymous.
+- **Date and time polls (2026-11-28).** The create dialog can take date, start
+  time and a duration (0, 15, 30, 60, 90, 120, 180, 240 or all-day 1440) in
+  one IANA zone, converted with `RoomCardsController::toUtcMs`; a DST-skipped
+  or out-of-range start is refused inline. It stays an ordinary MSC3381
+  unstable poll, so other clients show the readable answer text. An answer
+  id is `ltdt1.<startUtcMs>.<durationMin>` (≤32 chars). Only ids are
+  Lightning-specific; text always carries the full meaning. A received poll
+  is a date poll only when every id matches the bounded pattern, duration is
+  ≤1440 and the start is within ±10 years of the event, otherwise it renders
+  as a normal poll. Date polls send `max_selections` = option count, disclosed
+  by default, and an undisclosed poll hides tallies, not voters; the UI says
+  so. The optional close time has no protocol field: the question gets a
+  localised ` — closes <date, time> <zone>` suffix. The creator's app also
+  keeps a bounded per-account schedule and sends the existing poll end while
+  it runs. There is no ranked choice.
+  The schedule is `accounts/<slug>/pollCloseSchedule` JSON
+  `[{room,event,closeAtMs}]`, max 50, device-only and deleted with the account
+  record. It is best effort: the card says the app closes it when running and
+  it may be late. Voter ids are fetched on demand (`mx_rust_timeline_poll_voters`)
+  and never enter row JSON; results copy and the accessible summary are built
+  from the authoritative response events.
 - **Mark all rooms read automatically (2026-11-05).** Off (default) / 15 /
   30 / 60 minutes / custom 5..1440, a device setting. `AutoMarkReadController`
   runs one pass per interval for the active account only, through

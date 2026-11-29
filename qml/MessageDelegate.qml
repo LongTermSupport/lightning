@@ -7447,6 +7447,73 @@ Item {
             readonly property bool pollEnded: model.pollEnded === true
             readonly property bool showCounts:
                 pollEnded || model.pollKind === "disclosed"
+            readonly property string roomId:
+                root.timelineModel.realRoomIdForEvent(model.eventId)
+            readonly property string ownUserId:
+                app.accounts ? (app.accounts.activeUserId || "") : ""
+            readonly property string creator: model.sender || ""
+            readonly property real eventTs: {
+                var t = model.timestamp
+                return (t && t.getTime) ? t.getTime() : t
+            }
+            readonly property bool datePoll:
+                app.pollDecision.datePoll(pollAnswers, eventTs)
+            readonly property var sortedAnswers: datePoll
+                ? app.pollDecision.sortedAnswers(pollAnswers, eventTs)
+                : pollAnswers
+            readonly property var bestAnswers:
+                datePoll ? app.pollDecision.bestAnswers(pollAnswers) : []
+            readonly property real closeAt: app.pollClose
+                ? app.pollClose.closeAt(roomId, model.eventId) : 0
+            property var voters: []
+            function leadingText() {
+                var best = 0, text = ""
+                for (var i = 0; i < pollAnswers.length; ++i) {
+                    var c = pollAnswers[i].count || 0
+                    if (c > best) { best = c; text = pollAnswers[i].text || "" }
+                }
+                return text
+            }
+            function leadingVotes() {
+                var best = 0
+                for (var i = 0; i < pollAnswers.length; ++i)
+                    best = Math.max(best, pollAnswers[i].count || 0)
+                return best
+            }
+            readonly property string accessibleText:
+                app.pollDecision.summary(pollEnded, showCounts, sortedAnswers.length,
+                                         totalVoters, leadingText(), leadingVotes(),
+                                         datePoll)
+            function localWhen(answer) {
+                var parsed = app.pollDecision.decodeAnswerId(
+                    answer.id || "", eventTs)
+                if (!parsed.startMs) return ""
+                return qsTr("Your time: %1").arg(
+                    app.pollDecision.whenText(parsed.startMs, parsed.durationMin,
+                                              app.roomCards.systemTimeZone()))
+            }
+            function createEvent(answer) {
+                var parsed = app.pollDecision.decodeAnswerId(
+                    answer.id || "", eventTs)
+                if (!parsed.startMs) return
+                pollCreateCard.openCreateEvent(
+                    roomId, model.pollQuestion || "", parsed.startMs,
+                    parsed.startMs + parsed.durationMin * 60000,
+                    app.roomCards.systemTimeZone())
+            }
+            function showVoters() {
+                voters = app.pollVoters(roomId, pollThreadRoot, model.eventId)
+                votersPopup.open()
+            }
+            function copyResults() {
+                var closeText = closeAt > 0
+                    ? app.pollDecision.closeText(closeAt,
+                                                 app.roomCards.systemTimeZone())
+                    : ""
+                root.copyToClipboard(app.pollDecision.copyText(
+                    model.pollQuestion || "", sortedAnswers, totalVoters,
+                    pollEnded, showCounts, closeText))
+            }
             readonly property int maxSelections:
                 Math.max(1, model.pollMaxSelections || 1)
             readonly property bool multiSelect: maxSelections > 1
@@ -7520,6 +7587,9 @@ Item {
 
             implicitWidth: 420
             implicitHeight: pollColumn.implicitHeight + 20
+            Accessible.role: Accessible.Grouping
+            Accessible.name: qsTr("Poll")
+            Accessible.description: pollCard.accessibleText
             color: AppTheme.embedSurface
             radius: AppTheme.radiusMd
             border.color: AppTheme.border
@@ -7567,7 +7637,7 @@ Item {
                 }
 
                 Repeater {
-                    model: pollCard.pollAnswers
+                    model: pollCard.sortedAnswers
                     delegate: AbstractButton {
                         id: answerRow
                         required property var modelData
@@ -7625,15 +7695,38 @@ Item {
                                         color: AppTheme.accentText
                                     }
                                 }
-                                Label {
-                                    objectName: "pollAnswerText"
-                                    text: modelData.text || ""
-                                    textFormat: Text.PlainText
-                                    color: AppTheme.text
-                                    font.family: AppTheme.uiFont
-                                    font.pixelSize: AppTheme.scaled(13)
-                                    wrapMode: Text.Wrap
+                                ColumnLayout {
                                     Layout.fillWidth: true
+                                    spacing: 1
+                                    Label {
+                                        objectName: "pollAnswerText"
+                                        text: modelData.text || ""
+                                        textFormat: Text.PlainText
+                                        color: AppTheme.text
+                                        font.family: AppTheme.uiFont
+                                        font.pixelSize: AppTheme.scaled(13)
+                                        wrapMode: Text.Wrap
+                                        Layout.fillWidth: true
+                                    }
+                                    Label {
+                                        objectName: "pollAnswerLocalTime"
+                                        visible: pollCard.datePoll
+                                        text: pollCard.localWhen(modelData)
+                                        color: AppTheme.textMuted
+                                        font.pixelSize: AppTheme.scaled(11)
+                                        wrapMode: Text.Wrap
+                                        Layout.fillWidth: true
+                                    }
+                                    AppButton {
+                                        objectName: "pollCreateEventButton"
+                                        visible: pollCard.datePoll
+                                                 && (pollCard.pollEnded
+                                                     || pollCard.creator === pollCard.ownUserId)
+                                        kind: "ghost"
+                                        size: "sm"
+                                        text: qsTr("Create event from this time…")
+                                        onClicked: pollCard.createEvent(modelData)
+                                    }
                                 }
                                 Label {
                                     visible: pollCard.showCounts
@@ -7687,6 +7780,51 @@ Item {
                 }
 
                 Label {
+                    objectName: "pollBestTimes"
+                    visible: pollCard.datePoll && pollCard.bestAnswers.length > 0
+                             && pollCard.showCounts
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: AppTheme.textSecondary
+                    font.pixelSize: AppTheme.scaled(12)
+                    text: qsTr("Best times: %1").arg(
+                        pollCard.bestAnswers.map(function(a) { return a.text }).join(", "))
+                }
+
+                Label {
+                    objectName: "pollPlannedClose"
+                    visible: pollCard.closeAt > 0
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: AppTheme.textMuted
+                    font.pixelSize: AppTheme.scaled(11)
+                    text: qsTr("Planned close: %1. Your app closes it when it is running; it may close late.")
+                              .arg(Qt.formatDateTime(new Date(pollCard.closeAt),
+                                                     Qt.DefaultLocaleShortDate))
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    AppButton {
+                        objectName: "pollCopyResultsButton"
+                        kind: "ghost"
+                        size: "sm"
+                        text: qsTr("Copy results")
+                        onClicked: pollCard.copyResults()
+                    }
+                    AppButton {
+                        objectName: "pollWhoVotedButton"
+                        kind: "ghost"
+                        size: "sm"
+                        visible: pollCard.showCounts
+                        text: qsTr("Who voted")
+                        onClicked: pollCard.showVoters()
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+
+                Label {
                     objectName: "pollFooter"
                     text: {
                         var voters = model.pollTotalVoters || 0
@@ -7698,6 +7836,46 @@ Item {
                     }
                     color: AppTheme.textMuted
                     font.pixelSize: AppTheme.scaled(11)
+                }
+            }
+
+            CreateCardDialog {
+                id: pollCreateCard
+            }
+
+            Popup {
+                id: votersPopup
+                objectName: "pollVotersPopup"
+                parent: Overlay.overlay
+                modal: true
+                focus: true
+                padding: AppTheme.spacing12
+                background: Rectangle {
+                    color: AppTheme.surface
+                    border.color: AppTheme.border
+                    radius: AppTheme.radiusMd
+                }
+                contentItem: ColumnLayout {
+                    spacing: AppTheme.spacing6
+                    Label {
+                        text: qsTr("Who voted")
+                        color: AppTheme.text
+                        font.weight: Font.DemiBold
+                    }
+                    Repeater {
+                        model: pollCard.voters
+                        delegate: Label {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            textFormat: Text.PlainText
+                            text: (modelData.answerText || modelData.answerId) + ": "
+                                  + (modelData.voters || []).map(function(v) {
+                                        return v.name && v.name.length > 0
+                                               ? v.name : v.userId
+                                    }).join(", ")
+                        }
+                    }
                 }
             }
         }

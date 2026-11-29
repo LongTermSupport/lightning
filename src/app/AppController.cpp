@@ -318,6 +318,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_composer     = std::make_unique<MessageComposer>(this);
     m_policy       = std::make_unique<PolicyListController>(this);
     m_roomCards    = std::make_unique<RoomCardsController>(this);
+    m_pollDecision = std::make_unique<PollDecision>(this);
+    m_pollClose    = std::make_unique<PollCloseController>(this);
     m_moderationQueue = std::make_unique<ModerationQueueController>(this);
     m_about        = std::make_unique<AboutController>(this);
     connect(m_localization.get(), &LocalizationManager::languageChanged,
@@ -730,6 +732,11 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     });
     m_reminders = std::make_unique<RemindersController>(this);
     m_roomCards->setReminders(m_reminders.get());
+    m_pollClose->setSettings(m_settings.get());
+    m_pollClose->setActiveUser(m_settings->activeAccountUserId());
+    connect(m_settings.get(), &SettingsManager::sessionChanged, this, [this] {
+        m_pollClose->setActiveUser(m_settings->activeAccountUserId());
+    });
     m_followUps = std::make_unique<FollowUpController>(this);
     m_followUps->setRoomNameSource([this](const QString &roomId) {
         return m_client ? m_client->roomInfo(roomId).name : QString();
@@ -1393,6 +1400,12 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_qrLogin->setClient(m_client.get());
     m_policy->setClient(m_client.get());
     m_roomCards->setClient(m_client.get());
+    m_pollClose->setClient(m_client.get());
+    connect(m_client.get(), &MatrixClient::initialSyncDoneChanged,
+            m_pollClose.get(), [this] {
+                if (m_client && m_client->initialSyncDone())
+                    m_pollClose->reload();
+            });
     m_moderationQueue->setClient(m_client.get());
     m_about->setClient(m_client.get());
     applyPrivacyPreferences();
@@ -7300,6 +7313,48 @@ int AppController::displayNameLength(const QString &name) const
         ++points;
     }
     return points;
+}
+
+QVariantList AppController::pollVoters(const QString &roomId,
+                                       const QString &threadRootId,
+                                       const QString &pollEventId) const
+{
+    QVariantList out;
+    if (!m_client || roomId.isEmpty() || pollEventId.isEmpty())
+        return out;
+    const QVariantMap byAnswer = m_client->pollVoters(roomId, threadRootId, pollEventId);
+    QStringList order;
+    QStringList texts;
+    for (const TimelineEvent &event : m_client->timeline(roomId)) {
+        if (event.eventId != pollEventId || event.type != TimelineEvent::Poll)
+            continue;
+        for (const PollAnswer &answer : event.pollAnswers) {
+            order.append(answer.id);
+            texts.append(answer.text);
+        }
+        break;
+    }
+    if (order.isEmpty()) {
+        order = byAnswer.keys();
+        order.sort();
+    }
+    for (int i = 0; i < order.size(); ++i) {
+        const QString id = order.at(i);
+        QVariantList voters;
+        const QStringList ids = byAnswer.value(id).toStringList();
+        for (const QString &userId : ids) {
+            voters.append(QVariantMap{
+                {QStringLiteral("userId"), userId},
+                {QStringLiteral("name"), m_client->displayNameFor(roomId, userId)},
+            });
+        }
+        out.append(QVariantMap{
+            {QStringLiteral("answerId"), id},
+            {QStringLiteral("answerText"), i < texts.size() ? texts.at(i) : id},
+            {QStringLiteral("voters"), voters},
+        });
+    }
+    return out;
 }
 
 QString AppController::cachedOwnDisplayName() const

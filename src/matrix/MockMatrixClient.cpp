@@ -2830,6 +2830,23 @@ quint64 MockMatrixClient::createPoll(const QString &roomId,
     return op;
 }
 
+void MockMatrixClient::endPoll(const QString &roomId,
+                               const QString &threadRootId,
+                               const QString &pollStartEventId)
+{
+    Q_UNUSED(threadRootId);
+    ++m_pollEnds;
+    auto it = m_timelines.find(roomId);
+    if (it == m_timelines.end())
+        return;
+    for (TimelineEvent &event : *it) {
+        if (event.eventId == pollStartEventId && event.type == TimelineEvent::Poll) {
+            event.pollEnded = true;
+            break;
+        }
+    }
+}
+
 void MockMatrixClient::sendPollResponse(const QString &roomId,
                                         const QString &threadRootId,
                                         const QString &pollStartEventId,

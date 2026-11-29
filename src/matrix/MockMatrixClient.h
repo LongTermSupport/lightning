@@ -336,6 +336,10 @@ public:
     void changeEventAtForTest(const QString &roomId, int index,
                               const TimelineEvent &event);
     void appendEventForTest(const QString &roomId, const TimelineEvent &event);
+    void addRoomForTest(const RoomInfo &room) { m_rooms.append(room); Q_EMIT roomsChanged(); }
+    int pollEndsForTest() const { return m_pollEnds; }
+    void endPoll(const QString &roomId, const QString &threadRootId,
+                 const QString &pollStartEventId) override;
     void setPaginationDelayForTest(int ms) { m_paginationDelayMs = ms; }
     void setPaginationChunkForTest(const QList<TimelineEvent> &chunk)
     { m_paginationChunkOverride = chunk; }
@@ -395,6 +399,7 @@ private:
     int m_threadTextSends = 0;
     QString m_lastThreadSendRoot;
     int m_pollCreates = 0;
+    int m_pollEnds = 0;
     QString m_lastPollThreadRoot;
     QString m_lastThreadSendBody;
     QString m_lastThreadSendReplyTo;

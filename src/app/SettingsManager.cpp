@@ -176,6 +176,7 @@ constexpr auto kAccountSyncToken    = "syncToken";
 constexpr auto kAccountStoreSlug    = "storeSlug";
 constexpr auto kAccountIndexAllOffer = "indexAllOffer";
 constexpr auto kAccountLastRoom = "lastRoom";
+constexpr auto kAccountPollCloseSchedule = "pollCloseSchedule";
 constexpr auto kAccountKeepRunning  = "keepRunning";
 constexpr auto kAccountLastLiveAt   = "lastLiveAt";
 constexpr auto kAccountNetworkRoute = "networkRoute";
@@ -656,6 +657,28 @@ void SettingsManager::setLastOpenedRoom(const QString &userId,
         m_store->remove(key);
     else
         m_store->setValue(key, roomId);
+    m_store->sync();
+}
+
+QString SettingsManager::pollCloseSchedule(const QString &userId) const
+{
+    const QString slug = slugForSavedAccount(userId);
+    if (slug.isEmpty())
+        return {};
+    return m_store->value(accountKey(slug, kAccountPollCloseSchedule)).toString();
+}
+
+void SettingsManager::setPollCloseSchedule(const QString &userId,
+                                           const QString &json)
+{
+    const QString slug = slugForSavedAccount(userId);
+    if (slug.isEmpty())
+        return;
+    const QString key = accountKey(slug, kAccountPollCloseSchedule);
+    if (json.isEmpty())
+        m_store->remove(key);
+    else
+        m_store->setValue(key, json);
     m_store->sync();
 }
 

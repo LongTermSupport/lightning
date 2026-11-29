@@ -360,6 +360,16 @@ public:
         Q_UNUSED(threadRootId);
         Q_UNUSED(pollStartEventId);
     }
+    // On demand only: {answerId: [userId, ...]}. Empty when unknown.
+    virtual QVariantMap pollVoters(const QString &roomId,
+                                   const QString &threadRootId,
+                                   const QString &pollStartEventId)
+    {
+        Q_UNUSED(roomId);
+        Q_UNUSED(threadRootId);
+        Q_UNUSED(pollStartEventId);
+        return {};
+    }
     // 0 when refused; otherwise answered on roomSendFinished, where ok means
     // the room's send queue holds the poll (local echo, SDK retry).
     virtual quint64 createPoll(const QString &roomId,

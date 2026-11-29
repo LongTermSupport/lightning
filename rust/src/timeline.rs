@@ -1825,6 +1825,47 @@ impl TimelineRegistry {
         )
     }
 
+    /// Voter ids per answer id, for the open room only; empty for anything
+    /// else. This is on demand so ids never enter timeline row JSON.
+    pub fn poll_voters(
+        &self,
+        runtime: &tokio::runtime::Runtime,
+        room_id: &str,
+        poll_id: &str,
+    ) -> Result<String, String> {
+        if let Ok(map) = self.stable_poll_tallies.lock() {
+            if let Some(tally) = map.get(poll_id) {
+                return serde_json::to_string(&tally.votes)
+                    .map_err(|e| format!("poll voters: {e}"));
+            }
+        }
+        let active = self.active.lock().map_err(|_| "timeline lock".to_owned())?;
+        let Some(active) = active.as_ref() else { return Ok("{}".to_owned()) };
+        if active.room_id != room_id {
+            return Ok("{}".to_owned());
+        }
+        let Some(timeline) = active.timeline.clone() else {
+            return Ok("{}".to_owned());
+        };
+        drop(active);
+        let votes = runtime.block_on(async move {
+            for item in timeline.items().await.iter() {
+                let Some(event) = item.as_event() else { continue };
+                if event.event_id().map(|id| id.as_str()) != Some(poll_id) {
+                    continue;
+                }
+                let Some(TimelineItemContent::MsgLike(msg_like)) = event.content() else {
+                    continue;
+                };
+                if let MsgLikeKind::Poll(state) = &msg_like.kind {
+                    return state.results().votes;
+                }
+            }
+            HashMap::new()
+        });
+        serde_json::to_string(&votes).map_err(|e| format!("poll voters: {e}"))
+    }
+
     pub async fn download_backup_keys_for_room(
         self: &Arc<Self>,
         client: &Client,
@@ -9626,6 +9667,30 @@ mod tests {
     }
 
     #[test]
+    fn date_poll_serializes_as_unstable_msc3381_only() {
+        let ids = vec![
+            "ltdt1.1764547200000.60".to_owned(),
+            "ltdt1.1764633600000.0".to_owned(),
+        ];
+        let content = super::build_poll_start_content(
+            "When?",
+            &["Tue 18:00–19:00 (UTC)".to_owned(), "Wed all day (UTC)".to_owned()],
+            &ids,
+            false,
+            2,
+        )
+        .expect("valid date poll");
+        let json = serde_json::to_value(&content).expect("serialize");
+        let poll = &json["org.matrix.msc3381.poll.start"];
+        assert_eq!(poll["kind"], "m.disclosed");
+        assert_eq!(poll["max_selections"], 2);
+        assert_eq!(poll["answers"][0]["m.id"], ids[0]);
+        assert_eq!(poll["answers"][1]["m.id"], ids[1]);
+        assert!(json.get("m.poll.start").is_none());
+        assert!(json.get("m.poll").is_none());
+    }
+
+    #[test]
     fn poll_start_content_rejects_bad_answer_ids() {
         let answers = ["a".to_owned(), "b".to_owned()];
         assert!(super::build_poll_start_content(
@@ -10848,7 +10913,7 @@ mod poll_queue_tests {
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use matrix_sdk_ui::timeline::TimelineBuilder;
     use serde_json::Value;
-    use std::collections::VecDeque;
+    use std::collections::{HashMap, VecDeque};
     use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -10914,6 +10979,32 @@ mod poll_queue_tests {
         assert_eq!(acked[0]["room_id"], ROOM);
         assert!(of_type(&events, "timeline_send_failed").is_empty());
         registry.shutdown(&runtime);
+    }
+
+    #[test]
+    fn stable_voters_are_returned_on_demand_and_unknown_is_empty() {
+        use crate::stablepoll::Tally;
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+        let mut votes = HashMap::new();
+        votes.insert("a".to_owned(), vec!["@bob:localhost".to_owned()]);
+        if let Ok(mut guard) = registry.stable_poll_tallies.lock() {
+            guard.insert("$stable:localhost".to_owned(),
+                         Tally { votes, ended: false });
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let json = registry
+            .poll_voters(&runtime, ROOM, "$stable:localhost")
+            .expect("voters");
+        let value: Value = serde_json::from_str(&json).expect("json");
+        assert_eq!(value["a"], serde_json::json!(["@bob:localhost"]));
+        let unknown = registry
+            .poll_voters(&runtime, ROOM, "$missing:localhost")
+            .expect("unknown");
+        assert_eq!(unknown, "{}");
     }
 }
 

@@ -1,0 +1,154 @@
+#include <QtTest/QtTest>
+
+#include "app/SettingsManager.h"
+#include "matrix/MockMatrixClient.h"
+#include "models/PollCloseController.h"
+#include "storage/AppDataPaths.h"
+
+#include <QSettings>
+#include <QTemporaryDir>
+
+namespace {
+const QString kUser = QStringLiteral("@alice:test.local");
+const QString kRoom = QStringLiteral("!poll:test.local");
+const QString kEvent = QStringLiteral("$poll:test.local");
+
+TimelineEvent pollEvent(bool ended = false, bool redacted = false)
+{
+    TimelineEvent e;
+    e.eventId = kEvent;
+    e.roomId = kRoom;
+    e.sender = kUser;
+    e.type = TimelineEvent::Poll;
+    e.pollQuestion = QStringLiteral("When?");
+    e.pollEnded = ended;
+    e.redacted = redacted;
+    return e;
+}
+}
+
+class PollCloseControllerTest : public QObject
+{
+    Q_OBJECT
+    QTemporaryDir m_config;
+    std::unique_ptr<SettingsManager> m_settings;
+    std::unique_ptr<MockMatrixClient> m_client;
+    std::unique_ptr<PollCloseController> m_close;
+    qint64 m_now = 1800000000000;
+
+    void setup(qint64 now = 1800000000000)
+    {
+        m_now = now;
+        m_settings = std::make_unique<SettingsManager>();
+        const QString slug = matrix::app_data::safeUserSlug(kUser);
+        QSettings raw;
+        raw.setValue(QStringLiteral("accounts/%1/userId").arg(slug), kUser);
+        raw.setValue(QStringLiteral("accounts/%1/homeserver").arg(slug),
+                     QStringLiteral("https://test.local"));
+        raw.sync();
+        m_client = std::make_unique<MockMatrixClient>();
+        RoomInfo room;
+        room.id = kRoom;
+        room.membership = RoomInfo::Joined;
+        m_client->addRoomForTest(room);
+        m_client->appendEventForTest(kRoom, pollEvent());
+        m_close = std::make_unique<PollCloseController>();
+        m_close->setClient(m_client.get());
+        m_close->setSettings(m_settings.get());
+        m_close->setActiveUser(kUser);
+        m_close->setNowForTest(m_now);
+    }
+    void teardown()
+    {
+        m_close.reset();
+        m_client.reset();
+        m_settings.reset();
+    }
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        QVERIFY(m_config.isValid());
+        qputenv("XDG_CONFIG_HOME", m_config.path().toUtf8());
+        QCoreApplication::setOrganizationName(QStringLiteral("MatrixClientTests"));
+        QCoreApplication::setApplicationName(QStringLiteral("PollCloseControllerTest"));
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_config.path());
+    }
+
+    void init()
+    {
+        QSettings raw;
+        raw.clear();
+        raw.sync();
+        QCoreApplication::processEvents();
+    }
+
+    void aDuePollIsEndedExactlyOnceAndRemoved()
+    {
+        setup();
+        m_close->schedule(kRoom, kEvent, m_now - 1);
+        m_close->checkNowForTest();
+        QCOMPARE(m_client->pollEndsForTest(), 1);
+        QVERIFY(m_close->entries().isEmpty());
+        m_close->checkNowForTest();
+        QCOMPARE(m_client->pollEndsForTest(), 1);
+        teardown();
+    }
+
+    void anAlreadyEndedPollIsNotEndedAgain()
+    {
+        setup();
+        m_client->resetTimelineForTest(kRoom, {pollEvent(true)}, 0);
+        m_close->schedule(kRoom, kEvent, m_now - 1);
+        m_close->checkNowForTest();
+        QCOMPARE(m_client->pollEndsForTest(), 0);
+        QVERIFY(m_close->entries().isEmpty());
+        teardown();
+    }
+
+    void aRedactedPollOrALeftRoomRemovesTheEntry()
+    {
+        setup();
+        m_close->schedule(kRoom, kEvent, m_now + 1000);
+        m_client->resetTimelineForTest(kRoom, {pollEvent(false, true)}, 0);
+        m_client->appendEventForTest(kRoom, pollEvent(false, true));
+        QVERIFY(m_close->entries().isEmpty());
+
+        m_client->appendEventForTest(kRoom, pollEvent());
+        m_close->schedule(kRoom, kEvent, m_now + 1000);
+        m_client->setRoomMembershipForTest(kRoom, RoomInfo::Left);
+        QVERIFY(m_close->entries().isEmpty());
+        QCOMPARE(m_client->pollEndsForTest(), 0);
+        teardown();
+    }
+
+    void aRestartRearmsThePersistedSchedule()
+    {
+        setup();
+        m_close->schedule(kRoom, kEvent, m_now - 1);
+        m_close.reset();
+        m_close = std::make_unique<PollCloseController>();
+        m_close->setClient(m_client.get());
+        m_close->setSettings(m_settings.get());
+        m_close->setActiveUser(kUser);
+        m_close->setNowForTest(m_now);
+        QCOMPARE(m_close->entries().size(), 1);
+        m_close->checkNowForTest();
+        QCOMPARE(m_client->pollEndsForTest(), 1);
+        teardown();
+    }
+
+    void accountRemovalDeletesTheScheduleKey()
+    {
+        setup();
+        m_close->schedule(kRoom, kEvent, m_now + 1000);
+        QVERIFY(!m_settings->pollCloseSchedule(kUser).isEmpty());
+        QVERIFY(m_settings->clearSessionForAccount(kUser));
+        QVERIFY(m_settings->pollCloseSchedule(kUser).isEmpty());
+        teardown();
+    }
+};
+
+QTEST_GUILESS_MAIN(PollCloseControllerTest)
+#include "PollCloseControllerTest.moc"

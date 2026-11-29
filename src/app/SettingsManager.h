@@ -958,6 +958,9 @@ public:
     void setIndexAllOfferAnswer(const QString &userId, const QString &answer);
     QString lastOpenedRoom(const QString &userId) const;
     void setLastOpenedRoom(const QString &userId, const QString &roomId);
+    // Per-account JSON [{room,event,closeAtMs}], device-only and never exported.
+    QString pollCloseSchedule(const QString &userId) const;
+    void setPollCloseSchedule(const QString &userId, const QString &json);
     QString accessTokenFor(const QString &userId) const;
     // Presence only, remembered once a read found a token: UI refreshes call
     // this on every accountsChanged and each keyring read can be a hardware

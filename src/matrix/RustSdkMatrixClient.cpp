@@ -3734,6 +3734,22 @@ void RustSdkMatrixClient::endPoll(const QString &roomId,
     }
 }
 
+QVariantMap RustSdkMatrixClient::pollVoters(const QString &roomId,
+                                          const QString &threadRootId,
+                                          const QString &pollStartEventId)
+{
+    if (!m_rustHandle || roomId.isEmpty() || pollStartEventId.isEmpty())
+        return {};
+    const QByteArray roomBytes = roomId.toUtf8();
+    const QByteArray threadBytes = threadRootId.toUtf8();
+    const QByteArray eventBytes = pollStartEventId.toUtf8();
+    const QString json = takeRustString(mx_rust_timeline_poll_voters(
+        m_rustHandle, roomBytes.constData(), threadBytes.constData(),
+        eventBytes.constData()));
+    const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8());
+    return doc.isObject() ? doc.object().toVariantMap() : QVariantMap{};
+}
+
 quint64 RustSdkMatrixClient::createPoll(const QString &roomId,
                                         const QString &threadRootId,
                                         const QString &question,
