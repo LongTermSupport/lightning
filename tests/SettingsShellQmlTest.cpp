@@ -559,6 +559,11 @@ private slots:
             ++checked;
         }
         QCOMPARE(checked, 4);
+        if (auto *loader = m_window->findChild<QQuickItem *>(
+                QStringLiteral("settingsViewLoader"))) {
+            if (auto *screen = loader->property("item").value<QObject *>())
+                screen->setProperty("storedMediaStatus", QString());
+        }
         m_controller->showSettingsSection(QStringLiteral("appearance"));
         QCoreApplication::processEvents();
         m_controller->showMain();
