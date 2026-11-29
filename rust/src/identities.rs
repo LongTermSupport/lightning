@@ -319,7 +319,7 @@ mod tests {
         task::Poll,
     };
 
-    use futures_util::{stream, StreamExt};
+    use futures_util::stream;
     use matrix_sdk::ruma::UserId;
     use matrix_sdk_base::crypto::{IdentityState, IdentityStatusChange};
     use serde_json::Value;

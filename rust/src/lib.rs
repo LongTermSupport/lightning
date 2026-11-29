@@ -5295,15 +5295,16 @@ fn open_identity_subscription(bridge: &RustClient, client: &Client, room_id: &st
     };
     let registry = Arc::clone(&bridge.identities);
     let events = Arc::clone(&bridge.events);
-    let room_id = room_id.to_owned();
+    let owned_room_id = room_id.to_owned();
+    let task_room_id = owned_room_id.clone();
     let handle = bridge.runtime.spawn(async move {
         match room.subscribe_to_identity_status_changes().await {
             Ok(stream) => {
-                identities::drive(registry, events, room_id, generation, stream).await;
+                identities::drive(registry, events, task_room_id, generation, stream).await;
             }
             Err(_) => {
                 if let Some(event) =
-                    registry.failed(&room_id, generation, "subscribe_failed")
+                    registry.failed(&task_room_id, generation, "subscribe_failed")
                 {
                     enqueue(&events, event);
                 }
@@ -5312,7 +5313,7 @@ fn open_identity_subscription(bridge: &RustClient, client: &Client, room_id: &st
     });
     bridge
         .identities
-        .attach(&room_id, generation, handle.abort_handle());
+        .attach(&owned_room_id, generation, handle.abort_handle());
 }
 
 #[no_mangle]
