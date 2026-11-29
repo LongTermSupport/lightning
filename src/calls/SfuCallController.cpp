@@ -2538,6 +2538,7 @@ void SfuCallController::suspendSfuSession()
         clearLocalVideoSurface(SfuMediaEngine::localScreenStreamId());
 #endif
         Q_EMIT mediaStateChanged();
+        Q_EMIT shareAudioStatusChanged();
     }
     if (!m_blockedStreams.isEmpty()) {
         m_blockedStreams.clear();
@@ -3165,6 +3166,7 @@ void SfuCallController::onEngineFailed(const QString &category)
         }
         resetShareAudioLevel();
         Q_EMIT mediaStateChanged();
+        Q_EMIT shareAudioStatusChanged();
         Q_EMIT callFailed(userFacingError(category));
         return;
     }
@@ -4570,6 +4572,7 @@ void SfuCallController::teardown(State finalState, const QString &error)
     m_screenSharing = false;
     m_screenShareSourceLabel.clear();
     shareAudioShareEnded();
+    Q_EMIT shareAudioStatusChanged();
     m_handRaised = false;
     m_handReactionId.clear();
     m_handOp = 0;
@@ -4906,6 +4909,7 @@ bool SfuCallController::startScreenShareWithTarget(int pipewireNodeId, int pipew
     m_screenCid = cid;
     m_publishedTrackIds.append(cid);
     m_screenSharing = true;
+    Q_EMIT shareAudioStatusChanged();
     const auto declaration = connect(m_engine, &SfuMediaEngine::shareTrackReady,
         this, [this, cid, shareW, shareH](const QString &readyCid,
                                        const QString &backupCid) {
@@ -5048,6 +5052,7 @@ void SfuCallController::shareAudioShareEnded()
                                 m_shareAudioRestoreApps);
     }
     updateShareAudioAppsPolling();
+    Q_EMIT shareAudioStatusChanged();
 }
 
 void SfuCallController::restoreShareAudioChoiceAfterShare(
@@ -5328,6 +5333,12 @@ QVariantList SfuCallController::shareAudioApplications() const
     return m_shareAudioApplications;
 }
 
+bool SfuCallController::shareAudioLive() const
+{
+    return m_screenSharing && !m_shareAudioCid.isEmpty()
+        && m_shareAudioReportLive && !m_shareAudioMuted;
+}
+
 QString SfuCallController::shareAudioStatus() const
 {
     ShareAudioStatusInput in;
@@ -5459,6 +5470,7 @@ void SfuCallController::stopScreenShare()
     clearLocalVideoSurface(SfuMediaEngine::localScreenStreamId());
     applyVideoState();
     Q_EMIT mediaStateChanged();
+    Q_EMIT shareAudioStatusChanged();
 #endif
 }
 

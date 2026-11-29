@@ -3934,7 +3934,7 @@ EXIF ओरिएंटेशन: %4</translation>
         <translation>साझा स्क्रीन</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+7"/>
         <location line="+308"/>
         <source>Screen share</source>
         <translation>स्क्रीन शेयर</translation>
@@ -3955,12 +3955,12 @@ EXIF ओरिएंटेशन: %4</translation>
         <translation>यह स्ट्रीम नहीं चल सकती: %1 इस बिल्ड में समर्थित नहीं है</translation>
     </message>
     <message>
-        <location line="+91"/>
+        <location line="+92"/>
         <source>Sound on</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+0"/>
         <source>Sound off</source>
         <translation type="unfinished"></translation>
     </message>
@@ -29383,12 +29383,12 @@ Note: importing keys does not verify this session.</source>
         <translation>कॉल के दोबारा कनेक्ट होने के बाद आप अपनी स्क्रीन साझा कर सकते हैं।</translation>
     </message>
     <message>
-        <location line="+767"/>
+        <location line="+769"/>
         <source>Call audio stopped: this computer&apos;s sound output disconnected. It resumes when an output is available again; if it does not, leave and rejoin the call.</source>
         <translation>कॉल का ऑडियो रुक गया: इस कंप्यूटर का साउंड आउटपुट डिस्कनेक्ट हो गया। आउटपुट दोबारा उपलब्ध होने पर यह फिर शुरू होता है; न हो तो कॉल छोड़कर फिर शामिल हों।</translation>
     </message>
     <message>
-        <location line="+2187"/>
+        <location line="+2196"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>स्क्रीन शेयर की ध्वनि बंद है: इस पैकेज में आवश्यक ऑडियो कैप्चर प्लगइन नहीं हैं।</translation>
     </message>
@@ -29458,7 +29458,7 @@ Note: importing keys does not verify this session.</source>
         <translation>अभी कुछ भी सुनाई नहीं दे रहा।</translation>
     </message>
     <message>
-        <location line="+388"/>
+        <location line="+389"/>
         <source>The call was declined.</source>
         <translation>कॉल अस्वीकार कर दी गई।</translation>
     </message>
@@ -29473,7 +29473,7 @@ Note: importing keys does not verify this session.</source>
         <translation>प्रतिभागी</translation>
     </message>
     <message>
-        <location line="-4638"/>
+        <location line="-4650"/>
         <source>This room is encrypted, and encrypted calls aren&apos;t available yet on this build.</source>
         <translation>यह रूम एन्क्रिप्टेड है, और इस बिल्ड पर एन्क्रिप्टेड कॉल अभी तक उपलब्ध नहीं हैं।</translation>
     </message>

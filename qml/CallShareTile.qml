@@ -40,13 +40,6 @@ Item {
         : (root.ownerDisplayName.length > 0
            ? qsTr("%1's screen").arg(root.ownerDisplayName)
            : qsTr("Shared screen"))
-    readonly property bool _shareSoundOn: !!app.groupCall
-        && app.groupCall.screenSharing
-        && app.groupCall.shareAudioEnabled
-        && app.groupCall.shareAudioSupported
-        && !app.groupCall.shareAudioMuted
-        && !(app.groupCall.shareAudioMode === 2
-             && app.groupCall.shareAudioApps.length === 0)
 
     onTrackKeyChanged: if (videoLoader.item)
         videoLoader.item.attach()
@@ -257,8 +250,8 @@ Item {
                     objectName: "callShareAudioLabel"
                     visible: root.local
                     textFormat: Text.PlainText
-                    text: root._shareSoundOn ? qsTr("Sound on")
-                                             : qsTr("Sound off")
+                    text: app.groupCall && app.groupCall.shareAudioLive
+                          ? qsTr("Sound on") : qsTr("Sound off")
                     color: "#FFFFFF"
                     font.pixelSize: AppTheme.scaled(root.compact ? 10 : 11)
                     elide: Text.ElideRight

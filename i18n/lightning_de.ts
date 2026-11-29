@@ -3934,7 +3934,7 @@ EXIF-Ausrichtung: %4</translation>
         <translation>Freigegebener Bildschirm</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+7"/>
         <location line="+308"/>
         <source>Screen share</source>
         <translation>Bildschirmfreigabe</translation>
@@ -3955,12 +3955,12 @@ EXIF-Ausrichtung: %4</translation>
         <translation>Dieser Stream kann nicht abgespielt werden: %1 wird von dieser Version nicht unterstützt</translation>
     </message>
     <message>
-        <location line="+91"/>
+        <location line="+92"/>
         <source>Sound on</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+0"/>
         <source>Sound off</source>
         <translation type="unfinished"></translation>
     </message>
@@ -29398,12 +29398,12 @@ Hinweis: Der Import von Schlüsseln verifiziert diese Sitzung nicht.</translatio
         <translation>Du kannst deinen Bildschirm freigeben, sobald der Anruf wieder verbunden ist.</translation>
     </message>
     <message>
-        <location line="+767"/>
+        <location line="+769"/>
         <source>Call audio stopped: this computer&apos;s sound output disconnected. It resumes when an output is available again; if it does not, leave and rejoin the call.</source>
         <translation>Anruf-Audio gestoppt: Die Tonausgabe dieses Computers wurde getrennt. Es läuft weiter, sobald wieder eine Ausgabe verfügbar ist; falls nicht, verlasse den Anruf und tritt erneut bei.</translation>
     </message>
     <message>
-        <location line="+2187"/>
+        <location line="+2196"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>Der Ton der Bildschirmfreigabe ist aus: Diesem Paket fehlen die nötigen Audioaufnahme-Plugins.</translation>
     </message>
@@ -29473,7 +29473,7 @@ Hinweis: Der Import von Schlüsseln verifiziert diese Sitzung nicht.</translatio
         <translation>Gerade ist nichts zu hören.</translation>
     </message>
     <message>
-        <location line="+388"/>
+        <location line="+389"/>
         <source>The call was declined.</source>
         <translation>Der Anruf wurde abgelehnt.</translation>
     </message>

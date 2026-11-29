@@ -3934,7 +3934,7 @@ Orientação EXIF: %4</translation>
         <translation>Tela compartilhada</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+7"/>
         <location line="+308"/>
         <source>Screen share</source>
         <translation>Compartilhamento de tela</translation>
@@ -3955,12 +3955,12 @@ Orientação EXIF: %4</translation>
         <translation>Não é possível reproduzir esta transmissão: %1 não é suportado nesta compilação</translation>
     </message>
     <message>
-        <location line="+91"/>
+        <location line="+92"/>
         <source>Sound on</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+0"/>
         <source>Sound off</source>
         <translation type="unfinished"></translation>
     </message>
@@ -29383,12 +29383,12 @@ Nota: importar chaves não verifica esta sessão.</translation>
         <translation>Pode partilhar o seu ecrã quando a chamada se voltar a ligar.</translation>
     </message>
     <message>
-        <location line="+767"/>
+        <location line="+769"/>
         <source>Call audio stopped: this computer&apos;s sound output disconnected. It resumes when an output is available again; if it does not, leave and rejoin the call.</source>
         <translation>O áudio da chamada parou: a saída de som deste computador desligou-se. Retoma quando uma saída estiver novamente disponível; se não retomar, saia da chamada e volte a entrar.</translation>
     </message>
     <message>
-        <location line="+2187"/>
+        <location line="+2196"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>O som da partilha de ecrã está desativado: este pacote não inclui os plugins de captura de áudio necessários.</translation>
     </message>
@@ -29458,7 +29458,7 @@ Nota: importar chaves não verifica esta sessão.</translation>
         <translation>Não se ouve nada neste momento.</translation>
     </message>
     <message>
-        <location line="+388"/>
+        <location line="+389"/>
         <source>The call was declined.</source>
         <translation>A chamada foi recusada.</translation>
     </message>
@@ -29473,7 +29473,7 @@ Nota: importar chaves não verifica esta sessão.</translation>
         <translation>Participante</translation>
     </message>
     <message>
-        <location line="-4638"/>
+        <location line="-4650"/>
         <source>This room is encrypted, and encrypted calls aren&apos;t available yet on this build.</source>
         <translation>Esta sala está criptografada e as chamadas criptografadas ainda não estão disponíveis nesta versão.</translation>
     </message>

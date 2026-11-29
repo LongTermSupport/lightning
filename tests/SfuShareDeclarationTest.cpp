@@ -395,6 +395,39 @@ private slots:
         engine.stop();
     }
 
+    void theShareSoundLabelFollowsTheLiveTrack()
+    {
+        useHardware(false);
+        DeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+        QVERIFY(call.startScreenShare(0));
+        if (call.shareAudioCidForTest().isEmpty())
+            call.setShareAudioCidForTest(QStringLiteral("share-audio"));
+        QVERIFY2(call.metaObject()->indexOfProperty("shareAudioLive") >= 0,
+                 "the tile cannot tell whether share sound is actually live");
+        QVERIFY(call.screenSharing());
+        QCOMPARE(call.property("shareAudioLive").toBool(), false);
+
+        Q_EMIT engine.shareAudioReport(true, false, false, {}, {}, false);
+        QCOMPARE(call.property("shareAudioLive").toBool(), true);
+        call.setShareAudioMuted(true);
+        QCOMPARE(call.property("shareAudioLive").toBool(), false);
+        call.setShareAudioMuted(false);
+        QCOMPARE(call.property("shareAudioLive").toBool(), true);
+
+        Q_EMIT engine.failed(QStringLiteral("share_audio_failed"));
+        QVERIFY2(call.screenSharing(),
+                 "losing the optional share sound ended the whole share");
+        QCOMPARE(call.property("shareAudioLive").toBool(), false);
+        engine.stop();
+    }
+
     void aCameraWhoseSourceDiesEndsWithANotice()
     {
         DeclaringClient client;

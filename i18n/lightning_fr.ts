@@ -3934,7 +3934,7 @@ Orientation EXIF : %4</translation>
         <translation>Écran partagé</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+7"/>
         <location line="+308"/>
         <source>Screen share</source>
         <translation>Partage d&apos;écran</translation>
@@ -3955,12 +3955,12 @@ Orientation EXIF : %4</translation>
         <translation>Impossible de lire ce flux : %1 n&apos;est pas pris en charge par cette version</translation>
     </message>
     <message>
-        <location line="+91"/>
+        <location line="+92"/>
         <source>Sound on</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+0"/>
         <source>Sound off</source>
         <translation type="unfinished"></translation>
     </message>
@@ -29383,12 +29383,12 @@ Remarque : importer des clés ne vérifie pas cette session.</translation>
         <translation>Vous pourrez partager votre écran une fois l&apos;appel reconnecté.</translation>
     </message>
     <message>
-        <location line="+767"/>
+        <location line="+769"/>
         <source>Call audio stopped: this computer&apos;s sound output disconnected. It resumes when an output is available again; if it does not, leave and rejoin the call.</source>
         <translation>Le son de l&apos;appel s&apos;est arrêté : la sortie audio de cet ordinateur s&apos;est déconnectée. Il reprend lorsqu&apos;une sortie est à nouveau disponible ; sinon, quittez l&apos;appel et rejoignez-le.</translation>
     </message>
     <message>
-        <location line="+2187"/>
+        <location line="+2196"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>Le son du partage d&apos;écran est désactivé : les modules de capture audio nécessaires sont absents de ce paquet.</translation>
     </message>
@@ -29458,7 +29458,7 @@ Remarque : importer des clés ne vérifie pas cette session.</translation>
         <translation>Rien n&apos;est entendu en ce moment.</translation>
     </message>
     <message>
-        <location line="+388"/>
+        <location line="+389"/>
         <source>The call was declined.</source>
         <translation>L&apos;appel a été refusé.</translation>
     </message>
@@ -29473,7 +29473,7 @@ Remarque : importer des clés ne vérifie pas cette session.</translation>
         <translation>Participant</translation>
     </message>
     <message>
-        <location line="-4638"/>
+        <location line="-4650"/>
         <source>This room is encrypted, and encrypted calls aren&apos;t available yet on this build.</source>
         <translation>Cette salle est cryptée et les appels cryptés ne sont pas encore disponibles sur cette version.</translation>
     </message>

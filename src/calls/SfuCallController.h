@@ -79,6 +79,8 @@ class SfuCallController : public QObject
                    NOTIFY shareAudioApplicationsChanged)
     Q_PROPERTY(QString shareAudioStatus READ shareAudioStatus
                    NOTIFY shareAudioStatusChanged)
+    Q_PROPERTY(bool shareAudioLive READ shareAudioLive
+                   NOTIFY shareAudioStatusChanged)
     Q_PROPERTY(bool shareAudioHeard READ shareAudioHeard
                    NOTIFY shareAudioStatusChanged)
     Q_PROPERTY(bool shareAudioMuted READ shareAudioMuted
@@ -180,6 +182,7 @@ public:
     bool shareAudioCanChooseApps() const;
     QVariantList shareAudioApplications() const;
     QString shareAudioStatus() const;
+    bool shareAudioLive() const;
     bool shareAudioHeard() const { return m_shareAudioHeard; }
     bool shareAudioMuted() const { return m_shareAudioMuted; }
     void setShareAudioMuted(bool muted);

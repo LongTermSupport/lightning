@@ -2593,10 +2593,15 @@ Item {
                  "the local share tile does not show whether share sound is "
                  "on");
         QVERIFY2(share.contains(QStringLiteral(
+                     "app.groupCall.shareAudioLive")),
+                 "the sound label follows the chosen settings instead of the "
+                 "audio track that is actually live");
+        QVERIFY2(!share.contains(QStringLiteral(
                      "app.groupCall.shareAudioEnabled"))
-                     && share.contains(QStringLiteral(
+                     && !share.contains(QStringLiteral(
                          "app.groupCall.shareAudioMuted")),
-                 "the sound label ignores the share-sound state");
+                 "the sound label still derives from intent rather than the "
+                 "live track");
         QVERIFY2(share.contains(QStringLiteral(
                      "app.groupCall.shareAudioStatus")),
                  "the sound label cannot explain what is actually sent");
