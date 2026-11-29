@@ -61,6 +61,13 @@ class ThreadComposerVimQmlTest : public QObject
             QTest::keyClick(m_window, c.toLatin1());
     }
 
+    void typeUnicode(const QString &text)
+    {
+        for (const QChar c : text)
+            QTest::sendKeyEvent(QTest::Click, m_window, Qt::Key_unknown,
+                                QString(c), Qt::NoModifier);
+    }
+
     void openThreadPanel()
     {
         m_controller->openRoom(QString::fromLatin1(kDevRoom));
@@ -312,6 +319,51 @@ ApplicationWindow {
         QVERIFY(doc->lastBlock().text().contains(arabic));
         QVERIFY(doc->lastBlock().text().contains(
             QStringLiteral("!room:example.org")));
+    }
+
+    void undoRemovesTypedMixedDirectionText_data()
+    {
+        QTest::addColumn<QString>("mode");
+        QTest::newRow("markdown") << QStringLiteral("markdown");
+        QTest::newRow("rich") << QStringLiteral("rich");
+    }
+
+    void undoRemovesTypedMixedDirectionText()
+    {
+        QFETCH(QString, mode);
+        m_controller->settings()->setComposerMode(mode);
+        openThreadPanel();
+        auto *editor = item(mode == QLatin1String("rich")
+                                ? "threadRichInput" : "threadComposerInput");
+        QVERIFY(editor);
+        auto *quickDoc =
+            editor->property("textDocument").value<QQuickTextDocument *>();
+        QVERIFY(quickDoc);
+        QTextDocument *doc = quickDoc->textDocument();
+        QVERIFY(doc);
+        QMetaObject::invokeMethod(editor, "forceActiveFocus");
+        QTRY_VERIFY(editor->hasActiveFocus());
+
+        type(QStringLiteral("Hello"));
+        QTest::keyClick(m_window, Qt::Key_Return, Qt::ShiftModifier);
+        const QString arabic =
+            QString::fromUtf8("\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7");
+        typeUnicode(arabic);
+        QTRY_VERIFY2(doc->toPlainText().contains(arabic),
+                     "the thread input never took the Arabic word");
+        QTRY_COMPARE(doc->lastBlock().textDirection(), Qt::RightToLeft);
+
+        bool gone = false;
+        for (int step = 0; step < 20 && !gone; ++step) {
+            QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+            QTest::qWait(40);
+            gone = !doc->toPlainText().contains(arabic);
+        }
+        QVERIFY2(gone, qPrintable(QStringLiteral(
+                     "20 undos left '%1': the direction write is its own undo step")
+                     .arg(doc->toPlainText())));
+        QVERIFY2(doc->isRedoAvailable(),
+                 "an undo left no redo: the direction write cleared the redo stack");
     }
 
     void withVimOffEscapeStillClosesThePanel()
