@@ -7341,8 +7341,9 @@ QVariantList AppController::pollVoters(const QString &roomId,
     for (int i = 0; i < order.size(); ++i) {
         const QString id = order.at(i);
         QVariantList voters;
-        const QStringList ids = byAnswer.value(id).toStringList();
-        for (const QString &userId : ids) {
+        const QVariantList ids = byAnswer.value(id).toList();
+        for (const QVariant &value : ids) {
+            const QString userId = value.toString();
             voters.append(QVariantMap{
                 {QStringLiteral("userId"), userId},
                 {QStringLiteral("name"), m_client->displayNameFor(roomId, userId)},

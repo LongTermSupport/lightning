@@ -1104,7 +1104,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+7568"/>
+        <location filename="../src/app/AppController.cpp" line="+7569"/>
         <source>Room invitation</source>
         <translation>Convite para a sala</translation>
     </message>
@@ -1225,7 +1225,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <translation>Chamada recebida</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-5791"/>
+        <location filename="../src/app/AppController.cpp" line="-5792"/>
         <source>The sign-out was cancelled because the account changed. Nothing was reset.</source>
         <translation>O fim da sessão foi cancelado porque a conta mudou. Nada foi reposto.</translation>
     </message>
@@ -1278,12 +1278,12 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <location line="+1"/>
         <location line="+44"/>
         <location line="+4301"/>
-        <location line="+989"/>
+        <location line="+990"/>
         <source>Not connected</source>
         <translation>Sem ligação</translation>
     </message>
     <message>
-        <location line="-5331"/>
+        <location line="-5332"/>
         <source>Connecting…</source>
         <translation>A ligar…</translation>
     </message>
@@ -1356,12 +1356,12 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
     </message>
     <message>
         <location line="+3"/>
-        <location line="+4138"/>
+        <location line="+4139"/>
         <source>Not signed in.</source>
         <translation>Sessão não iniciada.</translation>
     </message>
     <message>
-        <location line="-4136"/>
+        <location line="-4137"/>
         <source>Room-key import failed.</source>
         <translation>A importação de chaves de sala falhou.</translation>
     </message>
@@ -1624,7 +1624,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
     </message>
     <message>
         <location line="+501"/>
-        <location line="+979"/>
+        <location line="+980"/>
         <location line="+755"/>
         <location line="+15"/>
         <source>Removal did not finish: the account&apos;s data is still in use. Nothing was deleted.</source>
@@ -1716,10 +1716,10 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
     </message>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+433"/>
-        <location filename="../src/app/AppController.cpp" line="-2329"/>
+        <location filename="../src/app/AppController.cpp" line="-2330"/>
         <location line="+25"/>
         <location line="+532"/>
-        <location line="+496"/>
+        <location line="+497"/>
         <source>Lightning can&apos;t read this device&apos;s saved sign-ins right now — the system keyring is locked or unavailable. Unlock it and try again.</source>
         <translation>O Lightning não consegue ler neste momento os inícios de sessão guardados neste dispositivo — o porta-chaves do sistema está bloqueado ou indisponível. Desbloqueie-o e tente novamente.</translation>
     </message>

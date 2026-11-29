@@ -8604,6 +8604,7 @@ if(BUILD_TESTING)
     target_link_libraries(poll-close-controller-test PRIVATE
         Qt6::Core Qt6::Gui Qt6::Qml Qt6::Test)
     add_test(NAME poll-close-controller COMMAND poll-close-controller-test)
+endif()
 
 if(BUILD_TESTING)
     qt_add_executable(community-tools-test

@@ -3,6 +3,8 @@
 #include "app/RoomCardsController.h"
 #include "models/PollDecision.h"
 
+#include <QDateTime>
+#include <QTimeZone>
 #include <QVariantList>
 #include <QVariantMap>
 

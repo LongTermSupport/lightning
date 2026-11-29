@@ -1854,7 +1854,7 @@ impl TimelineRegistry {
                 if event.event_id().map(|id| id.as_str()) != Some(poll_id) {
                     continue;
                 }
-                let Some(TimelineItemContent::MsgLike(msg_like)) = event.content() else {
+                let TimelineItemContent::MsgLike(msg_like) = event.content() else {
                     continue;
                 };
                 if let MsgLikeKind::Poll(state) = &msg_like.kind {

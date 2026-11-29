@@ -1108,12 +1108,12 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
         <location filename="../src/app/AppController.cpp" line="+6593"/>
         <location line="+25"/>
         <location line="+532"/>
-        <location line="+496"/>
+        <location line="+497"/>
         <source>Lightning can&apos;t read this device&apos;s saved sign-ins right now — the system keyring is locked or unavailable. Unlock it and try again.</source>
         <translation>Lightning kann die gespeicherten Anmeldungen dieses Geräts gerade nicht lesen – der System-Schlüsselbund ist gesperrt oder nicht verfügbar. Entsperre ihn und versuche es erneut.</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-7012"/>
+        <location filename="../src/app/AppController.cpp" line="-7013"/>
         <location line="+2817"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
@@ -1187,12 +1187,12 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
         <location line="+1"/>
         <location line="+44"/>
         <location line="+4301"/>
-        <location line="+989"/>
+        <location line="+990"/>
         <source>Not connected</source>
         <translation>Nicht verbunden</translation>
     </message>
     <message>
-        <location line="-5331"/>
+        <location line="-5332"/>
         <source>Connecting…</source>
         <translation>Verbindet …</translation>
     </message>
@@ -1260,12 +1260,12 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
     </message>
     <message>
         <location line="+3"/>
-        <location line="+4138"/>
+        <location line="+4139"/>
         <source>Not signed in.</source>
         <translation>Nicht angemeldet.</translation>
     </message>
     <message>
-        <location line="-4136"/>
+        <location line="-4137"/>
         <source>Room-key import failed.</source>
         <translation>Der Raumschlüssel-Import ist fehlgeschlagen.</translation>
     </message>
@@ -1497,7 +1497,7 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
     </message>
     <message>
         <location line="+501"/>
-        <location line="+979"/>
+        <location line="+980"/>
         <location line="+755"/>
         <location line="+15"/>
         <source>Removal did not finish: the account&apos;s data is still in use. Nothing was deleted.</source>
