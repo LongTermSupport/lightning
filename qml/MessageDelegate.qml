@@ -72,10 +72,10 @@ Item {
         && root.timelineModel.copyTextForEvent(root.menuEventId).length > 0
     readonly property bool canRedactOthers:
         !!pane.openRoomPermissions
-        && pane.openRoomPermissions.roomId === pane.currentRoomId
+        && pane.openRoomPermissions.roomId === pane.roomId
         && pane.openRoomPermissions.redactKnown === true
             ? pane.openRoomPermissions.canRedactOthers === true
-            : (!!app.roomInfo && app.roomInfo.roomId === pane.currentRoomId
+            : (!!app.roomInfo && app.roomInfo.roomId === pane.roomId
                && app.roomInfo.canRedactOthers === true)
     function postForbiddenFor(eventId) {
         var perms = pane.openRoomPermissions
@@ -291,7 +291,7 @@ Item {
     }
     function showThread(rootId) {
         if (rootId && rootId.length > 0)
-            app.showThread(pane.currentRoomId, rootId)
+            app.showThread(pane.roomId, rootId)
     }
     readonly property var stateActivityEntries: model.stateGroupEntries || []
     readonly property bool showsIdentity: model.showSenderIdentity === true
@@ -713,7 +713,7 @@ Item {
                 root.timelineView.scheduleHeightLayout()
         }
     }
-    readonly property string previewRoomId: pane.currentRoomId || ""
+    readonly property string previewRoomId: pane.roomId || ""
     readonly property string previewOwnerKey:
         previewRoomId.length > 0 && actionKey.length > 0
         ? previewRoomId + "\u001f" + actionKey : ""
@@ -2210,7 +2210,7 @@ Item {
                         Layout.maximumWidth: root.contentInnerCap
                         sourceComponent: Component {
                             RoomCard {
-                                roomId: pane.currentRoomId
+                                roomId: pane.roomId
                                 eventId: model.eventId || ""
                                 kind: model.cardKind || ""
                                 readOnly: root.readOnlyView
@@ -2872,7 +2872,7 @@ Item {
                                     model.isThreadRoot === true
                                         ? root.eventIdForActions() : ""
                                 readonly property string roomId:
-                                    typeof app !== "undefined" ? pane.currentRoomId : ""
+                                    typeof app !== "undefined" ? pane.roomId : ""
 
                                 function refreshParticipants() {
                                     participants = (rootId !== "" && roomId !== "")
@@ -4517,10 +4517,10 @@ Item {
                          && app.stickers.available
                          && (app.stickers.revision >= 0)
                          && app.stickers.canSaveToRoom(
-                                pane.currentRoomId, model.mediaMxc || "")
+                                pane.roomId, model.mediaMxc || "")
                 enabled: visible
                 onTriggered: app.stickers.saveStickerToRoom(
-                    pane.currentRoomId, model.mediaMxc || "",
+                    pane.roomId, model.mediaMxc || "",
                     model.body || "", model.mediaMimetype || "",
                     model.mediaWidth || 0, model.mediaHeight || 0,
                     model.mediaSize || 0)
@@ -4615,7 +4615,7 @@ Item {
                          && !root.roomEncrypted
                          && !!app.backdrops
                 enabled: visible && root.menuEventId !== ""
-                onTriggered: app.backdrops.useMessageImage(pane.currentRoomId,
+                onTriggered: app.backdrops.useMessageImage(pane.roomId,
                                                            model.mediaKey || "")
             }
             AppMenuSeparator { }
@@ -7067,7 +7067,7 @@ Item {
             inBubble: root.bubbleMode
             mediaKey: model.mediaKey || ""
             eventId: model.eventId || root.actionKey
-            roomId: typeof app !== "undefined" ? pane.currentRoomId : ""
+            roomId: typeof app !== "undefined" ? pane.roomId : ""
             senderName: model.senderDisplayName || model.sender || ""
             senderId: model.sender || ""
             senderAvatarMxc: model.senderAvatarMxc || ""

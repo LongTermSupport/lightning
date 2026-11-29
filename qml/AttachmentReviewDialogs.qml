@@ -8,7 +8,7 @@ Item {
     property ConversationPane pane: app.focusedPane
     signal archiveStaged()
     function chooseFolder() {
-        folderPicker.room = pane.currentRoomId
+        folderPicker.room = pane.roomId
         folderPicker.open()
     }
     function inspect(row) {
@@ -55,7 +55,7 @@ Item {
         title: qsTr("Choose a folder to archive")
         currentFolder: app.defaultFileDialogFolder()
         onAccepted: {
-            if (room !== pane.currentRoomId || !pane.composer.attachmentsSupported)
+            if (room !== pane.roomId || !pane.composer.attachmentsSupported)
                 return
             archiveDialog.files = []
             archiveDialog.omissions = []

@@ -102,7 +102,7 @@ private slots:
                      "id:\\s*focusListWindow[\\s\\S]*?running:\\s*panel\\._focusListPending"))),
                  "a timer bounds the pending list-focus request");
         QVERIFY2(s.contains(QRegularExpression(QStringLiteral(
-                     "!app\\.thread\\.listLoading\\s*&&\\s*threadListView\\.count\\s*===\\s*0\\)\\s*"
+                     "!pane\\.thread\\.listLoading\\s*&&\\s*threadListView\\.count\\s*===\\s*0\\)\\s*"
                      "panel\\._focusListPending\\s*=\\s*false"))),
                  "an empty finished load clears the request");
     }

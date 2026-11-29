@@ -27,10 +27,10 @@ Item {
     readonly property bool roomReplaced: app.roomUpgrade.upgraded === true
     readonly property bool openFactsAreOurs:
         !!pane.openRoomPermissions
-        && pane.openRoomPermissions.roomId === pane.currentRoomId
+        && pane.openRoomPermissions.roomId === pane.roomId
         && pane.openRoomPermissions.sendKnown === true
     readonly property bool roomInfoIsOurs:
-        app.roomInfo.roomId === pane.currentRoomId
+        app.roomInfo.roomId === pane.roomId
     readonly property var postFacts: openFactsAreOurs
         ? pane.openRoomPermissions : (roomInfoIsOurs ? app.roomInfo : null)
     readonly property bool postBlocked:
@@ -295,10 +295,10 @@ Item {
             pane.composer.send()
     }
     readonly property int pendingScheduledCount: {
-        if (!app.scheduledSends || pane.currentRoomId === "")
+        if (!app.scheduledSends || pane.roomId === "")
             return 0
         var tick = app.scheduledSends.pendingCount
-        return app.scheduledSends.pendingForRoom(pane.currentRoomId).length
+        return app.scheduledSends.pendingForRoom(pane.roomId).length
     }
     SendLaterDialog {
         id: sendLaterDialog
@@ -474,7 +474,7 @@ Item {
     function updateRichMentionState() {
         if (!root.richMode)
             return
-        if (pane.currentRoomId === "" || root.vimNormal) {
+        if (pane.roomId === "" || root.vimNormal) {
             mentionPopup.tokenActive = false
             mentionPopup.close()
             return
@@ -487,7 +487,7 @@ Item {
             tok = { active: false }
         if (tok && tok.active === true) {
             root.mentionTokenStart = tok.start
-            pane.mentionSuggestions.roomId = pane.currentRoomId
+            pane.mentionSuggestions.roomId = pane.roomId
             pane.mentionSuggestions.query = tok.query
             mentionPopup.query = tok.query
             mentionPopup.anchorInputTop =
@@ -543,7 +543,7 @@ Item {
     }
 
     function focusForTyping() {
-        if (!root.visible || pane.currentRoomId === "" || pane.thread.active)
+        if (!root.visible || pane.roomId === "" || pane.thread.active)
             return false
         const editor = activeEditor()
         if (!editor || !editor.visible || !editor.enabled || editor.readOnly)
@@ -571,7 +571,7 @@ Item {
             const generation = ++root.composerFocusGeneration
             Qt.callLater(function () {
                 if (generation === root.composerFocusGeneration
-                        && roomId === pane.currentRoomId)
+                        && roomId === pane.roomId)
                     root.focusForTyping()
             })
             composerFocusSettle.roomId = roomId
@@ -583,7 +583,7 @@ Item {
         property string roomId: ""
         interval: 250
         onTriggered: {
-            if (roomId !== pane.currentRoomId)
+            if (roomId !== pane.roomId)
                 return
             const editor = root.activeEditor()
             if (editor && editor.activeFocus)
@@ -696,7 +696,7 @@ Item {
         var comps = pane.composer.commandCompletions
         var flick = root.richMode ? richFlick : inputFlick
         if (comps.length > 0 && !root.commandPopupDismissed && !root.vimNormal
-                && root.activeInput().activeFocus && pane.currentRoomId !== "") {
+                && root.activeInput().activeFocus && pane.roomId !== "") {
             commandPopup.anchorInputTop = root.composerPopupAnchor(flick)
             commandPopup.anchorWidth = flick.width
             if (!commandPopup.visible)
@@ -742,7 +742,7 @@ Item {
             return
         }
         var editor = root.activeInput()
-        if (!editor || !editor.activeFocus || pane.currentRoomId === ""
+        if (!editor || !editor.activeFocus || pane.roomId === ""
                 || root.vimNormal) {
             emojiPopup.close()
             return
@@ -845,9 +845,9 @@ Item {
     }
     readonly property var openFacts:
         !!pane.openRoomPermissions
-        && pane.openRoomPermissions.roomId === pane.currentRoomId
+        && pane.openRoomPermissions.roomId === pane.roomId
         ? pane.openRoomPermissions.commandFacts : ({})
-    readonly property bool infoOnRoom: app.roomInfo.roomId === pane.currentRoomId
+    readonly property bool infoOnRoom: app.roomInfo.roomId === pane.roomId
     Binding {
         target: pane.composer
         property: "commandPermissions"
@@ -878,7 +878,7 @@ Item {
             return
         root.lastMentionScanText = input.text
         root.lastMentionScanCursor = input.cursorPosition
-        if (pane.currentRoomId === "" || root.vimNormal) {
+        if (pane.roomId === "" || root.vimNormal) {
             mentionPopup.tokenActive = false
             mentionPopup.close()
             root.refreshMentionHighlight()
@@ -887,7 +887,7 @@ Item {
         var tok = pane.composer.mentionTokenAt(input.text, input.cursorPosition)
         if (tok && tok.active === true) {
             root.mentionTokenStart = tok.start
-            pane.mentionSuggestions.roomId = pane.currentRoomId
+            pane.mentionSuggestions.roomId = pane.roomId
             pane.mentionSuggestions.query = tok.query
             mentionPopup.query = tok.query
             mentionPopup.anchorInputTop =
@@ -1252,9 +1252,9 @@ Item {
     function onStickerPicked(image) {
         var threadRoot = pane.composer.sendThreadRootId || ""
         if (threadRoot.length > 0)
-            app.stickers.sendToThread(pane.currentRoomId, threadRoot, image)
+            app.stickers.sendToThread(pane.roomId, threadRoot, image)
         else
-            app.stickers.sendToRoom(pane.currentRoomId, image)
+            app.stickers.sendToRoom(pane.roomId, image)
     }
 
     function onGifPicked(result) {
@@ -1262,10 +1262,10 @@ Item {
         if (threadRoot.length > 0) {
             var replyTo = pane.composer.replyingToEventId === threadRoot
                     ? "" : pane.composer.replyingToEventId
-            app.gifSend.sendToThread(pane.currentRoomId, threadRoot, result,
+            app.gifSend.sendToThread(pane.roomId, threadRoot, result,
                                      replyTo)
         } else {
-            app.gifSend.sendToRoom(pane.currentRoomId, result,
+            app.gifSend.sendToRoom(pane.roomId, result,
                                    pane.composer.replyingToEventId)
         }
         pane.composer.clearReplyTarget()
@@ -1315,14 +1315,14 @@ Item {
         currentFolder: app.defaultFileDialogFolder()
         nameFilters: [ qsTr("Images (*.png *.jpg *.jpeg *.gif *.webp *.bmp)"),
                        qsTr("All files (*)") ]
-        onAccepted: app.media.sendPickedImage(pane.currentRoomId, selectedFile)
+        onAccepted: app.media.sendPickedImage(pane.roomId, selectedFile)
     }
     NativeFileDialog {
         id: pickFileDialog
         purpose: "attach"
         title: qsTr("Send file")
         currentFolder: app.defaultFileDialogFolder()
-        onAccepted: app.media.sendPickedFile(pane.currentRoomId, selectedFile)
+        onAccepted: app.media.sendPickedFile(pane.roomId, selectedFile)
     }
     AppMenu {
         id: legacyAttachMenu
@@ -1386,14 +1386,14 @@ Item {
             iconName: "format_list_bulleted"
             text: qsTr("Create checklist…")
             visible: pane.composer.pollsSupported()
-            onTriggered: createCardDialog.openCreate(pane.currentRoomId, "checklist")
+            onTriggered: createCardDialog.openCreate(pane.roomId, "checklist")
         }
         AppMenuItem {
             objectName: "createEventMenuItem"
             iconName: "schedule"
             text: qsTr("Create event…")
             visible: pane.composer.pollsSupported()
-            onTriggered: createCardDialog.openCreate(pane.currentRoomId, "event")
+            onTriggered: createCardDialog.openCreate(pane.roomId, "event")
         }
         AppMenuItem {
             objectName: "composerEmojiMenuItem"
@@ -1422,7 +1422,7 @@ Item {
     }
 
     function openAttachFiles() {
-        if (pane.currentRoomId === "")
+        if (pane.roomId === "")
             return
         if (pane.composer.attachmentsSupported)
             root.openPicker(pickAttachmentsDialog)
@@ -1436,7 +1436,7 @@ Item {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("composer.emojiPicker")]
         }
-        enabled: app.currentScreen === 1 && pane.currentRoomId !== ""
+        enabled: app.currentScreen === 1 && pane.roomId !== ""
         onActivated: root.openEmojiPicker(false)
     }
     Shortcut {
@@ -1444,7 +1444,7 @@ Item {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("composer.gifPicker")]
         }
-        enabled: app.currentScreen === 1 && pane.currentRoomId !== ""
+        enabled: app.currentScreen === 1 && pane.roomId !== ""
                  && !pane.timeline.searchActive
                  && (app.gif.available || app.stickers.available)
         onActivated: {
@@ -1458,7 +1458,7 @@ Item {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("composer.attach")]
         }
-        enabled: app.currentScreen === 1 && pane.currentRoomId !== ""
+        enabled: app.currentScreen === 1 && pane.roomId !== ""
         onActivated: root.openAttachFiles()
     }
 
@@ -1467,14 +1467,14 @@ Item {
         return root.richMode ? root.richBlank : (input.length === 0)
     }
     function editLastOwnMessage() {
-        if (pane.currentRoomId === "" || !pane.timeline)
+        if (pane.roomId === "" || !pane.timeline)
             return false
         if (!root.composerIsEmpty())
             return false
         if (pane.composer.isEditing || pane.composer.inThread
                 || pane.composer.hasAttachments)
             return false
-        if (pane.timeline.roomId !== pane.currentRoomId)
+        if (pane.timeline.roomId !== pane.roomId)
             return false
         var newest = pane.timeline.count - 1
         var oldestScanned =
@@ -2152,7 +2152,7 @@ Item {
                             radius: AppTheme.radiusControl
                             iconName: modelData.icon
                             iconSize: 18
-                            enabled: pane.currentRoomId !== ""
+                            enabled: pane.roomId !== ""
                                      && root.inlineFormatAvailable
                             active: root.formatFlags[modelData.key] === true
                             Accessible.name: modelData.label
@@ -2185,7 +2185,7 @@ Item {
                             radius: AppTheme.radiusControl
                             iconName: modelData.icon
                             iconSize: 18
-                            enabled: pane.currentRoomId !== ""
+                            enabled: pane.roomId !== ""
                             active: root.formatFlags[modelData.key] === true
                             Accessible.name: modelData.label
                             ToolTip.text: modelData.label
@@ -2205,7 +2205,7 @@ Item {
                         // U + COMBINING LOW LINE: AppButton sets its own font,
                         // so font.underline would not reach the label.
                         text: "U̲"
-                        enabled: root.richMode && pane.currentRoomId !== ""
+                        enabled: root.richMode && pane.roomId !== ""
                                  && root.inlineFormatAvailable
                         Accessible.name: qsTr("Underline")
                         ToolTip.text: qsTr("Underline")
@@ -2222,7 +2222,7 @@ Item {
                         size: "sm"
                         minWidth: 0
                         text: "1."
-                        enabled: root.richMode && pane.currentRoomId !== ""
+                        enabled: root.richMode && pane.roomId !== ""
                         Accessible.name: qsTr("Numbered list")
                         ToolTip.text: qsTr("Numbered list")
                         ToolTip.visible: hovered
@@ -2238,7 +2238,7 @@ Item {
                         size: "sm"
                         minWidth: 0
                         text: "H1"
-                        enabled: root.richMode && pane.currentRoomId !== ""
+                        enabled: root.richMode && pane.roomId !== ""
                         Accessible.name: qsTr("Heading")
                         ToolTip.text: Accessible.name
                         ToolTip.visible: hovered
@@ -2315,7 +2315,7 @@ Item {
                         radius: AppTheme.radiusControl
                         iconName: "add_circle"
                         iconSize: 20
-                        enabled: pane.currentRoomId !== ""
+                        enabled: pane.roomId !== ""
                         Accessible.name: qsTr("Attach files or create a poll")
                         onClicked: {
                             if (!pane.composer.attachmentsSupported) {
@@ -2466,7 +2466,7 @@ Item {
                             verticalAlignment: root.composerExpanded
                                                ? TextEdit.AlignTop : TextEdit.AlignVCenter
                             wrapMode: TextArea.Wrap
-                            enabled: pane.currentRoomId !== ""
+                            enabled: pane.roomId !== ""
                             background: Rectangle { color: "transparent" }
                             onTextChanged: {
                                 richSpellTimer.restart()
@@ -2674,7 +2674,7 @@ Item {
                         cursorDelegate: idleCaret.delegate
                         IdleCaret { id: idleCaret; block: root.vimNormal; field: input }
                         placeholderText: {
-                            if (pane.currentRoomId === "")
+                            if (pane.roomId === "")
                                 return qsTr("Select a room to start typing")
                             if (pane.composer.isEditing)
                                 return qsTr("Edit message…")
@@ -2701,7 +2701,7 @@ Item {
                         verticalAlignment: root.composerExpanded
                                            ? TextEdit.AlignTop : TextEdit.AlignVCenter
                         wrapMode: TextArea.Wrap
-                        enabled: pane.currentRoomId !== ""
+                        enabled: pane.roomId !== ""
                         text: pane.composer.text
                         onTextChanged: {
                             if (pane.composer.text !== text) pane.composer.text = text
@@ -3032,7 +3032,7 @@ Item {
                         radius: AppTheme.radiusControl
                         iconName: "mood"
                         iconSize: 20
-                        enabled: pane.currentRoomId !== ""
+                        enabled: pane.roomId !== ""
                         Accessible.name: qsTr("Insert emoji")
                         ToolTip.text: qsTr("Emoji")
                         ToolTip.visible: hovered && !emojiPicker.visible
@@ -3050,7 +3050,7 @@ Item {
                         radius: AppTheme.radiusControl
                         iconName: "gif_box"
                         iconSize: 20
-                        enabled: pane.currentRoomId !== ""
+                        enabled: pane.roomId !== ""
                                  && (app.gif.available || app.stickers.available)
                         Accessible.name: qsTr("Insert a GIF or sticker")
                         ToolTip.text: !app.gif.available && !app.stickers.available
@@ -3075,7 +3075,7 @@ Item {
                         visible: !root.voiceActive
                                  && root.composerButtonShown("voice")
                                  && !root.compactInputRow
-                        enabled: pane.currentRoomId !== ""
+                        enabled: pane.roomId !== ""
                                  && pane.composer.attachmentsSupported
                         Accessible.name: qsTr("Record a voice message")
                         ToolTip.text: qsTr("Record a voice message")
@@ -3091,7 +3091,7 @@ Item {
                         iconName: "more_horiz"
                         iconSize: 20
                         visible: root.compactInputRow && !root.voiceActive
-                        enabled: pane.currentRoomId !== ""
+                        enabled: pane.roomId !== ""
                         Accessible.name: qsTr("More")
                         ToolTip.text: qsTr("More")
                         ToolTip.visible: hovered && !composerOverflowMenu.visible
@@ -3267,7 +3267,7 @@ Item {
                         iconName: "expand_more"
                         iconSize: 18
                         active: root.pendingScheduledCount > 0
-                        enabled: pane.currentRoomId !== ""
+                        enabled: pane.roomId !== ""
                                  && !pane.composer.isEditing
                         Accessible.name: qsTr("Send options")
                         ToolTip.text: root.pendingScheduledCount > 0
@@ -3342,7 +3342,7 @@ Item {
             text: qsTr("Underline")
             visible: root.richMode && root.tightToolbarRow
             height: visible ? implicitHeight : 0
-            enabled: visible && pane.currentRoomId !== ""
+            enabled: visible && pane.roomId !== ""
                      && root.inlineFormatAvailable
             onTriggered: root.applyFormat("underline")
         }
@@ -3351,14 +3351,14 @@ Item {
             text: qsTr("Numbered list")
             visible: root.richMode && root.tightToolbarRow
             height: visible ? implicitHeight : 0
-            enabled: visible && pane.currentRoomId !== ""
+            enabled: visible && pane.roomId !== ""
             onTriggered: root.applyFormat("orderedlist")
         }
         AppMenuItem {
             objectName: "composerOverflowEmojiItem"
             iconName: "mood"
             text: qsTr("Emoji")
-            enabled: pane.currentRoomId !== ""
+            enabled: pane.roomId !== ""
             onTriggered: root.openEmojiPicker(true)
         }
         AppMenuItem {
@@ -3367,7 +3367,7 @@ Item {
             text: qsTr("GIFs and stickers")
             visible: app.gif.available || app.stickers.available
             height: visible ? implicitHeight : 0
-            enabled: pane.currentRoomId !== ""
+            enabled: pane.roomId !== ""
             onTriggered: root.openMediaPicker(true)
         }
         AppMenuItem {
@@ -3376,7 +3376,7 @@ Item {
             text: qsTr("Record a voice message")
             visible: root.composerButtonShown("voice")
             height: visible ? implicitHeight : 0
-            enabled: pane.currentRoomId !== "" && pane.composer.attachmentsSupported
+            enabled: pane.roomId !== "" && pane.composer.attachmentsSupported
             onTriggered: root.startVoiceMessage()
         }
     }
@@ -3437,7 +3437,7 @@ Item {
         return app.localization.rightToLeft ? "\u2066" + n + "\u2069" : n
     }
     function roomDisplayName() {
-        var room = app.roomList.findRoom(pane.currentRoomId)
+        var room = app.roomList.findRoom(pane.roomId)
         var name = room && room.name ? room.name : qsTr("this room")
         return room && room.isDirect === true ? name : "#" + name
     }

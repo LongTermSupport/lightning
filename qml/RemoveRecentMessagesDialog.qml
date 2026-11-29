@@ -19,10 +19,10 @@ AppDialog {
 
     readonly property bool canRedactOthers:
         !!pane.openRoomPermissions
-        && pane.openRoomPermissions.roomId === pane.currentRoomId
+        && pane.openRoomPermissions.roomId === pane.roomId
         && pane.openRoomPermissions.redactKnown === true
             ? pane.openRoomPermissions.canRedactOthers === true
-            : (!!app.roomInfo && app.roomInfo.roomId === pane.currentRoomId
+            : (!!app.roomInfo && app.roomInfo.roomId === pane.roomId
                && app.roomInfo.canRedactOthers === true)
     readonly property string name: app.bulkRedaction.purgeName
     property bool keepStateEvents: true

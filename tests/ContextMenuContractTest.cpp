@@ -562,10 +562,10 @@ private Q_SLOTS:
                      "app.roomInfo.canRedactOthers === true")),
                  "canRedactOthers is not the SDK's answer, strictly true");
         QVERIFY2(def.contains(QStringLiteral(
-                     "pane.openRoomPermissions.roomId === pane.currentRoomId")),
+                     "pane.openRoomPermissions.roomId === pane.roomId")),
                  "another room's open-room facts could offer Delete here");
         QVERIFY2(def.contains(QStringLiteral(
-                     "app.roomInfo.roomId === pane.currentRoomId")),
+                     "app.roomInfo.roomId === pane.roomId")),
                  "another room's grant could offer Delete in the open room");
         QVERIFY2(!def.contains(QStringLiteral("powerLevel")),
                  "power levels are being computed in QML");

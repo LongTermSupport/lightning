@@ -38,7 +38,7 @@ Dialog {
     readonly property bool hasMessage: !!message
                                        && ((!!message.body && message.body.length > 0)
                                            || message.withAttachments === true)
-    readonly property string roomId: hasMessage ? message.roomId : pane.currentRoomId
+    readonly property string roomId: hasMessage ? message.roomId : pane.roomId
 
     function submit() {
         if (!root.hasMessage || root.customInvalid)

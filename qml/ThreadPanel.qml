@@ -30,11 +30,11 @@ Rectangle {
         : (roomInfoPostFactsAreOurs ? app.roomInfo : null)
     readonly property bool threadPostBlocked:
         (app.roomUpgrade.upgraded === true
-         && panel.panelRoomId === pane.currentRoomId)
+         && panel.panelRoomId === pane.roomId)
         || (!!threadPostFacts && threadPostFacts.canSendMessages === false)
     readonly property string threadPostBlockedReason: {
         if (app.roomUpgrade.upgraded === true
-                && panel.panelRoomId === pane.currentRoomId)
+                && panel.panelRoomId === pane.roomId)
             return qsTr("This room has been replaced.")
         var why = threadPostFacts ? threadPostFacts.sendBlockedReason : ""
         return (typeof why === "string" && why.length > 0)
@@ -180,7 +180,7 @@ Rectangle {
     }
 
     readonly property string panelRoomId:
-        pane.thread.active ? pane.thread.roomId : pane.currentRoomId
+        pane.thread.active ? pane.thread.roomId : pane.roomId
     /// The panel's room, re-read when the room list changes: findRoom() is a
     /// Q_INVOKABLE, so a binding calling it would keep its first answer. Matters
     /// for roomEncrypted, which picks the link-preview wording and auto-load
@@ -665,7 +665,7 @@ Rectangle {
                     readonly property bool rowUnread: modelData.unread === true
 
                     function open() {
-                        app.showThread(pane.currentRoomId,
+                        app.showThread(pane.roomId,
                                        modelData.rootEventId || "")
                     }
 

@@ -96,14 +96,14 @@ Popup {
 
     readonly property bool canRedactOthers:
         !!pane.openRoomPermissions
-        && pane.openRoomPermissions.roomId === pane.currentRoomId
+        && pane.openRoomPermissions.roomId === pane.roomId
         && pane.openRoomPermissions.redactKnown === true
             ? pane.openRoomPermissions.canRedactOthers === true
-            : (!!app.roomInfo && app.roomInfo.roomId === pane.currentRoomId
+            : (!!app.roomInfo && app.roomInfo.roomId === pane.roomId
                && app.roomInfo.canRedactOthers === true)
     function canRemoveRecentFor(uid) {
         return !!uid && uid.length > 0 && root.canRedactOthers
-            && !!pane.timeline && pane.timeline.roomId === pane.currentRoomId
+            && !!pane.timeline && pane.timeline.roomId === pane.roomId
             && uid !== pane.timeline.ownUserId()
             && !app.bulkRedaction.running
     }
@@ -120,7 +120,7 @@ Popup {
 
     function _refreshModeration() {
         var scoped = root.roomScoped && app.roomInfo
-                     && app.roomInfo.roomId === pane.currentRoomId
+                     && app.roomInfo.roomId === pane.roomId
                      && userId.length > 0
         showKick = scoped ? app.roomInfo.canModerate(userId, "kick") : false
         showBan = scoped ? app.roomInfo.canModerate(userId, "ban") : false
@@ -186,7 +186,7 @@ Popup {
             return
         if (!app.roomInfo)
             return
-        var row = app.roomInfo.memberFor(userId, pane.currentRoomId)
+        var row = app.roomInfo.memberFor(userId, pane.roomId)
         if (!row || !row.userId)
             return
         // The caller's name can be a row's, older than the roster's.
@@ -246,9 +246,9 @@ Popup {
         inviteBackChecked = true
         policyReason = ""
         policyMatched = false
-        if (roomScoped && app.roomInfo && pane.currentRoomId.length > 0
-            && app.roomInfo.roomId !== pane.currentRoomId)
-            app.roomInfo.roomId = pane.currentRoomId
+        if (roomScoped && app.roomInfo && pane.roomId.length > 0
+            && app.roomInfo.roomId !== pane.roomId)
+            app.roomInfo.roomId = pane.roomId
         _refreshModeration()
         _refreshIgnored()
         place()

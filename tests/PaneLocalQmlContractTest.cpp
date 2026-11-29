@@ -38,6 +38,8 @@ private slots:
             "|threadScroll|thread|pinned|openRoomPermissions)\\b"));
         const QRegularExpression paneDefault(QStringLiteral(
             "^\\s*property\\s+\\S+\\s+pane\\s*:"));
+        const QRegularExpression wrongRoomProperty(QStringLiteral(
+            "\\bpane\\.currentRoomId\\b"));
         int scanned = 0;
         for (const QString &name : kPaneLocalFiles) {
             const QString src = readQml(name);
@@ -46,6 +48,9 @@ private slots:
             QVERIFY2(src.contains(QStringLiteral(
                          "property ConversationPane pane: app.focusedPane")),
                      qPrintable(name + QStringLiteral(" has no typed pane property")));
+            QVERIFY2(!wrongRoomProperty.match(src).hasMatch(),
+                     qPrintable(name + QStringLiteral(
+                         " reads pane.currentRoomId instead of pane.roomId")));
             const auto lines = src.split(QLatin1Char('\n'));
             for (int i = 0; i < lines.size(); ++i) {
                 const QString &line = lines.at(i);

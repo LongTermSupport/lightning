@@ -703,7 +703,7 @@ private Q_SLOTS:
         const QString picker = read(QStringLiteral("GifPicker.qml"));
         QVERIFY(!picker.isEmpty());
         QVERIFY(room.contains(QStringLiteral(
-            "app.gifSend.sendToRoom(pane.currentRoomId, result,")));
+            "app.gifSend.sendToRoom(pane.roomId, result,")));
         QVERIFY(thread.contains(QStringLiteral("app.gifSend.sendToThread(")));
         QVERIFY(thread.contains(QStringLiteral("pane.thread.rootEventId")));
         QVERIFY(!picker.contains(QStringLiteral("sendToRoom")));
@@ -777,7 +777,7 @@ private Q_SLOTS:
         QVERIFY(delegate.contains(QStringLiteral(
             "onActivated: root.showThread(")));
         QVERIFY(delegate.contains(QStringLiteral(
-            "app.showThread(pane.currentRoomId, rootId)")));
+            "app.showThread(pane.roomId, rootId)")));
         QVERIFY(!delegate.contains(QStringLiteral("reply(s) in thread")));
         QVERIFY(!delegate.contains(QStringLiteral("· in thread")));
 

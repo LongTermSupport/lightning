@@ -317,6 +317,7 @@ class AppController : public QObject
     Q_PROPERTY(SpaceChannelModel* spaceChannels READ spaceChannels CONSTANT)
     Q_PROPERTY(WidgetController* widgets READ widgets CONSTANT)
     Q_PROPERTY(QuickSwitcherModel* quickSwitcher READ quickSwitcher CONSTANT)
+    Q_PROPERTY(ConversationPane* primaryPane READ primaryPane CONSTANT)
     Q_PROPERTY(ConversationPane* focusedPane READ focusedPane
                    NOTIFY focusedPaneChanged)
     Q_PROPERTY(TimelineModel* timeline READ timeline
