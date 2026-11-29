@@ -1104,7 +1104,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+7656"/>
+        <location filename="../src/app/AppController.cpp" line="+7679"/>
         <source>Room invitation</source>
         <translation>Invitación a una sala</translation>
     </message>
@@ -1225,7 +1225,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
         <translation>Llamada entrante</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-5795"/>
+        <location filename="../src/app/AppController.cpp" line="-5809"/>
         <source>The sign-out was cancelled because the account changed. Nothing was reset.</source>
         <translation>El cierre de sesión se canceló porque la cuenta cambió. No se restableció nada.</translation>
     </message>
@@ -1245,7 +1245,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
         <translation>Has perdido una llamada de voz en %1</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+699"/>
+        <location filename="../src/app/AppController.cpp" line="+708"/>
         <source>The room was created, but adding it to the Space failed.</source>
         <translation>La sala se creó, pero no se pudo añadir al espacio.</translation>
     </message>
@@ -1277,13 +1277,13 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
     <message>
         <location line="+1"/>
         <location line="+44"/>
-        <location line="+4347"/>
+        <location line="+4352"/>
         <location line="+947"/>
         <source>Not connected</source>
         <translation>Sin conexión</translation>
     </message>
     <message>
-        <location line="-5335"/>
+        <location line="-5340"/>
         <source>Connecting…</source>
         <translation>Conectando…</translation>
     </message>
@@ -1344,24 +1344,24 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
     </message>
     <message>
         <location line="+4"/>
-        <location line="+3134"/>
+        <location line="+3136"/>
         <location line="+9"/>
         <source>Lightning could not read the selected file.</source>
         <translation>Lightning no pudo leer el archivo seleccionado.</translation>
     </message>
     <message>
-        <location line="-3140"/>
+        <location line="-3142"/>
         <source>A room-key import is already in progress.</source>
         <translation>Ya hay una importación de claves de sala en curso.</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+4142"/>
+        <location line="+4147"/>
         <source>Not signed in.</source>
         <translation>No has iniciado sesión.</translation>
     </message>
     <message>
-        <location line="-4140"/>
+        <location line="-4145"/>
         <source>Room-key import failed.</source>
         <translation>Falló la importación de claves de sala.</translation>
     </message>
@@ -1371,7 +1371,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
         <translation>La imagen es demasiado grande: %1×%1 como máximo.</translation>
     </message>
     <message>
-        <location line="+681"/>
+        <location line="+683"/>
         <source>Enter a size limit from 1 to 2000 MB.</source>
         <translation>Introduce un límite de tamaño de 1 a 2000 MB.</translation>
     </message>
@@ -1386,13 +1386,13 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
         <translation>Usa fechas reales en formato YYYY-MM-DD, con «Desde» no posterior a «Hasta».</translation>
     </message>
     <message>
-        <location line="-4920"/>
-        <location line="+2813"/>
+        <location line="-4931"/>
+        <location line="+2822"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-2812"/>
+        <location line="-2821"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>Esta es una notificación de prueba. Si puedes leerla, las notificaciones de escritorio funcionan.</translation>
     </message>
@@ -1407,7 +1407,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
         <translation>Llamada iniciada</translation>
     </message>
     <message>
-        <location line="+961"/>
+        <location line="+970"/>
         <source>Joined the space</source>
         <translation>Te uniste al espacio</translation>
     </message>
@@ -1488,14 +1488,14 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
     </message>
     <message>
         <location line="+8"/>
-        <location line="+1870"/>
+        <location line="+1872"/>
         <location line="+41"/>
         <location line="+201"/>
         <source>This build has no Rust SDK backend.</source>
         <translation>Esta compilación no incluye el backend del SDK de Rust.</translation>
     </message>
     <message>
-        <location line="-1821"/>
+        <location line="-1823"/>
         <source>Choose a local image file.</source>
         <translation>Elige un archivo de imagen local.</translation>
     </message>
@@ -1534,7 +1534,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
         <translation>No se pudo guardar el icono.</translation>
     </message>
     <message>
-        <location line="+435"/>
+        <location line="+437"/>
         <source>You are no longer in that room, so it cannot be opened.</source>
         <translation>Ya no estás en esa sala, así que no se puede abrir.</translation>
     </message>
@@ -1623,7 +1623,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
         <translation>Borrar los datos locales de este dispositivo no lo solucionaría y destruiría claves de cifrado que todavía necesitas.</translation>
     </message>
     <message>
-        <location line="+540"/>
+        <location line="+543"/>
         <location line="+937"/>
         <location line="+755"/>
         <location line="+15"/>
@@ -1716,9 +1716,9 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
     </message>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+433"/>
-        <location filename="../src/app/AppController.cpp" line="-2326"/>
+        <location filename="../src/app/AppController.cpp" line="-2329"/>
         <location line="+25"/>
-        <location line="+571"/>
+        <location line="+574"/>
         <location line="+454"/>
         <source>Lightning can&apos;t read this device&apos;s saved sign-ins right now — the system keyring is locked or unavailable. Unlock it and try again.</source>
         <translation>Lightning no puede leer ahora los inicios de sesión guardados de este dispositivo: el llavero del sistema está bloqueado o no disponible. Desbloquéalo e inténtalo de nuevo.</translation>
@@ -1737,7 +1737,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
 <context>
     <name>AppLockController</name>
     <message>
-        <location filename="../src/app/AppLockController.cpp" line="+151"/>
+        <location filename="../src/app/AppLockController.cpp" line="+153"/>
         <source>Use at least %1 characters.</source>
         <translation type="unfinished">Usa al menos %1 caracteres.</translation>
     </message>
@@ -1747,7 +1747,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
         <translation type="unfinished"></translation>
     </message>
     <message numerus="yes">
-        <location line="+621"/>
+        <location line="+627"/>
         <source>%n account(s) were signed out before the reset stopped; Lightning stays locked.</source>
         <translation type="unfinished">
             <numerusform></numerusform>
@@ -9579,7 +9579,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
 <context>
     <name>ForwardMessageDialog</name>
     <message>
-        <location filename="../qml/ForwardMessageDialog.qml" line="+54"/>
+        <location filename="../qml/ForwardMessageDialog.qml" line="+57"/>
         <source>Forward message</source>
         <translation>Reenviar el mensaje</translation>
     </message>
@@ -11666,13 +11666,13 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
 <context>
     <name>LockScreen</name>
     <message>
-        <location filename="../qml/LockScreen.qml" line="+25"/>
+        <location filename="../qml/LockScreen.qml" line="+27"/>
         <location filename="../src/app/AppLockController.cpp" line="-68"/>
         <source>SIGN OUT</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+15"/>
+        <location line="+17"/>
         <source>Too many attempts. Try again in %1 seconds.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -11775,6 +11775,11 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
     </message>
     <message>
         <location line="+12"/>
+        <source>Unlock to answer</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+10"/>
         <source>A lock hides the window. It does not encrypt the message store or the files on disk.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -18807,7 +18812,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
 <context>
     <name>ReportMessageDialog</name>
     <message>
-        <location filename="../qml/ReportMessageDialog.qml" line="+49"/>
+        <location filename="../qml/ReportMessageDialog.qml" line="+52"/>
         <source>Report message</source>
         <translation>Denunciar mensaje</translation>
     </message>
@@ -37177,7 +37182,7 @@ Audiencia propuesta
 <context>
     <name>UiaPromptDialog</name>
     <message>
-        <location filename="../qml/UiaPromptDialog.qml" line="+49"/>
+        <location filename="../qml/UiaPromptDialog.qml" line="+52"/>
         <source>Confirm it&apos;s you</source>
         <translation>Confirma que eres tú</translation>
     </message>
