@@ -542,10 +542,10 @@ private Q_SLOTS:
         QString saveError;
         QVERIFY(QMetaObject::invokeMethod(&r.sync, "saveDeviceProfile",
                                           Q_RETURN_ARG(QString, saveError),
-                                          Q_ARG(QString, QStringLiteral("Desk"))));
+                                          Q_ARG(QString, QStringLiteral("Work desk"))));
         QCOMPARE(saveError, QString());
         QCOMPARE(r.sync.property("deviceProfiles").toStringList(),
-                 QStringList{QStringLiteral("Desk")});
+                 QStringList{QStringLiteral("Work desk")});
 
         r.settings.setInterfaceZoom(120);
         r.settings.setSmoothScrolling(true);
@@ -556,7 +556,7 @@ private Q_SLOTS:
         QVariantMap preview;
         QVERIFY(QMetaObject::invokeMethod(&r.sync, "previewDeviceProfile",
                                           Q_RETURN_ARG(QVariantMap, preview),
-                                          Q_ARG(QString, QStringLiteral("Desk"))));
+                                          Q_ARG(QString, QStringLiteral("Work desk"))));
         QVERIFY2(preview.value("ok").toBool(),
                  qPrintable(preview.value("error").toString()));
         bool sawZoom = false;
@@ -583,7 +583,7 @@ private Q_SLOTS:
         QVariantMap applied;
         QVERIFY(QMetaObject::invokeMethod(&r.sync, "applyDeviceProfile",
                                           Q_RETURN_ARG(QVariantMap, applied),
-                                          Q_ARG(QString, QStringLiteral("Desk"))));
+                                          Q_ARG(QString, QStringLiteral("Work desk"))));
         QVERIFY2(applied.value("ok").toBool(),
                  qPrintable(applied.value("error").toString()));
         QCOMPARE(r.settings.interfaceZoom(), 80);
@@ -593,7 +593,7 @@ private Q_SLOTS:
         QCOMPARE(r.settings.messageLayout(), 0);
         QVERIFY(QMetaObject::invokeMethod(&r.sync, "deleteDeviceProfile",
                                           Q_RETURN_ARG(bool, sawZoom),
-                                          Q_ARG(QString, QStringLiteral("Desk"))));
+                                          Q_ARG(QString, QStringLiteral("Work desk"))));
         QVERIFY(sawZoom);
         QVERIFY(r.sync.property("deviceProfiles").toStringList().isEmpty());
     }
