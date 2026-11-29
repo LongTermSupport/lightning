@@ -119,9 +119,10 @@ Rectangle {
                 model: root.segments
                 delegate: AppButton {
                     id: segmentButton
+                    required property var modelData
+                    required property int index
                     Layout.fillWidth: true
-                    objectName: "localAiSegment_" + index
-                    Component.onCompleted: objectName = "localAiSegment_" + index
+                    objectName: "localAiSegment_" + segmentButton.index
                     kind: "ghost"
                     text: modelData.text || qsTr("Segment %1").arg(index + 1)
                     Accessible.name: modelData.text || text
