@@ -154,6 +154,7 @@ struct ExportInputs {
 
 struct ExportResult {
     QByteArray zip;
+    QList<ZipEntry> entries;
     QString sanitizedLog;
     QString sanitizedDiagnostics;
     SanitizeStats stats;
