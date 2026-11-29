@@ -10,13 +10,13 @@ endif()
 include(GNUInstallDirs)
 
 add_library(lightning-ai-runtime-sdk STATIC
-    src/ai/AiTypes.h
-    src/ai/AiTypes.cpp
-    src/ai/AiLog.h
-    src/ai/runtime/AiFrame.h
-    src/ai/runtime/AiFrame.cpp
-    src/ai/runtime/RuntimeMain.h
-    src/ai/runtime/RuntimeMain.cpp
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/ai/AiTypes.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/ai/AiTypes.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/ai/AiLog.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/ai/runtime/AiFrame.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/ai/runtime/AiFrame.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/ai/runtime/RuntimeMain.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/ai/runtime/RuntimeMain.cpp"
 )
 target_include_directories(lightning-ai-runtime-sdk
     PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -56,7 +56,8 @@ function(lightning_add_ai_runtime)
 endfunction()
 
 if(BUILD_TESTING)
-    add_executable(lightning-ai-mock src/ai/runtimes/mock/main.cpp)
+    add_executable(lightning-ai-mock
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/ai/runtimes/mock/main.cpp")
     target_include_directories(lightning-ai-mock PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(lightning-ai-mock PRIVATE lightning-ai-runtime-sdk)
     set(_mock_output_dir "${CMAKE_BINARY_DIR}/ai-runtimes")
