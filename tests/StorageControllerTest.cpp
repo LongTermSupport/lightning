@@ -105,7 +105,7 @@ void StorageControllerTest::scanMeasuresEveryPurposeSeparately()
     writeFile(account.path() + QStringLiteral("/matrix-rust-sdk-store.db"), 4096);
     QTemporaryDir downloads;
     QVERIFY(downloads.isValid());
-    writeFile(downloads.path() + QStringLiteral("holiday.jpg"), 555);
+    writeFile(downloads.path() + QStringLiteral("/holiday.jpg"), 555);
 
     StorageController controller;
     controller.setAccountProvider([&account] { return account.path(); });
@@ -213,7 +213,7 @@ void StorageControllerTest::cleanupRefusesWhatNothingHereMayDelete()
     writeFile(account.path() + QStringLiteral("/store.db"), 512);
     QTemporaryDir downloads;
     QVERIFY(downloads.isValid());
-    writeFile(downloads.path() + QStringLiteral("holiday.jpg"), 222);
+    writeFile(downloads.path() + QStringLiteral("/holiday.jpg"), 222);
     writeFile(cacheRoot() + QStringLiteral("/updates/a.bin"), 700);
 
     StorageController controller;
@@ -231,7 +231,7 @@ void StorageControllerTest::cleanupRefusesWhatNothingHereMayDelete()
         cleaned.clear();
     }
     QVERIFY(QFileInfo(account.path() + QStringLiteral("/store.db")).isFile());
-    QVERIFY(QFileInfo(downloads.path() + QStringLiteral("holiday.jpg")).isFile());
+    QVERIFY(QFileInfo(downloads.path() + QStringLiteral("/holiday.jpg")).isFile());
     QVERIFY(QFileInfo(cacheRoot() + QStringLiteral("/updates/a.bin")).isFile());
 }
 

@@ -33,6 +33,22 @@ private:
     QObject *m_storage;
 };
 
+// A Repeater's delegates live only in the visual item tree, which findChild
+// cannot walk.
+QQuickItem *findVisualItem(QQuickItem *parent, const QString &name)
+{
+    if (!parent)
+        return nullptr;
+    if (parent->objectName() == name)
+        return parent;
+    const auto children = parent->childItems();
+    for (QQuickItem *child : children) {
+        if (QQuickItem *hit = findVisualItem(child, name))
+            return hit;
+    }
+    return nullptr;
+}
+
 }
 
 class SettingsMediaCardsQmlTest : public QObject
@@ -145,12 +161,14 @@ void SettingsMediaCardsQmlTest::theStorageDashboardOffersCleaningOnlyWhereItIsSa
     QVERIFY2(root, qPrintable(warnings.join(QLatin1Char('\n'))));
 
     QTRY_VERIFY_WITH_TIMEOUT(!storage.scanning(), 30000);
+    auto *rootItem = qobject_cast<QQuickItem *>(root);
+    QVERIFY(rootItem);
     QVERIFY(root->findChild<QObject *>(QStringLiteral("storageScanButton")));
-    QVERIFY(root->findChild<QObject *>(QStringLiteral("storageCleanButton_scratch")));
-    QVERIFY(root->findChild<QObject *>(QStringLiteral("storageCleanButton_cache")));
-    QVERIFY(!root->findChild<QObject *>(QStringLiteral("storageCleanButton_account")));
-    QVERIFY(!root->findChild<QObject *>(QStringLiteral("storageCleanButton_downloads")));
-    QVERIFY(!root->findChild<QObject *>(QStringLiteral("storageCleanButton_updates")));
+    QVERIFY(findVisualItem(rootItem, QStringLiteral("storageCleanButton_scratch")));
+    QVERIFY(findVisualItem(rootItem, QStringLiteral("storageCleanButton_cache")));
+    QVERIFY(!findVisualItem(rootItem, QStringLiteral("storageCleanButton_account")));
+    QVERIFY(!findVisualItem(rootItem, QStringLiteral("storageCleanButton_downloads")));
+    QVERIFY(!findVisualItem(rootItem, QStringLiteral("storageCleanButton_updates")));
 
     QSignalSpy scanned(&storage, &StorageController::categoriesChanged);
     QObject *scanButton =
@@ -160,7 +178,7 @@ void SettingsMediaCardsQmlTest::theStorageDashboardOffersCleaningOnlyWhereItIsSa
     QTRY_VERIFY_WITH_TIMEOUT(!storage.scanning(), 30000);
     QVERIFY(scanned.count() >= 1);
     QObject *scratchBytes =
-        root->findChild<QObject *>(QStringLiteral("storageBytes_scratch"));
+        findVisualItem(rootItem, QStringLiteral("storageBytes_scratch"));
     QVERIFY(scratchBytes);
     QVERIFY(!scratchBytes->property("text").toString().isEmpty());
     QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join(QLatin1Char('\n'))));
