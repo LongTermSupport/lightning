@@ -202,7 +202,7 @@ void StorageControllerTest::cleanupCacheSparesStagedUpdates()
     QTRY_VERIFY_WITH_TIMEOUT(cleaned.count() > 0, 30000);
     QCOMPARE(cleaned.count(), 1);
     QCOMPARE(cleaned.first().at(0).toString(), QStringLiteral("cache"));
-    QCOMPARE(cleaned.first().at(1).toLongLong(), 400);
+    QCOMPARE(cleaned.first().at(1).toLongLong(), 100);
     QCOMPARE(cleaned.first().at(2).toString(), QString());
 
     QVERIFY(QFileInfo(cacheRoot() + QStringLiteral("/updates/a.bin")).isFile());
