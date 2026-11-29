@@ -1094,7 +1094,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+7679"/>
+        <location filename="../src/app/AppController.cpp" line="+7656"/>
         <source>Room invitation</source>
         <translation>Undangan ruang</translation>
     </message>
@@ -1214,7 +1214,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Panggilan masuk</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-5809"/>
+        <location filename="../src/app/AppController.cpp" line="-5795"/>
         <source>The sign-out was cancelled because the account changed. Nothing was reset.</source>
         <translation>Keluar dibatalkan karena akun berubah. Tidak ada yang diatur ulang.</translation>
     </message>
@@ -1234,7 +1234,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Anda melewatkan panggilan suara di %1</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+708"/>
+        <location filename="../src/app/AppController.cpp" line="+699"/>
         <source>The room was created, but adding it to the Space failed.</source>
         <translation>Ruang berhasil dibuat, tetapi gagal ditambahkan ke Space.</translation>
     </message>
@@ -1266,13 +1266,13 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     <message>
         <location line="+1"/>
         <location line="+44"/>
-        <location line="+4352"/>
+        <location line="+4347"/>
         <location line="+947"/>
         <source>Not connected</source>
         <translation>Tidak terhubung</translation>
     </message>
     <message>
-        <location line="-5340"/>
+        <location line="-5335"/>
         <source>Connecting…</source>
         <translation>Menghubungkan…</translation>
     </message>
@@ -1333,24 +1333,24 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     </message>
     <message>
         <location line="+4"/>
-        <location line="+3136"/>
+        <location line="+3134"/>
         <location line="+9"/>
         <source>Lightning could not read the selected file.</source>
         <translation>Lightning tidak dapat membaca berkas yang dipilih.</translation>
     </message>
     <message>
-        <location line="-3142"/>
+        <location line="-3140"/>
         <source>A room-key import is already in progress.</source>
         <translation>Impor kunci ruang sedang berlangsung.</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+4147"/>
+        <location line="+4142"/>
         <source>Not signed in.</source>
         <translation>Belum masuk.</translation>
     </message>
     <message>
-        <location line="-4145"/>
+        <location line="-4140"/>
         <source>Room-key import failed.</source>
         <translation>Impor kunci ruang gagal.</translation>
     </message>
@@ -1360,7 +1360,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Gambar terlalu besar — maksimal %1×%1.</translation>
     </message>
     <message>
-        <location line="+683"/>
+        <location line="+681"/>
         <source>Enter a size limit from 1 to 2000 MB.</source>
         <translation>Masukkan batas ukuran dari 1 sampai 2000 MB.</translation>
     </message>
@@ -1375,13 +1375,13 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Gunakan tanggal yang valid dengan format YYYY-MM-DD, dengan “Dari” tidak setelah “Sampai”.</translation>
     </message>
     <message>
-        <location line="-4931"/>
-        <location line="+2822"/>
+        <location line="-4920"/>
+        <location line="+2813"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-2821"/>
+        <location line="-2812"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>Ini adalah notifikasi uji. Jika Anda dapat membacanya, notifikasi desktop berfungsi.</translation>
     </message>
@@ -1396,7 +1396,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Panggilan dimulai</translation>
     </message>
     <message>
-        <location line="+970"/>
+        <location line="+961"/>
         <source>Joined the space</source>
         <translation>Bergabung ke space</translation>
     </message>
@@ -1477,14 +1477,14 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     </message>
     <message>
         <location line="+8"/>
-        <location line="+1872"/>
+        <location line="+1870"/>
         <location line="+41"/>
         <location line="+201"/>
         <source>This build has no Rust SDK backend.</source>
         <translation>Build ini tidak memiliki backend Rust SDK.</translation>
     </message>
     <message>
-        <location line="-1823"/>
+        <location line="-1821"/>
         <source>Choose a local image file.</source>
         <translation>Pilih berkas gambar lokal.</translation>
     </message>
@@ -1523,7 +1523,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Ikon tidak dapat disimpan.</translation>
     </message>
     <message>
-        <location line="+437"/>
+        <location line="+435"/>
         <source>You are no longer in that room, so it cannot be opened.</source>
         <translation>Anda sudah tidak berada di ruang itu, jadi ruang tersebut tidak dapat dibuka.</translation>
     </message>
@@ -1612,7 +1612,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Menghapus data lokal perangkat ini tidak akan memperbaiki masalah ini, dan akan menghancurkan kunci enkripsi yang masih Anda perlukan.</translation>
     </message>
     <message>
-        <location line="+543"/>
+        <location line="+540"/>
         <location line="+937"/>
         <location line="+755"/>
         <location line="+15"/>
@@ -1705,9 +1705,9 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     </message>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+433"/>
-        <location filename="../src/app/AppController.cpp" line="-2329"/>
+        <location filename="../src/app/AppController.cpp" line="-2326"/>
         <location line="+25"/>
-        <location line="+574"/>
+        <location line="+571"/>
         <location line="+454"/>
         <source>Lightning can&apos;t read this device&apos;s saved sign-ins right now — the system keyring is locked or unavailable. Unlock it and try again.</source>
         <translation>Lightning tidak dapat membaca sesi masuk tersimpan di perangkat ini saat ini — gantungan kunci sistem terkunci atau tidak tersedia. Buka kuncinya dan coba lagi.</translation>
@@ -1726,7 +1726,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
 <context>
     <name>AppLockController</name>
     <message>
-        <location filename="../src/app/AppLockController.cpp" line="+153"/>
+        <location filename="../src/app/AppLockController.cpp" line="+151"/>
         <source>Use at least %1 characters.</source>
         <translation type="unfinished">Gunakan minimal %1 karakter.</translation>
     </message>
@@ -1736,7 +1736,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation type="unfinished"></translation>
     </message>
     <message numerus="yes">
-        <location line="+627"/>
+        <location line="+621"/>
         <source>%n account(s) were signed out before the reset stopped; Lightning stays locked.</source>
         <translation type="unfinished">
             <numerusform></numerusform>
@@ -9536,7 +9536,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
 <context>
     <name>ForwardMessageDialog</name>
     <message>
-        <location filename="../qml/ForwardMessageDialog.qml" line="+57"/>
+        <location filename="../qml/ForwardMessageDialog.qml" line="+54"/>
         <source>Forward message</source>
         <translation>Teruskan pesan</translation>
     </message>
@@ -11617,13 +11617,13 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
 <context>
     <name>LockScreen</name>
     <message>
-        <location filename="../qml/LockScreen.qml" line="+27"/>
+        <location filename="../qml/LockScreen.qml" line="+25"/>
         <location filename="../src/app/AppLockController.cpp" line="-68"/>
         <source>SIGN OUT</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+15"/>
         <source>Too many attempts. Try again in %1 seconds.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -11726,12 +11726,11 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
     </message>
     <message>
         <location line="+12"/>
-        <source>Unlock to answer</source>
+        <source>A lock hides the window. It does not encrypt the message store or the files on disk.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+10"/>
-        <source>A lock hides the window. It does not encrypt the message store or the files on disk.</source>
+        <source>Unlock to answer</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -18732,7 +18731,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
 <context>
     <name>ReportMessageDialog</name>
     <message>
-        <location filename="../qml/ReportMessageDialog.qml" line="+52"/>
+        <location filename="../qml/ReportMessageDialog.qml" line="+49"/>
         <source>Report message</source>
         <translation>Laporkan pesan</translation>
     </message>
@@ -36989,7 +36988,7 @@ Audiens yang diusulkan
 <context>
     <name>UiaPromptDialog</name>
     <message>
-        <location filename="../qml/UiaPromptDialog.qml" line="+52"/>
+        <location filename="../qml/UiaPromptDialog.qml" line="+49"/>
         <source>Confirm it&apos;s you</source>
         <translation>Konfirmasikan bahwa ini Anda</translation>
     </message>
