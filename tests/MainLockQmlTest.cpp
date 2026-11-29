@@ -329,6 +329,9 @@ HandoffDialog { objectName: "lockHandoff" }
         client->emitCallSignalForTest(invite(QStringLiteral("call-locked")));
         QTRY_COMPARE_WITH_TIMEOUT(m_controller->calls()->state(),
                                   CallController::State::Ringing, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            notifications->activeCallIdForTest(),
+            QStringLiteral("call-locked"), 3000);
         QVERIFY2(!notifications->callAcceptOfferedForTest(),
                  "a locked call card still offered Accept");
 

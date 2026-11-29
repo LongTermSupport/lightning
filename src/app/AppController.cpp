@@ -6946,7 +6946,8 @@ void AppController::reopenTransientPopupsAfterUnlock()
     for (const QPointer<QObject> &object : std::as_const(m_lockHiddenPopups)) {
         if (!object)
             continue;
-        if (!object->property("lockRequestActive").toBool()) {
+        const QVariant requestActive = object->property("lockRequestActive");
+        if (requestActive.isValid() && !requestActive.toBool()) {
             object->setProperty("lockHidden", false);
             continue;
         }
