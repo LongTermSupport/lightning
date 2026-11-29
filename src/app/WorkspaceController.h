@@ -6,7 +6,6 @@
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
-#include <QtQmlIntegration/qqmlintegration.h>
 
 #include <functional>
 
@@ -18,8 +17,6 @@ class SettingsManager;
 class WorkspaceController : public QObject
 {
     Q_OBJECT
-    QML_ELEMENT
-    QML_UNCREATABLE("WorkspaceController is exposed via app.workspace")
     Q_PROPERTY(QVariantList tabs READ tabs NOTIFY tabsChanged)
     Q_PROPERTY(int activeIndex READ activeIndex NOTIFY tabsChanged)
     Q_PROPERTY(int count READ count NOTIFY tabsChanged)
