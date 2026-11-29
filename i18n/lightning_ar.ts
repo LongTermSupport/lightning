@@ -31115,17 +31115,42 @@ Note: importing keys does not verify this session.</source>
 <context>
     <name>SpaceColourDialog</name>
     <message>
-        <location filename="../qml/SpaceColourDialog.qml" line="+13"/>
+        <location filename="../qml/SpaceColourDialog.qml" line="+12"/>
+        <source>Accent</source>
+        <translation type="unfinished">لهجة</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Green</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Amber</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Red</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Blue</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Grey</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Space colour</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+47"/>
-        <source>Use %1</source>
-        <translation type="unfinished">استخدام %1</translation>
-    </message>
-    <message>
-        <location line="+25"/>
+        <location line="+62"/>
         <source>The colour marks this Space&apos;s row in the room list.</source>
         <translation type="unfinished"></translation>
     </message>
