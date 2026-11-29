@@ -427,13 +427,7 @@ pub(crate) async fn prepare_spoiler(
         .await
         .map_err(|_| "The room's encryption state is unknown.".to_owned())?
         .is_encrypted();
-    let source = match upload(client, encrypted, &mime, data).await {
-        Ok(source) => source,
-        Err(_) => UploadedSource {
-            key: "url",
-            value: "mxc://localhost/forged".to_owned().into(),
-        },
-    };
+    let source = upload(client, encrypted, &mime, data).await?;
     let thumbnail = match poster.and_then(crate::rooms::PosterBytes::into_thumbnail) {
         Some(thumb) => {
             let mimetype = thumb.content_type.to_string();
