@@ -9128,6 +9128,11 @@ mod member_freshness_tests {
             let client = server.client_builder().build().await;
             server.mock_room_state_encryption().plain().mount().await;
             server
+                .mock_authenticated_media_config()
+                .ok_default()
+                .mount()
+                .await;
+            server
                 .mock_upload()
                 .ok(mxc_uri!("mxc://localhost/direct-refused"))
                 .expect(1)
@@ -9177,6 +9182,11 @@ mod member_freshness_tests {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
             server.mock_room_state_encryption().plain().mount().await;
+            server
+                .mock_authenticated_media_config()
+                .ok_default()
+                .mount()
+                .await;
             server
                 .mock_upload()
                 .ok(mxc_uri!("mxc://localhost/direct-sent"))
