@@ -14,7 +14,6 @@ set -Eeuo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd -- "$here/../../.." && pwd)
 main_lock="$repo/rust/Cargo.lock"
-test_src="$repo/rust/tests/automerge_contract.rs"
 main_home=${CARGO_HOME:-$HOME/.cargo}
 work=$(mktemp -d "${TMPDIR:-/tmp}/lightning-offline.XXXXXX")
 out_dir=${CI_PROJECT_DIR:-$work}
@@ -34,25 +33,40 @@ fail() {
     exit 1
 }
 
+# Print "name<TAB>version<TAB>checksum" for every package in a Cargo.lock.
+triples() {
+    awk '
+        function emit() { if (n != "") print n "\t" v "\t" c }
+        /^\[\[package\]\]/ { emit(); n = ""; v = ""; c = "" }
+        /^name = "/ { n = $0; sub(/^name = "/, "", n); sub(/"$/, "", n) }
+        /^version = "/ { v = $0; sub(/^version = "/, "", v); sub(/"$/, "", v) }
+        /^checksum = "/ { c = $0; sub(/^checksum = "/, "", c); sub(/"$/, "", c) }
+        END { emit() }
+    ' "$1" | sort
+}
+
 # 1. The committed fixture lock must mirror rust/Cargo.lock exactly, so the
 #    vendored run uses the same sources as the application build.
 mkdir -p "$work/crate"
 cp "$here/Cargo.toml" "$here/Cargo.lock" "$work/crate/"
-cp "$test_src" "$work/crate/automerge_contract.rs"
-python3 - "$main_lock" "$work/crate/Cargo.lock" <<'PY' | tee -a "$report"
-import sys, tomllib
-main = tomllib.load(open(sys.argv[1], "rb"))["package"]
-fixture = tomllib.load(open(sys.argv[2], "rb"))["package"]
-pinned = {(p["name"], p["version"]): p.get("checksum")
-          for p in main if p.get("source", "").startswith("registry+")}
-for p in fixture:
-    if not p.get("source", "").startswith("registry+"):
-        continue
-    key = (p["name"], p["version"])
-    assert key in pinned, f"{key} is not pinned in rust/Cargo.lock"
-    assert pinned[key] == p["checksum"], f"{key} checksum differs from rust/Cargo.lock"
-print(f"fixture mirrors rust/Cargo.lock: {sum(1 for p in fixture if p.get('source'))} packages")
-PY
+cp "$repo/rust/tests/automerge_contract.rs" "$work/crate/automerge_contract.rs"
+triples "$main_lock" >"$work/main.triples"
+triples "$work/crate/Cargo.lock" >"$work/fixture.triples"
+awk -F '\t' '
+    NR == FNR { pinned[$1 "\t" $2] = $3; next }
+    {
+        if (pinned[$1 "\t" $2] != $3) {
+            print "fixture package differs from rust/Cargo.lock: " $1 " " $2
+            bad = 1
+        }
+    }
+    END { if (bad) exit 1; print "fixture mirrors rust/Cargo.lock" }
+' "$work/main.triples" "$work/fixture.triples" >"$work/mirror.txt" ||
+    fail "fixture lock does not mirror rust/Cargo.lock"
+cat "$work/mirror.txt" | tee -a "$report"
+awk -F '\t' '$1 == "automerge" && $2 == "0.12.0" { found = 1 } END { exit !found }' \
+    "$work/main.triples" || fail "rust/Cargo.lock does not pin automerge 0.12.0"
+say "rust/Cargo.lock pins automerge 0.12.0; fixture uses the same checksum"
 
 # 2. Vendor the fixture from the real cache, then run it with a fresh Cargo
 #    home that can only see the vendored directory.
@@ -99,13 +113,11 @@ grep -qi 'automerge' "$work/missing.log" ||
 say "negative: removing the Automerge source makes Cargo fail"
 
 cp -a "$work/vendor" "$work/vendor-bad"
-python3 - "$work/vendor-bad/automerge-0.12.0/.cargo-checksum.json" <<'PY'
-import json, sys
-path = sys.argv[1]
-data = json.load(open(path))
-data["package"] = "0" * 64
-json.dump(data, open(path, "w"))
-PY
+checksum_file="$work/vendor-bad/automerge-0.12.0/.cargo-checksum.json"
+sed -E -i 's/"package": ?"[0-9a-f]{64}"/"package":"0000000000000000000000000000000000000000000000000000000000000000"/' \
+    "$checksum_file"
+grep -q '0000000000000000' "$checksum_file" ||
+    fail "could not rewrite the vendored Automerge checksum"
 if run_vendored "$work/vendor-bad" "$work/home-bad" \
     "$work/target-bad" "$work/bad-checksum.log"; then
     fail "cargo accepted a vendor tree with a changed Automerge checksum"
@@ -124,17 +136,12 @@ for needle in automerge compression-codecs reqwest deep_filter tract-nnef; do
     grep -q "$needle" "$work/flate2-dependents.txt" ||
         fail "flate2 dependent tree is missing $needle"
 done
-python3 - "$main_lock" <<'PY' | tee -a "$report"
-import sys, tomllib
-packages = {(p["name"], p["version"]): p
-            for p in tomllib.load(open(sys.argv[1], "rb"))["package"]}
-flate2 = packages[("flate2", "1.1.9")]
-deps = set(flate2["dependencies"])
-assert "zlib-rs" in deps, "automerge's zlib-rs feature is not active"
-assert "miniz_oxide" in deps, "rust_backend is not active"
-print("flate2 1.1.9: zlib-rs (automerge) + rust_backend/miniz_oxide "
-      "(compression-codecs/reqwest, deep_filter, tract-nnef) are all active")
-PY
+flate2_block=$(awk '/^\[\[package\]\]/ { p = 0 } /^name = "flate2"/ { p = 1 } p' "$main_lock")
+printf '%s\n' "$flate2_block" | grep -q '"zlib-rs"' ||
+    fail "automerge's zlib-rs feature is not active in the lock"
+printf '%s\n' "$flate2_block" | grep -q '"miniz_oxide"' ||
+    fail "rust_backend is not active in the lock"
+say "flate2 features: zlib-rs (automerge) + rust_backend/miniz_oxide (compression-codecs/reqwest, deep_filter, tract-nnef)"
 say "flate2 dependents: automerge, compression-codecs/reqwest, deep_filter, tract-nnef"
 
 # 5. Baseline (miniz_oxide) versus unified (zlib-rs) artifact/package sizes.
