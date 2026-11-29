@@ -142,6 +142,7 @@ void MessageSearchController::setClient(MatrixClient *client)
     Q_EMIT indexingChanged();
     m_backgroundIndex.stop();
     m_backgroundIndexSpent = false;
+    forgetRedacted();
     clear();
     if (!m_client) {
         Q_EMIT stateChanged();
@@ -149,6 +150,10 @@ void MessageSearchController::setClient(MatrixClient *client)
     }
     connect(m_client, &MatrixClient::messageSearchFinished, this,
             &MessageSearchController::onSearchFinished);
+    connect(m_client, &MatrixClient::eventRedacted, this,
+            [this](const QString &, const QString &eventId) {
+                onRedacted(eventId);
+            });
     connect(m_client, &MatrixClient::membersChanged, this, [this] {
         if (!m_rows.isEmpty())
             Q_EMIT dataChanged(index(0), index(m_rows.size() - 1),
@@ -266,6 +271,7 @@ void MessageSearchController::setClient(MatrixClient *client)
     // neither may its index-all progress or a pending offer.
     connect(m_client, &MatrixClient::loggedOut, this, [this] {
         clear();
+        forgetRedacted();
         resetIndexAll();
         m_deepRoom.clear();
         m_roomCoverage.clear();
@@ -615,6 +621,8 @@ void MessageSearchController::onLocalSearchFinished(
     rows.reserve(results.size());
     for (const QVariant &value : results) {
         QVariantMap row = value.toMap();
+        if (isRedactedRow(row))
+            continue;
         if (!row.contains(QStringLiteral("hasLink")))
             row.insert(QStringLiteral("hasLink"),
                        bodyHasLink(row.value(QStringLiteral("body")).toString()));
@@ -849,6 +857,8 @@ void MessageSearchController::onSearchFinished(quint64 opId, bool ok,
     rows.reserve(results.size());
     for (const QVariant &value : results) {
         QVariantMap row = value.toMap();
+        if (isRedactedRow(row))
+            continue;
         if (!matchesFilters(row,false))
             continue;
         const QString roomId = row.value(QStringLiteral("roomId")).toString();
@@ -896,6 +906,55 @@ void MessageSearchController::setState(const QString &state)
     }
     m_state = state;
     Q_EMIT stateChanged();
+}
+
+void MessageSearchController::onRedacted(const QString &eventId)
+{
+    if (eventId.isEmpty())
+        return;
+    rememberRedacted(eventId);
+
+    int removed = 0;
+    for (int row = m_rows.size() - 1; row >= 0; --row) {
+        if (m_rows.at(row).value(QStringLiteral("eventId")).toString()
+            != eventId)
+            continue;
+        beginRemoveRows(QModelIndex(), row, row);
+        m_rows.removeAt(row);
+        endRemoveRows();
+        ++removed;
+    }
+    if (removed == 0)
+        return;
+    const quint64 by = static_cast<quint64>(removed);
+    m_totalCount = m_totalCount >= by ? m_totalCount - by : 0;
+    if (m_pendingOp == 0)
+        setState(m_rows.isEmpty() ? QStringLiteral("no_results")
+                                  : QStringLiteral("results"));
+    else
+        Q_EMIT stateChanged();
+}
+
+void MessageSearchController::rememberRedacted(const QString &eventId)
+{
+    if (eventId.isEmpty() || m_redactedIds.contains(eventId))
+        return;
+    m_redactedIds.insert(eventId);
+    m_redactedOrder.append(eventId);
+    if (m_redactedOrder.size() > kMaxRedactedIds)
+        m_redactedIds.remove(m_redactedOrder.takeFirst());
+}
+
+void MessageSearchController::forgetRedacted()
+{
+    m_redactedIds.clear();
+    m_redactedOrder.clear();
+}
+
+bool MessageSearchController::isRedactedRow(const QVariantMap &row) const
+{
+    return m_redactedIds.contains(
+        row.value(QStringLiteral("eventId")).toString());
 }
 
 void MessageSearchController::invalidatePending()

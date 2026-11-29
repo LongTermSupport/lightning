@@ -111,6 +111,34 @@ public:
 private:
     quint64 m_fakeOp = 3000000;
 };
+class ManualSearchClient final : public MockMatrixClient
+{
+public:
+    quint64 searchMessages(const QString &, const QString &, const QString &,
+                           int, const QVariantMap &) override
+    {
+        serverOp = ++nextOp;
+        return serverOp;
+    }
+    quint64 localSearch(const QString &, const QString &, int, int) override
+    {
+        localOp = ++nextOp;
+        return localOp;
+    }
+    void answerServer(const QVariantList &rows, const QString &nextBatch = QString())
+    {
+        Q_EMIT messageSearchFinished(serverOp, true, rows, nextBatch,
+                                     static_cast<quint64>(rows.size()), QString());
+    }
+    void answerLocal(const QVariantList &rows)
+    {
+        Q_EMIT localSearchFinished(localOp, true, QString(), 3, rows);
+    }
+    quint64 serverOp = 0;
+    quint64 localOp = 0;
+    quint64 nextOp = 4000000;
+};
+
 class DeepIndexClient final : public MockMatrixClient
 {
     Q_OBJECT
@@ -1080,6 +1108,81 @@ private Q_SLOTS:
         client.answer = 42;
         model.indexRoomHistory(room);
         QCOMPARE(client.asked, 2);
+    }
+
+    void aRedactionDropsAServerResultAndALatePageCannotRestoreIt()
+    {
+        ManualSearchClient client;
+        QVERIFY(login(client));
+        MessageSearchController model;
+        model.setDebounceMs(0);
+        model.setClient(&client);
+        model.setSource(QStringLiteral("server"));
+        const QString room = QStringLiteral("!general:mock.local");
+        model.setQuery(QStringLiteral("hit"));
+        QTRY_COMPARE(model.state(), QStringLiteral("loading"));
+        client.answerServer(
+            QVariantList{ resultRow(room, QStringLiteral("$secret"),
+                                    QStringLiteral("secret body")),
+                          resultRow(room, QStringLiteral("$keep"),
+                                    QStringLiteral("keep body")) },
+            QStringLiteral("batch2"));
+        QTRY_COMPARE(model.state(), QStringLiteral("results"));
+        QCOMPARE(model.rowCount(), 2);
+
+        model.loadMore();
+        QTRY_COMPARE(model.state(), QStringLiteral("loading_more"));
+        Q_EMIT client.eventRedacted(room, QStringLiteral("$secret"));
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.rowAt(0).value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$keep"));
+
+        client.answerServer(
+            QVariantList{ resultRow(room, QStringLiteral("$secret"),
+                                    QStringLiteral("secret body")),
+                          resultRow(room, QStringLiteral("$older"),
+                                    QStringLiteral("older body")) });
+        QTRY_COMPARE(model.state(), QStringLiteral("results"));
+        QStringList ids;
+        for (int row = 0; row < model.rowCount(); ++row)
+            ids << model.rowAt(row).value(QStringLiteral("eventId")).toString();
+        QCOMPARE(ids, (QStringList{ "$keep", "$older" }));
+    }
+
+    void aRedactionDropsALocalResultAndALateAnswerCannotRestoreIt()
+    {
+        ManualSearchClient client;
+        QVERIFY(login(client));
+        MessageSearchController model;
+        model.setDebounceMs(0);
+        model.setClient(&client);
+        const QString room = QStringLiteral("!general:mock.local");
+        model.setQuery(QStringLiteral("needle"));
+        QTRY_COMPARE(model.state(), QStringLiteral("loading"));
+        client.answerLocal(
+            QVariantList{ resultRow(room, QStringLiteral("$secret"),
+                                    QStringLiteral("secret needle")),
+                          resultRow(room, QStringLiteral("$keep"),
+                                    QStringLiteral("keep needle")) });
+        QTRY_COMPARE(model.state(), QStringLiteral("results"));
+        QCOMPARE(model.rowCount(), 2);
+
+        model.search();
+        QTRY_COMPARE(model.state(), QStringLiteral("loading"));
+        Q_EMIT client.eventRedacted(room, QStringLiteral("$secret"));
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.rowAt(0).value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$keep"));
+
+        client.answerLocal(
+            QVariantList{ resultRow(room, QStringLiteral("$secret"),
+                                    QStringLiteral("secret needle")),
+                          resultRow(room, QStringLiteral("$older"),
+                                    QStringLiteral("older needle")) });
+        QTRY_COMPARE(model.state(), QStringLiteral("results"));
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.rowAt(0).value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$older"));
     }
 };
 
