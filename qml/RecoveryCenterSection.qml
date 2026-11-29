@@ -187,6 +187,8 @@ ColumnLayout {
                         Label {
                             objectName: "recoveryCenterChecked_" + issueRow.issueId
                             visible: text.length > 0
+                                     && issueRow.knowledge !== "checking"
+                                     && issueRow.issueId !== "checkFailed"
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
                             color: AppTheme.stormTextMuted
