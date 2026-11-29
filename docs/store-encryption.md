@@ -39,6 +39,29 @@ a claim that any of it is implemented.
 | Existing-user migration | One account-scoped generation switch with old data kept as read-only rollback material. No forced re-login, store recreation, key rotation or new device. | `StoreProbe`, reservations and `wait_released` can prove owners closed; a timed-out shutdown is not proof (`rust/src/storeclose.rs`). | Sign-out/re-login, deleting the store, or rotating the device to obtain a clean keyed store. |
 | Secure erase | No secure-erase promise. Cleanup is best-effort deletion with an explicit remaining-plaintext result. | Filesystem snapshots, copy-on-write filesystems, SSDs and backups can retain copies. | Claiming deletion removes every copy. |
 
+### 1.1 Baseline reconciliation (spec §1–§5)
+
+The domain specification was written against `28dcd3ae`; this table records what
+the later baseline `83f82652` actually contains, so no implementation card
+inherits a stale claim.
+
+| Spec claim | Baseline result at `83f82652` |
+|---|---|
+| §1 the rel-* chain owns layout, pending media and queue projection | Confirmed in the storage-chain inventory; `docs/storage-ownership.md` is not on this baseline, so the inventory is reproduced here from `c48e2a34`. |
+| §2 state, event-cache and crypto stores open without SDK value-encryption keys; media opens separately | Confirmed: `rust/src/mediastore.rs:open_account_stores_with` and `open_media_in`. |
+| §2 existing custody distinguishes absent from unreadable and confirms a saved key before use | Confirmed in `src/matrix/MediaStoreKey.cpp:read/resolve`; only `Present`/`Absent`/`Unreadable` exist today, so the new six-state custody is an extension, not a rewrite. |
+| §2 `PortableSecretStore` has no user-passphrase barrier | Confirmed: adjacent key file; `isSecure()` false. |
+| §2 search index is ordinary SQLite FTS5/WAL | Confirmed: `rust/src/localsearch.rs:SearchIndex::open_in`. |
+| §2 `.key()` on a plaintext SDK database is not migration | Confirmed: matrix-sdk-sqlite 0.18.0 `get_or_create_store_cipher` mints a new cipher when none exists. |
+| §2 a complete generic `CryptoStore`-trait copy is not established | Confirmed: no complete namespace enumerators in matrix-sdk-crypto 0.18.0. |
+| §2 store lifecycle guards can prove closure | Confirmed: `StoreProbe`, reservations and `wait_released`; a timeout is not proof. |
+| §3 seven computed account states and the marker contract | Not present; adopted here as the design contract. Today the only visible storage state is the media-store `Active` value. |
+| §4 `StoreKeyKind`, `KeyCustody` and `lightning-store-protection.json` | Not present; adopted here. Existing media key remains the same bytes. |
+| §5 fresh SDK-keyed stores, SQLCipher search and whole-database migration | Not present. Search is plain SQLite; state/crypto/event-cache have no key; the SDK SQLite pool has no connection initializer (section 7). All are gates, not implemented behaviour. |
+
+Backup export, ZIP bounds, log export and room-export findings from §2 belong to
+the D12 backup cards and are out of scope here.
+
 ## 2. Threat model
 
 Protected storage reduces disclosure from a copied closed profile, a stolen
