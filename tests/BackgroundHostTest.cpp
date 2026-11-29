@@ -84,10 +84,11 @@ QJsonObject timelineEvent(const QString &roomId, const QString &eventId, const Q
                      {QStringLiteral("sender_display_name"), QStringLiteral("Carol")}}}};
 }
 
-QJsonObject undecryptableEvent(const QString &roomId, const QString &eventId)
+QJsonObject undecryptableEvent(const QString &roomId, const QString &eventId,
+                               bool highlight = true)
 {
     QJsonObject payload =
-        timelineEvent(roomId, eventId, QStringLiteral("@carol:example.org"), true);
+        timelineEvent(roomId, eventId, QStringLiteral("@carol:example.org"), highlight);
     QJsonObject event = payload.value(QStringLiteral("event")).toObject();
     event.insert(QStringLiteral("undecryptable"), true);
     event.insert(QStringLiteral("body"), QString());
@@ -96,10 +97,10 @@ QJsonObject undecryptableEvent(const QString &roomId, const QString &eventId)
 }
 
 QJsonObject decryptedEvent(const QString &roomId, const QString &eventId,
-                           const QString &body)
+                           const QString &body, bool highlight = true)
 {
     QJsonObject payload =
-        timelineEvent(roomId, eventId, QStringLiteral("@carol:example.org"), true);
+        timelineEvent(roomId, eventId, QStringLiteral("@carol:example.org"), highlight);
     payload.insert(QStringLiteral("type"), QStringLiteral("event_decrypted"));
     QJsonObject event = payload.value(QStringLiteral("event")).toObject();
     event.insert(QStringLiteral("body"), body);
@@ -140,6 +141,9 @@ private Q_SLOTS:
     void aLateDecryptionCannotRecreateARedactedInboxRow();
     void aLateDecryptionCannotRecreateARowAfterItsRoomIsRead();
     void aFirstDeliveryDecryptionStillFeedsTheInbox();
+    void aRemovedUtdDecryptsAfterTheCacheEvictsIt();
+    void anInboxRejectedUtdsDecryptedMentionFirstQualifies();
+    void aRedactedUtdEditDecryptionLeavesTheOriginalPreview();
 
 private:
     std::unique_ptr<BackgroundSessionHost> makeHost(const QString &uid, const QString &label,
@@ -1021,6 +1025,111 @@ void BackgroundHostTest::aFirstDeliveryDecryptionStillFeedsTheInbox()
     QCOMPARE(m_inbox->count(), 1);
     QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("eventId")).toString(),
              QStringLiteral("$fresh"));
+}
+
+void BackgroundHostTest::aRemovedUtdDecryptsAfterTheCacheEvictsIt()
+{
+    m_settings->setActiveAccountUserId(kBob);
+    m_activity->setActiveUserId(kBob);
+    auto host = makeHost(kAlice, QStringLiteral("Alice"));
+    m_activity->setLiveState(kAlice, AccountActivityModel::Running);
+    const QString removedRoom = QStringLiteral("!evicted-inbox:example.org");
+    const QString keptRoom = QStringLiteral("!kept-inbox:example.org");
+    m_fake->pushEvent(handleOf(*host),
+                      undecryptableEvent(removedRoom, QStringLiteral("$evicted")));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+    m_fake->pushEvent(handleOf(*host),
+                      QJsonObject{{QStringLiteral("type"), QStringLiteral("event_redacted")},
+                                  {QStringLiteral("room_id"), removedRoom},
+                                  {QStringLiteral("redacts"), QStringLiteral("$evicted")}});
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 0);
+    m_now = 11 * 60 * 1000;
+    m_fake->pushEvent(handleOf(*host),
+                      undecryptableEvent(keptRoom, QStringLiteral("$other")));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$other"));
+    m_fake->pushEvent(handleOf(*host),
+                      decryptedEvent(removedRoom, QStringLiteral("$evicted"),
+                                     QStringLiteral("late decryption")));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$other"));
+}
+
+void BackgroundHostTest::anInboxRejectedUtdsDecryptedMentionFirstQualifies()
+{
+    m_settings->setActiveAccountUserId(kBob);
+    m_activity->setActiveUserId(kBob);
+    auto host = makeHost(kAlice, QStringLiteral("Alice"));
+    m_activity->setLiveState(kAlice, AccountActivityModel::Running);
+    const QString room = QStringLiteral("!first-qualify:example.org");
+    const QString was = m_settings->activeAccountUserId();
+    m_settings->setActiveAccountUserId(kAlice);
+    m_settings->setRoomNotificationMode(room, roomunread::kModeMentions);
+    m_settings->setRoomNotificationModeUnsynced(room, true, roomunread::kModeMentions);
+    m_settings->setActiveAccountUserId(was);
+    m_fake->pushEvent(handleOf(*host),
+                      undecryptableEvent(room, QStringLiteral("$u"), false));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 0);
+    m_fake->pushEvent(handleOf(*host),
+                      decryptedEvent(room, QStringLiteral("$u"),
+                                     QStringLiteral("decrypted mention")));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$u"));
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("preview")).toString(),
+             QStringLiteral("decrypted mention"));
+}
+
+void BackgroundHostTest::aRedactedUtdEditDecryptionLeavesTheOriginalPreview()
+{
+    m_settings->setActiveAccountUserId(kBob);
+    m_activity->setActiveUserId(kBob);
+    auto host = makeHost(kAlice, QStringLiteral("Alice"));
+    m_activity->setLiveState(kAlice, AccountActivityModel::Running);
+    const QString room = QStringLiteral("!edit-inbox:example.org");
+    const QString sender = QStringLiteral("@carol:example.org");
+    m_fake->pushEvent(handleOf(*host), timelineEvent(room, QStringLiteral("$original"), sender));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("preview")).toString(),
+             QStringLiteral("fixture body"));
+    m_fake->pushEvent(handleOf(*host),
+                      undecryptableEvent(room, QStringLiteral("$edit")));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 2);
+    m_fake->pushEvent(handleOf(*host),
+                      QJsonObject{{QStringLiteral("type"), QStringLiteral("event_redacted")},
+                                  {QStringLiteral("room_id"), room},
+                                  {QStringLiteral("redacts"), QStringLiteral("$edit")}});
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$original"));
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("preview")).toString(),
+             QStringLiteral("fixture body"));
+
+    QJsonObject decrypted = timelineEvent(room, QStringLiteral("$edit"), sender, true);
+    decrypted.insert(QStringLiteral("type"), QStringLiteral("event_decrypted"));
+    QJsonObject inner = decrypted.value(QStringLiteral("event")).toObject();
+    inner.insert(QStringLiteral("replaces_event_id"), QStringLiteral("$original"));
+    inner.insert(QStringLiteral("body"), QStringLiteral("redacted edit body"));
+    inner.insert(QStringLiteral("new_body"), QStringLiteral("redacted edit body"));
+    decrypted.insert(QStringLiteral("event"), inner);
+    m_fake->pushEvent(handleOf(*host), decrypted);
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$original"));
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("preview")).toString(),
+             QStringLiteral("fixture body"));
 }
 
 QTEST_MAIN(BackgroundHostTest)

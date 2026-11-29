@@ -1,9 +1,11 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <QHash>
 #include <QList>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 #include <QVariantMap>
 #include <QtQmlIntegration/qqmlintegration.h>
 
@@ -62,6 +64,9 @@ public:
     };
 
     static constexpr int kMaxEntries = 100;
+    // Event ids that were shown and then dropped, or redacted before showing:
+    // a later decryption of one of them must not bring the row back.
+    static constexpr int kMaxInvalidatedPerAccount = 512;
 
     explicit UnifiedInboxModel(AccountActivityModel *activity);
 
@@ -75,14 +80,17 @@ public:
 
     // A second copy of an event (its late decryption) replaces the first; an
     // edit updates its original's row only when the room and sender match.
-    // onlyIfPresent refuses to insert: a decryption cannot recreate a row that
-    // was removed (redacted, or its room read) since the placeholder landed.
+    // A decryption whose id was invalidated while the host's UTD cache may
+    // already have evicted it must not recreate the row.
     bool add(quint64 epoch, const Entry &entry, const QString &replaces = {},
-             bool onlyIfPresent = false);
+             bool isDecryption = false);
     void dropAccount(const QString &uid);
     void dropRoom(const QString &uid, const QString &roomId);
     void dropRoomPlaceholder(const QString &uid, const QString &roomId, const QString &eventId);
-    void dropEvent(const QString &uid, const QString &eventId);
+    // invalidateEvenIfAbsent is for a redaction: the id stays invalid even
+    // when no row was showing it.
+    void dropEvent(const QString &uid, const QString &eventId,
+                   bool invalidateEvenIfAbsent = false);
     void dropBacklogOutside(const QString &uid, const QSet<QString> &unreadRooms);
 
     Q_INVOKABLE QVariantMap entryAt(int row) const;
@@ -92,9 +100,13 @@ Q_SIGNALS:
 
 private:
     bool accepts(const QString &uid, quint64 epoch) const;
-    void dropWhere(const std::function<bool(const Entry &)> &drop);
+    void dropWhere(const std::function<bool(const Entry &)> &drop,
+                   const std::function<void(const Entry &)> &removed = {});
+    void rememberInvalidated(const QString &uid, const QString &eventId);
+    bool wasInvalidated(const QString &uid, const QString &eventId) const;
 
     AccountActivityModel *m_activity;
     std::function<quint64(const QString &)> m_epochOf;
     QList<Entry> m_entries;
+    QHash<QString, QStringList> m_invalidated;
 };
