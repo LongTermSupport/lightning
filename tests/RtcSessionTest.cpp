@@ -24,6 +24,8 @@ public:
     bool rtcSupported = true;
     bool refuseOps = false;
     bool routed = false;
+    QString ownUserId = QStringLiteral("@me:example.org");
+    QString ownDeviceId;
     bool networkRouteActive() const override { return routed; }
     QStringList sessionReads;
     QList<bool> sessionReadPreferredServer;
@@ -38,7 +40,9 @@ public:
     bool restoreSession() override { return false; }
     bool isLoggedIn() const override { return true; }
     QString currentUserId() const override
-    { return QStringLiteral("@me:example.org"); }
+    { return ownUserId; }
+    QString currentDeviceId() const override
+    { return ownDeviceId; }
     QString homeserverUrl() const override { return {}; }
     void startSync() override {}
     void stopSync() override {}
@@ -96,7 +100,8 @@ public:
 
 RtcParticipant person(const QString &user, const QString &device,
                       qint64 joined = 1000, bool ownUser = false,
-                      bool ownDevice = false)
+                      bool ownDevice = false, bool encrypted = false,
+                      bool authenticated = false)
 {
     RtcParticipant p;
     p.userId = user;
@@ -106,9 +111,45 @@ RtcParticipant person(const QString &user, const QString &device,
     p.joinedAtMs = joined;
     p.expiresAtMs = QDateTime::currentMSecsSinceEpoch() + 3600000;
     p.wireFormat = QStringLiteral("session");
+    p.encrypted = encrypted;
+    p.authenticated = authenticated;
     p.ownUser = ownUser;
     p.ownDevice = ownDevice;
     return p;
+}
+
+RtcParticipant ownOtherDevice(const QString &user, const QString &device,
+                              qint64 joined, bool stable,
+                              const QString &memberId,
+                              const QString &displayName = {},
+                              bool encrypted = true,
+                              bool authenticated = true)
+{
+    RtcParticipant p = person(user, device, joined, true, false, encrypted,
+                              authenticated);
+    p.wireFormat = stable ? QStringLiteral("rtc") : QStringLiteral("session");
+    if (stable)
+        p.rtcIdentity = memberId;
+    else
+        p.hashedRtcIdentity = memberId;
+    p.displayName = displayName;
+    return p;
+}
+
+QVariantMap candidateRow(const QString &protocol, const QString &memberId,
+                         qint64 joinedAtMs, const QString &userId,
+                         const QString &deviceId, const QString &displayName,
+                         bool trusted)
+{
+    return QVariantMap{
+        {QStringLiteral("protocol"), protocol},
+        {QStringLiteral("memberId"), memberId},
+        {QStringLiteral("joinedAtMs"), joinedAtMs},
+        {QStringLiteral("userId"), userId},
+        {QStringLiteral("deviceId"), deviceId},
+        {QStringLiteral("displayName"), displayName},
+        {QStringLiteral("trusted"), trusted},
+    };
 }
 
 QVariantMap memberSnapshot(bool canPublish, bool partial = false)
@@ -146,6 +187,16 @@ private Q_SLOTS:
     void unchangedSessionDoesNotAnnounceAChange();
     void slotClosedHidesTheSessionEntirely();
     void ownDeviceIsDistinctFromOwnUser();
+    void ownOtherDeviceCandidatesAreThisAccountsOtherDevices();
+    void theCurrentDeviceIsNeverItsOwnCandidate();
+    void anotherUsersMembershipIsNeverACandidate();
+    void duplicateMembershipsCollapsePerDeviceAndInstance();
+    void expiredMembershipsAreNotCandidates();
+    void unknownTrustIsNotMoveEligible();
+    void aLegacyRejoinOffersOnlyItsNewestInstance();
+    void stableMemberInstancesStayDistinctPerDevice();
+    void aCandidateFromAnotherAccountIsNeverTargeted();
+    void ownOtherDeviceCandidatesStayBounded();
     void oneFacePerPersonAcrossDevices();
     void joinBlockKeepsItsCausesApart();
     void aRoutedAccountIsBlockedFromJoiningWhateverElseIsTrue();
@@ -363,6 +414,354 @@ void RtcSessionTest::ownDeviceIsDistinctFromOwnUser()
 true,false)}));
     QVERIFY(controller.ownUserInSession(kRoom));
     QVERIFY(!controller.ownDeviceInSession(kRoom));
+}
+
+void RtcSessionTest::ownOtherDeviceCandidatesAreThisAccountsOtherDevices()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+    controller.setDeviceTrustResolver(
+        [](const QString &user, const QString &device) {
+            return user == QStringLiteral("@me:example.org")
+                && device == QStringLiteral("PHONE");
+        });
+    controller.refresh(kRoom);
+
+    RtcParticipant mine = person(QStringLiteral("@me:example.org"),
+                                 QStringLiteral("MINE"), 1000, true, true,
+                                 true, true);
+    RtcParticipant phone = ownOtherDevice(
+        QStringLiteral("@me:example.org"), QStringLiteral("PHONE"), 2000,
+        false, QStringLiteral("hash-phone"), QStringLiteral("Phone"));
+    RtcParticipant them = person(QStringLiteral("@them:example.org"),
+                                 QStringLiteral("THEIRS"), 3000, false, false,
+                                 true, true);
+    Q_EMIT client.rtcSessionReceived(
+        client.lastSessionOp, sessionFor(kRoom, {mine, phone, them}));
+
+    QCOMPARE(controller.ownOtherDeviceCandidates(kRoom),
+             QVariantList{candidateRow(
+                 QStringLiteral("legacy3401"), QStringLiteral("hash-phone"),
+                 2000, QStringLiteral("@me:example.org"),
+                 QStringLiteral("PHONE"), QStringLiteral("Phone"), true)});
+}
+
+void RtcSessionTest::theCurrentDeviceIsNeverItsOwnCandidate()
+{
+    FakeClient client;
+    client.ownDeviceId = QStringLiteral("MINE");
+    RtcController controller;
+    controller.setClient(&client);
+    controller.refresh(kRoom);
+
+    RtcParticipant flagged = person(QStringLiteral("@me:example.org"),
+                                    QStringLiteral("MINE"), 1000, true, true,
+                                    true, true);
+    RtcParticipant staleFlag = ownOtherDevice(
+        QStringLiteral("@me:example.org"), QStringLiteral("MINE"), 2000, false,
+        QStringLiteral("hash-other-mine"), QStringLiteral("Mine again"));
+    RtcParticipant phone = ownOtherDevice(
+        QStringLiteral("@me:example.org"), QStringLiteral("PHONE"), 3000,
+        false, QStringLiteral("hash-phone"), QStringLiteral("Phone"));
+    Q_EMIT client.rtcSessionReceived(
+        client.lastSessionOp, sessionFor(kRoom, {flagged, staleFlag, phone}));
+
+    QCOMPARE(controller.ownOtherDeviceCandidates(kRoom),
+             QVariantList{candidateRow(
+                 QStringLiteral("legacy3401"), QStringLiteral("hash-phone"),
+                 3000, QStringLiteral("@me:example.org"),
+                 QStringLiteral("PHONE"), QStringLiteral("Phone"), false)});
+}
+
+void RtcSessionTest::anotherUsersMembershipIsNeverACandidate()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+    controller.setDeviceTrustResolver(
+        [](const QString &, const QString &) { return true; });
+    controller.refresh(kRoom);
+
+    RtcParticipant them = ownOtherDevice(
+        QStringLiteral("@them:example.org"), QStringLiteral("THEIRS"), 1000,
+        false, QStringLiteral("hash-theirs"), QStringLiteral("Theirs"));
+    Q_EMIT client.rtcSessionReceived(client.lastSessionOp,
+                                     sessionFor(kRoom, {them}));
+
+    QVERIFY(controller.ownOtherDeviceCandidates(kRoom).isEmpty());
+}
+
+void RtcSessionTest::duplicateMembershipsCollapsePerDeviceAndInstance()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+    controller.refresh(kRoom);
+
+    RtcParticipant first = ownOtherDevice(
+        QStringLiteral("@me:example.org"), QStringLiteral("PHONE"), 1000, false,
+        QStringLiteral("hash-phone"), QStringLiteral("Shared name"));
+    RtcParticipant duplicate = ownOtherDevice(
+        QStringLiteral("@me:example.org"), QStringLiteral("PHONE"), 1000, false,
+        QStringLiteral("hash-phone"), QStringLiteral("Different name"));
+    RtcParticipant tablet = ownOtherDevice(
+        QStringLiteral("@me:example.org"), QStringLiteral("TABLET"), 1000,
+        false, QStringLiteral("hash-tablet"), QStringLiteral("Shared name"));
+    RtcParticipant noDevice = ownOtherDevice(
+        QStringLiteral("@me:example.org"), QString(), 1000, false,
+        QStringLiteral("hash-nodevice"), QStringLiteral("No device"));
+    RtcParticipant unknownProtocol = ownOtherDevice(
+        QStringLiteral("@me:example.org"), QStringLiteral("DRAFT"), 1000,
+        false, QStringLiteral("hash-draft"), QStringLiteral("Draft"));
+    unknownProtocol.wireFormat = QStringLiteral("draft");
+    Q_EMIT client.rtcSessionReceived(
+        client.lastSessionOp,
+        sessionFor(kRoom, {first, duplicate, tablet, noDevice,
+                           unknownProtocol}));
+
+    QCOMPARE(controller.ownOtherDeviceCandidates(kRoom),
+             (QVariantList{
+                 candidateRow(QStringLiteral("legacy3401"),
+                              QStringLiteral("hash-phone"), 1000,
+                              QStringLiteral("@me:example.org"),
+                              QStringLiteral("PHONE"),
+                              QStringLiteral("Shared name"), false),
+                 candidateRow(QStringLiteral("legacy3401"),
+                              QStringLiteral("hash-tablet"), 1000,
+                              QStringLiteral("@me:example.org"),
+                              QStringLiteral("TABLET"),
+                              QStringLiteral("Shared name"), false)}));
+}
+
+void RtcSessionTest::expiredMembershipsAreNotCandidates()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+    controller.refresh(kRoom);
+
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    RtcParticipant gone = ownOtherDevice(
+        QStringLiteral("@me:example.org"), QStringLiteral("GONE"), 1000, false,
+        QStringLiteral("hash-gone"), QStringLiteral("Gone"));
+    gone.expiresAtMs = now - 1;
+    RtcParticipant live = ownOtherDevice(
+        QStringLiteral("@me:example.org"), QStringLiteral("LIVE"), 2000, false,
+        QStringLiteral("hash-live"), QStringLiteral("Live"));
+    live.expiresAtMs = now + 60000;
+    RtcParticipant permanent = ownOtherDevice(
+        QStringLiteral("@me:example.org"), QStringLiteral("PERM"), 3000, false,
+        QStringLiteral("hash-perm"), QStringLiteral("Perm"));
+    permanent.expiresAtMs = 0;
+    Q_EMIT client.rtcSessionReceived(
+        client.lastSessionOp, sessionFor(kRoom, {gone, live, permanent}));
+
+    QCOMPARE(controller.ownOtherDeviceCandidates(kRoom),
+             (QVariantList{
+                 candidateRow(QStringLiteral("legacy3401"),
+                              QStringLiteral("hash-live"), 2000,
+                              QStringLiteral("@me:example.org"),
+                              QStringLiteral("LIVE"),
+                              QStringLiteral("Live"), false),
+                 candidateRow(QStringLiteral("legacy3401"),
+                              QStringLiteral("hash-perm"), 3000,
+                              QStringLiteral("@me:example.org"),
+                              QStringLiteral("PERM"),
+                              QStringLiteral("Perm"), false)}));
+}
+
+void RtcSessionTest::unknownTrustIsNotMoveEligible()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+    controller.setDeviceTrustResolver(
+        [](const QString &, const QString &device) {
+            return device != QStringLiteral("UNKNOWN");
+        });
+    controller.refresh(kRoom);
+
+    RtcParticipant trusted = ownOtherDevice(
+        QStringLiteral("@me:example.org"), QStringLiteral("TRUSTED"), 1000,
+        false, QStringLiteral("hash-trusted"), QStringLiteral("Trusted"));
+    RtcParticipant unknown = ownOtherDevice(
+        QStringLiteral("@me:example.org"), QStringLiteral("UNKNOWN"), 2000,
+        false, QStringLiteral("hash-unknown"), QStringLiteral("Unknown"));
+    RtcParticipant plain = ownOtherDevice(
+        QStringLiteral("@me:example.org"), QStringLiteral("PLAIN"), 3000, false,
+        QStringLiteral("hash-plain"), QStringLiteral("Plain"), false, true);
+    RtcParticipant unauthenticated = ownOtherDevice(
+        QStringLiteral("@me:example.org"), QStringLiteral("UNAUTH"), 4000,
+        false, QStringLiteral("hash-unauth"), QStringLiteral("Unauth"), true,
+        false);
+    Q_EMIT client.rtcSessionReceived(
+        client.lastSessionOp,
+        sessionFor(kRoom, {trusted, unknown, plain, unauthenticated}));
+
+    QCOMPARE(controller.ownOtherDeviceCandidates(kRoom),
+             (QVariantList{
+                 candidateRow(QStringLiteral("legacy3401"),
+                              QStringLiteral("hash-trusted"), 1000,
+                              QStringLiteral("@me:example.org"),
+                              QStringLiteral("TRUSTED"),
+                              QStringLiteral("Trusted"), true),
+                 candidateRow(QStringLiteral("legacy3401"),
+                              QStringLiteral("hash-unknown"), 2000,
+                              QStringLiteral("@me:example.org"),
+                              QStringLiteral("UNKNOWN"),
+                              QStringLiteral("Unknown"), false),
+                 candidateRow(QStringLiteral("legacy3401"),
+                              QStringLiteral("hash-plain"), 3000,
+                              QStringLiteral("@me:example.org"),
+                              QStringLiteral("PLAIN"),
+                              QStringLiteral("Plain"), false),
+                 candidateRow(QStringLiteral("legacy3401"),
+                              QStringLiteral("hash-unauth"), 4000,
+                              QStringLiteral("@me:example.org"),
+                              QStringLiteral("UNAUTH"),
+                              QStringLiteral("Unauth"), false)}));
+
+    controller.setDeviceTrustResolver({});
+    const QVariantList withoutResolver =
+        controller.ownOtherDeviceCandidates(kRoom);
+    QCOMPARE(withoutResolver.size(), 4);
+    for (const QVariant &candidate : withoutResolver)
+        QVERIFY(!candidate.toMap().value(QStringLiteral("trusted")).toBool());
+}
+
+void RtcSessionTest::aLegacyRejoinOffersOnlyItsNewestInstance()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+    controller.refresh(kRoom);
+
+    RtcParticipant stale = ownOtherDevice(
+        QStringLiteral("@me:example.org"), QStringLiteral("PHONE"), 1000, false,
+        QStringLiteral("reused-member-id"), QStringLiteral("Call"));
+    RtcParticipant newest = ownOtherDevice(
+        QStringLiteral("@me:example.org"), QStringLiteral("PHONE"), 5000, false,
+        QStringLiteral("reused-member-id"), QStringLiteral("Call"));
+    Q_EMIT client.rtcSessionReceived(client.lastSessionOp,
+                                     sessionFor(kRoom, {stale}));
+    QCOMPARE(controller.ownOtherDeviceCandidates(kRoom),
+             QVariantList{candidateRow(
+                 QStringLiteral("legacy3401"),
+                 QStringLiteral("reused-member-id"), 1000,
+                 QStringLiteral("@me:example.org"), QStringLiteral("PHONE"),
+                 QStringLiteral("Call"), false)});
+
+    QSignalSpy changed(&controller, &RtcController::sessionChanged);
+    controller.refresh(kRoom);
+    Q_EMIT client.rtcSessionReceived(client.lastSessionOp,
+                                     sessionFor(kRoom, {newest}));
+    QCOMPARE(changed.count(), 1);
+    QCOMPARE(controller.ownOtherDeviceCandidates(kRoom),
+             QVariantList{candidateRow(
+                 QStringLiteral("legacy3401"),
+                 QStringLiteral("reused-member-id"), 5000,
+                 QStringLiteral("@me:example.org"), QStringLiteral("PHONE"),
+                 QStringLiteral("Call"), false)});
+
+    controller.refresh(kRoom);
+    Q_EMIT client.rtcSessionReceived(client.lastSessionOp,
+                                     sessionFor(kRoom, {newest, stale}));
+    QCOMPARE(controller.ownOtherDeviceCandidates(kRoom),
+             QVariantList{candidateRow(
+                 QStringLiteral("legacy3401"),
+                 QStringLiteral("reused-member-id"), 5000,
+                 QStringLiteral("@me:example.org"), QStringLiteral("PHONE"),
+                 QStringLiteral("Call"), false)});
+}
+
+void RtcSessionTest::stableMemberInstancesStayDistinctPerDevice()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+    controller.refresh(kRoom);
+
+    RtcParticipant laptop = ownOtherDevice(
+        QStringLiteral("@me:example.org"), QStringLiteral("LAPTOP"), 1000, true,
+        QStringLiteral("stable-laptop"), QStringLiteral("Shared name"));
+    RtcParticipant phone = ownOtherDevice(
+        QStringLiteral("@me:example.org"), QStringLiteral("PHONE"), 1000, true,
+        QStringLiteral("stable-phone"), QStringLiteral("Shared name"));
+    RtcParticipant broken = ownOtherDevice(
+        QStringLiteral("@me:example.org"), QStringLiteral("BROKEN"), 1000, true,
+        QString(), QStringLiteral("Broken"));
+    Q_EMIT client.rtcSessionReceived(
+        client.lastSessionOp, sessionFor(kRoom, {laptop, phone, broken}));
+
+    QCOMPARE(controller.ownOtherDeviceCandidates(kRoom),
+             (QVariantList{
+                 candidateRow(QStringLiteral("stable4143"),
+                              QStringLiteral("stable-laptop"), 1000,
+                              QStringLiteral("@me:example.org"),
+                              QStringLiteral("LAPTOP"),
+                              QStringLiteral("Shared name"), false),
+                 candidateRow(QStringLiteral("stable4143"),
+                              QStringLiteral("stable-phone"), 1000,
+                              QStringLiteral("@me:example.org"),
+                              QStringLiteral("PHONE"),
+                              QStringLiteral("Shared name"), false)}));
+}
+
+void RtcSessionTest::aCandidateFromAnotherAccountIsNeverTargeted()
+{
+    FakeClient client;
+    client.ownUserId = QStringLiteral("@me:new.example");
+    RtcController controller;
+    controller.setClient(&client);
+    controller.setDeviceTrustResolver(
+        [](const QString &, const QString &) { return true; });
+    controller.refresh(kRoom);
+
+    RtcParticipant oldAccount = ownOtherDevice(
+        QStringLiteral("@me:old.example"), QStringLiteral("PHONE"), 1000, false,
+        QStringLiteral("hash-old"), QStringLiteral("Old"));
+    Q_EMIT client.rtcSessionReceived(client.lastSessionOp,
+                                     sessionFor(kRoom, {oldAccount}));
+    QVERIFY(controller.ownOtherDeviceCandidates(kRoom).isEmpty());
+
+    client.ownUserId = QStringLiteral("@me:old.example");
+    QCOMPARE(controller.ownOtherDeviceCandidates(kRoom),
+             QVariantList{candidateRow(
+                 QStringLiteral("legacy3401"), QStringLiteral("hash-old"),
+                 1000, QStringLiteral("@me:old.example"),
+                 QStringLiteral("PHONE"), QStringLiteral("Old"), true)});
+
+    client.logout();
+    QVERIFY(controller.ownOtherDeviceCandidates(kRoom).isEmpty());
+}
+
+void RtcSessionTest::ownOtherDeviceCandidatesStayBounded()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+    controller.refresh(kRoom);
+
+    QVector<RtcParticipant> people;
+    for (int i = 0; i < 70; ++i) {
+        people.append(ownOtherDevice(
+            QStringLiteral("@me:example.org"),
+            QStringLiteral("D%1").arg(i, 2, 10, QLatin1Char('0')), i + 1,
+            false, QStringLiteral("hash-%1").arg(i),
+            QStringLiteral("Device %1").arg(i)));
+    }
+    Q_EMIT client.rtcSessionReceived(client.lastSessionOp,
+                                     sessionFor(kRoom, people));
+
+    const QVariantList candidates = controller.ownOtherDeviceCandidates(kRoom);
+    QCOMPARE(candidates.size(), 64);
+    QCOMPARE(candidates.first().toMap().value(QStringLiteral("deviceId"))
+                 .toString(),
+             QStringLiteral("D00"));
+    QCOMPARE(candidates.last().toMap().value(QStringLiteral("deviceId"))
+                 .toString(),
+             QStringLiteral("D63"));
 }
 
 void RtcSessionTest::oneFacePerPersonAcrossDevices()

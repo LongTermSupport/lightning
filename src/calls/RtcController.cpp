@@ -24,6 +24,24 @@ constexpr int kMaxRefusedRooms = 32;
 constexpr qint64 kExpiryRereadGraceMs = 1000;
 constexpr qint64 kExpiryRereadFloorMs = 100;
 constexpr qint64 kMaxExpiryWatchMs = 24LL * 60 * 60 * 1000;
+
+QString candidateProtocol(const QString &wireFormat)
+{
+    if (wireFormat == QLatin1String("session"))
+        return QStringLiteral("legacy3401");
+    if (wireFormat == QLatin1String("rtc"))
+        return QStringLiteral("stable4143");
+    return {};
+}
+
+QString candidateMemberId(const RtcParticipant &participant)
+{
+    if (participant.wireFormat == QLatin1String("rtc"))
+        return participant.rtcIdentity;
+    if (!participant.hashedRtcIdentity.isEmpty())
+        return participant.hashedRtcIdentity;
+    return participant.rtcIdentity;
+}
 }
 
 RtcController::RtcController(QObject *parent) : QObject(parent)
@@ -186,6 +204,11 @@ void RtcController::setMediaAvailable(bool available)
 void RtcController::setEncryptionResolver(EncryptionResolver resolver)
 {
     m_encryptionResolver = std::move(resolver);
+}
+
+void RtcController::setDeviceTrustResolver(DeviceTrustResolver resolver)
+{
+    m_deviceTrustResolver = std::move(resolver);
 }
 
 bool RtcController::roomEncrypted(const QString &roomId) const
@@ -508,7 +531,10 @@ void RtcController::onSessionReceived(quint64 opId,
                                && a.focusSelection == b.focusSelection
                                && a.intent == b.intent
                                && a.displayName == b.displayName
-                               && a.avatarMxc == b.avatarMxc;
+                               && a.avatarMxc == b.avatarMxc
+                               && a.joinedAtMs == b.joinedAtMs
+                               && a.authenticated == b.authenticated
+                               && a.encrypted == b.encrypted;
                        });
     if (changed) {
         m_serverReadStreak.remove(session.roomId);
@@ -883,6 +909,92 @@ QVariantList RtcController::participantFaces(const QString &roomId,
         row.insert(QStringLiteral("userId"), participant.userId);
         row.insert(QStringLiteral("displayName"), participant.displayName);
         row.insert(QStringLiteral("avatarMxc"), participant.avatarMxc);
+        out.append(row);
+    }
+    return out;
+}
+
+QVariantList RtcController::ownOtherDeviceCandidates(const QString &roomId) const
+{
+    QVariantList out;
+    const auto session = m_sessions.constFind(roomId);
+    if (!m_client || session == m_sessions.cend() || session->slotClosed)
+        return out;
+    const QString ownUser = m_client->currentUserId();
+    if (ownUser.isEmpty())
+        return out;
+    const QString ownDevice = m_client->currentDeviceId();
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+
+    struct Candidate {
+        QString protocol;
+        QString memberId;
+        qint64 joinedAtMs = 0;
+        QString userId;
+        QString deviceId;
+        QString displayName;
+        bool trusted = false;
+    };
+    QHash<QString, Candidate> newest;
+    for (const RtcParticipant &participant : session->participants) {
+        if (participant.userId != ownUser || participant.deviceId.isEmpty())
+            continue;
+        if (participant.ownDevice
+            || (!ownDevice.isEmpty() && participant.deviceId == ownDevice))
+            continue;
+        if (participant.expiresAtMs > 0 && participant.expiresAtMs <= now)
+            continue;
+        const QString protocol = candidateProtocol(participant.wireFormat);
+        if (protocol.isEmpty())
+            continue;
+        const QString memberId = candidateMemberId(participant);
+        if (memberId.isEmpty())
+            continue;
+        const QString key = protocol + QChar(0x1f) + participant.deviceId;
+        const auto existing = newest.constFind(key);
+        // A legacy rejoin reuses the id; only the newest instance is live.
+        if (existing != newest.cend()
+            && existing->joinedAtMs >= participant.joinedAtMs) {
+            continue;
+        }
+        Candidate candidate;
+        candidate.protocol = protocol;
+        candidate.memberId = memberId;
+        candidate.joinedAtMs = participant.joinedAtMs;
+        candidate.userId = participant.userId;
+        candidate.deviceId = participant.deviceId;
+        candidate.displayName = participant.displayName;
+        candidate.trusted = participant.encrypted && participant.authenticated
+            && m_deviceTrustResolver
+            && m_deviceTrustResolver(participant.userId, participant.deviceId);
+        newest.insert(key, candidate);
+    }
+
+    QVector<Candidate> candidates;
+    candidates.reserve(newest.size());
+    for (const Candidate &candidate : std::as_const(newest))
+        candidates.append(candidate);
+    std::sort(candidates.begin(), candidates.end(),
+              [](const Candidate &left, const Candidate &right) {
+                  if (left.joinedAtMs != right.joinedAtMs)
+                      return left.joinedAtMs < right.joinedAtMs;
+                  if (left.userId != right.userId)
+                      return left.userId < right.userId;
+                  if (left.deviceId != right.deviceId)
+                      return left.deviceId < right.deviceId;
+                  return left.protocol < right.protocol;
+              });
+    for (const Candidate &candidate : std::as_const(candidates)) {
+        if (out.size() >= kMaxPresentedParticipants)
+            break;
+        QVariantMap row;
+        row.insert(QStringLiteral("protocol"), candidate.protocol);
+        row.insert(QStringLiteral("memberId"), candidate.memberId);
+        row.insert(QStringLiteral("joinedAtMs"), candidate.joinedAtMs);
+        row.insert(QStringLiteral("userId"), candidate.userId);
+        row.insert(QStringLiteral("deviceId"), candidate.deviceId);
+        row.insert(QStringLiteral("displayName"), candidate.displayName);
+        row.insert(QStringLiteral("trusted"), candidate.trusted);
         out.append(row);
     }
     return out;

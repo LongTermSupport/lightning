@@ -17,6 +17,12 @@ struct RtcParticipant {
     qint64 joinedAtMs = 0;
     qint64 expiresAtMs = 0;
     QString wireFormat;
+    /// SDK decryption metadata authenticated the sending device; content
+    /// claims alone do not.
+    bool authenticated = false;
+    /// The membership event carried encryption metadata; a plaintext event
+    /// cannot authenticate its device.
+    bool encrypted = false;
     /// The `m.call.member` state event that declared this membership.
     /// element-call's raised hand is an `m.reaction` annotating it, so this
     /// ties a hand to a participant. Opaque: compared, never rendered or
