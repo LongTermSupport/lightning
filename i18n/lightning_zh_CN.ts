@@ -3897,7 +3897,7 @@ EXIF 方向：%4</translation>
 <context>
     <name>CallShareTile</name>
     <message>
-        <location filename="../qml/CallShareTile.qml" line="+37"/>
+        <location filename="../qml/CallShareTile.qml" line="+39"/>
         <source>Your screen</source>
         <translation>你的屏幕</translation>
     </message>
@@ -3912,13 +3912,13 @@ EXIF 方向：%4</translation>
         <translation>共享屏幕</translation>
     </message>
     <message>
-        <location line="+7"/>
-        <location line="+292"/>
+        <location line="+14"/>
+        <location line="+308"/>
         <source>Screen share</source>
         <translation>屏幕共享</translation>
     </message>
     <message>
-        <location line="-182"/>
+        <location line="-198"/>
         <source>Waiting for the picture…</source>
         <translation>等待图片...</translation>
     </message>
@@ -3933,7 +3933,17 @@ EXIF 方向：%4</translation>
         <translation>无法播放此串流：此版本不支持 %1</translation>
     </message>
     <message>
-        <location line="+202"/>
+        <location line="+91"/>
+        <source>Sound on</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sound off</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+126"/>
         <source>Screen share volume</source>
         <translation>屏幕共享量</translation>
     </message>
@@ -5571,12 +5581,12 @@ EXIF 方向：%4</translation>
         <translation>投票未发送。你的问题和选项仍在，可以重试。</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+22"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+10"/>
         <location line="+2"/>
         <source>Send poll</source>
         <translation>发送投票</translation>
@@ -28923,18 +28933,18 @@ Note: importing keys does not verify this session.</source>
     <message>
         <location filename="../src/calls/SfuCallController.cpp" line="+645"/>
         <location line="+406"/>
-        <location line="+165"/>
+        <location line="+188"/>
         <source>Screen sharing isn&apos;t available on this desktop.</source>
         <translation>屏幕共享在此桌面上不可用。</translation>
     </message>
     <message>
-        <location line="-569"/>
-        <location line="+945"/>
+        <location line="-592"/>
+        <location line="+972"/>
         <source>Screen sharing couldn&apos;t start.</source>
         <translation>屏幕共享无法启动。</translation>
     </message>
     <message>
-        <location line="-569"/>
+        <location line="-596"/>
         <source>Screen sharing on Wayland needs xdg-desktop-portal, and it isn&apos;t responding. Install or start the portal for your desktop — for example xdg-desktop-portal-kde or xdg-desktop-portal-gnome — then try again.</source>
         <translation>Wayland 上的屏幕共享需要 xdg-desktop-portal，但它没有响应。安装或启动桌面门户（例如 xdg-desktop-portal-kde 或 xdg-desktop-portal-gnome），然后重试。</translation>
     </message>
@@ -28950,7 +28960,7 @@ Note: importing keys does not verify this session.</source>
     </message>
     <message>
         <location line="+53"/>
-        <location line="+161"/>
+        <location line="+185"/>
         <source>No display is available to share.</source>
         <translation>没有可供共享的显示。</translation>
     </message>
@@ -28960,7 +28970,7 @@ Note: importing keys does not verify this session.</source>
         <translation>该显示器不再连接。</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+9"/>
         <source>Couldn&apos;t start sharing that window.</source>
         <translation>无法开始共享该窗口。</translation>
     </message>
@@ -29000,7 +29010,7 @@ Note: importing keys does not verify this session.</source>
         <translation>尝试次数太多。稍后再试一次。</translation>
     </message>
     <message>
-        <location line="-881"/>
+        <location line="-908"/>
         <source>Screen sharing permission was denied. Check your desktop’s privacy settings, then try sharing again.</source>
         <translation>屏幕共享权限被拒绝。请检查桌面的隐私设置，然后重新共享。</translation>
     </message>
@@ -29040,7 +29050,7 @@ Note: importing keys does not verify this session.</source>
         <translation>在 X11 会话中，此沙盒版本（Flatpak 或 Snap）无法进行屏幕共享：它只能通过桌面的屏幕共享门户进行共享，而该门户不可用，并且系统上安装的 GStreamer 插件无法从沙盒内使用。要共享屏幕，请使用 Lightning 的 AppImage 或发行版软件包（它们可直接捕获 X11 屏幕），或登录 Wayland 会话，此时桌面门户可提供屏幕共享。如果你桌面的 xdg-desktop-portal 支持在 X11 上进行屏幕投射，请确保它已安装并正在运行。</translation>
     </message>
     <message>
-        <location line="+477"/>
+        <location line="+504"/>
         <source>You don&apos;t have permission to join calls in this room. A room admin can raise your power level in it; Lightning can&apos;t change what call membership itself requires.</source>
         <translation>你无权加入此房间中的通话。房间管理员可以提高你在其中的权限级别；Lightning 无法更改通话成员资格本身的要求。</translation>
     </message>
@@ -29245,12 +29255,12 @@ Note: importing keys does not verify this session.</source>
         <translation>通话重新连接后，你即可共享屏幕。</translation>
     </message>
     <message>
-        <location line="+766"/>
+        <location line="+767"/>
         <source>Call audio stopped: this computer&apos;s sound output disconnected. It resumes when an output is available again; if it does not, leave and rejoin the call.</source>
         <translation>通话声音已停止：此电脑的声音输出已断开。当有可用输出时将恢复；如果没有恢复，请离开并重新加入通话。</translation>
     </message>
     <message>
-        <location line="+2185"/>
+        <location line="+2187"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>屏幕共享声音已关闭：此软件包缺少所需的音频捕获插件。</translation>
     </message>
@@ -29320,7 +29330,7 @@ Note: importing keys does not verify this session.</source>
         <translation>当前没有听到任何声音。</translation>
     </message>
     <message>
-        <location line="+385"/>
+        <location line="+388"/>
         <source>The call was declined.</source>
         <translation>通话已被拒绝。</translation>
     </message>
@@ -29335,7 +29345,7 @@ Note: importing keys does not verify this session.</source>
         <translation>参与者</translation>
     </message>
     <message>
-        <location line="-4632"/>
+        <location line="-4638"/>
         <source>This room is encrypted, and encrypted calls aren&apos;t available yet on this build.</source>
         <translation>该房间已加密，并且在此版本中尚不支持加密呼叫。</translation>
     </message>

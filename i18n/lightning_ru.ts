@@ -3941,7 +3941,7 @@ EXIF orientation: %4</source>
 <context>
     <name>CallShareTile</name>
     <message>
-        <location filename="../qml/CallShareTile.qml" line="+37"/>
+        <location filename="../qml/CallShareTile.qml" line="+39"/>
         <source>Your screen</source>
         <translation>Ваш экран</translation>
     </message>
@@ -3956,13 +3956,13 @@ EXIF orientation: %4</source>
         <translation>Общий экран</translation>
     </message>
     <message>
-        <location line="+7"/>
-        <location line="+292"/>
+        <location line="+14"/>
+        <location line="+308"/>
         <source>Screen share</source>
         <translation>Демонстрация экрана</translation>
     </message>
     <message>
-        <location line="-182"/>
+        <location line="-198"/>
         <source>Waiting for the picture…</source>
         <translation>Ждем картинку…</translation>
     </message>
@@ -3977,7 +3977,17 @@ EXIF orientation: %4</source>
         <translation>Не удаётся воспроизвести этот поток: %1 не поддерживается этой сборкой</translation>
     </message>
     <message>
-        <location line="+202"/>
+        <location line="+91"/>
+        <source>Sound on</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sound off</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+126"/>
         <source>Screen share volume</source>
         <translation>Громкость совместного использования экрана</translation>
     </message>
@@ -5639,12 +5649,12 @@ EXIF orientation: %4</source>
         <translation>Опрос не отправлен. Ваш вопрос и варианты ответа сохранены, можно попробовать ещё раз.</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+22"/>
         <source>Cancel</source>
         <translation>Отмена</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+10"/>
         <location line="+2"/>
         <source>Send poll</source>
         <translation>Отправить опрос</translation>
@@ -29179,18 +29189,18 @@ Note: importing keys does not verify this session.</source>
     <message>
         <location filename="../src/calls/SfuCallController.cpp" line="+645"/>
         <location line="+406"/>
-        <location line="+165"/>
+        <location line="+188"/>
         <source>Screen sharing isn&apos;t available on this desktop.</source>
         <translation>Совместное использование экрана недоступно на этом рабочем столе.</translation>
     </message>
     <message>
-        <location line="-569"/>
-        <location line="+945"/>
+        <location line="-592"/>
+        <location line="+972"/>
         <source>Screen sharing couldn&apos;t start.</source>
         <translation>Не удалось запустить демонстрацию экрана.</translation>
     </message>
     <message>
-        <location line="-569"/>
+        <location line="-596"/>
         <source>Screen sharing on Wayland needs xdg-desktop-portal, and it isn&apos;t responding. Install or start the portal for your desktop — for example xdg-desktop-portal-kde or xdg-desktop-portal-gnome — then try again.</source>
         <translation>Для совместного использования экрана на Wayland требуется xdg-desktop-portal, и он не отвечает. Установите или запустите портал для рабочего стола — например, xdg-desktop-portal-kde или xdg-desktop-portal-gnome — затем повторите попытку.</translation>
     </message>
@@ -29206,7 +29216,7 @@ Note: importing keys does not verify this session.</source>
     </message>
     <message>
         <location line="+53"/>
-        <location line="+161"/>
+        <location line="+185"/>
         <source>No display is available to share.</source>
         <translation>Ни один дисплей не доступен для совместного использования.</translation>
     </message>
@@ -29216,7 +29226,7 @@ Note: importing keys does not verify this session.</source>
         <translation>Этот дисплей больше не подключен.</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+9"/>
         <source>Couldn&apos;t start sharing that window.</source>
         <translation>Не удалось открыть общий доступ к этому окну.</translation>
     </message>
@@ -29256,7 +29266,7 @@ Note: importing keys does not verify this session.</source>
         <translation>Слишком много попыток. Повторите попытку через минуту.</translation>
     </message>
     <message>
-        <location line="-881"/>
+        <location line="-908"/>
         <source>Screen sharing permission was denied. Check your desktop’s privacy settings, then try sharing again.</source>
         <translation>В разрешении на демонстрацию экрана отказано. Проверьте настройки конфиденциальности рабочего стола и попробуйте снова.</translation>
     </message>
@@ -29296,7 +29306,7 @@ Note: importing keys does not verify this session.</source>
         <translation>Демонстрация экрана недоступна в этой сборке в песочнице (Flatpak или Snap) в сеансе X11: она может делиться экраном только через портал демонстрации экрана рабочего стола, которого нет, а GStreamer-плагины, установленные в системе, из песочницы не используются. Чтобы показать экран, используйте AppImage или пакет Lightning для вашего дистрибутива — они напрямую захватывают экран X11, — либо войдите в сеанс Wayland, где портал рабочего стола предоставляет демонстрацию экрана. Если xdg-desktop-portal вашего рабочего стола поддерживает трансляцию экрана в X11, убедитесь, что он установлен и запущен.</translation>
     </message>
     <message>
-        <location line="+477"/>
+        <location line="+504"/>
         <source>You don&apos;t have permission to join calls in this room. A room admin can raise your power level in it; Lightning can&apos;t change what call membership itself requires.</source>
         <translation>У вас нет прав присоединяться к звонкам в этой комнате. Администратор комнаты может повысить ваш уровень прав; Lightning не может изменить то, что требуется для участия в звонке.</translation>
     </message>
@@ -29501,12 +29511,12 @@ Note: importing keys does not verify this session.</source>
         <translation>Демонстрацию экрана можно начать, когда звонок переподключится.</translation>
     </message>
     <message>
-        <location line="+766"/>
+        <location line="+767"/>
         <source>Call audio stopped: this computer&apos;s sound output disconnected. It resumes when an output is available again; if it does not, leave and rejoin the call.</source>
         <translation>Звук звонка остановлен: вывод звука на этом компьютере отключился. Он возобновится, когда вывод снова станет доступен; если нет — выйдите из звонка и присоединитесь снова.</translation>
     </message>
     <message>
-        <location line="+2185"/>
+        <location line="+2187"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>Звук демонстрации экрана отключён: в этом пакете отсутствуют необходимые плагины захвата звука.</translation>
     </message>
@@ -29576,7 +29586,7 @@ Note: importing keys does not verify this session.</source>
         <translation>Сейчас ничего не слышно.</translation>
     </message>
     <message>
-        <location line="+385"/>
+        <location line="+388"/>
         <source>The call was declined.</source>
         <translation>Звонок был отклонён.</translation>
     </message>
@@ -29591,7 +29601,7 @@ Note: importing keys does not verify this session.</source>
         <translation>Участник</translation>
     </message>
     <message>
-        <location line="-4632"/>
+        <location line="-4638"/>
         <source>This room is encrypted, and encrypted calls aren&apos;t available yet on this build.</source>
         <translation>Эта комната зашифрована, и зашифрованные звонки в этой сборке пока недоступны.</translation>
     </message>

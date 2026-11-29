@@ -3919,7 +3919,7 @@ Orientación EXIF: %4</translation>
 <context>
     <name>CallShareTile</name>
     <message>
-        <location filename="../qml/CallShareTile.qml" line="+37"/>
+        <location filename="../qml/CallShareTile.qml" line="+39"/>
         <source>Your screen</source>
         <translation>Tu pantalla</translation>
     </message>
@@ -3934,13 +3934,13 @@ Orientación EXIF: %4</translation>
         <translation>Pantalla compartida</translation>
     </message>
     <message>
-        <location line="+7"/>
-        <location line="+292"/>
+        <location line="+14"/>
+        <location line="+308"/>
         <source>Screen share</source>
         <translation>compartir pantalla</translation>
     </message>
     <message>
-        <location line="-182"/>
+        <location line="-198"/>
         <source>Waiting for the picture…</source>
         <translation>Esperando la foto...</translation>
     </message>
@@ -3955,7 +3955,17 @@ Orientación EXIF: %4</translation>
         <translation>No se puede reproducir esta transmisión: %1 no es compatible con esta compilación</translation>
     </message>
     <message>
-        <location line="+202"/>
+        <location line="+91"/>
+        <source>Sound on</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sound off</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+126"/>
         <source>Screen share volume</source>
         <translation>Volumen de pantalla compartida</translation>
     </message>
@@ -5605,12 +5615,12 @@ Orientación EXIF: %4</translation>
         <translation>La encuesta no se envió. Tu pregunta y tus respuestas siguen aquí, así que puedes volver a intentarlo.</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+22"/>
         <source>Cancel</source>
         <translation>Cancelar</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+10"/>
         <location line="+2"/>
         <source>Send poll</source>
         <translation>Enviar encuesta</translation>
@@ -29051,18 +29061,18 @@ Nota: importar claves no verifica esta sesión.</translation>
     <message>
         <location filename="../src/calls/SfuCallController.cpp" line="+645"/>
         <location line="+406"/>
-        <location line="+165"/>
+        <location line="+188"/>
         <source>Screen sharing isn&apos;t available on this desktop.</source>
         <translation>Compartir pantalla no está disponible en este escritorio.</translation>
     </message>
     <message>
-        <location line="-569"/>
-        <location line="+945"/>
+        <location line="-592"/>
+        <location line="+972"/>
         <source>Screen sharing couldn&apos;t start.</source>
         <translation>No se pudo iniciar el uso compartido de pantalla.</translation>
     </message>
     <message>
-        <location line="-569"/>
+        <location line="-596"/>
         <source>Screen sharing on Wayland needs xdg-desktop-portal, and it isn&apos;t responding. Install or start the portal for your desktop — for example xdg-desktop-portal-kde or xdg-desktop-portal-gnome — then try again.</source>
         <translation>Compartir pantalla en Wayland necesita xdg-desktop-portal y no responde. Instale o inicie el portal para su escritorio (por ejemplo, xdg-desktop-portal-kde o xdg-desktop-portal-gnome) y vuelva a intentarlo.</translation>
     </message>
@@ -29078,7 +29088,7 @@ Nota: importar claves no verifica esta sesión.</translation>
     </message>
     <message>
         <location line="+53"/>
-        <location line="+161"/>
+        <location line="+185"/>
         <source>No display is available to share.</source>
         <translation>No hay ninguna pantalla disponible para compartir.</translation>
     </message>
@@ -29088,7 +29098,7 @@ Nota: importar claves no verifica esta sesión.</translation>
         <translation>Esa pantalla ya no está conectada.</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+9"/>
         <source>Couldn&apos;t start sharing that window.</source>
         <translation>No se pudo empezar a compartir esa ventana.</translation>
     </message>
@@ -29128,7 +29138,7 @@ Nota: importar claves no verifica esta sesión.</translation>
         <translation>Demasiados intentos. Inténtalo de nuevo en un momento.</translation>
     </message>
     <message>
-        <location line="-881"/>
+        <location line="-908"/>
         <source>Screen sharing permission was denied. Check your desktop’s privacy settings, then try sharing again.</source>
         <translation>Se denegó el permiso para compartir pantalla. Revisa la configuración de privacidad de tu escritorio y vuelve a intentar compartir.</translation>
     </message>
@@ -29168,7 +29178,7 @@ Nota: importar claves no verifica esta sesión.</translation>
         <translation>Compartir pantalla no está disponible en esta compilación aislada (Flatpak o Snap) en una sesión X11: solo puede compartir a través del portal de compartir pantalla del escritorio, no hay ninguno disponible, y los complementos de GStreamer instalados en tu sistema no se pueden usar desde el entorno aislado. Para compartir tu pantalla, usa el AppImage o un paquete de tu distribución de Lightning, que capturan una pantalla X11 directamente, o inicia sesión en una sesión Wayland, donde el portal de tu escritorio ofrece compartir pantalla. Si el xdg-desktop-portal de tu escritorio admite la emisión de pantalla en X11, asegúrate de que esté instalado y en ejecución.</translation>
     </message>
     <message>
-        <location line="+477"/>
+        <location line="+504"/>
         <source>You don&apos;t have permission to join calls in this room. A room admin can raise your power level in it; Lightning can&apos;t change what call membership itself requires.</source>
         <translation>No tienes permiso para unirte a llamadas en esta sala. Un administrador de la sala puede subir tu nivel de permisos; Lightning no puede cambiar lo que exige la pertenencia a llamadas.</translation>
     </message>
@@ -29373,12 +29383,12 @@ Nota: importar claves no verifica esta sesión.</translation>
         <translation>Puedes compartir tu pantalla cuando la llamada se haya vuelto a conectar.</translation>
     </message>
     <message>
-        <location line="+766"/>
+        <location line="+767"/>
         <source>Call audio stopped: this computer&apos;s sound output disconnected. It resumes when an output is available again; if it does not, leave and rejoin the call.</source>
         <translation>El audio de la llamada se detuvo: la salida de sonido de este equipo se desconectó. Se reanuda cuando haya una salida disponible; si no lo hace, sal de la llamada y vuelve a entrar.</translation>
     </message>
     <message>
-        <location line="+2185"/>
+        <location line="+2187"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>El sonido de la pantalla compartida está desactivado: a este paquete le faltan los complementos de captura de audio necesarios.</translation>
     </message>
@@ -29448,7 +29458,7 @@ Nota: importar claves no verifica esta sesión.</translation>
         <translation>No se oye nada ahora mismo.</translation>
     </message>
     <message>
-        <location line="+385"/>
+        <location line="+388"/>
         <source>The call was declined.</source>
         <translation>Se rechazó la llamada.</translation>
     </message>
@@ -29463,7 +29473,7 @@ Nota: importar claves no verifica esta sesión.</translation>
         <translation>Participante</translation>
     </message>
     <message>
-        <location line="-4632"/>
+        <location line="-4638"/>
         <source>This room is encrypted, and encrypted calls aren&apos;t available yet on this build.</source>
         <translation>Esta sala está cifrada y las llamadas cifradas aún no están disponibles en esta compilación.</translation>
     </message>

@@ -1195,6 +1195,29 @@ QVariantList SfuCallController::windowShareRows(
     return rows;
 }
 
+QString SfuCallController::shareSourceLabel(const QVariantMap &source)
+{
+    const QString name =
+        source.value(QStringLiteral("name")).toString().trimmed();
+    const QString application =
+        source.value(QStringLiteral("application")).toString().trimmed();
+    if (source.value(QStringLiteral("windowHandle")).toULongLong() == 0)
+        return name;
+    if (application.isEmpty())
+        return name;
+    if (name.isEmpty())
+        return application;
+    if (name.contains(application, Qt::CaseInsensitive))
+        return name;
+    return application + QStringLiteral(" — ") + name;
+}
+
+void SfuCallController::setScreenShareSourcesForTest(const QVariantList &rows)
+{
+    m_screenShareSources = rows;
+    Q_EMIT screenShareSourcesChanged();
+}
+
 void SfuCallController::requestScreenShare()
 {
 #ifdef HAVE_LIGHTNING_WEBRTC
@@ -1223,6 +1246,7 @@ void SfuCallController::requestScreenShare()
         stopScreenShare();
         return;
     }
+    m_screenShareSourceLabel.clear();
     qCInfo(lcSfuCall) << "screen share requested";
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     m_screenShareSources.clear();
@@ -1353,8 +1377,11 @@ void SfuCallController::chooseScreenShareSource(int index)
         Q_EMIT callFailed(tr("That display isn't connected any more."));
         return;
     }
+    m_screenShareSourceLabel = shareSourceLabel(chosen);
     if (!startScreenShare(isWindow ? -1 : displayIndex, -1, windowHandle,
                           captureRect)) {
+        m_screenShareSourceLabel.clear();
+        Q_EMIT mediaStateChanged();
         Q_EMIT callFailed(isWindow
                               ? tr("Couldn't start sharing that window.")
                               : tr("Couldn't start sharing that display."));
@@ -2503,6 +2530,7 @@ void SfuCallController::suspendSfuSession()
         qCInfo(lcSfuCall) << "screen share ended by the reconnect (a portal "
                              "share cannot be resumed)";
         m_screenSharing = false;
+        m_screenShareSourceLabel.clear();
         shareAudioShareEnded();
         if (m_portal)
             m_portal->cancel();
@@ -3242,6 +3270,7 @@ void SfuCallController::onEnginePublishFailed(const QString &cid,
                                               m_cameraPortalReportedCamera);
     } else if (cid == m_screenCid) {
         m_screenSharing = false;
+        m_screenShareSourceLabel.clear();
         unpublishTrack(m_screenCid);
         if (!m_shareAudioCid.isEmpty())
             unpublishTrack(m_shareAudioCid);
@@ -4539,6 +4568,7 @@ void SfuCallController::teardown(State finalState, const QString &error)
     m_cameraFellBack = false;
     m_cameraFellBackToPortal = false;
     m_screenSharing = false;
+    m_screenShareSourceLabel.clear();
     shareAudioShareEnded();
     m_handRaised = false;
     m_handReactionId.clear();
@@ -5405,12 +5435,14 @@ void SfuCallController::stopScreenShare()
     withdrawNotice(std::exchange(m_shareNotice, {}));
     if (screenShareStarting()) {
         qCInfo(lcSfuCall) << "screen share start cancelled";
+        m_screenShareSourceLabel.clear();
         m_portal->cancel();
         Q_EMIT mediaStateChanged();
         return;
     }
     if (!m_screenSharing || m_engine.isNull()) {
         qCInfo(lcSfuCall) << "screen share stop: nothing is being shared";
+        m_screenShareSourceLabel.clear();
         Q_EMIT mediaStateChanged();
         return;
     }
@@ -5420,6 +5452,7 @@ void SfuCallController::stopScreenShare()
         m_shareAudioCid.clear();
     }
     m_screenSharing = false;
+    m_screenShareSourceLabel.clear();
     shareAudioShareEnded();
     if (m_portal)
         m_portal->cancel();
