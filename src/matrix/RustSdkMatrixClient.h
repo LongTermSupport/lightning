@@ -1062,6 +1062,7 @@ private:
     bool m_ssoInFlight = false;
     bool m_ssoFinishing = false;
     bool m_ssoCancelAfterFinish = false;
+    QSet<QString> m_browserAccountsAtStart;
     matrix::app_data::AccountIdentity m_browserAdoption;
     QString rustStorePathForUser(const QString &userIdForStore) const;
     void pollRustEvents();

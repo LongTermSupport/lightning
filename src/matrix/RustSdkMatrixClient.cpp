@@ -1677,8 +1677,9 @@ void RustSdkMatrixClient::startOAuthAttempt(const QString &homeserver,
         Q_EMIT loginFailed(tr("A homeserver is required."));
         return;
     }
-    if (m_oauthInFlight) {
-        if (m_oauthFinishing && m_oauthCancelAfterFinish) {
+    const bool ssoDraining = m_ssoFinishing && m_ssoCancelAfterFinish;
+    if (m_oauthInFlight || ssoDraining) {
+        if ((m_oauthFinishing && m_oauthCancelAfterFinish) || ssoDraining) {
             Q_EMIT loginFailed(tr("The cancelled sign-in is still ending. Try "
                                   "again in a moment."));
         }
@@ -1687,6 +1688,9 @@ void RustSdkMatrixClient::startOAuthAttempt(const QString &homeserver,
 
     m_oauthFinishing = false;
     m_oauthCancelAfterFinish = false;
+    const QStringList saved = m_settings ? m_settings->savedAccountUserIds()
+                                         : QStringList{};
+    m_browserAccountsAtStart = QSet<QString>(saved.begin(), saved.end());
     if (!ensureOAuthBootstrapHandle(hs)) {
         Q_EMIT loginFailed(tr("Rust SDK backend could not be initialized."));
         return;
@@ -1848,8 +1852,9 @@ void RustSdkMatrixClient::beginSsoLogin(const QString &homeserver,
         Q_EMIT loginFailed(tr("A homeserver is required."));
         return;
     }
-    if (m_ssoInFlight || m_oauthInFlight) {
-        if (m_ssoFinishing && m_ssoCancelAfterFinish) {
+    const bool oauthDraining = m_oauthFinishing && m_oauthCancelAfterFinish;
+    if (m_ssoInFlight || m_oauthInFlight || oauthDraining) {
+        if ((m_ssoFinishing && m_ssoCancelAfterFinish) || oauthDraining) {
             Q_EMIT loginFailed(tr("The cancelled sign-in is still ending. Try "
                                   "again in a moment."));
         }
@@ -1858,6 +1863,9 @@ void RustSdkMatrixClient::beginSsoLogin(const QString &homeserver,
 
     m_ssoFinishing = false;
     m_ssoCancelAfterFinish = false;
+    const QStringList saved = m_settings ? m_settings->savedAccountUserIds()
+                                         : QStringList{};
+    m_browserAccountsAtStart = QSet<QString>(saved.begin(), saved.end());
     if (!ensureOAuthBootstrapHandle(hs)) {
         Q_EMIT loginFailed(tr("Rust SDK backend could not be initialized."));
         return;
@@ -2429,6 +2437,18 @@ void RustSdkMatrixClient::adoptBrowserSession(
             "This account's local storage name collides with a different "
             "account already saved on this device. Remove that account "
             "first if you want to sign in with this one."));
+        return;
+    }
+
+    // The attempt started with this account saved; if its record is gone now,
+    // the user removed it while the exchange was pending. Never re-create it.
+    if (m_settings && !hasSavedSession
+        && m_browserAccountsAtStart.contains(identity.userId)) {
+        qCWarning(lcRust) << "Browser sign-in refused: the account was removed "
+                             "while the sign-in was pending"
+                          << "slug=" << identity.slug;
+        Q_EMIT loginFailed(tr("This account was removed while its sign-in was "
+                              "pending, so it was not saved again."));
         return;
     }
 
