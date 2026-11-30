@@ -10105,9 +10105,7 @@ quint64 RustSdkMatrixClient::rtcTransports(const QString &roomId)
 quint64 RustSdkMatrixClient::rtcPublishMembership(const QString &roomId,
                                                  const QString &focusUrl,
                                                  const QString &intent,
-                                                 bool multiSfu,
-                                                 bool freshSession,
-                                                 const QString &protocol)
+                                                 bool multiSfu)
 {
     if (!m_rustHandle || roomId.isEmpty())
         return 0;
@@ -10115,11 +10113,9 @@ quint64 RustSdkMatrixClient::rtcPublishMembership(const QString &roomId,
     const QByteArray room = roomId.toUtf8();
     const QByteArray focus = focusUrl.toUtf8();
     const QByteArray callIntent = intent.toUtf8();
-    const QByteArray wireProtocol = protocol.toUtf8();
     const QString result = takeRustString(mx_rust_rtc_publish_membership(
         m_rustHandle, room.constData(), focus.constData(),
-        callIntent.constData(), multiSfu, freshSession,
-        wireProtocol.constData(), opId));
+        callIntent.constData(), multiSfu, opId));
     return result.isEmpty() ? opId : 0;
 }
 
@@ -11537,18 +11533,9 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
         return true;
     }
     if (type == QLatin1String("rtc_membership_published")) {
-        const bool ok = event.value(QStringLiteral("ok")).toBool();
-        const QString category =
-            event.value(QStringLiteral("category")).toString();
-        const bool indeterminate =
-            event.value(QStringLiteral("indeterminate")).toBool();
-        Q_EMIT rtcMembershipPublishOutcome(
-            opId(),
-            static_cast<quint64>(
-                event.value(QStringLiteral("lifecycle")).toDouble()),
-            ok, indeterminate, category);
         Q_EMIT rtcMembershipPublished(
-            opId(), ok, category,
+            opId(), event.value(QStringLiteral("ok")).toBool(),
+            event.value(QStringLiteral("category")).toString(),
             event.value(QStringLiteral("event_id")).toString(),
             event.value(QStringLiteral("delay_id")).toString(),
             event.value(QStringLiteral("delayed_category")).toString());

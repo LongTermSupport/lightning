@@ -1130,19 +1130,13 @@ public:
     { Q_UNUSED(roomId); Q_UNUSED(preferServer); return 0; }
     virtual quint64 rtcTransports(const QString &roomId)
     { Q_UNUSED(roomId); return 0; }
-    /// protocol is "legacy3401" (empty means legacy) or "stable4143"; the
-    /// stable writer is not implemented and is refused. freshSession asks for
-    /// a new membership instance instead of inheriting created_ts.
     virtual quint64 rtcPublishMembership(const QString &roomId,
                                          const QString &focusUrl,
                                          const QString &intent,
-                                         bool multiSfu = true,
-                                         bool freshSession = false,
-                                         const QString &protocol = QString())
+                                         bool multiSfu = true)
     {
         Q_UNUSED(roomId); Q_UNUSED(focusUrl); Q_UNUSED(intent);
-        Q_UNUSED(multiSfu); Q_UNUSED(freshSession);
-        Q_UNUSED(protocol); return 0;
+        Q_UNUSED(multiSfu); return 0;
     }
     virtual quint64 rtcRestartDelayedLeave(const QString &delayId)
     { Q_UNUSED(delayId); return 0; }
@@ -1931,12 +1925,6 @@ Q_SIGNALS:
                                 const QString &eventId,
                                 const QString &delayId,
                                 const QString &delayedCategory);
-    /// One correlated outcome per accepted membership publish, including an
-    /// unsupported protocol refused before any server call. `indeterminate`
-    /// means the write may still have reached the server.
-    void rtcMembershipPublishOutcome(quint64 opId, quint64 lifecycle, bool ok,
-                                     bool indeterminate,
-                                     const QString &category);
     void rtcMembershipRetracted(quint64 opId, bool ok,
                                 const QString &category);
     void rtcMediaKeySent(quint64 opId, bool ok, const QString &category,
