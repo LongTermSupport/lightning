@@ -374,20 +374,6 @@ private:
         QCoreApplication::processEvents();
     }
 
-    void makeVerificationEntryVisible()
-    {
-        // The Security status card and its verification entry are Rust-only;
-        // surface them on the mock fixture.
-        m_controller->cryptoBootstrap()->reset();
-        auto *card = settingsItem(QStringLiteral("securityStatusCard"));
-        QVERIFY(card);
-        card->setProperty("visible", true);
-        auto *entry = settingsItem(QStringLiteral("verifyAgainForKeys"));
-        QVERIFY(entry);
-        entry->setProperty("visible", true);
-        QCoreApplication::processEvents();
-    }
-
     qreal itemTopInViewport(QQuickItem *target) const
     {
         auto *flick = settingsItem(QStringLiteral("settingsContentFlick"));
@@ -580,7 +566,7 @@ private slots:
             const char *anchor;
         };
         const Expected expected[] = {
-            { "deviceUnverified", "privacy", "securityStatusCard" },
+            { "deviceUnverified", "sessions", "sessionsTrustCard" },
             { "backupUnusable", "privacy", "recoveryEntry" },
             { "setupIncomplete", "sessions", "backupManagementCard" },
             { "credentialsUnavailable", "privacy", "privacyStorageFactsCard" },
@@ -827,10 +813,14 @@ private slots:
     void settingsActionScrollsToTheExistingAnchor()
     {
         resetControllerState();
+        m_controller->cryptoBootstrap()->reset();
         showPrivacySection();
-        makeVerificationEntryVisible();
         QVariantMap snapshot = readySnapshot();
         snapshot.insert(QStringLiteral("device_cross_signed"), false);
+        snapshot.insert(QStringLiteral("has_self_signing"), false);
+        snapshot.insert(QStringLiteral("has_user_signing"), false);
+        snapshot.insert(QStringLiteral("own_identity_available"), true);
+        snapshot.insert(QStringLiteral("own_identity_verified"), false);
         snapshot.insert(QStringLiteral("backup_exists_on_server"), false);
         snapshot.insert(QStringLiteral("backup_state"), QStringLiteral("unknown"));
         snapshot.insert(QStringLiteral("recovery_state"), QStringLiteral("enabled"));
@@ -847,11 +837,11 @@ private slots:
 
         auto *screen = settingsScreen();
         QCOMPARE(screen->property("section").toString(),
-                 QStringLiteral("privacy"));
+                 QStringLiteral("sessions"));
         QCOMPARE(screen->property("searchRevealAnchor").toString(),
-                 QStringLiteral("securityStatusCard"));
+                 QStringLiteral("sessionsTrustCard"));
         auto *verificationEntry =
-            settingsItem(QStringLiteral("verifyAgainForKeys"));
+            settingsItem(QStringLiteral("trustCardVerifyButton"));
         auto *flick = settingsItem(QStringLiteral("settingsContentFlick"));
         QVERIFY(verificationEntry && flick && verificationEntry->isVisible());
         QVERIFY(verificationEntry->property("enabled").toBool());

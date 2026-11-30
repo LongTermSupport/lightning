@@ -18,7 +18,7 @@ ColumnLayout {
         return app.settings.clockTimeFormat || ""
     }
     readonly property var actionTargets: ({
-        "openVerification": { section: "privacy", anchor: "securityStatusCard" },
+        "openVerification": { section: "sessions", anchor: "sessionsTrustCard" },
         "openRecoveryKeyEntry": { section: "privacy", anchor: "recoveryEntry" },
         "openBackupSetup": { section: "sessions", anchor: "backupManagementCard" },
         "openBackupProgress": { section: "sessions", anchor: "backupManagementCard" },

@@ -9102,7 +9102,6 @@ Item {
                         }
 
                         SettingsCard {
-                            objectName: "securityStatusCard"
                             visible: app.backendName === "rust"
                             ColumnLayout {
                                 width: parent.width
