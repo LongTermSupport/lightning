@@ -255,6 +255,16 @@ Item {
                 app.groupCall.requestScreenShare()
         }
     }
+    Shortcut {
+        sequences: {
+            var _rev = app.shortcuts.bindingRevision
+            return [app.shortcuts.sequenceFor("call.toggleScreenSharePause")]
+        }
+        onActivated: {
+            if (app.groupCall.active && app.groupCall.screenSharing)
+                app.groupCall.toggleScreenSharePaused()
+        }
+    }
 
     Shortcut {
         sequences: {
@@ -275,6 +285,8 @@ Item {
         onDiscoverRequested: (startMode) => roomsPanel.openDiscover(startMode)
         onGlobalSearchRequested: (query) => messageSearchDialog.openDialog(query)
         onSavedMessagesRequested: savedMessagesPanel.openPanel()
+        onAutomationRequested: automationPanel.openPanel()
+        onScratchpadRequested: scratchpadPanel.openPanel()
         onThreadsRequested: roomsPanel.openThreadsActivity()
         onReturnToRoomRequested: {
             app.thread.close()
@@ -289,6 +301,12 @@ Item {
     }
     SavedMessagesPanel {
         id: savedMessagesPanel
+    }
+    AutomationPanel {
+        id: automationPanel
+    }
+    ScratchpadPanel {
+        id: scratchpadPanel
     }
     Shortcut {
         sequences: {
@@ -815,6 +833,7 @@ Item {
         TimelinePane {
             id: timelinePane
             objectName: "timelinePane"
+            pane: app.primaryPane
             SplitView.fillWidth:  true
             SplitView.minimumWidth: 320
             onNewConversationRequested:

@@ -28,6 +28,7 @@
 #include <QQuickItem>
 #include <QQuickTextDocument>
 #include <QQuickWindow>
+#include <QTextBlock>
 #include <QTextDocument>
 
 #include "app/AppController.h"
@@ -394,6 +395,13 @@ private:
     {
         for (const QChar c : text)
             QTest::keyClick(m_window, c.toLatin1());
+    }
+
+    void typeUnicode(const QString &text)
+    {
+        for (const QChar c : text)
+            QTest::sendKeyEvent(QTest::Click, m_window, Qt::Key_unknown,
+                                QString(c), Qt::NoModifier);
     }
 
     static QRectF paintedSceneRect(QQuickItem *it)
@@ -3248,6 +3256,99 @@ private slots:
         m_controller->setCurrentRoomId(previousRoom);
         QVERIFY2(checked > 50, "too few toolbar buttons were measured");
         QVERIFY2(clipped.isEmpty(), qPrintable(clipped.join(QLatin1Char('\n'))));
+    }
+
+    void mixedDirectionParagraphsKeepTheirOwnDirection_data()
+    {
+        modeColumn();
+    }
+
+    void mixedDirectionParagraphsKeepTheirOwnDirection()
+    {
+        QFETCH(QString, mode);
+        auto *settings = m_controller->findChild<SettingsManager *>();
+        QVERIFY(settings);
+        ModeScope scope{ settings, settings->composerMode(),
+                         m_controller->composer() };
+        auto *editor = editorFor(mode);
+        QVERIFY(editor);
+        auto *quickDoc =
+            editor->property("textDocument").value<QQuickTextDocument *>();
+        QVERIFY(quickDoc);
+        QTextDocument *doc = quickDoc->textDocument();
+        QVERIFY(doc);
+
+        const QString arabic =
+            QString::fromUtf8("\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7");
+        m_controller->composer()->setText(
+            QStringLiteral("Hello world\n\n") + arabic
+            + QStringLiteral(" !room:example.org"));
+        QTRY_VERIFY2(doc->blockCount() >= 2,
+                     "the composer never took the text");
+        QCOMPARE(doc->firstBlock().textDirection(), Qt::LeftToRight);
+        QVERIFY2(doc->lastBlock().textDirection() == Qt::RightToLeft,
+                 qPrintable(QStringLiteral(
+                     "the Arabic paragraph was laid out %1")
+                     .arg(doc->lastBlock().textDirection() == Qt::LeftToRight
+                              ? QStringLiteral("left to right")
+                              : QStringLiteral("in no direction"))));
+        QVERIFY2(doc->lastBlock().text().contains(arabic)
+                     && doc->lastBlock().text().contains(
+                         QStringLiteral("!room:example.org")),
+                 qPrintable(QStringLiteral("the last paragraph became '%1'")
+                                .arg(doc->lastBlock().text())));
+    }
+
+    void undoRemovesTypedMixedDirectionText_data()
+    {
+        modeColumn();
+    }
+
+    void undoRemovesTypedMixedDirectionText()
+    {
+        QFETCH(QString, mode);
+        const QString originalRoom = m_controller->currentRoomId();
+        const auto restoreRoom = qScopeGuard([&] {
+            m_controller->setCurrentRoomId(originalRoom);
+        });
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        auto *settings = m_controller->findChild<SettingsManager *>();
+        QVERIFY(settings);
+        ModeScope scope{ settings, settings->composerMode(),
+                         m_controller->composer() };
+        const bool enterNewline = settings->enterInsertsNewline();
+        const auto restoreEnter =
+            qScopeGuard([&] { settings->setEnterInsertsNewline(enterNewline); });
+        settings->setEnterInsertsNewline(true);
+        auto *editor = editorFor(mode);
+        QVERIFY(editor);
+        auto *quickDoc =
+            editor->property("textDocument").value<QQuickTextDocument *>();
+        QVERIFY(quickDoc);
+        QTextDocument *doc = quickDoc->textDocument();
+        QVERIFY(doc);
+        QTRY_VERIFY(editor->hasActiveFocus());
+
+        typeInto(QStringLiteral("Hello"));
+        QTest::keyClick(m_window, Qt::Key_Return);
+        const QString arabic =
+            QString::fromUtf8("\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7");
+        typeUnicode(arabic);
+        QTRY_VERIFY2(doc->toPlainText().contains(arabic),
+                     "the input never took the Arabic word");
+        QTRY_COMPARE(doc->lastBlock().textDirection(), Qt::RightToLeft);
+
+        bool gone = false;
+        for (int step = 0; step < 20 && !gone; ++step) {
+            QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+            QTest::qWait(40);
+            gone = !doc->toPlainText().contains(arabic);
+        }
+        QVERIFY2(gone, qPrintable(QStringLiteral(
+                     "20 undos left '%1': the direction write is its own undo step")
+                     .arg(doc->toPlainText())));
+        QVERIFY2(doc->isRedoAvailable(),
+                 "an undo left no redo: the direction write cleared the redo stack");
     }
 
 private:

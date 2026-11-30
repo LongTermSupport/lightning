@@ -1371,6 +1371,7 @@ true);
     }
     m_publishedBins.clear();
     m_shareBackups.clear();
+    m_screenVideoCids.clear();
     m_shareKeepAliveTimer.stop();
     for (auto it = m_publishWatch.cbegin(); it != m_publishWatch.cend(); ++it)
         releaseKeepAlive(it->state);
@@ -6103,6 +6104,10 @@ void SfuMediaEngine::publishVideo(const QString &cid, bool screenShare,
         return;
     }
     m_publishedBins.insert(cid, bin);
+    if (screenShare) {
+        m_screenVideoCids.insert(cid);
+        applyScreenShareVideoPause(bin, m_screenShareVideoPaused);
+    }
     if (pipewireFd >= 0)
         m_publishedFds.insert(cid, pipewireFd);
     portalFd.release();
@@ -6749,6 +6754,8 @@ bool SfuMediaEngine::publishShareBackup(const QString &cid, GstElement *primary,
     gst_object_unref(encoder);
     gst_object_unref(rtp);
     m_publishedBins.insert(backupCid, backup);
+    m_screenVideoCids.insert(backupCid);
+    applyScreenShareVideoPause(backup, m_screenShareVideoPaused);
     m_shareBackups.insert(cid, backupCid);
     ++m_publishedMedia;
     gst_element_sync_state_with_parent(backup);
@@ -6936,6 +6943,7 @@ void SfuMediaEngine::unpublish(const QString &cid)
     if (const QString backup = m_shareBackups.take(cid); !backup.isEmpty())
         unpublish(backup);
     m_shareTargets.remove(cid);
+    m_screenVideoCids.remove(cid);
     GstElement *bin = m_publishedBins.take(cid);
     // Its teardown can outlive this engine; a late self-view sample must not reach it.
     if (bin)
@@ -7553,6 +7561,75 @@ void SfuMediaEngine::setShareAudioMuted(bool muted)
             gst_object_unref(valve);
         }
     }
+}
+
+void SfuMediaEngine::applyScreenShareVideoPause(GstElement *bin, bool paused)
+{
+    if (!bin)
+        return;
+    for (const char *name : {"vidvalve", "backupvalve"}) {
+        if (GstElement *valve = gst_bin_get_by_name(GST_BIN(bin), name)) {
+            g_object_set(valve, "drop", paused ? TRUE : FALSE, nullptr);
+            gst_object_unref(valve);
+        }
+    }
+}
+
+void SfuMediaEngine::requestScreenShareKeyframe(GstElement *bin)
+{
+    GstElement *encoder = bin ? gst_bin_get_by_name(GST_BIN(bin), "videoenc")
+                              : nullptr;
+    if (!encoder)
+        return;
+    if (GstPad *src = gst_element_get_static_pad(encoder, "src")) {
+        GstEvent *event = gst_video_event_new_upstream_force_key_unit(
+            GST_CLOCK_TIME_NONE, FALSE, 0);
+        if (event && !gst_pad_send_event(src, event))
+            qCInfo(lcSfuMedia) << "screen share keyframe request was not handled";
+        gst_object_unref(src);
+    }
+    gst_object_unref(encoder);
+}
+
+void SfuMediaEngine::setScreenShareVideoPaused(bool paused)
+{
+    const bool wasPaused = m_screenShareVideoPaused;
+    m_screenShareVideoPaused = paused;
+    if (wasPaused != paused)
+        qCInfo(lcSfuMedia) << "screen share video gate drop=" << paused;
+    for (const QString &cid : std::as_const(m_screenVideoCids)) {
+        GstElement *bin = m_publishedBins.value(cid, nullptr);
+        applyScreenShareVideoPause(bin, paused);
+        if (wasPaused && !paused)
+            requestScreenShareKeyframe(bin);
+    }
+}
+
+bool SfuMediaEngine::shareVideoGateClosedForTest() const
+{
+    GstElement *bin = m_publishedBins.value(m_shareEncoderCid, nullptr);
+    GstElement *valve = bin ? gst_bin_get_by_name(GST_BIN(bin), "vidvalve")
+                            : nullptr;
+    if (!valve)
+        return false;
+    gboolean drop = FALSE;
+    g_object_get(valve, "drop", &drop, nullptr);
+    gst_object_unref(valve);
+    return drop == TRUE;
+}
+
+bool SfuMediaEngine::shareBackupVideoGateClosedForTest() const
+{
+    const QString backupCid = m_shareBackups.value(m_shareEncoderCid);
+    GstElement *bin = m_publishedBins.value(backupCid, nullptr);
+    GstElement *valve = bin ? gst_bin_get_by_name(GST_BIN(bin), "backupvalve")
+                            : nullptr;
+    if (!valve)
+        return false;
+    gboolean drop = FALSE;
+    g_object_get(valve, "drop", &drop, nullptr);
+    gst_object_unref(valve);
+    return drop == TRUE;
 }
 
 void SfuMediaEngine::setMicrophoneGain(int percent)

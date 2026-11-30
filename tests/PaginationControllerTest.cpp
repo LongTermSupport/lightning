@@ -1494,6 +1494,69 @@ private Q_SLOTS:
         QCOMPARE(located.count(), 0);
     }
 
+    void aJumpBeforeTheTimelineIsReadyRunsWhenItArrives()
+    {
+        FakeClient client;
+        TimelineModel model;
+        model.setClient(&client);
+        model.setRoomId(kRoomA);
+        PaginationController controller;
+        controller.setClient(&client);
+        controller.setTimelineModel(&model);
+        controller.setRoomId(kRoomA);
+        QSignalSpy located(&controller, &PaginationController::targetLocated);
+
+        // The room's initial fill has already finished, so nothing but the
+        // jump itself can fetch the target.
+        Q_EMIT client.paginationStateChanged(kRoomA);
+        QCOMPARE(client.loadOlderCalls, 1);
+        client.beginLoading(kRoomA);
+        client.completeBatch(kRoomA, 1, false);
+        client.timelineActive = false;
+
+        const QString targetId = QStringLiteral("$not-loaded-yet:example.org");
+        controller.jumpToEvent(targetId);
+        QVERIFY(controller.navigating());
+        QCOMPARE(client.loadOlderCalls, 1);
+
+        client.timelineActive = true;
+        Q_EMIT client.paginationStateChanged(kRoomA);
+        QCOMPARE(client.loadOlderCalls, 2);
+        client.beginLoading(kRoomA);
+        client.completeEvents(kRoomA, { makeEvent(targetId) }, false);
+
+        QTRY_COMPARE_WITH_TIMEOUT(located.count(), 1, 2000);
+        QCOMPARE(controller.highlightedEventId(), targetId);
+        QCOMPARE(model.rowForStableId(targetId),
+                 located.first().at(0).toInt());
+    }
+
+    void aJumpSurvivesTheTargetRoomsFirstTimelineReset()
+    {
+        FakeClient client;
+        client.timelineActive = false;
+        TimelineModel model;
+        model.setClient(&client);
+        model.setRoomId(kRoomA);
+        PaginationController controller;
+        controller.setClient(&client);
+        controller.setTimelineModel(&model);
+        controller.setRoomId(kRoomA);
+        QSignalSpy located(&controller, &PaginationController::targetLocated);
+
+        const QString targetId = QStringLiteral("$search-hit:example.org");
+        controller.jumpToEvent(targetId);
+        QCOMPARE(client.loadOlderCalls, 0);
+        client.timelines[kRoomA] = { makeEvent(targetId) };
+        client.timelineActive = true;
+        Q_EMIT client.timelineReset(kRoomA);
+
+        QCOMPARE(located.count(), 1);
+        QCOMPARE(controller.highlightedEventId(), targetId);
+        QCOMPARE(model.rowForStableId(targetId),
+                 located.first().at(0).toInt());
+    }
+
     void roomScrollAnchorRestoresEventAndFollowingLatest()
     {
         FakeClient client;

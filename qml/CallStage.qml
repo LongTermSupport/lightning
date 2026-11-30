@@ -694,6 +694,7 @@ Rectangle {
 
                             CallControlButton {
                                 objectName: "callStreamInfoButton"
+                                toggle: true
                                 iconName: "speed"
                                 diameter: 30
                                 glyphSize: 16
@@ -1008,6 +1009,7 @@ Rectangle {
 
                 CallControlButton {
                     objectName: "callFullScreenStreamInfoButton"
+                    toggle: true
                     iconName: "speed"
                     diameter: 36
                     glyphSize: 18

@@ -2691,11 +2691,9 @@ mod tests {
     #[tokio::test]
     async fn cs_livekit_selected_stable_tuple_reaches_the_call_boundary() {
         let url = "wss://selected-tuple.example.org";
-        let transport = |server: &str| LivekitTransport {
-            service_url: url.to_owned(),
-            alias: None,
+        let transport = |server: &str| crate::rtc::RtcTransport::Livekit {
+            url: url.to_owned(),
             server_name: Some(server.to_owned()),
-            kind: crate::rtc::TransportKind::CsLivekit,
         };
         let generation = crate::rtc::ConnectionGeneration { client: 9, call: 1 };
         crate::rtc::record_connection_transport(
@@ -2744,11 +2742,9 @@ mod tests {
         let room = "!room:rejoin";
         let url = "wss://rejoin.example.org";
         let account = Some(("@rejoin:x", "JOIN"));
-        let transport = LivekitTransport {
-            service_url: url.to_owned(),
-            alias: None,
+        let transport = crate::rtc::RtcTransport::Livekit {
+            url: url.to_owned(),
             server_name: Some("rejoin.example.org".to_owned()),
-            kind: crate::rtc::TransportKind::CsLivekit,
         };
         let server = token_server(vec![(CS_STABLE_PATH, TokenReply::ok("join.jwt"))]);
         let base = url::Url::parse(&server.base).unwrap();

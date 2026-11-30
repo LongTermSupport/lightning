@@ -347,7 +347,8 @@ ApplicationWindow {
     Binding {
         target: AppTheme
         property: "reducedMotion"
-        value: app.settings ? app.settings.reducedMotion : false
+        value: app.settings ? (app.settings.reducedMotion
+                              || app.settings.focusMode) : false
     }
     Binding {
         target: app.composer
@@ -553,8 +554,16 @@ ApplicationWindow {
         sourceComponent: SettingsScreen {}
         onLoaded: {
             warm = true
-            if (visible)
+            if (visible) {
+                // The first, asynchronous open makes `visible` true while
+                // item is still null, so onVisibleChanged recorded neither the
+                // return focus nor that the view was shown; record both now,
+                // before this view takes the focus.
+                if (!returnFocusTo)
+                    returnFocusTo = window.lastMainFocus
+                settingsWasShown = true
                 item.forceActiveFocus()
+            }
         }
         property Item returnFocusTo: null
         property bool settingsWasShown: false

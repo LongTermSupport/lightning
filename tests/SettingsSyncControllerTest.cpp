@@ -498,6 +498,113 @@ private Q_SLOTS:
         QVERIFY(settingsOf(w.last()).contains("reducedMotion"));
     }
 
+    void importPreviewNamesScopeRestartAndShortcutConflicts()
+    {
+        Rig r(false);
+        r.settings.setInterfaceZoom(100);
+        QVERIFY(r.shortcuts.setBinding(QStringLiteral("nav.messageSearch"),
+                                       QStringLiteral("Ctrl+Alt+S"))
+                    .isEmpty());
+        QTemporaryDir dir;
+        QFile f(dir.filePath("in.json"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("{\"format\":\"lightning-settings\",\"version\":2,"
+                "\"settings\":{\"interfaceZoom\":125,\"theme\":2,"
+                "\"strictDeviceTrust\":true},"
+                "\"shortcuts\":{\"nav.savedMessages\":\"Ctrl+Alt+S\"}}");
+        f.close();
+        const QVariantMap p = r.sync.previewImport(QUrl::fromLocalFile(f.fileName()));
+        QVERIFY(p.value("ok").toBool());
+        const QVariantList changes = p.value("changes").toList();
+        QCOMPARE(changes.size(), 2);
+        bool sawZoom = false;
+        for (const QVariant &v : changes) {
+            const QVariantMap row = v.toMap();
+            if (row.value("name").toString() != QLatin1String("interfaceZoom"))
+                continue;
+            sawZoom = true;
+            QCOMPARE(row.value("scope").toString(), QStringLiteral("device"));
+            QCOMPARE(row.value("restart").toString(), QStringLiteral("restart"));
+        }
+        QVERIFY(sawZoom);
+        const QVariantList rejected = p.value("rejected").toList();
+        QCOMPARE(rejected.size(), 1);
+        QVERIFY(rejected.first().toMap().value("reason").toString()
+                    .contains(QStringLiteral("device")));
+        const QVariantList conflicts = p.value("shortcutConflicts").toList();
+        QCOMPARE(conflicts.size(), 1);
+        QVERIFY(!conflicts.first().toMap().value("reason").toString().isEmpty());
+        QVERIFY(r.sync.applyImport().value("ok").toBool());
+        QCOMPARE(r.settings.strictDeviceTrust(), false);
+    }
+
+    void aDeviceProfileAppliesOnlyThisDevicesSafeChoices()
+    {
+        Rig r(false);
+        r.settings.setInterfaceZoom(80);
+        r.settings.setSmoothScrolling(false);
+        r.settings.setStrictDeviceTrust(false);
+        r.settings.setLoadPreviewsInEncryptedRooms(false);
+        r.settings.setMessageLayout(3);
+        QString saveError;
+        QVERIFY(QMetaObject::invokeMethod(&r.sync, "saveDeviceProfile",
+                                          Q_RETURN_ARG(QString, saveError),
+                                          Q_ARG(QString, QStringLiteral("Work desk"))));
+        QCOMPARE(saveError, QString());
+        QCOMPARE(r.sync.property("deviceProfiles").toStringList(),
+                 QStringList{QStringLiteral("Work desk")});
+
+        r.settings.setInterfaceZoom(120);
+        r.settings.setSmoothScrolling(true);
+        r.settings.setStrictDeviceTrust(true);
+        r.settings.setLoadPreviewsInEncryptedRooms(true);
+        r.settings.setMessageLayout(0);
+
+        QVariantMap preview;
+        QVERIFY(QMetaObject::invokeMethod(&r.sync, "previewDeviceProfile",
+                                          Q_RETURN_ARG(QVariantMap, preview),
+                                          Q_ARG(QString, QStringLiteral("Work desk"))));
+        QVERIFY2(preview.value("ok").toBool(),
+                 qPrintable(preview.value("error").toString()));
+        bool sawZoom = false;
+        bool sawLayout = false;
+        bool sawPrivacy = false;
+        for (const QVariant &v : preview.value("changes").toList()) {
+            const QVariantMap row = v.toMap();
+            const QString name = row.value("name").toString();
+            if (name == QLatin1String("interfaceZoom")) {
+                sawZoom = true;
+                QCOMPARE(row.value("scope").toString(), QStringLiteral("device"));
+                QCOMPARE(row.value("restart").toString(), QStringLiteral("restart"));
+            }
+            if (name == QLatin1String("messageLayout"))
+                sawLayout = true;
+            if (name == QLatin1String("strictDeviceTrust")
+                || name == QLatin1String("loadPreviewsInEncryptedRooms"))
+                sawPrivacy = true;
+        }
+        QVERIFY(sawZoom);
+        QVERIFY(!sawLayout);
+        QVERIFY(!sawPrivacy);
+
+        QVariantMap applied;
+        QVERIFY(QMetaObject::invokeMethod(&r.sync, "applyDeviceProfile",
+                                          Q_RETURN_ARG(QVariantMap, applied),
+                                          Q_ARG(QString, QStringLiteral("Work desk"))));
+        QVERIFY2(applied.value("ok").toBool(),
+                 qPrintable(applied.value("error").toString()));
+        QCOMPARE(r.settings.interfaceZoom(), 80);
+        QCOMPARE(r.settings.smoothScrolling(), false);
+        QCOMPARE(r.settings.strictDeviceTrust(), true);
+        QCOMPARE(r.settings.loadPreviewsInEncryptedRooms(), true);
+        QCOMPARE(r.settings.messageLayout(), 0);
+        QVERIFY(QMetaObject::invokeMethod(&r.sync, "deleteDeviceProfile",
+                                          Q_RETURN_ARG(bool, sawZoom),
+                                          Q_ARG(QString, QStringLiteral("Work desk"))));
+        QVERIFY(sawZoom);
+        QVERIFY(r.sync.property("deviceProfiles").toStringList().isEmpty());
+    }
+
     void exportWritesAFileThatImportReadsBack()
     {
         Rig r(false);
@@ -619,6 +726,86 @@ private Q_SLOTS:
         QVERIFY(p.value("ok").toBool());
         QVERIFY(p.contains("activeThemeDropped"));
         QVERIFY(!p.value("activeThemeDropped").toBool());
+    }
+
+    void importPreviewShowsScopeAndRestartAndUndoRestoresChoices()
+    {
+        Rig r(false);
+        r.settings.setTextScale(110);
+        r.settings.setInterfaceZoom(110);
+        r.settings.setNotificationSoundVolume(5);
+        QTemporaryDir dir;
+        QFile f(dir.filePath("in.json"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("{\"format\":\"lightning-settings\",\"version\":1,\"settings\":"
+                "{\"textScale\":120,\"interfaceZoom\":130,\"notificationSoundVolume\":80}}");
+        f.close();
+        const QVariantMap p = r.sync.previewImport(QUrl::fromLocalFile(f.fileName()));
+        QVERIFY(p.value("ok").toBool());
+        QVariantMap textScaleRow;
+        QVariantMap zoomRow;
+        QVariantMap volumeRow;
+        const QVariantList changes = p.value("changes").toList();
+        for (const QVariant &v : changes) {
+            const QVariantMap row = v.toMap();
+            if (row.value("name").toString() == QLatin1String("textScale"))
+                textScaleRow = row;
+            else if (row.value("name").toString() == QLatin1String("interfaceZoom"))
+                zoomRow = row;
+            else if (row.value("name").toString() == QLatin1String("notificationSoundVolume"))
+                volumeRow = row;
+        }
+        QVERIFY(!textScaleRow.isEmpty());
+        QVERIFY(!zoomRow.isEmpty());
+        QVERIFY(!volumeRow.isEmpty());
+        QCOMPARE(textScaleRow.value("scope").toString(), QStringLiteral("account"));
+        QCOMPARE(zoomRow.value("scope").toString(), QStringLiteral("device"));
+        QCOMPARE(volumeRow.value("scope").toString(), QStringLiteral("device"));
+        QCOMPARE(textScaleRow.value("restarts").toBool(), false);
+        QCOMPARE(zoomRow.value("restarts").toBool(), true);
+
+        QVERIFY(r.sync.applyImport().value("ok").toBool());
+        QCOMPARE(r.settings.textScale(), 120);
+        QCOMPARE(r.settings.interfaceZoom(), 130);
+        QCOMPARE(r.settings.notificationSoundVolume(), 80);
+        QVERIFY(r.sync.property("canUndoImport").toBool());
+
+        bool undone = false;
+        QVERIFY(QMetaObject::invokeMethod(&r.sync, "undoLastImport",
+                                          Q_RETURN_ARG(bool, undone)));
+        QCOMPARE(undone, true);
+        QCOMPARE(r.settings.textScale(), 110);
+        QCOMPARE(r.settings.interfaceZoom(), 110);
+        QCOMPARE(r.settings.notificationSoundVolume(), 5);
+        QVERIFY(!r.sync.property("canUndoImport").toBool());
+        bool undoAgain = false;
+        QVERIFY(QMetaObject::invokeMethod(&r.sync, "undoLastImport",
+                                          Q_RETURN_ARG(bool, undoAgain)));
+        QVERIFY(!undoAgain);
+    }
+
+    void importUndoRestoresAChangedShortcut()
+    {
+        Rig r(false);
+        const QString action = QStringLiteral("nav.quickSwitcher");
+        const QString before = r.shortcuts.sequenceFor(action);
+        QTemporaryDir dir;
+        QFile f(dir.filePath("in.json"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("{\"format\":\"lightning-settings\",\"version\":1,"
+                "\"settings\":{},\"shortcuts\":{\"nav.quickSwitcher\":\"Ctrl+Alt+K\"}}");
+        f.close();
+        QVERIFY(r.sync.previewImport(QUrl::fromLocalFile(f.fileName())).value("ok").toBool());
+        const QVariantMap applied = r.sync.applyImport();
+        QVERIFY2(applied.value("ok").toBool(), qPrintable(applied.value("error").toString()));
+        QCOMPARE(r.shortcuts.sequenceFor(action), QStringLiteral("Ctrl+Alt+K"));
+
+        bool undone = false;
+        QVERIFY(QMetaObject::invokeMethod(&r.sync, "undoLastImport",
+                                          Q_RETURN_ARG(bool, undone)));
+        QCOMPARE(undone, true);
+        QCOMPARE(r.shortcuts.sequenceFor(action), before);
+        QVERIFY(!r.sync.property("canUndoImport").toBool());
     }
 
     void importPreviewNamesChoicesAndIgnoresUnknownShortcuts()

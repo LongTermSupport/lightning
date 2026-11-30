@@ -18,6 +18,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlContext>
+#include <QQmlExpression>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScopeGuard>
@@ -52,6 +53,7 @@ constexpr const char *kComponents[] = {
     "CreateCardDialog",
     "AddWidgetDialog",
     "MemberProfilePopover",
+    "SpaceColourDialog",
     "CallPipWindow",
     "CallDeviceMenu",
     "CallDeviceSettings",
@@ -93,6 +95,7 @@ constexpr const char *kComponents[] = {
     "CallFormatMenu",
     "LegacyCallVideo",
     "ActivityCenterPanel",
+    "ScratchpadPanel",
     "JumpToDateDialog",
     "WidgetOpenSheet",
     "HomePane",
@@ -152,6 +155,7 @@ constexpr const char *kComponents[] = {
     "CatchUpCard",
     "FollowUpsList",
     "CallAgendaPanel",
+    "AutomationPanel",
 };
 
 struct Excluded { const char *name; const char *why; };
@@ -648,6 +652,39 @@ QtObject {
             QVERIFY2(!warning.contains(QStringLiteral("Binding loop")),
                      qPrintable(component + QStringLiteral(": ") + warning));
         }
+    }
+
+    void aRelaxedPolicyIsNotShownAsStrictEligibility()
+    {
+        AppController controller(AppController::MockBackend);
+        QSignalSpy loginSpy(controller.auth(), &AuthManager::loginSucceeded);
+        controller.auth()->login(QStringLiteral("https://mock.local"),
+                                 QStringLiteral("alice"),
+                                 QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        engine.loadFromModule(QStringLiteral("MatrixClient"),
+                              QStringLiteral("SettingsScreen"));
+        QTRY_VERIFY(!engine.rootObjects().isEmpty());
+        QObject *root = engine.rootObjects().constFirst();
+
+        const auto label = [&](const char *state) {
+            QQmlExpression expr(
+                qmlContext(root), root,
+                QStringLiteral("qsTr(\"Strict trust: %1\").arg("
+                               "sessionFactText(\"policy\", \"")
+                    + QLatin1String(state) + QStringLiteral("\"))"));
+            const QVariant value = expr.evaluate();
+            if (expr.hasError())
+                qWarning("%s", qPrintable(expr.error().toString()));
+            return value.toString();
+        };
+        QCOMPARE(label("not_required"), QStringLiteral("Strict trust: Not required"));
+        QCOMPARE(label("included"), QStringLiteral("Strict trust: Included"));
+        QCOMPARE(label("excluded"), QStringLiteral("Strict trust: Not included"));
+        QCOMPARE(label("unknown"), QStringLiteral("Strict trust: Unknown"));
     }
 
     void theHomePaneResolvesItsGreetingWithoutABindingLoop()

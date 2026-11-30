@@ -764,6 +764,42 @@ private Q_SLOTS:
         QVERIFY(stateFromJson(stateToJson(clean)) == clean);
     }
 
+    void deviceProfilesKeepDisplayChoicesAndNeverPrivacy()
+    {
+        const QStringList names = deviceProfileFieldNames();
+        QVERIFY(names.contains(QStringLiteral("interfaceZoom")));
+        QVERIFY(names.contains(QStringLiteral("smoothScrolling")));
+        QVERIFY(!names.contains(QStringLiteral("messageLayout")));
+        for (const char *blocked : {"strictDeviceTrust", "keepMediaOnDevice",
+                                    "loadPreviewsInEncryptedRooms",
+                                    "notificationPreview",
+                                    "notificationPreviewEncrypted"})
+            QVERIFY2(!names.contains(QLatin1String(blocked)), blocked);
+
+        QVariantMap raw;
+        raw.insert(QStringLiteral("interfaceZoom"), 120);
+        raw.insert(QStringLiteral("messageLayout"), 2);
+        raw.insert(QStringLiteral("strictDeviceTrust"), true);
+        raw.insert(QStringLiteral("notificationPreview"), 2);
+        raw.insert(QStringLiteral("accessToken"), QStringLiteral("syt_x"));
+        QStringList ignored;
+        const QVariantMap clean = sanitizeDeviceProfile(raw, &ignored);
+        QCOMPARE(clean.size(), 1);
+        QCOMPARE(clean.value(QStringLiteral("interfaceZoom")).toInt(), 120);
+        QVERIFY(ignored.contains(QStringLiteral("strictDeviceTrust")));
+        QVERIFY(ignored.contains(QStringLiteral("notificationPreview")));
+        QVERIFY(ignored.contains(QStringLiteral("accessToken")));
+
+        QVERIFY(isProfileNameValid(QStringLiteral("Work desk")));
+        QVERIFY(!isProfileNameValid(QStringLiteral("a/b")));
+        QVERIFY(!isProfileNameValid(QString()));
+        QCOMPARE(restartRequirement(QStringLiteral("interfaceZoom")),
+                 QStringLiteral("restart"));
+        QCOMPARE(restartRequirement(QStringLiteral("theme")), QString());
+        QCOMPARE(scopeFor(QStringLiteral("interfaceZoom")), QStringLiteral("device"));
+        QCOMPARE(scopeFor(QStringLiteral("messageLayout")), QStringLiteral("account"));
+    }
+
 private:
     QTemporaryDir m_configHome;
 };

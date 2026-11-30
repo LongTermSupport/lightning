@@ -32,6 +32,11 @@ public:
 
     void clearMemoryDrafts() { m_memory.clear(); }
 
+    // The same persistence rule save() applies, for callers that must tell
+    // the user a draft is temporary.
+    bool draftPersistsForRoom(const QString &realRoomId) const
+    { return persistAllowed(realRoomId); }
+
     static bool draftIsEmpty(const QVariantMap &draft);
 
 private:

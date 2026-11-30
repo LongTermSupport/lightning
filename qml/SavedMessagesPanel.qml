@@ -135,7 +135,8 @@ Dialog {
                 model: [
                     { value: "", label: qsTr("All") },
                     { value: "text", label: qsTr("Text") },
-                    { value: "media", label: qsTr("Media") }
+                    { value: "media", label: qsTr("Media") },
+                    { value: "links", label: qsTr("Links") }
                 ]
                 current: root.saved ? root.saved.typeFilter : ""
                 onActivated: (value) => {
@@ -421,6 +422,50 @@ Dialog {
                                         savedRow.editing = false
                                     }
                                 }
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: AppTheme.spacing8
+                            visible: (modelData.linkUrl || "").length > 0
+                            Label {
+                                objectName: "savedMessageLinkState"
+                                text: modelData.linkRead
+                                      ? qsTr("Read") : qsTr("Unread")
+                                color: modelData.linkRead
+                                       ? AppTheme.stormTextMuted : AppTheme.link
+                                font.pixelSize: AppTheme.textMeta
+                            }
+                            Label {
+                                text: modelData.linkUrl || ""
+                                textFormat: Text.PlainText
+                                color: AppTheme.stormTextMuted
+                                font.pixelSize: AppTheme.textMeta
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                            AppButton {
+                                objectName: "savedMessageToggleLinkRead"
+                                storm: true
+                                kind: "ghost"
+                                size: "sm"
+                                text: modelData.linkRead
+                                      ? qsTr("Mark unread") : qsTr("Mark read")
+                                Accessible.name: text
+                                onClicked: root.saved.setLinkRead(
+                                               modelData.roomId,
+                                               modelData.eventId,
+                                               !modelData.linkRead)
+                            }
+                            AppButton {
+                                objectName: "savedMessageOpenLink"
+                                storm: true
+                                kind: "ghost"
+                                size: "sm"
+                                text: qsTr("Open link")
+                                Accessible.name: qsTr("Open link in browser")
+                                onClicked: root.saved.openLink(modelData.roomId,
+                                                               modelData.eventId)
                             }
                         }
                     }

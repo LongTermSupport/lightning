@@ -9,6 +9,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QTemporaryDir>
+#include <QScopeGuard>
 #include <QTranslator>
 
 #include "app/AppController.h"
@@ -366,6 +367,42 @@ private slots:
         QVERIFY(content.contains(QStringLiteral("app.openRoom(r.roomId)")));
         QVERIFY(!content.contains(QStringLiteral("acceptInvite")));
         QVERIFY(!content.contains(QStringLiteral("qsTr(\"Files\")")));
+    }
+
+    void commandRowsShowTheUsersActualBinding()
+    {
+        auto *shortcuts = m_controller->shortcuts();
+        const auto restore = qScopeGuard([&] {
+            shortcuts->resetToDefault(QStringLiteral("app.openSettings"));
+        });
+        QCOMPARE(shortcuts->setBinding(QStringLiteral("app.openSettings"),
+                                       QStringLiteral("Ctrl+Alt+O")), QString());
+
+        QMetaObject::invokeMethod(m_root, "openCommand");
+        QTRY_VERIFY(switcher()->property("commandMode").toBool());
+        QTRY_VERIFY(commandCount() > 0);
+
+        int row = -1;
+        const QVariantList rows =
+            switcher()->property("commandRows").value<QVariantList>();
+        for (int i = 0; i < rows.size(); ++i) {
+            const QVariantMap map = rows.at(i).toMap();
+            if (map.value(QStringLiteral("id")).toString()
+                    == QLatin1String("open-settings"))
+                row = i;
+        }
+        QVERIFY2(row >= 0, "the open-settings command row is missing");
+        QCOMPARE(rows.at(row).toMap().value(QStringLiteral("sequence")).toString(),
+                 QStringLiteral("Ctrl+Alt+O"));
+
+        auto *delegate = commandRow(row);
+        QVERIFY2(delegate, "the command row delegate was not created");
+        auto *keys = delegate->findChild<QQuickItem *>(
+            QStringLiteral("commandRowKeys"));
+        QVERIFY2(keys, "the command row shows no key cap");
+        QCOMPARE(keys->property("keys").toString(), QStringLiteral("Ctrl+Alt+O"));
+        QTRY_VERIFY(keys->isVisible());
+        closeSwitcher();
     }
 };
 

@@ -1019,7 +1019,8 @@ private slots:
         const QString rail = withoutComments(read(QStringLiteral("SpacesRail.qml")));
         for (const auto *name : { "railMarkSpaceRead", "railMuteSpace",
                                   "railSpaceInvite", "railSpaceCopyLink",
-                                  "railSpaceShareLink", "railSpaceSettings" }) {
+                                  "railSpaceShareLink", "railSpaceSettings",
+                                  "railSpaceColour", "railSpaceClearColour" }) {
             QVERIFY2(rail.contains(QLatin1String(name)),
                      qPrintable(QStringLiteral("the Space menu lost %1")
                                     .arg(QLatin1String(name))));

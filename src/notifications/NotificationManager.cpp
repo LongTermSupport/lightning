@@ -1077,24 +1077,35 @@ void NotificationManager::showHeldSummary(const QString &key, const Held &held)
     if (held.count == 0)
         return;
     const bool snooze = key.startsWith(QLatin1String("snooze:"));
+    const bool focus = !snooze && key.startsWith(QLatin1String("focus:"));
     QString title;
     if (snooze) {
         title = held.roomName.isEmpty() || held.hideRoom
             ? QCoreApplication::translate("Notifications", "Snooze ended")
             : held.roomName;
+    } else if (focus) {
+        title = QCoreApplication::translate("Notifications",
+                                            "Focus mode ended");
     } else {
         title = QCoreApplication::translate("Notifications",
                                             "Quiet hours ended");
     }
-    QString body = snooze
-        ? QCoreApplication::translate(
-              "Notifications",
-              "%n notification(s) arrived while this conversation was "
-              "snoozed.", nullptr, held.count)
-        : QCoreApplication::translate(
-              "Notifications",
-              "%n notification(s) arrived during quiet hours.", nullptr,
-              held.count);
+    QString body;
+    if (snooze)
+        body = QCoreApplication::translate(
+            "Notifications",
+            "%n notification(s) arrived while this conversation was "
+            "snoozed.", nullptr, held.count);
+    else if (focus)
+        body = QCoreApplication::translate(
+            "Notifications",
+            "%n notification(s) arrived while focus mode was on.", nullptr,
+            held.count);
+    else
+        body = QCoreApplication::translate(
+            "Notifications",
+            "%n notification(s) arrived during quiet hours.", nullptr,
+            held.count);
     if (held.mentions > 0) {
         body += QLatin1Char(' ')
             + QCoreApplication::translate("Notifications",

@@ -221,6 +221,12 @@ SfuCallController::SfuCallController(QObject *parent) : QObject(parent)
     });
     m_joinKeyGraceMs = kJoinKeyGraceMs;
     m_keyClock.start();
+    m_membershipGapRereadTimer.setSingleShot(true);
+    connect(&m_membershipGapRereadTimer, &QTimer::timeout, this,
+            &SfuCallController::retryServerMembershipRead);
+    m_inboundRingGraceTimer.setSingleShot(true);
+    connect(&m_inboundRingGraceTimer, &QTimer::timeout, this,
+            &SfuCallController::onInboundRingGraceTimer);
 
     m_reconnectFirstBackoffMs = kReconnectFirstBackoffMs;
     m_reconnectMaxBackoffMs = kReconnectMaxBackoffMs;
@@ -286,6 +292,12 @@ void SfuCallController::setClient(MatrixClient *client)
     connect(m_client, &MatrixClient::sfuTrackPublished, this,
             [this](const QString &cid, const QString &sid) {
                 m_publishedTrackSids.insert(cid, sid);
+                const bool screen = !m_screenCid.isEmpty()
+                    && (cid == m_screenCid
+                        || cid.startsWith(m_screenCid
+                                          + QLatin1String("-vp8")));
+                if (screen && m_screenSharePaused)
+                    m_client->sfuMuteTrackFor(m_sfuGeneration, 0, sid, true);
                 const bool camera = !cid.isEmpty() && cid == m_cameraCid;
                 qCInfo(lcSfuCall)
                     << "sfu published our track kind="
@@ -597,7 +609,7 @@ void SfuCallController::setScreenCastPortal(ScreenCastPortal *portal)
                 const bool reconnecting = m_state == State::Reconnecting;
                 if (!active() || reconnecting
                     || !startScreenShareWithTarget(static_cast<int>(nodeId), pipewireFd,
-                                                   0, {}, serial)) {
+                                                   0, {}, serial, true)) {
                     qCWarning(lcSfuCall)
                         << "screen share refused after portal grant active="
                         << active() << "reconnecting=" << reconnecting;
@@ -1198,6 +1210,29 @@ QVariantList SfuCallController::windowShareRows(
     return rows;
 }
 
+QString SfuCallController::shareSourceLabel(const QVariantMap &source)
+{
+    const QString name =
+        source.value(QStringLiteral("name")).toString().trimmed();
+    const QString application =
+        source.value(QStringLiteral("application")).toString().trimmed();
+    if (source.value(QStringLiteral("windowHandle")).toULongLong() == 0)
+        return name;
+    if (application.isEmpty())
+        return name;
+    if (name.isEmpty())
+        return application;
+    if (name.contains(application, Qt::CaseInsensitive))
+        return name;
+    return application + QStringLiteral(" — ") + name;
+}
+
+void SfuCallController::setScreenShareSourcesForTest(const QVariantList &rows)
+{
+    m_screenShareSources = rows;
+    Q_EMIT screenShareSourcesChanged();
+}
+
 void SfuCallController::requestScreenShare()
 {
 #ifdef HAVE_LIGHTNING_WEBRTC
@@ -1226,6 +1261,7 @@ void SfuCallController::requestScreenShare()
         stopScreenShare();
         return;
     }
+    m_screenShareSourceLabel.clear();
     qCInfo(lcSfuCall) << "screen share requested";
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     m_screenShareSources.clear();
@@ -1356,8 +1392,11 @@ void SfuCallController::chooseScreenShareSource(int index)
         Q_EMIT callFailed(tr("That display isn't connected any more."));
         return;
     }
+    m_screenShareSourceLabel = shareSourceLabel(chosen);
     if (!startScreenShare(isWindow ? -1 : displayIndex, -1, windowHandle,
                           captureRect)) {
+        m_screenShareSourceLabel.clear();
+        Q_EMIT mediaStateChanged();
         Q_EMIT callFailed(isWindow
                               ? tr("Couldn't start sharing that window.")
                               : tr("Couldn't start sharing that display."));
@@ -1454,6 +1493,7 @@ void SfuCallController::startDemoCall(const QString &roomId,
     m_micMuted = false;
     m_cameraOn = false;
     m_screenSharing = false;
+    clearScreenSharePaused();
     setState(State::Connected);
     Q_EMIT mediaStateChanged();
     Q_EMIT participantsChanged();
@@ -1468,6 +1508,7 @@ void SfuCallController::endDemoCall()
         m_participantModel->applyParticipants({});
     rebuildShareModel();
     m_screenSharing = false;
+    clearScreenSharePaused();
     m_cameraOn = false;
     m_roomId.clear();
     setState(State::Idle);
@@ -1780,6 +1821,7 @@ bool SfuCallController::join(const QString &roomId, bool withVideo)
     m_cameraFellBack = false;
     m_cameraFellBackToPortal = false;
     m_screenSharing = false;
+    clearScreenSharePaused();
     m_handRaised = false;
     m_handReactionId.clear();
     m_handOp = 0;
@@ -1791,6 +1833,7 @@ bool SfuCallController::join(const QString &roomId, bool withVideo)
     m_remoteTrackMuted.clear();
     m_publisherParticipants.clear();
     m_inboundRingKeys.clear();
+    clearIdentityReconciliationState();
     if (!m_blockedStreams.isEmpty()) {
         m_blockedStreams.clear();
         m_blockedStreamReasons.clear();
@@ -2507,6 +2550,8 @@ void SfuCallController::suspendSfuSession()
         qCInfo(lcSfuCall) << "screen share ended by the reconnect (a portal "
                              "share cannot be resumed)";
         m_screenSharing = false;
+        m_screenShareSourceLabel.clear();
+        clearScreenSharePaused();
         shareAudioShareEnded();
         if (m_portal)
             m_portal->cancel();
@@ -2514,6 +2559,7 @@ void SfuCallController::suspendSfuSession()
         clearLocalVideoSurface(SfuMediaEngine::localScreenStreamId());
 #endif
         Q_EMIT mediaStateChanged();
+        Q_EMIT shareAudioStatusChanged();
     }
     if (!m_blockedStreams.isEmpty()) {
         m_blockedStreams.clear();
@@ -2768,12 +2814,16 @@ void SfuCallController::onSfuJoined(const QString &identity,
         applyAudioState();
         publishTracks();
         if (rejoin && m_screenSharing && m_shareSourceReusable) {
+            const bool wasPaused = m_screenSharePaused;
             m_screenSharing = false;
-            if (!startScreenShare(m_shareNodeId, -1, m_shareWindowHandle,
-                                  m_shareCaptureRect)) {
+            if (!startScreenShareWithTarget(m_shareNodeId, -1,
+                                            m_shareWindowHandle,
+                                            m_shareCaptureRect, std::nullopt,
+                                            false, wasPaused)) {
                 qCWarning(lcSfuCall)
                     << "screen share could not be resumed after the "
                        "reconnect";
+                clearScreenSharePaused();
                 Q_EMIT mediaStateChanged();
             }
         }
@@ -3149,6 +3199,7 @@ void SfuCallController::onEngineFailed(const QString &category)
         }
         resetShareAudioLevel();
         Q_EMIT mediaStateChanged();
+        Q_EMIT shareAudioStatusChanged();
         Q_EMIT callFailed(userFacingError(category));
         return;
     }
@@ -3253,10 +3304,14 @@ void SfuCallController::onEnginePublishFailed(const QString &cid,
         noticeCategory = cameraNoticeCategory(category, viaPortal,
                                               m_cameraPortalReportedCamera);
     } else if (cid == m_screenCid) {
-        m_screenSharing = false;
         unpublishTrack(m_screenCid);
-        if (!m_shareAudioCid.isEmpty())
+        if (!m_shareAudioCid.isEmpty()) {
             unpublishTrack(m_shareAudioCid);
+            m_shareAudioCid.clear();
+        }
+        m_screenSharing = false;
+        m_screenShareSourceLabel.clear();
+        clearScreenSharePaused();
         shareAudioShareEnded();
         if (m_portal)
             m_portal->cancel();
@@ -3449,25 +3504,108 @@ void SfuCallController::onMediaKeyReceived(const QString &roomId,
 
 void SfuCallController::pruneDepartedInboundRings()
 {
-    // Without a membership view nobody can be shown to have left.
-    if (!m_rtc || !m_rtc->hasLiveSession(m_roomId) || !m_ringClock.isValid())
+    if (!m_rtc || !m_ringClock.isValid())
         return;
+    reconcileMembershipGapRings();
+    // A live but non-authoritative read cannot show that a peer has left.
+    const bool membershipKnown =
+        m_rtc->authoritativeParticipantCount(m_roomId) >= 0;
+    const auto inSfu = [this](const QString &userId, const QString &deviceId) {
+        const QString direct = userId + QLatin1Char(':') + deviceId;
+        for (const QVariant &row : std::as_const(m_participants)) {
+            const QString identity =
+                row.toMap().value(QStringLiteral("identity")).toString();
+            if (identity.isEmpty())
+                continue;
+            if (identity == direct)
+                return true;
+            const QVariantMap person =
+                m_rtc->participantForIdentity(m_roomId, identity);
+            if (person.value(QStringLiteral("userId")).toString() == userId
+                && person.value(QStringLiteral("deviceId")).toString()
+                    == deviceId) {
+                return true;
+            }
+            QString boundUser;
+            QString boundDevice;
+            if (bindingForIdentity(identity, boundUser, boundDevice)
+                && boundUser == userId && boundDevice == deviceId) {
+                return true;
+            }
+        }
+        return false;
+    };
     const qint64 now = m_ringClock.elapsed();
+    qint64 nextDeadlineMs = -1;
+    bool newGap = false;
     int pruned = 0;
     for (auto it = m_inboundRingKeys.begin(); it != m_inboundRingKeys.end();) {
+        const QString ring = it.key();
+        const bool membershipPresent =
+            !m_rtc->rtcIdentityFor(m_roomId, it->userId, it->deviceId)
+                 .isEmpty();
         // The grace covers a key that arrives before its sender's membership.
-        if (now - it->lastKeyMs < m_inboundRingGraceMs
-            || !m_rtc->rtcIdentityFor(m_roomId, it->userId, it->deviceId)
-                    .isEmpty()) {
+        if (now - it->lastKeyMs < m_inboundRingGraceMs) {
+            if (!membershipPresent && membershipKnown
+                && !inSfu(it->userId, it->deviceId)) {
+                const qint64 deadline = it->lastKeyMs + m_inboundRingGraceMs;
+                if (nextDeadlineMs < 0 || deadline < nextDeadlineMs)
+                    nextDeadlineMs = deadline;
+            }
             ++it;
             continue;
         }
+        if (membershipPresent) {
+            m_membershipGapRings.remove(ring);
+            ++it;
+            continue;
+        }
+        // A membership gap does not prove departure while the SFU still lists
+        // the sender. Ask once per episode; a second call would make
+        // refreshFromServer queue a poked duplicate after the read completes.
+        if (inSfu(it->userId, it->deviceId)) {
+            if (noteMembershipGap(it->userId, it->deviceId))
+                newGap = true;
+            ++it;
+            continue;
+        }
+        // An unknown or incomplete membership view cannot show absence either.
+        if (!membershipKnown) {
+            ++it;
+            continue;
+        }
+        m_membershipGapRings.remove(ring);
         it = m_inboundRingKeys.erase(it);
         ++pruned;
     }
+    if (nextDeadlineMs >= 0) {
+        if (!m_inboundRingGraceTimer.isActive()
+            || nextDeadlineMs < m_inboundRingGraceDeadlineMs) {
+            m_inboundRingGraceDeadlineMs = nextDeadlineMs;
+            m_inboundRingGraceTimer.start(
+                int(qMax<qint64>(nextDeadlineMs - now, 1)));
+        }
+    } else {
+        m_inboundRingGraceTimer.stop();
+        m_inboundRingGraceDeadlineMs = -1;
+    }
+    if (newGap)
+        requestServerMembershipRead();
+    else if (m_membershipGapRings.isEmpty())
+        resetMembershipGapReread();
     if (pruned > 0)
         qCInfo(lcSfuCall) << "media key rings of departed senders retired count="
                           << pruned;
+}
+
+void SfuCallController::onInboundRingGraceTimer()
+{
+    m_inboundRingGraceDeadlineMs = -1;
+    if (m_engine.isNull() || !m_rtc) {
+        pruneDepartedInboundRings();
+        return;
+    }
+    noteParticipantIdentities();
 }
 
 void SfuCallController::replayInboundKeys(SfuMediaEngine *engine) const
@@ -3732,11 +3870,146 @@ QString SfuCallController::mediaKeyRingName(const QString &userId,
     return userId + QChar(0x1f) + deviceId;
 }
 
+bool SfuCallController::bindingForIdentity(const QString &identity,
+                                           QString &userId,
+                                           QString &deviceId) const
+{
+    const auto it = m_sfuIdentityBindings.constFind(identity);
+    if (it == m_sfuIdentityBindings.cend() || it->conflicted)
+        return false;
+    userId = it->userId;
+    deviceId = it->deviceId;
+    return true;
+}
+
+void SfuCallController::rememberSfuIdentityBindings()
+{
+    if (!m_rtc)
+        return;
+    QSet<QString> present;
+    for (const QVariant &row : std::as_const(m_participants)) {
+        const QString identity =
+            row.toMap().value(QStringLiteral("identity")).toString();
+        if (identity.isEmpty())
+            continue;
+        present.insert(identity);
+        const QVariantMap person =
+            m_rtc->participantForIdentity(m_roomId, identity);
+        const QString userId = person.value(QStringLiteral("userId")).toString();
+        const QString deviceId =
+            person.value(QStringLiteral("deviceId")).toString();
+        if (!userId.isEmpty() && !deviceId.isEmpty()) {
+            m_sfuIdentityBindings.insert(
+                identity, SfuIdentityBinding{userId, deviceId, false});
+            continue;
+        }
+        const auto existing = m_sfuIdentityBindings.find(identity);
+        if (existing == m_sfuIdentityBindings.end() || existing->conflicted)
+            continue;
+        // The member device is still in the snapshot but no longer maps to
+        // this identity uniquely: treat it as a conflict, not as absence.
+        if (!m_rtc->rtcIdentityFor(m_roomId, existing->userId,
+                                   existing->deviceId)
+                 .isEmpty()) {
+            existing->conflicted = true;
+        }
+    }
+    for (auto it = m_sfuIdentityBindings.begin();
+         it != m_sfuIdentityBindings.end();) {
+        if (present.contains(it.key()))
+            ++it;
+        else
+            it = m_sfuIdentityBindings.erase(it);
+    }
+}
+
+void SfuCallController::reconcileMembershipGapRings()
+{
+    if (!m_rtc)
+        return;
+    for (auto it = m_membershipGapRings.begin();
+         it != m_membershipGapRings.end();) {
+        const int separator = it->indexOf(QChar(0x1f));
+        if (separator <= 0
+            || !m_rtc->rtcIdentityFor(m_roomId, it->left(separator),
+                                      it->mid(separator + 1)).isEmpty()) {
+            it = m_membershipGapRings.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (m_membershipGapRings.isEmpty())
+        resetMembershipGapReread();
+}
+
+bool SfuCallController::noteMembershipGap(const QString &userId,
+                                          const QString &deviceId)
+{
+    if (!m_rtc)
+        return false;
+    const QString ring = mediaKeyRingName(userId, deviceId);
+    if (ring.isEmpty() || m_membershipGapRings.contains(ring))
+        return false;
+    if (!m_rtc->rtcIdentityFor(m_roomId, userId, deviceId).isEmpty())
+        return false;
+    m_membershipGapRings.insert(ring);
+    return true;
+}
+
+void SfuCallController::requestServerMembershipRead()
+{
+    if (!m_rtc || m_roomId.isEmpty())
+        return;
+    const bool hasGap = !m_membershipGapRings.isEmpty();
+    if (hasGap && m_membershipGapRereadRequested)
+        return;
+    const qint64 remaining =
+        m_rtc->serverReadCooldownRemainingMs(m_roomId);
+    if (remaining > 0) {
+        if (hasGap) {
+            m_membershipGapRereadRequested = true;
+            if (!m_membershipGapRereadTimer.isActive())
+                m_membershipGapRereadTimer.start(int(remaining + 1));
+        }
+        return;
+    }
+    if (hasGap)
+        m_membershipGapRereadRequested = true;
+    m_rtc->refreshFromServer(m_roomId);
+}
+
+void SfuCallController::retryServerMembershipRead()
+{
+    if (m_membershipGapRings.isEmpty()) {
+        resetMembershipGapReread();
+        return;
+    }
+    m_membershipGapRereadRequested = false;
+    requestServerMembershipRead();
+}
+
+void SfuCallController::resetMembershipGapReread()
+{
+    m_membershipGapRereadTimer.stop();
+    m_membershipGapRereadRequested = false;
+}
+
+void SfuCallController::clearIdentityReconciliationState()
+{
+    m_sfuIdentityBindings.clear();
+    m_membershipGapRings.clear();
+    resetMembershipGapReread();
+    m_inboundRingGraceTimer.stop();
+    m_inboundRingGraceDeadlineMs = -1;
+}
+
 void SfuCallController::noteParticipantIdentities()
 {
 #ifdef HAVE_LIGHTNING_WEBRTC
     if (m_engine.isNull() || !m_rtc)
         return;
+    rememberSfuIdentityBindings();
+    pruneDepartedInboundRings();
     QVariantList allRows;
     for (const QVariantMap &row : std::as_const(m_publisherParticipants))
         allRows.append(row);
@@ -3754,10 +4027,24 @@ void SfuCallController::noteParticipantIdentities()
         keyed.insert(it->userId + QLatin1Char(':') + it->deviceId);
         const QString rtcIdentity =
             m_rtc->rtcIdentityFor(m_roomId, it->userId, it->deviceId);
-        if (!rtcIdentity.isEmpty())
-            keyed.insert(rtcIdentity);
+        if (!rtcIdentity.isEmpty()) {
+            const auto conflict =
+                m_sfuIdentityBindings.constFind(rtcIdentity);
+            if (conflict == m_sfuIdentityBindings.cend()
+                || !conflict->conflicted) {
+                keyed.insert(rtcIdentity);
+            }
+        }
+        for (auto binding = m_sfuIdentityBindings.cbegin();
+             binding != m_sfuIdentityBindings.cend(); ++binding) {
+            if (!binding->conflicted && binding->userId == it->userId
+                && binding->deviceId == it->deviceId) {
+                keyed.insert(binding.key());
+            }
+        }
     }
     QHash<SfuMediaEngine *, QSet<QString>> live;
+    bool rereadWanted = false;
     for (const QVariant &row : std::as_const(allRows)) {
         const QVariantMap participant = row.toMap();
         const QString identity =
@@ -3778,22 +4065,72 @@ void SfuCallController::noteParticipantIdentities()
         }
         if (!receiver)
             continue;
+        const QVariantMap person =
+            m_rtc->participantForIdentity(m_roomId, identity);
+        bool conflicted = false;
+        if (person.isEmpty()) {
+            const auto binding = m_sfuIdentityBindings.constFind(identity);
+            if (binding != m_sfuIdentityBindings.cend()) {
+                conflicted = binding->conflicted;
+            } else {
+                for (auto ring = m_inboundRingKeys.cbegin();
+                     ring != m_inboundRingKeys.cend(); ++ring) {
+                    if (ring->userId + QLatin1Char(':') + ring->deviceId
+                            == identity
+                        && !m_rtc->rtcIdentityFor(m_roomId, ring->userId,
+                                                  ring->deviceId)
+                                .isEmpty()) {
+                        conflicted = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (conflicted) {
+            // A conflicting current identity must not use a cached ring or
+            // leave an alias behind for a fresh stream id.
+            keyed.remove(identity);
+            continue;
+        }
         receiver->noteParticipantIdentity(rawSid, identity);
         QSet<QString> &names = live[receiver];
         names.insert(rawSid);
         names.insert(identity);
-        const QVariantMap person =
-            m_rtc->participantForIdentity(m_roomId, identity);
-        const QString name = mediaKeyRingName(
-            person.value(QStringLiteral("userId")).toString(),
-            person.value(QStringLiteral("deviceId")).toString());
+        QString userId = person.value(QStringLiteral("userId")).toString();
+        QString deviceId = person.value(QStringLiteral("deviceId")).toString();
+        if (userId.isEmpty() || deviceId.isEmpty()) {
+            if (!bindingForIdentity(identity, userId, deviceId)) {
+                // A legacy SFU identity is exactly the keyed sender's
+                // user:device, so its ring itself is the association.
+                for (auto ring = m_inboundRingKeys.cbegin();
+                     ring != m_inboundRingKeys.cend(); ++ring) {
+                    if (ring->userId + QLatin1Char(':') + ring->deviceId
+                        == identity) {
+                        userId = ring->userId;
+                        deviceId = ring->deviceId;
+                        break;
+                    }
+                }
+            }
+        }
+        const QString name = mediaKeyRingName(userId, deviceId);
         if (!name.isEmpty()) {
             receiver->noteParticipantIdentity(rawSid, name);
             names.insert(name);
+            if (person.isEmpty()) {
+                if (m_inboundRingKeys.contains(name)) {
+                    if (noteMembershipGap(userId, deviceId))
+                        rereadWanted = true;
+                } else {
+                    rereadWanted = true;
+                }
+            }
             continue;
         }
-        m_rtc->refreshFromServer(m_roomId);
+        rereadWanted = true;
     }
+    if (rereadWanted)
+        requestServerMembershipRead();
     // Stream ids change on every reconnect; without this the aliases of
     // departed streams and senders accumulate for the whole call.
     m_engine->retainReceiveNames(QSet<QString>(keyed).unite(live.value(m_engine.data())));
@@ -3873,7 +4210,7 @@ void SfuCallController::distributeKeyIfNeeded()
                               << "keyWithheld=" << keyWithheld;
         }
         if (sfuPeers > 0 || keyWithheld)
-            m_rtc->refreshFromServer(m_roomId);
+            requestServerMembershipRead();
     } else {
         m_unaddressableLogged = -1;
     }
@@ -4488,6 +4825,7 @@ void SfuCallController::teardown(State finalState, const QString &error)
     m_sfuGeneration = 0;
     m_connectionFocusUrls.clear();
     m_inboundRingKeys.clear();
+    clearIdentityReconciliationState();
     if (m_portal)
         m_portal->cancel();
     m_cameraAwaitingPortal = false;
@@ -4552,7 +4890,10 @@ void SfuCallController::teardown(State finalState, const QString &error)
     m_cameraFellBack = false;
     m_cameraFellBackToPortal = false;
     m_screenSharing = false;
+    m_screenShareSourceLabel.clear();
+    clearScreenSharePaused();
     shareAudioShareEnded();
+    Q_EMIT shareAudioStatusChanged();
     m_handRaised = false;
     m_handReactionId.clear();
     m_handOp = 0;
@@ -4853,7 +5194,8 @@ bool SfuCallController::startScreenShare(int pipewireNodeId, int pipewireFd,
 
 bool SfuCallController::startScreenShareWithTarget(int pipewireNodeId, int pipewireFd,
                                                    quint64 windowHandle, const QRect &captureRect,
-                                                   std::optional<quint64> serial)
+                                                   std::optional<quint64> serial, bool viaPortal,
+                                                   bool paused)
 {
 #ifdef HAVE_LIGHTNING_WEBRTC
     if (!active() || m_engine.isNull() || !m_client)
@@ -4874,6 +5216,37 @@ bool SfuCallController::startScreenShareWithTarget(int pipewireNodeId, int pipew
     m_shareNodeId = pipewireNodeId;
     m_shareWindowHandle = windowHandle;
     m_shareCaptureRect = captureRect;
+    m_screenSharePaused = paused;
+    m_shareBoundary.clear();
+    m_sharePointerIncluded = false;
+#if defined(Q_OS_WIN)
+    m_shareBoundary = windowHandle != 0 ? QStringLiteral("window")
+                                        : QStringLiteral("display");
+    m_sharePointerIncluded = windowHandle == 0;
+#elif defined(Q_OS_MACOS)
+    // avfvideosrc draws the pointer into the screen capture.
+    m_shareBoundary = QStringLiteral("display");
+    m_sharePointerIncluded = true;
+#else
+    if (viaPortal && m_portal) {
+        const uint type = m_portal->sourceType();
+        if (type == static_cast<uint>(ScreenCastPortal::Monitor))
+            m_shareBoundary = QStringLiteral("display");
+        else if (type == static_cast<uint>(ScreenCastPortal::Window))
+            m_shareBoundary = QStringLiteral("window");
+        // Hidden and metadata cursor modes keep the pointer out of the picture.
+        m_sharePointerIncluded =
+            m_portal->cursorMode()
+            == static_cast<uint>(ScreenCastPortal::EmbeddedCursor);
+    } else if (windowHandle != 0) {
+        m_shareBoundary = QStringLiteral("window");
+    } else {
+        // A display rectangle uses show-pointer=true; a bare PipeWire node does not.
+        m_shareBoundary = captureRect.isValid() || pipewireNodeId >= 0
+            ? QStringLiteral("display") : QString();
+        m_sharePointerIncluded = captureRect.isValid();
+    }
+#endif
     const QString cid = QUuid::createUuid().toString(QUuid::WithoutBraces);
     qCInfo(lcSfuCall) << "screen share publishing node=" << pipewireNodeId
                       << "window=" << (windowHandle != 0)
@@ -4889,6 +5262,7 @@ bool SfuCallController::startScreenShareWithTarget(int pipewireNodeId, int pipew
     m_screenCid = cid;
     m_publishedTrackIds.append(cid);
     m_screenSharing = true;
+    Q_EMIT shareAudioStatusChanged();
     const auto declaration = connect(m_engine, &SfuMediaEngine::shareTrackReady,
         this, [this, cid, shareW, shareH](const QString &readyCid,
                                        const QString &backupCid) {
@@ -4901,6 +5275,7 @@ bool SfuCallController::startScreenShareWithTarget(int pipewireNodeId, int pipew
                 m_client->sfuAddShareWithBackupFor(m_sfuGeneration, cid,
                     backupCid, shareW, shareH, m_roomEncrypted);
         });
+    m_engine->setScreenShareVideoPaused(m_screenSharePaused);
     m_engine->publishVideo(cid,true, pipewireNodeId,
                            pipewireFd, windowHandle, captureRect, serial);
     disconnect(declaration);
@@ -4924,7 +5299,7 @@ void SfuCallController::publishShareAudioTrack()
     if (!m_screenSharing || !m_shareAudioCid.isEmpty() || m_engine.isNull()
         || !m_client || !sfuSessionLive())
         return;
-    if (m_shareAudioMode == 0 || !SfuMediaEngine::shareAudioAvailable())
+    if (m_shareAudioMode == 0 || !shareAudioSupported())
         return;
     if (m_shareAudioMode == 2 && !shareAudioCanChooseApps())
         return;
@@ -4946,7 +5321,7 @@ void SfuCallController::publishShareAudioTrack()
 0, 0, 0,
 true, m_roomEncrypted);
     resetShareAudioLevel();
-    m_engine->setShareAudioMuted(m_shareAudioMuted);
+    applyShareAudioMuteState();
     m_engine->publishShareAudio(audioCid, selection);
     Q_EMIT shareAudioStatusChanged();
 #endif
@@ -4964,7 +5339,7 @@ void SfuCallController::applyShareAudioToRunningShare()
     selection.keys = m_shareAudioApps;
     if (!selection.capturesAnything()
         || (m_shareAudioMode == 2 && !shareAudioCanChooseApps())
-        || !SfuMediaEngine::shareAudioAvailable()) {
+        || !shareAudioSupported()) {
         if (!m_shareAudioCid.isEmpty()) {
             qCInfo(lcSfuCall) << "screen share audio withdrawn mid-share";
             unpublishTrack(m_shareAudioCid);
@@ -5001,16 +5376,21 @@ void SfuCallController::resetShareAudioLevel()
         Q_EMIT shareAudioStatusChanged();
 }
 
+void SfuCallController::applyShareAudioMuteState()
+{
+#ifdef HAVE_LIGHTNING_WEBRTC
+    if (!m_engine.isNull())
+        m_engine->setShareAudioMuted(m_shareAudioMuted || m_screenSharePaused);
+#endif
+}
+
 void SfuCallController::setShareAudioMuted(bool muted)
 {
     if (m_shareAudioMuted == muted)
         return;
     m_shareAudioMuted = muted;
     qCInfo(lcSfuCall) << "screen share audio muted=" << muted;
-#ifdef HAVE_LIGHTNING_WEBRTC
-    if (!m_engine.isNull())
-        m_engine->setShareAudioMuted(muted);
-#endif
+    applyShareAudioMuteState();
     Q_EMIT mediaStateChanged();
     Q_EMIT shareAudioStatusChanged();
 }
@@ -5031,6 +5411,7 @@ void SfuCallController::shareAudioShareEnded()
                                 m_shareAudioRestoreApps);
     }
     updateShareAudioAppsPolling();
+    Q_EMIT shareAudioStatusChanged();
 }
 
 void SfuCallController::restoreShareAudioChoiceAfterShare(
@@ -5311,6 +5692,12 @@ QVariantList SfuCallController::shareAudioApplications() const
     return m_shareAudioApplications;
 }
 
+bool SfuCallController::shareAudioLive() const
+{
+    return m_screenSharing && !m_shareAudioCid.isEmpty()
+        && m_shareAudioReportLive && !m_shareAudioMuted;
+}
+
 QString SfuCallController::shareAudioStatus() const
 {
     ShareAudioStatusInput in;
@@ -5412,18 +5799,79 @@ bool SfuCallController::screenShareStarting() const
     return !m_screenSharing && m_portal && m_portal->busy();
 }
 
+bool SfuCallController::screenSharePointerVisible() const
+{
+    return m_screenSharing && m_sharePointerIncluded;
+}
+
+QString SfuCallController::screenShareBoundary() const
+{
+    return m_screenSharing ? m_shareBoundary : QString();
+}
+
+void SfuCallController::applyScreenSharePauseToTrack()
+{
+#ifdef HAVE_LIGHTNING_WEBRTC
+    if (!m_client || m_screenCid.isEmpty())
+        return;
+    for (auto it = m_publishedTrackSids.cbegin();
+         it != m_publishedTrackSids.cend(); ++it) {
+        if (it.key() != m_screenCid
+            && !it.key().startsWith(m_screenCid + QLatin1String("-vp8")))
+            continue;
+        m_client->sfuMuteTrackFor(m_sfuGeneration, 0, it.value(),
+                                  m_screenSharePaused);
+    }
+#endif
+}
+
+void SfuCallController::clearScreenSharePaused()
+{
+    m_screenSharePaused = false;
+#ifdef HAVE_LIGHTNING_WEBRTC
+    if (!m_engine.isNull())
+        m_engine->setScreenShareVideoPaused(false);
+#endif
+}
+
+void SfuCallController::setScreenSharePaused(bool paused)
+{
+    if (!m_screenSharing) {
+        clearScreenSharePaused();
+        return;
+    }
+    if (m_screenSharePaused == paused)
+        return;
+    m_screenSharePaused = paused;
+    qCInfo(lcSfuCall) << "screen share paused=" << paused;
+#ifdef HAVE_LIGHTNING_WEBRTC
+    if (!m_engine.isNull())
+        m_engine->setScreenShareVideoPaused(paused);
+#endif
+    applyScreenSharePauseToTrack();
+    applyShareAudioMuteState();
+    Q_EMIT mediaStateChanged();
+}
+
+void SfuCallController::toggleScreenSharePaused()
+{
+    setScreenSharePaused(!m_screenSharePaused);
+}
+
 void SfuCallController::stopScreenShare()
 {
 #ifdef HAVE_LIGHTNING_WEBRTC
     withdrawNotice(std::exchange(m_shareNotice, {}));
     if (screenShareStarting()) {
         qCInfo(lcSfuCall) << "screen share start cancelled";
+        m_screenShareSourceLabel.clear();
         m_portal->cancel();
         Q_EMIT mediaStateChanged();
         return;
     }
     if (!m_screenSharing || m_engine.isNull()) {
         qCInfo(lcSfuCall) << "screen share stop: nothing is being shared";
+        m_screenShareSourceLabel.clear();
         Q_EMIT mediaStateChanged();
         return;
     }
@@ -5433,12 +5881,15 @@ void SfuCallController::stopScreenShare()
         m_shareAudioCid.clear();
     }
     m_screenSharing = false;
+    m_screenShareSourceLabel.clear();
+    clearScreenSharePaused();
     shareAudioShareEnded();
     if (m_portal)
         m_portal->cancel();
     clearLocalVideoSurface(SfuMediaEngine::localScreenStreamId());
     applyVideoState();
     Q_EMIT mediaStateChanged();
+    Q_EMIT shareAudioStatusChanged();
 #endif
 }
 
