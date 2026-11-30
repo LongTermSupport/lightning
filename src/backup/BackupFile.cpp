@@ -72,7 +72,7 @@ bool privateDirectory(const QString &path)
 void syncParent(const QString &path)
 {
 #ifdef Q_OS_UNIX
-    const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_DIRECTORY);
+    const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY);
     if (fd >= 0) {
         ::fsync(fd);
         ::close(fd);
