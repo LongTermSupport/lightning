@@ -33,10 +33,10 @@ inline QList<uint> scalars(const QString &text)
 
 inline void appendScalar(QString &out, uint codePoint)
 {
-    if (codePoint > 0xFFFF) {
-        const uint v = codePoint - 0x10000;
-        out.append(QChar(QChar::highSurrogate(v)));
-        out.append(QChar(QChar::lowSurrogate(v)));
+    // QChar's surrogate helpers take the full code point, not the offset.
+    if (QChar::requiresSurrogates(codePoint)) {
+        out.append(QChar(QChar::highSurrogate(codePoint)));
+        out.append(QChar(QChar::lowSurrogate(codePoint)));
     } else {
         out.append(QChar(ushort(codePoint)));
     }
