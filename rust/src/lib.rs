@@ -3585,12 +3585,18 @@ pub unsafe extern "C" fn mx_rust_recover_from_backup(
                 || timelines.lifecycle_current(lifecycle),
             ) {
                 Ok(marker) => marker,
-                Err(recovery::ClaimError::Stale) => return,
-                Err(recovery::ClaimError::Io(_)) => {
-                    enqueue_recover_start_failure(
-                        &events, &client, lifecycle, verified_before,
+                Err(error) => {
+                    if recovery::recover_claim_failure_category(
+                        &error,
+                        timelines.lifecycle_current(lifecycle),
                     )
-                    .await;
+                    .is_some()
+                    {
+                        enqueue_recover_start_failure(
+                            &events, &client, lifecycle, verified_before,
+                        )
+                        .await;
+                    }
                     return;
                 }
             };
@@ -3602,7 +3608,8 @@ pub unsafe extern "C" fn mx_rust_recover_from_backup(
                 return;
             }
             if !timelines.lifecycle_current(lifecycle) {
-                marker.finish();
+                // Leave the claimed record for the next start to reconcile
+                // instead of deleting an interruption record on retirement.
                 return;
             }
 

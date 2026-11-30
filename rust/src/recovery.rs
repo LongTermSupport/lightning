@@ -96,6 +96,21 @@ fn classify_sdk_error(err: &matrix_sdk::Error) -> &'static str {
     }
 }
 
+/// Category for the start-failure event after a refused claim. `None` keeps
+/// the operation silent because the lifecycle that started it is gone.
+pub(crate) fn recover_claim_failure_category(
+    error: &ClaimError,
+    lifecycle_current: bool,
+) -> Option<&'static str> {
+    if !lifecycle_current {
+        return None;
+    }
+    match error {
+        ClaimError::Stale => None,
+        ClaimError::Busy | ClaimError::Io(_) => Some("local_storage_unavailable"),
+    }
+}
+
 /// Recover errors raised while parsing the key or reading secret storage,
 /// before any secret is imported. Every other category may follow an import.
 pub(crate) fn recover_failed_before_import(category: &str) -> bool {
@@ -374,9 +389,11 @@ fn sync_parent(path: &Path) {
 
 #[derive(Debug)]
 pub(crate) enum ClaimError {
-    /// The lifecycle retired or another attempt replaced the marker after the
-    /// preflight snapshot was taken.
+    /// The lifecycle retired while the preflight was running; stay silent.
     Stale,
+    /// Another attempt owns the marker or is already in flight; the lifecycle
+    /// is still current, so the caller must settle the visible operation.
+    Busy,
     Io(io::Error),
 }
 
@@ -397,6 +414,7 @@ impl SetupMarker {
         Self::begin_claimed(store, action, pre, &expected, || true).map_err(|err| match err {
             ClaimError::Io(err) => err,
             ClaimError::Stale => io::Error::new(io::ErrorKind::Other, "marker changed"),
+            ClaimError::Busy => io::Error::new(io::ErrorKind::Other, "marker busy"),
         })
     }
 
@@ -421,8 +439,11 @@ impl SetupMarker {
                 "marker lock poisoned",
             ))
         })?;
-        if !still_current() || setup_in_flight(store) || read_marker(store) != *expected {
+        if !still_current() {
             return Err(ClaimError::Stale);
+        }
+        if setup_in_flight(store) || read_marker(store) != *expected {
+            return Err(ClaimError::Busy);
         }
         let record = SetupRecord {
             v: MARKER_VERSION,
@@ -2036,6 +2057,66 @@ mod tests {
             Some(SetupPhase::Prepared),
             "the stale preflight must not record a started mutation"
         );
+        drop(current);
+        acknowledge_interrupted_setup(&store);
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn a_busy_claim_reports_a_failure_and_leaves_the_newer_marker() {
+        let store = test_store("recover-busy");
+        let expected = MarkerState::Absent;
+        let current = SetupMarker::begin(
+            &store,
+            SetupAction::Recover,
+            RecoveryFacts::unknown(),
+        )
+        .unwrap();
+        let current_attempt = current.attempt();
+        let before = marker_bytes(&store);
+
+        let rewritten = SetupMarker::begin_claimed(
+            &store,
+            SetupAction::Recover,
+            RecoveryFacts::unknown(),
+            &expected,
+            || true,
+        );
+        assert!(
+            matches!(rewritten, Err(ClaimError::Busy)),
+            "a marker rewritten after the preflight snapshot is Busy, not Stale"
+        );
+
+        let expected_current = read_marker(&store);
+        let in_flight = SetupMarker::begin_claimed(
+            &store,
+            SetupAction::Recover,
+            RecoveryFacts::unknown(),
+            &expected_current,
+            || true,
+        );
+        assert!(
+            matches!(in_flight, Err(ClaimError::Busy)),
+            "a claim while another attempt is in flight is Busy"
+        );
+
+        assert_eq!(
+            recover_claim_failure_category(&ClaimError::Busy, true),
+            Some("local_storage_unavailable"),
+            "a live lifecycle must settle the visible Recovery key operation"
+        );
+        assert_eq!(
+            recover_claim_failure_category(&ClaimError::Busy, false),
+            None,
+            "a retired lifecycle stays silent"
+        );
+        assert_eq!(
+            recover_claim_failure_category(&ClaimError::Stale, true),
+            None
+        );
+        assert_eq!(marker_bytes(&store), before);
+        assert_eq!(marker_attempt(&read_marker(&store)), current_attempt);
+        assert_eq!(phase_on_disk(&store), Some(SetupPhase::Prepared));
         drop(current);
         acknowledge_interrupted_setup(&store);
         let _ = std::fs::remove_dir_all(&store);
