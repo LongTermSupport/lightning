@@ -593,7 +593,6 @@ AppController::AppController(Backend backend, bool screenshotDemo,
 #endif
     m_portableBackup->setImporter(m_portableKeyImporter.get());
     m_recoveryBundleExport = std::make_unique<RecoveryBundleExportController>(this);
-    m_recoveryBundleExport->setKeyExport(m_roomKeyExport.get());
     m_recoveryBundleExport->setSettings(m_settings.get());
     connect(m_accounts.get(), &AccountManager::activeUserIdChanged, this,
             [this] {
@@ -2439,6 +2438,7 @@ true, ringSeconds, acceptOffered,
     m_uia->setClient(m_client.get());
     m_passwordChange->setClient(m_client.get());
     m_roomKeyExport->setClient(m_client.get());
+    m_recoveryBundleExport->setClient(m_client.get());
     m_roomExport->setClient(m_client.get());
     m_offlinePacks->setClient(m_client.get());
     m_moderation->setClient(m_client.get());

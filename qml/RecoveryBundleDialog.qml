@@ -8,6 +8,9 @@ AppDialog {
     objectName: "recoveryBundleDialog"
     parent: Overlay.overlay
     width: Math.min(620, parent ? parent.width - AppTheme.spacing24 * 2 : 620)
+    height: Math.min(implicitHeight,
+                     parent ? parent.height - AppTheme.spacing24 * 2
+                            : implicitHeight)
     title: root.mode === "export" ? qsTr("Back up this account")
                                   : qsTr("Restore recovery bundle")
 
@@ -23,6 +26,7 @@ AppDialog {
     property var selectedRooms: []
     property bool includeSettings: true
     property bool previewShown: false
+    property bool replaceConsent: false
     property url target
     property string fileError: ""
     property bool restorePreviewReady: false
@@ -35,14 +39,18 @@ AppDialog {
         if (restorePath.toString().length > 0)
             chooseRestoreFile(restorePath)
     }
+    onTargetChanged: {
+        root.replaceConsent = false
+        root.previewShown = false
+    }
 
     readonly property bool selectedEmpty: !allRooms && selectedRooms.length === 0
     readonly property string problem: bundle
         ? bundle.localProblem(passphraseField.text, confirmField.text) : "unavailable"
     readonly property bool passphraseReady: problem.length === 0
     readonly property bool targetReady: target.toString().length > 0
-    readonly property bool overwriteNeeded: bundle && targetReady
-                                            && bundle.targetExists(target)
+    readonly property bool needsReplace: bundle !== null
+                                         && bundle.state === "needs_overwrite"
     readonly property bool exportReady: bundle !== null && bundle.available
                                         && !bundle.busy && targetReady
                                         && previewShown && passphraseReady
@@ -51,6 +59,15 @@ AppDialog {
                                         && (restoreRoomKeys || restorePortableSettings)
                                         && (restoreRoomKeys
                                             ? restorePassphrase.text.length > 0 : true)
+
+    function settingValue(v) {
+        if (v === true) return qsTr("on")
+        if (v === false) return qsTr("off")
+        if (v === undefined || v === null) return qsTr("not set")
+        if (Array.isArray(v)) return v.length > 0 ? v.join(", ") : qsTr("none")
+        var text = String(v)
+        return text.length > 0 ? text : qsTr("none")
+    }
 
     function wipe() {
         passphraseField.text = ""
@@ -63,6 +80,7 @@ AppDialog {
         selectedRooms = []
         includeSettings = true
         previewShown = false
+        replaceConsent = false
         target = ""
         fileError = ""
         restorePreviewReady = false
@@ -133,10 +151,19 @@ AppDialog {
     function startExport() {
         if (!exportReady)
             return
+        var consent = replaceConsent
         bundle.start(target, passphraseField.text, confirmField.text,
                      allRooms ? "all" : "selected", selectedRoomIds(),
-                     includeSettings, overwriteNeeded)
+                     includeSettings, consent)
+        replaceConsent = false
         wipe()
+    }
+
+    function replaceExisting() {
+        if (!needsReplace || !exportReady)
+            return
+        replaceConsent = true
+        startExport()
     }
 
     function chooseRestoreFile(url) {
@@ -183,7 +210,39 @@ AppDialog {
         }
     }
 
-    contentItem: ColumnLayout {
+    function ensureVisible(item) {
+        var flick = scroller.contentItem
+        if (!item || !flick || !flick.contentHeight)
+            return
+        for (var p = item; p && p !== bodyColumn; p = p.parent) {}
+        if (!p)
+            return
+        var top = item.mapToItem(bodyColumn, 0, 0).y
+        var bottom = top + item.height
+        var y = flick.contentY
+        if (top < y)
+            y = top
+        else if (bottom > y + flick.height)
+            y = bottom - flick.height
+        flick.contentY = Math.max(0, Math.min(y, flick.contentHeight - flick.height))
+    }
+    Connections {
+        target: scroller.Window.window
+        function onActiveFocusItemChanged() {
+            root.ensureVisible(scroller.Window.window.activeFocusItem)
+        }
+    }
+
+    contentItem: ScrollView {
+        id: scroller
+        objectName: "recoveryBundleScroller"
+        contentWidth: availableWidth
+        implicitHeight: bodyColumn.implicitHeight
+        clip: true
+
+    ColumnLayout {
+        id: bodyColumn
+        width: scroller.availableWidth
         spacing: AppTheme.spacing12
 
         Label {
@@ -435,16 +494,17 @@ AppDialog {
                                      ? qsTr(" and your portable settings") : "")
                 }
                 Label {
-                    objectName: "recoveryBundleOverwriteWarning"
+                    objectName: "recoveryBundleReplaceWarning"
                     Layout.fillWidth: true
-                    visible: root.overwriteNeeded
+                    visible: root.needsReplace
                     wrapMode: Text.WordWrap
                     textFormat: Text.PlainText
                     color: AppTheme.stormDanger
                     font.pixelSize: AppTheme.textMeta
-                    text: qsTr("A file with that name already exists. Creating the "
-                               + "bundle replaces it. The existing file stays "
-                               + "untouched until the new bundle is complete.")
+                    text: qsTr("A file with that name already exists and was left "
+                               + "untouched. Replacing it overwrites \"%1\" only "
+                               + "after you confirm here.")
+                          .arg(root.target.toString().split('/').pop())
                     Accessible.name: text
                 }
                 AppButton {
@@ -452,13 +512,24 @@ AppDialog {
                     storm: true
                     kind: "primary"
                     Layout.alignment: Qt.AlignLeft
-                    text: root.overwriteNeeded ? qsTr("Replace and save")
-                                               : qsTr("Create bundle")
+                    visible: !root.needsReplace
+                    text: qsTr("Create bundle")
                     enabled: root.exportReady
                     Accessible.description: !root.exportReady
                         ? qsTr("Preview the bundle and choose a destination first.")
                         : ""
                     onClicked: root.startExport()
+                }
+                AppButton {
+                    objectName: "recoveryBundleReplaceButton"
+                    storm: true
+                    kind: "dangerPrimary"
+                    Layout.alignment: Qt.AlignLeft
+                    visible: root.needsReplace
+                    text: qsTr("Replace existing file")
+                    enabled: root.exportReady && !root.replaceConsent
+                    Accessible.description: qsTr("Replace the existing file at the chosen destination.")
+                    onClicked: root.replaceExisting()
                 }
             }
         }
@@ -538,6 +609,33 @@ AppDialog {
                                  root.restore.settingChanges
                                  ? root.restore.settingChanges.length : 0)
                           : ""
+                    Accessible.name: text
+                }
+                ListView {
+                    objectName: "recoveryBundleSettingChanges"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(contentHeight, 180)
+                    visible: root.restore && root.restore.bundleHasSettings
+                             && (root.restore.settingChanges
+                                 ? root.restore.settingChanges.length : 0) > 0
+                    clip: true
+                    model: root.restore ? root.restore.settingChanges : []
+                    ScrollBar.vertical: AppScrollBar {}
+                    delegate: Label {
+                        required property var modelData
+                        objectName: "recoveryBundleSettingChange"
+                        width: ListView.view.width
+                        wrapMode: Text.WordWrap
+                        textFormat: Text.PlainText
+                        color: AppTheme.stormText
+                        font.pixelSize: AppTheme.textMeta
+                        text: qsTr("%1 · %2: %3 → %4")
+                              .arg(modelData.group ? modelData.group : "")
+                              .arg(modelData.name)
+                              .arg(root.settingValue(modelData.from))
+                              .arg(root.settingValue(modelData.to))
+                        Accessible.name: text
+                    }
                 }
                 SettingsCheckBox {
                     objectName: "recoveryBundleRestoreKeys"
@@ -696,6 +794,7 @@ AppDialog {
             }
         }
     }
+    }
 
     NativeFileDialog {
         id: saveDialog
@@ -710,6 +809,7 @@ AppDialog {
         nameFilters: [ qsTr("Recovery bundle (*.zip)"), qsTr("All files (*)") ]
         onAccepted: {
             root.target = selectedFile
+            root.replaceConsent = false
             root.previewShown = true
         }
     }

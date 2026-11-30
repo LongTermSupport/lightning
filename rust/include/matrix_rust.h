@@ -552,6 +552,20 @@ char *mx_rust_export_room_keys_scoped(void *client,
                                       const char *room_ids_json,
                                       unsigned long long op_id);
 
+/* Strict backup variants: the export is written only into a private sibling
+ * staging file and atomically renamed; a staging failure is reported and the
+ * destination is never opened directly. Correlation, scope and file format
+ * match the ordinary entry points. */
+char *mx_rust_export_room_keys_strict(void *client,
+                                      const char *file_path,
+                                      const char *passphrase,
+                                      unsigned long long op_id);
+char *mx_rust_export_room_keys_scoped_strict(void *client,
+                                             const char *file_path,
+                                             const char *passphrase,
+                                             const char *room_ids_json,
+                                             unsigned long long op_id);
+
 /*
  * Live SDK timeline (v0.5.7). Rust owns a persistent matrix-sdk-ui Timeline
  * for the currently open room (single active subscription). All functions

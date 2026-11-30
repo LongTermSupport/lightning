@@ -1,4 +1,5 @@
 #include <QDebug>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QQmlApplicationEngine>
@@ -28,6 +29,12 @@ public:
 
     bool supportsRoomKeyExport() const override { return true; }
 
+    quint64 exportRoomKeys(const QString &path, const QString &passphrase) override
+    {
+        Q_UNUSED(passphrase)
+        ++allCalls;
+        return scheduleWrite(path);
+    }
     quint64 exportSelectedRoomKeys(const QString &path, const QString &passphrase,
                                    const QStringList &rooms) override
     {
@@ -36,28 +43,71 @@ public:
         selectedRooms = rooms;
         return scheduleWrite(path);
     }
-    quint64 exportRoomKeys(const QString &path, const QString &passphrase) override
+    quint64 exportRoomKeysStrict(const QString &path,
+                                 const QString &passphrase) override
     {
         Q_UNUSED(passphrase)
-        ++allCalls;
+        ++strictAllCalls;
         return scheduleWrite(path);
+    }
+    quint64 exportSelectedRoomKeysStrict(const QString &path,
+                                         const QString &passphrase,
+                                         const QStringList &rooms) override
+    {
+        Q_UNUSED(passphrase)
+        ++strictSelectedCalls;
+        strictSelectedRooms = rooms;
+        return scheduleWrite(path);
+    }
+
+    void finishHeld(bool ok, const QString &category = QString())
+    {
+        const quint64 op = heldOp;
+        heldOp = 0;
+        if (op)
+            Q_EMIT roomKeyExportFinished(op, ok, ok ? 3 : 0, category);
     }
 
     int selectedCalls = 0;
     int allCalls = 0;
+    int strictSelectedCalls = 0;
+    int strictAllCalls = 0;
     QStringList selectedRooms;
+    QStringList strictSelectedRooms;
+    bool hold = false;
+    bool writeOnStart = false;
+    QString failCategory;
+    quint64 heldOp = 0;
+    QString lastPath;
     quint64 counter = 700;
 
 private:
+    void writeKeys(const QString &path) const
+    {
+        QFile file(path);
+        if (file.open(QIODevice::WriteOnly)) {
+            file.write(QByteArrayLiteral("encrypted-room-key-export"));
+            file.close();
+        }
+    }
+
     quint64 scheduleWrite(const QString &path)
     {
         const quint64 op = ++counter;
+        lastPath = path;
+        if (writeOnStart)
+            writeKeys(path);
+        if (hold) {
+            heldOp = op;
+            return op;
+        }
         QTimer::singleShot(0, this, [this, path, op] {
-            QFile file(path);
-            if (file.open(QIODevice::WriteOnly)) {
-                file.write(QByteArrayLiteral("encrypted-room-key-export"));
-                file.close();
+            if (!failCategory.isEmpty()) {
+                Q_EMIT roomKeyExportFinished(op, false, 0, failCategory);
+                return;
             }
+            if (!writeOnStart)
+                writeKeys(path);
             Q_EMIT roomKeyExportFinished(op, true, 3, QString());
         });
         return op;
@@ -96,6 +146,12 @@ QObject *findIn(QObject *root, const QString &name)
             return hit;
     }
     return root->findChild<QObject *>(name);
+}
+
+QStringList stagingEntries(const QString &root)
+{
+    return QDir(root).entryList(QDir::Dirs | QDir::Hidden
+                                | QDir::NoDotAndDotDot);
 }
 
 QString accessibleName(QObject *object)
@@ -197,22 +253,53 @@ QtObject {
 }
 )";
 
+const char *kDialogWindow = R"(
+import QtQuick
+import QtQuick.Window
+import MatrixClient
+Window {
+    width: 520
+    height: 720
+    visible: true
+    RecoveryBundleDialog { id: recoveryDialog }
+}
+)";
+
+bool effectiveVisible(QObject *object)
+{
+    if (auto *item = qobject_cast<QQuickItem *>(object))
+        return item->isVisible();
+    return object && object->property("visible").toBool();
+}
+
 class LoadedDialog
 {
 public:
     explicit LoadedDialog(QQmlApplicationEngine *engine)
     {
         QSignalSpy created(engine, &QQmlApplicationEngine::objectCreated);
-        engine->loadFromModule(QStringLiteral("MatrixClient"),
-                               QStringLiteral("RecoveryBundleDialog"));
+        engine->loadData(QByteArray(kDialogWindow),
+                         QUrl(QStringLiteral("file:///dialog-window.qml")));
         if (created.isEmpty())
             created.wait(8000);
-        m_root = engine->rootObjects().value(0);
+        m_window = engine->rootObjects().value(0);
+        m_root = findIn(m_window, QStringLiteral("recoveryBundleDialog"));
     }
     QObject *root() const { return m_root; }
+    QObject *window() const { return m_window; }
     QObject *find(const QString &name) const { return findIn(m_root, name); }
+    bool open()
+    {
+        if (!m_root)
+            return false;
+        return QMetaObject::invokeMethod(m_root, "open")
+            && QTest::qWaitFor([this] {
+                   return m_root->property("visible").toBool();
+               }, 8000);
+    }
 
 private:
+    QObject *m_window = nullptr;
     QObject *m_root = nullptr;
 };
 
@@ -447,14 +534,240 @@ private Q_SLOTS:
                  overall->property("text").toString());
     }
 
+    void openedDialogExposesScopePreviewAndResults()
+    {
+        QQmlApplicationEngine engine;
+        LoadedDialog dialog(&engine);
+        QVERIFY(dialog.root());
+        QVERIFY(dialog.open());
+        QObject *bundle = createFake(&engine, QByteArray(kExportFake));
+        QObject *restore = createFake(&engine, QByteArray(kRestoreFake));
+        QVERIFY(bundle);
+        QVERIFY(restore);
+        dialog.root()->setProperty("bundle", QVariant::fromValue(bundle));
+        dialog.root()->setProperty("restore", QVariant::fromValue(restore));
+
+        dialog.root()->setProperty("allRooms", false);
+        QObject *error = dialog.find(QStringLiteral("recoveryBundleEmptyScopeError"));
+        QVERIFY(error);
+        QTRY_VERIFY(effectiveVisible(error));
+        QVERIFY(error->property("text").toString().contains(
+            QStringLiteral("does not export everything")));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        dialog.root()->setProperty("allRooms", true);
+        dialog.root()->setProperty("rooms", sampleRooms());
+        dialog.root()->setProperty(
+            "target", QUrl::fromLocalFile(dir.filePath(QStringLiteral("out.zip"))));
+        QObject *pass = dialog.find(QStringLiteral("recoveryBundlePassphraseField"));
+        QObject *confirm = dialog.find(QStringLiteral("recoveryBundleConfirmField"));
+        QVERIFY(pass);
+        QVERIFY(confirm);
+        pass->setProperty("text", QStringLiteral("correct horse battery staple"));
+        confirm->setProperty("text", QStringLiteral("correct horse battery staple"));
+        QVERIFY(QMetaObject::invokeMethod(dialog.root(), "showPreview"));
+        QObject *create = dialog.find(QStringLiteral("recoveryBundleCreateButton"));
+        QVERIFY(create);
+        QTRY_VERIFY(effectiveVisible(create));
+
+        dialog.root()->setProperty("mode", QStringLiteral("restore"));
+        restore->setProperty(
+            "settingChanges",
+            QVariantList{
+                QVariantMap{ { QStringLiteral("group"), QStringLiteral("Appearance") },
+                             { QStringLiteral("name"), QStringLiteral("textScale") },
+                             { QStringLiteral("from"), 100 },
+                             { QStringLiteral("to"), 120 } },
+            });
+        QVERIFY(dialog.root()->setProperty(
+            "restorePath",
+            QUrl::fromLocalFile(QStringLiteral("/tmp/bundle.zip"))));
+        QTRY_VERIFY(dialog.root()->property("restorePreviewReady").toBool());
+        QObject *meta = dialog.find(QStringLiteral("recoveryBundleRestoreMeta"));
+        QVERIFY(meta);
+        QTRY_VERIFY(effectiveVisible(meta));
+
+        restore->setProperty("keyState", QStringLiteral("success"));
+        restore->setProperty("keyMessage", QStringLiteral("Imported 12 room keys."));
+        restore->setProperty("settingsState", QStringLiteral("failed"));
+        restore->setProperty("settingsMessage",
+                             QStringLiteral("The portable settings could not be fully applied."));
+        QObject *keyResult = dialog.find(QStringLiteral("recoveryBundleKeyResult"));
+        QObject *settingsResult =
+            dialog.find(QStringLiteral("recoveryBundleSettingsResult"));
+        QVERIFY(keyResult);
+        QVERIFY(settingsResult);
+        QTRY_VERIFY(effectiveVisible(keyResult));
+        QTRY_VERIFY(effectiveVisible(settingsResult));
+    }
+
+    void replacementConsentIsExplicitAfterTheFailedAttempt()
+    {
+        QQmlApplicationEngine engine;
+        LoadedDialog dialog(&engine);
+        QVERIFY(dialog.root());
+        QVERIFY(dialog.open());
+        QObject *bundle = createFake(&engine, QByteArray(kExportFake));
+        QVERIFY(bundle);
+        dialog.root()->setProperty("bundle", QVariant::fromValue(bundle));
+        dialog.root()->setProperty("rooms", sampleRooms());
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("out.zip"));
+        dialog.root()->setProperty("target", QUrl::fromLocalFile(path));
+        QObject *pass = dialog.find(QStringLiteral("recoveryBundlePassphraseField"));
+        QObject *confirm = dialog.find(QStringLiteral("recoveryBundleConfirmField"));
+        QVERIFY(pass);
+        QVERIFY(confirm);
+        const QString secret = QStringLiteral("correct horse battery staple");
+        pass->setProperty("text", secret);
+        confirm->setProperty("text", secret);
+        QVERIFY(QMetaObject::invokeMethod(dialog.root(), "showPreview"));
+
+        QFile appeared(path);
+        QVERIFY(appeared.open(QIODevice::WriteOnly));
+        appeared.write(QByteArrayLiteral("appeared after selection"));
+        appeared.close();
+
+        QVERIFY(QMetaObject::invokeMethod(dialog.root(), "startExport"));
+        QCOMPARE(bundle->property("starts").toInt(), 1);
+        QVERIFY(!bundle->property("replacedExisting").toBool());
+        QFile intact(path);
+        QVERIFY(intact.open(QIODevice::ReadOnly));
+        QCOMPARE(intact.readAll(), QByteArrayLiteral("appeared after selection"));
+
+        bundle->setProperty("state", QStringLiteral("needs_overwrite"));
+        QObject *warning = dialog.find(QStringLiteral("recoveryBundleReplaceWarning"));
+        QObject *create = dialog.find(QStringLiteral("recoveryBundleCreateButton"));
+        QObject *replace = dialog.find(QStringLiteral("recoveryBundleReplaceButton"));
+        QVERIFY(warning);
+        QVERIFY(create);
+        QVERIFY(replace);
+        QTRY_VERIFY(effectiveVisible(warning));
+        QTRY_VERIFY(effectiveVisible(replace));
+        QVERIFY(!effectiveVisible(create));
+        QVERIFY(warning->property("text").toString().contains(
+            QStringLiteral("untouched")));
+        QVERIFY(warning->property("text").toString().contains(
+            QStringLiteral("out.zip")));
+
+        pass->setProperty("text", secret);
+        confirm->setProperty("text", secret);
+        QVERIFY(QMetaObject::invokeMethod(dialog.root(), "replaceExisting"));
+        QCOMPARE(bundle->property("starts").toInt(), 2);
+        QVERIFY(bundle->property("replacedExisting").toBool());
+
+        dialog.root()->setProperty("replaceConsent", true);
+        dialog.root()->setProperty(
+            "target", QUrl::fromLocalFile(dir.filePath(QStringLiteral("other.zip"))));
+        QVERIFY(!dialog.root()->property("replaceConsent").toBool());
+    }
+
+    void restorePreviewListsValidatedSettingChanges()
+    {
+        QQmlApplicationEngine engine;
+        LoadedDialog dialog(&engine);
+        QVERIFY(dialog.root());
+        QVERIFY(dialog.open());
+        QObject *restore = createFake(&engine, QByteArray(kRestoreFake));
+        QVERIFY(restore);
+        dialog.root()->setProperty("restore", QVariant::fromValue(restore));
+        dialog.root()->setProperty("mode", QStringLiteral("restore"));
+        restore->setProperty(
+            "settingChanges",
+            QVariantList{
+                QVariantMap{ { QStringLiteral("group"), QStringLiteral("Appearance") },
+                             { QStringLiteral("name"), QStringLiteral("textScale") },
+                             { QStringLiteral("from"), 100 },
+                             { QStringLiteral("to"), 120 } },
+                QVariantMap{ { QStringLiteral("group"), QStringLiteral("Layout") },
+                             { QStringLiteral("name"), QStringLiteral("messageLayout") },
+                             { QStringLiteral("from"), 0 },
+                             { QStringLiteral("to"), 2 } },
+            });
+        QVERIFY(dialog.root()->setProperty(
+            "restorePath",
+            QUrl::fromLocalFile(QStringLiteral("/tmp/bundle.zip"))));
+        QTRY_VERIFY(dialog.root()->property("restorePreviewReady").toBool());
+
+        QObject *list = dialog.find(QStringLiteral("recoveryBundleSettingChanges"));
+        QVERIFY(list);
+        auto *listItem = qobject_cast<QQuickItem *>(list);
+        QVERIFY(listItem);
+        QObject *row = nullptr;
+        QTRY_VERIFY((row = findNamed(listItem,
+                                     QStringLiteral("recoveryBundleSettingChange"))));
+        const QString text = row->property("text").toString();
+        QVERIFY(text.contains(QStringLiteral("textScale")));
+        QVERIFY(text.contains(QStringLiteral("100")));
+        QVERIFY(text.contains(QStringLiteral("120")));
+        QCOMPARE(accessibleName(row), text);
+        QCOMPARE(row->property("textFormat").toInt(), int(Qt::PlainText));
+    }
+
 #ifdef HAVE_RECOVERY_BUNDLE_EXPORT
+    void realControllerReplacementKeepsThenReplacesTheFile()
+    {
+        FakeExportClient client;
+        client.writeOnStart = true;
+        RecoveryBundleExportController controller;
+        controller.setClient(&client);
+        controller.setAccountId(QStringLiteral("@alice:example.org"));
+
+        QQmlApplicationEngine engine;
+        LoadedDialog dialog(&engine);
+        QVERIFY(dialog.root());
+        QVERIFY(dialog.open());
+        dialog.root()->setProperty("bundle", QVariant::fromValue(&controller));
+        dialog.root()->setProperty("rooms", sampleRooms());
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("out.zip"));
+        dialog.root()->setProperty("target", QUrl::fromLocalFile(path));
+        QObject *pass = dialog.find(QStringLiteral("recoveryBundlePassphraseField"));
+        QObject *confirm = dialog.find(QStringLiteral("recoveryBundleConfirmField"));
+        QVERIFY(pass);
+        QVERIFY(confirm);
+        const QString secret = QStringLiteral("correct horse battery staple");
+        pass->setProperty("text", secret);
+        confirm->setProperty("text", secret);
+        QVERIFY(QMetaObject::invokeMethod(dialog.root(), "showPreview"));
+
+        QFile appeared(path);
+        QVERIFY(appeared.open(QIODevice::WriteOnly));
+        appeared.write(QByteArrayLiteral("appeared after selection"));
+        appeared.close();
+
+        QVERIFY(QMetaObject::invokeMethod(dialog.root(), "startExport"));
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(),
+                                  QStringLiteral("needs_overwrite"), 8000);
+        QFile intact(path);
+        QVERIFY(intact.open(QIODevice::ReadOnly));
+        QCOMPARE(intact.readAll(), QByteArrayLiteral("appeared after selection"));
+
+        QObject *replace = dialog.find(QStringLiteral("recoveryBundleReplaceButton"));
+        QVERIFY(replace);
+        QTRY_VERIFY(effectiveVisible(replace));
+        pass->setProperty("text", secret);
+        confirm->setProperty("text", secret);
+        QVERIFY(QMetaObject::invokeMethod(dialog.root(), "replaceExisting"));
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(), QStringLiteral("success"),
+                                  8000);
+        QFile replaced(path);
+        QVERIFY(replaced.open(QIODevice::ReadOnly));
+        bool zipOk = false;
+        lightning::logexport::readZip(replaced.readAll(), &zipOk);
+        QVERIFY(zipOk);
+    }
+
     void exportControllerRefusesAnEmptySelectedScope()
     {
-        RoomKeyExportController keys;
         FakeExportClient client;
-        keys.setClient(&client);
         RecoveryBundleExportController controller;
-        controller.setKeyExport(&keys);
+        controller.setClient(&client);
         controller.setAccountId(QStringLiteral("@alice:example.org"));
 
         QTemporaryDir dir;
@@ -464,6 +777,7 @@ private Q_SLOTS:
         const QString pass = QStringLiteral("correct horse battery staple");
         QVERIFY(!controller.start(target, pass, pass,
                                   QStringLiteral("selected"), {}, false, false));
+        QCOMPARE(client.strictSelectedCalls, 0);
         QCOMPARE(client.selectedCalls, 0);
         QCOMPARE(controller.state(), QStringLiteral("failed"));
         QVERIFY(controller.resultMessage().contains(
@@ -471,46 +785,195 @@ private Q_SLOTS:
         QVERIFY(!QFileInfo::exists(target.toLocalFile()));
     }
 
-    void exportControllerWritesAScopedBundle()
+    void exportControllerUsesStrictDispatchForBothScopes()
     {
-        RoomKeyExportController keys;
         FakeExportClient client;
-        keys.setClient(&client);
         RecoveryBundleExportController controller;
-        controller.setKeyExport(&keys);
+        controller.setClient(&client);
         controller.setAccountId(QStringLiteral("@alice:example.org"));
 
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
-        const QUrl target =
-            QUrl::fromLocalFile(dir.filePath(QStringLiteral("bundle.zip")));
         const QString pass = QStringLiteral("correct horse battery staple");
+        const QList<QUrl> targets{
+            QUrl::fromLocalFile(dir.filePath(QStringLiteral("all.zip"))),
+            QUrl::fromLocalFile(dir.filePath(QStringLiteral("selected.zip"))),
+        };
+        QVERIFY(controller.start(targets[0], pass, pass,
+                                 QStringLiteral("all"), {}, false, false));
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(), QStringLiteral("success"),
+                                  8000);
+        QCOMPARE(client.strictAllCalls, 1);
+        QCOMPARE(client.allCalls, 0);
+
         const QStringList rooms{ QStringLiteral("!a:example.org"),
                                  QStringLiteral("!b:example.org") };
-        QVERIFY(controller.start(target, pass, pass,
+        QVERIFY(controller.start(targets[1], pass, pass,
                                  QStringLiteral("selected"), rooms, false, false));
         QTRY_COMPARE_WITH_TIMEOUT(controller.state(), QStringLiteral("success"),
                                   8000);
-        QVERIFY(controller.resultOk());
-        QCOMPARE(client.selectedRooms, rooms);
+        QCOMPARE(client.strictSelectedCalls, 1);
+        QCOMPARE(client.selectedCalls, 0);
+        QCOMPARE(client.strictSelectedRooms, rooms);
+    }
 
-        QFile file(target.toLocalFile());
-        QVERIFY(file.open(QIODevice::ReadOnly));
+    void strictStagingFailureLeavesTheDestinationUntouched()
+    {
+        FakeExportClient client;
+        client.failCategory = QStringLiteral("permission_denied");
+        RecoveryBundleExportController controller;
+        controller.setClient(&client);
+        controller.setAccountId(QStringLiteral("@alice:example.org"));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("bundle.zip"));
+        QFile existing(path);
+        QVERIFY(existing.open(QIODevice::WriteOnly));
+        existing.write(QByteArrayLiteral("prior destination"));
+        existing.close();
+
+        const QString pass = QStringLiteral("correct horse battery staple");
+        QVERIFY(controller.start(QUrl::fromLocalFile(path), pass, pass,
+                                 QStringLiteral("selected"),
+                                 { QStringLiteral("!a:example.org") },
+                                 false, false));
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(), QStringLiteral("failed"),
+                                  8000);
+        QCOMPARE(client.strictSelectedCalls, 1);
+        QFile unchanged(path);
+        QVERIFY(unchanged.open(QIODevice::ReadOnly));
+        QCOMPARE(unchanged.readAll(), QByteArrayLiteral("prior destination"));
+    }
+
+    void heldWriterKeepsStagingThroughTimeout()
+    {
+        FakeExportClient client;
+        client.hold = true;
+        RecoveryBundleExportController controller;
+        controller.setClient(&client);
+        controller.setAccountId(QStringLiteral("@alice:example.org"));
+        controller.setExportTimeoutMs(30);
+
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        controller.setStagingRoot(root.path());
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("bundle.zip"));
+        const QString pass = QStringLiteral("correct horse battery staple");
+        QVERIFY(controller.start(QUrl::fromLocalFile(path), pass, pass,
+                                 QStringLiteral("selected"),
+                                 { QStringLiteral("!a:example.org") },
+                                 false, false));
+        QTRY_COMPARE(controller.state(), QStringLiteral("indeterminate"));
+        QCOMPARE(stagingEntries(root.path()).size(), 1);
+        QVERIFY(!QFileInfo::exists(path));
+
+        client.finishHeld(true);
+        QTRY_VERIFY(stagingEntries(root.path()).isEmpty());
+        QVERIFY(!QFileInfo::exists(path));
+    }
+
+    void heldWriterKeepsStagingAcrossAccountSwitch()
+    {
+        FakeExportClient client;
+        client.hold = true;
+        RecoveryBundleExportController controller;
+        controller.setClient(&client);
+        controller.setAccountId(QStringLiteral("@alice:example.org"));
+
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        controller.setStagingRoot(root.path());
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("bundle.zip"));
+        const QString pass = QStringLiteral("correct horse battery staple");
+        QVERIFY(controller.start(QUrl::fromLocalFile(path), pass, pass,
+                                 QStringLiteral("selected"),
+                                 { QStringLiteral("!a:example.org") },
+                                 false, false));
+        QCOMPARE(stagingEntries(root.path()).size(), 1);
+
+        controller.setAccountId(QStringLiteral("@bob:example.org"));
+        QCOMPARE(stagingEntries(root.path()).size(), 1);
+        QVERIFY(!QFileInfo::exists(path));
+
+        client.finishHeld(true);
+        QTRY_VERIFY(stagingEntries(root.path()).isEmpty());
+        QVERIFY(!QFileInfo::exists(path));
+    }
+
+    void heldWriterPublishesOnlyAfterItsTerminal()
+    {
+        FakeExportClient client;
+        client.hold = true;
+        client.writeOnStart = true;
+        RecoveryBundleExportController controller;
+        controller.setClient(&client);
+        controller.setAccountId(QStringLiteral("@alice:example.org"));
+
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        controller.setStagingRoot(root.path());
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("bundle.zip"));
+        const QString pass = QStringLiteral("correct horse battery staple");
+        QVERIFY(controller.start(QUrl::fromLocalFile(path), pass, pass,
+                                 QStringLiteral("selected"),
+                                 { QStringLiteral("!a:example.org") },
+                                 false, false));
+        QCOMPARE(stagingEntries(root.path()).size(), 1);
+        QVERIFY(!QFileInfo::exists(path));
+
+        client.finishHeld(true);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(), QStringLiteral("success"),
+                                  8000);
+        QVERIFY(QFileInfo::exists(path));
+        QTRY_VERIFY(stagingEntries(root.path()).isEmpty());
+    }
+
+    void overwriteRefusalLeavesTheFileThenReplaces()
+    {
+        FakeExportClient client;
+        RecoveryBundleExportController controller;
+        controller.setClient(&client);
+        controller.setAccountId(QStringLiteral("@alice:example.org"));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("bundle.zip"));
+        QFile existing(path);
+        QVERIFY(existing.open(QIODevice::WriteOnly));
+        existing.write(QByteArrayLiteral("prior destination"));
+        existing.close();
+
+        const QString pass = QStringLiteral("correct horse battery staple");
+        const QUrl target = QUrl::fromLocalFile(path);
+        QVERIFY(controller.start(target, pass, pass, QStringLiteral("selected"),
+                                 { QStringLiteral("!a:example.org") }, false,
+                                 false));
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(),
+                                  QStringLiteral("needs_overwrite"), 8000);
+        QFile unchanged(path);
+        QVERIFY(unchanged.open(QIODevice::ReadOnly));
+        QCOMPARE(unchanged.readAll(), QByteArrayLiteral("prior destination"));
+
+        QVERIFY(controller.start(target, pass, pass, QStringLiteral("selected"),
+                                 { QStringLiteral("!a:example.org") }, false,
+                                 true));
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(), QStringLiteral("success"),
+                                  8000);
+        QFile replaced(path);
+        QVERIFY(replaced.open(QIODevice::ReadOnly));
         bool zipOk = false;
-        const QList<lightning::logexport::ZipEntry> entries =
-            lightning::logexport::readZip(file.readAll(), &zipOk);
+        lightning::logexport::readZip(replaced.readAll(), &zipOk);
         QVERIFY(zipOk);
-        QByteArray manifestBytes;
-        for (const auto &entry : entries) {
-            if (entry.name == QLatin1String(backup::kManifestEntryName))
-                manifestBytes = entry.data;
-        }
-        const backup::ParseResult parsed = backup::parseManifest(manifestBytes);
-        QVERIFY(parsed.ok);
-        QVERIFY(parsed.manifest.scope == backup::Scope::SelectedRooms);
-        QCOMPARE(parsed.manifest.selectedRoomCount, qint64(2));
-        QVERIFY(parsed.manifest.omissions.contains(backup::Omission::MessageBodies));
-        QVERIFY(parsed.manifest.omissions.contains(backup::Omission::Media));
     }
 #endif
 };

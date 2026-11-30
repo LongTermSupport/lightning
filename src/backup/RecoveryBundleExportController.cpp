@@ -4,6 +4,7 @@
 #include "app/SettingsManager.h"
 #include "backup/BackupFile.h"
 #include "backup/BackupManifest.h"
+#include "matrix/MatrixClient.h"
 
 #include <QCoreApplication>
 #include <QDate>
@@ -12,8 +13,6 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
-
-#include <algorithm>
 
 namespace {
 
@@ -39,18 +38,18 @@ RecoveryBundleExportController::RecoveryBundleExportController(QObject *parent)
             &RecoveryBundleExportController::onTimeout);
 }
 
-void RecoveryBundleExportController::setKeyExport(RoomKeyExportController *keys)
+void RecoveryBundleExportController::setClient(MatrixClient *client)
 {
-    if (m_keys == keys)
+    if (m_client == client)
         return;
-    if (m_keys)
-        m_keys->disconnect(this);
-    m_keys = keys;
-    if (m_keys) {
-        connect(m_keys, &RoomKeyExportController::finished, this,
+    if (m_client)
+        m_client->disconnect(this);
+    m_client = client;
+    if (m_client) {
+        connect(m_client, &MatrixClient::roomKeyExportProgress, this,
+                &RecoveryBundleExportController::onKeyProgress);
+        connect(m_client, &MatrixClient::roomKeyExportFinished, this,
                 &RecoveryBundleExportController::onKeyFinished);
-        connect(m_keys, &RoomKeyExportController::stateChanged, this,
-                &RecoveryBundleExportController::changed);
     }
     Q_EMIT changed();
 }
@@ -65,38 +64,41 @@ void RecoveryBundleExportController::setAccountId(const QString &accountId)
     if (m_accountId == accountId)
         return;
     m_accountId = accountId;
-    if (busy()) {
-        // The pending SDK export can only settle for the account that started
-        // it; discard its output instead of writing it into the new account.
-        m_cancelRequested = true;
-        m_message = tr("The account changed. No recovery bundle will be "
-                       "written; start the backup again for this account.");
+    ++m_generation;
+    if (!m_keySettled) {
+        // The accepted writer may still run; keep its private staging until
+        // that exact operation reports its terminal, and never publish it.
+        m_detached = true;
+        m_resultOk = false;
+        m_resultMessage = tr("The account changed. No recovery bundle will be "
+                             "written; start the backup again for this account.");
+        m_message = m_resultMessage;
         Q_EMIT changed();
         return;
     }
     clear();
 }
 
-void RecoveryBundleExportController::setTimeoutMs(int ms)
+void RecoveryBundleExportController::setExportTimeoutMs(int ms)
 {
     m_timeout.setInterval(ms > 0 ? ms : kDefaultTimeoutMs);
 }
 
+void RecoveryBundleExportController::setStagingRoot(const QString &root)
+{
+    m_stagingRoot = root;
+}
+
 bool RecoveryBundleExportController::available() const
 {
-    return m_keys && m_keys->available();
+    return m_client && m_client->supportsRoomKeyExport();
 }
 
 bool RecoveryBundleExportController::busy() const
 {
-    return m_state == QLatin1String("exporting")
+    return !m_keySettled || m_state == QLatin1String("exporting")
         || m_state == QLatin1String("writing")
         || m_state == QLatin1String("cancelling");
-}
-
-int RecoveryBundleExportController::collected() const
-{
-    return m_keys ? m_keys->collected() : 0;
 }
 
 int RecoveryBundleExportController::minimumLength() const
@@ -120,14 +122,6 @@ QString RecoveryBundleExportController::localProblem(
     return RoomKeyExportController::localProblem(passphrase, confirmation);
 }
 
-bool RecoveryBundleExportController::targetExists(const QUrl &fileUrl) const
-{
-    if (!fileUrl.isValid() || !fileUrl.isLocalFile())
-        return false;
-    const QFileInfo info(fileUrl.toLocalFile());
-    return info.exists() && !info.isDir();
-}
-
 QString RecoveryBundleExportController::suggestedFileName() const
 {
     return QStringLiteral("lightning-recovery-%1.zip")
@@ -141,13 +135,9 @@ bool RecoveryBundleExportController::start(const QUrl &target,
                                            const QStringList &roomIds,
                                            bool includeSettings, bool overwrite)
 {
-    if (busy())
+    if (busy() || !m_keySettled)
         return false;
-    if (m_keys && m_keys->busy()) {
-        setError(QStringLiteral("already_running"));
-        return false;
-    }
-    if (!m_keys || !m_keys->available()) {
+    if (!available()) {
         setError(QStringLiteral("unavailable"));
         return false;
     }
@@ -183,7 +173,7 @@ bool RecoveryBundleExportController::start(const QUrl &target,
         setError(QStringLiteral("not_signed_in"));
         return false;
     }
-    const QString problem = m_keys->localProblem(passphrase, confirmation);
+    const QString problem = localProblem(passphrase, confirmation);
     if (!problem.isEmpty()) {
         setError(problem);
         return false;
@@ -196,14 +186,22 @@ bool RecoveryBundleExportController::start(const QUrl &target,
     m_resultOk = false;
     m_resultMessage.clear();
     m_message.clear();
+    m_collected = 0;
     m_targetPath = targetPath;
     m_scope = scope;
     m_roomIds = unique;
     m_includeSettings = includeSettings;
     m_overwrite = overwrite;
-    m_cancelRequested = false;
-    m_runAccountId = m_accountId;
-    m_staging = std::make_unique<QTemporaryDir>();
+    m_detached = false;
+    m_keyGeneration = m_generation;
+
+    if (!m_stagingRoot.isEmpty()) {
+        QDir().mkpath(m_stagingRoot);
+        m_staging = std::make_unique<QTemporaryDir>(
+            QDir(m_stagingRoot).filePath(QStringLiteral(".lightning-keys-XXXXXX")));
+    } else {
+        m_staging = std::make_unique<QTemporaryDir>();
+    }
     if (!m_staging->isValid()) {
         m_staging.reset();
         setError(QStringLiteral("staging"));
@@ -211,7 +209,7 @@ bool RecoveryBundleExportController::start(const QUrl &target,
     }
     m_keyPath = m_staging->filePath(QStringLiteral("room-keys.txt"));
 
-    m_waitingKeys = true;
+    m_keySettled = false;
     m_state = QStringLiteral("exporting");
     m_message = tr("Exporting room keys…");
     Q_EMIT changed();
@@ -219,28 +217,25 @@ bool RecoveryBundleExportController::start(const QUrl &target,
                                              : kDefaultTimeoutMs);
 
     const QUrl keyUrl = QUrl::fromLocalFile(m_keyPath);
-    const bool started = scope == QLatin1String("all")
-        ? m_keys->exportKeys(keyUrl, passphrase, confirmation)
-        : m_keys->exportSelectedKeys(keyUrl, passphrase, confirmation, m_roomIds);
-    if (!started) {
+    const quint64 op = scope == QLatin1String("all")
+        ? m_client->exportRoomKeysStrict(keyUrl.toLocalFile(), passphrase)
+        : m_client->exportSelectedRoomKeysStrict(keyUrl.toLocalFile(), passphrase,
+                                                 m_roomIds);
+    if (op == 0) {
         m_timeout.stop();
-        m_waitingKeys = false;
-        const QString message = m_keys->resultMessage();
-        finishCleanly();
-        m_state = QStringLiteral("failed");
-        m_resultOk = false;
-        m_resultMessage = message;
-        m_message = message;
-        Q_EMIT changed();
+        m_keySettled = true;
+        releaseStaging();
+        setError(QStringLiteral("not_signed_in"));
         return false;
     }
+    m_keyOp = op;
     return true;
 }
 
 void RecoveryBundleExportController::cancel()
 {
-    if (m_waitingKeys) {
-        m_cancelRequested = true;
+    if (!m_keySettled) {
+        m_detached = true;
         m_state = QStringLiteral("cancelling");
         m_message = tr("Cancelling… Room-key export may still finish; no "
                        "bundle will be written.");
@@ -248,8 +243,7 @@ void RecoveryBundleExportController::cancel()
         return;
     }
     if (m_state == QLatin1String("writing")) {
-        // The write runs synchronously; the flag stops it before publication.
-        m_cancelRequested = true;
+        m_detached = true;
         return;
     }
     clear();
@@ -257,19 +251,18 @@ void RecoveryBundleExportController::cancel()
 
 void RecoveryBundleExportController::clear()
 {
-    if (busy())
+    if (!m_keySettled)
         return;
     m_timeout.stop();
-    m_waitingKeys = false;
-    m_cancelRequested = false;
-    m_staging.reset();
-    m_keyPath.clear();
+    releaseStaging();
     m_targetPath.clear();
     m_scope.clear();
     m_roomIds.clear();
     m_includeSettings = false;
     m_overwrite = false;
-    m_runAccountId.clear();
+    m_detached = false;
+    m_keyOp = 0;
+    m_collected = 0;
     m_state = QStringLiteral("idle");
     m_message.clear();
     m_resultOk = false;
@@ -277,53 +270,60 @@ void RecoveryBundleExportController::clear()
     Q_EMIT changed();
 }
 
-void RecoveryBundleExportController::onKeyFinished(bool ok, int exported)
+void RecoveryBundleExportController::onKeyProgress(quint64 opId, int collected)
 {
-    Q_UNUSED(exported);
-    if (!m_waitingKeys)
-        return;
-    m_waitingKeys = false;
-    m_timeout.stop();
-
-    if (!ok) {
-        const QString message = m_keys ? m_keys->resultMessage()
-                                       : tr("The room-key export failed.");
-        finishCleanly();
-        m_state = QStringLiteral("failed");
-        m_resultOk = false;
-        m_resultMessage = message;
-        m_message = message;
-        Q_EMIT changed();
+    if (m_keySettled || opId == 0 || opId != m_keyOp
+        || collected <= m_collected) {
         return;
     }
-    if (m_cancelRequested || !runMatches()) {
-        finishCleanly();
-        m_state = QStringLiteral("cancelled");
+    m_collected = collected;
+    Q_EMIT changed();
+}
+
+void RecoveryBundleExportController::onKeyFinished(quint64 opId, bool ok,
+                                                    int exported,
+                                                    const QString &category)
+{
+    Q_UNUSED(exported);
+    if (m_keySettled || opId == 0 || opId != m_keyOp)
+        return;
+    m_keySettled = true;
+    m_timeout.stop();
+
+    if (m_detached || m_keyGeneration != m_generation || !runMatches()) {
+        releaseStaging();
+        m_state = m_state == QLatin1String("indeterminate")
+            ? QStringLiteral("indeterminate") : QStringLiteral("cancelled");
         m_resultOk = false;
-        m_resultMessage = runMatches()
-            ? tr("Cancelled. No recovery bundle was written.")
-            : tr("The account changed. No recovery bundle was written.");
+        m_resultMessage =
+            tr("The room-key export finished after the backup was no longer "
+               "pending. No bundle was written.");
         m_message = m_resultMessage;
         Q_EMIT changed();
         return;
     }
+    if (!ok) {
+        releaseStaging();
+        setError(category.isEmpty() ? QStringLiteral("failed") : category);
+        return;
+    }
     if (!privateKeyFile(m_keyPath)) {
-        finishCleanly();
+        releaseStaging();
         setError(QStringLiteral("key_export"));
         return;
     }
     m_state = QStringLiteral("writing");
     m_message = tr("Writing the recovery bundle…");
     Q_EMIT changed();
-    QTimer::singleShot(0, this, &RecoveryBundleExportController::writeBundleNow);
+    QTimer::singleShot(0, this, &RecoveryBundleExportController::publishNow);
 }
 
-void RecoveryBundleExportController::writeBundleNow()
+void RecoveryBundleExportController::publishNow()
 {
     if (m_state != QLatin1String("writing"))
         return;
-    if (m_cancelRequested || !runMatches()) {
-        finishCleanly();
+    if (m_detached || m_keyGeneration != m_generation || !runMatches()) {
+        releaseStaging();
         m_state = QStringLiteral("cancelled");
         m_resultOk = false;
         m_resultMessage = tr("Cancelled. No recovery bundle was written.");
@@ -346,7 +346,7 @@ void RecoveryBundleExportController::writeBundleNow()
         request.settings = backup::settingsForBackup(
             m_settings, request.appVersion, request.createdAt, &error);
         if (request.settings.isEmpty()) {
-            finishCleanly();
+            releaseStaging();
             setError(error.isEmpty() ? QStringLiteral("settings") : error);
             return;
         }
@@ -360,10 +360,10 @@ void RecoveryBundleExportController::writeBundleNow()
         }
         return privateKeyFile(path);
     };
-    request.keepGoing = [this] { return !m_cancelRequested; };
+    request.keepGoing = [this] { return !m_detached; };
 
     const backup::WriteResult result = backup::writeBundle(request);
-    finishCleanly();
+    releaseStaging();
     if (result.status == backup::WriteStatus::Ok) {
         setSuccess(tr("Recovery bundle saved. It holds your encrypted room "
                       "keys%1. Message history and media are not in it; they "
@@ -396,32 +396,28 @@ void RecoveryBundleExportController::writeBundleNow()
 
 void RecoveryBundleExportController::onTimeout()
 {
-    if (!m_waitingKeys)
+    if (m_keySettled)
         return;
-    m_waitingKeys = false;
-    m_cancelRequested = true;
-    finishCleanly();
+    m_detached = true;
     m_state = QStringLiteral("indeterminate");
     m_resultOk = false;
     m_resultMessage = tr("The room-key export did not finish in time, so no "
                          "recovery bundle was written. Its outcome is unknown; "
-                         "it will not be retried.");
+                         "it will not be retried, and its private staging is kept "
+                         "until the writer stops.");
     m_message = m_resultMessage;
     Q_EMIT changed();
 }
 
-void RecoveryBundleExportController::finishCleanly()
+void RecoveryBundleExportController::releaseStaging()
 {
-    m_timeout.stop();
-    m_waitingKeys = false;
     m_staging.reset();
     m_keyPath.clear();
-    m_runAccountId.clear();
 }
 
 bool RecoveryBundleExportController::runMatches() const
 {
-    return !m_accountId.isEmpty() && m_accountId == m_runAccountId;
+    return !m_accountId.isEmpty() && m_keyGeneration == m_generation;
 }
 
 void RecoveryBundleExportController::setError(const QString &category)
@@ -447,6 +443,18 @@ void RecoveryBundleExportController::setError(const QString &category)
     else if (category == QLatin1String("invalid_path"))
         m_resultMessage = tr("Lightning cannot save to that location. Choose "
                              "another folder or file name.");
+    else if (category == QLatin1String("permission_denied"))
+        m_resultMessage = tr("Lightning is not allowed to write the room-key "
+                             "staging file. Choose another folder.");
+    else if (category == QLatin1String("disk_full"))
+        m_resultMessage = tr("There is not enough space to prepare the room "
+                             "keys. Nothing was written.");
+    else if (category == QLatin1String("partial_file"))
+        m_resultMessage = tr("The room-key staging file was incomplete. "
+                             "Nothing was published.");
+    else if (category == QLatin1String("no_encryption"))
+        m_resultMessage = tr("Encryption is not ready on this session yet. Try "
+                             "again in a moment.");
     else if (category == QLatin1String("not_signed_in"))
         m_resultMessage = tr("Sign in before backing up this account.");
     else if (category == QLatin1String("unavailable"))
@@ -469,6 +477,8 @@ void RecoveryBundleExportController::setError(const QString &category)
         m_resultMessage = tr("The recovery bundle could not be written. The "
                              "previous file, if any, is unchanged.");
     m_message = m_resultMessage;
+    if (m_keySettled)
+        releaseStaging();
     Q_EMIT changed();
 }
 

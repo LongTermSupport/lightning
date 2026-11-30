@@ -8,14 +8,16 @@
 
 #include <memory>
 
-class RoomKeyExportController;
+class MatrixClient;
 class SettingsManager;
 class QTemporaryDir;
 
 // Builds a recovery bundle: the SDK's passphrase-encrypted room-key export
-// plus optional portable settings and a clear manifest. The key export is
-// asynchronous and the ZIP is written only after it settles; an empty selected
-// room set is refused rather than treated as every room.
+// plus optional portable settings and a clear manifest. The key export uses
+// the SDK's strict staging policy (never a direct destination write) and its
+// private staging is kept until the accepted writer reports its terminal, even
+// if the UI detached. An empty selected room set is refused rather than
+// treated as every room.
 class RecoveryBundleExportController : public QObject
 {
     Q_OBJECT
@@ -32,15 +34,17 @@ class RecoveryBundleExportController : public QObject
 public:
     explicit RecoveryBundleExportController(QObject *parent = nullptr);
 
-    void setKeyExport(RoomKeyExportController *keys);
+    void setClient(MatrixClient *client);
     void setSettings(SettingsManager *settings);
     void setAccountId(const QString &accountId);
     QString accountId() const { return m_accountId; }
-    void setTimeoutMs(int ms);
+    void setExportTimeoutMs(int ms);
+    // Tests only: gives the private key-export staging a known parent.
+    void setStagingRoot(const QString &root);
 
     bool available() const;
     bool busy() const;
-    int collected() const;
+    int collected() const { return m_collected; }
     QString state() const { return m_state; }
     QString message() const { return m_message; }
     bool resultOk() const { return m_resultOk; }
@@ -51,7 +55,6 @@ public:
     Q_INVOKABLE int strength(const QString &passphrase) const;
     Q_INVOKABLE QString localProblem(const QString &passphrase,
                                      const QString &confirmation) const;
-    Q_INVOKABLE bool targetExists(const QUrl &fileUrl) const;
     Q_INVOKABLE QString suggestedFileName() const;
     // scope is "all" or "selected"; an empty selected set is an error, never
     // an alias for every room.
@@ -59,8 +62,8 @@ public:
                            const QString &confirmation, const QString &scope,
                            const QStringList &roomIds, bool includeSettings,
                            bool overwrite);
-    // Before the key export settles this stops the bundle from being written;
-    // the SDK export itself may still finish and is never retried.
+    // Detaches the UI from the running export; the staging directory stays
+    // until the accepted writer reports its terminal and is never published.
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void clear();
 
@@ -68,33 +71,39 @@ Q_SIGNALS:
     void changed();
 
 private Q_SLOTS:
-    void onKeyFinished(bool ok, int exported);
-    void writeBundleNow();
+    void onKeyProgress(quint64 opId, int collected);
+    void onKeyFinished(quint64 opId, bool ok, int exported,
+                       const QString &category);
     void onTimeout();
+    void publishNow();
 
 private:
     void setError(const QString &category);
     void setSuccess(const QString &message);
-    void finishCleanly();
+    void releaseStaging();
     bool runMatches() const;
 
-    RoomKeyExportController *m_keys = nullptr;
+    MatrixClient *m_client = nullptr;
     SettingsManager *m_settings = nullptr;
     QString m_accountId;
+    QString m_stagingRoot;
+    quint64 m_generation = 1;
 
     QString m_state = QStringLiteral("idle");
     QString m_message;
     bool m_resultOk = false;
     QString m_resultMessage;
+    int m_collected = 0;
 
     QString m_targetPath;
     QString m_scope;
     QStringList m_roomIds;
     bool m_includeSettings = false;
     bool m_overwrite = false;
-    bool m_waitingKeys = false;
-    bool m_cancelRequested = false;
-    QString m_runAccountId;
+    quint64 m_keyOp = 0;
+    quint64 m_keyGeneration = 0;
+    bool m_keySettled = true;
+    bool m_detached = false;
     QString m_keyPath;
     std::unique_ptr<QTemporaryDir> m_staging;
     QTimer m_timeout;
