@@ -7,11 +7,81 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QStringDecoder>
 #include <QTemporaryDir>
 
 namespace {
 
 constexpr int kDefaultTimeoutMs = 10 * 60 * 1000;
+
+// Mirrors rust/src/keyimport.rs::validate_export. This is a structural and
+// work-factor admission check only; the SDK still authenticates and decrypts.
+bool preflightKeyExport(const QByteArray &bytes, QString *category)
+{
+    if (bytes.size() > backup::kMaxKeyExportBytes) {
+        *category = QStringLiteral("file_too_large");
+        return false;
+    }
+    QStringDecoder decoder(QStringDecoder::Utf8);
+    const QString text = decoder.decode(bytes);
+    if (decoder.hasError()) {
+        *category = QStringLiteral("invalid_key_file");
+        return false;
+    }
+    QStringList lines = text.trimmed().split(QLatin1Char('\n'));
+    for (QString &line : lines) {
+        if (line.endsWith(QLatin1Char('\r')))
+            line.chop(1);
+    }
+    static const QString begin =
+        QStringLiteral("-----BEGIN MEGOLM SESSION DATA-----");
+    static const QString end =
+        QStringLiteral("-----END MEGOLM SESSION DATA-----");
+    if (lines.size() < 2 || lines.first() != begin || lines.last() != end) {
+        *category = QStringLiteral("invalid_key_file");
+        return false;
+    }
+    QString payload;
+    for (qsizetype i = 1; i + 1 < lines.size(); ++i) {
+        const QString &line = lines.at(i);
+        if (line.startsWith(begin) || line.startsWith(end)) {
+            *category = QStringLiteral("invalid_key_file");
+            return false;
+        }
+        payload += line;
+    }
+    QByteArray packed = payload.toLatin1();
+    while (packed.size() % 4 != 0)
+        packed.append('=');
+    const auto decoded = QByteArray::fromBase64Encoding(
+        packed, QByteArray::Base64Encoding
+            | QByteArray::AbortOnBase64DecodingErrors);
+    if (!decoded) {
+        *category = QStringLiteral("invalid_key_file");
+        return false;
+    }
+    const QByteArray raw = decoded.decoded;
+    constexpr qsizetype kFixedBytes = 1 + 16 + 16 + 4 + 32;
+    constexpr qsizetype kRoundsOffset = 1 + 16 + 16;
+    if (raw.size() < kFixedBytes || raw.at(0) != '\x01') {
+        *category = QStringLiteral("invalid_key_file");
+        return false;
+    }
+    const uchar *roundBytes =
+        reinterpret_cast<const uchar *>(raw.constData() + kRoundsOffset);
+    const quint32 rounds = (quint32(roundBytes[0]) << 24)
+        | (quint32(roundBytes[1]) << 16)
+        | (quint32(roundBytes[2]) << 8) | quint32(roundBytes[3]);
+    if (rounds == 0 || rounds > 1000000) {
+        *category = QStringLiteral("unsupported_work_factor");
+        return false;
+    }
+    if (raw.size() == kFixedBytes) {
+        *category = QStringLiteral("invalid_key_file");
+        return false;
+    }
+    return true;
+}
 
 bool parseBundleZip(const QByteArray &zip, backup::Manifest *manifest,
                     QByteArray *keys, QByteArray *settings, QString *category)
@@ -141,6 +211,7 @@ bool PortableBackupImportAdapter::startImport(quint64 opId,
     }
 
     m_op = opId;
+    m_opGeneration = m_generation;
     m_stagingOp = opId;
     if (!m_start || !m_start(path, passphrase)) {
         m_op = 0;
@@ -159,11 +230,22 @@ quint64 PortableBackupImportAdapter::startStandaloneImport(
         return 0;
     const quint64 op = ++m_nextOp;
     m_op = op;
+    m_opGeneration = m_generation;
     if (!m_start(path, passphrase)) {
         m_op = 0;
         return 0;
     }
     return op;
+}
+
+void PortableBackupImportAdapter::retire()
+{
+    if (m_op != 0 && m_stagingOp == m_op && m_staging)
+        m_retiredStaging.push_back(std::move(m_staging));
+    m_op = 0;
+    m_stagingOp = 0;
+    m_opGeneration = 0;
+    ++m_generation;
 }
 
 void PortableBackupImportAdapter::backendStarted()
@@ -192,6 +274,7 @@ void PortableBackupImportAdapter::backendFinished(int imported, int total,
         m_stagingOp = 0;
     }
     m_op = 0;
+    m_opGeneration = 0;
     Q_EMIT finished(op, imported, total, affectedRooms, roomIds);
 }
 
@@ -205,6 +288,7 @@ void PortableBackupImportAdapter::backendFailed(const QString &category)
         m_stagingOp = 0;
     }
     m_op = 0;
+    m_opGeneration = 0;
     Q_EMIT failed(op, category);
 }
 
@@ -315,6 +399,10 @@ bool PortableBackupController::preview(const QUrl &fileUrl)
 
     QString category;
     if (!loadBundle(path, &category)) {
+        setError(category);
+        return false;
+    }
+    if (!preflightKeyExport(m_keyBytes, &category)) {
         setError(category);
         return false;
     }
@@ -685,7 +773,16 @@ void PortableBackupController::setError(const QString &category)
                     : category == QLatin1String("settings_unsupported")
                         ? tr("The portable settings in this bundle come from a "
                              "newer Lightning version.")
-                        : category == QLatin1String("no_account")
+                        : category == QLatin1String("invalid_key_file")
+                            ? tr("The room-key file in this bundle is not a "
+                                 "valid encrypted Matrix export.")
+                            : category == QLatin1String("unsupported_work_factor")
+                                ? tr("The room-key file asks for an unsupported "
+                                     "amount of key-derivation work.")
+                                : category == QLatin1String("file_too_large")
+                                    ? tr("The room-key file in this bundle is "
+                                         "too large.")
+                                    : category == QLatin1String("no_account")
                             ? tr("Sign in before restoring a recovery bundle.")
                             : category == QLatin1String("no_preview")
                                 ? tr("Open a recovery bundle first.")

@@ -13,6 +13,7 @@
 
 #include <functional>
 #include <memory>
+#include <vector>
 
 class SettingsManager;
 class QTemporaryDir;
@@ -64,8 +65,13 @@ public:
     // The standalone route shares the same slot so its terminal event cannot
     // be mistaken for a portable import that starts afterwards.
     quint64 startStandaloneImport(const QString &path, const QString &passphrase);
+    // The SDK handle is going away: release the slot for the next account and
+    // keep any portable snapshot alive until this adapter is destroyed, since
+    // the old handle's reader may still be inside the blocking decrypt.
+    void retire();
     bool idle() const { return m_op == 0; }
     quint64 currentOp() const { return m_op; }
+    quint64 generation() const { return m_generation; }
 
 public Q_SLOTS:
     void backendStarted();
@@ -80,7 +86,10 @@ private:
     quint64 m_nextOp = 0;
     quint64 m_op = 0;
     quint64 m_stagingOp = 0;
+    quint64 m_generation = 1;
+    quint64 m_opGeneration = 0;
     std::unique_ptr<QTemporaryDir> m_staging;
+    std::vector<std::unique_ptr<QTemporaryDir>> m_retiredStaging;
 };
 
 class PortableBackupController : public QObject

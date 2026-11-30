@@ -594,6 +594,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_portableBackup->setImporter(m_portableKeyImporter.get());
     connect(m_accounts.get(), &AccountManager::activeUserIdChanged, this,
             [this] {
+                if (m_portableKeyImporter)
+                    m_portableKeyImporter->retire();
                 if (m_portableBackup)
                     m_portableBackup->setAccountId(m_accounts->activeUserId());
             });
@@ -3048,6 +3050,8 @@ true, ringSeconds, acceptOffered,
             m_ownDeviceKeyWatch.reset();
             if (wasBroken)
                 Q_EMIT encryptionIdentityBrokenChanged();
+            if (m_portableKeyImporter)
+                m_portableKeyImporter->retire();
             if (m_portableBackup)
                 m_portableBackup->setAccountId(QString());
             m_roomKeyImportState.clear();
