@@ -249,7 +249,7 @@ private slots:
         for (const char *name : { "tone.wav", "tone.mp3", "tone.flac",
                                   "tone.ogg" }) {
             const QString source = fixture(name);
-            QVERIFY2(QFileInfo::exists(source), source);
+            QVERIFY2(QFileInfo::exists(source), qPrintable(source));
             QCOMPARE(registry.importFile(QStringLiteral("message"),
                                          QUrl::fromLocalFile(source)),
                      SoundRegistry::ImportError::None);
