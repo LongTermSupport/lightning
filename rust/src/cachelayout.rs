@@ -1160,7 +1160,7 @@ mod tests {
     mod rel_s05 {
         use super::*;
 
-        use crate::mediastore::{Active, KeyBytes};
+        use crate::mediastore::{Active, KeyBytes, OnDisk};
 
         fn dir_bytes(dir: &Path) -> BTreeMap<String, Vec<u8>> {
             let mut all = BTreeMap::new();
