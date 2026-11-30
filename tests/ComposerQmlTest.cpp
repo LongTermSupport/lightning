@@ -1004,6 +1004,9 @@ private slots:
         composer->setText(QStringLiteral("unsaved current"));
         QCOMPARE(composer->text(), QStringLiteral("unsaved current"));
         composer->preserveDraft();
+        qDebug() << "draft key" << composer->draftKey()
+                 << drafts->load(composer->draftKey())
+                 << "settings" << settings->roomDraft(composer->draftKey());
         QCOMPARE(drafts->load(QStringLiteral("!devs:mock.local"))
                      .value(QStringLiteral("text")).toString(),
                  QStringLiteral("unsaved current"));
