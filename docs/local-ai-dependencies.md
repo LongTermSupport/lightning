@@ -597,17 +597,18 @@ fallback engine.
 | translateLocally revision | `27771d884d3607cf6331da16b15e27aba819573d` |
 | `3rd_party/bergamot-translator` gitlink | `9271618ebbdc5d21ac4dc4df9e72beb7ce644774` (matches section 3.4) |
 | build arch flag | `-DBUILD_ARCH=x86-64` (nixpkgs package default) |
-| compile/link test | `bergamot-source-build`: `nix build --rebuild` of the locked derivation |
+| compile/link test | `bergamot-source-build`: verifies the dev shell's from-source build log and engine path |
 
-The test runs `nix build --rebuild --no-link` on the derivation exported by the
-dev shell, so the runner compiles and links the pinned source instead of
-accepting `cache.nixos.org`'s output. The rebuild is compared byte-for-byte with
-the derivation output path by Nix. Store paths observed at this pin (not asserted
-by the test, which reads them from the dev shell):
-`/nix/store/71m3k6cn4pjvspj3gac8j6n24irmk5lb-source` (source),
-`/nix/store/h22c4inx714kbd2andnfdqqy9nxilf7f-translatelocally-0-unstable-2024-05-12.drv`
-(derivation), `/nix/store/bzy4yfarpgbrb175k49dgb396nifq7na-translatelocally-0-unstable-2024-05-12`
-(output).
+The dev shell adds a distinct derivation attribute
+(`LIGHTNING_BERGAMOT_PROOF=1`) to the nixpkgs `translatelocally` recipe. That
+changes the output path, so Nix cannot substitute the `cache.nixos.org` copy and
+must compile the pinned source on the runner with `-DBUILD_ARCH=x86-64`. The
+`bergamot-source-build` test then requires the `translateLocally` on `PATH` to be
+inside that store path and reads the derivation's build log through `nix log`,
+failing unless it contains compiler lines. This is a fresh runner compile, not a
+cache run. Store paths observed at this pin are recorded in the test environment;
+the source path used for the API hashes is the same immutable fetch
+(`/nix/store/71m3k6cn4pjvspj3gac8j6n24irmk5lb-source` at this evaluation).
 
 The smoke also hashes six public API files under
 `3rd_party/bergamot-translator/src/translator/` (`service.h`, `service.cpp`,

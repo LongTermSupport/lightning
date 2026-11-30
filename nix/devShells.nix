@@ -9,6 +9,11 @@
       # PKG-AI-02: nixpkgs translatelocally vendors the pinned Bergamot commit.
       bergamotLane = pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isx86_64;
       bergamotModel = pkgs.translatelocally-models.fr-en-tiny;
+      # A distinct proof attribute changes the output path, so the lane compiles
+      # the pinned source instead of substituting the cache copy.
+      bergamotEngine = pkgs.translatelocally.overrideAttrs (_: {
+        LIGHTNING_BERGAMOT_PROOF = "1";
+      });
       developer = pkgs.writeShellApplication {
         name = "lightning-dev";
         runtimeInputs = with pkgs; [
@@ -74,7 +79,7 @@
           hunspell
         ]
         ++ pkgs.lib.optionals bergamotLane [
-          pkgs.translatelocally
+          bergamotEngine
           bergamotModel
         ];
 
@@ -122,8 +127,9 @@
 
           ${pkgs.lib.optionalString bergamotLane ''
           export LIGHTNING_BERGAMOT_MODEL_DIR="${bergamotModel}/share/translateLocally/models"
-          export LIGHTNING_BERGAMOT_SOURCE_DIR="${pkgs.translatelocally.src}"
-          export LIGHTNING_BERGAMOT_DRV="${pkgs.translatelocally.drvPath}"
+          export LIGHTNING_BERGAMOT_SOURCE_DIR="${bergamotEngine.src}"
+          export LIGHTNING_BERGAMOT_ENGINE_STORE="${bergamotEngine}"
+          export LIGHTNING_BERGAMOT_DRV="${bergamotEngine.drvPath}"
           export XDG_DATA_DIRS="${bergamotModel}/share''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
           ''}
 
