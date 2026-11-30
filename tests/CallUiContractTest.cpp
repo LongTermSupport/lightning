@@ -206,6 +206,16 @@ public:
     int invites = 0;
 };
 
+class OfferMediaBackend : public StubMediaBackend
+{
+public:
+    using StubMediaBackend::StubMediaBackend;
+    void createOffer(const QString &callId) override
+    {
+        Q_EMIT offerReady(callId, QStringLiteral("v=0 sdp"));
+    }
+};
+
 static QQuickItem *findVisualChild(QObject *root, const QString &name)
 {
     auto *item = qobject_cast<QQuickItem *>(root);
@@ -6214,7 +6224,7 @@ Item {
 
     void aNewAttemptClearsOnlyItsRoomsCallResult()
     {
-        StubMediaBackend media;
+        OfferMediaBackend media;
         OutboundCallClient client;
         AppController app(AppController::MockBackend);
         QVERIFY(logInMock(app));
@@ -6300,7 +6310,7 @@ Item {
 
     void redialObeysCurrentCallReadiness()
     {
-        StubMediaBackend media;
+        OfferMediaBackend media;
         OutboundCallClient client;
         AppController app(AppController::MockBackend);
         QVERIFY(logInMock(app));
