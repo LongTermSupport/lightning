@@ -1,0 +1,53 @@
+#pragma once
+
+#include "calls/captions/CaptionTypes.h"
+
+#include <QHash>
+#include <QList>
+#include <QMap>
+#include <QMutex>
+#include <QString>
+#include <QVector>
+
+class CaptionAudioMixer
+{
+public:
+    static constexpr int kSampleRate = 16000;
+    static constexpr int kFrameSamples = kSampleRate * 20 / 1000;
+    static constexpr qint64 kMaxPendingUs = 15 * 1000 * 1000;
+
+    // Streaming threads call push(); the GUI thread owns take(), clear() and
+    // removeTrack(). Every method locks; none of them waits for the GUI thread.
+    void push(const QString &trackKey, quint64 trackGeneration,
+              const qint16 *samples, int count, qint64 arrivalUs);
+    void removeTrack(const QString &trackKey);
+    QList<CaptionPcmChunk> take(const CaptionStreamId &id, qint64 maxUs);
+    void clear();
+
+    quint64 pendingUs() const;
+    quint64 pendingSamples() const;
+    quint64 consumedSamples() const;
+    quint64 droppedUs() const;
+    bool gap() const;
+    bool takeTainted();
+    bool tainted() const;
+    int trackCount() const;
+
+private:
+    struct Track
+    {
+        quint64 generation = 0;
+        QMap<qint64, QVector<qint16>> frames;
+    };
+
+    mutable QMutex m_mutex;
+    QHash<QString, Track> m_tracks;
+    // Kept across clear(): a removed track's streaming callback must not
+    // re-enter the replacement stream with its old generation.
+    QHash<QString, quint64> m_removedGenerations;
+    quint64 m_droppedSamples = 0;
+    quint64 m_consumedSamples = 0;
+    qint64 m_drainedThrough = -1;
+    bool m_gap = false;
+    bool m_tainted = false;
+};

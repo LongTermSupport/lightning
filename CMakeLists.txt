@@ -699,6 +699,16 @@ set(APP_SOURCES
     src/calls/CallSoundPcm.cpp
     src/calls/CallSoundMixer.h
     src/calls/CallSoundMixer.cpp
+    # Live call captions: pure Qt Core so every lane builds it; the
+    # recognizer is an injected contract, not a runtime.
+    src/calls/captions/CaptionTypes.h
+    src/calls/captions/CaptionRecognizer.h
+    src/calls/captions/CaptionAudioMixer.h
+    src/calls/captions/CaptionAudioMixer.cpp
+    src/calls/captions/CallCaptionModel.h
+    src/calls/captions/CallCaptionModel.cpp
+    src/calls/captions/CallCaptionController.h
+    src/calls/captions/CallCaptionController.cpp
     src/calls/CallDeviceController.h
     src/calls/CallDeviceController.cpp
     # Settings microphone/speaker test. Always built: without the media
@@ -4825,6 +4835,28 @@ if(BUILD_TESTING)
     target_link_libraries(call-sound-pcm-test PRIVATE
         Qt6::Core Qt6::Multimedia Qt6::Test)
     add_test(NAME call-sound-pcm COMMAND call-sound-pcm-test)
+
+    # Live call captions: the opt-in controller, bounded mixer and history
+    # against a fake recognizer. No model, device or network is involved.
+    qt_add_executable(call-caption-controller-test
+        tests/CallCaptionControllerTest.cpp
+        tests/support/FakeCaptionRecognizer.h
+        src/calls/captions/CaptionTypes.h
+        src/calls/captions/CaptionRecognizer.h
+        src/calls/captions/CaptionAudioMixer.h
+        src/calls/captions/CaptionAudioMixer.cpp
+        src/calls/captions/CallCaptionModel.h
+        src/calls/captions/CallCaptionModel.cpp
+        src/calls/captions/CallCaptionController.h
+        src/calls/captions/CallCaptionController.cpp
+    )
+    target_include_directories(call-caption-controller-test PRIVATE src)
+    target_link_libraries(call-caption-controller-test PRIVATE
+        Qt6::Core Qt6::Test)
+    add_test(NAME call-caption-controller
+             COMMAND call-caption-controller-test)
+    set_tests_properties(call-caption-controller PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # Call sounds wired to AppController / SfuCallController / CallController
     # through a recording sink; never opens an audio device.
