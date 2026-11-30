@@ -1074,7 +1074,9 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
     and a hidden latest reply is replaced by the newest shown one
     (`skip_hidden_thread_replies`, from the event cache only). When no shown
     reply is cached the card shows the count alone, never a senderless
-    preview, and re-reads the cache at most every 5 s. Accepted
+    preview; an open thread panel that shows a reply refreshes that card at
+    once (one `set` for its row, never a reset), and otherwise the count-only
+    answer is re-read at most every 5 s. Accepted
     limits: a hidden reply the cache never saw is still counted; a UTD reply
     that decrypts to a hidden type stays counted until the summary next
     changes; `thread_unread` is the SDK's; a swapped-in latest reply shows its
