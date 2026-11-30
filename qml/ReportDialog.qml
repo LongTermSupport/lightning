@@ -410,6 +410,7 @@ Dialog {
                 visible: root.state === "failed" && root.active
                          && root.draft.canReportMessageInstead === true
                 text: qsTr("Report the message instead")
+                Accessible.name: text
                 onClicked: app.moderation.reportMessageInstead()
             }
             Label {
