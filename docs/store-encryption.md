@@ -622,13 +622,12 @@ cards build on. Nothing in this section claims a working vault, archive or UI.
 
 `cargo-sources.json` is regenerated from `rust/Cargo.lock` with the pinned
 generator, so every transitive crate the Flathub build vendors carries its
-crates.io SHA-256 there. There are 53 new registry crates (584 total packages
-in `rust/Cargo.lock`, 581 registry entries in `cargo-sources.json`); the
-transitive set is the one resolved by the age 0.12.1 release, preferring
-versions already in Lightning's lock and otherwise the versions in that
-release's own `Cargo.lock` (the only exceptions are the newer stable `kem` /
-`hybrid-array` / `crypto-common` 0.2 family that the MSRV-compatible resolver
-selects under `ml-kem 0.2.3`). No crate in the new set is a git dependency,
+crates.io SHA-256 there. There are 51 new registry crates (582 total packages
+in `rust/Cargo.lock`, 579 registry entries in `cargo-sources.json`); the
+transitive set is the one Cargo resolves for `age 0.12.1` with no features,
+preferring versions already in Lightning's lock and otherwise the versions in
+the age release's own `Cargo.lock` (`kem 0.3.0-pre.0` is the only release the
+`0.3.0-pre` requirement matches). No crate in the new set is a git dependency,
 a path dependency outside the repository or a vendor blob.
 
 The reviewed read anchors are `https://docs.rs/age/0.12.1/age/` and
