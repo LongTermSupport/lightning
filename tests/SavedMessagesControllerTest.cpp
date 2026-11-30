@@ -91,6 +91,10 @@ public:
 };
 
 namespace {
+QString ucs4(uint codePoint)
+{
+    return QString::fromUcs4(&codePoint, 1);
+}
 QVariantMap savedRef(const QString &room, const QString &event, qint64 at)
 {
     return {{QStringLiteral("room_id"), room}, {QStringLiteral("event_id"), event},
@@ -624,17 +628,17 @@ private Q_SLOTS:
         saved.resolveVisible();
         // Deseret long I, outside the BMP: one row has it, one does not.
         client.answer(QStringLiteral("$1"), client.opFor.value(QStringLiteral("$1")),
-                      QStringLiteral("\U00010400 note"));
+                      ucs4(0x10400) + QStringLiteral(" note"));
         client.answer(QStringLiteral("$2"), client.opFor.value(QStringLiteral("$2")),
                       QStringLiteral("plain note"));
 
-        saved.setQuery(QStringLiteral("\U00010400"));
+        saved.setQuery(ucs4(0x10400));
         QCOMPARE(saved.entries().size(), 1);
         QCOMPARE(saved.entries().first().toMap()
                      .value(QStringLiteral("eventId")).toString(),
                  QStringLiteral("$1"));
         // The same letter typed in its other case still finds it.
-        saved.setQuery(QStringLiteral("\U00010428"));
+        saved.setQuery(ucs4(0x10428));
         QCOMPARE(saved.entries().size(), 1);
         QCOMPARE(saved.entries().first().toMap()
                      .value(QStringLiteral("eventId")).toString(),

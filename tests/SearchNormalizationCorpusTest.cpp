@@ -7,6 +7,12 @@
 #include "models/TextFold.h"
 
 namespace {
+// QStringLiteral concatenates a narrow literal after u"", so a \U escape
+// would be mangled; build supplementary characters from their scalar.
+QString ucs4(uint codePoint)
+{
+    return QString::fromUcs4(&codePoint, 1);
+}
 const QString cafeComposed = QStringLiteral("Caf\u00e9 Z\u00fcrich");
 const QString cafeDecomposed = QStringLiteral("Cafe\u0301 Zu\u0308rich");
 const QString salamMarked = QStringLiteral(
@@ -91,18 +97,18 @@ private slots:
     {
         // Deseret long I: capital U+10400, small U+10428. Both are outside the
         // BMP, so a UTF-16 code-unit scan would drop them as non-letters.
-        const QString deseretCapital = QStringLiteral("\U00010400");
-        const QString deseretSmall = QStringLiteral("\U00010428");
+        const QString deseretCapital = ucs4(0x10400);
+        const QString deseretSmall = ucs4(0x10428);
         QVERIFY(!deseretCapital.isEmpty());
         QCOMPARE(textfold::foldForSearch(deseretCapital),
                  textfold::foldForSearch(deseretSmall));
         QCOMPARE(textfold::foldForSearch(deseretCapital).size(), 2);
         QCOMPARE(textfold::searchTokens(deseretCapital).size(), 1);
         QCOMPARE(textfold::foldForSearch(deseretCapital),
-                 textfold::foldForSearch(QStringLiteral("\U00010400 note"))
+                 textfold::foldForSearch(ucs4(0x10400) + QStringLiteral(" note"))
                      .section(QLatin1Char(' '), 0, 0));
         // A supplementary-plane number is a number too.
-        const QString aegeanOne = QStringLiteral("\U00010107");
+        const QString aegeanOne = ucs4(0x10107);
         QCOMPARE(textfold::foldForSearch(aegeanOne), aegeanOne);
     }
 
