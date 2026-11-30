@@ -3510,38 +3510,38 @@ void SfuCallController::pruneDepartedInboundRings()
     const bool membershipKnown =
         m_rtc->authoritativeParticipantCount(m_roomId) >= 0;
     const auto inSfu = [this](const QString &userId, const QString &deviceId) {
-        const auto matches = [&](const QVariantList &rows) {
-            for (const QVariant &row : rows) {
-                const QString identity =
-                    row.toMap().value(QStringLiteral("identity")).toString();
-                if (identity.isEmpty())
-                    continue;
-                if (identity == userId + QLatin1Char(':') + deviceId)
-                    return true;
-                const QVariantMap person =
-                    m_rtc->participantForIdentity(m_roomId, identity);
-                if (person.value(QStringLiteral("userId")).toString() == userId
-                    && person.value(QStringLiteral("deviceId")).toString()
-                        == deviceId) {
-                    return true;
-                }
-                QString boundUser;
-                QString boundDevice;
-                if (bindingForIdentity(identity, boundUser, boundDevice)
-                    && boundUser == userId && boundDevice == deviceId) {
-                    return true;
-                }
+        const auto matches = [&](const QString &identity) {
+            if (identity.isEmpty())
+                return false;
+            if (identity == userId + QLatin1Char(':') + deviceId)
+                return true;
+            const QVariantMap person =
+                m_rtc->participantForIdentity(m_roomId, identity);
+            if (person.value(QStringLiteral("userId")).toString() == userId
+                && person.value(QStringLiteral("deviceId")).toString()
+                    == deviceId) {
+                return true;
             }
-            return false;
+            QString boundUser;
+            QString boundDevice;
+            return bindingForIdentity(identity, boundUser, boundDevice)
+                && boundUser == userId && boundDevice == deviceId;
         };
-        if (matches(m_participants))
-            return true;
+        for (const QVariant &row : std::as_const(m_participants)) {
+            if (matches(row.toMap().value(QStringLiteral("identity"))
+                            .toString())) {
+                return true;
+            }
+        }
         // The merged roster is capped, so a subscriber-only sender can be
         // absent from it while still sending on its own connection.
         for (auto connection = m_subscriberParticipants.cbegin();
              connection != m_subscriberParticipants.cend(); ++connection) {
-            if (matches(connection.value()))
-                return true;
+            for (auto row = connection.value().cbegin();
+                 row != connection.value().cend(); ++row) {
+                if (matches(row.key()))
+                    return true;
+            }
         }
         return false;
     };
