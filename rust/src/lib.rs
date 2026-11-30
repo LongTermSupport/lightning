@@ -22233,7 +22233,7 @@ mod sync_probe_selection_tests {
                     verification_live,
                     Arc::new(syncnotify::SyncNotify::default()),
                     0,
-                    labs::TrustPolicy::default(),
+                    crate::labs::TrustPolicy::default(),
                     cancel_rx,
                 ),
                 watcher
