@@ -3686,17 +3686,17 @@ fn classify_verification_cancel(
     cancelled_by_us: bool,
     code: &CancelCode,
 ) -> VerificationFailureCategory {
-    if cancelled_by_us {
-        return VerificationFailureCategory::CancelledLocal;
-    }
     match code {
-        CancelCode::User => VerificationFailureCategory::CancelledRemote,
-        CancelCode::Timeout => VerificationFailureCategory::Timeout,
         CancelCode::KeyMismatch
         | CancelCode::MismatchedCommitment
         | CancelCode::MismatchedSas
         | CancelCode::UserMismatch => VerificationFailureCategory::Mismatch,
+        CancelCode::Timeout => VerificationFailureCategory::Timeout,
         CancelCode::UnknownMethod => VerificationFailureCategory::Unsupported,
+        CancelCode::User if !cancelled_by_us => {
+            VerificationFailureCategory::CancelledRemote
+        }
+        _ if cancelled_by_us => VerificationFailureCategory::CancelledLocal,
         _ => VerificationFailureCategory::Unknown,
     }
 }
@@ -23064,7 +23064,7 @@ mod verification_failure_categories {
             (false, CancelCode::KeyMismatch, VerificationFailureCategory::Mismatch),
             (false, CancelCode::UnknownMethod, VerificationFailureCategory::Unsupported),
             (false, CancelCode::UnexpectedMessage, VerificationFailureCategory::Unknown),
-            (true, CancelCode::MismatchedSas, VerificationFailureCategory::CancelledLocal),
+            (true, CancelCode::MismatchedSas, VerificationFailureCategory::Mismatch),
         ];
         for (by_us, code, expected) in cases {
             assert_eq!(
