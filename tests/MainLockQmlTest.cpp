@@ -189,12 +189,20 @@ private Q_SLOTS:
         QVERIFY(m_window);
         QVERIFY(QTest::qWaitForWindowExposed(m_window));
 
+        m_controller->settings()->setSecretStore(nullptr);
         QSignalSpy login(m_controller->auth(), &AuthManager::loginSucceeded);
         m_controller->auth()->login(QStringLiteral("https://mock.local"),
                                     QStringLiteral("alice"),
                                     QStringLiteral("mock-password-fixture"));
         QVERIFY(login.wait(kSignalTimeoutMs));
         QTRY_VERIFY(m_controller->loggedIn());
+        const QString uid = m_controller->auth()->currentUserId();
+        QVERIFY(!uid.isEmpty());
+        QVERIFY(m_controller->settings()->saveSession(
+            QStringLiteral("https://mock.local"), uid,
+            QStringLiteral("LOCKTEST"), QStringLiteral("lock-test-token")));
+        m_controller->settings()->setActiveAccountUserId(uid);
+        QCOMPARE(m_controller->settings()->activeAccountUserId(), uid);
         settle();
         setPasscode();
     }
