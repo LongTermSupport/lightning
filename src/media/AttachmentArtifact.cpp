@@ -100,6 +100,7 @@ QString AttachmentArtifactStore::beginFromFile(const QString &path,
     const QString id = newId();
     Entry entry;
     entry.mime = mime;
+    entry.nextRevision = 2;
     m_entries.insert(id, entry);
     enqueueJob(id, 1, path, {}, QFileInfo(path).size(), m_generation);
     return id;
@@ -114,6 +115,7 @@ QString AttachmentArtifactStore::beginFromBytes(const QByteArray &bytes,
     const QString id = newId();
     Entry entry;
     entry.mime = mime;
+    entry.nextRevision = 2;
     m_entries.insert(id, entry);
     enqueueJob(id, 1, {}, bytes, bytes.size(), m_generation);
     return id;
@@ -296,23 +298,27 @@ void AttachmentArtifactStore::onCopyFinished(
     const QString &path, qint64 byteLength, const QByteArray &sha256,
     const QString &category, quint64 generation)
 {
+    const auto removeOwned = [&path] {
+        if (!path.isEmpty())
+            QFile::remove(path);
+    };
     auto task = m_liveTasks.find(serial);
     if (task == m_liveTasks.end()) {
-        QFile::remove(path);
+        removeOwned();
         return;
     }
     m_liveTasks.erase(task);
     if (generation != m_generation) {
-        QFile::remove(path);
+        removeOwned();
         return;
     }
     auto it = m_entries.find(id);
     if (it == m_entries.end()) {
-        QFile::remove(path);
+        removeOwned();
         return;
     }
     if (!ok) {
-        QFile::remove(path);
+        removeOwned();
         Q_EMIT failed(id, category);
         return;
     }
