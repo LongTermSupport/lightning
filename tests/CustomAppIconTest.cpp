@@ -273,8 +273,8 @@ private Q_SLOTS:
         noJxl.insert(QStringLiteral("webp"));
         QVERIFY(undecodableWith(noJxl,true).isEmpty());
         QCOMPARE(undecodableWith(noJxl,false),
-                 QStringList{ QStringLiteral("image/avif"),
-                              QStringLiteral("image/jxl") });
+                 (QStringList{ QStringLiteral("image/avif"),
+                               QStringLiteral("image/jxl") }));
 
         QVERIFY(!canDecodeWith(packaged0_8_0, QStringLiteral("webp")));
         QVERIFY(canDecodeWith(packaged0_8_0, QStringLiteral("png")));
