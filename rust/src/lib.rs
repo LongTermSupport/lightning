@@ -85,6 +85,7 @@ mod calls;
 mod denoise;
 mod discover;
 mod gifs;
+mod identities;
 mod ignore;
 mod iotrace;
 mod ectrace;
@@ -3621,6 +3622,7 @@ pub unsafe extern "C" fn mx_rust_acknowledge_interrupted_setup(ptr: *mut c_void)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VerificationFailureCategory {
     OwnIdentityMissing,
+    UserIdentityMissing,
     Network,
     CancelledRemote,
     CancelledLocal,
@@ -3634,6 +3636,7 @@ impl VerificationFailureCategory {
     fn as_str(self) -> &'static str {
         match self {
             Self::OwnIdentityMissing => "own_identity_missing",
+            Self::UserIdentityMissing => "user_identity_missing",
             Self::Network => "network",
             Self::CancelledRemote => "cancelled_remote",
             Self::CancelledLocal => "cancelled_local",
@@ -5023,6 +5026,21 @@ pub unsafe extern "C" fn mx_rust_start_own_verification(
             .await;
         });
         Ok(String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_start_user_verification(
+    ptr: *mut c_void,
+    user_id: *const c_char,
+    expected_lifecycle: u64,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let user_id = unsafe { cstr_arg(user_id) }?;
+        identities::start(&bridge, &user_id, expected_lifecycle, op_id)
+            .map(|_| String::new())
     })
 }
 
