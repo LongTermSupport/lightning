@@ -1082,7 +1082,6 @@ private:
                                           quint64 opId,
                                           matrix::operations::Outcome outcome,
                                           matrix::operations::Category category);
-    quint64 beginOperationSession();
     void retireOperationLifecycle(quint64 lifecycle);
 
     int drainEventsForTest(QList<QByteArray> events)

@@ -656,7 +656,9 @@ bool RustSdkMatrixClient::ensureRustHandleForStorePath(const QString &storePath,
     m_storeOwnershipSerial = claimedSerial;
 
     m_storePath = storePath;
-    m_handleGeneration = beginOperationSession();
+    const quint64 previousGeneration = m_lifecycle.activeGeneration();
+    m_handleGeneration = m_lifecycle.beginSession();
+    retireOperationLifecycle(previousGeneration);
     applyPerHandleSettings();
 
     if (!m_sessionFilePath.isEmpty()) {
@@ -1169,7 +1171,9 @@ bool RustSdkMatrixClient::adoptLiveSession(
     m_persistedAccessDigest = ticket.persistedDigest;
     // A new generation: every callback stamped by the previous foreground
     // handle is stale from here (CLAUDE.md §9).
-    m_handleGeneration = beginOperationSession();
+    const quint64 previousGeneration = m_lifecycle.activeGeneration();
+    m_handleGeneration = m_lifecycle.beginSession();
+    retireOperationLifecycle(previousGeneration);
     applyMediaStoreKey(ticket.slug);
     ensurePollTimer();
 
@@ -5942,14 +5946,6 @@ void RustSdkMatrixClient::finishSignOut(const QString &serverResult,
         Q_EMIT localSessionCleanupFinished(false, failure);
         Q_EMIT errorOccurred(failure);
     }
-}
-
-quint64 RustSdkMatrixClient::beginOperationSession()
-{
-    const quint64 previous = m_lifecycle.activeGeneration();
-    const quint64 generation = m_lifecycle.beginSession();
-    retireOperationLifecycle(previous);
-    return generation;
 }
 
 void RustSdkMatrixClient::retireOperationLifecycle(quint64 lifecycle)
