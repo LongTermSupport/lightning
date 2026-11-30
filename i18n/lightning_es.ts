@@ -1104,7 +1104,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+7591"/>
+        <location filename="../src/app/AppController.cpp" line="+7579"/>
         <source>Room invitation</source>
         <translation>Invitación a una sala</translation>
     </message>
@@ -13514,7 +13514,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
 <context>
     <name>MemberProfilePopover</name>
     <message>
-        <location filename="../qml/MemberProfilePopover.qml" line="+530"/>
+        <location filename="../qml/MemberProfilePopover.qml" line="+527"/>
         <source>Profile for %1</source>
         <translation>Perfil de %1</translation>
     </message>
@@ -13671,17 +13671,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation>Ignora %1 en todas las salas</translation>
     </message>
     <message>
-        <location line="+22"/>
-        <source>Report user…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Report %1 to the administrators of your server</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+14"/>
+        <location line="+19"/>
         <source>Unmute notifications from this user</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13847,7 +13837,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation>Cancelar</translation>
     </message>
     <message>
-        <location line="-1373"/>
+        <location line="-1354"/>
         <source>Matrix ID copied</source>
         <translation>ID de Matrix copiado</translation>
     </message>
@@ -14584,7 +14574,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
 <context>
     <name>MessageDelegate</name>
     <message>
-        <location filename="../qml/MessageDelegate.qml" line="+1286"/>
+        <location filename="../qml/MessageDelegate.qml" line="+1285"/>
         <source>Today</source>
         <translation>Hoy</translation>
     </message>
@@ -14694,12 +14684,12 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation>Ajustes de seguridad</translation>
     </message>
     <message>
-        <location line="-2055"/>
+        <location line="-2054"/>
         <source>Link</source>
         <translation>Enlace</translation>
     </message>
     <message>
-        <location line="+1400"/>
+        <location line="+1399"/>
         <source>Open this thread</source>
         <translation>Abrir este hilo</translation>
     </message>
@@ -15218,7 +15208,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation>Editar</translation>
     </message>
     <message>
-        <location line="-3842"/>
+        <location line="-3841"/>
         <source>%1 B</source>
         <translation>%1 B</translation>
     </message>
@@ -15234,24 +15224,24 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
     </message>
     <message>
         <location line="+19"/>
-        <location line="+616"/>
+        <location line="+615"/>
         <source>Sticker</source>
         <translation>Pegatina</translation>
     </message>
     <message>
-        <location line="-613"/>
+        <location line="-612"/>
         <source>Voice message</source>
         <translation>Mensaje de voz</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+610"/>
+        <location line="+609"/>
         <source>Audio</source>
         <translation>Audio</translation>
     </message>
     <message>
-        <location line="-608"/>
-        <location line="+606"/>
+        <location line="-607"/>
+        <location line="+605"/>
         <location line="+3921"/>
         <location line="+405"/>
         <location line="+772"/>
@@ -15259,21 +15249,21 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation>GIF</translation>
     </message>
     <message>
-        <location line="-5704"/>
+        <location line="-5703"/>
         <location line="+53"/>
-        <location line="+552"/>
+        <location line="+551"/>
         <location line="+4523"/>
         <location line="+201"/>
         <source>Image</source>
         <translation>Imagen</translation>
     </message>
     <message>
-        <location line="-5327"/>
+        <location line="-5326"/>
         <source>Attachment</source>
         <translation>Adjunto</translation>
     </message>
     <message numerus="yes">
-        <location line="+589"/>
+        <location line="+588"/>
         <source>%n image(s)</source>
         <translation>
             <numerusform>%n imagen</numerusform>
@@ -15592,9 +15582,9 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation>No se pudo cargar la pegatina — haz clic para reintentar</translation>
     </message>
     <message>
-        <location line="-6121"/>
+        <location line="-6120"/>
         <location line="+57"/>
-        <location line="+555"/>
+        <location line="+554"/>
         <location line="+4722"/>
         <location line="+1066"/>
         <location line="+93"/>
@@ -15608,8 +15598,8 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation>vídeo</translation>
     </message>
     <message>
-        <location line="-6504"/>
-        <location line="+608"/>
+        <location line="-6503"/>
+        <location line="+607"/>
         <location line="+4825"/>
         <location line="+1270"/>
         <location line="+2"/>
@@ -15960,7 +15950,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
 <context>
     <name>ModerationController</name>
     <message>
-        <location filename="../src/app/ModerationController.cpp" line="+629"/>
+        <location filename="../src/app/ModerationController.cpp" line="+154"/>
         <source>%1 is now ignored. You will no longer see their messages.</source>
         <translation>Has ignorado a %1. Ya no verás sus mensajes.</translation>
     </message>
@@ -15970,42 +15960,12 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation>Ya no ignoras a %1. Sus mensajes nuevos volverán a aparecer.</translation>
     </message>
     <message>
-        <location line="-614"/>
-        <source>Spam</source>
-        <translation type="unfinished"></translation>
+        <location line="+38"/>
+        <source>The message was reported to the server administrator.</source>
+        <translation>Se ha denunciado el mensaje al administrador del servidor.</translation>
     </message>
     <message>
-        <location line="+2"/>
-        <source>Harassment</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Illegal content</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Impersonation</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Other</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+557"/>
-        <source>Report sent to the administrators of your homeserver.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Report sent to the administrators of %1.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+160"/>
+        <location line="+48"/>
         <source>The server refused this action.</source>
         <translation>El servidor rechazó esta acción.</translation>
     </message>
@@ -16020,24 +15980,9 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation>El servidor está limitando esta acción. Inténtalo de nuevo en unos instantes.</translation>
     </message>
     <message>
-        <location line="+5"/>
-        <source>This server does not support this kind of report.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <location line="+4"/>
         <source>Could not reach the server. Try again.</source>
         <translation>No se pudo conectar con el servidor. Inténtalo de nuevo.</translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <source>This server does not accept room reports. You can still report a message in the room instead.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+6"/>
-        <source>This server does not accept user reports. You can still report a message from them instead.</source>
-        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -19459,251 +19404,36 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
     </message>
 </context>
 <context>
-    <name>ReportDialog</name>
+    <name>ReportMessageDialog</name>
     <message>
-        <location filename="../qml/ReportDialog.qml" line="+31"/>
-        <source>Spam</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Bulk messages, advertising or scams.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Harassment</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Abuse, threats or targeted unwanted contact.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Illegal content</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Content that breaks the law.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Impersonation</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Pretending to be someone else.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Other</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Anything else the server&apos;s administrators should see.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>removed</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>not decrypted</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>not sent yet</source>
-        <translation type="unfinished">aún no enviada</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>not a message</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+6"/>
-        <source>Room report</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>User report</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Message report</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <source>Room %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>User %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Message from %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+104"/>
-        <source>Sending report…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Report sent</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>What are you reporting?</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Evidence</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Message text</source>
-        <translation type="unfinished">Texto del mensaje</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Note</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Review</source>
-        <translation type="unfinished">Revisar</translation>
-    </message>
-    <message>
-        <location line="+13"/>
-        <source>Reports go to the administrators of %1. They are not sent to the reported person or to room moderators.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+69"/>
-        <source>The reported message is always included. You may add up to four messages already loaded around it.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+35"/>
-        <source>Include the text of the selected messages</source>
-        <translation type="unfinished"></translation>
+        <location filename="../qml/ReportMessageDialog.qml" line="+48"/>
+        <source>Report message</source>
+        <translation>Denunciar mensaje</translation>
     </message>
     <message>
         <location line="+8"/>
-        <source>Your server&apos;s administrators will be able to read this text.</source>
-        <translation type="unfinished"></translation>
+        <source>The report goes to the administrator of your homeserver, together with a reference to this one message. It is not sent to the message&apos;s author.</source>
+        <translation>La denuncia se envía al administrador de tu servidor doméstico, junto con una referencia a este mensaje concreto. No se le envía al autor del mensaje.</translation>
     </message>
     <message>
-        <location line="+20"/>
-        <source>Optional note (up to 1000 characters)</source>
-        <translation type="unfinished"></translation>
+        <location line="+15"/>
+        <source>Reason (optional)</source>
+        <translation>Motivo (opcional)</translation>
     </message>
     <message>
-        <location line="+10"/>
-        <source>Report note</source>
-        <translation type="unfinished"></translation>
+        <location line="+1"/>
+        <source>Report reason</source>
+        <translation>Motivo de la denuncia</translation>
     </message>
     <message>
-        <location line="+25"/>
-        <source>To: the administrators of %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+19"/>
-        <source>Exactly what will be sent</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+28"/>
-        <source>Report the message instead</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+6"/>
-        <source>Waiting for the server…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>The report reached the server.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source>Also ignore %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+13"/>
+        <location line="+9"/>
         <source>Cancel</source>
-        <translation type="unfinished">Cancelar</translation>
+        <translation>Cancelar</translation>
     </message>
     <message>
-        <location line="+7"/>
-        <source>Back</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+10"/>
-        <source>Next</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source>Retry</source>
-        <translation type="unfinished">Reintentar</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Send</source>
-        <translation type="unfinished">Enviar</translation>
-    </message>
-    <message>
-        <location line="+10"/>
-        <source>Done</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source>Discard report?</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source>Discard this report draft? Nothing has been sent.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>Keep editing</source>
-        <translation type="unfinished">Seguir editando</translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source>Discard</source>
-        <translation type="unfinished">Descartar</translation>
+        <location line="+8"/>
+        <source>Report</source>
+        <translation>Denunciar</translation>
     </message>
 </context>
 <context>
@@ -20855,11 +20585,6 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation>Ver el perfil de quien invita</translation>
     </message>
     <message>
-        <location line="+10"/>
-        <source>Report room…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <location line="+8"/>
         <source>Ignore user</source>
         <translation>Ignorar usuario</translation>
@@ -21299,12 +21024,12 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation>Widgets</translation>
     </message>
     <message>
-        <location line="+2191"/>
+        <location line="+2183"/>
         <source>Open</source>
         <translation>Abrir</translation>
     </message>
     <message>
-        <location line="-1493"/>
+        <location line="-1485"/>
         <source>Export room…</source>
         <translation>Exportar la sala…</translation>
     </message>
@@ -21565,13 +21290,13 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
     </message>
     <message>
         <location line="+21"/>
-        <location line="+781"/>
+        <location line="+773"/>
         <location line="+101"/>
         <source>Remove</source>
         <translation>Quitar</translation>
     </message>
     <message>
-        <location line="-862"/>
+        <location line="-854"/>
         <source>#another-name</source>
         <translation>#otro-nombre</translation>
     </message>
@@ -21586,12 +21311,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation>Publicar una dirección permite que otras personas encuentren esta sala por su nombre y se unan. Déjala vacía para quitarla.</translation>
     </message>
     <message>
-        <location line="+18"/>
-        <source>Report room…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+7"/>
+        <location line="+17"/>
         <source>Leave room</source>
         <translation>Salir de la sala</translation>
     </message>
@@ -21805,7 +21525,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation>Invitar personas a esta sala</translation>
     </message>
     <message>
-        <location line="-840"/>
+        <location line="-832"/>
         <source>Members of selected spaces can join</source>
         <translation>Pueden unirse los miembros de los espacios seleccionados</translation>
     </message>
@@ -21885,7 +21605,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation>Actualizar la sala…</translation>
     </message>
     <message>
-        <location line="+573"/>
+        <location line="+565"/>
         <source>Invite people</source>
         <translation>Invitar personas</translation>
     </message>
@@ -38009,12 +37729,12 @@ Audiencia propuesta
     <message>
         <location filename="../qml/SpaceLobby.qml" line="-520"/>
         <location filename="../qml/TimelinePane.qml" line="+300"/>
-        <location line="+5487"/>
+        <location line="+5477"/>
         <source>Space</source>
         <translation>Espacio</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-5486"/>
+        <location filename="../qml/TimelinePane.qml" line="-5476"/>
         <source>Home</source>
         <translation>Inicio</translation>
     </message>
@@ -38054,12 +37774,12 @@ Audiencia propuesta
     </message>
     <message>
         <location line="+20"/>
-        <location line="+297"/>
+        <location line="+287"/>
         <source>Show thread replies</source>
         <translation>Mostrar respuestas en hilos</translation>
     </message>
     <message>
-        <location line="-296"/>
+        <location line="-286"/>
         <source>Hide thread replies</source>
         <translation>Ocultar respuestas en hilos</translation>
     </message>
@@ -38116,12 +37836,12 @@ Audiencia propuesta
     <message>
         <location line="+16"/>
         <location line="+2"/>
-        <location line="+3930"/>
+        <location line="+3920"/>
         <source>Room information</source>
         <translation>Información de la sala</translation>
     </message>
     <message>
-        <location line="-3919"/>
+        <location line="-3909"/>
         <location line="+1"/>
         <source>More room actions</source>
         <translation>Más acciones de la sala</translation>
@@ -38137,12 +37857,7 @@ Audiencia propuesta
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+26"/>
-        <source>Report room…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+8"/>
+        <location line="+24"/>
         <source>Chat background…</source>
         <translation>Fondo del chat…</translation>
     </message>
@@ -38742,8 +38457,8 @@ Audiencia propuesta
     </message>
     <message>
         <location line="+299"/>
-        <location filename="../qml/TimelinePane.qml" line="-6800"/>
-        <location line="+6977"/>
+        <location filename="../qml/TimelinePane.qml" line="-6790"/>
+        <location line="+6967"/>
         <source>Room</source>
         <translation>Sala</translation>
     </message>
@@ -38810,13 +38525,13 @@ Audiencia propuesta
         <translation>Cancelar</translation>
     </message>
     <message>
-        <location line="-6086"/>
+        <location line="-6076"/>
         <location line="+65"/>
         <source>View profile</source>
         <translation>Ver perfil</translation>
     </message>
     <message>
-        <location line="+5306"/>
+        <location line="+5296"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
         <translation>Imágenes (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
     </message>
