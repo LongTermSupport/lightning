@@ -87,6 +87,14 @@ public:
 
 constexpr int kRingBudget = 64;
 
+QStringList *g_logSink = nullptr;
+void collectLogMessage(QtMsgType, const QMessageLogContext &,
+                       const QString &message)
+{
+    if (g_logSink)
+        g_logSink->append(message);
+}
+
 QString ringOf(const QString &user, const QString &device)
 {
     return user + QChar(0x1f) + device;
@@ -1201,6 +1209,247 @@ private slots:
         QVERIFY2(!fresh->recvCryptorFor(goneRing)->hasKey(0),
                  "a retired ring was replayed to a new receiver");
         QVERIFY(fresh->recvCryptorFor(anchorRing)->hasKey(1));
+    }
+
+    void aFullRingBudgetRefusesAnExtraCurrentSender()
+    {
+        KeyedCall f;
+        f.call.setInboundRingGraceMsForTest(60000);
+        QList<QPair<QString, QString>> current;
+        for (int i = 0; i < kRingBudget; ++i) {
+            current.append({QStringLiteral("@cap%1:x").arg(i),
+                            QStringLiteral("C%1").arg(i)});
+        }
+        QList<QPair<QString, QString>> refused;
+        for (int i = 0; i < 3; ++i) {
+            refused.append({QStringLiteral("@extra%1:x").arg(i),
+                            QStringLiteral("X%1").arg(i)});
+        }
+        auto roster = current;
+        roster.append(refused);
+        f.members(roster);
+        for (const auto &device : std::as_const(current))
+            f.key(device.first, device.second, 0);
+
+        QStringList logs;
+        g_logSink = &logs;
+        QtMessageHandler previous = qInstallMessageHandler(collectLogMessage);
+        for (const auto &device : std::as_const(refused))
+            f.key(device.first, device.second, 0);
+        qInstallMessageHandler(previous);
+        g_logSink = nullptr;
+
+        for (const auto &device : std::as_const(current)) {
+            QVERIFY2(f.engine.recvCryptorFor(ringOf(device.first,
+                                                    device.second))
+                         ->hasKey(0),
+                     qPrintable(QStringLiteral("a current sender lost its "
+                                               "ring: %1")
+                                    .arg(device.first)));
+        }
+        for (const auto &device : std::as_const(refused)) {
+            QVERIFY2(!f.engine.recvCryptorFor(ringOf(device.first,
+                                                     device.second))
+                          ->hasKey(0),
+                     qPrintable(QStringLiteral("the 65th current sender was "
+                                               "admitted: %1")
+                                    .arg(device.first)));
+        }
+        QVERIFY2(logs.join(QLatin1Char('\n'))
+                     .contains(QStringLiteral("category=ring_capacity")),
+                 qPrintable(logs.join(QLatin1Char('\n'))));
+    }
+
+    void aFullRingBudgetAdmitsAfterAConfirmedDeparture()
+    {
+        KeyedCall f;
+        f.call.setInboundRingGraceMsForTest(60000);
+        QList<QPair<QString, QString>> current;
+        for (int i = 0; i < kRingBudget - 1; ++i) {
+            current.append({QStringLiteral("@cap%1:x").arg(i),
+                            QStringLiteral("C%1").arg(i)});
+        }
+        f.members(current);
+        for (const auto &device : std::as_const(current))
+            f.key(device.first, device.second, 0);
+
+        const QString departed = QStringLiteral("@departed:x");
+        const QString departedDev = QStringLiteral("GONE");
+        const QString extra = QStringLiteral("@extra:x");
+        const QString extraDev = QStringLiteral("X");
+        f.key(departed, departedDev, 0);
+
+        auto live = current;
+        live.append({extra, extraDev});
+        f.members(live);
+        f.call.setInboundRingGraceMsForTest(0);
+        f.key(extra, extraDev, 0);
+
+        for (const auto &device : std::as_const(current)) {
+            QVERIFY2(f.engine.recvCryptorFor(ringOf(device.first,
+                                                    device.second))
+                         ->hasKey(0),
+                     qPrintable(QStringLiteral("a surviving sender lost its "
+                                               "ring: %1")
+                                    .arg(device.first)));
+        }
+        QVERIFY2(!f.engine.recvCryptorFor(ringOf(departed, departedDev))
+                      ->hasKey(0),
+                 "a departed ring was kept while a new sender was refused");
+        QVERIFY2(f.engine.recvCryptorFor(ringOf(extra, extraDev))->hasKey(0),
+                 "a departed ring did not make room for the new sender");
+    }
+
+    void anUnresolvedRingBudgetKeepsRingsUntilAnAuthoritativeLeave()
+    {
+        KeyedCall f;
+        f.call.setInboundRingGraceMsForTest(60000);
+        QList<QPair<QString, QString>> unresolved;
+        for (int i = 0; i < kRingBudget; ++i) {
+            unresolved.append({QStringLiteral("@unres%1:x").arg(i),
+                               QStringLiteral("U%1").arg(i)});
+        }
+        for (const auto &device : std::as_const(unresolved))
+            f.key(device.first, device.second, 0);
+
+        const QString extra = QStringLiteral("@extra:x");
+        const QString extraDev = QStringLiteral("X");
+        f.key(extra, extraDev, 0);
+
+        for (const auto &device : std::as_const(unresolved)) {
+            QVERIFY2(f.engine.recvCryptorFor(ringOf(device.first,
+                                                    device.second))
+                         ->hasKey(0),
+                     qPrintable(QStringLiteral("an unresolved ring was "
+                                               "retired: %1")
+                                    .arg(device.first)));
+        }
+        QVERIFY2(!f.engine.recvCryptorFor(ringOf(extra, extraDev))->hasKey(0),
+                 "an unresolved ring was retired for a new sender");
+
+        auto authoritative = unresolved.mid(0, kRingBudget - 1);
+        authoritative.append({extra, extraDev});
+        f.members(authoritative);
+        f.call.setInboundRingGraceMsForTest(0);
+        f.key(extra, extraDev, 0);
+
+        for (const auto &device : std::as_const(authoritative)) {
+            QVERIFY2(f.engine.recvCryptorFor(ringOf(device.first,
+                                                    device.second))
+                         ->hasKey(0),
+                     qPrintable(QStringLiteral("an authoritative ring was "
+                                               "retired: %1")
+                                    .arg(device.first)));
+        }
+        QVERIFY2(!f.engine.recvCryptorFor(ringOf(unresolved.last().first,
+                                                 unresolved.last().second))
+                      ->hasKey(0),
+                 "an authoritatively departed ring was retained forever");
+        QVERIFY2(f.engine.recvCryptorFor(ringOf(extra, extraDev))->hasKey(0),
+                 "an authoritative leave did not admit the new sender");
+    }
+
+    void aSenderWithMissingIdentityMetadataIsNotRetiredForCapacity()
+    {
+        KeyedCall f;
+        f.call.setInboundRingGraceMsForTest(0);
+        const QString held = QStringLiteral("@held:x");
+        const QString heldDev = QStringLiteral("HDEV");
+        const QString extra = QStringLiteral("@extra:x");
+        const QString extraDev = QStringLiteral("X");
+        const auto addMember = [&f](RtcSessionData &session,
+                                    const QString &user, const QString &device,
+                                    const QString &identity) {
+            RtcParticipant member;
+            member.userId = user;
+            member.deviceId = device;
+            member.rtcIdentity = identity;
+            member.intent = QStringLiteral("audio");
+            member.membershipEventId = QStringLiteral("$m") + user + device;
+            member.wireFormat = QStringLiteral("session");
+            session.participants.append(member);
+        };
+        RtcSessionData session;
+        session.roomId = f.room;
+        session.source = QStringLiteral("server");
+        addMember(session, held, heldDev, QString());
+        QList<QPair<QString, QString>> others;
+        for (int i = 0; i < kRingBudget - 1; ++i) {
+            const QString user = QStringLiteral("@cap%1:x").arg(i);
+            const QString device = QStringLiteral("C%1").arg(i);
+            others.append({user, device});
+            addMember(session, user, device,
+                      user + QLatin1Char(':') + device);
+        }
+        addMember(session, extra, extraDev,
+                  extra + QLatin1Char(':') + extraDev);
+        f.rtc.refresh(f.room);
+        f.deliverSession(session);
+
+        for (const auto &device : std::as_const(others))
+            f.key(device.first, device.second, 0);
+        f.key(held, heldDev, 0);
+        f.key(extra, extraDev, 0);
+
+        QVERIFY2(f.engine.recvCryptorFor(ringOf(held, heldDev))->hasKey(0),
+                 "missing identity metadata was read as a departure");
+        for (const auto &device : std::as_const(others)) {
+            QVERIFY2(f.engine.recvCryptorFor(ringOf(device.first,
+                                                    device.second))
+                         ->hasKey(0),
+                     qPrintable(QStringLiteral("a current sender lost its "
+                                               "ring: %1")
+                                    .arg(device.first)));
+        }
+        QVERIFY2(!f.engine.recvCryptorFor(ringOf(extra, extraDev))->hasKey(0),
+                 "a current sender was displaced at capacity");
+    }
+
+    void aSubscriberOnlySenderSurvivesCapacityDuringAMembershipGap()
+    {
+        KeyedCall f;
+        f.call.setInboundRingGraceMsForTest(60000);
+        const QString anchor = QStringLiteral("@anchor:x");
+        const QString anchorDev = QStringLiteral("ADEV");
+        const QString gap = QStringLiteral("@gap:x");
+        const QString gapDev = QStringLiteral("GDEV");
+        const QString extra = QStringLiteral("@extra:x");
+        const QString extraDev = QStringLiteral("X");
+        const QString gapRing = ringOf(gap, gapDev);
+        f.members({{anchor, anchorDev}, {extra, extraDev}});
+
+        QVariantList publishers;
+        for (int i = 0; i < kRingBudget; ++i) {
+            publishers.append(sfuRow(QStringLiteral("@pub%1:x:P%1").arg(i),
+                                     QStringLiteral("PA_%1").arg(i)));
+        }
+        f.call.ingestParticipantsForTest(publishers);
+        auto *receiver = new SfuMediaEngine(&f.call);
+        f.call.attachSubscriberEngineForTest(1, receiver);
+        f.call.ingestSubscriberParticipantsForTest(
+            1, {sfuRow(gap + QLatin1Char(':') + gapDev,
+                       QStringLiteral("PB_gap"))});
+
+        f.key(gap, gapDev, 0);
+        f.fillerKeys(kRingBudget - 1, QStringLiteral("fill"));
+        QVERIFY(f.engine.recvCryptorFor(gapRing)->hasKey(0));
+
+        f.call.setInboundRingGraceMsForTest(0);
+        f.key(extra, extraDev, 0);
+
+        QVERIFY2(f.engine.recvCryptorFor(gapRing)->hasKey(0),
+                 "a subscriber-only sender was retired at capacity");
+        QVERIFY2(f.engine.recvCryptorFor(ringOf(extra, extraDev))->hasKey(0),
+                 "the new sender was refused after a departed ring was "
+                 "retired");
+        int retainedFillers = 0;
+        for (int i = 0; i < kRingBudget - 1; ++i) {
+            const QString ring = ringOf(QStringLiteral("@fill%1:x").arg(i),
+                                        QStringLiteral("fillD%1").arg(i));
+            if (f.engine.recvCryptorFor(ring)->hasKey(0))
+                ++retainedFillers;
+        }
+        QCOMPARE(retainedFillers, 0);
     }
 
     void aMatchedHashedSenderSurvivesAMembershipGapUnderPressure()

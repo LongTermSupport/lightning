@@ -3457,10 +3457,9 @@ void SfuCallController::onMediaKeyReceived(const QString &roomId,
         pruneDepartedInboundRings();
     if (!m_inboundRingKeys.contains(ringName)
         && m_inboundRingKeys.size() >= kMaxParticipants) {
-        qCWarning(lcSfuCall) << "media key refused: every one of"
-                             << kMaxParticipants
-                             << "key rings belongs to a current or recent "
-                                "sender";
+        qCWarning(lcSfuCall) << "media key refused category=ring_capacity"
+                             << "rings=" << m_inboundRingKeys.size()
+                             << "held by current or recent senders";
         return;
     }
     if (!m_ringClock.isValid())
@@ -3511,27 +3510,38 @@ void SfuCallController::pruneDepartedInboundRings()
     const bool membershipKnown =
         m_rtc->authoritativeParticipantCount(m_roomId) >= 0;
     const auto inSfu = [this](const QString &userId, const QString &deviceId) {
-        const QString direct = userId + QLatin1Char(':') + deviceId;
-        for (const QVariant &row : std::as_const(m_participants)) {
-            const QString identity =
-                row.toMap().value(QStringLiteral("identity")).toString();
-            if (identity.isEmpty())
-                continue;
-            if (identity == direct)
-                return true;
-            const QVariantMap person =
-                m_rtc->participantForIdentity(m_roomId, identity);
-            if (person.value(QStringLiteral("userId")).toString() == userId
-                && person.value(QStringLiteral("deviceId")).toString()
-                    == deviceId) {
-                return true;
+        const auto matches = [&](const QVariantList &rows) {
+            for (const QVariant &row : rows) {
+                const QString identity =
+                    row.toMap().value(QStringLiteral("identity")).toString();
+                if (identity.isEmpty())
+                    continue;
+                if (identity == userId + QLatin1Char(':') + deviceId)
+                    return true;
+                const QVariantMap person =
+                    m_rtc->participantForIdentity(m_roomId, identity);
+                if (person.value(QStringLiteral("userId")).toString() == userId
+                    && person.value(QStringLiteral("deviceId")).toString()
+                        == deviceId) {
+                    return true;
+                }
+                QString boundUser;
+                QString boundDevice;
+                if (bindingForIdentity(identity, boundUser, boundDevice)
+                    && boundUser == userId && boundDevice == deviceId) {
+                    return true;
+                }
             }
-            QString boundUser;
-            QString boundDevice;
-            if (bindingForIdentity(identity, boundUser, boundDevice)
-                && boundUser == userId && boundDevice == deviceId) {
+            return false;
+        };
+        if (matches(m_participants))
+            return true;
+        // The merged roster is capped, so a subscriber-only sender can be
+        // absent from it while still sending on its own connection.
+        for (auto connection = m_subscriberParticipants.cbegin();
+             connection != m_subscriberParticipants.cend(); ++connection) {
+            if (matches(connection.value()))
                 return true;
-            }
         }
         return false;
     };
@@ -3541,9 +3551,12 @@ void SfuCallController::pruneDepartedInboundRings()
     int pruned = 0;
     for (auto it = m_inboundRingKeys.begin(); it != m_inboundRingKeys.end();) {
         const QString ring = it.key();
+        // A row for this device with missing identity metadata still proves
+        // presence; its absence is not proof that the sender departed.
         const bool membershipPresent =
             !m_rtc->rtcIdentityFor(m_roomId, it->userId, it->deviceId)
-                 .isEmpty();
+                 .isEmpty()
+            || m_rtc->hasMembershipDevice(m_roomId, it->userId, it->deviceId);
         // The grace covers a key that arrives before its sender's membership.
         if (now - it->lastKeyMs < m_inboundRingGraceMs) {
             if (!membershipPresent && membershipKnown
