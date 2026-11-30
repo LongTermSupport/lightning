@@ -240,8 +240,9 @@ private Q_SLOTS:
     void avifSniffsFromItsBmffBrands()
     {
         QCOMPARE(sniffRasterMime(tinyAvif()), QStringLiteral("image/avif"));
+        // "avis" starts a new literal: 'a' is a hex digit for the preceding \x00.
         const QByteArray compatible =
-            QByteArray("\x00\x00\x00\x14" "ftypmif1\x00\x00\x00\x00avis", 20)
+            QByteArray("\x00\x00\x00\x14" "ftypmif1\x00\x00\x00\x00" "avis", 20)
             + QByteArray(4, '\0');
         QCOMPARE(sniffRasterMime(compatible), QStringLiteral("image/avif"));
         const QByteArray mp4 =
