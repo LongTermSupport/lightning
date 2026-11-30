@@ -135,6 +135,7 @@ private Q_SLOTS:
     void aCardHeldBeforeLockIsPrivateWhenReleasedWhileLocked();
     void replyAndMarkReadAreDroppedWhileLocked();
     void aLockedCallCardIsPrivateAndHasNoAccept();
+    void lockingWithdrawsInvitesAndMissedCallsButKeepsTheCallCard();
     void anEmptyAccountKeepsTodaysPayloadsEvictionAndTombstones();
     void clearPendingIsExactlyTheForegroundAccountsClear();
     void everyOpenNamesItsAccountFirst();
@@ -2640,6 +2641,51 @@ void NotificationManagerTest::aCardHeldBeforeLockIsPrivateWhenReleasedWhileLocke
     QVERIFY(!manager.lastDeliveredHadAvatarForTest());
     QVERIFY(!manager.lastDeliveredActionsForTest().contains(
         QStringLiteral("mark-read")));
+}
+
+void NotificationManagerTest::lockingWithdrawsInvitesAndMissedCallsButKeepsTheCallCard()
+{
+    NotificationManager manager;
+    manager.showGeneric(QStringLiteral("Room invitation"),
+                        QStringLiteral("Alice invited you to Secret project"),
+                        QStringLiteral("!invite:example.org"));
+    manager.showGeneric(QStringLiteral("Missed call"),
+                        QStringLiteral("Missed voice call from Alice"),
+                        QStringLiteral("!room:example.org"));
+    const QVariantMap invitePayload{
+        { QStringLiteral("roomId"), QStringLiteral("!invite:example.org") },
+        { QStringLiteral("eventId"), QString() },
+        { QStringLiteral("threadRootId"), QString() },
+    };
+    const QVariantMap missedPayload{
+        { QStringLiteral("roomId"), QStringLiteral("!room:example.org") },
+        { QStringLiteral("eventId"), QString() },
+        { QStringLiteral("threadRootId"), QString() },
+    };
+    manager.recordPayloadForTest(21, invitePayload);
+    manager.recordPayloadForTest(22, missedPayload);
+
+    manager.showIncomingCall(QStringLiteral("!ring:example.org"),
+                             QStringLiteral("call-keep"),
+                             QStringLiteral("Alice is calling"),
+                             QStringLiteral("Alice is calling"), false, 60,
+                             true, false, false);
+    manager.setActiveCallNotificationIdForTest(42);
+    manager.recordPayloadForTest(
+        42, QVariantMap{
+                { QStringLiteral("roomId"), QStringLiteral("!ring:example.org") },
+                { QStringLiteral("eventId"), QString() },
+                { QStringLiteral("threadRootId"), QString() },
+            });
+    QCOMPARE(manager.pendingPayloadCountForTest(), 3);
+
+    manager.setAppLocked(true);
+    QCOMPARE(manager.pendingPayloadCountForTest(), 1);
+    QCOMPARE(manager.activeCallNotificationIdForTest(), 42u);
+    QCOMPARE(manager.lastTrayTitleForTest(), QStringLiteral("Lightning"));
+    QCOMPARE(manager.lastTrayBodyForTest(), QStringLiteral("Incoming call"));
+    QVERIFY(!manager.lastCallActionsForTest().contains(
+        QStringLiteral("accept")));
 }
 
 void NotificationManagerTest::aLockedCallCardIsPrivateAndHasNoAccept()

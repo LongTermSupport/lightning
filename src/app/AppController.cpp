@@ -28,6 +28,7 @@
 #include "app/ApplicationBadge.h"
 #include "app/SessionDiagnostics.h"
 #include "app/SettingsManager.h"
+#include "app/ClipboardWriteNotifier.h"
 #include "auth/AccountManager.h"
 #include "auth/AuthManager.h"
 #include "crypto/CryptoManager.h"
@@ -345,6 +346,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     const auto noteCopy = [this] { noteClipboardCopy(); };
     m_composer->vim()->setClipboardWriteNotifier(noteCopy);
     m_composer->threadVim()->setClipboardWriteNotifier(noteCopy);
+    lightning::clipboard::writeNotifier() = noteCopy;
     m_policy       = std::make_unique<PolicyListController>(this);
     m_roomCards    = std::make_unique<RoomCardsController>(this);
     m_moderationQueue = std::make_unique<ModerationQueueController>(this);
@@ -3516,6 +3518,7 @@ void AppController::refreshAnimationsSuspended()
 
 AppController::~AppController()
 {
+    lightning::clipboard::writeNotifier() = {};
     // Live accounts (Labs): the pool may be destroyed only after its hosts
     // were retired and awaited (SessionPool's contract), and it points at
     // members destroyed before m_client. A quit has done both already

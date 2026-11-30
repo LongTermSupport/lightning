@@ -19,6 +19,7 @@
 #include "calls/CallMediaBackend.h"
 #include "matrix/CallSignal.h"
 #include "matrix/MockMatrixClient.h"
+#include "privacy/Handoff.h"
 
 namespace {
 constexpr int kSignalTimeoutMs = 8000;
@@ -244,6 +245,34 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(draft->property("visible").toBool(), 3000);
         QCOMPARE(draftText->property("text").toString(),
                  QStringLiteral("draft text"));
+    }
+
+    void aWriterCopyIsClearedAndUnrelatedContentIsRetained()
+    {
+        auto *clipboard = QGuiApplication::clipboard();
+        QVERIFY(clipboard);
+        clipboard->clear();
+        lightning::handoff::HandoffExporter exporter;
+        const QVariantMap fields{
+            { QStringLiteral("kind"), QStringLiteral("task") },
+            { QStringLiteral("title"), QStringLiteral("private writer note") },
+            { QStringLiteral("notes"), QString() },
+            { QStringLiteral("includeLink"), false },
+            { QStringLiteral("uidSeed"), QStringLiteral("writer-uid") },
+        };
+        exporter.copyText(fields);
+        QVERIFY2(clipboard->text().contains(QStringLiteral("private writer note")),
+                 qPrintable(clipboard->text()));
+
+        lockNow();
+        QVERIFY2(!clipboard->text().contains(QStringLiteral("private writer note")),
+                 "a writer copy was not cleared on lock");
+        unlockNow();
+
+        clipboard->setText(QStringLiteral("unrelated writer content"));
+        lockNow();
+        QCOMPARE(clipboard->text(), QStringLiteral("unrelated writer content"));
+        unlockNow();
     }
 
     void handoffCopiesAreClearedButUnrelatedClipboardContentIsNot()

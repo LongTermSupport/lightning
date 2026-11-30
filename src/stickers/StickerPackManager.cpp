@@ -1,4 +1,5 @@
 #include "stickers/StickerPackManager.h"
+#include "app/ClipboardWriteNotifier.h"
 
 #include <algorithm>
 
@@ -1975,6 +1976,7 @@ bool StickerPackManager::copyShareText(const QString &packId) const
     if (text.isEmpty() || !clipboard)
         return false;
     clipboard->setText(text);
+    lightning::clipboard::noteWrite();
     return true;
 }
 

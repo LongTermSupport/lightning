@@ -522,7 +522,8 @@ void NotificationManager::setAppLocked(bool locked)
     if (locked) {
         withdrawEverywhere([](const QVariantMap &payload) {
             return !payload.value(QStringLiteral("eventId")).toString().isEmpty()
-                || !payload.value(QStringLiteral("group")).toString().isEmpty();
+                || !payload.value(QStringLiteral("group")).toString().isEmpty()
+                || !payload.value(QStringLiteral("roomId")).toString().isEmpty();
         });
     }
     if (!m_activeCallId.isEmpty()) {
