@@ -907,7 +907,7 @@ pub(crate) fn recovery_notice_state(
         None => '?',
     };
     format!(
-        "recovery_reconcile:{verdict}:{}{}{}",
+        "recovery_reconcile:{verdict}:{}:{}:{}",
         flag(facts.own_cross_signed),
         flag(facts.backup_enabled_here),
         flag(facts.backup_exists)
