@@ -69,7 +69,9 @@ A marker this build does not understand, or one it cannot read, is also
 blocked: nothing is migrated or rewritten and the existing copies stay where
 they are. A cache directory or media path whose existence cannot be read is
 treated the same way: no competing store is created and neither location is
-moved or deleted.
+moved or deleted. A media path that exists but is not a directory (a symlink,
+a file or another special file) is not used: both locations are preserved and
+the media store reports `layout_blocked`.
 
 An older binary does not know this layout. Its own migration moves
 `lightning-media-store/` back beneath `cache/` and rewrites the marker to

@@ -60,6 +60,23 @@ fn presence(path: &Path) -> Presence {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Candidate {
+    Absent,
+    Directory,
+    Unsupported,
+    Unknown,
+}
+
+fn candidate(path: &Path) -> Candidate {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => Candidate::Directory,
+        Ok(_) => Candidate::Unsupported,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Candidate::Absent,
+        Err(_) => Candidate::Unknown,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CacheDir {
     Missing,
     Directory,
@@ -91,11 +108,11 @@ fn cache_dir_state_with(store: &Path, faults: Faults) -> CacheDir {
     }
 }
 
-fn media_presence(path: &Path, faults: Faults) -> Presence {
+fn media_candidate(path: &Path, faults: Faults) -> Candidate {
     if faults.old_media_presence_unknown {
-        Presence::Unknown
+        Candidate::Unknown
     } else {
-        presence(path)
+        candidate(path)
     }
 }
 
@@ -175,23 +192,25 @@ fn resolve_with(store: &Path, faults: Faults) -> Placement {
         Presence::Absent if usable => cache.clone(),
         Presence::Absent | Presence::Unknown => store.to_path_buf(),
     };
-    let root_media = presence(&store.join(crate::mediastore::DIR_NAME));
+    let root_media = candidate(&store.join(crate::mediastore::DIR_NAME));
     let cache_media = match cache_state {
-        CacheDir::Directory => media_presence(&cache.join(crate::mediastore::DIR_NAME), faults),
-        CacheDir::Unknown => Presence::Unknown,
-        CacheDir::Missing | CacheDir::NotDirectory => Presence::Absent,
+        CacheDir::Directory => media_candidate(&cache.join(crate::mediastore::DIR_NAME), faults),
+        CacheDir::Unknown => Candidate::Unknown,
+        CacheDir::Missing | CacheDir::NotDirectory => Candidate::Absent,
     };
     let unknown = cache_state == CacheDir::Unknown
-        || root_media == Presence::Unknown
-        || cache_media == Presence::Unknown;
+        || root_media == Candidate::Unknown
+        || cache_media == Candidate::Unknown;
+    let unsupported =
+        root_media == Candidate::Unsupported || cache_media == Candidate::Unsupported;
     let marker_blocked = matches!(
         recorded_layout(store),
         Layout::Unknown | Layout::Unreadable
     );
-    let both = root_media == Presence::Present && cache_media == Presence::Present;
-    let media_store = if root_media == Presence::Present {
+    let both = root_media == Candidate::Directory && cache_media == Candidate::Directory;
+    let media_store = if root_media == Candidate::Directory {
         store.to_path_buf()
-    } else if cache_media == Presence::Present {
+    } else if cache_media == Candidate::Directory {
         cache.clone()
     } else {
         store.to_path_buf()
@@ -200,7 +219,7 @@ fn resolve_with(store: &Path, faults: Faults) -> Placement {
         event_cache: pick(EVENT_CACHE_DB),
         media_store,
         kept_files: pick(crate::mediafiles::DIR_NAME),
-        media_blocked: unknown || marker_blocked || both,
+        media_blocked: unknown || unsupported || marker_blocked || both,
     }
 }
 
@@ -388,35 +407,38 @@ fn migrate_media_out_of_cache(
     faults: Faults,
 ) -> io::Result<bool> {
     let from = cache.join(crate::mediastore::DIR_NAME);
-    match media_presence(&from, faults) {
-        Presence::Absent => return Ok(false),
-        Presence::Unknown => {
+    match media_candidate(&from, faults) {
+        Candidate::Absent => return Ok(false),
+        Candidate::Unknown => {
             return Err(io::Error::other(
                 "the old media store location could not be read",
             ))
         }
-        Presence::Present => {}
-    }
-    match fs::symlink_metadata(&from) {
-        Err(err) => return Err(err),
-        Ok(meta) if !meta.is_dir() => {
-            return Err(io::Error::other("the cached media store is not a directory"))
+        Candidate::Unsupported => {
+            return Err(io::Error::other(
+                "the old media store location is not a directory",
+            ))
         }
-        Ok(_) => {}
+        Candidate::Directory => {}
     }
     let to = store.join(crate::mediastore::DIR_NAME);
-    match presence(&to) {
-        Presence::Present => {
+    match candidate(&to) {
+        Candidate::Directory => {
             return Err(io::Error::other(
                 "both media store locations exist and neither is proven to own the store",
             ))
         }
-        Presence::Unknown => {
+        Candidate::Unknown => {
             return Err(io::Error::other(
                 "the new media store location could not be read",
             ))
         }
-        Presence::Absent => {}
+        Candidate::Unsupported => {
+            return Err(io::Error::other(
+                "the new media store location is not a directory",
+            ))
+        }
+        Candidate::Absent => {}
     }
     if faults.media_rename {
         return Err(io::Error::new(
@@ -492,15 +514,20 @@ fn migrate_injected(
     if cache_state == CacheDir::NotDirectory {
         return Err(io::Error::other("the cache path is not a directory"));
     }
-    let root_media = presence(&store.join(crate::mediastore::DIR_NAME));
+    let root_media = candidate(&store.join(crate::mediastore::DIR_NAME));
     let cache_media = if cache_state == CacheDir::Directory {
-        media_presence(&store.join(CACHE_DIR).join(crate::mediastore::DIR_NAME), faults)
+        media_candidate(&store.join(CACHE_DIR).join(crate::mediastore::DIR_NAME), faults)
     } else {
-        Presence::Absent
+        Candidate::Absent
     };
-    if root_media == Presence::Unknown || cache_media == Presence::Unknown {
+    if root_media == Candidate::Unknown || cache_media == Candidate::Unknown {
         return Err(io::Error::other(
             "a media store location presence could not be read",
+        ));
+    }
+    if root_media == Candidate::Unsupported || cache_media == Candidate::Unsupported {
+        return Err(io::Error::other(
+            "a media store location is not a directory",
         ));
     }
     let cache = store.join(CACHE_DIR);
@@ -1410,6 +1437,45 @@ mod tests {
             }
 
             assert_eq!(prepare(&store.0, true), store.split());
+        }
+
+        #[tokio::test]
+        async fn an_unsupported_root_media_candidate_blocks_and_opens_nothing() {
+            let store = Store::new("rel-s03-unsupported-root");
+            v1_install(&store.0).await;
+            let root = store.0.join(crate::mediastore::DIR_NAME);
+            let cached = store.cache().join(crate::mediastore::DIR_NAME);
+            fs::write(&root, b"not a media store").unwrap();
+            let root_before = fs::read(&root).unwrap();
+            let cache_before = dir_bytes(&cached);
+            let key_before = fs::read(cached.join("lightning-key-id")).unwrap();
+
+            let (config, probe) = crate::mediastore::open_account_stores_with(
+                &store.0,
+                CrossProcessLockConfig::SingleProcess,
+                true,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                crate::mediastore::active(&store.0),
+                crate::mediastore::Active::LayoutBlocked
+            );
+            drop((config, probe));
+
+            assert!(root.is_file(), "the unsupported root candidate was replaced");
+            assert_eq!(fs::read(&root).unwrap(), root_before);
+            assert_eq!(dir_bytes(&cached), cache_before, "the cache media store changed");
+            assert_eq!(fs::read(cached.join("lightning-key-id")).unwrap(), key_before);
+
+            for _ in 0..2 {
+                let placement = prepare(&store.0, true);
+                assert!(placement.media_blocked);
+                assert_eq!(placement.name(&store.0), "blocked");
+                assert!(root.is_file());
+                assert_eq!(fs::read(&root).unwrap(), root_before);
+                assert_eq!(dir_bytes(&cached), cache_before);
+            }
         }
 
         #[tokio::test]
