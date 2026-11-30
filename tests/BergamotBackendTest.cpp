@@ -220,6 +220,8 @@ private Q_SLOTS:
     void probeRejectsIncompleteModelDir();
     void probeRejectsModelWithoutManifest();
     void probeRejectsModelWithEmptyPairs();
+    void probeRejectsWhitespacePairEndpoints();
+    void probeRejectsEquivalentPairEndpoints();
     void probeReadsPairsFromTheRecordNotTheDirectoryName();
     void directModelTranslates();
     void pivotUsesTheLoadedModelsInOrder();
@@ -228,6 +230,9 @@ private Q_SLOTS:
     void missingDirectionIsRejected_data();
     void missingDirectionIsRejected();
     void sameLanguageIsRejected();
+    void oversizedJobDoesNotLoadUncachedModels();
+    void invalidChainDoesNotLoadUncachedModels_data();
+    void invalidChainDoesNotLoadUncachedModels();
     void invalidModelEntryIsRejected();
     void duplicateDirectoryIsRejected();
     void reversedDirectionIsRejected();
@@ -357,6 +362,59 @@ void BergamotBackendTest::probeRejectsModelWithEmptyPairs()
         {QStringLiteral("languages"), QJsonArray{QStringLiteral("lt"),
                                                  QStringLiteral("de")}},
         {QStringLiteral("languagePairs"), QJsonArray{}}};
+    QVERIFY(writeFile(dir + QStringLiteral("/model.json"),
+                      QJsonDocument(record).toJson()));
+
+    const auto state = std::make_shared<FakeState>();
+    BergamotBackend backend([state] {
+        return std::make_unique<FakeTranslationEngine>(state);
+    });
+
+    const QJsonObject probe = backend.probe(dir, Capability::Translation);
+    QVERIFY(!probe.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(probe.value(QStringLiteral("error")).toString(),
+             QStringLiteral("model_incompatible"));
+}
+
+void BergamotBackendTest::probeRejectsWhitespacePairEndpoints()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString dir = temp.filePath(QStringLiteral("whitespace"));
+    QVERIFY(writeModel(dir, QStringLiteral("lt-de"), QStringLiteral("lt"),
+                       QStringLiteral("de")));
+    const QJsonObject record{
+        {QStringLiteral("id"), QStringLiteral("lt-de")},
+        {QStringLiteral("languages"), QJsonArray{QStringLiteral("lt"),
+                                                 QStringLiteral("de")}},
+        {QStringLiteral("languagePairs"),
+         QJsonArray{QJsonArray{QStringLiteral("   "), QStringLiteral("de")}}}};
+    QVERIFY(writeFile(dir + QStringLiteral("/model.json"),
+                      QJsonDocument(record).toJson()));
+
+    const auto state = std::make_shared<FakeState>();
+    BergamotBackend backend([state] {
+        return std::make_unique<FakeTranslationEngine>(state);
+    });
+
+    const QJsonObject probe = backend.probe(dir, Capability::Translation);
+    QVERIFY(!probe.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(probe.value(QStringLiteral("error")).toString(),
+             QStringLiteral("model_incompatible"));
+}
+
+void BergamotBackendTest::probeRejectsEquivalentPairEndpoints()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString dir = temp.filePath(QStringLiteral("equivalent"));
+    QVERIFY(writeModel(dir, QStringLiteral("de-de"), QStringLiteral("de"),
+                       QStringLiteral("de")));
+    const QJsonObject record{
+        {QStringLiteral("id"), QStringLiteral("de-de")},
+        {QStringLiteral("languages"), QJsonArray{QStringLiteral("de")}},
+        {QStringLiteral("languagePairs"),
+         QJsonArray{QJsonArray{QStringLiteral("de"), QStringLiteral("DE")}}}};
     QVERIFY(writeFile(dir + QStringLiteral("/model.json"),
                       QJsonDocument(record).toJson()));
 
@@ -598,6 +656,120 @@ void BergamotBackendTest::sameLanguageIsRejected()
     QVERIFY(result.text.isEmpty());
     QVERIFY(state->loadedPaths().isEmpty());
     QVERIFY(state->translatedTexts().isEmpty());
+}
+
+void BergamotBackendTest::oversizedJobDoesNotLoadUncachedModels()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString cachedToEnglish = temp.filePath(QStringLiteral("cached-lt-en"));
+    const QString cachedFromEnglish = temp.filePath(QStringLiteral("cached-en-de"));
+    const QString uncached = temp.filePath(QStringLiteral("uncached-de-en"));
+    QVERIFY(writeModel(cachedToEnglish, QStringLiteral("lt-en"),
+                       QStringLiteral("lt"), QStringLiteral("en")));
+    QVERIFY(writeModel(cachedFromEnglish, QStringLiteral("en-de"),
+                       QStringLiteral("en"), QStringLiteral("de")));
+    QVERIFY(writeModel(uncached, QStringLiteral("de-en"),
+                       QStringLiteral("de"), QStringLiteral("en")));
+
+    const auto state = std::make_shared<FakeState>();
+    BergamotBackend backend([state] {
+        return std::make_unique<FakeTranslationEngine>(state);
+    });
+
+    QString error;
+    QVERIFY2(backend.load(cachedToEnglish, Capability::Translation, 0, &error),
+             qPrintable(error));
+    QVERIFY2(backend.load(cachedFromEnglish, Capability::Translation, 0, &error),
+             qPrintable(error));
+    const QStringList cached{cachedToEnglish, cachedFromEnglish};
+    QCOMPARE(state->loadedPaths(), cached);
+
+    std::atomic_bool cancelled{false};
+    const JobResult oversized = runText(
+        backend, QString(20001, QLatin1Char('a')), cancelled,
+        parameters({uncached}, QStringLiteral("de"), QStringLiteral("en")));
+
+    QCOMPARE(oversized.error, ErrorCode::InputTooLarge);
+    QCOMPARE(state->loadedPaths(), cached);
+    QVERIFY(state->translatedTexts().isEmpty());
+
+    const JobResult stillCached = runText(
+        backend, QStringLiteral("hello"), cancelled,
+        direction(QStringLiteral("lt"), QStringLiteral("de")));
+    QCOMPARE(stillCached.error, ErrorCode::None);
+    QCOMPARE(stillCached.text, QStringLiteral("de:en:hello"));
+}
+
+void BergamotBackendTest::invalidChainDoesNotLoadUncachedModels_data()
+{
+    QTest::addColumn<QString>("firstSource");
+    QTest::addColumn<QString>("firstTarget");
+    QTest::addColumn<QString>("secondSource");
+    QTest::addColumn<QString>("secondTarget");
+    QTest::addColumn<bool>("reversedOrder");
+
+    QTest::newRow("reversed-chain")
+        << QStringLiteral("lt") << QStringLiteral("en")
+        << QStringLiteral("en") << QStringLiteral("de") << true;
+    QTest::newRow("incompatible-chain")
+        << QStringLiteral("lt") << QStringLiteral("en")
+        << QStringLiteral("fr") << QStringLiteral("de") << false;
+}
+
+void BergamotBackendTest::invalidChainDoesNotLoadUncachedModels()
+{
+    QFETCH(QString, firstSource);
+    QFETCH(QString, firstTarget);
+    QFETCH(QString, secondSource);
+    QFETCH(QString, secondTarget);
+    QFETCH(bool, reversedOrder);
+
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString cachedToEnglish = temp.filePath(QStringLiteral("cached-lt-en"));
+    const QString cachedFromEnglish = temp.filePath(QStringLiteral("cached-en-de"));
+    const QString first = temp.filePath(QStringLiteral("first"));
+    const QString second = temp.filePath(QStringLiteral("second"));
+    QVERIFY(writeModel(cachedToEnglish, QStringLiteral("lt-en"),
+                       QStringLiteral("lt"), QStringLiteral("en")));
+    QVERIFY(writeModel(cachedFromEnglish, QStringLiteral("en-de"),
+                       QStringLiteral("en"), QStringLiteral("de")));
+    QVERIFY(writeModel(first, QStringLiteral("first"), firstSource,
+                       firstTarget));
+    QVERIFY(writeModel(second, QStringLiteral("second"), secondSource,
+                       secondTarget));
+
+    const auto state = std::make_shared<FakeState>();
+    BergamotBackend backend([state] {
+        return std::make_unique<FakeTranslationEngine>(state);
+    });
+
+    QString error;
+    QVERIFY2(backend.load(cachedToEnglish, Capability::Translation, 0, &error),
+             qPrintable(error));
+    QVERIFY2(backend.load(cachedFromEnglish, Capability::Translation, 0, &error),
+             qPrintable(error));
+    const QStringList cached{cachedToEnglish, cachedFromEnglish};
+    QCOMPARE(state->loadedPaths(), cached);
+
+    const QStringList requested = reversedOrder
+        ? QStringList{second, first}
+        : QStringList{first, second};
+    std::atomic_bool cancelled{false};
+    const JobResult rejected = runText(
+        backend, QStringLiteral("hello"), cancelled,
+        parameters(requested, QStringLiteral("lt"), QStringLiteral("de")));
+
+    QCOMPARE(rejected.error, ErrorCode::ModelIncompatible);
+    QCOMPARE(state->loadedPaths(), cached);
+    QVERIFY(state->translatedTexts().isEmpty());
+
+    const JobResult stillCached = runText(
+        backend, QStringLiteral("hello"), cancelled,
+        direction(QStringLiteral("lt"), QStringLiteral("de")));
+    QCOMPARE(stillCached.error, ErrorCode::None);
+    QCOMPARE(stillCached.text, QStringLiteral("de:en:hello"));
 }
 
 void BergamotBackendTest::invalidModelEntryIsRejected()

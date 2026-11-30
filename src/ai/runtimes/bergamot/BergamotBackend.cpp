@@ -271,6 +271,9 @@ bool BergamotBackend::loadModel(const QString &modelPath,
 
     if (!validateModelDir(modelPath, error))
         return false;
+    const PairInfo record = readPairInfo(modelPath);
+    if (record.invalidRecord || record.pairs.isEmpty())
+        return fail(errorId(ErrorCode::ModelIncompatible));
     if (!m_factory)
         return fail(errorId(ErrorCode::EngineFailed));
     std::unique_ptr<TranslationEngine> created = m_factory();
@@ -282,9 +285,6 @@ bool BergamotBackend::loadModel(const QString &modelPath,
                         ? errorId(ErrorCode::ModelIncompatible)
                         : boundedErrorId(engineError));
     }
-    const PairInfo record = readPairInfo(modelPath);
-    if (record.invalidRecord)
-        return fail(errorId(ErrorCode::ModelIncompatible));
 
     *engine = std::shared_ptr<TranslationEngine>(std::move(created));
     *info = record;
@@ -452,6 +452,11 @@ JobResult BergamotBackend::run(Capability capability,
         return fail(ErrorCode::ModelIncompatible);
     if (int(requested.size()) > kMaxLoadedModels)
         return fail(ErrorCode::ModelIncompatible);
+    if (payload.size() > kMaxTranslationChars * 4)
+        return fail(ErrorCode::InputTooLarge);
+    const QString text = QString::fromUtf8(payload);
+    if (characterCount(text) > kMaxTranslationChars)
+        return fail(ErrorCode::InputTooLarge);
 
     bool sameSet = true;
     if (modelsPresent) {
@@ -468,6 +473,24 @@ JobResult BergamotBackend::run(Capability capability,
             sameSet = requested == m_loadedPaths;
         }
         if (!sameSet) {
+            QList<PairInfo> records;
+            for (const QString &path : requested) {
+                if (context.cancelled.load())
+                    return fail(ErrorCode::Cancelled);
+                QString dirError;
+                if (!validateModelDir(path, &dirError))
+                    return fail(errorFor(dirError, ErrorCode::ModelIncompatible));
+                const PairInfo record = readPairInfo(path);
+                if (record.invalidRecord || record.pairs.isEmpty())
+                    return fail(ErrorCode::ModelIncompatible);
+                records.append(record);
+            }
+            QString preflightError;
+            if (!validateChain(records, requestedSource, requestedTarget,
+                               nullptr, &preflightError)) {
+                return fail(errorFor(preflightError, ErrorCode::ModelIncompatible));
+            }
+
             QList<std::shared_ptr<TranslationEngine>> engines;
             QList<PairInfo> stages;
             QStringList paths;
@@ -533,12 +556,6 @@ JobResult BergamotBackend::run(Capability capability,
         : selected.last().second;
     result.extra.insert(QStringLiteral("models"),
                         QJsonArray::fromStringList(paths));
-
-    if (payload.size() > kMaxTranslationChars * 4)
-        return fail(ErrorCode::InputTooLarge);
-    const QString text = QString::fromUtf8(payload);
-    if (characterCount(text) > kMaxTranslationChars)
-        return fail(ErrorCode::InputTooLarge);
 
     const QList<TextChunk> chunks = chunkText(text);
     const int chunkCount = int(chunks.size());
@@ -663,9 +680,10 @@ BergamotBackend::PairInfo BergamotBackend::readPairInfo(const QString &modelDir)
             info.invalidRecord = true;
             return info;
         }
-        const QString source = pair.at(0).toString();
-        const QString target = pair.at(1).toString();
-        if (source.isEmpty() || target.isEmpty()) {
+        const QString source = pair.at(0).toString().trimmed();
+        const QString target = pair.at(1).toString().trimmed();
+        if (source.isEmpty() || target.isEmpty()
+            || sameLanguage(source, target)) {
             info.invalidRecord = true;
             return info;
         }
