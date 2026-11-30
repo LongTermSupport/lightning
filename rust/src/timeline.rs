@@ -626,7 +626,7 @@ pub struct TimelineRegistry {
     reaction_inflight: Mutex<std::collections::HashSet<String>>,
     send_lanes: Mutex<HashMap<String, SendLane>>,
     send_lane_seq: AtomicU64,
-    backup_download_attempts: Mutex<std::collections::HashMap<String, BackupAttempt>>,
+    backup_download_attempts: Mutex<BackupAttemptBook>,
     start_checks: Mutex<std::collections::HashSet<(u64, String)>>,
     /// The open room, and the `origin_server_ts` of the newest event our own
     /// UNTHREADED read receipt (public or private) points at. By spec such a
@@ -647,6 +647,11 @@ pub(crate) struct BackupAttempt {
     tries: u32,
     attempts: u32,
     last: std::time::Instant,
+}
+
+struct BackupAttemptBook {
+    epoch: u64,
+    marks: HashMap<String, BackupAttempt>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -693,7 +698,10 @@ impl TimelineRegistry {
             reaction_inflight: Mutex::new(std::collections::HashSet::new()),
             send_lanes: Mutex::new(HashMap::new()),
             send_lane_seq: AtomicU64::new(0),
-            backup_download_attempts: Mutex::new(std::collections::HashMap::new()),
+            backup_download_attempts: Mutex::new(BackupAttemptBook {
+                epoch: 0,
+                marks: HashMap::new(),
+            }),
             start_checks: Mutex::new(std::collections::HashSet::new()),
             unthreaded_read_cover: Mutex::new(None),
             thread_auto_subscriptions: Mutex::new(Vec::new()),
@@ -739,38 +747,69 @@ impl TimelineRegistry {
         previous
     }
 
+    pub(crate) fn backup_epoch(&self) -> u64 {
+        self.backup_download_attempts
+            .lock()
+            .map(|book| book.epoch)
+            .unwrap_or(0)
+    }
+
     fn mark_backup_attempt(&self, key: &str) -> bool {
-        self.mark_backup_attempt_at(key, std::time::Instant::now())
+        let epoch = self.backup_epoch();
+        self.mark_backup_attempt_in(epoch, key, std::time::Instant::now())
     }
 
     fn mark_backup_attempt_at(&self, key: &str, now: std::time::Instant) -> bool {
-        match self.backup_download_attempts.lock() {
-            Ok(mut guard) => match guard.get_mut(key) {
-                None => {
-                    guard.insert(
-                        key.to_owned(),
-                        BackupAttempt { tries: 1, attempts: 0, last: now },
-                    );
-                    true
+        let epoch = self.backup_epoch();
+        self.mark_backup_attempt_in(epoch, key, now)
+    }
+
+    pub(crate) fn mark_backup_attempt_in(
+        &self,
+        epoch: u64,
+        key: &str,
+        now: std::time::Instant,
+    ) -> bool {
+        let Ok(mut book) = self.backup_download_attempts.lock() else {
+            return false;
+        };
+        if book.epoch != epoch {
+            return false;
+        }
+        match book.marks.get_mut(key) {
+            None => {
+                book.marks.insert(
+                    key.to_owned(),
+                    BackupAttempt { tries: 1, attempts: 0, last: now },
+                );
+                true
+            }
+            Some(record) => {
+                if !backup_attempt_allowed(
+                    record.tries,
+                    record.attempts,
+                    now.saturating_duration_since(record.last),
+                ) {
+                    return false;
                 }
-                Some(record) => {
-                    if !backup_attempt_allowed(
-                        record.tries,
-                        record.attempts,
-                        now.saturating_duration_since(record.last),
-                    ) {
-                        return false;
-                    }
-                    record.tries = record.tries.saturating_add(1);
-                    record.last = now;
-                    true
-                }
-            },
-            Err(_) => false,
+                record.tries = record.tries.saturating_add(1);
+                record.last = now;
+                true
+            }
         }
     }
 
     fn record_backup_outcome(&self, key: &str, outcome: BackupOutcome) {
+        let epoch = self.backup_epoch();
+        self.record_backup_outcome_in(epoch, key, outcome);
+    }
+
+    pub(crate) fn record_backup_outcome_in(
+        &self,
+        epoch: u64,
+        key: &str,
+        outcome: BackupOutcome,
+    ) {
         let spend = match outcome {
             BackupOutcome::Definitive => 1,
             BackupOutcome::PermanentRefusal => BACKUP_ATTEMPTS_STOPPED,
@@ -778,8 +817,11 @@ impl TimelineRegistry {
                 return
             }
         };
-        if let Ok(mut guard) = self.backup_download_attempts.lock() {
-            if let Some(record) = guard.get_mut(key) {
+        if let Ok(mut book) = self.backup_download_attempts.lock() {
+            if book.epoch != epoch {
+                return;
+            }
+            if let Some(record) = book.marks.get_mut(key) {
                 record.attempts = if spend == BACKUP_ATTEMPTS_STOPPED {
                     BACKUP_ATTEMPTS_STOPPED
                 } else {
@@ -790,9 +832,28 @@ impl TimelineRegistry {
     }
 
     pub fn clear_backup_attempt(&self, room_id: &str) {
-        if let Ok(mut guard) = self.backup_download_attempts.lock() {
+        let epoch = self.backup_epoch();
+        self.clear_backup_attempt_in(epoch, room_id);
+    }
+
+    pub(crate) fn clear_backup_attempt_in(&self, epoch: u64, room_id: &str) {
+        if let Ok(mut book) = self.backup_download_attempts.lock() {
+            if book.epoch != epoch {
+                return;
+            }
             let prefix = format!("{room_id}\u{1f}");
-            guard.retain(|key, _| key != room_id && !key.starts_with(&prefix));
+            book.marks
+                .retain(|key, _| key != room_id && !key.starts_with(&prefix));
+        }
+    }
+
+    /// A usable backup makes every exhausted room worth one retry; bumping the
+    /// epoch under the same lock stops passes already in flight from writing
+    /// their old outcome back into the cleared book.
+    pub(crate) fn reset_backup_attempts(&self) {
+        if let Ok(mut book) = self.backup_download_attempts.lock() {
+            book.epoch = book.epoch.wrapping_add(1);
+            book.marks.clear();
         }
     }
 
@@ -1903,6 +1964,7 @@ impl TimelineRegistry {
         report: bool,
     ) {
         let lifecycle = self.lifecycle();
+        let epoch = self.backup_epoch();
         let emit = |state: &str| {
             if report && self.lifecycle_current(lifecycle) {
                 enqueue(
@@ -1930,7 +1992,7 @@ impl TimelineRegistry {
             emit("skipped_bad_room_id");
             return;
         };
-        if !self.mark_backup_attempt(room_id) {
+        if !self.mark_backup_attempt_in(epoch, room_id, std::time::Instant::now()) {
             emit("skipped_already_attempted");
             return;
         }
@@ -1942,7 +2004,7 @@ impl TimelineRegistry {
         }
         emit(if result.is_ok() { "ok" } else { "failed" });
         if result.is_err() {
-            self.clear_backup_attempt(room_id);
+            self.clear_backup_attempt_in(epoch, room_id);
         }
     }
 
@@ -2032,8 +2094,8 @@ impl TimelineRegistry {
         if let Ok(mut guard) = self.export_media.lock() {
             guard.clear();
         }
-        if let Ok(mut guard) = self.backup_download_attempts.lock() {
-            guard.clear();
+        if let Ok(mut book) = self.backup_download_attempts.lock() {
+            book.marks.clear();
         }
         if let Ok(mut guard) = self.reaction_inflight.lock() {
             guard.clear();
@@ -7656,6 +7718,7 @@ fn recover_keys_for_utds(
     if sessions.is_empty() {
         return;
     }
+    let epoch = registry.backup_epoch();
     let registry = Arc::clone(registry);
     let client = client.clone();
     let timeline = Arc::clone(timeline);
@@ -7694,7 +7757,9 @@ fn recover_keys_for_utds(
         };
         let backups = client.encryption().backups();
         if !backups.are_enabled().await {
-            if registry.mark_backup_attempt("\u{1f}auto-recovery-no-backup") {
+            if registry.mark_backup_attempt_in(
+                epoch, "\u{1f}auto-recovery-no-backup", std::time::Instant::now(),
+            ) {
                 emit("skipped_no_backup_key", 0, 0);
             }
             return;
@@ -7707,7 +7772,7 @@ fn recover_keys_for_utds(
                 break;
             }
             let key = format!("{room_id}\u{1f}{session_id}");
-            if registry.mark_backup_attempt(&key) {
+            if registry.mark_backup_attempt_in(epoch, &key, std::time::Instant::now()) {
                 wanted.push(session_id);
             }
         }
@@ -7737,13 +7802,14 @@ fn recover_keys_for_utds(
             match backups.download_room_key(&room_ref, session_id).await {
                 Ok(true) => {
                     downloaded += 1;
-                    registry
-                        .record_backup_outcome(&key, BackupOutcome::Definitive);
+                    registry.record_backup_outcome_in(
+                        epoch, &key, BackupOutcome::Definitive,
+                    );
                 }
                 Ok(false) => {
                     no_decryption_key += 1;
-                    registry.record_backup_outcome(
-                        &key, BackupOutcome::NoDecryptionKey,
+                    registry.record_backup_outcome_in(
+                        epoch, &key, BackupOutcome::NoDecryptionKey,
                     );
                 }
                 Err(err) => {
@@ -7751,7 +7817,7 @@ fn recover_keys_for_utds(
                     if outcome == BackupOutcome::Inconclusive {
                         inconclusive += 1;
                     }
-                    registry.record_backup_outcome(&key, outcome);
+                    registry.record_backup_outcome_in(epoch, &key, outcome);
                 }
             }
         }
