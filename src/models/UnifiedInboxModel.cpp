@@ -209,6 +209,26 @@ bool UnifiedInboxModel::wasEvicted(const QString &uid, const QString &eventId) c
     return hasId(m_evicted, uid, eventId);
 }
 
+void UnifiedInboxModel::rememberPending(const QString &uid, const QString &eventId)
+{
+    rememberId(m_pending, kMaxPendingSuppressionsPerAccount, uid, eventId);
+}
+
+void UnifiedInboxModel::forgetPending(const QString &uid, const QString &eventId)
+{
+    const auto it = m_pending.find(uid);
+    if (it == m_pending.end() || eventId.isEmpty())
+        return;
+    it.value().removeAll(eventId);
+    if (it.value().isEmpty())
+        m_pending.erase(it);
+}
+
+bool UnifiedInboxModel::wasPending(const QString &uid, const QString &eventId) const
+{
+    return hasId(m_pending, uid, eventId);
+}
+
 void UnifiedInboxModel::dropAccount(const QString &uid)
 {
     dropWhere([&uid](const Entry &e) { return e.accountUserId == uid; });
