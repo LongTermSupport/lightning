@@ -1,11 +1,15 @@
 #pragma once
 
+#include "backup/BackupFile.h"
+
+#include <QHash>
 #include <QObject>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
 #include <QUrl>
 
+#include <functional>
 #include <memory>
 
 class MatrixClient;
@@ -13,11 +17,11 @@ class SettingsManager;
 class QTemporaryDir;
 
 // Builds a recovery bundle: the SDK's passphrase-encrypted room-key export
-// plus optional portable settings and a clear manifest. The key export uses
-// the SDK's strict staging policy (never a direct destination write) and its
-// private staging is kept until the accepted writer reports its terminal, even
-// if the UI detached. An empty selected room set is refused rather than
-// treated as every room.
+// plus optional portable settings and a clear manifest. Key exports use the
+// SDK's strict private staging; a retired export keeps its staging until that
+// exact writer reports its terminal, without blocking the next account. ZIP
+// preparation and writing run on a worker; only the publication boundary is
+// cancellable and the previous destination survives a cancelled attempt.
 class RecoveryBundleExportController : public QObject
 {
     Q_OBJECT
@@ -33,14 +37,18 @@ class RecoveryBundleExportController : public QObject
 
 public:
     explicit RecoveryBundleExportController(QObject *parent = nullptr);
+    ~RecoveryBundleExportController() override;
 
     void setClient(MatrixClient *client);
     void setSettings(SettingsManager *settings);
     void setAccountId(const QString &accountId);
     QString accountId() const { return m_accountId; }
     void setExportTimeoutMs(int ms);
-    // Tests only: gives the private key-export staging a known parent.
+    // Tests only: gives the private key staging a known parent.
     void setStagingRoot(const QString &root);
+    // Tests only: runs on the ZIP worker before every cancellation check.
+    void setPreparationGateForTest(std::function<void()> gate);
+    bool workerActive() const { return !m_publishJobs.isEmpty(); }
 
     bool available() const;
     bool busy() const;
@@ -62,8 +70,9 @@ public:
                            const QString &confirmation, const QString &scope,
                            const QStringList &roomIds, bool includeSettings,
                            bool overwrite);
-    // Detaches the UI from the running export; the staging directory stays
-    // until the accepted writer reports its terminal and is never published.
+    // Detaches the UI from the running export. A retired key writer keeps its
+    // staging until its terminal; a retired ZIP worker is cancelled before
+    // publication and releases its own staging when it returns.
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void clear();
 
@@ -75,19 +84,27 @@ private Q_SLOTS:
     void onKeyFinished(quint64 opId, bool ok, int exported,
                        const QString &category);
     void onTimeout();
-    void publishNow();
 
 private:
+    struct Job;
+
     void setError(const QString &category);
     void setSuccess(const QString &message);
-    void releaseStaging();
-    bool runMatches() const;
+    void retireKeyWriter(const QString &reason);
+    void retirePublisher();
+    void startPublication(const std::shared_ptr<Job> &job);
+    void onPublishFinished(const std::shared_ptr<Job> &job,
+                           const backup::WriteResult &result);
+    bool runMatches(const Job &job) const;
+    void releaseUiState();
 
     MatrixClient *m_client = nullptr;
     SettingsManager *m_settings = nullptr;
     QString m_accountId;
     QString m_stagingRoot;
     quint64 m_generation = 1;
+    quint64 m_nextPublishId = 0;
+    std::function<void()> m_preparationGate;
 
     QString m_state = QStringLiteral("idle");
     QString m_message;
@@ -95,16 +112,9 @@ private:
     QString m_resultMessage;
     int m_collected = 0;
 
-    QString m_targetPath;
-    QString m_scope;
-    QStringList m_roomIds;
-    bool m_includeSettings = false;
-    bool m_overwrite = false;
-    quint64 m_keyOp = 0;
-    quint64 m_keyGeneration = 0;
-    bool m_keySettled = true;
-    bool m_detached = false;
-    QString m_keyPath;
-    std::unique_ptr<QTemporaryDir> m_staging;
+    std::shared_ptr<Job> m_activeKey;
+    std::shared_ptr<Job> m_activePublish;
+    QHash<quint64, std::shared_ptr<Job>> m_retiredKey;
+    QHash<quint64, std::shared_ptr<Job>> m_publishJobs;
     QTimer m_timeout;
 };

@@ -1266,15 +1266,18 @@ public:
     // Backup output: the SDK writes only a private sibling and renames it, or
     // fails; it never falls back to writing the destination directly.
     virtual quint64 exportRoomKeysStrict(const QString &filePath,
+                                         const QString &stagingDir,
                                          const QString &passphrase)
     {
-        Q_UNUSED(filePath); Q_UNUSED(passphrase); return 0;
+        Q_UNUSED(filePath); Q_UNUSED(stagingDir); Q_UNUSED(passphrase); return 0;
     }
     virtual quint64 exportSelectedRoomKeysStrict(const QString &filePath,
+                                                 const QString &stagingDir,
                                                  const QString &passphrase,
                                                  const QStringList &roomIds)
     {
-        Q_UNUSED(filePath); Q_UNUSED(passphrase); Q_UNUSED(roomIds); return 0;
+        Q_UNUSED(filePath); Q_UNUSED(stagingDir); Q_UNUSED(passphrase);
+        Q_UNUSED(roomIds); return 0;
     }
     virtual bool supportsMessageSearch() const { return false; }
     virtual quint64 searchMessages(const QString &term, const QString &roomId,

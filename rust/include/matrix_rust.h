@@ -558,10 +558,12 @@ char *mx_rust_export_room_keys_scoped(void *client,
  * match the ordinary entry points. */
 char *mx_rust_export_room_keys_strict(void *client,
                                       const char *file_path,
+                                      const char *staging_dir,
                                       const char *passphrase,
                                       unsigned long long op_id);
 char *mx_rust_export_room_keys_scoped_strict(void *client,
                                              const char *file_path,
+                                             const char *staging_dir,
                                              const char *passphrase,
                                              const char *room_ids_json,
                                              unsigned long long op_id);

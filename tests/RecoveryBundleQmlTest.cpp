@@ -7,11 +7,13 @@
 #include <QQmlEngine>
 #include <QQmlProperty>
 #include <QQuickItem>
+#include <QSemaphore>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QtTest/QtTest>
 
+#include <atomic>
 #include <memory>
 
 #if __has_include("backup/RecoveryBundleExportController.h")
@@ -44,19 +46,23 @@ public:
         return scheduleWrite(path);
     }
     quint64 exportRoomKeysStrict(const QString &path,
+                                 const QString &stagingDir,
                                  const QString &passphrase) override
     {
         Q_UNUSED(passphrase)
         ++strictAllCalls;
+        sawStagingDir = QFileInfo(stagingDir).isDir();
         return scheduleWrite(path);
     }
     quint64 exportSelectedRoomKeysStrict(const QString &path,
+                                         const QString &stagingDir,
                                          const QString &passphrase,
                                          const QStringList &rooms) override
     {
         Q_UNUSED(passphrase)
         ++strictSelectedCalls;
         strictSelectedRooms = rooms;
+        sawStagingDir = QFileInfo(stagingDir).isDir();
         return scheduleWrite(path);
     }
 
@@ -76,6 +82,7 @@ public:
     QStringList strictSelectedRooms;
     bool hold = false;
     bool writeOnStart = false;
+    bool sawStagingDir = false;
     QString failCategory;
     quint64 heldOp = 0;
     QString lastPath;
@@ -806,6 +813,7 @@ private Q_SLOTS:
                                   8000);
         QCOMPARE(client.strictAllCalls, 1);
         QCOMPARE(client.allCalls, 0);
+        QVERIFY(client.sawStagingDir);
 
         const QStringList rooms{ QStringLiteral("!a:example.org"),
                                  QStringLiteral("!b:example.org") };
@@ -816,6 +824,7 @@ private Q_SLOTS:
         QCOMPARE(client.strictSelectedCalls, 1);
         QCOMPARE(client.selectedCalls, 0);
         QCOMPARE(client.strictSelectedRooms, rooms);
+        QVERIFY(client.sawStagingDir);
     }
 
     void strictStagingFailureLeavesTheDestinationUntouched()
@@ -974,6 +983,97 @@ private Q_SLOTS:
         client.finishHeld(false, QStringLiteral("cancelled"));
         QTRY_VERIFY(stagingEntries(root.path()).isEmpty());
         QVERIFY(!QFileInfo::exists(path));
+    }
+
+    void retiredAccountDoesNotBlockTheNextAccount()
+    {
+        FakeExportClient client;
+        client.hold = true;
+        RecoveryBundleExportController controller;
+        controller.setClient(&client);
+        controller.setAccountId(QStringLiteral("@alice:example.org"));
+
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        controller.setStagingRoot(root.path());
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString targetA = dir.filePath(QStringLiteral("alice.zip"));
+        const QString targetB = dir.filePath(QStringLiteral("bob.zip"));
+        const QString pass = QStringLiteral("correct horse battery staple");
+        QVERIFY(controller.start(QUrl::fromLocalFile(targetA), pass, pass,
+                                 QStringLiteral("selected"),
+                                 { QStringLiteral("!a:example.org") },
+                                 false, false));
+        QCOMPARE(stagingEntries(root.path()).size(), 1);
+        const quint64 aliceOp = client.heldOp;
+        QVERIFY(aliceOp != 0);
+
+        controller.setAccountId(QStringLiteral("@bob:example.org"));
+        QVERIFY(!controller.busy());
+        client.hold = false;
+        QVERIFY(controller.start(QUrl::fromLocalFile(targetB), pass, pass,
+                                 QStringLiteral("all"), {}, false, false));
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(), QStringLiteral("success"),
+                                  8000);
+        QVERIFY(QFileInfo::exists(targetB));
+        QVERIFY(!QFileInfo::exists(targetA));
+        QCOMPARE(stagingEntries(root.path()).size(), 1);
+
+        Q_EMIT client.roomKeyExportFinished(aliceOp, false, 0,
+                                            QStringLiteral("cancelled"));
+        QTRY_VERIFY(stagingEntries(root.path()).isEmpty());
+        QCOMPARE(controller.state(), QStringLiteral("success"));
+        QVERIFY(QFileInfo::exists(targetB));
+        QVERIFY(!QFileInfo::exists(targetA));
+    }
+
+    void cancelDuringHeldPreparationKeepsTheDestination()
+    {
+        FakeExportClient client;
+        client.writeOnStart = true;
+        RecoveryBundleExportController controller;
+        controller.setClient(&client);
+        controller.setAccountId(QStringLiteral("@alice:example.org"));
+
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        controller.setStagingRoot(root.path());
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("bundle.zip"));
+        QFile prior(path);
+        QVERIFY(prior.open(QIODevice::WriteOnly));
+        prior.write(QByteArrayLiteral("prior destination"));
+        prior.close();
+
+        QSemaphore entered;
+        QSemaphore release;
+        std::atomic<int> calls{0};
+        controller.setPreparationGateForTest([&] {
+            if (calls.fetch_add(1) == 0) {
+                entered.release();
+                release.acquire();
+            }
+        });
+
+        const QString pass = QStringLiteral("correct horse battery staple");
+        QVERIFY(controller.start(QUrl::fromLocalFile(path), pass, pass,
+                                 QStringLiteral("selected"),
+                                 { QStringLiteral("!a:example.org") },
+                                 false, false));
+        QTRY_VERIFY(entered.available() > 0);
+        controller.cancel();
+        QCOMPARE(controller.state(), QStringLiteral("cancelled"));
+        release.release();
+        QTRY_VERIFY(!controller.workerActive());
+        QTRY_VERIFY(stagingEntries(root.path()).isEmpty());
+
+        QFile unchanged(path);
+        QVERIFY(unchanged.open(QIODevice::ReadOnly));
+        QCOMPARE(unchanged.readAll(), QByteArrayLiteral("prior destination"));
     }
 
     void heldWriterPublishesOnlyAfterItsTerminal()

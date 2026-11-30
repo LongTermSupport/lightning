@@ -10555,7 +10555,7 @@ quint64 RustSdkMatrixClient::changePassword(const QString &currentPassword,
 quint64 RustSdkMatrixClient::exportRoomKeys(const QString &filePath,
                                             const QString &passphrase)
 {
-    return startRoomKeyExport(filePath, passphrase, nullptr, false);
+    return startRoomKeyExport(filePath, passphrase, nullptr, QString());
 }
 
 quint64 RustSdkMatrixClient::exportSelectedRoomKeys(const QString &filePath,
@@ -10567,32 +10567,35 @@ quint64 RustSdkMatrixClient::exportSelectedRoomKeys(const QString &filePath,
         ids.append(roomId);
     const QByteArray idsJson =
         QJsonDocument(ids).toJson(QJsonDocument::Compact);
-    return startRoomKeyExport(filePath, passphrase, &idsJson, false);
+    return startRoomKeyExport(filePath, passphrase, &idsJson, QString());
 }
 
 quint64 RustSdkMatrixClient::exportRoomKeysStrict(const QString &filePath,
+                                                  const QString &stagingDir,
                                                   const QString &passphrase)
 {
-    return startRoomKeyExport(filePath, passphrase, nullptr, true);
+    return startRoomKeyExport(filePath, passphrase, nullptr, stagingDir);
 }
 
 quint64 RustSdkMatrixClient::exportSelectedRoomKeysStrict(
-    const QString &filePath, const QString &passphrase,
-    const QStringList &roomIds)
+    const QString &filePath, const QString &stagingDir,
+    const QString &passphrase, const QStringList &roomIds)
 {
     QJsonArray ids;
     for (const QString &roomId : roomIds)
         ids.append(roomId);
     const QByteArray idsJson =
         QJsonDocument(ids).toJson(QJsonDocument::Compact);
-    return startRoomKeyExport(filePath, passphrase, &idsJson, true);
+    return startRoomKeyExport(filePath, passphrase, &idsJson, stagingDir);
 }
 
 quint64 RustSdkMatrixClient::startRoomKeyExport(const QString &filePath,
                                                 const QString &passphrase,
                                                 const QByteArray *roomIdsJson,
-                                                bool strict)
+                                                const QString &stagingDir)
 {
+    const bool strict = !stagingDir.isEmpty();
+    const QByteArray stagingBytes = stagingDir.toUtf8();
     if (!m_loggedIn || !m_rustHandle || filePath.isEmpty()
         || passphrase.isEmpty())
         return 0;
@@ -10603,14 +10606,15 @@ quint64 RustSdkMatrixClient::startRoomKeyExport(const QString &filePath,
         ? takeRustString(strict
               ? mx_rust_export_room_keys_scoped_strict(
                     m_rustHandle, pathBytes.constData(),
-                    passphraseBytes.constData(), roomIdsJson->constData(), opId)
+                    stagingBytes.constData(), passphraseBytes.constData(),
+                    roomIdsJson->constData(), opId)
               : mx_rust_export_room_keys_scoped(
                     m_rustHandle, pathBytes.constData(),
                     passphraseBytes.constData(), roomIdsJson->constData(), opId))
         : takeRustString(strict
               ? mx_rust_export_room_keys_strict(
                     m_rustHandle, pathBytes.constData(),
-                    passphraseBytes.constData(), opId)
+                    stagingBytes.constData(), passphraseBytes.constData(), opId)
               : mx_rust_export_room_keys(
                     m_rustHandle, pathBytes.constData(),
                     passphraseBytes.constData(), opId));
