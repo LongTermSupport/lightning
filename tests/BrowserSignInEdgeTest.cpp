@@ -373,7 +373,7 @@ private Q_SLOTS:
                                 QStringLiteral("?loginToken=abc%2Bdef%25ghi")));
 
         QTRY_VERIFY2_WITH_TIMEOUT(!failed.isEmpty() || !succeeded.isEmpty(),
-                                  "the SSO callback was never answered", 90000);
+                                  "the SSO callback was never answered", 30000);
         QCOMPARE(failed.count(), 0);
         QCOMPARE(homeserver.tokenLogins, 1);
         QCOMPARE(homeserver.loginToken, homeserver.expectedLoginToken);

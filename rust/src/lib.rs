@@ -11147,7 +11147,7 @@ async fn build_client(homeserver: &str, store_path: &Path) -> Result<Client, Str
 }
 
 pub(crate) async fn build_memory_client(homeserver: &str, route_of: &Path) -> Result<Client, String> {
-    build_client_full(HomeserverInput::Discover(homeserver), Path::new(""), route_of, None).await
+    build_client_full(HomeserverInput::Discover(homeserver), Path::new(""), route_of).await
 }
 
 fn encryption_settings() -> matrix_sdk::encryption::EncryptionSettings {
@@ -11163,14 +11163,13 @@ async fn build_client_with(
     homeserver: HomeserverInput<'_>,
     store_path: &Path,
 ) -> Result<Client, String> {
-    build_client_full(homeserver, store_path, store_path, None).await
+    build_client_full(homeserver, store_path, store_path).await
 }
 
 async fn build_client_full(
     homeserver: HomeserverInput<'_>,
     store_path: &Path,
     route_of: &Path,
-    preopened: Option<(matrix_sdk::config::StoreConfig, crate::storeclose::StoreProbe)>,
 ) -> Result<Client, String> {
     let encryption_settings = encryption_settings();
     // Threading support puts m.thread events into per-thread event-cache
@@ -11265,10 +11264,7 @@ async fn build_client_full(
         builder = builder.http_client(http);
     }
     let mut store_probe = None;
-    if let Some((store_config, probe)) = preopened {
-        builder = builder.store_config(store_config);
-        store_probe = Some(probe);
-    } else if !store_path.as_os_str().is_empty() {
+    if !store_path.as_os_str().is_empty() {
         let (store_config, probe) = switchtrace::timed(
             Some(switchtrace::RestoreStep::StoreOpen),
             mediastore::open_account_stores(store_path, store_lock_config),
@@ -11346,25 +11342,9 @@ async fn build_client_for_restore(
     store_path: &Path,
     events: &Arc<Mutex<VecDeque<String>>>,
 ) -> Result<Client, String> {
-    let preopened = if store_path.as_os_str().is_empty() {
-        None
-    } else {
-        Some(
-            switchtrace::timed(
-                Some(switchtrace::RestoreStep::StoreOpen),
-                mediastore::open_account_stores(store_path, storelocking::config()),
-            )
-            .await?,
-        )
-    };
     let online = tokio::time::timeout(
         RESTORE_BUILD_BUDGET,
-        build_client_full(
-            HomeserverInput::Discover(homeserver),
-            store_path,
-            store_path,
-            preopened,
-        ),
+        build_client(homeserver, store_path),
     )
     .await;
     let reason = match online {
