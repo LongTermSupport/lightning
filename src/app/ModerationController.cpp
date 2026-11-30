@@ -424,6 +424,7 @@ QVariantMap ModerationController::draftMap() const
                      item.preview.isEmpty() ? item.eventId : item.preview);
         entry.insert(QStringLiteral("includable"), item.includable);
         entry.insert(QStringLiteral("reason"), item.reason);
+        entry.insert(QStringLiteral("encrypted"), item.encrypted);
         entry.insert(QStringLiteral("included"),
                      item.eventId == m_draft.eventId
                          || m_draft.selectedIds.contains(item.eventId));

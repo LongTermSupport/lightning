@@ -447,6 +447,7 @@ Dialog {
         title: qsTr("Discard report?")
         parent: Overlay.overlay
         anchors.centerIn: parent
+        width: Math.min(400, root.width)
         standardButtons: Dialog.NoButton
         contentItem: ColumnLayout {
             spacing: AppTheme.spacing12
