@@ -158,7 +158,7 @@ QVariantList DraftStore::loadHistoryRaw(const QString &draftKey) const
         .toList();
 }
 
-QVariantList DraftStore::loadHistory(const QString &draftKey) const
+QVariantList DraftStore::loadHistory(const QString &draftKey)
 {
     // A memory-only draft's revisions stay memory-only with it.
     if (m_memory.contains(draftKey))
