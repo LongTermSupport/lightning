@@ -94,25 +94,40 @@ public:
         const quint64 op = ++opCounter;
         RoomInfo room = roomInfo(roomId);
         QVariantList rows;
-        for (auto it = room.members.constBegin(); it != room.members.constEnd();
-             ++it) {
+        const QStringList joined =
+            rosterJoinedOverride.isEmpty() ? room.members.keys()
+                                           : rosterJoinedOverride;
+        for (const QString &user : joined) {
             QVariantMap row;
-            row.insert(QStringLiteral("user_id"), it.key());
+            row.insert(QStringLiteral("user_id"), user);
             row.insert(QStringLiteral("membership"), QStringLiteral("joined"));
             rows.append(row);
         }
+        const bool failed = failMemberSnapshots || failNextMemberSnapshots > 0;
+        if (failNextMemberSnapshots > 0)
+            --failNextMemberSnapshots;
+        const bool truncated =
+            forceTruncatedSnapshot || truncatedMemberSnapshots > 0;
+        if (truncatedMemberSnapshots > 0)
+            --truncatedMemberSnapshots;
         QVariantMap snapshot;
-        snapshot.insert(QStringLiteral("ok"), !failMemberSnapshots);
+        snapshot.insert(QStringLiteral("ok"), !failed);
         snapshot.insert(QStringLiteral("partial"), forcePartialSnapshot);
         snapshot.insert(QStringLiteral("current"), !staleMemberSnapshots);
-        snapshot.insert(QStringLiteral("truncated"), false);
-        snapshot.insert(QStringLiteral("joined_count"),
+        snapshot.insert(QStringLiteral("truncated"), truncated);
+        snapshot.insert(QStringLiteral("joinedCount"),
                         forcedJoinedCount >= 0 ? forcedJoinedCount
                                                : rows.size());
         snapshot.insert(QStringLiteral("members"), rows);
         if (deferMemberReplies) {
             deferredMembers.append(qMakePair(op, qMakePair(roomId, snapshot)));
         } else {
+            if (emitInterimPartial) {
+                QVariantMap interim = snapshot;
+                interim.insert(QStringLiteral("partial"), true);
+                interim.insert(QStringLiteral("current"), false);
+                Q_EMIT roomMembersReceived(op, roomId, interim);
+            }
             Q_EMIT roomMembersReceived(op, roomId, snapshot);
         }
         return op;
@@ -130,7 +145,12 @@ public:
     bool forcePartialSnapshot = false;
     bool failMemberSnapshots = false;
     bool staleMemberSnapshots = false;
+    bool forceTruncatedSnapshot = false;
+    bool emitInterimPartial = false;
+    int failNextMemberSnapshots = 0;
+    int truncatedMemberSnapshots = 0;
     int forcedJoinedCount = -1;
+    QStringList rosterJoinedOverride;
     QList<QPair<quint64, QPair<QString, QVariantMap>>> deferredMembers;
 
     quint64 callInvite(const QString &roomId, const QString &callId,
@@ -2820,7 +2840,7 @@ private Q_SLOTS:
     void legacyInviteRingsOnlyForExactlyTwoJoinedMembers()
     {
         const QList<QPair<int, int>> cases = {
-            {0, 1}, {1, 0}, {2, 0}, {3, 0}};
+            {0, 1}, {1, 0}, {2, 1}, {3, 0}};
         for (const auto &c : cases) {
             const int joined = c.first;
             const int requests = c.second;
@@ -3293,7 +3313,7 @@ private Q_SLOTS:
 
         client.deferMemberReplies = true;
         QVERIFY(calls.answer());
-        QCOMPARE(client.memberRequests, 1);
+        QCOMPARE(client.memberRequests, 2);
 
         QVERIFY(QMetaObject::invokeMethod(&calls, "onLifetimeExpired",
                                           Qt::DirectConnection));
@@ -3335,11 +3355,191 @@ private Q_SLOTS:
 
         client.deferMemberReplies = true;
         QVERIFY(calls.answer());
-        QCOMPARE(client.memberRequests, 1);
+        QCOMPARE(client.memberRequests, 2);
 
         calls.setClient(nullptr);
         client.flushRoomMembers();
         QCOMPARE(calls.state(), CallController::State::Ended);
+        QVERIFY(media.answerRequests.isEmpty());
+        QVERIFY(client.sent.isEmpty());
+    }
+
+    void aCachedInviterWithoutACurrentJoinCannotRing()
+    {
+        RecordingCallClient client;
+        client.simulatedUserId = QStringLiteral("@me:x");
+        CallController calls;
+        calls.setClient(&client);
+        calls.setOwnUserId(QStringLiteral("@me:x"));
+        RoomInfo room;
+        room.id = QStringLiteral("!cached-inviter:x");
+        room.joinedMemberCount = 2;
+        room.activeMemberCount = 2;
+        MemberInfo self;
+        self.userId = QStringLiteral("@me:x");
+        self.displayName = QStringLiteral("Me");
+        room.members.insert(self.userId, self);
+        MemberInfo cached;
+        cached.userId = QStringLiteral("@peer:x");
+        cached.displayName = QStringLiteral("Former member");
+        room.members.insert(cached.userId, cached);
+        client.roomOverrides.insert(room.id, room);
+        client.rosterJoinedOverride =
+            {QStringLiteral("@me:x"), QStringLiteral("@other:x")};
+
+        QSignalSpy started(&calls, &CallController::incomingCallStarted);
+        client.emitSignal(
+            freshInvite(QStringLiteral("call-cached-inviter"), room.id));
+        QCOMPARE(client.memberRequests, 1);
+        QCOMPARE(started.size(), 0);
+        QCOMPARE(calls.state(), CallController::State::Idle);
+        QVERIFY(client.sent.isEmpty());
+    }
+
+    void aTerminalLookupFailureReleasesThePendingInvite()
+    {
+        for (const bool truncated : {false, true}) {
+            RecordingCallClient client;
+            client.simulatedUserId = QStringLiteral("@me:x");
+            CallController calls;
+            calls.setClient(&client);
+            calls.setOwnUserId(QStringLiteral("@me:x"));
+            const auto addRoom = [&client](const QString &roomId) {
+                RoomInfo room;
+                room.id = roomId;
+                MemberInfo self;
+                self.userId = QStringLiteral("@me:x");
+                room.members.insert(self.userId, self);
+                MemberInfo peer;
+                peer.userId = QStringLiteral("@peer:x");
+                peer.displayName = QStringLiteral("Peer");
+                room.members.insert(peer.userId, peer);
+                client.roomOverrides.insert(room.id, room);
+            };
+            addRoom(QStringLiteral("!lookup-failed:x"));
+            addRoom(QStringLiteral("!lookup-ok:x"));
+            if (truncated)
+                client.truncatedMemberSnapshots = 1;
+            else
+                client.failNextMemberSnapshots = 1;
+
+            QSignalSpy started(&calls, &CallController::incomingCallStarted);
+            client.emitSignal(freshInvite(
+                QStringLiteral("call-lookup-failed"),
+                QStringLiteral("!lookup-failed:x")));
+            QCOMPARE(client.memberRequests, 1);
+            QCOMPARE(started.size(), 0);
+            QCOMPARE(calls.state(), CallController::State::Idle);
+
+            client.emitSignal(freshInvite(
+                QStringLiteral("call-lookup-ok"),
+                QStringLiteral("!lookup-ok:x")));
+            QCOMPARE(client.memberRequests, 2);
+            QCOMPARE(started.size(), 1);
+            QCOMPARE(calls.state(), CallController::State::Ringing);
+            QVERIFY(client.sent.isEmpty());
+        }
+    }
+
+    void anInviteIgnoredAfterItsLookupStartsDoesNotRing()
+    {
+        RecordingCallClient client;
+        client.simulatedUserId = QStringLiteral("@me:x");
+        CallController calls;
+        calls.setClient(&client);
+        calls.setOwnUserId(QStringLiteral("@me:x"));
+        RoomInfo room;
+        room.id = QStringLiteral("!ignored-later:x");
+        MemberInfo self;
+        self.userId = QStringLiteral("@me:x");
+        room.members.insert(self.userId, self);
+        MemberInfo peer;
+        peer.userId = QStringLiteral("@peer:x");
+        peer.displayName = QStringLiteral("Peer");
+        room.members.insert(peer.userId, peer);
+        client.roomOverrides.insert(room.id, room);
+        client.deferMemberReplies = true;
+        bool ignored = false;
+        calls.setSenderIgnoredCheck([&](const QString &sender) {
+            return ignored && sender == QStringLiteral("@peer:x");
+        });
+
+        QSignalSpy started(&calls, &CallController::incomingCallStarted);
+        client.emitSignal(
+            freshInvite(QStringLiteral("call-ignored-later"), room.id));
+        QCOMPARE(client.memberRequests, 1);
+        ignored = true;
+        client.flushRoomMembers();
+        QCOMPARE(started.size(), 0);
+        QCOMPARE(calls.state(), CallController::State::Idle);
+        QVERIFY(client.sent.isEmpty());
+    }
+
+    void anInterimPartialRosterKeepsWaiting()
+    {
+        RecordingCallClient client;
+        client.simulatedUserId = QStringLiteral("@me:x");
+        CallController calls;
+        calls.setClient(&client);
+        calls.setOwnUserId(QStringLiteral("@me:x"));
+        RoomInfo room;
+        room.id = QStringLiteral("!interim-partial:x");
+        MemberInfo self;
+        self.userId = QStringLiteral("@me:x");
+        room.members.insert(self.userId, self);
+        MemberInfo peer;
+        peer.userId = QStringLiteral("@peer:x");
+        peer.displayName = QStringLiteral("Peer");
+        room.members.insert(peer.userId, peer);
+        client.roomOverrides.insert(room.id, room);
+        client.emitInterimPartial = true;
+
+        QSignalSpy started(&calls, &CallController::incomingCallStarted);
+        client.emitSignal(
+            freshInvite(QStringLiteral("call-interim-partial"), room.id));
+        QCOMPARE(client.memberRequests, 1);
+        QCOMPARE(started.size(), 1);
+        QCOMPARE(calls.state(), CallController::State::Ringing);
+        QVERIFY(client.sent.isEmpty());
+    }
+
+    void anAnswerIgnoredAfterItsLookupStartsSendsNothing()
+    {
+        RecordingCallClient client;
+        client.simulatedUserId = QStringLiteral("@me:x");
+        FakeMediaBackend media;
+        CallController calls;
+        calls.setClient(&client);
+        calls.setMediaBackend(&media);
+        calls.setOwnUserId(QStringLiteral("@me:x"));
+        RoomInfo room;
+        room.id = QStringLiteral("!answer-ignored:x");
+        room.joinedMemberCount = 2;
+        MemberInfo self;
+        self.userId = QStringLiteral("@me:x");
+        room.members.insert(self.userId, self);
+        MemberInfo peer;
+        peer.userId = QStringLiteral("@peer:x");
+        peer.displayName = QStringLiteral("Peer");
+        room.members.insert(peer.userId, peer);
+        client.roomOverrides.insert(room.id, room);
+        CallSignal invite = freshInvite(QStringLiteral("call-answer-ignored"),
+                                        room.id);
+        client.storedDescriptions.insert(invite.eventId,
+                                         QStringLiteral("v=0 offer"));
+        bool ignored = false;
+        calls.setSenderIgnoredCheck([&](const QString &sender) {
+            return ignored && sender == QStringLiteral("@peer:x");
+        });
+        client.emitSignal(invite);
+        QCOMPARE(calls.state(), CallController::State::Ringing);
+
+        client.deferMemberReplies = true;
+        QVERIFY(calls.answer());
+        ignored = true;
+        client.flushRoomMembers();
+        QCOMPARE(calls.state(), CallController::State::Ended);
+        QCOMPARE(calls.lastRefusal(), QStringLiteral("ignored_sender"));
         QVERIFY(media.answerRequests.isEmpty());
         QVERIFY(client.sent.isEmpty());
     }

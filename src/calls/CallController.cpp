@@ -1027,18 +1027,12 @@ void CallController::handleInvite(const CallSignal &signal)
         }
     }
     // A summary that counts more or fewer than two joined members is
-    // conclusive. A known count of two still needs both identities from the
-    // member knowledge; the map size itself is never used.
+    // conclusive. Everything else needs the current joined identities; the
+    // member map is a display cache and cannot admit the call.
     const RoomInfo room =
         m_client ? m_client->roomInfo(signal.roomId) : RoomInfo();
     if (room.joinedMemberCount > 0 && room.joinedMemberCount != 2)
         return;
-    if (room.joinedMemberCount == 2 && !ownUser.isEmpty()
-        && room.members.contains(ownUser)
-        && room.members.contains(signal.sender)) {
-        acceptIncomingInvite(signal, remaining);
-        return;
-    }
     requestIncomingMembership(signal, remaining);
 }
 
@@ -1088,6 +1082,12 @@ void CallController::onRoomMembersReceived(quint64 opId, const QString &roomId,
         m_answerOp = 0;
         if (answer == RosterAnswer::Complete)
             m_membership = parsed;
+        if (m_senderIgnoredCheck
+            && m_senderIgnoredCheck(m_session.senderId)) {
+            m_lastRefusal = QStringLiteral("ignored_sender");
+            endSession(EndReason::SessionLost);
+            return;
+        }
         const bool current = answer == RosterAnswer::Complete
             && m_session.roomId == rosterRoom
             && !answerCallId.isEmpty()
@@ -1109,21 +1109,27 @@ void CallController::onRoomMembersReceived(quint64 opId, const QString &roomId,
     if (m_membershipOp != 0 && opId != m_membershipOp)
         return;
     MembershipSnapshot parsed;
-    if (readRoster(snapshot, parsed) != RosterAnswer::Complete)
+    const RosterAnswer status = readRoster(snapshot, parsed);
+    if (status == RosterAnswer::Incomplete)
         return;
+    if (status == RosterAnswer::Failed) {
+        cancelPendingInvite();
+        return;
+    }
     m_membership = parsed;
     if (!m_pendingInvite.active
         || m_pendingInvite.signal.roomId != rosterRoom)
         return;
     const CallSignal signal = m_pendingInvite.signal;
     const qint64 deadline = m_pendingInvite.deadlineMs;
-    m_pendingInvite.active = false;
-    m_membershipTimer.stop();
+    cancelPendingInvite();
     const qint64 remaining =
         deadline - QDateTime::currentMSecsSinceEpoch();
     if (remaining <= 0)
         return;
     if (!rosterIsExactlyTwo(signal.sender))
+        return;
+    if (m_senderIgnoredCheck && m_senderIgnoredCheck(signal.sender))
         return;
     acceptIncomingInvite(signal, remaining);
 }
@@ -1144,11 +1150,12 @@ CallController::readRoster(const QVariantMap &snapshot,
 {
     if (!snapshot.value(QStringLiteral("ok")).toBool())
         return RosterAnswer::Failed;
-    if (snapshot.value(QStringLiteral("partial")).toBool()
-        || snapshot.value(QStringLiteral("truncated")).toBool())
+    if (snapshot.value(QStringLiteral("partial")).toBool())
         return RosterAnswer::Incomplete;
-    // A stale store/deferred result is complete but not current; never let it
-    // stand in for a live membership answer.
+    if (snapshot.value(QStringLiteral("truncated")).toBool())
+        return RosterAnswer::Failed;
+    // A stale store/deferred result or an older bridge without freshness is
+    // not a live membership answer.
     if (!snapshot.value(QStringLiteral("current")).toBool())
         return RosterAnswer::Failed;
     MembershipSnapshot parsed;
@@ -1167,7 +1174,7 @@ CallController::readRoster(const QVariantMap &snapshot,
         parsed.joined.insert(user);
     }
     const int reported =
-        snapshot.value(QStringLiteral("joined_count"), -1).toInt();
+        snapshot.value(QStringLiteral("joinedCount"), -1).toInt();
     if (reported >= 0 && reported != parsed.joinedCount)
         return RosterAnswer::Failed;
     parsed.valid = true;

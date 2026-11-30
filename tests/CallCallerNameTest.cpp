@@ -81,7 +81,7 @@ public:
         snapshot.insert(QStringLiteral("partial"), false);
         snapshot.insert(QStringLiteral("current"), true);
         snapshot.insert(QStringLiteral("truncated"), false);
-        snapshot.insert(QStringLiteral("joined_count"), rows.size());
+        snapshot.insert(QStringLiteral("joinedCount"), rows.size());
         snapshot.insert(QStringLiteral("members"), rows);
         Q_EMIT roomMembersReceived(op, roomId, snapshot);
         return op;
@@ -293,7 +293,7 @@ private Q_SLOTS:
         calls2.setBacklogSuppressed(false);
         known.emitCallSignalForTest(invite(QStringLiteral("call-k")));
         QCOMPARE(calls2.state(), CallController::State::Ringing);
-        QVERIFY(known.memberRequests.isEmpty());
+        QCOMPARE(known.memberRequests, QStringList{kRoom});
     }
 };
 
