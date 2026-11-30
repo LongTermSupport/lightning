@@ -1,3 +1,4 @@
+#include "calls/CallMediaStatusFormat.h"
 #include "calls/RtcController.h"
 #include "calls/SfuCallController.h"
 #include "calls/SfuMediaEngine.h"
@@ -12,6 +13,7 @@
 #include <QFileInfo>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
@@ -38,16 +40,16 @@ struct MediaStatusRun {
     QString err;
 };
 
-MediaStatusRun runMediaStatus(const QString &lanes)
+MediaStatusRun runMediaStatus(const QString &seamValue = QString())
 {
     MediaStatusRun r;
     QProcess p;
     QProcessEnvironment e = QProcessEnvironment::systemEnvironment();
     e.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("offscreen"));
-    if (lanes.isEmpty())
-        e.remove(QStringLiteral("LIGHTNING_TEST_CALL_MEDIA_LANES"));
-    else
-        e.insert(QStringLiteral("LIGHTNING_TEST_CALL_MEDIA_LANES"), lanes);
+    e.remove(QStringLiteral("LIGHTNING_TEST_CALL_MEDIA_LANES"));
+    if (!seamValue.isEmpty())
+        e.insert(QStringLiteral("LIGHTNING_TEST_CALL_MEDIA_LANES"),
+                 seamValue);
     p.setProcessEnvironment(e);
     p.start(lightningBinary(), {QStringLiteral("--call-media-status")});
     if (!p.waitForStarted(5000) || !p.waitForFinished(120000))
@@ -57,6 +59,19 @@ MediaStatusRun runMediaStatus(const QString &lanes)
     r.out = QString::fromUtf8(p.readAllStandardOutput());
     r.err = QString::fromUtf8(p.readAllStandardError());
     return r;
+}
+
+QStringList verdictLines(const QString &out)
+{
+    QStringList lines;
+    for (const QString &line : out.split(QLatin1Char('\n'))) {
+        if (line.startsWith(QStringLiteral("1:1 call engine: "))
+            || line.startsWith(QStringLiteral("group call (SFU) engine: "))
+            || line.startsWith(QStringLiteral("RESULT: "))
+            || line.startsWith(QStringLiteral("STATUS PROBE: ")))
+            lines << line;
+    }
+    return lines;
 }
 }
 
@@ -82,89 +97,111 @@ private slots:
 
     void aWorkingGroupLaneDoesNotMaskAFailedOneToOneLane()
     {
-        const MediaStatusRun r = runMediaStatus(
-            QStringLiteral("legacy=missing_plugin:webrtcbin;sfu=available"));
-        QVERIFY2(r.started, qUtf8Printable("the built binary did not run: " + r.err));
-        QVERIFY2(r.out.contains(QStringLiteral(
-                     "1:1 call engine: unavailable (missing GStreamer element "
-                     "webrtcbin)")),
-                 qUtf8Printable(r.out));
-        QVERIFY2(r.out.contains(QStringLiteral("group call (SFU) engine: available")),
-                 qUtf8Printable(r.out));
-        QVERIFY2(r.out.contains(QStringLiteral(
-                     "RESULT: group calls can start media; 1:1 calls cannot")),
-                 qUtf8Printable(r.out));
-        QVERIFY2(!r.out.contains(QStringLiteral("calls can be placed and answered")),
+        namespace ms = lightning::calls::media_status;
+        const ms::LaneStatus legacy{ms::LaneState::MissingPlugin,
+                                    QStringLiteral("webrtcbin")};
+        const ms::LaneStatus sfu{ms::LaneState::Available, {}};
+        QCOMPARE(ms::laneStatusText(legacy),
+                 QStringLiteral("unavailable (missing GStreamer element "
+                                "webrtcbin)"));
+        QCOMPARE(ms::laneStatusText(sfu), QStringLiteral("available"));
+        QVERIFY2(ms::verdict(legacy, sfu).contains(
+                     QStringLiteral("group calls can start media; 1:1 calls "
+                                    "cannot")),
+                 qUtf8Printable(ms::verdict(legacy, sfu)));
+        QVERIFY2(!ms::verdict(legacy, sfu).contains(
+                     QStringLiteral("calls can be placed and answered")),
                  qUtf8Printable("the working group lane masked the failed 1:1 "
-                                "lane: " + r.out));
-        QCOMPARE(r.exitCode, 1);
+                                "lane: " + ms::verdict(legacy, sfu)));
+        QCOMPARE(ms::exitCode(legacy, sfu), 1);
     }
 
     void aWorkingOneToOneLaneDoesNotMaskAFailedGroupLane()
     {
-        const MediaStatusRun r = runMediaStatus(
-            QStringLiteral("legacy=available;sfu=missing_plugin:vp8enc"));
-        QVERIFY2(r.started, qUtf8Printable("the built binary did not run: " + r.err));
-        QVERIFY2(r.out.contains(QStringLiteral("1:1 call engine: available")),
-                 qUtf8Printable(r.out));
-        QVERIFY2(r.out.contains(QStringLiteral(
-                     "group call (SFU) engine: unavailable (missing GStreamer "
-                     "element vp8enc)")),
-                 qUtf8Printable(r.out));
-        QVERIFY2(r.out.contains(QStringLiteral(
-                     "RESULT: 1:1 calls can start media; group calls cannot")),
-                 qUtf8Printable(r.out));
-        QVERIFY2(!r.out.contains(QStringLiteral("calls can be placed and answered")),
+        namespace ms = lightning::calls::media_status;
+        const ms::LaneStatus legacy{ms::LaneState::Available, {}};
+        const ms::LaneStatus sfu{ms::LaneState::MissingPlugin,
+                                 QStringLiteral("vp8enc")};
+        QCOMPARE(ms::laneStatusText(legacy), QStringLiteral("available"));
+        QCOMPARE(ms::laneStatusText(sfu),
+                 QStringLiteral("unavailable (missing GStreamer element "
+                                "vp8enc)"));
+        QVERIFY2(ms::verdict(legacy, sfu).contains(
+                     QStringLiteral("1:1 calls can start media; group calls "
+                                    "cannot")),
+                 qUtf8Printable(ms::verdict(legacy, sfu)));
+        QVERIFY2(!ms::verdict(legacy, sfu).contains(
+                     QStringLiteral("calls can be placed and answered")),
                  qUtf8Printable("the working 1:1 lane masked the failed group "
-                                "lane: " + r.out));
-        QCOMPARE(r.exitCode, 1);
+                                "lane: " + ms::verdict(legacy, sfu)));
+        QCOMPARE(ms::exitCode(legacy, sfu), 1);
     }
 
     void notBuiltUnsupportedAndMissingPluginReadDifferently()
     {
-        const MediaStatusRun r = runMediaStatus(
-            QStringLiteral("legacy=not_built;sfu=unsupported"));
-        QVERIFY2(r.started, qUtf8Printable("the built binary did not run: " + r.err));
-        QVERIFY2(r.out.contains(QStringLiteral(
-                     "1:1 call engine: not built into this binary")),
-                 qUtf8Printable(r.out));
-        QVERIFY2(r.out.contains(QStringLiteral(
-                     "group call (SFU) engine: unsupported on this platform")),
-                 qUtf8Printable(r.out));
-        QVERIFY2(r.out.contains(QStringLiteral(
-                     "RESULT: neither call lane can start media")),
-                 qUtf8Printable(r.out));
-        QCOMPARE(r.exitCode, 1);
+        namespace ms = lightning::calls::media_status;
+        const ms::LaneStatus notBuilt{ms::LaneState::NotBuilt, {}};
+        const ms::LaneStatus unsupported{ms::LaneState::Unsupported, {}};
+        QCOMPARE(ms::laneStatusText(notBuilt),
+                 QStringLiteral("not built into this binary"));
+        QCOMPARE(ms::laneStatusText(unsupported),
+                 QStringLiteral("unsupported on this platform"));
+        const ms::LaneStatus missing{ms::LaneState::MissingPlugin,
+                                     QStringLiteral("webrtcbin")};
+        QCOMPARE(ms::laneStatusText(missing),
+                 QStringLiteral("unavailable (missing GStreamer element "
+                                "webrtcbin)"));
+        QVERIFY2(ms::verdict(notBuilt, unsupported).contains(
+                     QStringLiteral("neither call lane can start media")),
+                 qUtf8Printable(ms::verdict(notBuilt, unsupported)));
+        QCOMPARE(ms::exitCode(notBuilt, unsupported), 1);
     }
 
     void bothLanesAvailableExitZeroAndSayItIsOnlyAProbe()
     {
-        const MediaStatusRun r =
-            runMediaStatus(QStringLiteral("legacy=available;sfu=available"));
-        QVERIFY2(r.started, qUtf8Printable("the built binary did not run: " + r.err));
-        QVERIFY2(r.out.contains(QStringLiteral(
-                     "1:1 call engine: available")),
-                 qUtf8Printable(r.out));
-        QVERIFY2(r.out.contains(QStringLiteral(
-                     "group call (SFU) engine: available")),
-                 qUtf8Printable(r.out));
-        QVERIFY2(r.out.contains(QStringLiteral(
-                     "STATUS PROBE: no call was placed")),
-                 qUtf8Printable(r.out));
-        QCOMPARE(r.exitCode, 0);
+        namespace ms = lightning::calls::media_status;
+        const ms::LaneStatus available{ms::LaneState::Available, {}};
+        QCOMPARE(ms::exitCode(available, available), 0);
+        QCOMPARE(ms::verdict(available, available),
+                 QStringLiteral("calls can be placed and answered."));
     }
 
-    void theRealProbeReportsEachLaneWithoutAForcedState()
+    void theRealProbeUsesTheProductionLaneFormat()
     {
-        const MediaStatusRun r = runMediaStatus(QString());
+        const MediaStatusRun r = runMediaStatus();
         QVERIFY2(r.started, qUtf8Printable("the built binary did not run: " + r.err));
-        QVERIFY2(r.out.contains(QStringLiteral("1:1 call engine: ")),
+        const QString lane = QStringLiteral(
+            "(?m)^%1: (available|"
+            "unavailable \\(missing GStreamer element [A-Za-z0-9_-]+\\)|"
+            "unavailable \\(the media runtime did not initialise\\)|"
+            "unsupported on this platform|not built into this binary)$");
+        QVERIFY2(QRegularExpression(lane.arg(
+                     QStringLiteral("1:1 call engine"))).match(r.out).hasMatch(),
                  qUtf8Printable(r.out));
-        QVERIFY2(r.out.contains(QStringLiteral("group call (SFU) engine: ")),
+        QVERIFY2(QRegularExpression(lane.arg(
+                     QStringLiteral("group call \\(SFU\\) engine")))
+                     .match(r.out).hasMatch(),
                  qUtf8Printable(r.out));
         QVERIFY2(r.out.contains(QStringLiteral("RESULT: ")), qUtf8Printable(r.out));
         QVERIFY2(r.out.contains(QStringLiteral("STATUS PROBE: no call was placed")),
                  qUtf8Printable(r.out));
+    }
+
+    void theFormerOverrideCannotChangeTheShippedProbe()
+    {
+        const MediaStatusRun plain = runMediaStatus();
+        const MediaStatusRun forced = runMediaStatus(
+            QStringLiteral("legacy=available;sfu=available;ECHOED-MARKER-1234"));
+        QVERIFY2(plain.started,
+                 qUtf8Printable("the built binary did not run: " + plain.err));
+        QVERIFY2(forced.started,
+                 qUtf8Printable("the built binary did not run: " + forced.err));
+        QCOMPARE(verdictLines(forced.out), verdictLines(plain.out));
+        QCOMPARE(forced.exitCode, plain.exitCode);
+        QVERIFY2(!forced.out.contains(QStringLiteral("ECHOED-MARKER-1234")),
+                 qUtf8Printable(forced.out));
+        QVERIFY2(!forced.out.contains(QStringLiteral("legacy=available")),
+                 qUtf8Printable(forced.out));
     }
 
     void aRealCallCarriesMedia()
