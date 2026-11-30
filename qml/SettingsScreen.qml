@@ -867,7 +867,8 @@ Item {
             crossSigning: { cross_signed: qsTr("Cross-signed"),
                             not_cross_signed: qsTr("Not cross-signed") },
             policy: { included: qsTr("Included"),
-                      excluded: qsTr("Not included") }
+                      excluded: qsTr("Not included"),
+                      not_required: qsTr("Not required") }
         }
         var group = groups[fact]
         return (group && group[state]) ? group[state] : qsTr("Unknown")

@@ -47,8 +47,9 @@ const UNKNOWN: &str = "unknown";
 ///
 /// `is_verified()` is a constant true for our own device, so the current
 /// session's verification fact is the SDK's cross-signing trust predicate.
-/// The non-strict AllDevices strategy does not require cross-signing;
-/// IdentityBasedStrategy includes only a cross-signing-trusted device.
+/// The non-strict AllDevices strategy does not apply the strict rule, so its
+/// inclusion fact is `not_required`; IdentityBasedStrategy includes only a
+/// cross-signing-trusted device.
 pub(crate) fn session_row_facts(
     is_current: bool,
     has_crypto_identity: bool,
@@ -68,7 +69,9 @@ pub(crate) fn session_row_facts(
     SessionRowFacts {
         verification: if verified { "verified" } else { "unverified" },
         cross_signing: if cross_signed { "cross_signed" } else { "not_cross_signed" },
-        policy_inclusion: if !strict_policy || cross_signing_trusted {
+        policy_inclusion: if !strict_policy {
+            "not_required"
+        } else if cross_signing_trusted {
             "included"
         } else {
             "excluded"
@@ -299,11 +302,19 @@ mod tests {
 
         // Another device verified by SAS without cross-signing: verified, but
         // not included under strict cross-signing policy.
-        let sas_only = session_row_facts(false, true, true, false, false, true);
-        assert_eq!(sas_only.verification, "verified");
-        assert_eq!(sas_only.cross_signing, "not_cross_signed");
-        assert_eq!(sas_only.policy_inclusion, "excluded");
+        let sas_only_strict = session_row_facts(false, true, true, false, false, true);
+        assert_eq!(sas_only_strict.verification, "verified");
+        assert_eq!(sas_only_strict.cross_signing, "not_cross_signed");
+        assert_eq!(sas_only_strict.policy_inclusion, "excluded");
         assert!(session_row_trusted(false, true, false), "SAS-only stays verified");
+
+        // The same row under the captured relaxed policy: still not
+        // cross-signed, and strict eligibility is not required rather than
+        // granted.
+        let sas_only_relaxed = session_row_facts(false, true, true, false, false, false);
+        assert_eq!(sas_only_relaxed.verification, "verified");
+        assert_eq!(sas_only_relaxed.cross_signing, "not_cross_signed");
+        assert_eq!(sas_only_relaxed.policy_inclusion, "not_required");
 
         let signed_untrusted = session_row_facts(false, true, false, true, false, true);
         assert_eq!(signed_untrusted.verification, "unverified");
@@ -321,12 +332,12 @@ mod tests {
         assert_eq!(other_unverified.cross_signing, "not_cross_signed");
         assert_eq!(other_unverified.policy_inclusion, "excluded");
 
-        // Non-strict AllDevices includes every known device; cross-signing is
-        // still reported separately.
-        let relaxed = session_row_facts(false, true, true, false, false, false);
-        assert_eq!(relaxed.verification, "verified");
-        assert_eq!(relaxed.cross_signing, "not_cross_signed");
-        assert_eq!(relaxed.policy_inclusion, "included");
+        // A cross-signing-trusted device under the relaxed policy is still
+        // not called strictly included; the rule is simply not required.
+        let trusted_relaxed = session_row_facts(false, true, true, true, true, false);
+        assert_eq!(trusted_relaxed.verification, "verified");
+        assert_eq!(trusted_relaxed.cross_signing, "cross_signed");
+        assert_eq!(trusted_relaxed.policy_inclusion, "not_required");
 
         // No crypto identity: the SDK cannot establish any of the facts.
         for is_current in [true, false] {

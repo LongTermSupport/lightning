@@ -91,6 +91,10 @@ private Q_SLOTS:
                                 true, QStringLiteral("verified"),
                                 QStringLiteral("not_cross_signed"),
                                 QStringLiteral("excluded")),
+                deviceWithFacts(QStringLiteral("SASONLYRELAXED"), false, true,
+                                false, true, QStringLiteral("verified"),
+                                QStringLiteral("not_cross_signed"),
+                                QStringLiteral("not_required")),
                 deviceWithFacts(QStringLiteral("SIGNEDONLY"), false, false,
                                 true, false, QStringLiteral("unverified"),
                                 QStringLiteral("cross_signed"),
@@ -103,7 +107,7 @@ private Q_SLOTS:
         });
         QCOMPARE(lists.count(), 1);
         const QVariantList devices = lists.first().at(1).toList();
-        QCOMPARE(devices.size(), 4);
+        QCOMPARE(devices.size(), 5);
         QHash<QString, QVariantMap> rows;
         for (const QVariant &v : devices) {
             const QVariantMap d = v.toMap();
@@ -125,6 +129,12 @@ private Q_SLOTS:
                  QStringLiteral("not_cross_signed"));
         QCOMPARE(fact("SASONLY", "policyInclusionState"),
                  QStringLiteral("excluded"));
+        QCOMPARE(fact("SASONLYRELAXED", "verificationState"),
+                 QStringLiteral("verified"));
+        QCOMPARE(fact("SASONLYRELAXED", "crossSigningState"),
+                 QStringLiteral("not_cross_signed"));
+        QCOMPARE(fact("SASONLYRELAXED", "policyInclusionState"),
+                 QStringLiteral("not_required"));
         QCOMPARE(fact("SIGNEDONLY", "verificationState"),
                  QStringLiteral("unverified"));
         QCOMPARE(fact("SIGNEDONLY", "crossSigningState"),

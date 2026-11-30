@@ -917,6 +917,12 @@ private Q_SLOTS:
         for (const char *state : { "unverified", "not_cross_signed",
                                    "excluded" })
             QVERIFY2(code.contains(QLatin1String(state)), state);
+        QVERIFY2(code.contains(
+                     QStringLiteral("not_required: qsTr(\"Not required\")")),
+                 "a relaxed policy must not be rendered as strict eligibility");
+        QVERIFY2(!code.contains(
+                     QStringLiteral("not_required: qsTr(\"Included\")")),
+                 "a relaxed policy must not be rendered as Included");
         QVERIFY2(code.contains(QStringLiteral("? group[state] : qsTr(\"Unknown\")")),
                  "a fact the SDK could not establish must read Unknown, not Yes/No");
         QVERIFY(code.contains(QStringLiteral("label: modelData.trusted === true")));
