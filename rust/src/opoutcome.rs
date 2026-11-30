@@ -758,28 +758,31 @@ mod tests {
 
     #[test]
     fn state_transition_table_matches_the_contract() {
-        use Action::*;
-        use State::*;
+        use Action::{Cancel, CancelTerminal, Fail, Indeterminate, Panic, Progress, Succeed};
+        use State::{
+            CancelRequested, Indeterminate as IndeterminateState, Pending,
+            Terminal as TerminalState,
+        };
         let table = [
             (Pending, Progress, Pending, true),
-            (Pending, Indeterminate, Indeterminate, true),
+            (Pending, Indeterminate, IndeterminateState, true),
             (Pending, Cancel, CancelRequested, true),
-            (Pending, Succeed, Terminal, true),
-            (Pending, Fail, Terminal, true),
-            (Indeterminate, Progress, Indeterminate, false),
-            (Indeterminate, Indeterminate, Indeterminate, false),
-            (Indeterminate, Cancel, CancelRequested, true),
-            (Indeterminate, Succeed, Terminal, true),
+            (Pending, Succeed, TerminalState, true),
+            (Pending, Fail, TerminalState, true),
+            (IndeterminateState, Progress, IndeterminateState, false),
+            (IndeterminateState, Indeterminate, IndeterminateState, false),
+            (IndeterminateState, Cancel, CancelRequested, true),
+            (IndeterminateState, Succeed, TerminalState, true),
             (CancelRequested, Progress, CancelRequested, false),
             (CancelRequested, Indeterminate, CancelRequested, false),
             (CancelRequested, Cancel, CancelRequested, false),
-            (CancelRequested, Succeed, Terminal, true),
-            (CancelRequested, CancelTerminal, Terminal, true),
-            (Terminal, Progress, Terminal, false),
-            (Terminal, Indeterminate, Terminal, false),
-            (Terminal, Cancel, Terminal, false),
-            (Terminal, Succeed, Terminal, false),
-            (Terminal, Panic, Terminal, false),
+            (CancelRequested, Succeed, TerminalState, true),
+            (CancelRequested, CancelTerminal, TerminalState, true),
+            (TerminalState, Progress, TerminalState, false),
+            (TerminalState, Indeterminate, TerminalState, false),
+            (TerminalState, Cancel, TerminalState, false),
+            (TerminalState, Succeed, TerminalState, false),
+            (TerminalState, Panic, TerminalState, false),
         ];
         for (index, (start, action, expected, accepted)) in table.into_iter().enumerate() {
             let ledger = ledger(4);
