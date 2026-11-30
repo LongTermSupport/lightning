@@ -4330,6 +4330,24 @@ fn media_key_material_ok(value: &str, stable: bool) -> bool {
     }
 }
 
+/// Runs one inbound media-key envelope through the same parse gate the ingress
+/// handlers use, without a client. Returns only acceptance, protocol and
+/// index; key material never crosses back.
+pub(crate) fn media_key_envelope_policy(json: &str) -> serde_json::Value {
+    let value: serde_json::Value = match serde_json::from_str(json) {
+        Ok(value) => value,
+        Err(_) => return json!({ "ok": false, "error": "not json" }),
+    };
+    match MediaKeyEnvelope::parse(&value) {
+        Ok(envelope) => json!({
+            "ok": true,
+            "protocol": envelope.protocol(),
+            "index": envelope.index(),
+        }),
+        Err(reason) => json!({ "ok": false, "error": reason }),
+    }
+}
+
 /// Where a key came from. Content claims are not authentication; only the
 /// Olm decryption metadata fills `Olm`.
 #[derive(Clone, Debug)]
@@ -5557,6 +5575,29 @@ mod tests {
             "keys": { "index": 0, "key": media_key_b64(16) },
         });
         assert!(MediaKeyEnvelope::parse(&ambiguous).is_err());
+    }
+
+    #[test]
+    fn the_envelope_policy_seam_returns_only_acceptance_protocol_and_index() {
+        let stable = json!({
+            "room_id": "!r:x",
+            "member_id": "member-1",
+            "media_key": { "index": 255, "key": media_key_b64(64) },
+        });
+        let decision = media_key_envelope_policy(&stable.to_string());
+        assert_eq!(decision["ok"], json!(true));
+        assert_eq!(decision["protocol"], json!("stable4143"));
+        assert_eq!(decision["index"], json!(255));
+        assert!(decision.get("key").is_none());
+
+        let legacy = json!({
+            "room_id": "!r:x",
+            "keys": { "index": 0, "key": media_key_b64(33) },
+            "member": { "id": "@a:x:DEV", "claimed_device_id": "DEV" },
+        });
+        let decision = media_key_envelope_policy(&legacy.to_string());
+        assert_eq!(decision["ok"], json!(false));
+        assert!(decision.get("error").is_some());
     }
 
     #[test]

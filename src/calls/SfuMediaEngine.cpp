@@ -8514,19 +8514,37 @@ void SfuMediaEngine::setOutboundKey(int index, const QByteArray &rawKey,
 void SfuMediaEngine::setInboundKey(const QString &senderName, int index,
                                    const QByteArray &rawKey)
 {
+    installInboundKey(senderName, index, rawKey, std::nullopt);
+}
+
+bool SfuMediaEngine::setInboundKeyForProtocol(
+    const QString &senderName, int index, const QByteArray &rawKey,
+    CallFrameCryptor::MediaKeyProtocol protocol)
+{
+    return installInboundKey(senderName, index, rawKey, protocol);
+}
+
+bool SfuMediaEngine::installInboundKey(
+    const QString &senderName, int index, const QByteArray &rawKey,
+    std::optional<CallFrameCryptor::MediaKeyProtocol> protocol)
+{
     if (senderName.isEmpty()) {
         qCWarning(lcSfuMedia) << "call diagnosis: a media key was DISCARDED "
                                  "because it named no ring — index=" << index;
-        return;
+        return false;
     }
-    if (!recvCryptorFor(senderName)->setKey(index, rawKey)) {
+    const auto cryptor = recvCryptorFor(senderName);
+    const bool installed = protocol
+        ? cryptor->setKeyForProtocol(index, rawKey, *protocol)
+        : cryptor->setKey(index, rawKey);
+    if (!installed) {
         qCWarning(lcSfuMedia)
             << "call diagnosis: the media key for ring="
             << printableRing(senderName)
             << "index=" << index
             << "was REFUSED by the cryptor (unusable index or key length="
             << rawKey.size() << ")";
-        return;
+        return false;
     }
     m_recvKeyReady.store(true);
     if (noteKeyArrival(senderName, index)) {
@@ -8535,6 +8553,7 @@ void SfuMediaEngine::setInboundKey(const QString &senderName, int index,
                            << printableRing(senderName)
                            << "index=" << index;
     }
+    return true;
 }
 
 bool SfuMediaEngine::noteKeyArrival(const QString &ring, int index)
