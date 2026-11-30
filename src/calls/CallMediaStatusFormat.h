@@ -7,7 +7,6 @@ namespace lightning::calls::media_status {
 enum class LaneState {
     Available,
     MissingPlugin,
-    Unsupported,
     NotBuilt,
     RuntimeUnavailable,
 };
@@ -28,8 +27,6 @@ inline QString laneStatusText(const LaneStatus &lane)
                              "missing)")
             : QStringLiteral("unavailable (missing GStreamer element %1)")
                   .arg(lane.detail);
-    case LaneState::Unsupported:
-        return QStringLiteral("unsupported on this platform");
     case LaneState::NotBuilt:
         return QStringLiteral("not built into this binary");
     case LaneState::RuntimeUnavailable:
@@ -37,6 +34,11 @@ inline QString laneStatusText(const LaneStatus &lane)
                              "initialise)");
     }
     return {};
+}
+
+inline QString laneLine(const QString &label, const LaneStatus &lane)
+{
+    return QStringLiteral("%1: %2\n").arg(label, laneStatusText(lane));
 }
 
 inline bool finiteElementName(const QString &name)
@@ -69,6 +71,14 @@ inline LaneStatus laneFromProbe(bool available, const QString &whyNot)
             return {LaneState::MissingPlugin, name};
     }
     return {LaneState::RuntimeUnavailable, {}};
+}
+
+inline QString statusProbeNotice()
+{
+    return QStringLiteral(
+        "STATUS PROBE: no call was placed; this only reports whether each "
+        "lane can start media. Runtime probes skipped: live capture, playback "
+        "and call setup.");
 }
 
 // Package scripts consume this SFU-based marker and exit code; migrate together.

@@ -1,6 +1,7 @@
 #include "app/AppController.h"
 #include "app/DesktopEntryQuoting.h"
 #include "calls/CallSoundPlayer.h"
+#include "calls/CallMediaStatusFormat.h"
 #ifdef HAVE_LIGHTNING_WEBRTC
 #include "calls/GstBootstrap.h"
 #ifdef HAVE_LIGHTNING_MAC_SYSTEM_AUDIO
@@ -8,7 +9,6 @@
 #endif
 #include "calls/ShareSourceImageProvider.h"
 #include "calls/WindowCaptureSrc.h"
-#include "calls/CallMediaStatusFormat.h"
 #include "calls/GstCallMediaBackend.h"
 #include "calls/SfuMediaEngine.h"
 #include "calls/ShareAudioSources.h"
@@ -566,8 +566,9 @@ PreflightResult preflightParse(int argc, char *argv[])
                 "                       (SFU) lanes, then exit. Exit 0 only when\n"
                 "                       the group-call (SFU) lane is available; the\n"
                 "                       1:1 lane is reported separately. Names a\n"
-                "                       lane as not built, unsupported or missing a\n"
-                "                       plugin.\n"
+                "                       lane as available, missing a plugin, not\n"
+                "                       built into this binary, or unable to start\n"
+                "                       its media runtime.\n"
                 "                       This is a status probe, not a call result.\n"
                 "                       No network, no GUI, no window.\n"
                 "  --call-queue-selftest\n"
@@ -1705,12 +1706,13 @@ static int printCallMediaStatus()
         const media_status::LaneStatus failed{
             media_status::LaneState::RuntimeUnavailable, {}};
         out << "gstreamer: FAILED (the media runtime did not initialise)\n"
-            << "1:1 call engine: " << media_status::laneStatusText(failed)
-            << "\n"
-            << "group call (SFU) engine: "
-            << media_status::laneStatusText(failed) << "\n"
-            << "\nRESULT: " << media_status::packageResult(failed) << "\n";
-        return 1;
+            << media_status::laneLine(QStringLiteral("1:1 call engine"),
+                                      failed)
+            << media_status::laneLine(
+                   QStringLiteral("group call (SFU) engine"), failed)
+            << "\nRESULT: " << media_status::packageResult(failed) << "\n"
+            << media_status::statusProbeNotice() << "\n";
+        return media_status::exitCode(failed);
     }
     out << "gstreamer: initialised, " << lightning::gst::versionString()
         << "\n";
@@ -1725,10 +1727,9 @@ static int printCallMediaStatus()
     const bool sfuAvailable =
         sfu.state == media_status::LaneState::Available;
 
-    out << "1:1 call engine: " << media_status::laneStatusText(oneToOne)
-        << "\n"
-        << "group call (SFU) engine: " << media_status::laneStatusText(sfu)
-        << "\n";
+    out << media_status::laneLine(QStringLiteral("1:1 call engine"), oneToOne)
+        << media_status::laneLine(
+               QStringLiteral("group call (SFU) engine"), sfu);
 
     {
         QStringList modes;
@@ -1803,9 +1804,7 @@ static int printCallMediaStatus()
         << "\n";
 
     out << "\nRESULT: " << media_status::packageResult(sfu) << "\n"
-        << "STATUS PROBE: no call was placed; this only reports whether each "
-           "lane can start media. Runtime probes skipped: live capture, "
-           "playback and call setup.\n";
+        << media_status::statusProbeNotice() << "\n";
     return media_status::exitCode(sfu);
 }
 #endif
@@ -1925,13 +1924,12 @@ int main(int argc, char *argv[])
             media_status::LaneState::NotBuilt, {}};
         DiagnosticStream(stdout)
             << "call media engine built in: no\n"
-            << "1:1 call engine: " << media_status::laneStatusText(notBuilt)
-            << "\n"
-            << "group call (SFU) engine: "
-            << media_status::laneStatusText(notBuilt) << "\n"
+            << media_status::laneLine(QStringLiteral("1:1 call engine"),
+                                      notBuilt)
+            << media_status::laneLine(
+                   QStringLiteral("group call (SFU) engine"), notBuilt)
             << "\nRESULT: " << media_status::packageResult(notBuilt) << "\n"
-            << "STATUS PROBE: no call was placed; this build was configured "
-               "without GStreamer.\n";
+            << media_status::statusProbeNotice() << "\n";
         return media_status::exitCode(notBuilt);
 #endif
     }

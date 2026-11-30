@@ -125,23 +125,42 @@ private slots:
         QCOMPARE(ms::exitCode(sfu), 1);
     }
 
-    void notBuiltUnsupportedAndMissingPluginReadDifferently()
+    void notBuiltAndMissingPluginReadDifferently()
     {
         namespace ms = lightning::calls::media_status;
         const ms::LaneStatus notBuilt{ms::LaneState::NotBuilt, {}};
-        const ms::LaneStatus unsupported{ms::LaneState::Unsupported, {}};
         QCOMPARE(ms::laneStatusText(notBuilt),
                  QStringLiteral("not built into this binary"));
-        QCOMPARE(ms::laneStatusText(unsupported),
-                 QStringLiteral("unsupported on this platform"));
         const ms::LaneStatus missing{ms::LaneState::MissingPlugin,
                                      QStringLiteral("webrtcbin")};
         QCOMPARE(ms::laneStatusText(missing),
                  QStringLiteral("unavailable (missing GStreamer element "
                                 "webrtcbin)"));
-        QCOMPARE(ms::packageResult(unsupported),
+        QCOMPARE(ms::packageResult(notBuilt),
                  QStringLiteral("calls will be refused by this build."));
-        QCOMPARE(ms::exitCode(unsupported), 1);
+        QCOMPARE(ms::exitCode(notBuilt), 1);
+    }
+
+    void runtimeUnavailableIsAFullTranscript()
+    {
+        namespace ms = lightning::calls::media_status;
+        const ms::LaneStatus runtime{ms::LaneState::RuntimeUnavailable, {}};
+        QCOMPARE(ms::laneLine(QStringLiteral("1:1 call engine"), runtime),
+                 QStringLiteral("1:1 call engine: unavailable (the media "
+                                "runtime did not initialise)\n"));
+        QCOMPARE(ms::laneLine(QStringLiteral("group call (SFU) engine"),
+                              runtime),
+                 QStringLiteral("group call (SFU) engine: unavailable (the "
+                                "media runtime did not initialise)\n"));
+        QCOMPARE(ms::packageResult(runtime),
+                 QStringLiteral("calls will be refused by this build."));
+        QCOMPARE(ms::exitCode(runtime), 1);
+        QVERIFY2(ms::statusProbeNotice().contains(
+                     QStringLiteral("STATUS PROBE: no call was placed")),
+                 qUtf8Printable(ms::statusProbeNotice()));
+        QVERIFY2(ms::statusProbeNotice().contains(
+                     QStringLiteral("Runtime probes skipped")),
+                 qUtf8Printable(ms::statusProbeNotice()));
     }
 
     void bothLanesAvailableExitZeroAndSayItIsOnlyAProbe()
@@ -192,7 +211,7 @@ private slots:
             "(?m)^%1: (available|"
             "unavailable \\(missing GStreamer element [A-Za-z0-9_-]+\\)|"
             "unavailable \\(the media runtime did not initialise\\)|"
-            "unsupported on this platform|not built into this binary)$");
+            "not built into this binary)$");
         QVERIFY2(QRegularExpression(lane.arg(
                      QStringLiteral("1:1 call engine"))).match(r.out).hasMatch(),
                  qUtf8Printable(r.out));
