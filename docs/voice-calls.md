@@ -338,12 +338,16 @@ and `TIMEOUT 240`. Passing `-L live` to `ctest -N` lists it without running
 anything; a default run, or one without the environment below, is a SKIP.
 The driver spawns two peers from the same binary, in test-tone mode, runs
 call→ring→answer→media→hangup with one global deadline, and exits 0 only
-after both sides report received audio packets and a non-zero tone peak, both
-reach a terminated call state, and both exit 0 after quit. It never sends the
-answering peer a compensating hangup: remote teardown must arrive through the
-call itself. Decoded video frames are also required when
-`LIGHTNING_LIVE_VIDEO=1`; any other outcome is exit 1. The peers are the only processes it starts and they write their
-configured stores (also used as XDG cache); the harness deletes nothing.
+after both stay active through the media sample, both sides report received
+audio packets and a non-zero tone peak, the answerer reports
+`EndReason::RemoteHangup` (a local end is a failure), and both exit 0 after
+quit. It never sends the answering peer a compensating hangup: remote
+teardown must arrive through the call itself. Decoded video frames are also
+required when `LIGHTNING_LIVE_VIDEO=1`; any other outcome is exit 1. Each
+peer reports ready when the client's initial sync completes, and the driver
+bounds that wait with the same deadline. The peers are the only processes it
+starts and they write their configured stores (also used as XDG cache); the
+harness deletes nothing.
 Run it under a private session bus and private HOME/XDG directories like
 any other live test, so the keyring and caches stay off the operator's
 desktop.
@@ -365,8 +369,11 @@ should be full Matrix IDs in a room both accounts have joined. `LIGHTNING_LIVE_P
 argument) names the peer executable. Values are put only into each peer's
 environment; they are never placed on a command line or printed, and a
 malformed helper line is reported by its peer label rather than content.
-`LIGHTNING_LIVE_TIMEOUT_MS` (default 120000) bounds a run and
-`LIGHTNING_LIVE_HOLD_MS` (default 5000) sets the media-sampling window.
+`LIGHTNING_LIVE_TIMEOUT_MS` (default 120000, capped at 230000 so the 240 s
+CTest timeout leaves room for bounded cleanup) bounds every startup,
+readiness, sample, teardown and exit wait; each exit wait uses whatever time
+is left rather than a fresh per-peer budget. `LIGHTNING_LIVE_HOLD_MS`
+(default 5000) sets the media-sampling window.
 A successful run prints one JSON line with each side's counters; those
 counters are the evidence, not the exit status alone.
 

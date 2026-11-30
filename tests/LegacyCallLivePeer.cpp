@@ -55,6 +55,9 @@ namespace {
 // Exit code for a run whose live prerequisites are not present.
 constexpr int kHarnessSkip = 77;
 
+// CallController::EndReason::RemoteHangup, as the peer reports it in JSON.
+constexpr int kRemoteHangup = 2;
+
 // Values may be credentials: nothing here is ever printed.
 struct ScenarioConfig {
     QString programA;
@@ -93,12 +96,12 @@ public:
     ~Child() { stop(); }
 
     bool start(const QString &program, const QStringList &args,
-               const QProcessEnvironment &env, QString *error)
+               const QProcessEnvironment &env, int timeoutMs, QString *error)
     {
         m_proc.setProcessEnvironment(env);
         m_proc.setProcessChannelMode(QProcess::SeparateChannels);
         m_proc.start(program, args);
-        if (!m_proc.waitForStarted(5000)) {
+        if (!m_proc.waitForStarted(timeoutMs)) {
             *error = m_label + QStringLiteral(": helper did not start");
             return false;
         }
@@ -444,8 +447,9 @@ int loadScenarioConfig(const QStringList &arguments,
     config->video =
         values.value(QStringLiteral("LIGHTNING_LIVE_VIDEO")) == QLatin1String("1");
     config->holdMs = envInt(values, "LIGHTNING_LIVE_HOLD_MS", 5000, 0, 120000);
+    // The CTest timeout is 240 s; the cap leaves room for bounded cleanup.
     config->totalMs =
-        envInt(values, "LIGHTNING_LIVE_TIMEOUT_MS", 120000, 1000, 600000);
+        envInt(values, "LIGHTNING_LIVE_TIMEOUT_MS", 120000, 1000, 230000);
     return 0;
 }
 
@@ -486,13 +490,17 @@ ScenarioOutcome runScenario(const ScenarioConfig &config)
     };
 
     QString error;
+    const auto remainingMs = [&] {
+        return int(std::clamp<qint64>(deadline.remainingTime(), 0,
+                                      config.totalMs));
+    };
     if (!validateStores(config, &error))
         return skip(error);
     if (!a.start(config.programA, config.argsA, childEnvironment(config, false),
-                 &error))
+                 remainingMs(), &error))
         return fail(error);
     if (!b.start(config.programB, config.argsB, childEnvironment(config, true),
-                 &error))
+                 remainingMs(), &error))
         return fail(error);
 
     const auto readiness = [&](Child &child) {
@@ -560,8 +568,17 @@ ScenarioOutcome runScenario(const ScenarioConfig &config)
                 return fail(child->label()
                             + QStringLiteral(": helper exited during the call"));
             }
+            if (child->state() != 4)
+                return fail(child->label()
+                            + QStringLiteral(": left the call during the media "
+                                             "sample"));
         }
     }
+    if (deadline.hasExpired())
+        return fail(QStringLiteral("media sample did not complete within the "
+                                   "scenario deadline"));
+    if (a.state() != 4 || b.state() != 4)
+        return fail(QStringLiteral("the call ended during the media sample"));
 
     if (a.number(QStringLiteral("audioPackets")) <= 0
         || b.number(QStringLiteral("audioPackets")) <= 0)
@@ -592,18 +609,18 @@ ScenarioOutcome runScenario(const ScenarioConfig &config)
     if (!a.waitFor([&] { return ended(a); }, &deadline, &error))
         return fail(QStringLiteral("A did not reach a terminated state: ")
                     + error);
+    if (b.number(QStringLiteral("end")) != kRemoteHangup)
+        return fail(QStringLiteral("B did not observe a remote hangup"));
 
     if (!a.send(QStringLiteral("quit")))
         return fail(QStringLiteral("A: cannot send quit"));
     if (!b.send(QStringLiteral("quit")))
         return fail(QStringLiteral("B: cannot send quit"));
-    const int remaining =
-        int(std::clamp<qint64>(deadline.remainingTime(), 0, config.totalMs));
-    if (!a.waitExited(remaining))
+    if (!a.waitExited(remainingMs()))
         return fail(QStringLiteral("A did not exit within the scenario deadline"));
     if (!a.cleanExit())
         return fail(QStringLiteral("A did not exit cleanly"));
-    if (!b.waitExited(remaining))
+    if (!b.waitExited(remainingMs()))
         return fail(QStringLiteral("B did not exit within the scenario deadline"));
     if (!b.cleanExit())
         return fail(QStringLiteral("B did not exit cleanly"));
@@ -629,11 +646,12 @@ void emitLine(const QJsonObject &object)
     std::fflush(stdout);
 }
 
-void emitState(int state, bool counters)
+void emitState(int state, bool counters, int end = 0)
 {
     QJsonObject object;
     object.insert(QStringLiteral("event"), QStringLiteral("state"));
     object.insert(QStringLiteral("state"), state);
+    object.insert(QStringLiteral("end"), end);
     if (counters) {
         object.insert(QStringLiteral("audioPackets"), 12);
         object.insert(QStringLiteral("peak"), 0.25);
@@ -648,7 +666,8 @@ QString remoteEndedMarker(const QString &directory)
     return directory + QStringLiteral("/remote-ended");
 }
 
-int runFakeChild(const QString &mode, const QString &directory)
+int runFakeChild(const QString &mode, const QString &directory,
+                 const QString &role)
 {
     const QString store =
         QString::fromLocal8Bit(qgetenv("LIGHTNING_LIVE_STORE"));
@@ -680,7 +699,10 @@ int runFakeChild(const QString &mode, const QString &directory)
         watcher = std::thread([&] {
             while (!stopWatcher.load()) {
                 if (QFile::exists(remoteEndedMarker(directory))) {
-                    emitState(5, true);
+                    emitState(5, true,
+                              mode == QLatin1String("local-end")
+                                  ? 1
+                                  : kRemoteHangup);
                     return;
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -721,13 +743,19 @@ int runFakeChild(const QString &mode, const QString &directory)
         } else if (command == QLatin1String("hangup")) {
             emitLine(QJsonObject{{QStringLiteral("event"),
                                   QStringLiteral("hangup:ok")}});
-            emitState(5, true);
+            emitState(5, true, 1);
             if (!directory.isEmpty()) {
                 QFile marker(remoteEndedMarker(directory));
                 if (marker.open(QIODevice::WriteOnly | QIODevice::Truncate))
                     marker.close();
             }
         } else if (command == QLatin1String("quit")) {
+            if (mode == QLatin1String("slow-exit")) {
+                const int delay = role == QLatin1String("B") ? 1400 : 400;
+                std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+                stopWatching();
+                return 0;
+            }
             if (ignoreQuit)
                 continue;
             stopWatching();
@@ -745,8 +773,11 @@ ScenarioConfig fakeConfig(const QString &directory, const QString &mode)
     config.programA = executable;
     config.programB = executable;
     config.argsA = {QStringLiteral("--fake-child"), mode,
-                    QStringLiteral("--fake-dir"), directory};
-    config.argsB = config.argsA;
+                    QStringLiteral("--fake-dir"), directory,
+                    QStringLiteral("--fake-role"), QStringLiteral("A")};
+    config.argsB = {QStringLiteral("--fake-child"), mode,
+                    QStringLiteral("--fake-dir"), directory,
+                    QStringLiteral("--fake-role"), QStringLiteral("B")};
     config.baseEnv = QProcessEnvironment::systemEnvironment();
     config.room = QStringLiteral("!room:test");
     config.homeserver = QStringLiteral("https://homeserver.invalid");
@@ -773,6 +804,10 @@ QString modeFor(const QString &name)
         return QStringLiteral("stuck");
     if (name == QLatin1String("unclean-exit"))
         return QStringLiteral("ignore-quit");
+    if (name == QLatin1String("local-end"))
+        return QStringLiteral("local-end");
+    if (name == QLatin1String("exit-budget"))
+        return QStringLiteral("slow-exit");
     return QStringLiteral("ready");
 }
 
@@ -846,6 +881,17 @@ bool expect(const QString &name, const ScenarioOutcome &outcome,
         *why = QStringLiteral("expected the missing clean exit");
         return false;
     }
+    if (name == QLatin1String("local-end")
+        && !outcome.error.contains(QStringLiteral("remote hangup"))) {
+        *why = QStringLiteral("expected the missing remote-hangup reason");
+        return false;
+    }
+    if (name == QLatin1String("exit-budget")
+        && !outcome.error.contains(
+            QStringLiteral("B did not exit within the scenario deadline"))) {
+        *why = QStringLiteral("expected the second exit wait to be bounded");
+        return false;
+    }
     if (name == QLatin1String("readiness-timeout")
         && !outcome.error.contains(QStringLiteral("timeout"))) {
         *why = QStringLiteral("expected a readiness timeout");
@@ -875,7 +921,8 @@ int runSelfTest(const QString &requested)
         QStringLiteral("store-parent-alias"), QStringLiteral("store-nonempty"),
         QStringLiteral("readiness-timeout"), QStringLiteral("malformed-output"),
         QStringLiteral("failed-call"),       QStringLiteral("stuck-peer"),
-        QStringLiteral("unclean-exit"),      QStringLiteral("success"),
+        QStringLiteral("unclean-exit"),      QStringLiteral("local-end"),
+        QStringLiteral("exit-budget"),       QStringLiteral("success"),
     };
     if (!requested.isEmpty() && !names.contains(requested)) {
         std::fprintf(stderr, "unknown case\n");
@@ -914,6 +961,8 @@ int runSelfTest(const QString &requested)
             if (name == QLatin1String("stuck-peer")
                 || name == QLatin1String("unclean-exit"))
                 config.totalMs = 1500;
+            if (name == QLatin1String("exit-budget"))
+                config.totalMs = 1200;
             if (name == QLatin1String("store-alias")) {
                 config.storeA = directory.path() + QStringLiteral("/store");
                 QDir().mkpath(config.storeA);
@@ -983,7 +1032,11 @@ int main(int argc, char **argv)
         const QString directory =
             dirIndex > 0 && dirIndex + 1 < args.size() ? args.at(dirIndex + 1)
                                                        : QString();
-        return runFakeChild(args.at(childIndex + 1), directory);
+        const int roleIndex = args.indexOf(QStringLiteral("--fake-role"));
+        const QString role =
+            roleIndex > 0 && roleIndex + 1 < args.size() ? args.at(roleIndex + 1)
+                                                         : QString();
+        return runFakeChild(args.at(childIndex + 1), directory, role);
     }
     const int caseIndex = args.indexOf(QStringLiteral("--case"));
     if (caseIndex > 0 && caseIndex + 1 < args.size())
@@ -1088,12 +1141,23 @@ int main(int argc, char **argv)
                      [&] { report(QStringLiteral("state")); });
     QObject::connect(&calls, &CallController::videoStateChanged, &app,
                      [&] { report(QStringLiteral("video")); });
+    bool readyReported = false;
+    const auto markReady = [&] {
+        if (readyReported || !client.initialSyncDone())
+            return;
+        readyReported = true;
+        calls.setBacklogSuppressed(false);
+        report(QStringLiteral("ready"));
+    };
+    QObject::connect(&client, &MatrixClient::initialSyncDoneChanged, &app,
+                     markReady);
     QObject::connect(&client, &MatrixClient::loginSucceeded, &app, [&] {
         client.startSync();
-        QTimer::singleShot(8000, &app, [&] {
+        if (!readyReported && client.initialSyncDone()) {
+            readyReported = true;
             calls.setBacklogSuppressed(false);
             report(QStringLiteral("ready"));
-        });
+        }
     });
     if (!client.restoreSession()) {
         client.login(env("LIGHTNING_LIVE_HOMESERVER"),

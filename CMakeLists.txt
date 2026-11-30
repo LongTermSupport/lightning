@@ -5350,7 +5350,8 @@ if(BUILD_TESTING)
     target_link_libraries(legacy-call-live-harness-test PRIVATE Qt6::Core)
     foreach(_case IN ITEMS missing-env store-alias store-parent-alias
                           store-nonempty readiness-timeout malformed-output
-                          failed-call stuck-peer unclean-exit success)
+                          failed-call stuck-peer unclean-exit local-end
+                          exit-budget success)
         add_test(NAME legacy-call-live-harness-${_case}
             COMMAND legacy-call-live-harness-test --case ${_case})
         set_tests_properties(legacy-call-live-harness-${_case} PROPERTIES
