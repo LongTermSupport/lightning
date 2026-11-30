@@ -2513,6 +2513,19 @@ Item {
                             Keys.onPressed: (event) => {
                                 if (root._vimKey(event, richInput))
                                     return
+                                if (event.matches(StandardKey.Copy)
+                                        || event.matches(StandardKey.Cut)) {
+                                    if (richInput.selectedText.length > 0) {
+                                        if (event.matches(StandardKey.Cut))
+                                            richInput.cut()
+                                        else
+                                            richInput.copy()
+                                        if (typeof app !== "undefined" && typeof app.noteClipboardCopy === "function")
+                                            app.noteClipboardCopy()
+                                        event.accepted = true
+                                    }
+                                    return
+                                }
                                 if (event.key === Qt.Key_F10
                                         && (event.modifiers & Qt.ShiftModifier)) {
                                     event.accepted = true
@@ -2813,7 +2826,11 @@ Item {
                             AppMenuItem {
                                 text: qsTr("Cut")
                                 enabled: root.activeEditor().selectedText.length > 0
-                                onTriggered: root.activeEditor().cut()
+                                onTriggered: {
+                                    root.activeEditor().cut()
+                                    if (typeof app !== "undefined" && typeof app.noteClipboardCopy === "function")
+                                        app.noteClipboardCopy()
+                                }
                             }
                             AppMenuItem {
                                 text: qsTr("Copy")
@@ -2842,6 +2859,19 @@ Item {
                         Keys.onPressed: (event) => {
                             if (root._vimKey(event, input))
                                 return
+                            if (event.matches(StandardKey.Copy)
+                                    || event.matches(StandardKey.Cut)) {
+                                if (input.selectedText.length > 0) {
+                                    if (event.matches(StandardKey.Cut))
+                                        input.cut()
+                                    else
+                                        input.copy()
+                                    if (typeof app !== "undefined" && typeof app.noteClipboardCopy === "function")
+                                        app.noteClipboardCopy()
+                                    event.accepted = true
+                                }
+                                return
+                            }
                             if (event.key === Qt.Key_F10
                                     && (event.modifiers & Qt.ShiftModifier)) {
                                 event.accepted = true

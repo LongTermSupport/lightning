@@ -2754,7 +2754,11 @@ Rectangle {
                                 AppMenuItem {
                                     text: qsTr("Cut")
                                     enabled: panel.activeThreadEditor().selectedText.length > 0
-                                    onTriggered: panel.activeThreadEditor().cut()
+                                    onTriggered: {
+                                        panel.activeThreadEditor().cut()
+                                        if (typeof app !== "undefined" && typeof app.noteClipboardCopy === "function")
+                                            app.noteClipboardCopy()
+                                    }
                                 }
                                 AppMenuItem {
                                     text: qsTr("Copy")
@@ -2808,6 +2812,19 @@ Rectangle {
                             Keys.onPressed: (event) => {
                                 if (panel.vimKey(event, threadComposerInput))
                                     return
+                                if (event.matches(StandardKey.Copy)
+                                        || event.matches(StandardKey.Cut)) {
+                                    if (threadComposerInput.selectedText.length > 0) {
+                                        if (event.matches(StandardKey.Cut))
+                                            threadComposerInput.cut()
+                                        else
+                                            threadComposerInput.copy()
+                                        if (typeof app !== "undefined" && typeof app.noteClipboardCopy === "function")
+                                            app.noteClipboardCopy()
+                                        event.accepted = true
+                                    }
+                                    return
+                                }
                                 if (threadComposerInput.preeditText !== "")
                                     return
                                 if (panel.undoThreadEmojiAutoConvert(

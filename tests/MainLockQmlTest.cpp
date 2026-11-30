@@ -416,6 +416,51 @@ HandoffDialog { objectName: "lockHandoff" }
         }
     }
 
+    void composerKeyboardCutAndCopyAreClearedOnLock()
+    {
+        m_controller->openRoom(QStringLiteral("!general:mock.local"));
+        QTRY_COMPARE_WITH_TIMEOUT(m_controller->currentRoomId(),
+                                  QStringLiteral("!general:mock.local"), 3000);
+        QQuickItem *editor = item("composerInput");
+        if (!editor || !editor->isVisible())
+            editor = item("composerRichInput");
+        QVERIFY(editor);
+        QTRY_VERIFY_WITH_TIMEOUT(editor->isVisible(), 3000);
+        auto *clipboard = QGuiApplication::clipboard();
+        QVERIFY(clipboard);
+        clipboard->clear();
+        editor->forceActiveFocus();
+        m_window->requestActivate();
+
+        const QString privateDraft = QStringLiteral("private composer draft");
+        editor->setProperty("text", privateDraft);
+        editor->setProperty("selectionStart", 0);
+        editor->setProperty("selectionEnd", privateDraft.size());
+        QCoreApplication::processEvents();
+        QTest::keyClick(m_window, Qt::Key_X, Qt::ControlModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(clipboard->text().contains(privateDraft), 3000);
+        lockNow();
+        QVERIFY2(!clipboard->text().contains(privateDraft),
+                 "a keyboard cut was not cleared on lock");
+        unlockNow();
+
+        editor->setProperty("text", privateDraft);
+        editor->setProperty("selectionStart", 0);
+        editor->setProperty("selectionEnd", privateDraft.size());
+        QCoreApplication::processEvents();
+        QTest::keyClick(m_window, Qt::Key_C, Qt::ControlModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(clipboard->text().contains(privateDraft), 3000);
+        lockNow();
+        QVERIFY2(!clipboard->text().contains(privateDraft),
+                 "a keyboard copy was not cleared on lock");
+        unlockNow();
+
+        clipboard->setText(QStringLiteral("unrelated composer content"));
+        lockNow();
+        QCOMPARE(clipboard->text(), QStringLiteral("unrelated composer content"));
+        unlockNow();
+    }
+
     void theAccountCountIsAPropertyBinding()
     {
         QVERIFY(m_window->findChild<QQuickItem *>(
