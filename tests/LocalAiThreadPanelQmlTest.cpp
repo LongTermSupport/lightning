@@ -236,11 +236,11 @@ private Q_SLOTS:
         QTRY_VERIFY((translate = m_row->findChild<QQuickItem *>(
                          QStringLiteral("localAiTranslateMenuItem"))));
         QVERIFY(translate->isVisible());
+        const QString menuEventId = m_row->property("menuEventId").toString();
+        QVERIFY(!menuEventId.isEmpty());
         QVERIFY(QMetaObject::invokeMethod(translate, "triggered"));
 
         QTRY_COMPARE(m_preparer->roomId, kRoomId);
-        const QString menuEventId = m_row->property("menuEventId").toString();
-        QVERIFY(!menuEventId.isEmpty());
         QCOMPARE(m_preparer->eventId, menuEventId);
 
         QQuickItem *loader = nullptr;
