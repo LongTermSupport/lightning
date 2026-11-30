@@ -651,9 +651,21 @@ void RustTimelineIngestTest::sendRefusalCategoriesReachTheModelBoundary()
         item.insert(QStringLiteral("is_local_echo"), true);
         item.insert(QStringLiteral("send_state"), QStringLiteral("failed"));
         item.insert(QStringLiteral("send_error"), category);
+        if (category == QLatin1String("verified_identity_changed")) {
+            item.insert(QStringLiteral("send_error_users"),
+                        QJsonArray{ QStringLiteral("@alice:example.org"),
+                                    QStringLiteral("@bob:example.org") });
+        }
         const TimelineEvent e = eventFromItemJson(item, kRoom);
         QCOMPARE(e.status, TimelineEvent::Failed);
         QCOMPARE(e.sendErrorCategory, category);
+        if (category == QLatin1String("verified_identity_changed")) {
+            QCOMPARE(e.sendErrorUsers,
+                     (QStringList{ QStringLiteral("@alice:example.org"),
+                                   QStringLiteral("@bob:example.org") }));
+        } else {
+            QVERIFY(e.sendErrorUsers.isEmpty());
+        }
     }
 }
 

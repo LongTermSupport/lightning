@@ -85,9 +85,6 @@ pub(crate) fn classify_room_error(message: &str) -> &'static str {
 pub(crate) struct SendPolicyRefusal {
     pub category: &'static str,
     pub users: Vec<String>,
-    /// `cross_verification_required` still needs the client's cross-signing
-    /// status to say which of the two causes it is.
-    pub verification_probe: bool,
 }
 
 fn refusal_users(users: impl IntoIterator<Item = OwnedUserId>) -> Vec<String> {
@@ -98,28 +95,27 @@ fn refusal_users(users: impl IntoIterator<Item = OwnedUserId>) -> Vec<String> {
 }
 
 /// Match only the SDK's typed encryption-policy refusals. The send queue
-/// flattens the two cross-signing causes into `CrossVerificationRequired`.
+/// flattens the two cross-signing causes into `CrossVerificationRequired`, so
+/// that persisted wedge stays ambiguous rather than being re-derived later.
 pub(crate) fn send_policy_refusal(err: &matrix_sdk::Error) -> Option<SendPolicyRefusal> {
     use matrix_sdk_base::crypto::{OlmError, SessionRecipientCollectionError};
 
-    let (category, users, verification_probe) = match err {
+    let (category, users) = match err {
         matrix_sdk::Error::OlmError(error) => match &**error {
             OlmError::SessionRecipientCollectionError(error) => match error {
                 SessionRecipientCollectionError::CrossSigningNotSetup => {
-                    ("cross_signing_missing", Vec::new(), false)
+                    ("cross_signing_missing", Vec::new())
                 }
                 SessionRecipientCollectionError::SendingFromUnverifiedDevice => {
-                    ("own_session_unverified", Vec::new(), false)
+                    ("own_session_unverified", Vec::new())
                 }
                 SessionRecipientCollectionError::VerifiedUserChangedIdentity(users) => (
                     "verified_identity_changed",
                     refusal_users(users.iter().cloned()),
-                    false,
                 ),
                 SessionRecipientCollectionError::VerifiedUserHasUnsignedDevice(devices) => (
                     "verified_user_unsigned_device",
                     refusal_users(devices.keys().cloned()),
-                    false,
                 ),
             },
             _ => return None,
@@ -128,21 +124,19 @@ pub(crate) fn send_policy_refusal(err: &matrix_sdk::Error) -> Option<SendPolicyR
             matrix_sdk::QueueWedgeError::IdentityViolations { users } => (
                 "verified_identity_changed",
                 refusal_users(users.iter().cloned()),
-                false,
             ),
             matrix_sdk::QueueWedgeError::InsecureDevices { user_device_map } => (
                 "verified_user_unsigned_device",
                 refusal_users(user_device_map.keys().cloned()),
-                false,
             ),
             matrix_sdk::QueueWedgeError::CrossVerificationRequired => {
-                ("cross_verification_required", Vec::new(), true)
+                ("cross_verification_required", Vec::new())
             }
             _ => return None,
         },
         _ => return None,
     };
-    Some(SendPolicyRefusal { category, users, verification_probe })
+    Some(SendPolicyRefusal { category, users })
 }
 
 /// A room send's failure: "network" / "rate_limited" only when the request may
@@ -5039,7 +5033,7 @@ pub(crate) fn send_room_content(
                         .map_or_else(|| classify_send_error(&err), |r| r.category),
                 });
                 if let Some(users) = refusal.filter(|r| !r.users.is_empty()) {
-                    payload["users"] = json!(users.users);
+                    payload["send_error_users"] = json!(users.users);
                 }
                 payload
             }

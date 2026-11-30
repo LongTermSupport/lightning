@@ -783,6 +783,33 @@ void TimelineModelDiffTest::sendRefusalCategoriesAreAllowListedWithoutResending(
     QVERIFY(!shown.contains(QStringLiteral("SECRET_SENTINEL")));
     QVERIFY(!shown.contains(QStringLiteral("matrix.example")));
     QVERIFY(m_client->retriedTransactions.isEmpty());
+
+    TimelineEvent changed = makeEvent(QString(), QStringLiteral("nope"),
+                                      TimelineEvent::Failed);
+    changed.sendErrorCategory = QStringLiteral("verified_identity_changed");
+    changed.sendErrorUsers = { QStringLiteral("@alice:example.org"),
+                               QStringLiteral("@bob:example.org") };
+    m_client->mirror = { changed };
+    Q_EMIT m_client->timelineReset(kRoom);
+    QCOMPARE(m_model->data(m_model->index(0), TimelineModel::SendErrorRole)
+                 .toString(),
+             QStringLiteral("verified_identity_changed"));
+    QCOMPARE(m_model->data(m_model->index(0), TimelineModel::SendErrorUsersRole)
+                 .toStringList(),
+             (QStringList{ QStringLiteral("@alice:example.org"),
+                           QStringLiteral("@bob:example.org") }));
+
+    TimelineEvent ambiguous = makeEvent(QString(), QStringLiteral("nope"),
+                                        TimelineEvent::Failed);
+    ambiguous.sendErrorCategory = QStringLiteral("cross_verification_required");
+    m_client->mirror = { ambiguous };
+    Q_EMIT m_client->timelineReset(kRoom);
+    QCOMPARE(m_model->data(m_model->index(0), TimelineModel::SendErrorRole)
+                 .toString(),
+             QStringLiteral("cross_verification_required"));
+    QVERIFY(m_model->data(m_model->index(0), TimelineModel::SendErrorUsersRole)
+                .toStringList().isEmpty());
+    QVERIFY(m_client->retriedTransactions.isEmpty());
 }
 
 void TimelineModelDiffTest::cancelSendRoutesSendingAndFailedRowsOnly()
@@ -928,6 +955,8 @@ void TimelineModelDiffTest::stableRoleData()
              QByteArrayLiteral("isLocalEcho"));
     QCOMPARE(names.value(TimelineModel::SendErrorRole),
              QByteArrayLiteral("sendErrorCategory"));
+    QCOMPARE(names.value(TimelineModel::SendErrorUsersRole),
+             QByteArrayLiteral("sendErrorUsers"));
     QCOMPARE(names.value(TimelineModel::IsVirtualRole),
              QByteArrayLiteral("isVirtual"));
     QCOMPARE(names.value(TimelineModel::SenderAvatarMxcRole),

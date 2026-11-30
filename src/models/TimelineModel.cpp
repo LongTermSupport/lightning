@@ -1896,6 +1896,7 @@ QVariant TimelineModel::data(const QModelIndex &index, int role) const
     case ItemIdRole:             return e.itemId;
     case IsLocalEchoRole:        return e.isLocalEcho;
     case SendErrorRole:          return sendErrorCategory(e.sendErrorCategory);
+    case SendErrorUsersRole:     return e.sendErrorUsers;
     case UploadProgressRole:
         return e.uploadTotalBytes > 0
             ? qBound(0.0, static_cast<double>(e.uploadedBytes)
@@ -2080,6 +2081,7 @@ QHash<int, QByteArray> TimelineModel::roleNames() const
         { ItemIdRole,              "itemId" },
         { IsLocalEchoRole,         "isLocalEcho" },
         { SendErrorRole,           "sendErrorCategory" },
+        { SendErrorUsersRole,      "sendErrorUsers" },
         { UploadProgressRole,      "uploadProgress" },
         { IsVirtualRole,           "isVirtual" },
         { MediaKeyRole,            "mediaKey" },
