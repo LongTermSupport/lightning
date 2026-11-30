@@ -47,6 +47,7 @@ private:
     QHash<QString, quint64> m_removedGenerations;
     quint64 m_droppedSamples = 0;
     quint64 m_consumedSamples = 0;
+    qint64 m_drainedThrough = -1;
     bool m_gap = false;
     bool m_tainted = false;
 };

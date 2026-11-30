@@ -26,6 +26,14 @@ void CaptionAudioMixer::push(const QString &trackKey, quint64 trackGeneration,
         return;
     }
 
+    qint64 frame = arrivalUs > 0 ? arrivalUs / kFrameUs : 0;
+    int offset = arrivalUs > 0
+        ? int((arrivalUs % kFrameUs) * kSampleRate / 1000000)
+        : 0;
+    const qint64 lastFrame = frame + (offset + count - 1) / kFrameSamples;
+    if (m_drainedThrough >= 0 && lastFrame < m_drainedThrough)
+        return;
+
     auto it = m_tracks.find(trackKey);
     if (it != m_tracks.end() && it->generation > trackGeneration)
         return;
@@ -40,16 +48,16 @@ void CaptionAudioMixer::push(const QString &trackKey, quint64 trackGeneration,
         it = m_tracks.insert(trackKey, track);
     }
 
-    qint64 frame = arrivalUs > 0 ? arrivalUs / kFrameUs : 0;
-    int offset = arrivalUs > 0
-        ? int((arrivalUs % kFrameUs) * kSampleRate / 1000000)
-        : 0;
     for (int index = 0; index < count; ++index) {
-        auto slot = it->frames.find(frame);
-        if (slot == it->frames.end())
-            slot = it->frames.insert(frame, QVector<qint16>(kFrameSamples, 0));
-        const int sum = int(slot.value().at(offset)) + int(samples[index]);
-        slot.value()[offset] = qint16(std::clamp(sum, -32768, 32767));
+        const bool behind = m_drainedThrough >= 0 && frame < m_drainedThrough;
+        if (!behind) {
+            auto slot = it->frames.find(frame);
+            if (slot == it->frames.end())
+                slot = it->frames.insert(frame,
+                                         QVector<qint16>(kFrameSamples, 0));
+            const int sum = int(slot.value().at(offset)) + int(samples[index]);
+            slot.value()[offset] = qint16(std::clamp(sum, -32768, 32767));
+        }
         if (++offset >= kFrameSamples) {
             offset = 0;
             ++frame;
@@ -80,6 +88,7 @@ void CaptionAudioMixer::push(const QString &trackKey, quint64 trackGeneration,
             break;
         m_droppedSamples += quint64(dropped);
         total -= dropped;
+        m_drainedThrough = std::max(m_drainedThrough, oldest + 1);
         m_gap = true;
     }
 }
@@ -167,6 +176,7 @@ QList<CaptionPcmChunk> CaptionAudioMixer::take(const CaptionStreamId &id,
     chunk.startUs = head * kFrameUs;
     chunk.gapBefore = m_gap;
     m_gap = false;
+    m_drainedThrough = head + frames;
     chunks.append(chunk);
     return chunks;
 }
@@ -177,6 +187,7 @@ void CaptionAudioMixer::clear()
     m_tracks.clear();
     m_droppedSamples = 0;
     m_consumedSamples = 0;
+    m_drainedThrough = -1;
     m_gap = false;
     m_tainted = false;
 }

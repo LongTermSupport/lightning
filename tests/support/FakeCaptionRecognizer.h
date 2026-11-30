@@ -29,7 +29,14 @@ public:
         fedSamples += chunk.pcm16.size() / 2;
         lastChunk = chunk;
     }
-    void stop() override { ++stopCount; }
+    void stop() override
+    {
+        ++stopCount;
+        if (m_emitSegmentOnStop) {
+            m_emitSegmentOnStop = false;
+            Q_EMIT CaptionRecognizer::segment(m_segmentOnStop);
+        }
+    }
 
     void setAvailability(const QString &availability)
     {
@@ -59,6 +66,19 @@ public:
     {
         Q_EMIT failed(id, category);
     }
+    void setSegmentOnStop(const CaptionSegment &value)
+    {
+        m_segmentOnStop = value;
+        m_emitSegmentOnStop = true;
+    }
+    void queueSegmentAndLagging(const CaptionSegment &value, bool isLagging)
+    {
+        const CaptionStreamId id = value.id;
+        QTimer::singleShot(0, this, [this, value, id, isLagging] {
+            Q_EMIT CaptionRecognizer::segment(value);
+            Q_EMIT CaptionRecognizer::lagging(id, isLagging);
+        });
+    }
 
     CaptionStreamId startedId() const
     {
@@ -80,5 +100,7 @@ public:
 private:
     QString m_availability = QStringLiteral("ready");
     QString m_availabilityText;
+    CaptionSegment m_segmentOnStop;
+    bool m_emitSegmentOnStop = false;
     bool m_hang = false;
 };

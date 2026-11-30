@@ -172,10 +172,10 @@ void CallCaptionController::drain()
         return;
 
     if (m_mixer.takeTainted()) {
-        if (m_streamStarted) {
-            m_streamStarted = false;
+        const bool wasStarted = m_streamStarted;
+        m_streamStarted = false;
+        if (wasStarted)
             m_recognizer->stop();
-        }
         m_model.dropProvisional();
         m_mixer.clear();
         setGap(true);
@@ -211,10 +211,10 @@ void CallCaptionController::beginSession()
 
 void CallCaptionController::restartSession(bool clearModel)
 {
-    if (m_streamStarted) {
-        m_streamStarted = false;
+    const bool wasStarted = m_streamStarted;
+    m_streamStarted = false;
+    if (wasStarted)
         m_recognizer->stop();
-    }
     if (clearModel)
         m_model.clear();
     else
@@ -224,11 +224,10 @@ void CallCaptionController::restartSession(bool clearModel)
 
 void CallCaptionController::stopStream()
 {
-    if (m_streamStarted) {
-        m_streamStarted = false;
-        if (m_recognizer)
-            m_recognizer->stop();
-    }
+    const bool wasStarted = m_streamStarted;
+    m_streamStarted = false;
+    if (wasStarted && m_recognizer)
+        m_recognizer->stop();
     ++m_requestSerial;
     m_mixer.clear();
     m_model.clear();
@@ -273,23 +272,24 @@ void CallCaptionController::onAvailabilityChanged()
 
 void CallCaptionController::onLoading(const CaptionStreamId &id)
 {
-    if (id != streamId() || !m_userEnabled || !m_callActive
-        || m_mixer.tainted())
+    if (id != streamId() || !m_streamStarted || !m_userEnabled
+        || !m_callActive || m_mixer.tainted())
         return;
     setState(QStringLiteral("loading"));
 }
 
 void CallCaptionController::onRunning(const CaptionStreamId &id)
 {
-    if (id != streamId() || !m_userEnabled || !m_callActive
-        || m_mixer.tainted())
+    if (id != streamId() || !m_streamStarted || !m_userEnabled
+        || !m_callActive || m_mixer.tainted())
         return;
     setState(QStringLiteral("running"));
 }
 
 void CallCaptionController::onSegment(const CaptionSegment &segment)
 {
-    if (segment.id != streamId() || m_mixer.tainted())
+    if (segment.id != streamId() || !m_streamStarted
+        || m_mixer.tainted())
         return;
     CaptionSegment clean = segment;
     clean.text = sanitize(segment.text);
@@ -300,7 +300,7 @@ void CallCaptionController::onSegment(const CaptionSegment &segment)
 
 void CallCaptionController::onLagging(const CaptionStreamId &id, bool lagging)
 {
-    if (id != streamId() || m_mixer.tainted())
+    if (id != streamId() || !m_streamStarted || m_mixer.tainted())
         return;
     if (lagging) {
         setGap(true);
@@ -313,9 +313,11 @@ void CallCaptionController::onLagging(const CaptionStreamId &id, bool lagging)
 void CallCaptionController::onFailed(const CaptionStreamId &id,
                                      const QString &category)
 {
-    if (id != streamId() || m_mixer.tainted())
+    if (id != streamId() || !m_streamStarted || m_mixer.tainted())
         return;
     m_streamStarted = false;
+    if (m_recognizer)
+        m_recognizer->stop();
     qCInfo(lcCallCaptions) << "recognition failed" << category;
     setState(QStringLiteral("failed"));
 }
