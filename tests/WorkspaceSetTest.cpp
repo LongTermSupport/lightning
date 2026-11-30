@@ -369,6 +369,55 @@ private Q_SLOTS:
         QVERIFY(std::abs(sum - 1.0) < 1e-9);
     }
 
+    void domainlessRoomIdsOpenRetargetLoadAndRoundTrip()
+    {
+        const QString domainless =
+            QStringLiteral("!Nhcu5BS-UMnFX7hBVfVSoXiD7OgH6iRT-xyIuqDnpYQ");
+        const QString other =
+            QStringLiteral("!8sQ1Ex3dBJbCgFm4eN0LkSUAtjbAEdZ8wVSA1dl1Ytk");
+        QVERIFY(WorkspaceSet::validRoomId(domainless));
+        QVERIFY(WorkspaceSet::validRoomId(QStringLiteral("!a:x")));
+        QVERIFY(!WorkspaceSet::validRoomId(QStringLiteral("!")));
+        QVERIFY(!WorkspaceSet::validRoomId(QStringLiteral("!")
+                                           + QString(42, QLatin1Char('a'))));
+        QVERIFY(!WorkspaceSet::validRoomId(QStringLiteral("!")
+                                           + QString(44, QLatin1Char('a'))));
+        QVERIFY(!WorkspaceSet::validRoomId(domainless + QLatin1Char(' ')));
+        QVERIFY(!WorkspaceSet::validRoomId(QStringLiteral("!") + QChar(0x1f)
+                                           + QString(42, QLatin1Char('a'))));
+
+        WorkspaceSet set = WorkspaceSet::defaultFor(domainless);
+        QCOMPARE(set.activeWorkspace().panes.first().room, domainless);
+
+        set = WorkspaceSet::defaultFor(QStringLiteral("!a:x"));
+        QCOMPARE(set.openInNewPane(domainless), QStringLiteral("p2"));
+        QCOMPARE(paneById(set.activeWorkspace(), QStringLiteral("p2"))->room,
+                 domainless);
+        QCOMPARE(set.retarget(QStringLiteral("p1"), other), QStringLiteral("p1"));
+        QCOMPARE(paneById(set.activeWorkspace(), QStringLiteral("p1"))->room,
+                 other);
+
+        const auto loaded = WorkspaceSet::fromJson(set.toJson(), QStringLiteral("!ignored:x"));
+        QVERIFY(loaded.usable);
+        QCOMPARE(loaded.set, set);
+        QCOMPARE(paneById(loaded.set.activeWorkspace(), QStringLiteral("p2"))->room,
+                 domainless);
+        QCOMPARE(paneById(loaded.set.activeWorkspace(), QStringLiteral("p1"))->room,
+                 other);
+
+        const QJsonObject root{
+            { QStringLiteral("v"), 1 },
+            { QStringLiteral("active"), QStringLiteral("w1") },
+            { QStringLiteral("workspaces"), QJsonArray{ workspaceJson(
+                  QStringLiteral("w1"), QStringLiteral("One"),
+                  QJsonArray{ paneJson(QStringLiteral("p1"), domainless) },
+                  QStringLiteral("p1")) } },
+        };
+        const auto fromDisk = WorkspaceSet::fromJson(jsonOf(root), QStringLiteral("!ignored:x"));
+        QVERIFY(fromDisk.usable);
+        QCOMPARE(fromDisk.set.activeWorkspace().panes.first().room, domainless);
+    }
+
     void compositeTimelineIdIsRejected()
     {
         const QString composite = QStringLiteral("$root") + QChar(0x1f);
