@@ -1301,6 +1301,28 @@ A user-created collection filter only narrows the shown references.
 These mechanisms cannot guarantee recovery of historical messages whose keys
 were never backed up or shared.
 
+**Recovery center.** Settings → Privacy & security shows one section built
+from the separate dimensions the crypto health and bootstrap models already
+observe: device verification, whether a key backup exists and whether this
+session can use it, upload progress, interrupted setup and credential
+availability. Each row keeps `unknown` and `checking` distinct from a definite
+"absent", and a verified session never implies that every older message is
+recoverable. Opening or refreshing the section performs observational checks
+only; every row action navigates to the existing verification, recovery-key,
+setup or progress control and never enables backup, rotates keys, resets
+identity or runs recovery. Recipient-side recovery reconciliation,
+encrypted-history migration and portable key backups remain parked.
+
+The readiness group inside that section reports only what this installation
+observes: session verification, backup existence and usability, local-key
+upload counts, a known other verified session and a recovery-key reminder, each
+with its observation time. Its `readinessResultType` is always
+`readinessObserved`; `savedKeyChecked` (not implemented) and
+`freshDeviceRestoreExercised` (the parked fresh-device harness) are separate
+result types, and no string or property may present readiness as a restore.
+The section explains the manual separate-device test and states that Lightning
+has not tested a restore.
+
 #### Room-key export (2026-10-13)
 
 Settings → Privacy & security, beside the import (`RoomKeyExportSection`,
