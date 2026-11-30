@@ -1148,6 +1148,8 @@ void CallController::onRoomMembersReceived(quint64 opId, const QString &roomId,
         return;
     const CallSignal signal = m_pendingInvite.signal;
     const qint64 deadline = m_pendingInvite.deadlineMs;
+    QVariantList early =
+        std::exchange(m_pendingInvite.earlyCandidates, {});
     cancelPendingInvite();
     const qint64 remaining =
         deadline - QDateTime::currentMSecsSinceEpoch();
@@ -1157,6 +1159,7 @@ void CallController::onRoomMembersReceived(quint64 opId, const QString &roomId,
         return;
     if (m_senderIgnoredCheck && m_senderIgnoredCheck(signal.sender))
         return;
+    m_pendingInvite.earlyCandidates = early;
     acceptIncomingInvite(signal, remaining);
 }
 
