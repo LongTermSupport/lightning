@@ -124,6 +124,7 @@ private:
     QVariantList m_sessionDevices;
     bool m_devicesLoaded = false;
     QDateTime m_devicesObservedAt;
+    QDateTime m_progressObservedAt;
     QString m_accountUserId;
     quint64 m_generation = 0;
     int m_revision = 0;

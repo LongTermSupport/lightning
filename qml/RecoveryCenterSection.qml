@@ -17,8 +17,10 @@ ColumnLayout {
     readonly property var readinessRows: [
         { key: "sessionVerified",
           label: qsTr("This session verified") },
+        { key: "backupExists",
+          label: qsTr("Backup exists on the server") },
         { key: "backupUsable",
-          label: qsTr("Backup exists and is usable here") },
+          label: qsTr("This session can use the backup") },
         { key: "upload",
           label: qsTr("Local key upload") },
         { key: "otherVerifiedDevice",

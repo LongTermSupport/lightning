@@ -96,8 +96,6 @@ QVariantMap RecoveryCenterModel::buildReadiness() const
                      QStringLiteral("readinessObserved"));
     readiness.insert(QStringLiteral("observed"), true);
     const QDateTime healthObservedAt = m_health->lastRefreshed();
-    const QDateTime progressObservedAt =
-        m_refreshStartedAt.isValid() ? m_refreshStartedAt : healthObservedAt;
 
     auto triStateName = [](CryptoHealthModel::TriState state) {
         switch (state) {
@@ -130,23 +128,32 @@ QVariantMap RecoveryCenterModel::buildReadiness() const
                      entry(backupUsable, healthObservedAt));
 
     QVariantMap upload;
-    upload.insert(QStringLiteral("observedAt"), progressObservedAt);
-    if (!m_backup || !m_backup->progressAnswered()
-        || !m_refreshStartedAt.isValid()) {
+    const bool answered = m_backup && m_backup->progressAnswered();
+    const QString uploadState =
+        m_backup ? m_backup->uploadState() : QString();
+    const qint64 backedUp = m_backup ? m_backup->backedUp() : 0;
+    const qint64 total = m_backup ? m_backup->total() : 0;
+    // A non-uploading 0/0 can be the bridge's fallback after a failed count
+    // read, so only "uploading" (or a non-zero count) proves an observation.
+    const bool countsObserved =
+        answered && (uploadState == QLatin1String("uploading")
+                     || backedUp > 0 || total > 0);
+    upload.insert(QStringLiteral("observedAt"),
+                  answered ? m_progressObservedAt : QDateTime{});
+    if (!countsObserved) {
         upload.insert(QStringLiteral("state"), QStringLiteral("unknown"));
         upload.insert(QStringLiteral("backedUp"), 0);
         upload.insert(QStringLiteral("total"), 0);
-    } else if (m_backup->backedUp() == 0 && m_backup->total() == 0) {
+    } else if (backedUp == 0 && total == 0) {
         upload.insert(QStringLiteral("state"), QStringLiteral("nothing"));
         upload.insert(QStringLiteral("backedUp"), 0);
         upload.insert(QStringLiteral("total"), 0);
     } else {
         upload.insert(QStringLiteral("state"),
-                      m_backup->backedUp() < m_backup->total()
-                          ? QStringLiteral("some")
-                          : QStringLiteral("complete"));
-        upload.insert(QStringLiteral("backedUp"), m_backup->backedUp());
-        upload.insert(QStringLiteral("total"), m_backup->total());
+                      backedUp < total ? QStringLiteral("some")
+                                       : QStringLiteral("complete"));
+        upload.insert(QStringLiteral("backedUp"), backedUp);
+        upload.insert(QStringLiteral("total"), total);
     }
     readiness.insert(QStringLiteral("upload"), upload);
 
@@ -170,9 +177,15 @@ QVariantMap RecoveryCenterModel::buildReadiness() const
 void RecoveryCenterModel::setSessionDevices(bool loaded,
                                             const QVariantList &devices)
 {
+    const bool nowLoaded = loaded && !devices.isEmpty();
+    // A rename re-announces the same cached list; keep its observation time.
+    if (nowLoaded == m_devicesLoaded && devices == m_sessionDevices) {
+        if (nowLoaded)
+            return;
+    }
     m_sessionDevices = devices;
-    m_devicesLoaded = loaded && !devices.isEmpty();
-    m_devicesObservedAt = m_devicesLoaded ? now() : QDateTime{};
+    m_devicesLoaded = nowLoaded;
+    m_devicesObservedAt = nowLoaded ? now() : QDateTime{};
     rebuild();
 }
 
@@ -255,6 +268,7 @@ void RecoveryCenterModel::abortRefresh()
 {
     m_refreshTimer.stop();
     m_refreshStartedAt = QDateTime{};
+    m_progressObservedAt = QDateTime{};
     m_readiness = emptyReadiness();
     const bool wasRefreshing = m_refreshing;
     m_refreshing = false;
@@ -296,6 +310,7 @@ void RecoveryCenterModel::onProgressChanged()
         m_refreshTimer.stop();
         m_refreshing = false;
         m_refreshFailed = false;
+        m_progressObservedAt = now();
         Q_EMIT refreshingChanged();
         rebuild();
         return;
@@ -320,6 +335,7 @@ void RecoveryCenterModel::refresh()
     m_refreshing = true;
     m_refreshFailed = false;
     m_refreshStartedAt = now();
+    m_progressObservedAt = QDateTime{};
     Q_EMIT refreshingChanged();
     if (m_backup)
         m_backup->requestProgress();

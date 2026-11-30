@@ -462,9 +462,9 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     });
     connect(this, &AppController::sessionDevicesChanged, m_recoveryCenter.get(),
             [this] {
+        // A pending refresh keeps the cached list and its observation time.
         m_recoveryCenter->setSessionDevices(
-            !m_sessionDevicesLoading && !m_sessionDevicesFailed
-                && !m_sessionDevices.isEmpty(),
+            !m_sessionDevicesFailed && !m_sessionDevices.isEmpty(),
             m_sessionDevices);
     });
     m_spaces       = std::make_unique<SpaceManager>(this);

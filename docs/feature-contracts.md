@@ -1314,9 +1314,11 @@ identity or runs recovery. Recipient-side recovery reconciliation,
 encrypted-history migration and portable key backups remain parked.
 
 The readiness group inside that section reports only what this installation
-observes: session verification, backup existence and usability, local-key
-upload counts, a known other verified session and a recovery-key reminder, each
-with its observation time. Its `readinessResultType` is always
+observes: session verification, backup existence and usability (separate
+values), local-key upload counts, a known other verified session and a
+recovery-key reminder, each with the time of its accepted observation. Upload
+counts are reported only when the observed reply proves the counts; an
+ambiguous zero stays `Unknown` rather than "nothing to back up". Its `readinessResultType` is always
 `readinessObserved`; `savedKeyChecked` (not implemented) and
 `freshDeviceRestoreExercised` (the parked fresh-device harness) are separate
 result types, and no string or property may present readiness as a restore.
