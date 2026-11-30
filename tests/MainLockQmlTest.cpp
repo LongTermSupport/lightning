@@ -20,6 +20,7 @@
 #include "calls/CallMediaBackend.h"
 #include "matrix/CallSignal.h"
 #include "matrix/MockMatrixClient.h"
+#include "app/NotificationManager.h"
 #include "privacy/Handoff.h"
 
 namespace {
@@ -97,6 +98,17 @@ class MainLockQmlTest : public QObject
         for (QObject *child : m_window->findChildren<QObject *>()) {
             if (child->inherits("QQuickOverlay"))
                 return qobject_cast<QQuickItem *>(child);
+        }
+        return nullptr;
+    }
+    QQuickItem *visibleMessageText() const
+    {
+        for (QQuickItem *candidate : m_window->findChildren<QQuickItem *>()) {
+            const QString name = candidate->objectName();
+            if ((name == QLatin1String("messageBody")
+                 || name == QLatin1String("messageSegmentText"))
+                && candidate->isVisible() && candidate->width() > 0)
+                return candidate;
         }
         return nullptr;
     }
@@ -466,6 +478,107 @@ HandoffDialog { objectName: "lockHandoff" }
         lockNow();
         QCOMPARE(clipboard->text(), QStringLiteral("unrelated composer content"));
         unlockNow();
+    }
+
+    void aSelectedMessageAndARecoveryKeyKeyboardCopyAreClearedOnLock()
+    {
+        if (m_controller->appLock()->locked())
+            unlockNow();
+        m_controller->openRoom(QStringLiteral("!general:mock.local"));
+        QTRY_COMPARE_WITH_TIMEOUT(m_controller->currentRoomId(),
+                                  QStringLiteral("!general:mock.local"), 3000);
+        QQuickItem *body = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((body = visibleMessageText()) != nullptr,
+                                 5000);
+        QVERIFY(QMetaObject::invokeMethod(body, "forceActiveFocus"));
+        QTRY_VERIFY_WITH_TIMEOUT(body->hasActiveFocus(), 3000);
+        QVERIFY(QMetaObject::invokeMethod(body, "selectAll"));
+        settle();
+        const QString messageText = body->property("selectedText").toString();
+        QVERIFY2(!messageText.isEmpty(), "the message selected no text");
+
+        auto *clipboard = QGuiApplication::clipboard();
+        QVERIFY(clipboard);
+        clipboard->clear();
+        QTest::keyClick(m_window, Qt::Key_C, Qt::ControlModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(clipboard->text().contains(messageText), 3000);
+        lockNow();
+        QVERIFY2(!clipboard->text().contains(messageText),
+                 "a keyboard copy of a message was not cleared on lock");
+        unlockNow();
+
+        QQmlComponent component(m_engine);
+        component.setData(R"QML(
+import MatrixClient
+CrossSigningSetupCard {
+    width: 520
+    height: 640
+}
+)QML", QUrl());
+        QObject *card = component.create();
+        QVERIFY2(card, qPrintable(component.errorString()));
+        auto *cardItem = qobject_cast<QQuickItem *>(card);
+        QVERIFY(cardItem);
+        cardItem->setParentItem(overlay());
+        cardItem->setProperty("visible", true);
+        auto *box = card->findChild<QQuickItem *>(
+            QStringLiteral("crossSigningRecoveryKeyBox"));
+        auto *key = card->findChild<QQuickItem *>(
+            QStringLiteral("crossSigningRecoveryKeyText"));
+        QVERIFY(box);
+        QVERIFY(key);
+        box->setProperty("visible", true);
+        key->setProperty("visible", true);
+        const QString recoveryKey = QStringLiteral(
+            "es12 3456 7890 abcd ef12 3456 7890 abcd ef12 3456 7890 abcd");
+        key->setProperty("text", recoveryKey);
+        QMetaObject::invokeMethod(key, "forceActiveFocus");
+        QTRY_VERIFY_WITH_TIMEOUT(key->hasActiveFocus(), 3000);
+        QVERIFY(QMetaObject::invokeMethod(key, "selectAll"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            key->property("selectedText").toString(), recoveryKey, 3000);
+        clipboard->clear();
+        QTest::keyClick(m_window, Qt::Key_C, Qt::ControlModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(clipboard->text().contains(recoveryKey), 3000);
+        lockNow();
+        QVERIFY2(!clipboard->text().contains(recoveryKey),
+                 "a keyboard copy of a recovery key was not cleared on lock");
+        unlockNow();
+        card->deleteLater();
+
+        clipboard->setText(QStringLiteral("unrelated clipboard content"));
+        lockNow();
+        QCOMPARE(clipboard->text(),
+                 QStringLiteral("unrelated clipboard content"));
+        unlockNow();
+    }
+
+    void aLockedThreadReplyWaitsForUnlockWithItsThreadRoot()
+    {
+        if (m_controller->appLock()->locked())
+            unlockNow();
+        const QString room = QStringLiteral("!general:mock.local");
+        const QString event = QStringLiteral("$thread-reply:mock.local");
+        const QString root = QStringLiteral("$thread-root:mock.local");
+        m_controller->openRoom(room);
+        QTRY_COMPARE_WITH_TIMEOUT(m_controller->currentRoomId(), room, 3000);
+        lockNow();
+
+        QSignalSpy routed(m_controller,
+                          &AppController::notificationOpenRequested);
+        auto *notifications = m_controller->notificationsForTest();
+        QVERIFY(notifications);
+        Q_EMIT notifications->openRequested(room, event, root);
+        settle();
+        QCOMPARE(routed.count(), 0);
+        QCOMPARE(m_controller->currentRoomId(), room);
+
+        unlockNow();
+        QTRY_COMPARE_WITH_TIMEOUT(routed.count(), 1, 3000);
+        const QList<QVariant> args = routed.at(0);
+        QCOMPARE(args.at(0).toString(), room);
+        QCOMPARE(args.at(1).toString(), event);
+        QCOMPARE(args.at(2).toString(), root);
     }
 
     void appTextFieldKeyboardCopyTracksOwnershipAndPasswordsDoNotCopy()

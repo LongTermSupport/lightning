@@ -58,7 +58,14 @@ AppLockController::AppLockController(SettingsManager *settings, QObject *parent)
     , m_lockWhenHidden(settings ? settings->appLockWhenHidden() : true)
     , m_clearClipboard(settings ? settings->appLockClearClipboard() : true)
     , m_failedAttempts(settings ? settings->appLockFailures() : 0)
+    , m_pendingCleanup(settings ? settings->appLockPendingCleanup()
+                                : QStringList{})
 {
+    m_pendingCleanup.removeAll(QString());
+    for (int i = int(m_pendingCleanup.size()) - 1; i > 0; --i) {
+        if (m_pendingCleanup.indexOf(m_pendingCleanup.at(i)) != i)
+            m_pendingCleanup.removeAt(i);
+    }
     m_idleTimer.setSingleShot(true);
     m_idleTimer.setTimerType(Qt::PreciseTimer);
     connect(&m_idleTimer, &QTimer::timeout, this, [this] {
@@ -313,6 +320,10 @@ void AppLockController::storeVerifier(const QString &verifier)
 void AppLockController::clearLockMaterial()
 {
     m_settings->setAppLockVerifier(QString());
+    if (!m_pendingCleanup.isEmpty()) {
+        m_pendingCleanup.clear();
+        persistPendingCleanup();
+    }
     clearFailures();
 }
 
@@ -670,6 +681,12 @@ void AppLockController::setAccountRemover(
     m_accountRemover = std::move(remover);
 }
 
+void AppLockController::persistPendingCleanup()
+{
+    if (m_settings)
+        m_settings->setAppLockPendingCleanup(m_pendingCleanup);
+}
+
 void AppLockController::refreshAccountCount()
 {
     const int next = m_accountSource ? m_accountSource().size() : 0;
@@ -701,11 +718,11 @@ void AppLockController::forgetClipboardHashes()
     m_clipboardHashes.clear();
 }
 
-void AppLockController::setPendingActivation(const QString &accountUserId,
-                                             const QString &roomId,
-                                             const QString &eventId)
+void AppLockController::setPendingActivation(
+    const QString &accountUserId, const QString &roomId,
+    const QString &eventId, const QString &threadRootId)
 {
-    m_pending = { accountUserId, roomId, eventId };
+    m_pending = { accountUserId, roomId, eventId, threadRootId };
 }
 
 void AppLockController::invalidatePendingOperationForTest()
@@ -733,10 +750,6 @@ void AppLockController::resetForForgottenPasscode(
     m_resetError.clear();
     m_resetRemoved = 0;
     m_resetCleanupIncomplete = false;
-    if (accountCount() == 0) {
-        finishReset();
-        return;
-    }
     m_resetInProgress = true;
     m_resetPendingId.clear();
     m_resetElapsed.start();
@@ -756,17 +769,22 @@ void AppLockController::advanceReset()
     }
     const QStringList current = m_accountSource ? m_accountSource()
                                                 : QStringList{};
-    if (current.isEmpty()) {
-        finishReset();
+    if (!current.isEmpty()) {
+        if (!m_accountRemover) {
+            failReset();
+            return;
+        }
+        m_resetPendingId = current.first();
+        m_resetElapsed.restart();
+        m_accountRemover(m_resetPendingId);
         return;
     }
-    if (!m_accountRemover) {
+    if (!m_pendingCleanup.isEmpty()) {
+        m_resetCleanupIncomplete = true;
         failReset();
         return;
     }
-    m_resetPendingId = current.first();
-    m_resetElapsed.restart();
-    m_accountRemover(m_resetPendingId);
+    finishReset();
 }
 
 void AppLockController::accountRemovalFinished(const QString &userId, bool ok,
@@ -775,10 +793,16 @@ void AppLockController::accountRemovalFinished(const QString &userId, bool ok,
     if (!m_resetInProgress || m_resetPendingId != userId)
         return;
     if (!ok) {
+        if (cleanupIncomplete && !m_pendingCleanup.contains(userId)) {
+            m_pendingCleanup.append(userId);
+            persistPendingCleanup();
+        }
         m_resetCleanupIncomplete = cleanupIncomplete;
         failReset();
         return;
     }
+    if (m_pendingCleanup.removeAll(userId) > 0)
+        persistPendingCleanup();
     ++m_resetRemoved;
     m_resetPendingId.clear();
     m_resetElapsed.restart();
@@ -793,6 +817,10 @@ void AppLockController::finishReset()
     m_resetError.clear();
     m_resetRemoved = 0;
     m_resetCleanupIncomplete = false;
+    if (!m_pendingCleanup.isEmpty()) {
+        m_pendingCleanup.clear();
+        persistPendingCleanup();
+    }
     clearLockMaterial();
     setLocked(false);
     Q_EMIT stateChanged();

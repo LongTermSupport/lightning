@@ -515,11 +515,67 @@ private Q_SLOTS:
         lock.resetForForgottenPasscode(QStringLiteral("SIGN OUT"));
         QTRY_VERIFY_WITH_TIMEOUT(accounts.isEmpty(), 1000);
         lock.accountRemovalFinished(QStringLiteral("@alice:example.org"),
-                                    false);
+                                    false, true);
         QTRY_VERIFY_WITH_TIMEOUT(!lock.resetInProgress(), 3000);
         QVERIFY(lock.locked());
         QVERIFY(lock.enabled());
         QVERIFY(!lock.resetError().isEmpty());
+
+        // The record is gone, but the cleanup is not: an empty account list
+        // must not clear the verifier on another confirmation.
+        lock.resetForForgottenPasscode(QStringLiteral("SIGN OUT"));
+        QTRY_VERIFY_WITH_TIMEOUT(!lock.resetInProgress(), 3000);
+        QVERIFY(lock.locked());
+        QVERIFY(lock.enabled());
+    }
+
+    void anIncompleteCleanupSurvivesRestartAndACompletedRemovalUnlocks()
+    {
+        {
+            auto store = settings();
+            AppLockController lock(store.get());
+            QStringList accounts{ QStringLiteral("@alice:example.org") };
+            lock.setAccountSource([&accounts] { return accounts; });
+            lock.setAccountRemover([&accounts](const QString &id) {
+                accounts.removeAll(id);
+            });
+            lockWith(lock, QStringLiteral("secret1"));
+            lock.resetForForgottenPasscode(QStringLiteral("SIGN OUT"));
+            QTRY_VERIFY_WITH_TIMEOUT(accounts.isEmpty(), 1000);
+            lock.accountRemovalFinished(
+                QStringLiteral("@alice:example.org"), false, true);
+            QTRY_VERIFY_WITH_TIMEOUT(!lock.resetInProgress(), 3000);
+            QVERIFY(lock.locked());
+            store->flushPendingWrites();
+        }
+
+        auto store = settings();
+        AppLockController restarted(store.get());
+        QVERIFY(restarted.enabled());
+        QVERIFY(restarted.locked());
+
+        // The record survived (the app keeps it until its files are gone),
+        // but the first confirmation still refuses to guess from a list.
+        restarted.setAccountSource([] { return QStringList{}; });
+        restarted.resetForForgottenPasscode(QStringLiteral("SIGN OUT"));
+        QTRY_VERIFY_WITH_TIMEOUT(!restarted.resetInProgress(), 3000);
+        QVERIFY2(restarted.locked(),
+                 "a pending cleanup must survive a restart");
+        QVERIFY2(restarted.resetError().contains(
+                     QStringLiteral("local data could not be cleaned up")),
+                 qPrintable(restarted.resetError()));
+
+        QStringList accounts{ QStringLiteral("@alice:example.org") };
+        restarted.setAccountSource([&accounts] { return accounts; });
+        restarted.setAccountRemover([&accounts](const QString &id) {
+            accounts.removeAll(id);
+        });
+        restarted.resetForForgottenPasscode(QStringLiteral("SIGN OUT"));
+        QTRY_VERIFY_WITH_TIMEOUT(accounts.isEmpty(), 1000);
+        restarted.accountRemovalFinished(
+            QStringLiteral("@alice:example.org"), true);
+        QTRY_VERIFY_WITH_TIMEOUT(!restarted.locked(), 3000);
+        QVERIFY(!restarted.enabled());
     }
 
     void resetWithNoAccountsOnlyClearsTheLock()

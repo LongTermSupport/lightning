@@ -763,6 +763,20 @@ Popup {
                         event.accepted = true
                 }
                 Keys.onPressed: (event) => {
+                    if (event.matches(StandardKey.Copy)
+                            || event.matches(StandardKey.Cut)) {
+                        if (queryField.selectedText.length > 0) {
+                            if (event.matches(StandardKey.Cut))
+                                queryField.cut()
+                            else
+                                queryField.copy()
+                            if (typeof app !== "undefined"
+                                    && typeof app.noteClipboardCopy === "function")
+                                app.noteClipboardCopy()
+                            event.accepted = true
+                        }
+                        return
+                    }
                     if (switcher.handleDialogKey(event))
                         return
                     if (switcher.commandMode && event.key === Qt.Key_Backspace

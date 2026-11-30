@@ -536,10 +536,10 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                         != m_settings->activeAccountUserId()) {
                     claimCrossAccountOpen(pending.accountUserId,
                                           pending.roomId, pending.eventId,
-                                          QString());
+                                          pending.threadRootId);
                 } else {
                     routeNotificationOpen(pending.roomId, pending.eventId,
-                                          QString());
+                                          pending.threadRootId);
                 }
             }
         }
@@ -1204,7 +1204,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
             qCInfo(lcApp) << "notification open for another account acct="
                           << matrix::app_data::safeUserSlug(accountUserId);
             if (m_appLock && m_appLock->locked()) {
-                m_appLock->setPendingActivation(accountUserId, roomId, eventId);
+                m_appLock->setPendingActivation(accountUserId, roomId, eventId,
+                                                threadRootId);
                 Q_EMIT trayShowRequested();
                 return;
             }
@@ -5392,7 +5393,7 @@ void AppController::routeNotificationOpen(const QString &roomId,
 {
     if (m_appLock && m_appLock->locked()) {
         m_appLock->setPendingActivation(m_settings->activeAccountUserId(),
-                                        roomId, eventId);
+                                        roomId, eventId, threadRootId);
         Q_EMIT trayShowRequested();
         return;
     }
@@ -7298,7 +7299,10 @@ void AppController::onLoggedOut()
                 if (m_appLock)
                     m_appLock->accountRemovalFinished(target, false);
             } else {
-                m_accounts->removeAccount(target);
+                const bool keepForReset = !cleanupOk && m_appLock
+                    && m_appLock->resetInProgress();
+                if (!keepForReset)
+                    m_accounts->removeAccount(target);
                 if (m_appLock)
                     m_appLock->accountRemovalFinished(target, cleanupOk,
                                                      !cleanupOk);
@@ -8279,7 +8283,10 @@ void AppController::removeAccount(const QString &userId)
         qCWarning(lcApp) << "removal could not resolve an account layout"
                          << "slug=" << matrix::app_data::safeUserSlug(target);
     }
-    m_accounts->removeAccount(target);
+    const bool keepForReset = !cleanupOk && m_appLock
+        && m_appLock->resetInProgress();
+    if (!keepForReset)
+        m_accounts->removeAccount(target);
     if (m_appLock)
         m_appLock->accountRemovalFinished(target, cleanupOk, !cleanupOk);
     if (isActive) {
@@ -9061,7 +9068,10 @@ void AppController::finishLiveBackgroundRemoval(
         noteLiveAccountsStep(QStringLiteral("removal:5-delete"), userId);
     }
     noteLiveAccountsStep(QStringLiteral("removal:6-record"), userId);
-    m_accounts->removeAccount(userId);
+    const bool keepForReset = !cleanupOk && m_appLock
+        && m_appLock->resetInProgress();
+    if (!keepForReset)
+        m_accounts->removeAccount(userId);
     if (m_appLock)
         m_appLock->accountRemovalFinished(userId, cleanupOk, !cleanupOk);
     if (signOut == SignOut::Failed || signOut == SignOut::TimedOut) {

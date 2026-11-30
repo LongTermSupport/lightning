@@ -1093,6 +1093,17 @@ Rectangle {
                                ? AppTheme.textMuted : AppTheme.text
                         font.pixelSize: AppTheme.scaled(AppTheme.textBody)
                         wrapMode: Text.Wrap
+                        Keys.onPressed: (event) => {
+                            if (!event.matches(StandardKey.Copy))
+                                return
+                            if (rootBody.selectedText.length > 0) {
+                                rootBody.copy()
+                                if (typeof app !== "undefined"
+                                        && typeof app.noteClipboardCopy === "function")
+                                    app.noteClipboardCopy()
+                            }
+                            event.accepted = true
+                        }
                         // The masked rendering, so a hidden spoiler is not read aloud.
                         Accessible.name: panel.rootIsPlaceholder ? panel.rootBodyText
                             : (rootLineSource.text, rootLineSource

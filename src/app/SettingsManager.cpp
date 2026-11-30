@@ -93,6 +93,7 @@ constexpr auto kAppLockRetryAfter   = "security/appLockRetryAfterMs";
 constexpr auto kAppLockTimeout      = "security/appLockTimeoutMinutes";
 constexpr auto kAppLockWhenHidden   = "security/appLockWhenHidden";
 constexpr auto kAppLockClearClipboard = "security/appLockClearClipboard";
+constexpr auto kAppLockPendingCleanup = "security/appLockPendingCleanup";
 constexpr auto kMediaVolume         = "media/volume";
 constexpr auto kMediaPlaybackRate   = "media/playbackRate";
 constexpr auto kVoiceMiniPlayerCorner = "media/miniPlayerCorner";
@@ -4139,6 +4140,16 @@ bool SettingsManager::appLockClearClipboard() const
 void SettingsManager::setAppLockClearClipboard(bool on)
 {
     m_store->setValue(kAppLockClearClipboard, on);
+}
+
+QStringList SettingsManager::appLockPendingCleanup() const
+{
+    return m_store->value(kAppLockPendingCleanup).toStringList();
+}
+
+void SettingsManager::setAppLockPendingCleanup(const QStringList &userIds)
+{
+    m_store->setValue(kAppLockPendingCleanup, userIds);
 }
 
 QStringList SettingsManager::dismissedSpaceBanners() const

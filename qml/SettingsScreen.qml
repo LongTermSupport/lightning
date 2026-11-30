@@ -8518,6 +8518,21 @@ Item {
                                             enabled: !!(app.bio && app.bio.supported
                                                      && !app.bio.busy)
                                             wrapMode: TextArea.Wrap
+                                            Keys.onPressed: (event) => {
+                                                if (!event.matches(StandardKey.Copy)
+                                                        && !event.matches(StandardKey.Cut))
+                                                    return
+                                                if (ownBioField.selectedText.length > 0) {
+                                                    if (event.matches(StandardKey.Cut))
+                                                        ownBioField.cut()
+                                                    else
+                                                        ownBioField.copy()
+                                                    if (typeof app !== "undefined"
+                                                            && typeof app.noteClipboardCopy === "function")
+                                                        app.noteClipboardCopy()
+                                                    event.accepted = true
+                                                }
+                                            }
                                             placeholderText: qsTr("Say something about yourself")
                                             placeholderTextColor: AppTheme.placeholderInk
                                             color: AppTheme.stormText
@@ -9626,6 +9641,7 @@ Item {
                                             text: qsTr("Your new recovery key. Write it down now: Lightning does not keep it, and it will not be shown again once you leave this card.")
                                         }
                                         TextEdit {
+                                            id: backupRecoveryKeyText
                                             objectName: "backupRecoveryKeyText"
                                             Layout.fillWidth: true
                                             readOnly: true
@@ -9635,6 +9651,17 @@ Item {
                                             font.family: AppTheme.monoFont
                                             font.pixelSize: AppTheme.settingsOptionSize
                                             text: app.backup.recoveryKey
+                                            Keys.onPressed: (event) => {
+                                                if (!event.matches(StandardKey.Copy))
+                                                    return
+                                                if (backupRecoveryKeyText.selectedText.length > 0) {
+                                                    backupRecoveryKeyText.copy()
+                                                    if (typeof app !== "undefined"
+                                                            && typeof app.noteClipboardCopy === "function")
+                                                        app.noteClipboardCopy()
+                                                }
+                                                event.accepted = true
+                                            }
                                         }
                                         RowLayout {
                                             Item { Layout.fillWidth: true }

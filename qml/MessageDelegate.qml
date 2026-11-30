@@ -2305,6 +2305,17 @@ Item {
                             selectionColor: AppTheme.textSelection
                             selectedTextColor: AppTheme.text
                             Accessible.name: model.body || ""
+                            Keys.onPressed: (event) => {
+                                if (!event.matches(StandardKey.Copy))
+                                    return
+                                if (bodyLabel.selectedText.length > 0) {
+                                    bodyLabel.copy()
+                                    if (typeof app !== "undefined"
+                                            && typeof app.noteClipboardCopy === "function")
+                                        app.noteClipboardCopy()
+                                }
+                                event.accepted = true
+                            }
 
                             ParagraphDirection {
                                 id: bodyDirection
@@ -2445,6 +2456,17 @@ Item {
                                             onLinkHovered: function(link) {}
                                             onLinkActivated: function(link) {
                                                 root.openMessageLink(link)
+                                            }
+                                            Keys.onPressed: (event) => {
+                                                if (!event.matches(StandardKey.Copy))
+                                                    return
+                                                if (segmentText.selectedText.length > 0) {
+                                                    segmentText.copy()
+                                                    if (typeof app !== "undefined"
+                                                            && typeof app.noteClipboardCopy === "function")
+                                                        app.noteClipboardCopy()
+                                                }
+                                                event.accepted = true
                                             }
                                             ParagraphDirection {
                                                 document: segmentText.textDocument

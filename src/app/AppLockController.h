@@ -41,6 +41,7 @@ public:
         QString accountUserId;
         QString roomId;
         QString eventId;
+        QString threadRootId;
         bool valid() const
         { return !accountUserId.isEmpty() && !roomId.isEmpty(); }
     };
@@ -101,7 +102,8 @@ public:
     bool shouldClearClipboard(const QByteArray &hash) const;
     void forgetClipboardHashes();
     void setPendingActivation(const QString &accountUserId,
-                              const QString &roomId, const QString &eventId);
+                              const QString &roomId, const QString &eventId,
+                              const QString &threadRootId = QString());
     bool hasPendingActivation() const { return m_pending.valid(); }
     PendingActivation takePendingActivation();
 
@@ -165,6 +167,7 @@ private:
     void advanceReset();
     void finishReset();
     void failReset();
+    void persistPendingCleanup();
 
     SettingsManager *m_settings = nullptr;
     bool m_locked = false;
@@ -192,6 +195,7 @@ private:
 
     bool m_resetInProgress = false;
     bool m_resetCleanupIncomplete = false;
+    QStringList m_pendingCleanup;
     QString m_resetError;
     QString m_resetPendingId;
     int m_resetRemoved = 0;

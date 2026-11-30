@@ -752,6 +752,8 @@ public:
     void setAppLockWhenHidden(bool on);
     bool appLockClearClipboard() const;
     void setAppLockClearClipboard(bool on);
+    QStringList appLockPendingCleanup() const;
+    void setAppLockPendingCleanup(const QStringList &userIds);
     QStringList dismissedSpaceBanners() const;
     Q_INVOKABLE void dismissSpaceBanner(const QString &spaceId);
     void setSharePresence(bool v);
