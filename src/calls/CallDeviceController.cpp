@@ -397,6 +397,19 @@ bool CallDeviceController::noteCameraSwitchFailed(quint64 serial,
     return true;
 }
 
+void CallDeviceController::noteCameraSwitchedOff(quint64 callGeneration)
+{
+    if (callGeneration < m_cameraSwitch.callGeneration())
+        return;
+    if (m_cameraSwitch.phase()
+        != lightning::calls::CameraSwitchState::Phase::Switching)
+        return;
+    const auto before = m_cameraSwitch;
+    m_cameraSwitch.reset(callGeneration);
+    if (cameraSwitchStateChanged(before))
+        Q_EMIT cameraSwitchChanged();
+}
+
 void CallDeviceController::noteCameraCallEnded(quint64 callGeneration)
 {
     if (callGeneration < m_cameraSwitch.callGeneration())
