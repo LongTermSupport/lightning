@@ -2,7 +2,26 @@
 # macOS deployment-floor comparison, shared by validate-macos-artifacts.sh and
 # tests/test-macos-floor.sh.
 
-version_le() { [[ "$(printf '%s\n' "$1" "$2" | sort -V | head -1)" == "$1" ]]; }
+# Compares macOS versions numerically; a missing trailing component counts as
+# zero, so 14 == 14.0 == 14.0.0. Succeeds when $1 is not newer than $2.
+version_le() {
+    local a_major a_minor a_patch b_major b_minor b_patch
+    IFS=. read -r a_major a_minor a_patch <<<"$1"
+    IFS=. read -r b_major b_minor b_patch <<<"$2"
+    a_major=${a_major:-0}
+    a_minor=${a_minor:-0}
+    a_patch=${a_patch:-0}
+    b_major=${b_major:-0}
+    b_minor=${b_minor:-0}
+    b_patch=${b_patch:-0}
+    if (( 10#$a_major != 10#$b_major )); then
+        if (( 10#$a_major < 10#$b_major )); then return 0; else return 1; fi
+    fi
+    if (( 10#$a_minor != 10#$b_minor )); then
+        if (( 10#$a_minor < 10#$b_minor )); then return 0; else return 1; fi
+    fi
+    if (( 10#$a_patch <= 10#$b_patch )); then return 0; else return 1; fi
+}
 
 # Succeeds when a binary built for minos $2 can run on the declared floor $1.
 minos_fits_floor() { version_le "$2" "$1"; }

@@ -22,8 +22,12 @@ check() {
 
 check "an older minos fits the floor" 26.0 11.0 ok
 check "an equal minos fits the floor" 26.0 26.0 ok
+check "a missing patch component is zero" 14.0 14.0.0 ok
+check "a missing minor component is zero" 14.0 14 ok
 check "a patch-newer minos is flagged" 26.0 26.0.1 flagged
+check "a patch-newer-than-a-two-part floor is flagged" 14.0 14.0.1 flagged
 check "a newer minos is flagged" 26.0 27.0 flagged
+check "a newer minor is flagged" 14.0 14.1 flagged
 
 # One artifact listing, as `otool -l -arch all` prints it. Every needle must
 # appear in the diagnostic, so an artifact/slice can be traced from the output.
@@ -64,6 +68,18 @@ cmd LC_VERSION_MIN_MACOSX
 cmdsize 16
 version 0x000e0000
 sdk 0x000e0000'
+
+listing_case "a legacy hex 14.0.0 fits a 14.0 floor" 14.0 0 '
+cmd LC_VERSION_MIN_MACOSX
+cmdsize 16
+version 0x000e0000
+sdk 0x000e0000'
+
+listing_case "a legacy hex 14.0.1 is flagged by a 14.0 floor" 14.0 1 '
+cmd LC_VERSION_MIN_MACOSX
+cmdsize 16
+version 0x000e0001
+sdk 0x000e0001' "$LISTING_LABEL" "14.0.1"
 
 listing_case "an over-floor legacy slice is flagged" 26.0 1 '
 cmd LC_VERSION_MIN_MACOSX
