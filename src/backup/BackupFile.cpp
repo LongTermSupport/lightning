@@ -810,13 +810,13 @@ WriteResult writeBundle(const WriteRequest &request)
     WriteStatus publishStatus = WriteStatus::RenameFailed;
     if (!destination.publish(&publishStatus)) {
         destination.cancel();
+        result.status = publishStatus;
+        result.error = publishStatus == WriteStatus::TargetExists
+            ? QStringLiteral("target_exists")
+            : QStringLiteral("rename");
         if (publishStatus == WriteStatus::TargetExists)
             result.targetExisted = true;
-        return fail({ publishStatus,
-                      publishStatus == WriteStatus::TargetExists
-                          ? QStringLiteral("target_exists")
-                          : QStringLiteral("rename") },
-                    staging, identity);
+        return fail(result, staging, identity);
     }
 
     WriteResult done;
