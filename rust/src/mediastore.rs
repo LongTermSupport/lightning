@@ -1633,6 +1633,85 @@ mod tests {
             forget(42, &store.0);
         }
 
+        #[test]
+        fn malformed_markers_are_unreadable_not_mismatches() {
+            let store = Store::new("rel-s02-marker-format");
+            let dir = store.0.join(DIR_NAME);
+            ensure_marked(&dir, &KEY_A).unwrap();
+            fs::write(dir.join(MEDIA_DB), b"x").unwrap();
+            let malformed = [
+                String::new(),
+                "0".to_owned(),
+                "a".repeat(31),
+                "a".repeat(33),
+                "z".repeat(32),
+                "0011".to_owned(),
+            ];
+            for marker in &malformed {
+                fs::write(dir.join(KEY_ID_FILE), marker).unwrap();
+                assert_eq!(on_disk(&dir, &KEY_A), OnDisk::Unreadable, "{marker:?}");
+            }
+            fs::write(dir.join(KEY_ID_FILE), key_id(&KEY_A)).unwrap();
+            assert_eq!(on_disk(&dir, &KEY_A), OnDisk::Matches);
+            fs::write(dir.join(KEY_ID_FILE), key_id(&KEY_B)).unwrap();
+            assert_eq!(on_disk(&dir, &KEY_A), OnDisk::Differs);
+        }
+
+        #[tokio::test]
+        async fn invalid_marker_is_preserved_and_falls_back_to_memory() {
+            let markers = [
+                ("empty", String::new()),
+                ("truncated", "a".repeat(31)),
+                ("malformed", "z".repeat(32)),
+            ];
+            for (index, (name, marker)) in markers.iter().enumerate() {
+                let store = Store::new(&format!("rel-s02-invalid-marker-{name}"));
+                let plain = SqliteStoreConfig::new(&store.0);
+                let owner = 50 + index;
+                set_key(owner, &store.0, Some(KeyBytes(KEY_A)), true);
+                {
+                    let (media, _) = open_media(&store.0, &plain).await.unwrap();
+                    let OpenedMedia::Sqlite(media) = media else { panic!("not opened") };
+                    media
+                        .add_media_content(
+                            &request(URI),
+                            MARKER.to_vec(),
+                            IgnoreMediaRetentionPolicy::Yes,
+                        )
+                        .await
+                        .unwrap();
+                }
+                let dir = store.0.join(DIR_NAME);
+                fs::write(dir.join(KEY_ID_FILE), marker).unwrap();
+                let marker_bytes = fs::read(dir.join(KEY_ID_FILE)).unwrap();
+                let db_len = fs::metadata(dir.join(MEDIA_DB)).unwrap().len();
+                assert!(db_len > 0);
+
+                let (media, active) = open_media(&store.0, &plain).await.unwrap();
+                assert_eq!(active, Active::UnreadablePreserved, "{name}");
+                assert_eq!(active.state_name(), "unreadable_preserved", "{name}");
+                assert!(matches!(media, OpenedMedia::Memory), "{name}");
+                assert_eq!(fs::read(dir.join(KEY_ID_FILE)).unwrap(), marker_bytes, "{name}");
+                assert!(dir.join(MEDIA_DB).is_file(), "{name}: the store was removed");
+                assert_eq!(
+                    fs::metadata(dir.join(MEDIA_DB)).unwrap().len(),
+                    db_len,
+                    "{name}: the store changed"
+                );
+
+                fs::write(dir.join(KEY_ID_FILE), key_id(&KEY_A)).unwrap();
+                let (media, active) = open_media(&store.0, &plain).await.unwrap();
+                assert_eq!(active, Active::Encrypted { admits_encrypted: true }, "{name}");
+                let OpenedMedia::Sqlite(media) = media else { panic!("{name}: not reopened") };
+                assert_eq!(
+                    media.get_media_content(&request(URI)).await.unwrap().as_deref(),
+                    Some(MARKER),
+                    "{name}"
+                );
+                forget(owner, &store.0);
+            }
+        }
+
         #[tokio::test]
         async fn unknown_legacy_that_cannot_open_falls_back_to_memory() {
             let store = Store::new("rel-s02-unknown-legacy");
