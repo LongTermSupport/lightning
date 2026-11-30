@@ -20,6 +20,45 @@ check() {
     fi
 }
 
+# build-macos.sh picks the highest Qt minimum and applies the requested floor.
+highest_case() {
+    local desc="$1" wanted="$2" got ok=1
+    shift 2
+    got="$(macos_highest_version "$@")"
+    [[ "$got" == "$wanted" ]] || ok=0
+    if (( ok )); then
+        printf '  ok: %s\n' "$desc"
+    else
+        printf '  FAIL: %s (highest %s, wanted %s)\n' "$desc" "$got" "$wanted" >&2
+        failures=$((failures + 1))
+    fi
+}
+floor_case() {
+    local desc="$1" want_rc="$2" wanted="$3" rc out ok=1
+    shift 3
+    out="$(macos_deployment_target "$@" 2>&1)" && rc=0 || rc=$?
+    [[ "$rc" == "$want_rc" && "$out" == "$wanted" ]] || ok=0
+    if (( ok )); then
+        printf '  ok: %s\n' "$desc"
+    else
+        printf '  FAIL: %s (rc %s wanted %s; output %s wanted %s)\n' \
+            "$desc" "$rc" "$want_rc" "$out" "$wanted" >&2
+        failures=$((failures + 1))
+    fi
+}
+
+highest_case "the highest Qt minimum wins" 14.0.1 14.0 14.0.1 13.5
+highest_case "a patch-bearing minimum beats its two-part form" 14.0.1 14.0 14.0.1
+highest_case "a missing patch counts as zero" 14.0 14.0 14.0.0
+highest_case "a higher minor wins" 14.1 14.0.1 14.1
+floor_case "automatic derivation keeps the patch minimum" 0 14.0.1 14.0.1
+floor_case "automatic derivation from the highest Qt minimum" 0 14.0.1 \
+    "$(macos_highest_version 14.0 14.0.1)"
+floor_case "a requested 14.1 accepts a 14.0.1 Qt minimum" 0 14.1 14.0.1 14.1
+floor_case "an equal requested floor is accepted" 0 14.0.1 14.0.1 14.0.1
+floor_case "a requested 14.0 rejects a 14.0.1 Qt minimum" 1 "" 14.0.1 14.0
+floor_case "a requested 14 rejects a 14.0.1 Qt minimum" 1 "" 14.0.1 14
+
 check "an older minos fits the floor" 26.0 11.0 ok
 check "an equal minos fits the floor" 26.0 26.0 ok
 check "a missing patch component is zero" 14.0 14.0.0 ok

@@ -4,6 +4,8 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./scripts/lib.sh
 source "$SCRIPT_DIR/lib.sh"
+# shellcheck source=./macos-floor.sh
+source "$SCRIPT_DIR/macos-floor.sh"
 
 # Native macOS build. It runs on a shell executor on Apple hardware, not in a
 # container: Apple's SDK and codesign cannot be containerised. So the toolchain
@@ -111,25 +113,25 @@ QT_MULTIMEDIA_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' \
 [[ "$(printf '%s\n' 6.11.2 "$QT_MULTIMEDIA_VERSION" | sort -V | head -1)" == 6.11.2 ]] || \
     die "Qt Multimedia 6.11.2 or newer is required: older macOS builds can crash on audio-device removal (found $QT_MULTIMEDIA_VERSION)"
 
-MACOS_QT_FLOOR="$(
-    for fw in $QT_LINKED_MODULES; do
-        fw_bin="$QT_PREFIX/lib/${fw}.framework/Versions/A/${fw}"
-        [ -f "$fw_bin" ] || continue
-        otool -l "$fw_bin" 2>/dev/null \
-            | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}'
-    done | sort -V | tail -1
-)"
-[[ "$MACOS_QT_FLOOR" =~ ^[0-9]+\.[0-9]+$ ]] || \
+MACOS_QT_FLOOR=""
+for fw in $QT_LINKED_MODULES; do
+    fw_bin="$QT_PREFIX/lib/${fw}.framework/Versions/A/${fw}"
+    [ -f "$fw_bin" ] || continue
+    minos="$(otool -l "$fw_bin" 2>/dev/null \
+        | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')"
+    [[ -n "$minos" ]] || continue
+    MACOS_QT_FLOOR="$(macos_highest_version "$MACOS_QT_FLOOR" "$minos")"
+done
+[[ "$MACOS_QT_FLOOR" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || \
     die "could not determine the Qt deployment floor from $QT_PREFIX"
 if [[ -n "${MACOS_DEPLOYMENT_FLOOR:-}" ]]; then
-    [[ "$MACOS_DEPLOYMENT_FLOOR" =~ ^[0-9]+\.[0-9]+$ ]] || \
-        die "MACOS_DEPLOYMENT_FLOOR must be a macOS version such as 14.0"
-    [[ "$(printf '%s\n' "$MACOS_QT_FLOOR" "$MACOS_DEPLOYMENT_FLOOR" \
-         | sort -V | head -1)" == "$MACOS_QT_FLOOR" ]] || \
+    [[ "$MACOS_DEPLOYMENT_FLOOR" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || \
+        die "MACOS_DEPLOYMENT_FLOOR must be a macOS version such as 14.0 or 14.0.1"
+    MACOS_DEPLOYMENT_TARGET="$(macos_deployment_target "$MACOS_QT_FLOOR" \
+                                                       "$MACOS_DEPLOYMENT_FLOOR")" || \
         die "Qt requires macOS $MACOS_QT_FLOOR, above the requested $MACOS_DEPLOYMENT_FLOOR floor: supply a Qt closure built for that floor"
-    MACOS_DEPLOYMENT_TARGET="$MACOS_DEPLOYMENT_FLOOR"
 else
-    MACOS_DEPLOYMENT_TARGET="$MACOS_QT_FLOOR"
+    MACOS_DEPLOYMENT_TARGET="$(macos_deployment_target "$MACOS_QT_FLOOR")"
 fi
 
 # Also applies to the C sources the `cc` crate compiles; without it the linker

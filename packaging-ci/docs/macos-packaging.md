@@ -151,7 +151,10 @@ build uses it for `CMAKE_OSX_DEPLOYMENT_TARGET`, `MACOSX_DEPLOYMENT_TARGET` and
 `LSMinimumSystemVersion`, and fails if any linked Qt framework's `minos` is
 newer — so a closure that cannot honour the floor fails at configure time
 instead of producing a false compatibility claim. Setting it without a matching
-closure is therefore a build error, by design.
+closure is therefore a build error, by design. Both the Qt minima and the
+requested floor may carry a patch component (`14.0.1`), compared numerically
+with missing trailing components counting as zero; the highest Qt minimum is
+selected with the same comparison.
 
 `validate-macos-artifacts.sh` then audits the assembled bundle against
 `LSMinimumSystemVersion`. Every Mach-O is read with `otool -l -arch all` and

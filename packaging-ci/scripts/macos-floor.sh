@@ -26,6 +26,30 @@ version_le() {
 # Succeeds when a binary built for minos $2 can run on the declared floor $1.
 minos_fits_floor() { version_le "$2" "$1"; }
 
+# Prints the highest of the version arguments; missing components count as zero.
+macos_highest_version() {
+    local highest="" version
+    for version in "$@"; do
+        [[ -n "$version" ]] || continue
+        if [[ -z "$highest" ]] || ! version_le "$version" "$highest"; then
+            highest="$version"
+        fi
+    done
+    printf '%s\n' "$highest"
+}
+
+# Prints the deployment target for a Qt minimum $1 and an optional requested
+# floor $2. Returns 1 when the Qt minimum is newer than the requested floor.
+macos_deployment_target() {
+    local qt_floor="$1" requested="${2:-}"
+    if [[ -z "$requested" ]]; then
+        printf '%s\n' "$qt_floor"
+        return 0
+    fi
+    version_le "$qt_floor" "$requested" || return 1
+    printf '%s\n' "$requested"
+}
+
 # Reads one architecture block of `otool -l -arch all` output on stdin. $1 is
 # the floor, $2 the location for diagnostics. Returns 0 when the block names a
 # macOS floor that fits, 1 when that floor is newer, 2 when no macOS floor can
