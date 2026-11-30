@@ -1,5 +1,6 @@
 #pragma once
 
+#include "calls/CameraSwitchState.h"
 #include "calls/CaptureDeviceSelection.h"
 
 #include <QObject>
@@ -32,6 +33,14 @@ class CallDeviceController : public QObject
                    NOTIFY selectionChanged)
     Q_PROPERTY(QString activeCameraId READ activeCameraId
                    NOTIFY selectionChanged)
+    Q_PROPERTY(QString cameraSwitchPhase READ cameraSwitchPhase
+                   NOTIFY cameraSwitchChanged)
+    Q_PROPERTY(QString appliedCameraId READ appliedCameraId
+                   NOTIFY cameraSwitchChanged)
+    Q_PROPERTY(QString requestedCameraId READ requestedCameraId
+                   NOTIFY cameraSwitchChanged)
+    Q_PROPERTY(QString cameraSwitchFailure READ cameraSwitchFailure
+                   NOTIFY cameraSwitchChanged)
     Q_PROPERTY(bool microphonePinned READ microphonePinned WRITE setMicrophonePinned NOTIFY selectionChanged)
     Q_PROPERTY(bool preferredMicrophoneMissing READ preferredMicrophoneMissing
                    NOTIFY selectionChanged)
@@ -72,6 +81,22 @@ public:
     Q_INVOKABLE void selectSpeaker(const QString &id);
     Q_INVOKABLE void selectCamera(const QString &id);
 
+    QString cameraSwitchPhase() const;
+    QString appliedCameraId() const;
+    QString requestedCameraId() const;
+    QString cameraSwitchFailure() const;
+    Q_INVOKABLE QString cameraSwitchFailureText() const;
+
+    /// The lanes call these with the call's generation; a stale generation or
+    /// serial changes nothing and returns false (started returns 0).
+    quint64 noteCameraSwitchStarted(quint64 callGeneration,
+                                    const QString &requestedId);
+    bool noteCameraSwitchApplied(quint64 serial, quint64 callGeneration,
+                                 const QString &id);
+    bool noteCameraSwitchFailed(quint64 serial, quint64 callGeneration,
+                                const QString &category);
+    void noteCameraCallEnded(quint64 callGeneration);
+
     using Selection = lightning::calls::DeviceChoice;
     Selection cameraSelection() const;
     Selection microphoneSelection() const;
@@ -82,6 +107,7 @@ Q_SIGNALS:
     void selectionChanged();
     void activeDevicesChanged();
     void audioOutputsChanged();
+    void cameraSwitchChanged();
 
 private Q_SLOTS:
     void onDeviceListChanged();
@@ -89,8 +115,11 @@ private Q_SLOTS:
 private:
     void ensureBackend() const;
     QString resolveActive(const QString &preferred, int kind) const;
+    bool cameraSwitchStateChanged(
+        const lightning::calls::CameraSwitchState &before) const;
 
     mutable QMediaDevices *m_devices = nullptr;
+    lightning::calls::CameraSwitchState m_cameraSwitch;
     QPointer<SettingsManager> m_settings;
     QString m_pinnedMicrophoneId;
     QString m_lastActiveMic;

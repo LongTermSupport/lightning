@@ -60,6 +60,33 @@ Rectangle {
     readonly property bool richMedia: previewMode || groupLive
     readonly property bool legacyCamera:
         !previewMode && !groupLive && legacyLive && app.calls.videoSupported
+    readonly property string cameraSwitchPhase: app.callDevices.cameraSwitchPhase
+    // The capture is gone between retiring the old camera and the new one
+    // producing frames.
+    readonly property bool legacyCameraCapture: app.calls.cameraOn
+        && cameraSwitchPhase !== "switching"
+    readonly property bool groupCameraCapture: app.groupCall.cameraOn
+        && cameraSwitchPhase !== "switching"
+    readonly property string cameraSwitchTooltip:
+        cameraSwitchPhase === "switching"
+          ? qsTr("Switching camera…") : ""
+    readonly property string cameraSwitchFailureTooltip:
+        qsTr("Camera off: the switch failed. Choose a camera to try again.")
+    readonly property string legacyCameraTooltip:
+        cameraSwitchTooltip.length > 0 ? cameraSwitchTooltip
+        : cameraSwitchPhase === "failed" && !app.calls.cameraOn
+          ? cameraSwitchFailureTooltip
+        : app.calls.cameraOn ? qsTr("Turn off camera") : qsTr("Turn on camera")
+    readonly property string groupCameraTooltip:
+        cameraSwitchTooltip.length > 0 ? cameraSwitchTooltip
+        : cameraSwitchPhase === "failed" && !app.groupCall.cameraOn
+          ? cameraSwitchFailureTooltip
+        : app.groupCall.cameraPermissionPending
+          ? qsTr("Waiting for desktop camera permission. Click to cancel.")
+        : app.groupCall.cameraOn ? qsTr("Turn off camera")
+        : app.groupCall.cameraPermissionCancelled
+          ? qsTr("Camera request cancelled. Click to try again.")
+          : qsTr("Turn on camera")
     readonly property string formatText: groupLive ? qsTr("MatrixRTC")
                                                    : qsTr("Direct")
     readonly property string formatTooltip: groupLive
@@ -232,15 +259,15 @@ Rectangle {
                 spacing: 0
                 CallControlButton {
                     objectName: "callBarLegacyCameraButton"
-                    iconName: app.calls.cameraOn ? "videocam" : "videocam_off"
-                    role: app.calls.cameraOn ? "active" : "neutral"
+                    iconName: root.legacyCameraCapture ? "videocam"
+                                                       : "videocam_off"
+                    role: root.legacyCameraCapture ? "active" : "neutral"
                     diameter: root.controlDiameter
                     glyphSize: root.controlGlyph
                     enabled: app.calls.videoCall
                              || app.calls.state === CallController.Connecting
                              || app.calls.state === CallController.Active
-                    tooltip: app.calls.cameraOn ? qsTr("Turn off camera")
-                                                : qsTr("Turn on camera")
+                    tooltip: root.legacyCameraTooltip
                     onClicked: app.calls.toggleCamera()
                 }
                 CallDeviceChevron {
@@ -262,17 +289,12 @@ Rectangle {
                 spacing: 0
                 CallControlButton {
                     objectName: "callBarCameraButton"
-                    iconName: app.groupCall.cameraOn ? "videocam"
-                                                     : "videocam_off"
-                    role: app.groupCall.cameraOn ? "active" : "neutral"
+                    iconName: root.groupCameraCapture ? "videocam"
+                                                      : "videocam_off"
+                    role: root.groupCameraCapture ? "active" : "neutral"
                     diameter: root.controlDiameter
                     glyphSize: root.controlGlyph
-                    tooltip: app.groupCall.cameraPermissionPending
-                             ? qsTr("Waiting for desktop camera permission. Click to cancel.")
-                             : app.groupCall.cameraOn ? qsTr("Turn off camera")
-                             : app.groupCall.cameraPermissionCancelled
-                               ? qsTr("Camera request cancelled. Click to try again.")
-                               : qsTr("Turn on camera")
+                    tooltip: root.groupCameraTooltip
                     onClicked: app.groupCall.toggleCamera()
                 }
                 CallDeviceChevron {

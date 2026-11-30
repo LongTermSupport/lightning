@@ -122,6 +122,7 @@ public:
     bool supportsVideo() const override;
     void prepareCall(const QString &callId, bool video, bool cameraOn) override;
     void setCameraEnabled(const QString &callId, bool on) override;
+    void cameraSelectionChanged(const QString &callId, quint64 serial) override;
     void applyNegotiation(const QString &callId, const QString &type,
                           const QString &sdp) override;
     QString localStreamId() const override { return m_session.streamId; }
@@ -129,6 +130,9 @@ public:
     void close(const QString &callId) override;
 Q_SIGNALS:
     void cameraAccessNeeded(const QString &callId);
+    void cameraSelectionApplied(const QString &callId, quint64 serial);
+    void cameraSelectionFailed(const QString &callId, quint64 serial,
+                               const QString &category);
 
 public:
     SfuVideoRouter *videoRouter() const { return m_videoRouter.get(); }
@@ -159,6 +163,9 @@ private:
         GstElement *camInput = nullptr;
         GstElement *camFront = nullptr;
         bool cameraWanted = false;
+        // Serial of the camera replacement whose front is still starting;
+        // zero when this is the first enable or the switch has completed.
+        quint64 cameraSwitchSerial = 0;
         int cameraPortalFd = -1;
         QString streamId;
         bool negotiating = false;
@@ -198,6 +205,7 @@ private:
 public:
     void noteMicrophoneFrontStarted(quint64 serial, quint64 frontSerial,
                                     bool ok, bool chosenDevice, qint64 tookMs);
+    void noteCameraFrontStarted(quintptr token, quint64 serial, bool ok);
     void noteRemoteVideoFrame(quintptr token);
     bool remoteFrameWanted(int padSerial);
     bool microphoneFrontStartingForTest() const

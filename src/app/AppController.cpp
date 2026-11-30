@@ -6,6 +6,7 @@
 #include "app/LogExport.h"
 #include "app/GuiStallTracer.h"
 #include "app/MouseNavigationFilter.h"
+#include "app/ResourcePolicy.h"
 
 #include "app/RichComposerBridge.h"
 #include "app/RendererNotice.h"
@@ -2143,7 +2144,17 @@ true, ringSeconds, acceptOffered,
     connect(&m_searchIndexTimer, &QTimer::timeout, this, [this] {
         m_messageSearch->sweepIndex();
     });
-    const auto refreshIndexAllCallHold = [this] {
+    m_resourcePolicy = std::make_unique<lightning::ResourcePolicy>(this);
+    const auto applyResourcePolicy = [this] {
+        m_messageSearch->setIndexAllHolds(m_resourcePolicy->indexHoldBits());
+        m_mediaBridge->setAdmissionLimits(
+            m_resourcePolicy->mediaMaxConcurrent(),
+            m_resourcePolicy->mediaMaxHeavyConcurrent(),
+            m_resourcePolicy->prefetchAllowed());
+    };
+    connect(m_resourcePolicy.get(), &lightning::ResourcePolicy::changed,
+            this, applyResourcePolicy);
+    const auto refreshResourcePolicyCall = [this] {
         using CallState = CallController::State;
         const int oneToOne = m_calls ? m_calls->stateInt()
                                      : static_cast<int>(CallState::Idle);
@@ -2151,18 +2162,18 @@ true, ringSeconds, acceptOffered,
             (oneToOne != static_cast<int>(CallState::Idle)
              && oneToOne != static_cast<int>(CallState::Ended))
             || (m_groupCall && m_groupCall->active());
-        m_messageSearch->setIndexAllHold(MatrixClient::IndexAllHoldCall,
-                                         inCall);
+        m_resourcePolicy->setCallActive(inCall);
     };
     connect(m_calls.get(), &CallController::stateChanged, this,
-            refreshIndexAllCallHold);
+            refreshResourcePolicyCall);
     connect(m_groupCall.get(), &SfuCallController::stateChanged, this,
-            refreshIndexAllCallHold);
+            refreshResourcePolicyCall);
     connect(m_timelineScroll.get(),
             &TimelineScrollController::motionActiveChanged, this, [this] {
-        m_messageSearch->setIndexAllHold(MatrixClient::IndexAllHoldScroll,
-                                         m_timelineScroll->motionActive());
+        m_resourcePolicy->setInteracting(
+            m_timelineScroll->motionActive());
     });
+    applyResourcePolicy();
     m_ownDeviceKeyTimer.setInterval(
         static_cast<int>(matrix::crypto::OwnDeviceKeyWatch::kRecheckIntervalMs));
     m_ownDeviceKeyTimer.setSingleShot(false);
@@ -4242,6 +4253,14 @@ void AppController::enableCallSounds()
 
 void AppController::enableCallMediaEngine()
 {
+    // Both lanes report through the one device controller, which ignores a
+    // generation lower than the last request: keep one monotonic source.
+    struct CameraSwitchGeneration
+    {
+        quint64 value = 0;
+        bool legacyPending = false;
+    };
+    auto cameraSwitch = std::make_shared<CameraSwitchGeneration>();
 #ifdef HAVE_LIGHTNING_WEBRTC
     if (qEnvironmentVariableIsSet("LIGHTNING_DISABLE_WEBRTC")) {
         qCInfo(lcApp) << "voice-call media engine disabled by environment";
@@ -4361,9 +4380,51 @@ void AppController::enableCallMediaEngine()
                     Q_EMIT errorReported(tr("Your camera couldn't be started. "
                                             "The call goes on without it."));
                 });
+        auto lastCameraId = std::make_shared<QString>(
+            m_callDevices ? m_callDevices->activeCameraId() : QString());
         connect(m_callDevices.get(),
                 &CallDeviceController::activeDevicesChanged, engine,
-                [engine] { engine->audioDevicesChanged(); });
+                [this, engine, cameraSwitch, lastCameraId] {
+                    engine->audioDevicesChanged();
+                    const QString id = m_callDevices->activeCameraId();
+                    if (id == *lastCameraId)
+                        return;
+                    *lastCameraId = id;
+                    if (!m_calls->cameraOn()
+                        || m_calls->activeCallId().isEmpty())
+                        return;
+                    const quint64 serial = m_callDevices->noteCameraSwitchStarted(
+                        ++cameraSwitch->value, id);
+                    if (serial == 0)
+                        return;
+                    cameraSwitch->legacyPending = true;
+                    engine->cameraSelectionChanged(m_calls->activeCallId(),
+                                                   serial);
+                });
+        connect(engine, &GstCallMediaBackend::cameraSelectionApplied, this,
+                [this, cameraSwitch](const QString &, quint64 serial) {
+                    if (m_callDevices
+                        && m_callDevices->noteCameraSwitchApplied(
+                            serial, cameraSwitch->value,
+                            m_callDevices->activeCameraId()))
+                        cameraSwitch->legacyPending = false;
+                });
+        connect(engine, &GstCallMediaBackend::cameraSelectionFailed, this,
+                [this, cameraSwitch](const QString &, quint64 serial,
+                                     const QString &category) {
+                    if (m_callDevices
+                        && m_callDevices->noteCameraSwitchFailed(
+                            serial, cameraSwitch->value, category))
+                        cameraSwitch->legacyPending = false;
+                });
+        connect(m_calls.get(), &CallController::stateChanged, this,
+                [this, cameraSwitch] {
+                    if (m_calls->sessionLive() || !cameraSwitch->legacyPending)
+                        return;
+                    cameraSwitch->legacyPending = false;
+                    if (m_callDevices)
+                        m_callDevices->noteCameraCallEnded(cameraSwitch->value);
+                });
         qCInfo(lcApp) << "voice-call media engine active (webrtcbin)";
     }
     QString sfuWhyNot;
@@ -4381,6 +4442,30 @@ void AppController::enableCallMediaEngine()
                                      {speaker.id, speaker.description});
         };
         applySfuDevices();
+        const QPointer<CallDeviceController> switchDevices = m_callDevices.get();
+        m_groupCall->setCameraSwitchReporter(
+            {[switchDevices, cameraSwitch](quint64, const QString &id) {
+                 return switchDevices
+                     ? switchDevices->noteCameraSwitchStarted(
+                           ++cameraSwitch->value, id)
+                     : 0;
+             },
+             [switchDevices, cameraSwitch](quint64 serial, quint64,
+                                           const QString &id) {
+                 return switchDevices
+                     && switchDevices->noteCameraSwitchApplied(
+                         serial, cameraSwitch->value, id);
+             },
+             [switchDevices, cameraSwitch](quint64 serial, quint64,
+                                           const QString &category) {
+                 return switchDevices
+                     && switchDevices->noteCameraSwitchFailed(
+                         serial, cameraSwitch->value, category);
+             },
+             [switchDevices, cameraSwitch](quint64) {
+                 if (switchDevices)
+                     switchDevices->noteCameraCallEnded(cameraSwitch->value);
+             }});
         connect(m_callDevices.get(),
                 &CallDeviceController::activeDevicesChanged, sfu,
                 applySfuDevices);
@@ -5223,15 +5308,21 @@ void AppController::refreshMainWindowState()
         return;
     QQuickWindow *window = mainWindow();
     bool active = false;
+    bool hidden = false;
     if (window) {
         const QWindow::Visibility visibility = window->visibility();
+        hidden = visibility == QWindow::Hidden || !window->isVisible();
         active = notices::mainWindowCountsAsActive(
             focusBelongsToMainWindow(window, QGuiApplication::focusWindow()),
-            visibility == QWindow::Minimized,
-            visibility == QWindow::Hidden || !window->isVisible());
+            visibility == QWindow::Minimized, hidden);
+        hidden = hidden || visibility == QWindow::Minimized;
     } else if (auto *guiApp =
                    qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
         active = guiApp->applicationState() == Qt::ApplicationActive;
+    }
+    if (m_resourcePolicy) {
+        m_resourcePolicy->setWindowActive(active);
+        m_resourcePolicy->setWindowHidden(hidden);
     }
     m_readReceipts->setWindowActive(active);
 }
