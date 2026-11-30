@@ -1017,6 +1017,7 @@ private:
         quint64 serial = 0;
         QStringList devices;
         QStringList keyInUseHolders;
+        QHash<QString, QString> instances;
     };
     void onMediaKeySent(quint64 op, bool ok, const QString &category,
                         int delivered, int keyIndex,

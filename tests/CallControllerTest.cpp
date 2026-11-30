@@ -2280,6 +2280,81 @@ private Q_SLOTS:
         QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("ALICE1") });
     }
 
+    void anObsoleteMembershipResultCannotUnsetTheReplacementHolder()
+    {
+        KeyLaneCall c({});
+        c.call.setKeyTimingForTest(100, 60000);
+        c.call.setKeyResendBackoffBaseMsForTest(10000);
+        RtcParticipant peer = KeyLaneCall::participant(
+            QStringLiteral("@peer:example.org"), QStringLiteral("PEER"),
+            1000);
+        c.answerMembership(peer);
+        c.deliver(
+            { sfuParticipant(peer.rtcIdentity, QStringLiteral("PA_PEER"), {}) });
+        c.call.startKeyLaneForTest();
+        QCOMPARE(c.client.keySends.size(), 1);
+        const KeyRecordingClient::KeySend oldSend = c.lastSend();
+
+        RtcParticipant replacement = peer;
+        replacement.joinedAtMs = 2000;
+        c.answerMembership(replacement);
+        QCOMPARE(c.client.keySends.size(), 2);
+        const KeyRecordingClient::KeySend newSend = c.lastSend();
+        QCOMPARE(newSend.index, oldSend.index);
+
+        c.client.answerKeySend(newSend, true);
+        QVERIFY(QMetaObject::invokeMethod(&c.call, "reconcileKeyLane"));
+        QCOMPARE(c.client.keySends.size(), 2);
+
+        // The older instance's miss arrives after the replacement was
+        // delivered; it must not remove the replacement's holder state.
+        c.client.answerKeySendPartial(oldSend, { QStringLiteral("PEER") });
+        QVERIFY(QMetaObject::invokeMethod(&c.call, "reconcileKeyLane"));
+        QVERIFY2(c.client.keySends.size() == 2,
+                 "an obsolete instance's miss removed the replacement's "
+                 "holder state and forced another send");
+    }
+
+    void anObsoleteMembershipSuccessCannotClearTheReplacementBackoff()
+    {
+        KeyLaneCall c({});
+        c.call.setKeyTimingForTest(100, 60000);
+        c.call.setKeyResendBackoffBaseMsForTest(10000);
+        RtcParticipant peer = KeyLaneCall::participant(
+            QStringLiteral("@peer:example.org"), QStringLiteral("PEER"),
+            1000);
+        c.answerMembership(peer);
+        c.deliver(
+            { sfuParticipant(peer.rtcIdentity, QStringLiteral("PA_PEER"), {}) });
+        c.call.startKeyLaneForTest();
+        QCOMPARE(c.client.keySends.size(), 1);
+        const KeyRecordingClient::KeySend oldSend = c.lastSend();
+
+        RtcParticipant replacement = peer;
+        replacement.joinedAtMs = 2000;
+        c.answerMembership(replacement);
+        QCOMPARE(c.client.keySends.size(), 2);
+        const KeyRecordingClient::KeySend firstNew = c.lastSend();
+
+        // Two misses arm the real backoff for the replacement instance.
+        c.client.answerKeySendPartial(firstNew, { QStringLiteral("PEER") });
+        QVERIFY(QMetaObject::invokeMethod(&c.call, "reconcileKeyLane"));
+        QCOMPARE(c.client.keySends.size(), 3);
+        const KeyRecordingClient::KeySend secondNew = c.lastSend();
+        c.client.answerKeySendPartial(secondNew, { QStringLiteral("PEER") });
+        const qsizetype held = c.client.keySends.size();
+        QVERIFY(QMetaObject::invokeMethod(&c.call, "reconcileKeyLane"));
+        QCOMPARE(c.client.keySends.size(), held);
+
+        // The older instance's success must not clear the replacement's
+        // backoff and force another send.
+        c.client.answerKeySend(oldSend, true);
+        QVERIFY(QMetaObject::invokeMethod(&c.call, "reconcileKeyLane"));
+        QVERIFY2(c.client.keySends.size() == held,
+                 "an obsolete instance's success cleared the replacement's "
+                 "backoff and forced another send");
+    }
+
     void aStableMemberIdChangeOnTheSameSidSendsTheKeyOnce()
     {
         KeyLaneCall c({ QStringLiteral("ALICEDEV") });

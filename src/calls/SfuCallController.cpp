@@ -4029,11 +4029,13 @@ void SfuCallController::sendNewestKeyTo(const QList<KeyTarget> &targets)
     send.serial = m_newestKey.serial;
     for (const KeyTarget &t : targets) {
         const QString device = keyTargetDevice(t);
+        const QString instance = keyTargetSession(t);
         send.devices.append(device);
+        send.instances.insert(device, instance);
         if (m_adoptedKeyRecipients.contains(device))
             send.keyInUseHolders.append(device);
-        m_keyRecipients.insert(device, keyTargetSession(t));
-        m_keyHolders.insert(device, keyTargetSession(t));
+        m_keyRecipients.insert(device, instance);
+        m_keyHolders.insert(device, instance);
         if (inUse)
             m_adoptedKeyRecipients.insert(device);
     }
@@ -4061,6 +4063,13 @@ void SfuCallController::onMediaKeySent(quint64 op, bool ok,
         if (!t.userId.isEmpty() && !t.deviceId.isEmpty())
             missed.insert(keyTargetDevice(t));
     }
+    // A result belongs to the membership instance this send addressed. Once a
+    // replacement owns the device, the older result must not touch it.
+    const auto currentInstance = [this, &send](const QString &device) {
+        const auto sent = send.instances.constFind(device);
+        return sent != send.instances.cend()
+            && m_keyRecipients.value(device) == sent.value();
+    };
     if (ok) {
         qCInfo(lcSfuCall) << "media key sent index=" << keyIndex
                           << "delivered=" << delivered
@@ -4069,6 +4078,8 @@ void SfuCallController::onMediaKeySent(quint64 op, bool ok,
         if (!thisCall)
             return;
         for (const QString &device : send.devices) {
+            if (!currentInstance(device))
+                continue;
             if (missed.contains(device))
                 noteKeyDeliveryFailed(device);
             else
@@ -4076,20 +4087,24 @@ void SfuCallController::onMediaKeySent(quint64 op, bool ok,
         }
         if (send.serial == m_newestKey.serial) {
             for (const QString &device : std::as_const(missed)) {
-                if (send.devices.contains(device))
+                if (send.devices.contains(device) && currentInstance(device))
                     m_keyHolders.remove(device);
             }
         }
         if (delivered <= 0)
             return;
-        m_deliveredKeyIndex = keyIndex;
+        bool currentDelivery = false;
         bool reachesKeyInUse = false;
-        for (const QString &device : send.keyInUseHolders) {
-            if (!missed.contains(device)) {
+        for (const QString &device : send.devices) {
+            if (missed.contains(device) || !currentInstance(device))
+                continue;
+            currentDelivery = true;
+            if (send.keyInUseHolders.contains(device))
                 reachesKeyInUse = true;
-                break;
-            }
         }
+        if (!currentDelivery)
+            return;
+        m_deliveredKeyIndex = keyIndex;
         startUseKeyDelay(send.serial, reachesKeyInUse);
         return;
     }
@@ -4099,13 +4114,15 @@ void SfuCallController::onMediaKeySent(quint64 op, bool ok,
                          << "thisCall=" << thisCall;
     if (thisCall) {
         for (const QString &device : std::as_const(missed)) {
-            if (send.devices.contains(device))
+            if (send.devices.contains(device) && currentInstance(device))
                 noteKeyDeliveryFailed(device);
         }
     }
     if (thisCall && send.serial == m_newestKey.serial) {
-        for (const QString &device : send.devices)
-            m_keyHolders.remove(device);
+        for (const QString &device : send.devices) {
+            if (currentInstance(device))
+                m_keyHolders.remove(device);
+        }
     }
 }
 

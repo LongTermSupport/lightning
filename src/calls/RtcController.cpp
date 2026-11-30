@@ -507,9 +507,9 @@ void RtcController::onSessionReceived(quint64 opId,
                                && a.focusServiceUrl == b.focusServiceUrl
                                && a.focusSelection == b.focusSelection
                                && a.intent == b.intent
-                               && a.joinedAtMs == b.joinedAtMs
                                && a.displayName == b.displayName
-                               && a.avatarMxc == b.avatarMxc;
+                               && a.avatarMxc == b.avatarMxc
+                               && a.joinedAtMs == b.joinedAtMs;
                        });
     if (changed) {
         m_serverReadStreak.remove(session.roomId);
