@@ -1320,7 +1320,9 @@ values), local-key upload counts, a known other verified session and a
 recovery-key reminder, each with the time of its accepted observation. The
 backup progress reply carries the bridge's explicit count-observed fact: a
 genuine idle/done `0/0` reads "Nothing to back up", while a failed or
-unanswered count read stays `Unknown`. Its `readinessResultType` is always
+unanswered count read (including a request still pending after a timeout)
+stays `Unknown`. A successful empty device list means "no other verified
+session"; a failed or unloaded list is `Unknown`. Its `readinessResultType` is always
 `readinessObserved`; `savedKeyChecked` (not implemented) and
 `freshDeviceRestoreExercised` (the parked fresh-device harness) are separate
 result types, and no string or property may present readiness as a restore.

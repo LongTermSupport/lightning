@@ -128,9 +128,11 @@ QVariantMap RecoveryCenterModel::buildReadiness() const
                      entry(backupUsable, healthObservedAt));
 
     QVariantMap upload;
+    const bool uploadAnswered = m_backup && m_backup->progressAnswered();
     upload.insert(QStringLiteral("observedAt"),
-                  m_uploadAccepted ? m_progressObservedAt : QDateTime{});
-    if (!m_uploadAccepted || !m_uploadCountsObserved) {
+                  m_uploadAccepted && uploadAnswered
+                      ? m_progressObservedAt : QDateTime{});
+    if (!m_uploadAccepted || !uploadAnswered || !m_uploadCountsObserved) {
         upload.insert(QStringLiteral("state"), QStringLiteral("unknown"));
         upload.insert(QStringLiteral("backedUp"), 0);
         upload.insert(QStringLiteral("total"), 0);
@@ -169,8 +171,8 @@ void RecoveryCenterModel::setSessionDevices(bool loaded,
                                             const QVariantList &devices)
 {
     m_sessionDevices = devices;
-    m_devicesLoaded = loaded && !devices.isEmpty();
-    m_devicesObservedAt = m_devicesLoaded ? now() : QDateTime{};
+    m_devicesLoaded = loaded;
+    m_devicesObservedAt = loaded ? now() : QDateTime{};
     rebuild();
 }
 
@@ -296,10 +298,9 @@ void RecoveryCenterModel::onProgressChanged()
         captured = true;
     }
     if (!m_refreshing) {
-        // A request made directly through BackupController still refreshes
-        // the cached upload snapshot; only the center's own refresh has to
-        // settle its account/generation.
-        if (captured)
+        // A direct request must clear the shown result while it is pending;
+        // only a captured accepted reply refreshes the values and time.
+        if (captured || m_uploadAccepted)
             rebuild();
         return;
     }

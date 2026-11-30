@@ -237,6 +237,10 @@ public:
             return QStringLiteral("Not yet known from this session");
         if (text == QLatin1String("Unavailable"))
             return QStringLiteral("Not available in this build");
+        if (text == QLatin1String("How to test recovery"))
+            return QStringLiteral("How to test recovery with a separate device and profile");
+        if (text == QLatin1String("Hide how to test recovery"))
+            return QStringLiteral("Hide the steps for testing recovery with a separate device");
         return text;
     }
 };
@@ -1949,6 +1953,32 @@ private slots:
                  "the status chip did not stack below the row title");
         QVERIFY2(sceneRect(action).top() >= sceneRect(checked).bottom() - 1,
                  "the action did not stack below the checked time");
+
+        auto *guide = harness.find(QStringLiteral("recoveryReadinessGuide"));
+        QVERIFY(guide && guide->isVisible());
+        QVERIFY(guide->property("text").toString().contains(
+            QStringLiteral("separate device")));
+        auto *guideLabel = guide->findChild<QQuickItem *>(
+            QStringLiteral("buttonLabel"));
+        QVERIFY(guideLabel);
+        QVERIFY(textFits(guideLabel));
+        QVERIFY(sceneRect(guide).adjusted(-1, -1, 1, 1)
+                    .contains(sceneRect(guideLabel)));
+
+        harness.click(QStringLiteral("recoveryReadinessGuide"));
+        QCoreApplication::processEvents();
+        QCOMPARE(guide->property("text").toString(),
+                 QStringLiteral("Hide the steps for testing recovery with a separate device"));
+        guideLabel = guide->findChild<QQuickItem *>(
+            QStringLiteral("buttonLabel"));
+        QVERIFY(guideLabel);
+        QVERIFY(textFits(guideLabel));
+        QVERIFY(sceneRect(guide).adjusted(-1, -1, 1, 1)
+                    .contains(sceneRect(guideLabel)));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            recoveryCardContainmentError(harness, QStringLiteral("longText"))
+                .isEmpty(),
+            2000);
     }
 
     void settingsKeepsOneRecoveryKeyEntryAndTheCenterAddsNone()
@@ -2056,14 +2086,54 @@ private slots:
         QCOMPARE(upload->property("text").toString(),
                  QStringLiteral("Unknown"));
         QVERIFY(uploadChecked->isVisible());
-        const QString acceptedTime = uploadChecked->property("text").toString();
+        harness.click(QStringLiteral("recoveryCenterRefresh"));
+        QCoreApplication::processEvents();
+        QCOMPARE(upload->property("text").toString(),
+                 QStringLiteral("Unknown"));
+        QVERIFY(!uploadChecked->isVisible());
+
+        QCOMPARE(harness.client.mutations(), 0);
+        QVERIFY(harness.client.backupActionNames.isEmpty());
+    }
+
+    void readinessShowsPendingAndTimedOutUploadAsUnknown()
+    {
+        SectionHarness harness(20);
+        QVERIFY2(harness.section, qPrintable(harness.loadError));
+        harness.apply(readySnapshot());
+        QCoreApplication::processEvents();
+
+        auto *upload = harness.find(
+            QStringLiteral("recoveryReadinessValue_upload"));
+        auto *checked = harness.find(
+            QStringLiteral("recoveryReadinessObserved_upload"));
+        QVERIFY(upload && checked);
+
+        harness.click(QStringLiteral("recoveryCenterRefresh"));
+        harness.deliverProgress(QStringLiteral("enabled"),
+                                QStringLiteral("uploading"), 3, 10, true);
+        QCoreApplication::processEvents();
+        QCOMPARE(upload->property("text").toString(),
+                 QStringLiteral("3 of 10 keys"));
+        QVERIFY(checked->isVisible());
 
         harness.click(QStringLiteral("recoveryCenterRefresh"));
         QCoreApplication::processEvents();
         QCOMPARE(upload->property("text").toString(),
                  QStringLiteral("Unknown"));
-        QVERIFY(uploadChecked->isVisible());
-        QCOMPARE(uploadChecked->property("text").toString(), acceptedTime);
+        QVERIFY(!checked->isVisible());
+
+        QTRY_VERIFY_WITH_TIMEOUT(!harness.model.refreshing(), 1000);
+        QCOMPARE(upload->property("text").toString(),
+                 QStringLiteral("Unknown"));
+        QVERIFY(!checked->isVisible());
+
+        harness.deliverProgress(QStringLiteral("enabled"),
+                                QStringLiteral("done"), 7, 10, true);
+        QCoreApplication::processEvents();
+        QCOMPARE(upload->property("text").toString(),
+                 QStringLiteral("7 of 10 keys"));
+        QVERIFY(checked->isVisible());
 
         QCOMPARE(harness.client.mutations(), 0);
         QVERIFY(harness.client.backupActionNames.isEmpty());

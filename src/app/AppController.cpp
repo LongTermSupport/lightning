@@ -2963,8 +2963,7 @@ true, ringSeconds, acceptOffered,
             m_sessionDevicesLoading = false;
             m_sessionDevicesFailed = !ok;
             if (m_recoveryCenter) {
-                m_recoveryCenter->setSessionDevices(
-                    ok && !sorted.isEmpty(), sorted);
+                m_recoveryCenter->setSessionDevices(ok, sorted);
             }
             Q_EMIT sessionDevicesChanged();
         });
