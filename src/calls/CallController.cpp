@@ -1086,6 +1086,16 @@ void CallController::onRoomMembersReceived(quint64 opId, const QString &roomId,
             && m_session.callId == answerCallId
             && rosterIsExactlyTwo(m_session.senderId);
         if (!current) {
+            qCWarning(lcCalls) << "answer roster rejected"
+                               << "room" << roomId
+                               << "call" << m_session.callId
+                               << "answerCall" << answerCallId
+                               << "own" << ownUserId()
+                               << "sender" << m_session.senderId
+                               << "joined" << QStringList(parsed.joined.begin(),
+                                                          parsed.joined.end())
+                               << "count" << parsed.joinedCount
+                               << "result" << static_cast<int>(answer);
             m_lastRefusal = QStringLiteral("membership_not_two");
             endSession(EndReason::SessionLost);
             return;
