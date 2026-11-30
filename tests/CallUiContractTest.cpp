@@ -49,6 +49,8 @@ public:
     bool ownDevice = false;
     bool ownUser = false;
     QString block;
+    QVariantList faces;
+    QVariantList ownOtherDevices;
 
     Q_INVOKABLE int participantCount(const QString &) const { return count; }
     Q_INVOKABLE bool hasLiveSession(const QString &) const { return count > 0; }
@@ -57,7 +59,9 @@ public:
     { return ownDevice; }
     Q_INVOKABLE QString joinBlockReason(const QString &) const { return block; }
     Q_INVOKABLE QVariantList participantFaces(const QString &, int) const
-    { return {}; }
+    { return faces; }
+    Q_INVOKABLE QVariantList ownOtherDeviceCandidates(const QString &) const
+    { return ownOtherDevices; }
     Q_INVOKABLE void refresh(const QString &) {}
 
 Q_SIGNALS:
@@ -206,6 +210,154 @@ private:
             QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
             QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         }
+    }
+
+    // A CallHeaderBar with a fully faked app: the real app needs a joined
+    // call and a live RTC session, and this fixture only exercises what the
+    // bar renders and which local methods its controls call.
+    static QString fakeCallBarQml()
+    {
+        return QString::fromUtf8(R"QML(
+import QtQuick
+import MatrixClient
+
+Item {
+    id: outer
+    width: 900
+    height: 220
+
+    QtObject {
+        id: fakeRtc
+        objectName: "fakeRtc"
+        property var candidates: []
+        signal sessionChanged(string roomId)
+        signal availabilityChanged()
+        function ownOtherDeviceCandidates(roomId) {
+            return roomId === app.currentRoomId ? candidates : []
+        }
+        function announceSessionChange() {
+            sessionChanged(app.currentRoomId)
+        }
+    }
+
+    QtObject {
+        id: fakeCalls
+        objectName: "fakeCalls"
+        property int state: CallController.Idle
+        property string activeRoomId: ""
+        property bool microphoneMuted: false
+        property bool deafened: false
+        property bool muteControlAvailable: false
+        property bool videoCall: false
+        property bool videoSupported: false
+        property bool cameraOn: false
+        property int hangups: 0
+        function toggleMicrophoneMuted() {}
+        function toggleDeafened() {}
+        function toggleCamera() {}
+        function hangup() { hangups++ }
+    }
+
+    QtObject {
+        id: fakeCallDevices
+        objectName: "fakeCallDevices"
+        property bool preferredMicrophoneMissing: false
+        property bool preferredMicrophoneUnusable: false
+        property bool preferredCameraMissing: false
+        property string activeMicrophoneId: ""
+        property string activeCameraId: ""
+        property string activeSpeakerId: ""
+        property bool microphonePinned: false
+        property var microphones: []
+        property var cameras: []
+        property var speakers: []
+        signal devicesChanged()
+        signal selectionChanged()
+        function selectMicrophone(id) {}
+        function selectCamera(id) {}
+        function selectSpeaker(id) {}
+    }
+
+    QtObject {
+        id: fakeGroupCall
+        objectName: "fakeGroupCall"
+        property bool active: true
+        property string roomId: "!r:mock.local"
+        property int state: SfuCallController.Connected
+        property bool microphoneMuted: false
+        property bool deafened: false
+        property bool handRaised: false
+        property int participantCount: 2
+        property bool cameraOn: false
+        property bool screenSharing: false
+        property bool screenShareStarting: false
+        property bool cameraPermissionPending: false
+        property bool cameraPermissionCancelled: false
+        property bool sharePermissionCancelled: false
+        property bool microphoneSilent: false
+        property real microphoneLevel: 0
+        property var noiseSuppressionChoices: []
+        property string noiseSuppressionFailedMode: ""
+        property bool noiseSuppressionFallbackToWebrtc: false
+        property bool shareAudioSupported: false
+        property bool shareAudioExcludesOwnPlayback: false
+        property int shareAudioMode: 0
+        property var shareAudioApps: []
+        property bool shareAudioCanChooseApps: false
+        property var shareAudioApplications: []
+        property string shareAudioStatus: ""
+        property bool shareAudioHeard: false
+        property bool shareAudioMuted: false
+        property bool shareHasAudio: false
+        property real shareVolume: 1
+        property bool streamInfoVisible: false
+        property var streamInfo: []
+        property var callHealth: []
+        property var stageState: null
+        property var participantModel: null
+        property var shareModel: null
+        property int participantsRevision: 0
+        property var screenShareSources: []
+        property bool windowCaptureSupported: false
+        property string unsupportedVideoCodec: ""
+        property bool remoteMediaBlocked: false
+        property bool mediaEncrypted: true
+        property int micToggles: 0
+        property int leaves: 0
+        function toggleMicrophoneMuted() {
+            microphoneMuted = !microphoneMuted
+            micToggles++
+        }
+        function toggleDeafened() { deafened = !deafened }
+        function toggleCamera() { cameraOn = !cameraOn }
+        function toggleHandRaised() { handRaised = !handRaised }
+        function requestScreenShare() {}
+        function stopScreenShare() {}
+        function sendCallReaction(emoji, target) {}
+        function leave() { leaves++ }
+        function participantVolume(id) { return 100 }
+        function setParticipantVolume(id, percent) {}
+    }
+
+    QtObject {
+        id: app
+        objectName: "fakeApp"
+        property QtObject rtc: fakeRtc
+        property QtObject calls: fakeCalls
+        property QtObject callDevices: fakeCallDevices
+        property QtObject groupCall: fakeGroupCall
+        property string currentRoomId: "!r:mock.local"
+        property string emojiFontFamily: "sans"
+    }
+
+    CallHeaderBar {
+        id: fixtureBar
+        objectName: "fixtureBar"
+        placement: "dock"
+        width: outer.width
+    }
+}
+)QML");
     }
 
     QQuickItem *buildBanner(QQmlEngine &engine, StubApp &stub,
@@ -496,6 +648,102 @@ private Q_SLOTS:
                      qPrintable(QStringLiteral("%1 has no size")
                                     .arg(QLatin1String(name))));
         }
+    }
+
+    void theCallBarNamesTheOtherDeviceAndItsActionsStayLocal()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(fakeCallBarQml().toUtf8(), QUrl());
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> holder(component.create());
+        auto *outer = qobject_cast<QQuickItem *>(holder.get());
+        QVERIFY2(outer, "the fake call bar fixture did not load");
+
+        QQuickWindow window;
+        window.resize(900, 220);
+        outer->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        settle(8);
+
+        auto *bar = outer->findChild<QQuickItem *>(
+            QStringLiteral("fixtureBar"));
+        auto *groupCall = outer->findChild<QObject *>(
+            QStringLiteral("fakeGroupCall"));
+        auto *calls = outer->findChild<QObject *>(QStringLiteral("fakeCalls"));
+        auto *rtc = outer->findChild<QObject *>(QStringLiteral("fakeRtc"));
+        QVERIFY(bar && groupCall && calls && rtc);
+        auto *notice = bar->findChild<QQuickItem *>(
+            QStringLiteral("callBarOtherDeviceNotice"));
+        auto *mic = bar->findChild<QQuickItem *>(
+            QStringLiteral("callBarMicButton"));
+        auto *hangUp = bar->findChild<QQuickItem *>(
+            QStringLiteral("callBarHangUpButton"));
+        QVERIFY(notice && mic && hangUp);
+        QVERIFY2(!notice->isVisible(), "the notice appeared with no candidate");
+        QCOMPARE(mic->property("tooltip").toString(),
+                 QStringLiteral("Mute microphone"));
+        QCOMPARE(hangUp->property("tooltip").toString(),
+                 QStringLiteral("Leave call"));
+
+        rtc->setProperty("candidates", QVariantList{
+            otherDeviceCandidate(QStringLiteral("@me:mock.local"),
+                                 QStringLiteral("PHONE")),
+        });
+        QVERIFY(QMetaObject::invokeMethod(rtc, "announceSessionChange"));
+        settle(8);
+
+        QVERIFY2(notice->isVisible(),
+                 "the call bar never said this account is in the call on "
+                 "another device");
+        QCOMPARE(mic->property("tooltip").toString(),
+                 QStringLiteral("Mute here"));
+        QCOMPARE(hangUp->property("tooltip").toString(),
+                 QStringLiteral("Leave here"));
+
+        clickCentre(&window, mic);
+        QCOMPARE(groupCall->property("micToggles").toInt(), 1);
+        QCOMPARE(calls->property("hangups").toInt(), 0);
+
+        clickCentre(&window, hangUp);
+        QCOMPARE(groupCall->property("leaves").toInt(), 1);
+        QCOMPARE(calls->property("hangups").toInt(), 0);
+
+        rtc->setProperty("candidates", QVariantList{});
+        QVERIFY(QMetaObject::invokeMethod(rtc, "announceSessionChange"));
+        settle(8);
+
+        QVERIFY2(!notice->isVisible(),
+                 "the notice stayed after the other device left the call");
+        QCOMPARE(mic->property("tooltip").toString(),
+                 QStringLiteral("Unmute microphone"));
+        QCOMPARE(hangUp->property("tooltip").toString(),
+                 QStringLiteral("Leave call"));
+    }
+
+    void otherPeopleInTheCallDoNotRaiseTheOtherDeviceNotice()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(fakeCallBarQml().toUtf8(), QUrl());
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> holder(component.create());
+        auto *outer = qobject_cast<QQuickItem *>(holder.get());
+        QVERIFY(outer);
+        auto *groupCall = outer->findChild<QObject *>(
+            QStringLiteral("fakeGroupCall"));
+        QVERIFY(groupCall);
+        groupCall->setProperty("participantCount", 3);
+        auto *bar = outer->findChild<QQuickItem *>(
+            QStringLiteral("fixtureBar"));
+        QVERIFY(bar);
+        auto *notice = bar->findChild<QQuickItem *>(
+            QStringLiteral("callBarOtherDeviceNotice"));
+        QVERIFY(notice);
+        QVERIFY2(!notice->property("visible").toBool(),
+                 "other participants in the call were mistaken for this "
+                 "account's other device");
     }
 
     void theHeaderPlacementFoldsInsteadOfOverflowingANarrowPane()
@@ -2471,6 +2719,107 @@ Item {
         QVERIFY(banner);
         QVERIFY(!banner->property("visible").toBool());
         QCOMPARE(banner->property("implicitHeight").toReal(), 0.0);
+    }
+
+    static QVariantMap otherDeviceCandidate(const QString &userId,
+                                            const QString &deviceId)
+    {
+        return QVariantMap{
+            { QStringLiteral("protocol"), QStringLiteral("legacy3401") },
+            { QStringLiteral("memberId"), QStringLiteral("member-") + deviceId },
+            { QStringLiteral("joinedAtMs"), 1000 },
+            { QStringLiteral("userId"), userId },
+            { QStringLiteral("deviceId"), deviceId },
+            { QStringLiteral("displayName"), deviceId },
+            { QStringLiteral("trusted"), true },
+        };
+    }
+
+    void theBannerNamesTheCallThisAccountHasOnAnotherDevice()
+    {
+        QQmlEngine engine;
+        StubApp stub;
+        const QString room = QStringLiteral("!r:mock.local");
+
+        stub.rtcStub()->count = 2;
+        stub.rtcStub()->ownUser = true;
+        QQuickItem *banner = buildBanner(engine, stub, room);
+        QVERIFY(banner);
+        auto *title = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallBannerTitle"));
+        QVERIFY2(title, "the banner has no title text");
+        QVERIFY2(!title->property("text").toString().contains(
+                     QStringLiteral("another device")),
+                 "the banner claimed another device before one joined");
+
+        stub.rtcStub()->ownOtherDevices = {
+            otherDeviceCandidate(QStringLiteral("@me:mock.local"),
+                                 QStringLiteral("PHONE")),
+        };
+        QVERIFY(QMetaObject::invokeMethod(banner, "refresh"));
+        settle();
+
+        QVERIFY2(title->property("text").toString().contains(
+                     QStringLiteral("another device")),
+                 qPrintable(QStringLiteral(
+                     "the banner still says \"%1\" while this account is "
+                     "also in the call on another device")
+                     .arg(title->property("text").toString())));
+        auto *join = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallJoinButton"));
+        QVERIFY2(join && join->property("visible").toBool(),
+                 "the other-device notice hid the normal Join control");
+    }
+
+    void theBannerDropsTheOtherDeviceWhenItLeaves()
+    {
+        QQmlEngine engine;
+        StubApp stub;
+        const QString room = QStringLiteral("!r:mock.local");
+
+        stub.rtcStub()->count = 2;
+        stub.rtcStub()->ownUser = true;
+        stub.rtcStub()->ownOtherDevices = {
+            otherDeviceCandidate(QStringLiteral("@me:mock.local"),
+                                 QStringLiteral("PHONE")),
+        };
+        QQuickItem *banner = buildBanner(engine, stub, room);
+        QVERIFY(banner);
+        auto *title = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallBannerTitle"));
+        QVERIFY(title);
+        QVERIFY(title->property("text").toString().contains(
+                    QStringLiteral("another device")));
+
+        stub.rtcStub()->ownOtherDevices.clear();
+        QVERIFY(QMetaObject::invokeMethod(banner, "refresh"));
+        settle();
+
+        QCOMPARE(title->property("text").toString(),
+                 QStringLiteral("2 people in call"));
+    }
+
+    void otherParticipantsInTheCallAreNotThisAccountsOtherDevice()
+    {
+        QQmlEngine engine;
+        StubApp stub;
+        const QString room = QStringLiteral("!r:mock.local");
+
+        stub.rtcStub()->count = 2;
+        stub.rtcStub()->faces = {
+            QVariantMap{
+                { QStringLiteral("userId"), QStringLiteral("@them:mock.local") },
+                { QStringLiteral("displayName"), QStringLiteral("Them") },
+                { QStringLiteral("avatarMxc"), QString() },
+            },
+        };
+        QQuickItem *banner = buildBanner(engine, stub, room);
+        QVERIFY(banner);
+        auto *title = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallBannerTitle"));
+        QVERIFY(title);
+        QCOMPARE(title->property("text").toString(),
+                 QStringLiteral("2 people in call"));
     }
 
     void theSiblingJoinSurfacesAskTheControllerToo()

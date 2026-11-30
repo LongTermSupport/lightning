@@ -51,6 +51,23 @@ Rectangle {
     readonly property string callRoomId: groupLive ? app.groupCall.roomId
                                                    : app.calls.activeRoomId
 
+    property int ownDeviceTick: 0
+    readonly property bool otherOwnDeviceInCall: {
+        var _ = root.ownDeviceTick;
+        return !previewMode && root.live && root.callRoomId.length > 0
+                && app.rtc.ownOtherDeviceCandidates(root.callRoomId).length > 0;
+    }
+    Connections {
+        target: app.rtc
+        function onSessionChanged(changedRoomId) {
+            if (changedRoomId === root.callRoomId)
+                root.ownDeviceTick++;
+        }
+        function onAvailabilityChanged() {
+            root.ownDeviceTick++;
+        }
+    }
+
     readonly property bool micMuted: groupLive ? app.groupCall.microphoneMuted
                                                : app.calls.microphoneMuted
     readonly property bool deafened: groupLive ? app.groupCall.deafened
@@ -89,8 +106,11 @@ Rectangle {
     visible: previewMode
              || (live && callRoomId === app.currentRoomId
                  && (root.dock || !root.stageOwnsControls))
+    readonly property int ownDeviceNoticeHeight: root.otherOwnDeviceInCall
+        ? ownDeviceNotice.implicitHeight + AppTheme.spacing4 : 0
+
     implicitHeight: visible
-                    ? bar.implicitHeight
+                    ? bar.implicitHeight + root.ownDeviceNoticeHeight
                       + (root.compact ? AppTheme.spacing4 : AppTheme.spacing12) * 2
                     : 0
     height: implicitHeight
@@ -98,7 +118,9 @@ Rectangle {
     // Loaders that adopt its implicit size. With a 0 implicit width the next
     // row item would be placed over the centred controls.
     implicitWidth: visible
-                   ? bar.implicitWidth
+                   ? Math.max(bar.implicitWidth,
+                              root.otherOwnDeviceInCall
+                              ? ownDeviceNotice.implicitWidth : 0)
                      + (root.compact ? 0 : AppTheme.spacing16 * 2)
                    : 0
     color: root.dock ? "transparent" : AppTheme.stormInset
@@ -123,9 +145,49 @@ Rectangle {
     }
 
     RowLayout {
+        id: ownDeviceNotice
+        objectName: "callBarOtherDeviceNotice"
+        visible: root.otherOwnDeviceInCall
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: bar.top
+        anchors.bottomMargin: AppTheme.spacing4
+        width: Math.min(implicitWidth, Math.max(0, root.width
+            - (root.compact ? AppTheme.spacing8
+                            : AppTheme.spacing16 * 2)))
+        spacing: AppTheme.spacing6
+
+        Icon {
+            name: "devices"
+            size: 14
+            color: AppTheme.stormTextMuted
+            Layout.alignment: Qt.AlignVCenter
+        }
+        ColumnLayout {
+            spacing: 0
+            Text {
+                objectName: "callBarOtherDeviceNoticeText"
+                Layout.fillWidth: true
+                text: qsTr("You're in this call on another device")
+                color: AppTheme.stormText
+                font.pixelSize: AppTheme.scaled(12)
+                font.weight: Font.Medium
+                elide: Text.ElideRight
+            }
+            Text {
+                Layout.fillWidth: true
+                text: qsTr("Mute and leave here only affect this device")
+                color: AppTheme.stormTextMuted
+                font.pixelSize: AppTheme.scaled(11)
+                elide: Text.ElideRight
+            }
+        }
+    }
+
+    RowLayout {
         id: bar
         objectName: "callHeaderBarRow"
         anchors.verticalCenter: parent.verticalCenter
+        anchors.verticalCenterOffset: root.ownDeviceNoticeHeight / 2
         x: Math.min(Math.round((parent.width - width) / 2),
                     parent.width - width)
         spacing: AppTheme.spacing8
@@ -171,8 +233,11 @@ Rectangle {
                 role: root.micMuted ? "active" : "neutral"
                 diameter: root.controlDiameter
                 glyphSize: root.controlGlyph
-                tooltip: root.micMuted ? qsTr("Unmute microphone")
-                                       : qsTr("Mute microphone")
+                tooltip: root.otherOwnDeviceInCall
+                         ? (root.micMuted ? qsTr("Unmute here")
+                                          : qsTr("Mute here"))
+                         : (root.micMuted ? qsTr("Unmute microphone")
+                                          : qsTr("Mute microphone"))
                 enabled: root.audioControlAvailable
                 onClicked: {
                     if (root.groupLive)
@@ -594,7 +659,8 @@ Rectangle {
             diameter: root.controlDiameter
             implicitWidth: root.dock ? (root.compact ? 46 : 70) : 58
             glyphSize: root.controlGlyph
-            tooltip: qsTr("Leave call")
+            tooltip: root.otherOwnDeviceInCall ? qsTr("Leave here")
+                                               : qsTr("Leave call")
             onClicked: {
                 if (root.groupLive)
                     app.groupCall.leave()
