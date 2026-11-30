@@ -12,8 +12,13 @@ ColumnLayout {
 
     readonly property var center: (typeof app !== "undefined" && app)
                                   ? app.recoveryCenter : null
+    readonly property string clockTimeFormat: {
+        if (typeof app === "undefined" || !app || !app.settings)
+            return ""
+        return app.settings.clockTimeFormat || ""
+    }
     readonly property var actionTargets: ({
-        "openVerification": { section: "sessions", anchor: "verificationStatusCard" },
+        "openVerification": { section: "sessions", anchor: "sessionsTrustCard" },
         "openRecoveryKeyEntry": { section: "privacy", anchor: "recoveryEntry" },
         "openBackupSetup": { section: "sessions", anchor: "backupManagementCard" },
         "openBackupProgress": { section: "sessions", anchor: "backupManagementCard" },
@@ -68,8 +73,10 @@ ColumnLayout {
         var when = (observedAt instanceof Date) ? observedAt : new Date(observedAt)
         if (isNaN(when.getTime()))
             return ""
-        return qsTr("Checked %1").arg(
-            Qt.formatDateTime(when, Qt.DefaultLocaleShortDate))
+        const time = root.clockTimeFormat.length > 0
+                   ? Qt.formatTime(when, root.clockTimeFormat)
+                   : Qt.formatDateTime(when, Qt.DefaultLocaleShortDate)
+        return qsTr("Checked %1").arg(time)
     }
     function activate(actionId) {
         if (actionId === "refresh") {
