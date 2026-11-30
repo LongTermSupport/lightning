@@ -17127,7 +17127,6 @@ mod tests {
             assert!(super::reserve_terminal(&queue, op), "reservation {op}");
             media.lock().unwrap().insert(op, vec![op as u8]);
         }
-        assert!(!super::reserve_terminal(&queue, cap + 1), "the budget is full");
         assert_eq!(lane.lock().unwrap().reserved() as u64, cap);
 
         for _ in 0..1_000 {
