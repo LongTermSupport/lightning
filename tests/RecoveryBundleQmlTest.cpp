@@ -722,6 +722,7 @@ private Q_SLOTS:
         QVERIFY(dialog.open());
         dialog.root()->setProperty("bundle", QVariant::fromValue(&controller));
         dialog.root()->setProperty("rooms", sampleRooms());
+        dialog.root()->setProperty("includeSettings", false);
 
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
