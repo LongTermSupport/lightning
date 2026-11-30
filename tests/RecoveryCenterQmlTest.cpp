@@ -9,6 +9,7 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -373,6 +374,20 @@ private:
         QCoreApplication::processEvents();
     }
 
+    void makeVerificationEntryVisible()
+    {
+        // The Security status card and its verification entry are Rust-only;
+        // surface them on the mock fixture.
+        m_controller->cryptoBootstrap()->reset();
+        auto *card = settingsItem(QStringLiteral("securityStatusCard"));
+        QVERIFY(card);
+        card->setProperty("visible", true);
+        auto *entry = settingsItem(QStringLiteral("verifyAgainForKeys"));
+        QVERIFY(entry);
+        entry->setProperty("visible", true);
+        QCoreApplication::processEvents();
+    }
+
     qreal itemTopInViewport(QQuickItem *target) const
     {
         auto *flick = settingsItem(QStringLiteral("settingsContentFlick"));
@@ -565,7 +580,7 @@ private slots:
             const char *anchor;
         };
         const Expected expected[] = {
-            { "deviceUnverified", "sessions", "verificationStatusCard" },
+            { "deviceUnverified", "privacy", "securityStatusCard" },
             { "backupUnusable", "privacy", "recoveryEntry" },
             { "setupIncomplete", "sessions", "backupManagementCard" },
             { "credentialsUnavailable", "privacy", "privacyStorageFactsCard" },
@@ -812,26 +827,42 @@ private slots:
     void settingsActionScrollsToTheExistingAnchor()
     {
         resetControllerState();
+        showPrivacySection();
+        makeVerificationEntryVisible();
         QVariantMap snapshot = readySnapshot();
         snapshot.insert(QStringLiteral("device_cross_signed"), false);
         snapshot.insert(QStringLiteral("backup_exists_on_server"), false);
         snapshot.insert(QStringLiteral("backup_state"), QStringLiteral("unknown"));
         snapshot.insert(QStringLiteral("recovery_state"), QStringLiteral("enabled"));
         applyHealth(snapshot);
-        showPrivacySection();
 
         auto *verifyAction = settingsItem(
             QStringLiteral("recoveryCenterAction_deviceUnverified"));
         QVERIFY2(verifyAction && verifyAction->isVisible(),
                  "the recovery center did not show the verification action");
+        QSignalSpy verificationSpy(
+            m_controller, &AppController::verificationStateChanged);
         clickItem(verifyAction);
         QTest::qWait(500);
 
         auto *screen = settingsScreen();
         QCOMPARE(screen->property("section").toString(),
-                 QStringLiteral("sessions"));
+                 QStringLiteral("privacy"));
         QCOMPARE(screen->property("searchRevealAnchor").toString(),
-                 QStringLiteral("verificationStatusCard"));
+                 QStringLiteral("securityStatusCard"));
+        auto *verificationEntry =
+            settingsItem(QStringLiteral("verifyAgainForKeys"));
+        auto *flick = settingsItem(QStringLiteral("settingsContentFlick"));
+        QVERIFY(verificationEntry && flick && verificationEntry->isVisible());
+        QVERIFY(verificationEntry->property("enabled").toBool());
+        const qreal entryTop = itemTopInViewport(verificationEntry);
+        QVERIFY2(entryTop >= -1 && entryTop < flick->height(),
+                 qPrintable(QStringLiteral("verification entry sits %1px into "
+                                           "a %2px viewport")
+                                .arg(entryTop).arg(flick->height())));
+        QCOMPARE(verificationSpy.count(), 0);
+        QVERIFY(m_controller->verificationState().isEmpty());
+        QVERIFY(!m_controller->verificationActive());
 
         snapshot = readySnapshot();
         snapshot.insert(QStringLiteral("backup_exists_on_server"), false);
@@ -858,6 +889,31 @@ private slots:
                  qPrintable(QStringLiteral("credential guidance sits %1px into "
                                            "a %2px viewport")
                                 .arg(factsTop).arg(flick->height())));
+    }
+
+    void settingsCheckedTimeFollowsTheClockPreference()
+    {
+        resetControllerState();
+        auto *settings = m_controller->settings();
+        const int previous = settings->clockFormat();
+        settings->setClockFormat(SettingsManager::kClockFormat24Hour);
+        QVariantMap snapshot = readySnapshot();
+        snapshot.insert(QStringLiteral("backup_exists_on_server"), false);
+        snapshot.insert(QStringLiteral("backup_state"), QStringLiteral("unknown"));
+        applyHealth(snapshot);
+        showPrivacySection();
+
+        auto *checked = settingsItem(
+            QStringLiteral("recoveryCenterChecked_deviceVerified"));
+        QVERIFY(checked && checked->isVisible());
+        const QString text = checked->property("text").toString();
+        const QString prefix = QStringLiteral("Checked ");
+        QVERIFY2(text.startsWith(prefix), qPrintable(text));
+        const QString time = text.mid(prefix.size());
+        QVERIFY2(QRegularExpression(QStringLiteral("^\\d{2}:\\d{2}$"))
+                     .match(time).hasMatch(),
+                 qPrintable(time));
+        settings->setClockFormat(previous);
     }
 
     void settingsMockBackendShowsUnsupportedWithoutRowActions()
