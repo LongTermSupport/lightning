@@ -18,13 +18,13 @@ ColumnLayout {
         && app.liveAccountsLabsAvailable === true
     readonly property bool labsActive: typeof app !== "undefined"
         && app.liveAccountsActive === true
-    readonly property int liveAccounts: typeof app !== "undefined" && app.liveAccountCount
-                                        ? app.liveAccountCount : 0
+    readonly property bool backgroundRunning: typeof app !== "undefined"
+        && !!app.accountActivity && app.accountActivity.hasRunningBackgroundAccount === true
     readonly property bool hintShown: labsAvailable && savedAccounts > 1
         && (!inbox || inbox.count === 0)
-        && (!labsActive || liveAccounts < 2)
+        && (!labsActive || !backgroundRunning)
     readonly property bool nothingNewShown: labsActive && savedAccounts > 1
-        && !!inbox && inbox.count === 0 && liveAccounts >= 2
+        && !!inbox && inbox.count === 0 && backgroundRunning
     property int maxVisibleRows: 3
 
     signal entryOpened()

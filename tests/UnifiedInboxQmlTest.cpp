@@ -134,6 +134,7 @@ class FakeInboxApp final : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(UnifiedInboxModel *unifiedInbox READ unifiedInbox CONSTANT)
+    Q_PROPERTY(AccountActivityModel *accountActivity READ activity CONSTANT)
     Q_PROPERTY(QObject *accounts READ accountsObject CONSTANT)
     Q_PROPERTY(QObject *settings READ settingsObject CONSTANT)
     Q_PROPERTY(bool liveAccountsLabsAvailable READ liveAccountsLabsAvailable CONSTANT)
@@ -151,6 +152,7 @@ public:
     }
 
     UnifiedInboxModel *unifiedInbox() { return &m_inbox; }
+    AccountActivityModel *activity() { return &m_activity; }
     QObject *accountsObject() { return &m_accounts; }
     QObject *settingsObject() { return &m_settings; }
     bool liveAccountsLabsAvailable() const { return true; }
@@ -292,7 +294,7 @@ private Q_SLOTS:
         // The pool's epoch gate is UnifiedInboxModelTest's; this suite tests
         // presentation and routing.
         inbox->setEpochSource({});
-        activity->setLiveState(kBob, AccountActivityModel::Running);
+        activity->setLiveState(kBob, AccountActivityModel::Starting);
 
         auto s = makeScene(controller.get());
         QVERIFY(s);
@@ -301,6 +303,7 @@ private Q_SLOTS:
         QVERIFY2(findItem(section, QStringLiteral("unifiedInboxHint"))->isVisible(),
                  "Labs on but only one account live: say how to add more");
 
+        activity->setLiveState(kBob, AccountActivityModel::Running);
         UnifiedInboxModel::Entry e;
         e.accountUserId = kBob;
         e.accountLabel = QStringLiteral("bob (home)");
@@ -478,6 +481,7 @@ private Q_SLOTS:
     void noBackgroundAccountsStateIsNotAnEmptyInbox()
     {
         FakeInboxApp app(1);
+        app.activity()->setLiveState(kBob, AccountActivityModel::Starting);
         auto s = makeScene(&app);
         QVERIFY(s);
         QQuickItem *section = s->section();
@@ -493,6 +497,29 @@ private Q_SLOTS:
                  qPrintable(text));
         QVERIFY(!nothing->isVisible());
         QVERIFY(section->property("hasContent").toBool());
+    }
+
+    void theEmptyStateFollowsTheBackgroundAccountLiveState()
+    {
+        FakeInboxApp app(1);
+        app.activity()->setLiveState(kBob, AccountActivityModel::Starting);
+        auto s = makeScene(&app);
+        QVERIFY(s);
+        QQuickItem *section = s->section();
+        QVERIFY(section);
+        QQuickItem *hint = findItem(section, QStringLiteral("unifiedInboxHint"));
+        QQuickItem *nothing = findItem(section, QStringLiteral("unifiedInboxNothingNew"));
+        QVERIFY(hint);
+        QVERIFY(nothing);
+        QTRY_VERIFY(hint->isVisible());
+        QVERIFY(!nothing->isVisible());
+
+        app.activity()->setLiveState(kBob, AccountActivityModel::Running);
+        QTRY_VERIFY(nothing->isVisible());
+        QTRY_VERIFY(!hint->isVisible());
+        QVERIFY2(nothing->property("text").toString()
+                     .contains(QStringLiteral("Nothing new from your other accounts")),
+                 qPrintable(nothing->property("text").toString()));
     }
 
     void nothingNewStateNamesTheOtherAccounts()
