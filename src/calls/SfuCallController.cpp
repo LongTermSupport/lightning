@@ -4900,6 +4900,14 @@ void SfuCallController::beginCameraSwitch(const QString &requestedId)
                       << "generation=" << generation
                       << "requested=" << !requestedId.isEmpty();
 
+    // An explicit pick never reuses a remembered fallback or its timer.
+    ++m_deviceFallbackToken;
+    m_waitingPortalReleaseCid.clear();
+    m_cameraFellBack = false;
+    m_cameraFellBackToPortal = false;
+    m_deviceFallbackBusyRetries = 0;
+    m_deviceFallbackDeadlineMs = 0;
+
     // A portal grant for the previous pick must not become the new camera.
     if (m_cameraAwaitingPortal) {
         m_cameraAwaitingPortal = false;
