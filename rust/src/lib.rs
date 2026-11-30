@@ -3806,6 +3806,23 @@ fn drop_queued_preflow_verification_events(events: &EventQueueRef) {
     });
 }
 
+#[cfg(test)]
+static VERIFICATION_CANCEL_TEST_ERROR: Mutex<Option<matrix_sdk::Error>> = Mutex::new(None);
+
+async fn cancel_verification_request(
+    request: &VerificationRequest,
+) -> matrix_sdk::Result<()> {
+    #[cfg(test)]
+    if let Some(error) = VERIFICATION_CANCEL_TEST_ERROR
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.take())
+    {
+        return Err(error);
+    }
+    request.cancel().await
+}
+
 fn verification_failure_event(
     flow_id: &str,
     lifecycle: u64,
@@ -4787,7 +4804,7 @@ pub unsafe extern "C" fn mx_rust_cancel_verification(
                 if request.flow_id() == flow_id {
                     matched = true;
                     if !request.is_cancelled() && !request.is_done() {
-                        if let Err(err) = request.cancel().await {
+                        if let Err(err) = cancel_verification_request(&request).await {
                             failure.get_or_insert(classify_verification_error(&err));
                         }
                     }
@@ -23537,10 +23554,10 @@ mod verification_failure_categories {
         let flow_id = started["flow_id"].as_str().expect("flow id").to_owned();
         let lifecycle = started["lifecycle"].as_u64().expect("lifecycle");
 
-        // The start used the only mocked send. A dead listener makes the cancel
-        // fail at the transport layer, not as an API refusal.
-        drop(server);
-        std::thread::sleep(Duration::from_millis(750));
+        super::VERIFICATION_CANCEL_TEST_ERROR
+            .lock()
+            .unwrap()
+            .replace(transport_error());
 
         let reply = unsafe {
             let id = std::ffi::CString::new(flow_id.as_str()).unwrap();
@@ -23559,6 +23576,10 @@ mod verification_failure_categories {
         assert!(
             !failure.as_object().expect("object").contains_key("message"),
             "raw SDK prose leaked: {failure}"
+        );
+        assert!(
+            !serde_json::to_string(&failure).unwrap().contains("127.0.0.1:1"),
+            "raw transport text leaked: {failure}"
         );
         let cancellations = queued_events(&bridge)
             .into_iter()
