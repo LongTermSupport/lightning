@@ -621,6 +621,86 @@ private Q_SLOTS:
         QVERIFY(!p.value("activeThemeDropped").toBool());
     }
 
+    void importPreviewShowsScopeAndRestartAndUndoRestoresChoices()
+    {
+        Rig r(false);
+        r.settings.setTextScale(110);
+        r.settings.setInterfaceZoom(110);
+        r.settings.setNotificationSoundVolume(5);
+        QTemporaryDir dir;
+        QFile f(dir.filePath("in.json"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("{\"format\":\"lightning-settings\",\"version\":1,\"settings\":"
+                "{\"textScale\":120,\"interfaceZoom\":130,\"notificationSoundVolume\":80}}");
+        f.close();
+        const QVariantMap p = r.sync.previewImport(QUrl::fromLocalFile(f.fileName()));
+        QVERIFY(p.value("ok").toBool());
+        QVariantMap textScaleRow;
+        QVariantMap zoomRow;
+        QVariantMap volumeRow;
+        const QVariantList changes = p.value("changes").toList();
+        for (const QVariant &v : changes) {
+            const QVariantMap row = v.toMap();
+            if (row.value("name").toString() == QLatin1String("textScale"))
+                textScaleRow = row;
+            else if (row.value("name").toString() == QLatin1String("interfaceZoom"))
+                zoomRow = row;
+            else if (row.value("name").toString() == QLatin1String("notificationSoundVolume"))
+                volumeRow = row;
+        }
+        QVERIFY(!textScaleRow.isEmpty());
+        QVERIFY(!zoomRow.isEmpty());
+        QVERIFY(!volumeRow.isEmpty());
+        QCOMPARE(textScaleRow.value("scope").toString(), QStringLiteral("account"));
+        QCOMPARE(zoomRow.value("scope").toString(), QStringLiteral("device"));
+        QCOMPARE(volumeRow.value("scope").toString(), QStringLiteral("device"));
+        QCOMPARE(textScaleRow.value("restarts").toBool(), false);
+        QCOMPARE(zoomRow.value("restarts").toBool(), true);
+
+        QVERIFY(r.sync.applyImport().value("ok").toBool());
+        QCOMPARE(r.settings.textScale(), 120);
+        QCOMPARE(r.settings.interfaceZoom(), 130);
+        QCOMPARE(r.settings.notificationSoundVolume(), 80);
+        QVERIFY(r.sync.property("canUndoImport").toBool());
+
+        bool undone = false;
+        QVERIFY(QMetaObject::invokeMethod(&r.sync, "undoLastImport",
+                                          Q_RETURN_ARG(bool, undone)));
+        QCOMPARE(undone, true);
+        QCOMPARE(r.settings.textScale(), 110);
+        QCOMPARE(r.settings.interfaceZoom(), 110);
+        QCOMPARE(r.settings.notificationSoundVolume(), 5);
+        QVERIFY(!r.sync.property("canUndoImport").toBool());
+        bool undoAgain = false;
+        QVERIFY(QMetaObject::invokeMethod(&r.sync, "undoLastImport",
+                                          Q_RETURN_ARG(bool, undoAgain)));
+        QVERIFY(!undoAgain);
+    }
+
+    void importUndoRestoresAChangedShortcut()
+    {
+        Rig r(false);
+        const QString action = QStringLiteral("nav.quickSwitcher");
+        const QString before = r.shortcuts.sequenceFor(action);
+        QTemporaryDir dir;
+        QFile f(dir.filePath("in.json"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("{\"format\":\"lightning-settings\",\"version\":1,"
+                "\"settings\":{},\"shortcuts\":{\"nav.quickSwitcher\":\"Ctrl+Alt+K\"}}");
+        f.close();
+        QVERIFY(r.sync.previewImport(QUrl::fromLocalFile(f.fileName())).value("ok").toBool());
+        const QVariantMap applied = r.sync.applyImport();
+        QVERIFY2(applied.value("ok").toBool(), qPrintable(applied.value("error").toString()));
+        QCOMPARE(r.shortcuts.sequenceFor(action), QStringLiteral("Ctrl+Alt+K"));
+
+        bool undone = false;
+        QVERIFY(QMetaObject::invokeMethod(&r.sync, "undoLastImport",
+                                          Q_RETURN_ARG(bool, undone)));
+        QCOMPARE(undone, true);
+        QCOMPARE(r.shortcuts.sequenceFor(action), before);
+        QVERIFY(!r.sync.property("canUndoImport").toBool());
+    }
+
     void importPreviewNamesChoicesAndIgnoresUnknownShortcuts()
     {
         Rig r(false);

@@ -43,6 +43,13 @@ ColumnLayout {
         var s = String(v)
         return s.length > 0 ? s : qsTr("none")
     }
+    function scopeText(row) {
+        var parts = []
+        if (row.scope === "account") parts.push(qsTr("synced to your account"))
+        else if (row.scope === "device") parts.push(qsTr("this device only"))
+        if (row.restarts === true) parts.push(qsTr("takes effect after restart"))
+        return parts.length > 0 ? " · " + parts.join(" · ") : ""
+    }
 
     component CardTitle: Label {
         color: AppTheme.stormTextSecondary
@@ -107,6 +114,23 @@ ColumnLayout {
                 color: backup.noticeIsError ? AppTheme.stormDanger
                                              : AppTheme.stormTextMuted
                 text: backup.notice
+            }
+            AppButton {
+                storm: true
+                objectName: "undoImportButton"
+                size: "sm"
+                visible: !!backup.sync && backup.sync.canUndoImport
+                text: qsTr("Undo last import")
+                onClicked: {
+                    backup.noticeIsError = false
+                    if (backup.sync.undoLastImport())
+                        backup.notice = qsTr("Import undone. Your previous settings "
+                                             + "are back.")
+                    else {
+                        backup.noticeIsError = true
+                        backup.notice = qsTr("The import could not be undone.")
+                    }
+                }
             }
         }
     }
@@ -403,6 +427,7 @@ ColumnLayout {
                                                   : backup.valueText(modelData.from))
                           .arg(modelData.toText ? modelData.toText
                                                 : backup.valueText(modelData.to))
+                          + backup.scopeText(modelData)
                 }
             }
             Label {

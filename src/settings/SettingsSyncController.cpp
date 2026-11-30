@@ -254,6 +254,8 @@ void SettingsSyncController::resetForAccount()
     m_removal = Removal::None;
     m_removalAttempts = 0;
     m_rereadWanted = false;
+    m_undoSettings.clear();
+    m_undoShortcuts.clear();
     m_started = false;
     m_enabled = false;
     m_switchKnown = false;
@@ -802,6 +804,11 @@ QVariantMap SettingsSyncController::previewImport(const QUrl &file)
     for (const Change &c : diff(current, parsed.doc.settings)) {
         QVariantMap row;
         row.insert(QStringLiteral("name"), c.name);
+        const Field *field = find(c.name);
+        row.insert(QStringLiteral("scope"),
+                   field && (field->flags & Sync) ? QStringLiteral("account")
+                                                  : QStringLiteral("device"));
+        row.insert(QStringLiteral("restarts"), c.name == QLatin1String("interfaceZoom"));
         row.insert(QStringLiteral("label"), labelFor(c.name));
         row.insert(QStringLiteral("group"), c.group);
         row.insert(QStringLiteral("from"), c.from);
@@ -902,7 +909,11 @@ QVariantMap SettingsSyncController::applyImport()
         }
     }
 
-    const int changedCount = int(diff(before, parsed.doc.settings).size());
+    const QList<Change> appliedChanges = diff(before, parsed.doc.settings);
+    const int changedCount = int(appliedChanges.size());
+    QVariantMap undoSettings;
+    for (const Change &c : appliedChanges)
+        undoSettings.insert(c.name, c.from);
 
     m_applying = true;
     const QStringList failed = writeSettings(m_settings.data(), parsed.doc.settings);
@@ -923,19 +934,55 @@ QVariantMap SettingsSyncController::applyImport()
         m_themes->setActiveThemeId(idForIndex.at(parsed.doc.activeTheme));
 
     int shortcutsSkipped = 0;
+    QMap<QString, QString> undoShortcuts;
     if (m_shortcuts) {
         for (auto it = parsed.doc.shortcuts.constBegin(); it != parsed.doc.shortcuts.constEnd(); ++it) {
-            if (m_shortcuts->sequenceFor(it.key()) == it.value())
+            const QString previous = m_shortcuts->sequenceFor(it.key());
+            if (previous == it.value())
                 continue;
-            if (!m_shortcuts->setBinding(it.key(), it.value()).isEmpty())
+            if (!m_shortcuts->setBinding(it.key(), it.value()).isEmpty()) {
                 ++shortcutsSkipped;
+                continue;
+            }
+            undoShortcuts.insert(it.key(), previous);
         }
     }
+
+    m_undoSettings = undoSettings;
+    m_undoShortcuts = undoShortcuts;
 
     out.insert(QStringLiteral("ok"), true);
     out.insert(QStringLiteral("applied"), changedCount);
     out.insert(QStringLiteral("shortcutsSkipped"), shortcutsSkipped);
     out.insert(QStringLiteral("themesAdded"), themesAdded);
     onLocalTouched();
+    Q_EMIT changed();
     return out;
+}
+
+bool SettingsSyncController::undoLastImport()
+{
+    if (m_undoSettings.isEmpty() && m_undoShortcuts.isEmpty())
+        return false;
+    if (m_settings && !m_undoSettings.isEmpty()) {
+        m_applying = true;
+        const QStringList failed = writeSettings(m_settings.data(), m_undoSettings);
+        m_applying = false;
+        if (!failed.isEmpty())
+            return false;
+    }
+    if (m_shortcuts) {
+        for (auto it = m_undoShortcuts.constBegin(); it != m_undoShortcuts.constEnd(); ++it) {
+            if (m_shortcuts->sequenceFor(it.key()) == it.value())
+                continue;
+            if (!m_shortcuts->setBinding(it.key(), it.value()).isEmpty())
+                return false;
+        }
+    }
+    // Cleared only after the writes succeeded, so a failed undo can be retried.
+    m_undoSettings.clear();
+    m_undoShortcuts.clear();
+    onLocalTouched();
+    Q_EMIT changed();
+    return true;
 }

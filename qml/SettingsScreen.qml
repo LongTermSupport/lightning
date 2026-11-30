@@ -101,6 +101,11 @@ Item {
                          + "one click"),
           section: "layout", breadcrumb: qsTr("Layout · Messages and threads"),
           anchor: "layoutPresetControl" },
+        { title: qsTr("Starter layouts"),
+          keywords: QT_TR_NOOP("starter layout goal preset compact chat community "
+                         + "focused reading calls get started new"),
+          section: "layout", breadcrumb: qsTr("Layout · Messages and threads"),
+          anchor: "starterLayoutsCard" },
         { title: qsTr("Message layout"),
           keywords: QT_TR_NOOP("message layout modern bubbles compact small avatars"),
           section: "layout", breadcrumb: qsTr("Layout · Messages and threads"),
@@ -1041,6 +1046,8 @@ Item {
         "layout": [
             { label: qsTr("Messages and threads"),
               anchors: ["layoutPresetHeading", "layoutPresetControl"] },
+            { label: qsTr("Starter layouts"),
+              anchors: ["starterLayoutsHeading", "starterLayoutsCard"] },
             { label: qsTr("Room list and panels"),
               anchors: ["roomListLayoutHeading", "roomNavigationLayoutCards"] },
             { label: qsTr("System tray"), anchors: ["closeToTrayCheck"] },
@@ -1231,6 +1238,88 @@ Item {
             }
         }
         return fallback
+    }
+
+    // Starter layouts: presentation-only goals applied through the ordinary
+    // setters, with the replaced values held here so Revert can restore them.
+    // The snapshot lives only in this session; it is not written to settings.
+    property var starterLayoutSnapshot: []
+    property string appliedStarterLayout: ""
+    readonly property var starterLayoutPlans: [
+        { key: "compactChat", label: qsTr("Compact chat"),
+          changes: qsTr("Message layout: Compact · Message spacing: Compact · "
+                        + "Collapse media and link embeds: on"),
+          keys: ["messageLayout", "messageSpacing", "collapseEmbeds"],
+          apply: function() {
+              app.settings.messageLayout = 2
+              app.settings.messageSpacing = 0
+              app.settings.collapseEmbeds = true
+          } },
+        { key: "community", label: qsTr("Community navigation"),
+          changes: qsTr("Conversation list: Channels · Spaces rail: shown · "
+                        + "Room list: shown"),
+          keys: ["roomNavigationLayout", "spacesRailVisible", "roomListVisible"],
+          apply: function() {
+              app.settings.roomNavigationLayout = 1
+              app.settings.spacesRailVisible = true
+              app.settings.roomListVisible = true
+          } },
+        { key: "reading", label: qsTr("Focused reading"),
+          changes: qsTr("Message spacing: Roomy · Collapse media and link "
+                        + "embeds: on · Room list: hidden"),
+          keys: ["messageSpacing", "collapseEmbeds", "roomListVisible"],
+          apply: function() {
+              app.settings.messageSpacing = 2
+              app.settings.collapseEmbeds = true
+              app.settings.roomListVisible = false
+          } },
+        { key: "calls", label: qsTr("Calls"),
+          changes: qsTr("Room list: hidden · Call picture-in-picture: on"),
+          keys: ["roomListVisible", "callPictureInPicture"],
+          apply: function() {
+              app.settings.roomListVisible = false
+              app.settings.callPictureInPicture = true
+          } },
+    ]
+    function setStarterLayoutKey(key, value) {
+        if (key === "messageLayout") app.settings.messageLayout = value
+        else if (key === "messageSpacing") app.settings.messageSpacing = value
+        else if (key === "collapseEmbeds") app.settings.collapseEmbeds = value
+        else if (key === "roomNavigationLayout")
+            app.settings.roomNavigationLayout = value
+        else if (key === "spacesRailVisible")
+            app.settings.spacesRailVisible = value
+        else if (key === "roomListVisible") app.settings.roomListVisible = value
+        else if (key === "callPictureInPicture")
+            app.settings.callPictureInPicture = value
+    }
+    function applyStarterLayout(plan) {
+        // One snapshot per applied-preset session: a key already recorded keeps
+        // the value it had before the first preset touched it.
+        var snapshot = root.starterLayoutSnapshot.slice()
+        for (var i = 0; i < plan.keys.length; ++i) {
+            var key = plan.keys[i]
+            var recorded = false
+            for (var j = 0; j < snapshot.length; ++j) {
+                if (snapshot[j].key === key) {
+                    recorded = true
+                    break
+                }
+            }
+            if (!recorded)
+                snapshot.push({ key: key, value: app.settings[key] })
+        }
+        plan.apply()
+        root.starterLayoutSnapshot = snapshot
+        root.appliedStarterLayout = plan.label
+    }
+    function revertStarterLayout() {
+        for (var i = 0; i < root.starterLayoutSnapshot.length; ++i) {
+            var entry = root.starterLayoutSnapshot[i]
+            root.setStarterLayoutKey(entry.key, entry.value)
+        }
+        root.starterLayoutSnapshot = []
+        root.appliedStarterLayout = ""
     }
     function indexEntryAtContentY(y) {
         var best = null
@@ -4607,6 +4696,91 @@ Item {
                         }
 
                         SettingsGroupLabel {
+                            objectName: "starterLayoutsHeading"
+                            text: qsTr("Starter layouts")
+                        }
+                        SettingsCard {
+                            objectName: "starterLayoutsCard"
+                            ColumnLayout {
+                                width: parent.width
+                                spacing: AppTheme.spacing12
+                                Label {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("A starting point for a goal. Each one "
+                                               + "changes only the choices written under "
+                                               + "its button — never security, privacy, "
+                                               + "sync or anything else. Every control "
+                                               + "stays editable, and Revert puts back "
+                                               + "exactly what you had.")
+                                }
+                                GridLayout {
+                                    columns: root.width < 720 ? 1 : 2
+                                    columnSpacing: AppTheme.spacing16
+                                    rowSpacing: AppTheme.spacing12
+                                    Repeater {
+                                        model: root.starterLayoutPlans
+                                        delegate: ColumnLayout {
+                                            required property var modelData
+                                            Layout.fillWidth: true
+                                            spacing: AppTheme.spacing4
+                                            AppButton {
+                                                storm: true
+                                                objectName: "starterLayoutButton_"
+                                                            + modelData.key
+                                                text: modelData.label
+                                                Accessible.description: modelData.changes
+                                                onClicked: root.applyStarterLayout(
+                                                    modelData)
+                                            }
+                                            Label {
+                                                Layout.fillWidth: true
+                                                wrapMode: Text.WordWrap
+                                                textFormat: Text.PlainText
+                                                lineHeight: AppTheme.lineHeightBody
+                                                lineHeightMode: Text.ProportionalHeight
+                                                color: AppTheme.stormTextMuted
+                                                font.pixelSize: AppTheme.settingsHintSize
+                                                text: modelData.changes
+                                            }
+                                        }
+                                    }
+                                }
+                                RowLayout {
+                                    visible: root.appliedStarterLayout.length > 0
+                                    spacing: AppTheme.spacing8
+                                    Label {
+                                        objectName: "starterLayoutApplied"
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        textFormat: Text.PlainText
+                                        lineHeight: AppTheme.lineHeightBody
+                                        lineHeightMode: Text.ProportionalHeight
+                                        color: AppTheme.stormTextSecondary
+                                        font.pixelSize: AppTheme.settingsHintSize
+                                        text: qsTr("%1 applied. The controls above "
+                                                   + "still work.").arg(
+                                                  root.appliedStarterLayout)
+                                    }
+                                    AppButton {
+                                        storm: true
+                                        objectName: "starterLayoutRevertButton"
+                                        size: "sm"
+                                        text: qsTr("Revert")
+                                        Accessible.description: qsTr(
+                                            "Puts back the presentation choices this "
+                                            + "starter layout replaced")
+                                        onClicked: root.revertStarterLayout()
+                                    }
+                                }
+                            }
+                        }
+
+                        SettingsGroupLabel {
                             objectName: "roomListLayoutHeading"
                             text: qsTr("Room list and panels")
                         }
@@ -5798,6 +5972,192 @@ Item {
                                        + "and then the combination you want.")
                             color: AppTheme.settingsText
                             font.pixelSize: AppTheme.settingsHintSize
+                        }
+
+                        SettingsCard {
+                            objectName: "shortcutPracticeCard"
+                            id: practiceCard
+                            // While practising every key is claimed through
+                            // ShortcutOverride and compared with the bindings
+                            // only: no shortcut action runs.
+                            property bool practicing: false
+                            property int practiceIndex: 0
+                            property string practiceOutcome: ""
+                            readonly property var practiceActions: [
+                                "app.openSettings", "app.shortcutsHelp",
+                                "nav.quickSwitcher", "nav.messageSearch",
+                                "nav.nextRoom", "nav.nextUnreadRoom",
+                                "room.markAllRead",
+                            ]
+                            readonly property string currentAction:
+                                practiceActions[practiceIndex]
+                            function start() {
+                                practicing = true
+                                practiceOutcome = ""
+                                Qt.callLater(function() {
+                                    practiceSink.forceActiveFocus()
+                                })
+                            }
+                            function stop() {
+                                practicing = false
+                                practiceOutcome = ""
+                            }
+                            function nextPractice() {
+                                practiceIndex =
+                                    (practiceIndex + 1) % practiceActions.length
+                                practiceOutcome = ""
+                            }
+                            function practicePress(key, modifiers) {
+                                if (!practicing)
+                                    return false
+                                if (key === Qt.Key_Escape) {
+                                    stop()
+                                    return true
+                                }
+                                const pressed =
+                                    app.shortcuts.sequenceFromKeyEvent(
+                                        key, modifiers)
+                                const expected =
+                                    app.shortcuts.normalize(
+                                        app.shortcuts.sequenceFor(currentAction))
+                                if (pressed.length > 0
+                                        && app.shortcuts.normalize(pressed)
+                                               === expected)
+                                    practiceOutcome = "correct"
+                                else
+                                    practiceOutcome =
+                                        pressed.length > 0 ? "wrong" : "none"
+                                return true
+                            }
+                            Item {
+                                id: practiceSink
+                                objectName: "shortcutPracticeSink"
+                                width: 0
+                                height: 0
+                                focus: false
+                                activeFocusOnTab: false
+                                Keys.onShortcutOverride: (event) => {
+                                    if (practiceCard.practicing)
+                                        event.accepted = true
+                                }
+                                Keys.onPressed: (event) => {
+                                    if (!practiceCard.practicing)
+                                        return
+                                    event.accepted = true
+                                    if (event.isAutoRepeat)
+                                        return
+                                    if (practiceCard.practicePress(
+                                            event.key, event.modifiers))
+                                        event.accepted = true
+                                }
+                                onActiveFocusChanged: {
+                                    if (!activeFocus && practiceCard.practicing)
+                                        practiceCard.stop()
+                                }
+                            }
+                            ColumnLayout {
+                                width: parent.width
+                                spacing: AppTheme.spacing8
+                                SettingsCheckBox {
+                                    palette.windowText: AppTheme.stormText
+                                    objectName: "shortcutPracticeCheck"
+                                    text: qsTr("Practice shortcuts")
+                                    checked: practiceCard.practicing
+                                    onToggled: practiceCard.practicing
+                                        ? practiceCard.stop()
+                                        : practiceCard.start()
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    Layout.leftMargin: AppTheme.spacing4
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("Lightning asks for a shortcut and "
+                                               + "checks what you press against your "
+                                               + "own bindings. No action runs while "
+                                               + "you practise, so nothing is sent, "
+                                               + "changed or deleted.")
+                                }
+                                ColumnLayout {
+                                    visible: practiceCard.practicing
+                                    width: parent.width
+                                    spacing: AppTheme.spacing8
+                                    Label {
+                                        objectName: "shortcutPracticePrompt"
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        textFormat: Text.PlainText
+                                        lineHeight: AppTheme.lineHeightBody
+                                        lineHeightMode: Text.ProportionalHeight
+                                        color: AppTheme.stormText
+                                        font.pixelSize: AppTheme.settingsOptionSize
+                                        text: qsTr("Press: %1  (%2)").arg(
+                                                  app.shortcuts.descriptionFor(
+                                                      practiceCard.currentAction))
+                                              .arg(app.shortcuts.displayText(
+                                                       app.shortcuts.sequenceFor(
+                                                           practiceCard.currentAction)))
+                                    }
+                                    Label {
+                                        objectName: "shortcutPracticeResult"
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        textFormat: Text.PlainText
+                                        lineHeight: AppTheme.lineHeightBody
+                                        lineHeightMode: Text.ProportionalHeight
+                                        color: practiceCard.practiceOutcome
+                                               === "correct"
+                                                   ? AppTheme.stormTextSecondary
+                                                   : AppTheme.stormTextMuted
+                                        font.pixelSize: AppTheme.settingsHintSize
+                                        text: {
+                                            if (practiceCard.practiceOutcome
+                                                    === "correct")
+                                                return qsTr("Correct — that is %1.")
+                                                           .arg(
+                                                               app.shortcuts
+                                                                   .descriptionFor(
+                                                                   practiceCard
+                                                                       .currentAction))
+                                            if (practiceCard.practiceOutcome
+                                                    === "wrong")
+                                                return qsTr("That is not the "
+                                                            + "binding for %1. "
+                                                            + "Try again.").arg(
+                                                               app.shortcuts
+                                                                   .descriptionFor(
+                                                                   practiceCard
+                                                                       .currentAction))
+                                            if (practiceCard.practiceOutcome
+                                                    === "none")
+                                                return qsTr("That key alone is not "
+                                                            + "a shortcut here. "
+                                                            + "Try again.")
+                                            return ""
+                                        }
+                                    }
+                                    RowLayout {
+                                        spacing: AppTheme.spacing8
+                                        AppButton {
+                                            storm: true
+                                            objectName: "shortcutPracticeNextButton"
+                                            size: "sm"
+                                            text: qsTr("Try another")
+                                            onClicked: practiceCard.nextPractice()
+                                        }
+                                        AppButton {
+                                            storm: true
+                                            objectName: "shortcutPracticeStopButton"
+                                            size: "sm"
+                                            text: qsTr("Stop practising")
+                                            onClicked: practiceCard.stop()
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         SettingsCard {
