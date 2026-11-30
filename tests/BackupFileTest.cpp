@@ -124,6 +124,7 @@ private Q_SLOTS:
         QVERIFY(dir.isValid());
         const QString target = dir.filePath(QStringLiteral("bundle.zip"));
         bool stagingPrivate = false;
+        bool keyPrivate = false;
         QString stagingPath;
 
         WriteRequest request = requestFor(target);
@@ -134,6 +135,10 @@ private Q_SLOTS:
             stagingPrivate = ownerOnly(stagingPath);
             return writeKeyFile(path, kKeys);
         };
+        request.beforePublish = [&] {
+            keyPrivate = ownerOnly(QDir(stagingPath).filePath(
+                QString::fromLatin1(kRoomKeysEntryName)));
+        };
 
         const WriteResult result = writeBundle(request);
         QCOMPARE(result.status, WriteStatus::Ok);
@@ -141,6 +146,7 @@ private Q_SLOTS:
         QVERIFY(!result.targetExisted);
         QVERIFY(!result.cleanupFailed);
         QVERIFY(stagingPrivate);
+        QVERIFY(keyPrivate);
         QVERIFY(!stagingPath.isEmpty());
         QVERIFY(ownerOnly(target));
         QCOMPARE(leftovers(dir.path()), QStringList{ QStringLiteral("bundle.zip") });
@@ -410,6 +416,83 @@ private Q_SLOTS:
 #else
         QSKIP("symlinks are not created on this platform");
 #endif
+    }
+
+    void aDestinationCreatedAfterChecksSurvivesWithoutConsent()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString target = dir.filePath(QStringLiteral("bundle.zip"));
+        bool created = false;
+
+        WriteRequest request = requestFor(target);
+        request.beforePublish = [&] {
+            QFile late(target);
+            if (late.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                late.write("late arrival");
+                late.close();
+                created = true;
+            }
+        };
+        const WriteResult result = writeBundle(request);
+        QCOMPARE(result.status, WriteStatus::TargetExists);
+        QVERIFY(created);
+        QVERIFY(result.targetExisted);
+        QCOMPARE(readAll(target), QByteArrayLiteral("late arrival"));
+        QCOMPARE(leftovers(dir.path()), QStringList{ QStringLiteral("bundle.zip") });
+    }
+
+    void aSubstitutedStagingDirectoryIsNotCleaned()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString target = dir.filePath(QStringLiteral("bundle.zip"));
+        QVERIFY(writeKeyFile(target, QByteArrayLiteral("previous bundle")));
+        const QByteArray before = readAll(target);
+        QString stagingPath;
+
+        WriteRequest request = requestFor(target);
+        request.overwrite = true;
+        request.writeKeys = [&](const QString &path, QString *) {
+            stagingPath = QFileInfo(path).absolutePath();
+            const QString moved = stagingPath + QStringLiteral(".moved");
+            if (!QDir().rename(stagingPath, moved))
+                return false;
+            if (!QDir().mkdir(stagingPath))
+                return false;
+            QFile decoy(QDir(stagingPath).filePath(
+                QString::fromLatin1(kRoomKeysEntryName)));
+            if (!decoy.open(QIODevice::WriteOnly))
+                return false;
+            decoy.write("not ours");
+            decoy.close();
+            return false;
+        };
+        const WriteResult result = writeBundle(request);
+        QCOMPARE(result.status, WriteStatus::KeyExportFailed);
+        QVERIFY(result.cleanupFailed);
+        QCOMPARE(readAll(target), before);
+        QVERIFY(QFileInfo(QDir(stagingPath).filePath(
+                              QString::fromLatin1(kRoomKeysEntryName)))
+                    .exists());
+    }
+
+    void aPrivatePermissionFailureBeforePublicationPreservesTheTarget()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString target = dir.filePath(QStringLiteral("bundle.zip"));
+        QVERIFY(writeKeyFile(target, QByteArrayLiteral("previous bundle")));
+        const QByteArray before = readAll(target);
+
+        testing::setFault(testing::Fault::Permissions);
+        WriteRequest request = requestFor(target);
+        request.overwrite = true;
+        const WriteResult result = writeBundle(request);
+        QCOMPARE(result.status, WriteStatus::WriteFailed);
+        QCOMPARE(result.error, QStringLiteral("permissions"));
+        QCOMPARE(readAll(target), before);
+        QCOMPARE(leftovers(dir.path()), QStringList{ QStringLiteral("bundle.zip") });
     }
 
     void stagingFailureDoesNotTouchAnExistingTarget()
