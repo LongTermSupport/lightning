@@ -113,7 +113,8 @@ fn staging_path(target: &Path) -> Option<PathBuf> {
     Some(parent.join(leaf))
 }
 
-fn staging_file_path(target: &Path, dir: &Path) -> Result<PathBuf, &'static str> {
+#[cfg(target_os = "linux")]
+fn staging_file_name(target: &Path) -> Result<OsString, &'static str> {
     let name = target.file_name().ok_or("invalid_path")?;
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -122,24 +123,66 @@ fn staging_file_path(target: &Path, dir: &Path) -> Result<PathBuf, &'static str>
     let mut leaf = OsString::from(".");
     leaf.push(name);
     leaf.push(format!(".partial-{}-{}", std::process::id(), nanos));
-    Ok(dir.join(leaf))
+    Ok(leaf)
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
+extern "C" {
+    fn geteuid() -> u32;
+}
+
+#[cfg(target_os = "linux")]
+fn current_uid() -> u32 {
+    // SAFETY: geteuid has no preconditions and only reads the caller's uid.
+    unsafe { geteuid() }
+}
+
+#[cfg(target_os = "linux")]
+fn fd_path(file: &std::fs::File) -> PathBuf {
+    use std::os::unix::io::AsRawFd;
+    PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+#[cfg(target_os = "linux")]
+fn verify_ancestors(dir: &Path) -> Result<(), &'static str> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let mut current = dir.parent();
+    while let Some(path) = current {
+        if path.as_os_str().is_empty() {
+            break;
+        }
+        let meta = std::fs::symlink_metadata(path).map_err(|err| io_category(&err))?;
+        if !meta.file_type().is_dir() {
+            return Err("invalid_path");
+        }
+        let mode = meta.permissions().mode() & 0o777;
+        let sticky = meta.permissions().mode() & 0o1000 != 0;
+        if mode & 0o022 != 0 && !sticky {
+            return Err("permission_denied");
+        }
+        current = path.parent();
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
 fn verify_private_dir(dir: &Path) -> Result<(u64, u64), &'static str> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let meta = std::fs::symlink_metadata(dir).map_err(|err| io_category(&err))?;
-    if !meta.file_type().is_dir() {
+    if !dir.is_absolute() {
         return Err("invalid_path");
     }
+    let meta = std::fs::symlink_metadata(dir).map_err(|err| io_category(&err))?;
+    if !meta.file_type().is_dir() || meta.uid() != current_uid() {
+        return Err("permission_denied");
+    }
     let mode = meta.permissions().mode() & 0o777;
-    if mode & 0o077 != 0 || mode & 0o700 != 0o700 {
+    if mode != 0o700 {
         return Err("permission_denied");
     }
     Ok((meta.dev(), meta.ino()))
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn verify_dir_id(dir: &Path, expected: (u64, u64)) -> Result<(), &'static str> {
     if verify_private_dir(dir)? != expected {
         return Err("permission_denied");
@@ -147,87 +190,151 @@ fn verify_dir_id(dir: &Path, expected: (u64, u64)) -> Result<(), &'static str> {
     Ok(())
 }
 
-#[cfg(unix)]
-fn verify_stage_file(path: &Path) -> Result<(u64, u64), &'static str> {
+#[cfg(target_os = "linux")]
+fn verify_held_dir(dir: &std::fs::File, expected: (u64, u64)) -> Result<(), &'static str> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let meta = std::fs::symlink_metadata(path).map_err(|err| io_category(&err))?;
-    if !meta.file_type().is_file() {
-        return Err("invalid_path");
-    }
-    if meta.permissions().mode() & 0o777 != 0o600 {
-        return Err("permission_denied");
-    }
-    Ok((meta.dev(), meta.ino()))
-}
-
-#[cfg(unix)]
-fn verify_file_id(path: &Path, expected: (u64, u64)) -> Result<(), &'static str> {
-    if verify_stage_file(path)? != expected {
+    let meta = dir.metadata().map_err(|err| io_category(&err))?;
+    if !meta.file_type().is_dir()
+        || meta.uid() != current_uid()
+        || meta.permissions().mode() & 0o777 != 0o700
+        || (meta.dev(), meta.ino()) != expected
+    {
         return Err("permission_denied");
     }
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn verify_entry(path: &Path, expected: (u64, u64)) -> Result<(), &'static str> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let meta = std::fs::symlink_metadata(path).map_err(|err| io_category(&err))?;
+    if !meta.file_type().is_file()
+        || meta.uid() != current_uid()
+        || meta.permissions().mode() & 0o777 != 0o600
+        || (meta.dev(), meta.ino()) != expected
+    {
+        return Err("permission_denied");
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn verify_held_file(file: &std::fs::File, expected: (u64, u64)) -> Result<(), &'static str> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let meta = file.metadata().map_err(|err| io_category(&err))?;
+    if !meta.file_type().is_file()
+        || meta.uid() != current_uid()
+        || meta.permissions().mode() & 0o777 != 0o600
+        || (meta.dev(), meta.ino()) != expected
+    {
+        return Err("permission_denied");
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+struct PrivateStage {
+    dir_path: PathBuf,
+    dir: std::fs::File,
+    file: std::fs::File,
+    file_name: OsString,
+    dir_id: (u64, u64),
+    file_id: (u64, u64),
+}
+
+#[cfg(not(target_os = "linux"))]
+struct PrivateStage;
+
+#[cfg(target_os = "linux")]
 impl PrivateStage {
     fn prepare<C>(target: &Path, dir: &Path, create: C) -> Result<Self, &'static str>
     where
         C: FnOnce(&Path) -> io::Result<()>,
     {
-        #[cfg(unix)]
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        verify_ancestors(dir)?;
+        let dir_id = verify_private_dir(dir)?;
+        let dir_path = dir.to_path_buf();
+        let dir = std::fs::File::open(&dir_path).map_err(|err| io_category(&err))?;
+        verify_held_dir(&dir, dir_id)?;
+        let file_name = staging_file_name(target)?;
+        let file_path = dir_path.join(&file_name);
+        create(&file_path).map_err(|err| io_category(&err))?;
+        let meta = std::fs::symlink_metadata(&file_path).map_err(|err| io_category(&err))?;
+        if !meta.file_type().is_file()
+            || meta.uid() != current_uid()
+            || meta.permissions().mode() & 0o777 != 0o600
         {
-            let dir_id = verify_private_dir(dir)?;
-            let file = staging_file_path(target, dir)?;
-            create(&file).map_err(|err| io_category(&err))?;
-            let file_id = match verify_stage_file(&file) {
-                Ok(id) => id,
-                Err(category) => {
-                    let _ = std::fs::remove_file(&file);
-                    return Err(category);
-                }
-            };
-            if let Err(category) = verify_dir_id(dir, dir_id) {
-                let _ = std::fs::remove_file(&file);
-                return Err(category);
-            }
-            return Ok(Self {
-                dir: dir.to_path_buf(),
-                file,
-                dir_id,
-                file_id,
-            });
+            return Err("permission_denied");
         }
-        #[cfg(not(unix))]
-        {
-            let _ = (target, dir, create);
-            Err("unsupported")
-        }
+        let file_id = (meta.dev(), meta.ino());
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&file_path)
+            .map_err(|err| io_category(&err))?;
+        verify_held_file(&file, file_id)?;
+        verify_dir_id(&dir_path, dir_id)?;
+        Ok(Self {
+            dir_path,
+            dir,
+            file,
+            file_name,
+            dir_id,
+            file_id,
+        })
+    }
+
+    fn write_path(&self) -> PathBuf {
+        fd_path(&self.file)
+    }
+
+    fn stage_path(&self) -> PathBuf {
+        self.dir_path.join(&self.file_name)
     }
 
     fn verify(&self) -> Result<(), &'static str> {
-        #[cfg(unix)]
-        {
-            verify_dir_id(&self.dir, self.dir_id)?;
-            verify_file_id(&self.file, self.file_id)?;
-            return Ok(());
-        }
-        #[cfg(not(unix))]
-        {
-            Err("unsupported")
-        }
+        verify_ancestors(&self.dir_path)?;
+        verify_dir_id(&self.dir_path, self.dir_id)?;
+        verify_held_dir(&self.dir, self.dir_id)?;
+        verify_held_file(&self.file, self.file_id)?;
+        verify_entry(&self.stage_path(), self.file_id)?;
+        Ok(())
     }
 
-    fn remove(&self) {
-        #[cfg(unix)]
-        if verify_dir_id(&self.dir, self.dir_id).is_ok()
-            && verify_file_id(&self.file, self.file_id).is_ok()
-        {
-            let _ = std::fs::remove_file(&self.file);
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = (&self.dir, &self.file);
+    fn discard(&self) {
+        let stage_path = self.stage_path();
+        if verify_entry(&stage_path, self.file_id).is_ok() {
+            let _ = std::fs::remove_file(&stage_path);
+        } else {
+            let _ = self.file.set_len(0);
+            let _ = self.file.sync_all();
         }
     }
+}
+
+#[cfg(not(target_os = "linux"))]
+impl PrivateStage {
+    fn prepare<C>(_target: &Path, _dir: &Path, _create: C) -> Result<Self, &'static str>
+    where
+        C: FnOnce(&Path) -> io::Result<()>,
+    {
+        Err("unsupported")
+    }
+
+    fn write_path(&self) -> PathBuf {
+        PathBuf::new()
+    }
+
+    fn stage_path(&self) -> PathBuf {
+        PathBuf::new()
+    }
+
+    fn verify(&self) -> Result<(), &'static str> {
+        Err("unsupported")
+    }
+
+    fn discard(&self) {}
 }
 
 /// Create the staging file empty and private. `create_new` refuses an
@@ -355,7 +462,8 @@ pub(crate) async fn export_to(
 }
 
 /// Backup output: `staging_dir` must be an owner-only directory on the target's
-/// filesystem; a staging, flush or cancel failure never publishes or truncates.
+/// filesystem. Linux holds the staging file descriptor through the SDK reopen;
+/// other platforms fail closed until a reviewed private-staging implementation.
 #[allow(dead_code)]
 pub(crate) async fn export_strict_to(
     client: &matrix_sdk::Client,
@@ -431,7 +539,8 @@ where
         },
         Staging::Private(dir) => {
             let stage = PrivateStage::prepare(target, &dir, create)?;
-            (stage.file.clone(), WriteTarget::Private(stage))
+            let write_path = stage.write_path();
+            (write_path, WriteTarget::Private(stage))
         }
         #[cfg(test)]
         Staging::Direct => direct_target(target),
@@ -469,7 +578,7 @@ where
             Ok(exported)
         }
         (Err(category), WriteTarget::Private(stage)) => {
-            stage.remove();
+            stage.discard();
             Err(category)
         }
         (Err(category), WriteTarget::Staging(path)) => {
@@ -501,21 +610,26 @@ fn publish_strict<FL>(
 where
     FL: FnOnce(&Path) -> Result<(), &'static str>,
 {
-    stage.verify()?;
-    if let Err(category) = flush(&stage.file) {
-        stage.remove();
+    let write_path = stage.write_path();
+    if let Err(category) = stage.verify() {
+        stage.discard();
+        return Err(category);
+    }
+    if let Err(category) = flush(&write_path) {
+        stage.discard();
         return Err(category);
     }
     if let Err(category) = stage.verify() {
-        stage.remove();
+        stage.discard();
         return Err(category);
     }
     if !keep() || cancel.map_or(false, |gate| !gate.claim_publish()) {
-        stage.remove();
+        stage.discard();
         return Err("cancelled");
     }
-    if let Err(err) = std::fs::rename(&stage.file, target) {
-        stage.remove();
+    let stage_path = stage.stage_path();
+    if let Err(err) = std::fs::rename(&stage_path, target) {
+        stage.discard();
         return Err(io_category(&err));
     }
     sync_parent(target);
@@ -724,6 +838,12 @@ mod tests {
                 std::process::id()
             ));
             std::fs::create_dir_all(&dir).expect("scratch dir");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+                    .expect("private scratch dir");
+            }
             Scratch(dir)
         }
     }
@@ -957,7 +1077,7 @@ mod tests {
         hasher.finish()
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     fn private_staging_dir(scratch: &Scratch) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let dir = scratch.0.join("stage");
@@ -966,7 +1086,7 @@ mod tests {
         dir
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     fn strict_owner(
         target: PathBuf,
         stage_dir: PathBuf,
@@ -990,7 +1110,7 @@ mod tests {
         )
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_strict_export_that_cannot_stage_leaves_an_existing_target_alone() {
         let scratch = Scratch::new("strict-refuse");
@@ -1025,7 +1145,7 @@ mod tests {
         assert!(partial_files(&stage_dir).is_empty());
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_strict_export_refuses_an_unprotected_stage_before_the_writer_runs() {
         use std::os::unix::fs::PermissionsExt;
@@ -1068,7 +1188,7 @@ mod tests {
         assert!(partial_files(&stage_dir).is_empty());
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_strict_export_refuses_a_substituted_stage_before_the_writer_runs() {
         let scratch = Scratch::new("strict-substituted");
@@ -1093,12 +1213,103 @@ mod tests {
         )
         .await;
 
-        assert_eq!(outcome, Err("invalid_path"));
+        assert_eq!(outcome, Err("permission_denied"));
         assert!(!writer_ran.load(Ordering::SeqCst));
         assert_eq!(digest(&target), before);
-        assert!(
-            partial_files(&stage_dir).is_empty(),
-            "the planted symlink is removed"
+        let entries = partial_files(&stage_dir);
+        assert_eq!(entries.len(), 1, "the unowned planted link is preserved");
+        assert!(std::fs::symlink_metadata(stage_dir.join(&entries[0]))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_replaced_stage_entry_never_receives_key_output_or_publication() {
+        let scratch = Scratch::new("strict-replaced");
+        let target = scratch.0.join("keys.txt");
+        std::fs::write(&target, "previous export").unwrap();
+        let before = digest(&target);
+        let stage_dir = private_staging_dir(&scratch);
+        let stage_file = Arc::new(Mutex::new(None::<PathBuf>));
+        let stage_file_in = Arc::clone(&stage_file);
+
+        let outcome = export_strict_with(
+            target.clone(),
+            stage_dir.clone(),
+            move |path: &Path| {
+                *stage_file_in.lock().unwrap() = Some(path.to_path_buf());
+                create_private(path)
+            },
+            |_| Ok::<(), &'static str>(()),
+            || true,
+            move |write_path| {
+                let stage = stage_file.lock().unwrap().clone().expect("stage path");
+                std::fs::remove_file(&stage).unwrap();
+                std::fs::write(&stage, "replacement entry").unwrap();
+                std::fs::write(&write_path, "key output").unwrap();
+                async { Ok::<usize, &'static str>(1) }
+            },
+        )
+        .await;
+
+        assert_eq!(outcome, Err("permission_denied"));
+        assert_eq!(digest(&target), before);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "previous export");
+        let stage = stage_file.lock().unwrap().clone().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&stage).unwrap(),
+            "replacement entry"
+        );
+        assert!(!std::fs::read_to_string(&stage)
+            .unwrap()
+            .contains("key output"));
+        assert_eq!(
+            partial_files(&stage_dir).len(),
+            1,
+            "only the replacement entry remains"
+        );
+        assert!(stage_dir.exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_strict_export_publishes_through_the_held_stage() {
+        let scratch = Scratch::new("strict-publish");
+        let target = scratch.0.join("keys.txt");
+        std::fs::write(&target, "previous export").unwrap();
+        let stage_dir = private_staging_dir(&scratch);
+
+        let outcome = export_strict_with(
+            target.clone(),
+            stage_dir.clone(),
+            create_private,
+            |_| Ok::<(), &'static str>(()),
+            || true,
+            |write_path| async move {
+                std::fs::write(&write_path, "published keys").unwrap();
+                Ok::<usize, &'static str>(1)
+            },
+        )
+        .await;
+
+        assert_eq!(outcome, Ok(1));
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "published keys");
+        assert!(partial_files(&stage_dir).is_empty());
+        assert!(stage_dir.exists());
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn strict_staging_fails_closed_without_platform_acl_verification() {
+        let scratch = Scratch::new("strict-unsupported");
+        let target = scratch.0.join("keys.txt");
+        let stage_dir = scratch.0.join("stage");
+        std::fs::create_dir(&stage_dir).unwrap();
+        assert_eq!(
+            PrivateStage::prepare(&target, &stage_dir, create_private).map(|_| ()),
+            Err("unsupported")
         );
     }
 
@@ -1127,7 +1338,7 @@ mod tests {
         assert!(partial_files(&scratch.0).is_empty());
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn cancellation_keeps_staging_until_the_writer_stops_then_removes_it() {
         let scratch = Scratch::new("slow-cancel");
@@ -1176,7 +1387,7 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_aborted_waiter_leaves_the_strict_writer_owner_to_clean_up() {
         let scratch = Scratch::new("abort-strict");
@@ -1229,7 +1440,7 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn an_aborted_waiter_during_flush_cancels_publication() {
         let scratch = Scratch::new("abort-flush");
@@ -1282,7 +1493,7 @@ mod tests {
         assert_eq!(digest(&target), before, "a dropped waiter never publishes");
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_strict_flush_error_removes_staging_without_publishing() {
         let scratch = Scratch::new("strict-flush-error");
