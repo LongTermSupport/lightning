@@ -98,10 +98,11 @@ struct Fixture {
     }
 
     void deliverProgress(const QString &backupState, const QString &uploadState,
-                         qint64 backedUp, qint64 total)
+                         qint64 backedUp, qint64 total,
+                         bool countsObserved = true)
     {
         Q_EMIT client.backupProgress(backupState, uploadState, backedUp, total,
-                                     client.lastProgressId);
+                                     client.lastProgressId, countsObserved);
     }
 };
 
@@ -168,9 +169,8 @@ QString readinessState(const QVariantMap &readiness, const QString &key)
 bool deliverDeviceList(RecoveryCenterModel &model, bool loaded,
                        const QVariantList &devices)
 {
-    return QMetaObject::invokeMethod(&model, "setSessionDevices",
-                                     Q_ARG(bool, loaded),
-                                     Q_ARG(QVariantList, devices));
+    model.setSessionDevices(loaded, devices);
+    return true;
 }
 
 QVariantMap deviceEntry(const QString &id, bool current, bool trusted)
@@ -615,8 +615,8 @@ private Q_SLOTS:
         Fixture f;
         f.apply(readySnapshot());
         f.model.refresh();
-        f.deliverProgress(QStringLiteral("enabled"),
-                          QStringLiteral("uploading"), 0, 0);
+        f.deliverProgress(QStringLiteral("enabled"), QStringLiteral("done"),
+                          0, 0, true);
 
         const QVariantMap upload =
             readinessOf(f.model).value(QStringLiteral("upload")).toMap();
@@ -638,7 +638,7 @@ private Q_SLOTS:
         };
         for (const QString &state : fallbackStates) {
             f.model.refresh();
-            f.deliverProgress(QStringLiteral("enabled"), state, 0, 0);
+            f.deliverProgress(QStringLiteral("enabled"), state, 0, 0, false);
             const QVariantMap upload =
                 readinessOf(f.model).value(QStringLiteral("upload")).toMap();
             QCOMPARE(upload.value(QStringLiteral("state")).toString(),
@@ -690,6 +690,56 @@ private Q_SLOTS:
                  clockAt);
         QCOMPARE(upload.value(QStringLiteral("state")).toString(),
                  QStringLiteral("some"));
+    }
+
+    void readinessUploadSnapshotFollowsADirectRequest()
+    {
+        Fixture f;
+        QDateTime clockAt =
+            QDateTime::fromSecsSinceEpoch(3000, Qt::UTC);
+        f.model.setClockForTest([&clockAt] { return clockAt; });
+        f.apply(readySnapshot());
+        f.model.refresh();
+        f.deliverProgress(QStringLiteral("enabled"),
+                          QStringLiteral("uploading"), 3, 10, true);
+
+        clockAt = clockAt.addSecs(30);
+        f.backup.requestProgress();
+        f.deliverProgress(QStringLiteral("enabled"), QStringLiteral("done"),
+                          7, 10, true);
+        const QDateTime acceptedAt = clockAt;
+        QVariantMap upload =
+            readinessOf(f.model).value(QStringLiteral("upload")).toMap();
+        QCOMPARE(upload.value(QStringLiteral("state")).toString(),
+                 QStringLiteral("some"));
+        QCOMPARE(upload.value(QStringLiteral("backedUp")).toLongLong(),
+                 qint64(7));
+        QCOMPARE(upload.value(QStringLiteral("total")).toLongLong(), qint64(10));
+        QCOMPARE(upload.value(QStringLiteral("observedAt")).toDateTime(),
+                 acceptedAt);
+
+        clockAt = clockAt.addSecs(30);
+        f.apply(readySnapshot());
+        upload = readinessOf(f.model).value(QStringLiteral("upload")).toMap();
+        QCOMPARE(upload.value(QStringLiteral("backedUp")).toLongLong(),
+                 qint64(7));
+        QCOMPARE(upload.value(QStringLiteral("observedAt")).toDateTime(),
+                 acceptedAt);
+
+        f.model.setAccountUserId(QStringLiteral("bob:example.org"));
+        f.backup.requestProgress();
+        f.deliverProgress(QStringLiteral("enabled"), QStringLiteral("done"),
+                          7, 10, true);
+        f.apply(readySnapshot());
+        upload = readinessOf(f.model).value(QStringLiteral("upload")).toMap();
+        QCOMPARE(upload.value(QStringLiteral("state")).toString(),
+                 QStringLiteral("unknown"));
+        QVERIFY(!upload.value(QStringLiteral("observedAt"))
+                     .toDateTime()
+                     .isValid());
+        QCOMPARE(f.client.backupActions, 0);
+        QCOMPARE(f.client.crossSigningActions, 0);
+        QCOMPARE(f.client.acknowledged, 0);
     }
 
     void readinessKeepsCachedDeviceObservationUntilANewReply()
