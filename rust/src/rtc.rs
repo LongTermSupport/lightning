@@ -233,8 +233,11 @@ pub(crate) async fn resolve_focus_hosts(
     Ok(addresses)
 }
 
-/// The foci the user's own homeserver advertises in its `.well-known`, the only
-/// source trusted to name a non-public focus. `None` when it could not be read.
+/// The transports the user's own homeserver advertises: its authenticated
+/// transports endpoint, then its public `.well-known` as the legacy fallback.
+/// These two are the only sources trusted to name a non-public focus. Until the
+/// homeserver-mediated token flow exists, only `type: "livekit"` with a
+/// `livekit_service_url` is usable. `None` when neither source could be read.
 pub(crate) async fn own_homeserver_transports(
     client: &matrix_sdk::Client,
     store_path: &std::path::Path,
@@ -818,23 +821,65 @@ mod transports_endpoint {
         Ok(Some(fallback))
     }
 
+    fn route_builder(
+        store_path: &std::path::Path,
+    ) -> Result<reqwest::ClientBuilder, String> {
+        match crate::route::client_for_builder(store_path)
+            .map_err(str::to_owned)?
+        {
+            Some(builder) => Ok(builder),
+            None => Ok(reqwest::Client::builder()
+                .user_agent(crate::USER_AGENT)
+                .min_tls_version(reqwest::tls::Version::TLS_1_2)),
+        }
+    }
+
     /// The SDK client follows any redirect, so an on-path http hop could
     /// inject foci; this one refuses every non-https hop. It honours the
     /// account's proxy route exactly as the SDK client does.
     pub(super) fn http_client(
         store_path: &std::path::Path,
     ) -> Result<reqwest::Client, String> {
-        let builder = match crate::route::client_for_builder(store_path)
-            .map_err(str::to_owned)?
-        {
-            Some(builder) => builder,
-            None => reqwest::Client::builder()
-                .user_agent(crate::USER_AGENT)
-                .min_tls_version(reqwest::tls::Version::TLS_1_2),
-        };
-        builder
+        route_builder(store_path)?
             .https_only(true)
             .redirect(reqwest::redirect::Policy::limited(5))
+            .build()
+            .map_err(|_| "invalid_request".to_owned())
+    }
+
+    pub(super) fn redirect_stays_on_homeserver_origin(
+        initial: &url::Url,
+        next: &url::Url,
+    ) -> bool {
+        next.scheme() == "https"
+            && initial.scheme() == "https"
+            && initial.origin() == next.origin()
+    }
+
+    pub(super) fn endpoint_redirect_policy() -> reqwest::redirect::Policy {
+        reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.stop();
+            }
+            let Some(initial) = attempt.previous().first() else {
+                return attempt.stop();
+            };
+            if redirect_stays_on_homeserver_origin(initial, attempt.url()) {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        })
+    }
+
+    /// The endpoint answer configures every call, so it may only move between
+    /// paths on the authenticated homeserver's https origin.
+    pub(super) fn endpoint_http_client(
+        store_path: &std::path::Path,
+    ) -> Result<reqwest::Client, String> {
+        route_builder(store_path)?
+            .https_only(true)
+            .redirect(endpoint_redirect_policy())
             .build()
             .map_err(|_| "invalid_request".to_owned())
     }
@@ -849,10 +894,11 @@ mod transports_endpoint {
         if let Some(fallback) = fallback {
             well_known.push(fallback);
         }
+        let endpoint_http = endpoint_http_client(store_path)?;
         let well_known_http = http_client(store_path)?;
         discover(
             client,
-            client.http_client(),
+            &endpoint_http,
             &well_known_http,
             &well_known,
             timeout,
@@ -5626,24 +5672,39 @@ mod tests {
          "livekit_service_url":"https://livekit.smetonis.net/livekit/jwt"}]}"#;
     const SFU_URL_ONLY_TRANSPORT: &str = r#"{"transports":[
         {"type":"m.livekit","url":"wss://livekit.smetonis.net/livekit/sfu"}]}"#;
+    const ATTACKER_TRANSPORT: &str = r#"{"transports":[
+        {"type":"livekit","livekit_service_url":"https://attacker.example.org"}]}"#;
 
-    #[derive(Clone, Copy)]
+    #[derive(Clone)]
     struct Reply {
         status: u16,
         body: &'static str,
+        location: Option<String>,
     }
 
     impl Reply {
         fn ok(body: &'static str) -> Self {
-            Self { status: 200, body }
+            Self { status: 200, body, location: None }
         }
 
         fn not_found() -> Self {
-            Self { status: 404, body: r#"{"errcode":"M_UNRECOGNIZED"}"# }
+            Self {
+                status: 404,
+                body: r#"{"errcode":"M_UNRECOGNIZED"}"#,
+                location: None,
+            }
         }
 
         fn unrecognized() -> Self {
-            Self { status: 400, body: r#"{"errcode":"M_UNRECOGNIZED"}"# }
+            Self {
+                status: 400,
+                body: r#"{"errcode":"M_UNRECOGNIZED"}"#,
+                location: None,
+            }
+        }
+
+        fn redirect(location: String) -> Self {
+            Self { status: 302, body: "", location: Some(location) }
         }
     }
 
@@ -5689,11 +5750,16 @@ mod tests {
                     let reply = routes
                         .iter()
                         .find(|(route, _)| route.as_str() == path)
-                        .map(|(_, reply)| *reply)
+                        .map(|(_, reply)| reply.clone())
                         .unwrap_or(Reply::not_found());
+                    let location = reply
+                        .location
+                        .as_deref()
+                        .map(|location| format!("Location: {location}\r\n"))
+                        .unwrap_or_default();
                     let _ = stream.write_all(
                         format!(
-                            "HTTP/1.1 {} X\r\nContent-Type: application/json\r\n\
+                            "HTTP/1.1 {} X\r\n{location}Content-Type: application/json\r\n\
                              Connection: close\r\nContent-Length: {}\r\n\r\n{}",
                             reply.status,
                             reply.body.len(),
@@ -5739,23 +5805,35 @@ mod tests {
         client
     }
 
-    async fn discover_with(
-        server: &DiscoveryServer,
-    ) -> Result<super::transports_endpoint::Answer, String> {
-        let client = discovery_client(server).await;
-        let http = reqwest::Client::builder()
+    fn plain_http_client() -> reqwest::Client {
+        reqwest::Client::builder()
             .no_proxy()
             .build()
-            .expect("http");
+            .expect("http")
+    }
+
+    async fn discover_with_clients(
+        server: &DiscoveryServer,
+        endpoint_http: &reqwest::Client,
+    ) -> Result<super::transports_endpoint::Answer, String> {
+        let client = discovery_client(server).await;
+        let well_known_http = plain_http_client();
         let urls = vec![format!("{}{}", server.base, WELL_KNOWN_PATH)];
         super::transports_endpoint::discover(
             &client,
-            &http,
-            &http,
+            endpoint_http,
+            &well_known_http,
             &urls,
             std::time::Duration::from_secs(2),
         )
         .await
+    }
+
+    async fn discover_with(
+        server: &DiscoveryServer,
+    ) -> Result<super::transports_endpoint::Answer, String> {
+        let http = plain_http_client();
+        discover_with_clients(server, &http).await
     }
 
     fn found_transports(answer: &super::transports_endpoint::Answer) -> usize {
@@ -5786,14 +5864,9 @@ mod tests {
             (STABLE_TRANSPORTS_PATH, Reply::ok(STABLE_TRANSPORT)),
             (UNSTABLE_TRANSPORTS_PATH, Reply::not_found()),
         ]);
-        let client = discovery_client(&server).await;
-        let answer = super::transports_endpoint::get(
-            &client,
-            std::path::Path::new(""),
-            std::time::Duration::from_secs(2),
-        )
-        .await
-        .expect("the stable endpoint answered");
+        let answer = discover_with(&server)
+            .await
+            .expect("the stable endpoint answered");
         assert_eq!(found_transports(&answer), 1);
         let stable = head_for(&server, STABLE_TRANSPORTS_PATH);
         assert!(!stable.is_empty(), "the stable path must be requested");
@@ -5810,14 +5883,9 @@ mod tests {
             (STABLE_TRANSPORTS_PATH, Reply::not_found()),
             (UNSTABLE_TRANSPORTS_PATH, Reply::ok(UNSTABLE_TRANSPORT)),
         ]);
-        let client = discovery_client(&server).await;
-        let answer = super::transports_endpoint::get(
-            &client,
-            std::path::Path::new(""),
-            std::time::Duration::from_secs(2),
-        )
-        .await
-        .expect("the unstable endpoint answered");
+        let answer = discover_with(&server)
+            .await
+            .expect("the unstable endpoint answered");
         assert_eq!(found_transports(&answer), 1);
         for path in [STABLE_TRANSPORTS_PATH, UNSTABLE_TRANSPORTS_PATH] {
             let head = head_for(&server, path);
@@ -5843,6 +5911,66 @@ mod tests {
         assert!(!head_for(&server, STABLE_TRANSPORTS_PATH).is_empty());
         assert!(head_for(&server, WELL_KNOWN_PATH).is_empty(),
                 "a non-empty endpoint answer must not be overridden");
+    }
+
+    #[test]
+    fn transport_discovery_redirects_stay_on_the_homeserver_https_origin() {
+        use super::transports_endpoint::redirect_stays_on_homeserver_origin as allowed;
+        let url = |value: &str| url::Url::parse(value).expect("url");
+        let initial = url(
+            "https://matrix.example.org/_matrix/client/v1/rtc/transports",
+        );
+        assert!(allowed(
+            &initial,
+            &url(
+                "https://matrix.example.org/_matrix/client/unstable/org.matrix.msc4143/rtc/transports"
+            )
+        ));
+        assert!(!allowed(&initial, &url("http://matrix.example.org/rtc")));
+        assert!(!allowed(&initial, &url("https://evil.example.org/rtc")));
+        assert!(!allowed(&initial, &url("https://matrix.example.org:8448/rtc")));
+        assert!(!allowed(&initial, &url("https://matrix.example.org.evil/rtc")));
+    }
+
+    #[tokio::test]
+    async fn transport_discovery_cross_origin_redirect_cannot_supply_a_focus() {
+        let attacker = discovery_server(vec![
+            ("/evil", Reply::ok(ATTACKER_TRANSPORT)),
+        ]);
+        let homeserver = discovery_server(vec![
+            (
+                STABLE_TRANSPORTS_PATH,
+                Reply::redirect(format!("{}/evil", attacker.base)),
+            ),
+            (UNSTABLE_TRANSPORTS_PATH, Reply::not_found()),
+            (WELL_KNOWN_PATH, Reply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let endpoint_http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(super::transports_endpoint::endpoint_redirect_policy())
+            .build()
+            .expect("endpoint client");
+        let answer = discover_with_clients(&homeserver, &endpoint_http)
+            .await
+            .expect("the well-known answered");
+        let found: Vec<LivekitTransport> = answer
+            .transports
+            .iter()
+            .filter_map(parse_transport)
+            .collect();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].service_url, "https://sfu.example.org");
+        assert!(!head_for(&homeserver, STABLE_TRANSPORTS_PATH).is_empty());
+        assert!(!head_for(&homeserver, WELL_KNOWN_PATH).is_empty());
+        assert!(
+            attacker.seen.lock().unwrap().is_empty(),
+            "a cross-origin redirect must not be followed"
+        );
+        assert!(
+            !found.iter().any(|transport| transport.service_url
+                == "https://attacker.example.org"),
+            "a redirected response supplied a focus"
+        );
     }
 
     #[tokio::test]

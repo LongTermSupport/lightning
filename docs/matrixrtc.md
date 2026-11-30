@@ -127,29 +127,32 @@ and not here.
 
 **Except a focus the user's OWN homeserver advertises (issue #64).** The guard
 exists because another participant picks the focus. When a resolved address
-is non-public, the `/sfu/get` step re-reads the account's own
-`.well-known/matrix/client` foci; if the service URL is one of them, addresses
-of class `private`, `cgnat` or `ula` are accepted (split-horizon, a LAN or
-Tailscale deployment), and so is the LiveKit URL returned by a service that
-was itself accepted this way (a publicly resolving service gets no allowance
-for a LAN LiveKit host). Loopback, link-local (including 169.254.169.254) and
-every other class stay refused even there, and so do local-only names and
-private IP literals, which never pass discovery. ULA and CGNAT do include two
-cloud metadata endpoints (fd00:ec2::254, 100.100.100.200), reachable only
-through a name the own server advertises. That
-server already holds the user's access token, so trusting its choice of SFU
-grants it nothing new; a focus seen only in other members' memberships gets no
-exception.
+is non-public, the `/sfu/get` step re-reads the account's own homeserver
+transports (`own_homeserver_transports`: the authenticated endpoint first,
+the public `.well-known` as legacy fallback); if the service URL is one of
+them, addresses of class `private`, `cgnat` or `ula` are accepted
+(split-horizon, a LAN or Tailscale deployment), and so is the LiveKit URL
+returned by a service that was itself accepted this way (a publicly resolving
+service gets no allowance for a LAN LiveKit host). Loopback, link-local
+(including 169.254.169.254) and every other class stay refused even there, and
+so do local-only names and private IP literals, which never pass discovery.
+ULA and CGNAT do include two cloud metadata endpoints (fd00:ec2::254,
+100.100.100.200), reachable only through a name the own server advertises.
+That server already holds the user's access token, so trusting its choice of
+SFU grants it nothing new; a focus seen only in other members' memberships
+gets no exception.
 
 The refusal is reported by its own category at both steps — `/sfu/get` used to
 collapse it into `invalid_transport` — and the address is logged only by CLASS
 (`sfu focus address refused stage= category= addressClass=
 lanAllowance=`), never the address. `lanAllowance` is `applied` when the host
-was judged under the own-homeserver allowance, `not_advertised` when the
-well-known was read and does not name it, `unknown` when the well-known could
-not be read, and `not_applied` at the signal step for a focus that resolved
-publicly at `/sfu/get`. The well-known itself is fetched by a client that
-refuses any non-https redirect hop and honours the account's proxy route.
+was judged under the own-homeserver allowance, `not_advertised` when the own
+homeserver's transports were read and do not name it, `unknown` when they
+could not be read, and `not_applied` at the signal step for a focus that
+resolved publicly at `/sfu/get`. The well-known is fetched by a client that
+refuses any non-https redirect hop and honours the account's proxy route; the
+authenticated endpoint uses the same route with the SDK token and an
+origin-locked redirect policy.
 A NAT64 `64:ff9b::/96`
 address is judged by the IPv4 address it embeds, so an IPv6-only network with
 DNS64 reaches a public focus; the local-use `64:ff9b:1::/48` is refused.
@@ -180,6 +183,8 @@ element-call's own:
    answering `rtc_transports`. A usable entry wins: `type: "livekit"` with a
    `livekit_service_url` (the JWT service). An entry with only a `url`, such as
    `m.livekit` naming the SFU websocket, cannot mint a token and is skipped.
+   That legacy `livekit` / `livekit_service_url` shape remains the
+   compatibility requirement until homeserver-mediated token minting exists.
 2. Otherwise the account's own server's `.well-known/matrix/client`
    `org.matrix.msc4143.rtc_foci` (or `m.rtc_foci`), fetched without a token.
    This is also the fallback when the endpoint offers no usable entry, so
@@ -197,14 +202,21 @@ Only `type: "livekit"` transports are understood, and a transport URL must be
 carries call authorization. Unknown transport types are skipped rather than
 guessed at.
 
-The endpoint is called over the SDK's own HTTP client
-(`Client::http_client()`), because ruma-client-api 0.24 has no MSC4143
-endpoint and defining one requires ruma's endpoint macros, which need `ruma`
-as a *direct* dependency. Same trade `banner.rs` already made for MSC4133.
-The access token is read from the SDK, used for those requests, and never
-logged, stored, enqueued, or returned. The public well-known is fetched by a
-separate https-only client that refuses any non-https redirect hop and sends
-no token.
+The endpoint is called with the SDK's access token over a client built from
+the account's proxy route (`crate::route::client_for_builder`), because
+ruma-client-api 0.24 has no MSC4143 endpoint and defining one requires ruma's
+endpoint macros, which need `ruma` as a *direct* dependency. Same trade
+`banner.rs` already made for MSC4133. The access token is read from the SDK,
+used for those requests, and never logged, stored, enqueued, or returned.
+Redirects are followed only while they stay on the same https origin, so
+another origin or an `http` downgrade cannot supply transports. The public
+well-known is fetched by a separate https-only client that refuses any
+non-https redirect hop and sends no token.
+
+The two homeserver-owned sources — the authenticated endpoint and its public
+well-known — are the only ones trusted to name non-public infrastructure (the
+LAN allowance above). A focus seen only in other members' memberships gets no
+such allowance.
 
 ### "No calling here" and "we could not check" are different facts
 
