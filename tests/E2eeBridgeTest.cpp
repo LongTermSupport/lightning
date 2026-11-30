@@ -220,7 +220,7 @@ private Q_SLOTS:
         });
         QVERIFY(crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")));
 
-        crypto.clearOwnDeviceTrust();
+        crypto.retireOwnDeviceTrust();
         QVERIFY(!crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")));
         crypto.applyOwnDeviceTrustList(true, QVariantList{
             trustRow(QStringLiteral("CROSS"), false, true, false, true, false),
@@ -233,6 +233,27 @@ private Q_SLOTS:
             trustRow(QStringLiteral("CROSS"), false, true, false, true, false),
         });
         QVERIFY(crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")));
+    }
+
+    void aLateAnswerCannotSettleAReplacementRequest()
+    {
+        CryptoManager crypto;
+        QVERIFY2(crypto.noteOwnDeviceTrustListRequest(),
+                 "request A must be issued");
+        crypto.clearOwnDeviceTrust();
+        QVERIFY2(!crypto.noteOwnDeviceTrustListRequest(),
+                 "request B must wait until the retired A answer drains");
+        QVERIFY2(crypto.applyOwnDeviceTrustList(true, QVariantList{
+                     trustRow(QStringLiteral("CROSS"), false, true, false, true,
+                              false),
+                 }),
+                 "draining A must release the queued B");
+        QVERIFY2(!crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")),
+                 "a late affirmative A must not grant eligibility");
+        QVERIFY(!crypto.applyOwnDeviceTrustList(false, QVariantList{}));
+        QVERIFY(!crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")));
+        QVERIFY2(crypto.noteOwnDeviceTrustListRequest(),
+                 "B's failure must settle the current request");
     }
 
     void anUnrequestedListGrantsNothing()

@@ -2871,7 +2871,7 @@ true, ringSeconds, acceptOffered,
                 m_ownDeviceKeyTimer.start();
             // Start a fresh crypto epoch for the new session, then capture it
             // at dispatch so a logout before the answer arrives rejects it.
-            m_crypto->clearOwnDeviceTrust();
+            m_crypto->retireOwnDeviceTrust();
             m_cryptoHealth->resetForNewGeneration();
             m_cryptoQueryGeneration = m_cryptoHealth->generation();
             rust->queryCryptoHealth();
@@ -2917,8 +2917,9 @@ true, ringSeconds, acceptOffered,
             Q_EMIT sessionDevicesChanged();
         });
         connect(rust, &RustSdkMatrixClient::deviceListUpdated,
-                this, [this](bool ok, const QVariantList &devices) {
-            m_crypto->applyOwnDeviceTrustList(ok, devices);
+                this, [this, rust](bool ok, const QVariantList &devices) {
+            const bool issueQueued =
+                m_crypto->applyOwnDeviceTrustList(ok, devices);
             QVariantList sorted = devices;
             std::sort(sorted.begin(), sorted.end(),
                       [](const QVariant &a, const QVariant &b) {
@@ -2935,6 +2936,12 @@ true, ringSeconds, acceptOffered,
             m_sessionDevicesLoading = false;
             m_sessionDevicesFailed = !ok;
             Q_EMIT sessionDevicesChanged();
+            if (issueQueued) {
+                m_sessionDevicesLoading = true;
+                m_sessionDevicesFailed = false;
+                Q_EMIT sessionDevicesChanged();
+                rust->requestDeviceList();
+            }
         });
         connect(rust, &MatrixClient::deviceRenamed, this,
                 [this](quint64 opId, bool ok, const QString &category) {
@@ -3005,7 +3012,7 @@ true, ringSeconds, acceptOffered,
             m_sessionDeviceId.clear();
             m_ownIdentityAvailable = false;
             m_crossSigningAvailable = false;
-            m_crypto->clearOwnDeviceTrust();
+            m_crypto->retireOwnDeviceTrust();
             m_ownDeviceKeyTimer.stop();
             const bool wasBroken = m_ownDeviceKeyWatch.broken();
             m_ownDeviceKeyWatch.reset();
@@ -6350,10 +6357,11 @@ void AppController::refreshSessionDevices()
 #ifdef ENABLE_RUST_SDK_BACKEND
     if (m_backend == RustBackend && m_client) {
         if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get())) {
+            if (!m_crypto->noteOwnDeviceTrustListRequest())
+                return;
             m_sessionDevicesLoading = true;
             m_sessionDevicesFailed = false;
             Q_EMIT sessionDevicesChanged();
-            m_crypto->noteOwnDeviceTrustListRequest();
             rust->requestDeviceList();
             return;
         }
@@ -7321,7 +7329,7 @@ void AppController::clearCrossAccountCaches()
     m_sessionDevicesLoading = false;
     m_sessionDevicesFailed = false;
     Q_EMIT sessionDevicesChanged();
-    m_crypto->clearOwnDeviceTrust();
+    m_crypto->retireOwnDeviceTrust();
     retireOwnDisplayNameWrite();
     retireOwnAvatarWrite();
     m_verificationFlowId.clear();

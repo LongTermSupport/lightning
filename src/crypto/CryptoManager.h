@@ -44,12 +44,19 @@ public:
     // `trusted` flag; Rust rechecks before each control message.
     Q_INVOKABLE bool isOwnDeviceHandoffEligible(const QString &deviceId) const;
 
-    // Arms the cache for the next SDK device-list answer. Retirement or an
-    // identity change disarms it, so a late answer from the old session cannot
-    // grant eligibility.
-    void noteOwnDeviceTrustListRequest();
-    void applyOwnDeviceTrustList(bool ok, const QVariantList &devices);
+    // Arms the cache for the next SDK device-list answer. Returns false when a
+    // retired answer is still outstanding: the request is queued and issued
+    // only after that answer drains, so it can never settle the replacement.
+    bool noteOwnDeviceTrustListRequest();
+    // Settles the one outstanding request. Returns true when a queued request
+    // is now current and must be sent.
+    bool applyOwnDeviceTrustList(bool ok, const QVariantList &devices);
+    // Identity or device change: drop trust but keep the outstanding request,
+    // so its late answer is drained and cannot settle a replacement.
     void clearOwnDeviceTrust();
+    // Account retirement: drop trust and the outstanding request; the bridge
+    // lifecycle rejects any late answer from the old session.
+    void retireOwnDeviceTrust();
 
 Q_SIGNALS:
     void backendChanged();
@@ -58,5 +65,7 @@ private:
     QString m_backendName;
     QSet<QString> m_handoffEligibleDevices;
     quint64 m_trustGeneration = 1;
-    quint64 m_pendingListGeneration = 0;
+    quint64 m_requestGeneration = 0;
+    bool m_requestInFlight = false;
+    bool m_queuedRequest = false;
 };
