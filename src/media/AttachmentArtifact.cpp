@@ -8,7 +8,6 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
-#include <QFileInfo>
 #include <QLoggingCategory>
 #include <QMutexLocker>
 #include <QPointer>
@@ -104,8 +103,7 @@ QString AttachmentArtifactStore::beginFromFile(const QString &path,
     entry.mime = mime;
     entry.nextRevision = 2;
     m_entries.insert(id, entry);
-    enqueueJob(id, 1, path, {},
-               qMax<qint64>(0, QFileInfo(path).size()), m_generation);
+    enqueueJob(id, 1, path, {}, 0, m_generation);
     return id;
 }
 
@@ -144,8 +142,7 @@ quint64 AttachmentArtifactStore::newRevisionFromFile(const QString &id,
         || m_liveTasks.size() >= kMaxPendingCopies)
         return 0;
     const quint64 revision = it.value().nextRevision++;
-    enqueueJob(id, revision, path, {},
-               qMax<qint64>(0, QFileInfo(path).size()), m_generation);
+    enqueueJob(id, revision, path, {}, 0, m_generation);
     return revision;
 }
 
@@ -312,7 +309,7 @@ void AttachmentArtifactStore::onCopyFinished(
         return;
     }
     auto it = m_entries.find(id);
-    if (it == m_entries.end()) {
+    if (it == m_entries.end() || it.value().released) {
         removeOwned();
         return;
     }
@@ -370,15 +367,22 @@ void AttachmentArtifactWorker::copy(const AttachmentArtifactJob &job)
     QIODevice *input = nullptr;
     bool ok = false;
     bool abandoned = false;
+    bool fileSource = !job.sourcePath.isEmpty();
     QString category;
     QByteArray digest;
     qint64 copied = 0;
-    if (!job.sourcePath.isEmpty()) {
+    qint64 expectedSize = job.expectedSize;
+    if (fileSource) {
         source.setFileName(job.sourcePath);
-        if (!source.open(QIODevice::ReadOnly))
+        if (!source.open(QIODevice::ReadOnly)) {
             category = QStringLiteral("unreadable");
-        else
-            input = &source;
+        } else {
+            expectedSize = source.size();
+            if (expectedSize < 0)
+                category = QStringLiteral("unreadable");
+            else
+                input = &source;
+        }
     } else {
         buffer.setData(job.bytes);
         if (!buffer.open(QIODevice::ReadOnly))
@@ -394,7 +398,7 @@ void AttachmentArtifactWorker::copy(const AttachmentArtifactJob &job)
         } else {
             QCryptographicHash hash(QCryptographicHash::Sha256);
             const qint64 shortAfter = shortReadAfter();
-            while (copied < job.expectedSize) {
+            while (copied < expectedSize) {
                 if (cancelled(job.serial)) {
                     abandoned = true;
                     break;
@@ -405,7 +409,7 @@ void AttachmentArtifactWorker::copy(const AttachmentArtifactJob &job)
                 }
                 const qint64 want = std::min(
                     AttachmentArtifactStore::kChunkBytes,
-                    job.expectedSize - copied);
+                    expectedSize - copied);
                 const QByteArray chunk = input->read(want);
                 if (chunk.size() != want) {
                     category = QStringLiteral("short-read");
@@ -418,6 +422,10 @@ void AttachmentArtifactWorker::copy(const AttachmentArtifactJob &job)
                 hash.addData(chunk);
                 copied += chunk.size();
                 runChunkHook(chunk.size());
+            }
+            if (!abandoned && category.isEmpty() && fileSource
+                && !input->read(1).isEmpty()) {
+                category = QStringLiteral("source-changed");
             }
             if (!abandoned && category.isEmpty() && file.commit()) {
                 ok = true;
