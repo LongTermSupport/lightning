@@ -571,9 +571,10 @@ Window {
         QVERIFY2(button.contains(
                      QStringLiteral("app.moderation.roomReportSupported")),
                  qPrintable(button));
-        QVERIFY2(button.contains(
+        const QString action = qml.mid(at, 220);
+        QVERIFY2(action.contains(
                      QStringLiteral("app.moderation.beginRoomReport(")),
-                 qPrintable(button));
+                 qPrintable(action));
     }
 };
 
