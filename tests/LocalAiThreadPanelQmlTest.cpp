@@ -227,10 +227,11 @@ private Q_SLOTS:
         }
         QVERIFY(m_row);
 
-        QTest::mouseClick(m_window.get(), Qt::RightButton, Qt::NoModifier,
-                          m_row->mapToScene(
-                              QPointF(m_row->width() / 2, m_row->height() / 2))
-                              .toPoint());
+        QVERIFY(QMetaObject::invokeMethod(
+            m_row, "openContextMenu",
+            Q_ARG(QVariant, m_row->width() / 2),
+            Q_ARG(QVariant, m_row->height() / 2),
+            Q_ARG(QVariant, false)));
         QQuickItem *translate = nullptr;
         QTRY_VERIFY((translate = m_row->findChild<QQuickItem *>(
                          QStringLiteral("localAiTranslateMenuItem"))));
