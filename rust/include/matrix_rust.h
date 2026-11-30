@@ -2110,6 +2110,15 @@ char *mx_rust_rtc_read_hands(void *client,
  * crash removes the membership instead of leaving a phantom participant
  * until `expires`. An empty delay_id in the answer means the server has no
  * MSC4140 and cleanup falls back to `expires` alone.
+ *
+ * protocol is "legacy3401" (or "") for the active legacy lane; "stable4143"
+ * is refused with category unsupported_protocol because the stable writer is
+ * not implemented. fresh_session skips inheriting the previous created_ts,
+ * so the server assigns this device a new membership instance; a plain
+ * refresh is refused while that repair is in flight, and a leave supersedes
+ * it. An unjoined room is a known-session refusal queued with category
+ * not_joined. The answer always carries op_id, lifecycle, ok, category and
+ * indeterminate.
  * Answers: rtc_membership_published / rtc_membership_retracted /
  * rtc_delayed_updated. */
 char *mx_rust_rtc_publish_membership(void *client,
@@ -2117,6 +2126,8 @@ char *mx_rust_rtc_publish_membership(void *client,
                                      const char *focus_url_or_empty,
                                      const char *intent,
                                      bool multi_sfu,
+                                     bool fresh_session,
+                                     const char *protocol,
                                      unsigned long long op_id);
 char *mx_rust_rtc_restart_delayed_leave(void *client,
                                         const char *delay_id,
