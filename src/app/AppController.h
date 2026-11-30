@@ -1229,6 +1229,7 @@ private:
     int noticePreviewFor(const QString &roomId) const;
     void applyFocusedPaneGlobals();
     void applyRoomGlobals(const QString &roomId);
+    void syncFocusedPaneFlags();
     void onFocusedPaneChanged();
     ConversationPane *createExtraPane(const QString &paneId);
     void wireExtraPane(ConversationPane *pane);

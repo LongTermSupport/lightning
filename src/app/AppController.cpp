@@ -4790,19 +4790,25 @@ void AppController::applyFocusedPaneGlobals()
     const QString roomId = pane->roomId();
     if (m_currentRoomId == roomId)
         return;
-    if (m_panes) {
-        const bool atLatest = m_panes->paneAtLatest(pane->paneId());
-        if (m_activeRoomAtLatest != atLatest) {
-            m_activeRoomAtLatest = atLatest;
-            Q_EMIT activeRoomAtLatestChanged();
-        }
-        const bool hydrating = m_panes->paneHydrating(pane->paneId());
-        if (m_activeRoomHydrating != hydrating) {
-            m_activeRoomHydrating = hydrating;
-            Q_EMIT activeRoomHydratingChanged();
-        }
-    }
+    syncFocusedPaneFlags();
     applyRoomGlobals(roomId);
+}
+
+void AppController::syncFocusedPaneFlags()
+{
+    ConversationPane *pane = focusedPane();
+    if (!pane || !m_panes)
+        return;
+    const bool atLatest = m_panes->paneAtLatest(pane->paneId());
+    if (m_activeRoomAtLatest != atLatest) {
+        m_activeRoomAtLatest = atLatest;
+        Q_EMIT activeRoomAtLatestChanged();
+    }
+    const bool hydrating = m_panes->paneHydrating(pane->paneId());
+    if (m_activeRoomHydrating != hydrating) {
+        m_activeRoomHydrating = hydrating;
+        Q_EMIT activeRoomHydratingChanged();
+    }
 }
 
 void AppController::applyRoomGlobals(const QString &roomId)
@@ -4885,18 +4891,7 @@ void AppController::onFocusedPaneChanged()
     m_lastFocusedPane = pane;
     if (m_workspaceLoading)
         return;
-    if (pane && m_panes) {
-        const bool atLatest = m_panes->paneAtLatest(pane->paneId());
-        if (m_activeRoomAtLatest != atLatest) {
-            m_activeRoomAtLatest = atLatest;
-            Q_EMIT activeRoomAtLatestChanged();
-        }
-        const bool hydrating = m_panes->paneHydrating(pane->paneId());
-        if (m_activeRoomHydrating != hydrating) {
-            m_activeRoomHydrating = hydrating;
-            Q_EMIT activeRoomHydratingChanged();
-        }
-    }
+    syncFocusedPaneFlags();
     applyFocusedPaneGlobals();
 #ifdef ENABLE_RUST_SDK_BACKEND
     if (m_backend == RustBackend && m_currentScreen == MainScreen && m_panes
@@ -4935,6 +4930,7 @@ void AppController::setCurrentRoomId(const QString &roomId)
             if (changed)
                 m_currentRoomId = roomId;
             m_workspaces->retargetFocused(roomId);
+            syncFocusedPaneFlags();
             applyRoomGlobals(roomId);
         } else {
             applyFocusedPaneGlobals();
