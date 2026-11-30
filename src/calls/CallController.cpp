@@ -1066,7 +1066,8 @@ void CallController::onMembershipRefreshTimeout()
 void CallController::onRoomMembersReceived(quint64 opId, const QString &roomId,
                                            const QVariantMap &snapshot)
 {
-    if (m_pendingAnswer.active && roomId == m_answerRoom
+    const QString rosterRoom = roomId;
+    if (m_pendingAnswer.active && rosterRoom == m_answerRoom
         && (m_answerOp == 0 || opId == m_answerOp)) {
         MembershipSnapshot parsed;
         const RosterAnswer answer = readRoster(snapshot, parsed);
@@ -1081,21 +1082,11 @@ void CallController::onRoomMembersReceived(quint64 opId, const QString &roomId,
         if (answer == RosterAnswer::Complete)
             m_membership = parsed;
         const bool current = answer == RosterAnswer::Complete
-            && m_session.roomId == roomId
+            && m_session.roomId == rosterRoom
             && !answerCallId.isEmpty()
             && m_session.callId == answerCallId
             && rosterIsExactlyTwo(m_session.senderId);
         if (!current) {
-            qCWarning(lcCalls) << "answer roster rejected"
-                               << "room" << roomId
-                               << "call" << m_session.callId
-                               << "answerCall" << answerCallId
-                               << "own" << ownUserId()
-                               << "sender" << m_session.senderId
-                               << "joined" << QStringList(parsed.joined.begin(),
-                                                          parsed.joined.end())
-                               << "count" << parsed.joinedCount
-                               << "result" << static_cast<int>(answer);
             m_lastRefusal = QStringLiteral("membership_not_two");
             endSession(EndReason::SessionLost);
             return;
@@ -1103,7 +1094,7 @@ void CallController::onRoomMembersReceived(quint64 opId, const QString &roomId,
         beginAnswer(camera);
         return;
     }
-    if (roomId != m_membershipRoom)
+    if (rosterRoom != m_membershipRoom)
         return;
     if (m_membershipOp != 0 && opId != m_membershipOp)
         return;
@@ -1112,7 +1103,7 @@ void CallController::onRoomMembersReceived(quint64 opId, const QString &roomId,
         return;
     m_membership = parsed;
     if (!m_pendingInvite.active
-        || m_pendingInvite.signal.roomId != roomId)
+        || m_pendingInvite.signal.roomId != rosterRoom)
         return;
     const CallSignal signal = m_pendingInvite.signal;
     const qint64 deadline = m_pendingInvite.deadlineMs;
