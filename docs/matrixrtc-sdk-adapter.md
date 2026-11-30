@@ -277,10 +277,11 @@ processor, the room accessor and task, plus the ruma wire types and the
 matrix-sdk/matrix-sdk-ui feature plumbing. Lightning vendors only the
 matrix-sdk facade; matrix-sdk-base, matrix-sdk-ui, ruma-client-api and
 ruma-events are registry crates. The downport would therefore add path patches
-for at least `matrix-sdk-base`, `ruma-client-api` and `ruma-events`, duplicate
-the base response processor and the pending redecryptor, and then be discarded
-at the 0.20 upgrade. That is not the narrow vendor patch the calls spec asks
-for, and it moves crypto-adjacent response handling into an unreviewed copy.
+for at least `matrix-sdk-base`, `ruma-client-api` and `ruma-events`, and copy
+the base response processor and pending redecryptor into the tree, then be
+discarded at the 0.20 upgrade. That is not the narrow vendor patch the calls
+spec asks for, and it moves crypto-adjacent response handling into an
+unreviewed copy.
 
 **Raw wire shim inside `matrix-sdk/src/sliding_sync`.** A wrapper request could
 re-serialize the v5 body to add the extension and a wrapper response could
@@ -298,7 +299,8 @@ needed beyond that.
 ## Packaging consequences
 
 None in this record: `rust/Cargo.lock`, `cargo-sources.json`, the Flatpak
-manifest, `packaging-ci/` and `rust/patched/README.md` are unchanged.
+manifest and `packaging-ci/` are unchanged. `rust/patched/README.md` only gains
+the note that MSC4354/MSC4480 is not patched into the 0.18 vendor.
 
 For the approved 0.20 upgrade:
 
@@ -312,8 +314,8 @@ For the approved 0.20 upgrade:
 * Rebase or drop `rust/patched/matrix-sdk-0.18.0-lightning`: update
   `rust/patched/README.md`, `rust/Cargo.toml`'s `[patch.crates-io]` entry and
   the version-specific reasons in `packaging-ci/advisories/triage.toml`.
-* Re-run the Flathub offline build path; path crates are not in
-  `cargo-sources.json` and a new registry version is.
+* Re-run the Flathub offline build path; a new registry version must appear in
+  the regenerated `cargo-sources.json`, while path crates do not.
 
 For a rejected 0.18 downport the lock would gain path entries for
 `matrix-sdk-base` and the ruma crates, which are currently registry crates in
