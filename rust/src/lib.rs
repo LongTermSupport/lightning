@@ -15384,7 +15384,7 @@ pub(crate) fn release_consumed_terminal(queue: &EventQueueRef, event: &str) {
     let Some(op) = event_op_id(&value) else { return };
     if let Ok(mut lane) = lane.lock() {
         lane.consumed(op);
-    }
+    };
 }
 
 pub(crate) fn sync_trace_stamp_ms() -> Option<u64> {
