@@ -51,6 +51,7 @@ public:
     static constexpr int kMaxJobs = 1000;
     static constexpr int kSchemaVersion = 1;
     static constexpr qint64 kMaxDueUtcMs = 253402300799999;
+    static constexpr qint64 kMaxStoreBytes = 4 * 1024 * 1024;
 
     MessageExpiryStore() = default;
 
@@ -61,11 +62,17 @@ public:
     ScheduleResult schedule(const ExpiryJob &job);
     bool update(const ExpiryJob &job);
     bool remove(const QString &jobId);
-    static bool removeStore(const QString &filePath);
+    static bool removeStore(const QString &accountRootDir,
+                            const QString &filePath);
 
-    // open() requires the recorded account user id and root; both must be set.
-    void setAccountUserId(const QString &userId) { m_accountUserId = userId; }
-    void setAccountRoot(const QString &accountRootDir);
+    // open() requires the recorded account user id and root; both must be set,
+    // and neither can change while the store is open.
+    bool setAccountUserId(const QString &userId);
+    bool setAccountRoot(const QString &accountRootDir);
+
+    // lastCategory is persisted only from this closed set; anything else
+    // becomes "other".
+    static QString sanitizedCategory(const QString &category);
 
     ExpiryOpenStatus openStatus() const { return m_openStatus; }
     int droppedRecords() const { return m_droppedRecords; }

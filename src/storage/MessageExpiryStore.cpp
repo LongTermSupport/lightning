@@ -1,5 +1,7 @@
 #include "storage/MessageExpiryStore.h"
 
+#include "storage/AppDataPaths.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -9,8 +11,11 @@
 #include <QJsonParseError>
 #include <QJsonValue>
 #include <QSaveFile>
+#include <QStringList>
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <utility>
 
 namespace {
@@ -19,6 +24,54 @@ const QString kStoreFile = QStringLiteral("message-expiry.json");
 bool saneTime(qint64 ms)
 {
     return ms > 0 && ms <= MessageExpiryStore::kMaxDueUtcMs;
+}
+
+bool nonEmptyId(const QString &id, QLatin1Char prefix)
+{
+    return id.size() > 1 && id.startsWith(prefix);
+}
+
+bool validAccountId(const QString &id)
+{
+    if (!id.startsWith(QLatin1Char('@')))
+        return false;
+    const qsizetype colon = id.indexOf(QLatin1Char(':'));
+    return colon > 1 && colon < id.size() - 1;
+}
+
+// JSON stores every number as a double; refuse a value that cannot be an
+// exact integer before converting it.
+bool integralNumber(const QJsonValue &value, qint64 minimum, qint64 maximum,
+                    qint64 *out)
+{
+    if (!value.isDouble())
+        return false;
+    const double number = value.toDouble();
+    if (!std::isfinite(number) || std::trunc(number) != number
+        || number < double(minimum) || number > double(maximum))
+        return false;
+    *out = qint64(number);
+    return true;
+}
+
+bool unsignedIntegralNumber(const QJsonValue &value, quint64 *out)
+{
+    constexpr double kMaxExact = 9007199254740991.0; // 2^53 - 1
+    if (!value.isDouble())
+        return false;
+    const double number = value.toDouble();
+    if (!std::isfinite(number) || std::trunc(number) != number || number < 0
+        || number > kMaxExact)
+        return false;
+    *out = quint64(number);
+    return true;
+}
+
+bool accountRootIsSafe(const QString &root)
+{
+    const QFileInfo rootInfo(root);
+    const QFileInfo parentInfo(rootInfo.dir().absolutePath());
+    return !rootInfo.isSymLink() && !parentInfo.isSymLink();
 }
 }
 
@@ -35,7 +88,7 @@ bool MessageExpiryStore::open(const QString &filePath)
 {
     close();
     m_openStatus = ExpiryOpenStatus::NotOpened;
-    if (m_accountUserId.isEmpty() || !m_enforceAccountRoot) {
+    if (!validAccountId(m_accountUserId) || !m_enforceAccountRoot) {
         m_openStatus = ExpiryOpenStatus::Unbound;
         return false;
     }
@@ -45,11 +98,15 @@ bool MessageExpiryStore::open(const QString &filePath)
     }
     const QString clean = QDir::cleanPath(filePath);
     if (clean.isEmpty() || !QDir::isAbsolutePath(clean)
-        || !pathAllowed(clean)) {
+        || !pathAllowed(clean) || !accountRootIsSafe(m_accountRoot)) {
         m_openStatus = ExpiryOpenStatus::PathRejected;
         return false;
     }
     const QFileInfo info(clean);
+    if (info.isSymLink()) {
+        m_openStatus = ExpiryOpenStatus::PathRejected;
+        return false;
+    }
     if (info.isDir()) {
         m_openStatus = ExpiryOpenStatus::Corrupt;
         return false;
@@ -65,8 +122,17 @@ bool MessageExpiryStore::open(const QString &filePath)
         m_openStatus = ExpiryOpenStatus::Corrupt;
         return false;
     }
+    if (file.size() > kMaxStoreBytes) {
+        file.close();
+        m_openStatus = ExpiryOpenStatus::Corrupt;
+        return false;
+    }
     const QByteArray bytes = file.readAll();
     file.close();
+    if (bytes.size() > kMaxStoreBytes) {
+        m_openStatus = ExpiryOpenStatus::Corrupt;
+        return false;
+    }
     QJsonParseError error{};
     const QJsonDocument document = QJsonDocument::fromJson(bytes, &error);
     if (error.error != QJsonParseError::NoError || !document.isObject()) {
@@ -75,8 +141,10 @@ bool MessageExpiryStore::open(const QString &filePath)
     }
     const QJsonObject root = document.object();
     const QJsonValue version = root.value(QStringLiteral("version"));
-    if (!version.isDouble()
-        || version.toDouble() != double(kSchemaVersion)) {
+    qint64 fileVersion = 0;
+    if (!integralNumber(version, std::numeric_limits<int>::min(),
+                        std::numeric_limits<int>::max(), &fileVersion)
+        || fileVersion != kSchemaVersion) {
         m_openStatus = ExpiryOpenStatus::UnsupportedVersion;
         return false;
     }
@@ -86,16 +154,33 @@ bool MessageExpiryStore::open(const QString &filePath)
         return false;
     }
     for (const QJsonValue &value : records.toArray()) {
+        if (!value.isObject()) {
+            ++m_droppedRecords;
+            continue;
+        }
+        const QJsonObject object = value.toObject();
+        if (object.contains(QStringLiteral("schemaVersion"))) {
+            qint64 schema = 0;
+            if (!integralNumber(object.value(QStringLiteral("schemaVersion")),
+                                std::numeric_limits<int>::min(),
+                                std::numeric_limits<int>::max(), &schema)
+                || schema != kSchemaVersion) {
+                m_jobs.clear();
+                m_openStatus = ExpiryOpenStatus::UnsupportedVersion;
+                return false;
+            }
+        }
         ExpiryJob job;
-        if (!value.isObject() || !decodeJob(value.toObject(), &job)) {
+        if (!decodeJob(object, &job)) {
             ++m_droppedRecords;
             continue;
         }
         const bool duplicate =
             std::any_of(m_jobs.cbegin(), m_jobs.cend(),
                         [&job](const ExpiryJob &existing) {
-                            return existing.roomId == job.roomId
-                                && existing.eventId == job.eventId;
+                            return existing.jobId == job.jobId
+                                || (existing.roomId == job.roomId
+                                    && existing.eventId == job.eventId);
                         });
         if (duplicate) {
             ++m_droppedRecords;
@@ -122,10 +207,27 @@ void MessageExpiryStore::close()
     m_droppedRecords = 0;
 }
 
+QString MessageExpiryStore::sanitizedCategory(const QString &category)
+{
+    static const QStringList kSupported{
+        QStringLiteral("rate_limited"), QStringLiteral("forbidden"),
+        QStringLiteral("not_found"),       QStringLiteral("network"),
+        QStringLiteral("rejected"),        QStringLiteral("timeout"),
+        QStringLiteral("already_redacted"), QStringLiteral("not_own"),
+    };
+    if (category.isEmpty())
+        return {};
+    return kSupported.contains(category) ? category
+                                        : QStringLiteral("other");
+}
+
 bool MessageExpiryStore::decodeJob(const QJsonObject &object, ExpiryJob *job) const
 {
-    if (object.value(QStringLiteral("schemaVersion")).toInt(0)
-        != kSchemaVersion)
+    qint64 schema = 0;
+    if (!integralNumber(object.value(QStringLiteral("schemaVersion")),
+                        std::numeric_limits<int>::min(),
+                        std::numeric_limits<int>::max(), &schema)
+        || schema != kSchemaVersion)
         return false;
 
     ExpiryJob decoded;
@@ -137,52 +239,55 @@ bool MessageExpiryStore::decodeJob(const QJsonObject &object, ExpiryJob *job) co
     decoded.eventId = object.value(QStringLiteral("eventId")).toString();
     decoded.threadRootId =
         object.value(QStringLiteral("threadRootId")).toString();
-    decoded.dueUtcMs =
-        qint64(object.value(QStringLiteral("dueUtcMs")).toDouble(0));
 
-    if (decoded.jobId.isEmpty() || decoded.accountUserId.isEmpty())
+    if (decoded.jobId.isEmpty() || !validAccountId(decoded.accountUserId))
         return false;
     if (!m_accountUserId.isEmpty()
         && decoded.accountUserId != m_accountUserId)
         return false;
-    if (!decoded.roomId.startsWith(QLatin1Char('!'))
-        || !decoded.eventId.startsWith(QLatin1Char('$')))
+    if (!nonEmptyId(decoded.roomId, QLatin1Char('!'))
+        || !nonEmptyId(decoded.eventId, QLatin1Char('$')))
         return false;
     if (!decoded.threadRootId.isEmpty()
-        && !decoded.threadRootId.startsWith(QLatin1Char('$')))
-        return false;
-    if (!saneTime(decoded.dueUtcMs))
+        && !nonEmptyId(decoded.threadRootId, QLatin1Char('$')))
         return false;
 
-    const int state = object.value(QStringLiteral("state")).toInt(-1);
-    if (state < int(ExpiryJob::State::Scheduled)
-        || state > int(ExpiryJob::State::OutcomeUnknown))
+    qint64 due = 0;
+    if (!integralNumber(object.value(QStringLiteral("dueUtcMs")), 1,
+                        kMaxDueUtcMs, &due))
+        return false;
+    decoded.dueUtcMs = due;
+
+    qint64 state = 0;
+    if (!integralNumber(object.value(QStringLiteral("state")),
+                        int(ExpiryJob::State::Scheduled),
+                        int(ExpiryJob::State::OutcomeUnknown), &state))
         return false;
     decoded.state = static_cast<ExpiryJob::State>(state);
-    decoded.nextRetryUtcMs =
-        qint64(object.value(QStringLiteral("nextRetryUtcMs")).toDouble(0));
-    if (decoded.nextRetryUtcMs < 0
-        || decoded.nextRetryUtcMs > kMaxDueUtcMs)
+
+    qint64 nextRetry = 0;
+    if (!integralNumber(object.value(QStringLiteral("nextRetryUtcMs")), 0,
+                        kMaxDueUtcMs, &nextRetry))
         return false;
-    decoded.attempts = object.value(QStringLiteral("attempts")).toInt(0);
-    if (decoded.attempts < 0)
+    decoded.nextRetryUtcMs = nextRetry;
+
+    qint64 attempts = 0;
+    if (!integralNumber(object.value(QStringLiteral("attempts")), 0,
+                        std::numeric_limits<int>::max(), &attempts))
         return false;
-    decoded.lastCategory =
-        object.value(QStringLiteral("lastCategory")).toString();
-    const QJsonValue opValue =
-        object.value(QStringLiteral("requestOpId"));
+    decoded.attempts = int(attempts);
+
+    decoded.lastCategory = sanitizedCategory(
+        object.value(QStringLiteral("lastCategory")).toString());
+
+    const QJsonValue opValue = object.value(QStringLiteral("requestOpId"));
     quint64 opId = 0;
     if (opValue.isString()) {
         bool ok = false;
         opId = opValue.toString().toULongLong(&ok);
         if (!ok)
             return false;
-    } else if (opValue.isDouble()) {
-        const double value = opValue.toDouble(-1);
-        if (value < 0)
-            return false;
-        opId = quint64(value);
-    } else {
+    } else if (!unsignedIntegralNumber(opValue, &opId)) {
         return false;
     }
     decoded.requestOpId = opId;
@@ -193,15 +298,15 @@ bool MessageExpiryStore::decodeJob(const QJsonObject &object, ExpiryJob *job) co
 
 bool MessageExpiryStore::validateForSchedule(const ExpiryJob &job) const
 {
-    if (job.jobId.isEmpty() || job.accountUserId.isEmpty())
+    if (job.jobId.isEmpty() || !validAccountId(job.accountUserId))
         return false;
     if (!m_accountUserId.isEmpty() && job.accountUserId != m_accountUserId)
         return false;
-    if (!job.roomId.startsWith(QLatin1Char('!'))
-        || !job.eventId.startsWith(QLatin1Char('$')))
+    if (!nonEmptyId(job.roomId, QLatin1Char('!'))
+        || !nonEmptyId(job.eventId, QLatin1Char('$')))
         return false;
     if (!job.threadRootId.isEmpty()
-        && !job.threadRootId.startsWith(QLatin1Char('$')))
+        && !nonEmptyId(job.threadRootId, QLatin1Char('$')))
         return false;
     if (!saneTime(job.dueUtcMs))
         return false;
@@ -222,7 +327,9 @@ ScheduleResult MessageExpiryStore::schedule(const ExpiryJob &job)
     if (!validateForSchedule(job))
         return ScheduleResult::Invalid;
     for (const ExpiryJob &existing : std::as_const(m_jobs)) {
-        if (existing.roomId == job.roomId && existing.eventId == job.eventId)
+        if (existing.jobId == job.jobId
+            || (existing.roomId == job.roomId
+                && existing.eventId == job.eventId))
             return ScheduleResult::Duplicate;
     }
     if (m_jobs.size() >= kMaxJobs)
@@ -231,6 +338,7 @@ ScheduleResult MessageExpiryStore::schedule(const ExpiryJob &job)
     const QVector<ExpiryJob> before = m_jobs;
     ExpiryJob stored = job;
     stored.schemaVersion = kSchemaVersion;
+    stored.lastCategory = sanitizedCategory(job.lastCategory);
     m_jobs.append(stored);
     if (!write()) {
         m_jobs = before;
@@ -263,6 +371,7 @@ bool MessageExpiryStore::update(const ExpiryJob &job)
     const QVector<ExpiryJob> before = m_jobs;
     ExpiryJob stored = job;
     stored.schemaVersion = kSchemaVersion;
+    stored.lastCategory = sanitizedCategory(job.lastCategory);
     m_jobs[index] = stored;
     if (!write()) {
         m_jobs = before;
@@ -312,7 +421,8 @@ bool MessageExpiryStore::write()
             { QStringLiteral("state"), int(job.state) },
             { QStringLiteral("nextRetryUtcMs"), double(job.nextRetryUtcMs) },
             { QStringLiteral("attempts"), job.attempts },
-            { QStringLiteral("lastCategory"), job.lastCategory },
+            { QStringLiteral("lastCategory"),
+              sanitizedCategory(job.lastCategory) },
             { QStringLiteral("requestOpId"), QString::number(job.requestOpId) },
         });
     }
@@ -339,17 +449,36 @@ bool MessageExpiryStore::write()
     return file.commit();
 }
 
-bool MessageExpiryStore::removeStore(const QString &filePath)
+bool MessageExpiryStore::removeStore(const QString &accountRootDir,
+                                     const QString &filePath)
 {
-    if (filePath.isEmpty())
+    const QString expected =
+        matrix::app_data::messageExpiryFile(accountRootDir);
+    if (expected.isEmpty() || QDir::cleanPath(filePath) != expected)
         return false;
-    if (!QFile::exists(filePath))
+    if (!accountRootIsSafe(QFileInfo(expected).absolutePath()))
+        return false;
+    const QFileInfo info(expected);
+    if (info.isSymLink() || info.isDir())
+        return false;
+    if (!info.exists())
         return true;
-    return QFile::remove(filePath);
+    return QFile::remove(expected);
 }
 
-void MessageExpiryStore::setAccountRoot(const QString &accountRootDir)
+bool MessageExpiryStore::setAccountUserId(const QString &userId)
 {
+    if (!m_path.isEmpty())
+        return false;
+    m_accountUserId = userId;
+    return true;
+}
+
+bool MessageExpiryStore::setAccountRoot(const QString &accountRootDir)
+{
+    if (!m_path.isEmpty())
+        return false;
     m_enforceAccountRoot = !accountRootDir.isEmpty();
     m_accountRoot = QDir::cleanPath(accountRootDir);
+    return true;
 }

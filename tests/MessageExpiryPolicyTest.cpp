@@ -43,6 +43,9 @@ private Q_SLOTS:
 
         candidate.eventId = QStringLiteral("~!room:example.org");
         QCOMPARE(expiryEligibility(candidate), ExpiryEligibility::NoEventId);
+
+        candidate.eventId = QStringLiteral("$");
+        QCOMPARE(expiryEligibility(candidate), ExpiryEligibility::NoEventId);
     }
 
     void aStateEventIsRefused()

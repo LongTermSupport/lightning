@@ -7,7 +7,8 @@ ExpiryEligibility expiryEligibility(const ExpiryCandidate &candidate)
     if (candidate.ownUserId.isEmpty()
         || candidate.senderUserId != candidate.ownUserId)
         return ExpiryEligibility::NotOwn;
-    if (!candidate.eventId.startsWith(QLatin1Char('$')))
+    if (candidate.eventId.size() <= 1
+        || !candidate.eventId.startsWith(QLatin1Char('$')))
         return ExpiryEligibility::NoEventId;
     if (candidate.isStateEvent)
         return ExpiryEligibility::StateEvent;
