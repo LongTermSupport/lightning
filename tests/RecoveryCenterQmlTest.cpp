@@ -322,10 +322,12 @@ struct SectionHarness {
                             QObject *centerOverride = nullptr, bool rtl = false,
                             qreal scale = 1.0, bool supported = true)
     {
-        health.setSupported(supported);
+        health.setSupported(true);
         backup.setClient(&client);
         model.setSources(&health, &bootstrap, &backup);
         model.setRefreshTimeoutMsForTest(refreshTimeoutMs);
+        if (!supported)
+            health.setSupported(false);
         model.setHealthRefresh([this] { ++healthRefreshes; });
         fakeApp = new FakeApp(centerOverride ? centerOverride : &model, &health);
 
