@@ -1269,6 +1269,35 @@ private Q_SLOTS:
         QCOMPARE(health.count(), 1);
     }
 
+    void aFreshProbeKeepsTheMatchedIdWhenItsObserverMutatesTheArgument()
+    {
+        using Health = CallMediaBackend::TransportHealth;
+        const QString callId = QStringLiteral("health-probe");
+        GstCallMediaBackend engine;
+        engine.setTestToneMode(true);
+        engine.createOffer(callId);
+        QString probeCallId = callId;
+        QStringList laterHealth;
+        bool mutated = false;
+        QObject guard;
+        QObject::connect(&engine, &CallMediaBackend::transportHealthChanged,
+                         &guard,
+                         [&](const QString &, Health) {
+                             if (mutated)
+                                 return;
+                             mutated = true;
+                             probeCallId = QStringLiteral("mutated-probe");
+                         });
+        QObject::connect(&engine, &CallMediaBackend::transportHealthChanged,
+                         &guard,
+                         [&](const QString &observed, Health) {
+                             laterHealth.append(observed);
+                         });
+        engine.requestTransportHealth(probeCallId);
+        QCOMPARE(laterHealth, QStringList{ callId });
+        engine.close(callId);
+    }
+
     void aHealthObserverThatReplacesTheCallCannotRetargetTheOldNotification()
     {
         using Health = CallMediaBackend::TransportHealth;

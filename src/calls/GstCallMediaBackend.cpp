@@ -2274,13 +2274,15 @@ void GstCallMediaBackend::requestTransportHealth(const QString &callId)
 {
     if (!m_sessionActive || m_session.callId != callId || !m_session.webrtc)
         return;
+    // The caller's string can change while the health observers run.
+    const QString liveCallId = m_session.callId;
     GstWebRTCPeerConnectionState state =
         GST_WEBRTC_PEER_CONNECTION_STATE_NEW;
     g_object_get(m_session.webrtc, "connection-state", &state, nullptr);
     TransportHealth health;
     if (!transportHealthForState(static_cast<int>(state), &health))
         health = TransportHealth::Disconnected;
-    Q_EMIT transportHealthChanged(callId, health);
+    Q_EMIT transportHealthChanged(liveCallId, health);
 }
 
 void GstCallMediaBackend::handleConnectionState(quintptr token, int state)
