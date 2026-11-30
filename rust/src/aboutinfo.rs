@@ -473,6 +473,7 @@ pub unsafe extern "C" fn mx_rust_account_data_listing(
 
 const CLIENT_COUNT_CAP: usize = 64;
 const CLIENT_NAME_CAP: usize = 80;
+const USER_CLIENTS_QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) fn clean_client_name(name: &str) -> String {
     name.chars().filter(|c| !c.is_control()).take(CLIENT_NAME_CAP).collect::<String>().trim().to_owned()
@@ -489,9 +490,40 @@ pub(crate) fn user_clients(
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
     bridge.spawn_room_action(async move {
+        let own_user = client.user_id().map(|u| u.to_owned());
+        let own_device = client.device_id().map(|d| d.to_owned());
+        let is_own_user = own_user.as_ref() == Some(&uid);
+
+        // One key query for the requested profile only; the SDK keeps the
+        // room's other members out of this path.
+        let queried = tokio::time::timeout(
+            USER_CLIENTS_QUERY_TIMEOUT,
+            client.encryption().request_user_identity(&uid),
+        )
+        .await
+        .map(|result| result.is_ok())
+        .unwrap_or(false);
+
+        let identity = client.encryption().get_user_identity(&uid).await.ok().flatten();
+        let mut identity_facts = json!({ "known": identity.is_some() });
+        if let Some(identity) = &identity {
+            // Kept separate: local/SAS trust, owner cross-signing and a past
+            // verification are different SDK predicates, not one badge.
+            identity_facts["verified"] = json!(identity.is_verified());
+            identity_facts["previously_verified"] =
+                json!(identity.was_previously_verified());
+            identity_facts["verification_violation"] =
+                json!(identity.has_verification_violation());
+        }
+
         let mut event = json!({
             "type": "user_clients", "op_id": op_id, "lifecycle": lifecycle,
-            "user_id": user_id, "ok": false, "devices": [],
+            "user_id": user_id,
+            "account_user_id": own_user.map(|u| u.to_string()).unwrap_or_default(),
+            "is_own_user": is_own_user,
+            "identity_query": if queried { "ready" } else { "failed" },
+            "identity": identity_facts,
+            "ok": false, "devices": [],
         });
         if let Ok(devices) = client.encryption().get_user_devices(&uid).await {
             let mut rows: Vec<Value> = devices
@@ -500,6 +532,14 @@ pub(crate) fn user_clients(
                     json!({
                         "device_id": d.device_id().as_str(),
                         "name": d.display_name().map(clean_client_name).unwrap_or_default(),
+                        "known": true,
+                        "is_current": is_own_user
+                            && own_device.as_ref().map(|id| id.as_str())
+                                == Some(d.device_id().as_str()),
+                        "verified": d.is_verified(),
+                        "cross_signed": d.is_cross_signed_by_owner(),
+                        "verified_with_cross_signing":
+                            d.is_verified_with_cross_signing(),
                     })
                 })
                 .collect();
@@ -559,37 +599,59 @@ mod tests {
         client
     }
 
-    fn bridge_with(client: Client) -> crate::RustClient {
-        let bridge = crate::RustClient::new(std::path::PathBuf::new()).expect("bridge");
-        *bridge.client.lock().expect("client slot") = Some(client);
-        bridge
+    fn test_bridge() -> crate::RustClient {
+        crate::RustClient::new(std::path::PathBuf::new()).expect("bridge")
     }
 
-    async fn request_clients(bridge: &crate::RustClient, user: &str) -> Value {
-        user_clients(bridge, user.to_owned(), 7).expect("request accepted");
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-        loop {
-            let event = {
-                let mut queue = bridge.events.lock().expect("events");
-                let index = queue.iter().position(|line| {
-                    serde_json::from_str::<Value>(line)
-                        .map(|value| value["type"] == "user_clients")
-                        .unwrap_or(false)
-                });
-                index.map(|index| {
-                    let line = queue.remove(index).expect("queued event");
-                    serde_json::from_str::<Value>(&line).expect("event json")
-                })
-            };
-            if let Some(event) = event {
-                return event;
+    fn bridge_and_server() -> (crate::RustClient, MatrixMockServer) {
+        let bridge = test_bridge();
+        let server = bridge.runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            server.mock_query_keys().ok().mount().await;
+            let client = client_as_built(&server).await;
+            *bridge.client.lock().expect("client slot") = Some(client);
+            server
+        });
+        (bridge, server)
+    }
+
+    fn client_of(bridge: &crate::RustClient) -> Client {
+        bridge
+            .client
+            .lock()
+            .expect("client slot")
+            .clone()
+            .expect("client")
+    }
+
+    fn request_clients(bridge: &crate::RustClient, user: &str) -> Value {
+        bridge.runtime.block_on(async {
+            user_clients(bridge, user.to_owned(), 7).expect("request accepted");
+            let deadline =
+                tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let event = {
+                    let mut queue = bridge.events.lock().expect("events");
+                    let index = queue.iter().position(|line| {
+                        serde_json::from_str::<Value>(line)
+                            .map(|value| value["type"] == "user_clients")
+                            .unwrap_or(false)
+                    });
+                    index.map(|index| {
+                        let line = queue.remove(index).expect("queued event");
+                        serde_json::from_str::<Value>(&line).expect("event json")
+                    })
+                };
+                if let Some(event) = event {
+                    return event;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "no user_clients event arrived"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "no user_clients event arrived"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+        })
     }
 
     async fn add_own_device(client: &Client, trusted: bool) {
@@ -709,15 +771,18 @@ mod tests {
             .unwrap_or_else(|| panic!("device {id} missing from {event}"))
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn the_current_device_reports_local_trust_not_cross_signing() {
-        let server = MatrixMockServer::new().await;
-        server.mock_query_keys().ok().mount().await;
-        let client = client_as_built(&server).await;
-        let own = client.user_id().expect("logged in").to_owned().to_string();
-        let bridge = bridge_with(client);
+    #[test]
+    fn the_current_device_reports_local_trust_not_cross_signing() {
+        let (bridge, server) = bridge_and_server();
+        let own = client_of(&bridge)
+            .user_id()
+            .expect("logged in")
+            .to_owned()
+            .to_string();
+        let event = request_clients(&bridge, &own);
+        drop(server);
+        drop(bridge);
 
-        let event = request_clients(&bridge, &own).await;
         assert_eq!(event["ok"], true, "{event}");
         assert_eq!(event["identity_query"], "ready");
         assert_eq!(event["is_own_user"], true);
@@ -740,16 +805,16 @@ mod tests {
         assert_eq!(current["verified_with_cross_signing"], false);
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn another_sas_only_device_is_verified_but_not_cross_signed() {
-        let server = MatrixMockServer::new().await;
-        server.mock_query_keys().ok().mount().await;
-        let client = client_as_built(&server).await;
-        add_own_device(&client, true).await;
+    #[test]
+    fn another_sas_only_device_is_verified_but_not_cross_signed() {
+        let (bridge, server) = bridge_and_server();
+        let client = client_of(&bridge);
+        bridge.runtime.block_on(add_own_device(&client, true));
         let own = client.user_id().expect("logged in").to_owned().to_string();
-        let bridge = bridge_with(client);
+        let event = request_clients(&bridge, &own);
+        drop(server);
+        drop(bridge);
 
-        let event = request_clients(&bridge, &own).await;
         let device = device(&event, "OTHERDEVICE");
         assert_eq!(device["is_current"], false);
         assert_eq!(device["verified"], true, "SAS local trust");
@@ -757,16 +822,18 @@ mod tests {
         assert_eq!(device["verified_with_cross_signing"], false);
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_cross_signed_device_under_an_unverified_owner_is_not_verified() {
-        let server = MatrixMockServer::new().await;
-        server.mock_query_keys().ok().mount().await;
-        let client = client_as_built(&server).await;
-        add_own_device_signed_by_an_unverified_identity(&client).await;
+    #[test]
+    fn a_cross_signed_device_under_an_unverified_owner_is_not_verified() {
+        let (bridge, server) = bridge_and_server();
+        let client = client_of(&bridge);
+        bridge
+            .runtime
+            .block_on(add_own_device_signed_by_an_unverified_identity(&client));
         let own = client.user_id().expect("logged in").to_owned().to_string();
-        let bridge = bridge_with(client);
+        let event = request_clients(&bridge, &own);
+        drop(server);
+        drop(bridge);
 
-        let event = request_clients(&bridge, &own).await;
         assert_eq!(event["identity"]["known"], true);
         assert_eq!(event["identity"]["verified"], false);
         let device = device(&event, "SIGNEDDEVICE");
@@ -775,17 +842,19 @@ mod tests {
         assert_eq!(device["verified_with_cross_signing"], false);
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_verified_identity_is_reported_as_verified() {
-        let server = MatrixMockServer::new().await;
-        server.mock_query_keys().ok().mount().await;
-        let client = client_as_built(&server).await;
-        add_own_device_signed_by_an_unverified_identity(&client).await;
-        mark_own_identity_verified(&client).await;
+    #[test]
+    fn a_verified_identity_is_reported_as_verified() {
+        let (bridge, server) = bridge_and_server();
+        let client = client_of(&bridge);
+        bridge
+            .runtime
+            .block_on(add_own_device_signed_by_an_unverified_identity(&client));
+        bridge.runtime.block_on(mark_own_identity_verified(&client));
         let own = client.user_id().expect("logged in").to_owned().to_string();
-        let bridge = bridge_with(client);
+        let event = request_clients(&bridge, &own);
+        drop(server);
+        drop(bridge);
 
-        let event = request_clients(&bridge, &own).await;
         assert_eq!(event["identity"]["known"], true);
         assert_eq!(event["identity"]["verified"], true);
         let device = device(&event, "SIGNEDDEVICE");
@@ -794,14 +863,13 @@ mod tests {
         assert_eq!(device["cross_signed"], true);
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn an_absent_identity_is_unknown_not_unverified() {
-        let server = MatrixMockServer::new().await;
-        server.mock_query_keys().ok().mount().await;
-        let client = client_as_built(&server).await;
-        let bridge = bridge_with(client);
+    #[test]
+    fn an_absent_identity_is_unknown_not_unverified() {
+        let (bridge, server) = bridge_and_server();
+        let event = request_clients(&bridge, "@ghost:example.org");
+        drop(server);
+        drop(bridge);
 
-        let event = request_clients(&bridge, "@ghost:example.org").await;
         assert_eq!(event["ok"], true, "{event}");
         assert_eq!(event["identity_query"], "ready");
         assert_eq!(event["is_own_user"], false);
