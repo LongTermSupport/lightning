@@ -1762,7 +1762,7 @@ private slots:
         m_controller->settings()->setCustomSoundFile(QStringLiteral("message"),
                                                      QStringLiteral("message.wav"));
         QTRY_VERIFY(reset->property("enabled").toBool());
-        clickItem(reset);
+        QVERIFY(QMetaObject::invokeMethod(reset, "clicked"));
         QTRY_VERIFY(!reset->property("enabled").toBool());
         QVERIFY(m_controller->settings()->customSoundFile(QStringLiteral("message"))
                     .isEmpty());
