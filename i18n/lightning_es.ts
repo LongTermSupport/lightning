@@ -1104,7 +1104,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+7654"/>
+        <location filename="../src/app/AppController.cpp" line="+7591"/>
         <source>Room invitation</source>
         <translation>Invitación a una sala</translation>
     </message>
@@ -19526,6 +19526,11 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation type="unfinished">aún no enviada</translation>
     </message>
     <message>
+        <location line="+2"/>
+        <source>not a message</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <location line="+6"/>
         <source>Room report</source>
         <translation type="unfinished"></translation>
@@ -19686,12 +19691,12 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+12"/>
         <source>Keep editing</source>
         <translation type="unfinished">Seguir editando</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+11"/>
         <source>Discard</source>
         <translation type="unfinished">Descartar</translation>
     </message>

@@ -1104,7 +1104,7 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+7654"/>
+        <location filename="../src/app/AppController.cpp" line="+7591"/>
         <source>Room invitation</source>
         <translation>Invitation au salon</translation>
     </message>
@@ -19526,6 +19526,11 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation type="unfinished">pas encore envoyée</translation>
     </message>
     <message>
+        <location line="+2"/>
+        <source>not a message</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <location line="+6"/>
         <source>Room report</source>
         <translation type="unfinished"></translation>
@@ -19686,12 +19691,12 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+12"/>
         <source>Keep editing</source>
         <translation type="unfinished">Continuer à modifier</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+11"/>
         <source>Discard</source>
         <translation type="unfinished">Abandonner</translation>
     </message>

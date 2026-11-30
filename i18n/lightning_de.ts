@@ -1105,7 +1105,7 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
     <name>AppController</name>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+433"/>
-        <location filename="../src/app/AppController.cpp" line="+6692"/>
+        <location filename="../src/app/AppController.cpp" line="+6629"/>
         <location line="+25"/>
         <location line="+561"/>
         <location line="+454"/>
@@ -19526,6 +19526,11 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation type="unfinished">noch nicht gesendet</translation>
     </message>
     <message>
+        <location line="+2"/>
+        <source>not a message</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <location line="+6"/>
         <source>Room report</source>
         <translation type="unfinished"></translation>
@@ -19686,12 +19691,12 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+12"/>
         <source>Keep editing</source>
         <translation type="unfinished">Weiter bearbeiten</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+11"/>
         <source>Discard</source>
         <translation type="unfinished">Verwerfen</translation>
     </message>

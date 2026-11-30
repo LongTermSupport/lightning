@@ -1114,7 +1114,7 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+7654"/>
+        <location filename="../src/app/AppController.cpp" line="+7591"/>
         <source>Room invitation</source>
         <translation>Kvietimas į kambarį</translation>
     </message>
@@ -19611,6 +19611,11 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation type="unfinished">dar neišsiųstas</translation>
     </message>
     <message>
+        <location line="+2"/>
+        <source>not a message</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <location line="+6"/>
         <source>Room report</source>
         <translation type="unfinished"></translation>
@@ -19771,12 +19776,12 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+12"/>
         <source>Keep editing</source>
         <translation type="unfinished">Tęskite redagavimą</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+11"/>
         <source>Discard</source>
         <translation type="unfinished">Išmesti</translation>
     </message>

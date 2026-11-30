@@ -1094,7 +1094,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+7654"/>
+        <location filename="../src/app/AppController.cpp" line="+7591"/>
         <source>Room invitation</source>
         <translation>Undangan ruang</translation>
     </message>
@@ -19441,6 +19441,11 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation type="unfinished">belum terkirim</translation>
     </message>
     <message>
+        <location line="+2"/>
+        <source>not a message</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <location line="+6"/>
         <source>Room report</source>
         <translation type="unfinished"></translation>
@@ -19601,12 +19606,12 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+12"/>
         <source>Keep editing</source>
         <translation type="unfinished">Lanjut menyunting</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+11"/>
         <source>Discard</source>
         <translation type="unfinished">Buang</translation>
     </message>

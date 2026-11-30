@@ -1,5 +1,7 @@
 #pragma once
 
+#include "app/ReportEvidence.h"
+
 #include <QObject>
 #include <QSet>
 #include <QString>
@@ -9,17 +11,6 @@
 #include <functional>
 
 class MatrixClient;
-
-struct ReportEvidenceItem {
-    QString eventId;
-    QString permalink;
-    QString sender;
-    QString preview;
-    QString text;
-    bool includable = true;
-    QString reason;
-    bool encrypted = false;
-};
 
 class ModerationController : public QObject
 {

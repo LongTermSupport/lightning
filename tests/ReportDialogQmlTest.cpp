@@ -1,0 +1,256 @@
+#include <QtTest/QtTest>
+#include <QtTest/qtest_gui.h>
+
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QQmlExpression>
+
+#include <memory>
+
+#include "app/AppController.h"
+#include "app/ModerationController.h"
+#include "matrix/MockMatrixClient.h"
+#include "matrix/TimelineEvent.h"
+#include "threads/ThreadController.h"
+
+namespace {
+
+QList<QString> *g_warnings = nullptr;
+
+void captureWarning(QtMsgType, const QMessageLogContext &, const QString &message)
+{
+    if (g_warnings)
+        g_warnings->append(message);
+}
+
+QQuickItem *findVisual(QQuickItem *parent, const QString &name)
+{
+    if (!parent)
+        return nullptr;
+    if (parent->objectName() == name)
+        return parent;
+    for (QQuickItem *child : parent->childItems()) {
+        if (QQuickItem *hit = findVisual(child, name))
+            return hit;
+    }
+    return nullptr;
+}
+
+void settle(int ms = 150)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < ms)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+}
+
+}
+
+class ReportDialogQmlTest : public QObject
+{
+    Q_OBJECT
+
+    std::unique_ptr<AppController> m_app;
+    std::unique_ptr<QQmlEngine> m_engine;
+    std::unique_ptr<QObject> m_windowObject;
+    QQuickWindow *m_window = nullptr;
+    QObject *m_dialog = nullptr;
+
+    QQuickItem *content() const
+    {
+        return m_dialog->property("contentItem").value<QQuickItem *>();
+    }
+
+    QVariant eval(const QString &js) const
+    {
+        QQmlExpression expression(qmlContext(content()), m_dialog, js);
+        const QVariant value = expression.evaluate();
+        if (expression.hasError())
+            qWarning("%s", qPrintable(expression.error().toString()));
+        return value;
+    }
+
+    void setStep(int step)
+    {
+        m_dialog->setProperty("step", step);
+        settle();
+    }
+
+private Q_SLOTS:
+    void init()
+    {
+        g_warnings = new QList<QString>;
+        qInstallMessageHandler(captureWarning);
+
+        m_app = std::make_unique<AppController>(AppController::MockBackend);
+        m_engine = std::make_unique<QQmlEngine>();
+        m_engine->rootContext()->setContextProperty(QStringLiteral("app"),
+                                                    m_app.get());
+        QQmlComponent component(m_engine.get());
+        component.setData(
+            "import QtQuick\n"
+            "import QtQuick.Controls\n"
+            "import MatrixClient\n"
+            "ApplicationWindow { width: 720; height: 900; visible: true;"
+            " property alias dialog: d; ReportDialog { id: d } }",
+            QUrl());
+        m_windowObject.reset(component.create());
+        QVERIFY2(m_windowObject, qPrintable(component.errorString()));
+        m_window = qobject_cast<QQuickWindow *>(m_windowObject.get());
+        QVERIFY(m_window);
+        m_dialog = m_windowObject->property("dialog").value<QObject *>();
+        QVERIFY(m_dialog);
+        QVERIFY(QTest::qWaitForWindowExposed(m_window, 2000));
+
+        m_app->moderation()->beginMessageReport(
+            QStringLiteral("!room:mock.local"),
+            QStringLiteral("$event:mock.local"));
+        m_app->moderation()->setCategory(QStringLiteral("spam"));
+        m_app->moderation()->setNote(QStringLiteral("why"));
+        QTRY_VERIFY_WITH_TIMEOUT(eval(QStringLiteral("opened")).toBool(), 2000);
+    }
+
+    void cleanup()
+    {
+        m_windowObject.reset();
+        m_engine.reset();
+        m_app.reset();
+        qInstallMessageHandler(nullptr);
+        delete g_warnings;
+        g_warnings = nullptr;
+    }
+
+    void reviewShowsTheDraftAndDrivesBackAndNext()
+    {
+        QVERIFY(m_app->moderation()->reportPromptActive());
+        setStep(4);
+        QCOMPARE(m_dialog->property("step").toInt(), 4);
+
+        auto *preview = findVisual(content(), QStringLiteral("reportPreviewText"));
+        QVERIFY2(preview, "review step has no preview label");
+        const QString previewText =
+            m_app->moderation()->reportDraft()
+                .value(QStringLiteral("previewText")).toString();
+        QVERIFY(!previewText.isEmpty());
+        QCOMPARE(preview->property("text").toString(), previewText);
+        QTRY_VERIFY_WITH_TIMEOUT(preview->width() > 0, 2000);
+
+        auto *back = findVisual(content(), QStringLiteral("reportBackButton"));
+        QVERIFY(back);
+        QVERIFY2(back->isVisible(), "Back is missing on the review step");
+        QMetaObject::invokeMethod(back, "clicked");
+        settle();
+        QCOMPARE(m_dialog->property("step").toInt(), 3);
+
+        auto *next = findVisual(content(), QStringLiteral("reportNextButton"));
+        QVERIFY(next);
+        QMetaObject::invokeMethod(next, "clicked");
+        settle();
+        QCOMPARE(m_dialog->property("step").toInt(), 4);
+
+        bool sawLoop = false;
+        for (const QString &warning : *g_warnings)
+            sawLoop = sawLoop || warning.contains(
+                QStringLiteral("Binding loop detected"));
+        QVERIFY2(!sawLoop, "the report dialog still reports a binding loop");
+    }
+
+    void escapeKeepsEditingAndReopensOnKeepEditing()
+    {
+        QVERIFY(eval(QStringLiteral("opened")).toBool());
+        setStep(3);
+        QMetaObject::invokeMethod(m_dialog, "close");
+        settle();
+        QVERIFY(!eval(QStringLiteral("opened")).toBool());
+
+        auto *keep = m_windowObject->findChild<QObject *>(
+            QStringLiteral("reportKeepEditingButton"));
+        QVERIFY2(keep, "the discard prompt has no Keep editing action");
+        QMetaObject::invokeMethod(keep, "clicked");
+        settle();
+        QVERIFY2(eval(QStringLiteral("opened")).toBool(),
+                 "Keep editing left the dialog closed");
+        QCOMPARE(m_dialog->property("step").toInt(), 3);
+    }
+
+    void aThreadOnlyReplyReachesTheReportDraft()
+    {
+        auto *mock = m_app->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString room = QStringLiteral("!room:mock.local");
+        const QString rootId = QStringLiteral("$root:mock.local");
+        const QString replyId = QStringLiteral("$reply:mock.local");
+        const QString threadId = MatrixClient::threadTimelineId(room, rootId);
+
+        TimelineEvent root;
+        root.eventId = rootId;
+        root.itemId = QStringLiteral("uid-root");
+        root.roomId = threadId;
+        root.sender = QStringLiteral("@bob:mock.local");
+        root.senderDisplayName = QStringLiteral("Bob");
+        root.body = QStringLiteral("thread root");
+        root.type = TimelineEvent::TextMessage;
+        root.status = TimelineEvent::Sent;
+        root.timestamp = QDateTime::fromMSecsSinceEpoch(1700000000000);
+
+        TimelineEvent reply;
+        reply.eventId = replyId;
+        reply.itemId = QStringLiteral("uid-reply");
+        reply.roomId = threadId;
+        reply.sender = QStringLiteral("@bob:mock.local");
+        reply.senderDisplayName = QStringLiteral("Bob");
+        reply.body = QStringLiteral("thread reply");
+        reply.type = TimelineEvent::TextMessage;
+        reply.status = TimelineEvent::Sent;
+        reply.isEncrypted = true;
+        reply.isDecrypted = true;
+        reply.threadRootId = rootId;
+        reply.timestamp = QDateTime::fromMSecsSinceEpoch(1700000001000);
+
+        mock->appendEventForTest(threadId, root);
+        mock->appendEventForTest(threadId, reply);
+        m_app->thread()->model()->setRoomId(threadId);
+        QCOMPARE(m_app->thread()->model()->rowCount(), 2);
+
+        m_app->moderation()->beginMessageReport(room, replyId);
+        const QVariantList evidence =
+            m_app->moderation()->reportDraft()
+                .value(QStringLiteral("evidence")).toList();
+        QVariantMap found;
+        for (const QVariant &entry : evidence) {
+            if (entry.toMap().value(QStringLiteral("eventId")).toString()
+                == replyId) {
+                found = entry.toMap();
+                break;
+            }
+        }
+        QVERIFY2(!found.isEmpty(),
+                 "the thread-only reply is missing from the report draft");
+        QVERIFY2(!found.value(QStringLiteral("permalink")).toString().isEmpty(),
+                 "a thread reply must carry its matrix.to link");
+        QVERIFY(found.value(QStringLiteral("permalink")).toString().contains(
+            replyId));
+        QCOMPARE(found.value(QStringLiteral("preview")).toString(),
+                 QStringLiteral("Bob: thread reply"));
+        QVERIFY2(found.value(QStringLiteral("encrypted")).toBool(),
+                 "an encrypted thread reply must warn that its text is readable");
+    }
+
+    void theStateReasonIsNamed()
+    {
+        QVariant value;
+        QVERIFY(QMetaObject::invokeMethod(m_dialog, "reasonText",
+                                          Q_RETURN_ARG(QVariant, value),
+                                          Q_ARG(QVariant,
+                                                QStringLiteral("state"))));
+        const QString text = value.toString();
+        QVERIFY2(!text.isEmpty(), "state rows show no exclusion reason");
+        QVERIFY(text != QStringLiteral("removed"));
+    }
+};
+
+QTEST_MAIN(ReportDialogQmlTest)
+#include "ReportDialogQmlTest.moc"

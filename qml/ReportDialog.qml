@@ -45,6 +45,8 @@ Dialog {
             return qsTr("not decrypted")
         if (reason === "not_sent")
             return qsTr("not sent yet")
+        if (reason === "state")
+            return qsTr("not a message")
         return ""
     }
 
@@ -402,7 +404,7 @@ Dialog {
                 storm: true
                 text: qsTr("Back")
                 visible: (root.state === "editing" || root.state === "failed")
-                         && root.step > 0 && root.step < 4
+                         && root.step > 0
                 onClicked: root.step--
             }
             AppButton {
@@ -460,9 +462,14 @@ Dialog {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
                 AppButton {
+                    objectName: "reportKeepEditingButton"
                     storm: true
                     text: qsTr("Keep editing")
-                    onClicked: discardDialog.close()
+                    onClicked: {
+                        discardDialog.close()
+                        if (root.active)
+                            root.open()
+                    }
                 }
                 AppButton {
                     objectName: "reportDiscardButton"
