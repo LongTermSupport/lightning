@@ -1069,6 +1069,13 @@ public:
     void recordPendingSignOut(const matrix::app_data::AccountIdentity &identity);
     void clearPendingSignOut(const QString &userId);
     QList<matrix::app_data::AccountIdentity> pendingSignOuts();
+    // The identity a confirmed lock reset must still clean up. Kept apart
+    // from pendingSignOut because the Rust client may finish that record
+    // before the lock has reconciled the outcome.
+    void recordAppLockCleanupIdentity(
+        const matrix::app_data::AccountIdentity &identity);
+    void clearAppLockCleanupIdentity(const QString &userId);
+    QList<matrix::app_data::AccountIdentity> appLockCleanupIdentities();
 
     // A fresh sign-in whose store the SDK is about to create, before the
     // server has accepted the password (R6). Written and flushed before the

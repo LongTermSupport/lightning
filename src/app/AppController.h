@@ -1136,6 +1136,9 @@ private:
     bool removeAccountLocalStateFiles(
         const matrix::app_data::AccountIdentity &identity,
         bool *refused = nullptr);
+    void recordPendingRemovalIdentity(
+        const matrix::app_data::AccountIdentity &identity);
+    bool retryPendingRemovalCleanup(const QString &userId);
 
     // ── Concurrent live accounts (Labs). Nothing here runs while
     // liveAccountsActive() is false; every caller checks m_sessionPool. ──
@@ -1243,6 +1246,7 @@ private:
     QString m_pendingRemovalUserId;
     matrix::app_data::AccountIdentity m_pendingRemovalIdentity;
     bool m_pendingRemovalResolved = false;
+    bool m_pendingRemovalAwaitBackendCleanup = false;
     quint64 m_displayNameOp = 0;
     quint64 m_avatarOp = 0;
     quint64 m_avatarOpCounter = 0;

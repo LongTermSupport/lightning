@@ -172,6 +172,7 @@ constexpr auto kSyncToken           = "session/syncToken";
 
 constexpr auto kAccountsGroup       = "accounts";
 constexpr auto kPendingSignOutGroup = "pendingSignOut";
+constexpr auto kAppLockCleanupGroup = "security/appLockCleanup";
 constexpr auto kPendingSignInGroup = "pendingSignIn";
 constexpr auto kActiveAccount       = "accounts/active";
 constexpr auto kAccountUserId       = "userId";
@@ -5624,6 +5625,75 @@ void SettingsManager::clearPendingSignOut(const QString &userId)
         return;
     m_store->remove(group);
     m_store->sync();
+}
+
+void SettingsManager::recordAppLockCleanupIdentity(
+    const matrix::app_data::AccountIdentity &identity)
+{
+    if (!identity.isValid())
+        return;
+    const QString base = QLatin1String(kAppLockCleanupGroup) + QLatin1Char('/')
+        + identity.slug + QLatin1Char('/');
+    m_store->setValue(base + QLatin1String("userId"), identity.userId);
+    m_store->setValue(base + QLatin1String("homeserver"), identity.homeserver);
+    m_store->setValue(base + QLatin1String("storeSlug"), identity.effectiveStoreSlug());
+    m_store->setValue(base + QLatin1String("storePath"),
+                      QDir::cleanPath(QFileInfo(identity.rustStorePath).absoluteFilePath()));
+    m_store->sync();
+}
+
+void SettingsManager::clearAppLockCleanupIdentity(const QString &userId)
+{
+    const QString slug = matrix::app_data::safeUserSlug(userId.trimmed());
+    if (slug.isEmpty())
+        return;
+    const QString group = QLatin1String(kAppLockCleanupGroup) + QLatin1Char('/') + slug;
+    if (m_store->value(group + QLatin1String("/userId")).toString() != userId.trimmed())
+        return;
+    m_store->remove(group);
+    m_store->sync();
+}
+
+QList<matrix::app_data::AccountIdentity> SettingsManager::appLockCleanupIdentities()
+{
+    QList<matrix::app_data::AccountIdentity> out;
+    m_store->beginGroup(QLatin1String(kAppLockCleanupGroup));
+    const QStringList slugs = m_store->childGroups();
+    m_store->endGroup();
+    for (const QString &slug : slugs) {
+        const QString base = QLatin1String(kAppLockCleanupGroup) + QLatin1Char('/')
+            + slug + QLatin1Char('/');
+        const QString userId = m_store->value(base + QLatin1String("userId")).toString();
+        const QString storePath =
+            m_store->value(base + QLatin1String("storePath")).toString();
+        matrix::app_data::AccountIdentity identity;
+        const char *refused = nullptr;
+        if (!matrix::app_data::resolveAccountIdentity(
+                m_store->value(base + QLatin1String("homeserver")).toString(), userId,
+                &identity)
+            || identity.slug != slug
+            || !matrix::app_data::bindStoreSlug(
+                &identity, m_store->value(base + QLatin1String("storeSlug")).toString())) {
+            refused = "unresolvable";
+        } else if (storePath.isEmpty()
+                   || QDir::cleanPath(QFileInfo(identity.rustStorePath).absoluteFilePath())
+                          != storePath) {
+            refused = "store_path_moved";
+        } else {
+            const QString owner = accountOwningStoreSlug(identity.effectiveStoreSlug());
+            if (!owner.isEmpty() && owner != identity.userId)
+                refused = "store_owned_by_another_account";
+        }
+        if (refused) {
+            qCWarning(lcSettings) << "app-lock cleanup identity dropped"
+                                  << "slug=" << slug << "reason=" << refused;
+            m_store->remove(QLatin1String(kAppLockCleanupGroup) + QLatin1Char('/') + slug);
+            continue;
+        }
+        out.append(identity);
+    }
+    m_store->sync();
+    return out;
 }
 
 void SettingsManager::recordPendingSignIn(

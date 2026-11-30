@@ -477,6 +477,9 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_appLock->setAccountRemover([this](const QString &userId) {
         removeAccount(userId);
     });
+    m_appLock->setCleanupRetrier([this](const QString &userId) {
+        return retryPendingRemovalCleanup(userId);
+    });
     m_appLock->setShortcutAllowedCheck([this](const QString &sequence) {
         const QString action = m_shortcuts
             ? m_shortcuts->actionForSequence(sequence) : QString{};
@@ -1880,6 +1883,7 @@ true, ringSeconds, acceptOffered,
         m_pendingRemovalUserId.clear();
         m_pendingRemovalIdentity = {};
         m_pendingRemovalResolved = false;
+        m_pendingRemovalAwaitBackendCleanup = false;
         if (m_resetResultPending) {
             m_resetResultPending = false;
             Q_EMIT localRustStoreResetResult(
@@ -3396,6 +3400,21 @@ true, ringSeconds, acceptOffered,
             setLocalRustResetRequired(!ok);
             if (ok)
                 clearLocalSessionFailure();
+            if (!m_pendingRemovalUserId.isEmpty()
+                && m_pendingRemovalAwaitBackendCleanup) {
+                const QString target = m_pendingRemovalUserId;
+                m_pendingRemovalUserId.clear();
+                m_pendingRemovalIdentity = {};
+                m_pendingRemovalResolved = false;
+                m_pendingRemovalAwaitBackendCleanup = false;
+                if (ok) {
+                    m_settings->clearPendingSignOut(target);
+                    m_settings->clearAppLockCleanupIdentity(target);
+                }
+                if (m_appLock) {
+                    m_appLock->accountRemovalFinished(target, ok, !ok);
+                }
+            }
             if (m_resetResultPending) {
                 m_resetResultPending = false;
                 Q_EMIT localRustStoreResetResult(ok, message);
@@ -7254,6 +7273,7 @@ void AppController::onLoggedOut()
         m_pendingRemovalUserId.clear();
         m_pendingRemovalIdentity = {};
         m_pendingRemovalResolved = false;
+        m_pendingRemovalAwaitBackendCleanup = false;
         return;
     }
     if (m_revokedDetach) {
@@ -7269,7 +7289,11 @@ void AppController::onLoggedOut()
         signOutAccountResidue(m_lastSessionUserId);
     }
     QString removalRefusedUserId;
-    if (!m_pendingRemovalUserId.isEmpty()) {
+    if (m_pendingRemovalUserId.isEmpty()
+        || m_pendingRemovalAwaitBackendCleanup) {
+        // A Rust foreground removal reports its own file and credential
+        // outcome in localSessionCleanupFinished(); do not delete twice.
+    } else {
         const QString target = m_pendingRemovalUserId;
         const bool resolved = m_pendingRemovalResolved;
         const matrix::app_data::AccountIdentity identity =
@@ -7280,13 +7304,14 @@ void AppController::onLoggedOut()
         if (m_lastSessionUserId.isEmpty() || m_lastSessionUserId == target) {
             bool refused = false;
             bool cleanupOk = false;
-            if (resolved)
+            if (resolved) {
                 cleanupOk = removeAccountLocalState(identity, &refused)
                     && !refused;
-            else
+            } else {
                 qCWarning(lcApp) << "account removal completed without a "
                                     "resolvable local layout — record and "
                                     "secrets only";
+            }
             if (refused) {
                 // Nothing was deleted: the record that names the store stays
                 // with it (§6), and a later removal finishes the job.
@@ -7299,10 +7324,12 @@ void AppController::onLoggedOut()
                 if (m_appLock)
                     m_appLock->accountRemovalFinished(target, false);
             } else {
-                const bool keepForReset = !cleanupOk && m_appLock
-                    && m_appLock->resetInProgress();
-                if (!keepForReset)
-                    m_accounts->removeAccount(target);
+                const bool credentialsOk = m_accounts->removeAccount(target);
+                cleanupOk = cleanupOk && credentialsOk;
+                if (cleanupOk) {
+                    m_settings->clearPendingSignOut(target);
+                    m_settings->clearAppLockCleanupIdentity(target);
+                }
                 if (m_appLock)
                     m_appLock->accountRemovalFinished(target, cleanupOk,
                                                      !cleanupOk);
@@ -8190,6 +8217,70 @@ bool AppController::removeAccountLocalStateFiles(
     return rootsFailed == 0 && removed.failed == 0;
 }
 
+void AppController::recordPendingRemovalIdentity(
+    const matrix::app_data::AccountIdentity &identity)
+{
+    if (!m_settings || !identity.isValid())
+        return;
+    m_settings->recordPendingSignOut(identity);
+    if (m_appLock && (m_appLock->resetInProgress()
+                      || m_appLock->hasPendingCleanup(identity.userId))) {
+        m_settings->recordAppLockCleanupIdentity(identity);
+    }
+}
+
+bool AppController::retryPendingRemovalCleanup(const QString &userId)
+{
+    if (!m_settings || userId.isEmpty() || !m_accounts)
+        return false;
+    matrix::app_data::AccountIdentity identity;
+    bool resolved = false;
+    for (const auto &candidate : m_settings->appLockCleanupIdentities()) {
+        if (candidate.userId == userId) {
+            identity = candidate;
+            resolved = true;
+            break;
+        }
+    }
+    if (!resolved) {
+        for (const auto &candidate : m_settings->pendingSignOuts()) {
+            if (candidate.userId == userId) {
+                identity = candidate;
+                resolved = true;
+                break;
+            }
+        }
+    }
+    if (!resolved && m_removalRetryIdentity.isValid()
+        && m_removalRetryIdentity.userId == userId) {
+        identity = m_removalRetryIdentity;
+        resolved = true;
+    }
+    if (!resolved)
+        return false;
+
+    bool refused = false;
+    const bool filesOk = removeAccountLocalState(identity, &refused)
+        && !refused;
+    const bool credentialsOk = m_accounts->removeAccount(userId);
+    if (filesOk && credentialsOk) {
+        m_settings->clearPendingSignOut(userId);
+        m_settings->clearAppLockCleanupIdentity(userId);
+        if (m_removalRetryIdentity.userId == userId) {
+            m_removalRetryIdentity = {};
+            m_removalLeftovers.clear();
+            clearLocalSessionFailure();
+        }
+        return true;
+    }
+    m_removalRetryIdentity = identity;
+    m_removalLeftovers = accountRemovalLeftoversFor(identity);
+    setLocalSessionFailure(QStringLiteral("removal_incomplete"), userId,
+                           identity.homeserver);
+    Q_EMIT localSessionFailureChanged();
+    return false;
+}
+
 void AppController::removeAccount(const QString &userId)
 {
     const QString target = userId.trimmed();
@@ -8252,11 +8343,26 @@ void AppController::removeAccount(const QString &userId)
         m_pendingRemovalResolved = resolveRemovalIdentity(target, &identity);
         m_pendingRemovalIdentity = identity;
         m_pendingRemovalUserId = target;
-        if (!m_pendingRemovalResolved) {
+        m_pendingRemovalAwaitBackendCleanup =
+            qobject_cast<RustSdkMatrixClient *>(m_client.get()) != nullptr;
+        if (m_pendingRemovalResolved)
+            recordPendingRemovalIdentity(identity);
+        else
             qCWarning(lcApp) << "removal could not resolve an account layout"
                              << "slug=" << matrix::app_data::safeUserSlug(target);
-        }
         m_auth->logout();
+        if (!m_pendingRemovalResolved) {
+            // The Rust backend resolves and records the store it actually
+            // opened; keep that authoritative identity for the lock retry.
+            for (const auto &recorded : m_settings->pendingSignOuts()) {
+                if (recorded.userId == target) {
+                    if (m_appLock && (m_appLock->resetInProgress()
+                                      || m_appLock->hasPendingCleanup(target)))
+                        m_settings->recordAppLockCleanupIdentity(recorded);
+                    break;
+                }
+            }
+        }
         return;
     }
 
@@ -8264,6 +8370,7 @@ void AppController::removeAccount(const QString &userId)
     bool filesRemoved = false;
     bool cleanupOk = false;
     if (resolveRemovalIdentity(target, &identity)) {
+        recordPendingRemovalIdentity(identity);
         bool refused = false;
         filesRemoved = removeAccountLocalState(identity, &refused);
         cleanupOk = filesRemoved && !refused;
@@ -8283,10 +8390,12 @@ void AppController::removeAccount(const QString &userId)
         qCWarning(lcApp) << "removal could not resolve an account layout"
                          << "slug=" << matrix::app_data::safeUserSlug(target);
     }
-    const bool keepForReset = !cleanupOk && m_appLock
-        && m_appLock->resetInProgress();
-    if (!keepForReset)
-        m_accounts->removeAccount(target);
+    const bool credentialsOk = m_accounts->removeAccount(target);
+    cleanupOk = cleanupOk && credentialsOk;
+    if (cleanupOk) {
+        m_settings->clearPendingSignOut(target);
+        m_settings->clearAppLockCleanupIdentity(target);
+    }
     if (m_appLock)
         m_appLock->accountRemovalFinished(target, cleanupOk, !cleanupOk);
     if (isActive) {
@@ -8298,7 +8407,7 @@ void AppController::removeAccount(const QString &userId)
     if (m_localSessionFailureUserId == target && !m_settings->hasSavedAccount(target)) {
         setLocalRustResetRequired(false);
         m_auth->clearLastError();
-        if (filesRemoved) {
+        if (cleanupOk) {
             m_removalRetryIdentity = {};
             m_removalLeftovers.clear();
             clearLocalSessionFailure();
@@ -9001,10 +9110,11 @@ void AppController::removeLiveBackgroundAccount(const QString &userId)
     matrix::app_data::AccountIdentity identity;
     const bool resolved = resolveRemovalIdentity(userId, &identity);
     noteLiveAccountsStep(QStringLiteral("removal:2-identity"), userId);
-    if (!resolved) {
+    if (resolved)
+        recordPendingRemovalIdentity(identity);
+    else
         qCWarning(lcApp) << "removal could not resolve an account layout"
                          << "slug=" << matrix::app_data::safeUserSlug(userId);
-    }
     noteLiveAccountsStep(QStringLiteral("removal:3-retire"), userId);
     QPointer<AppController> self(this);
     m_sessionPool->retireForRemoval(
@@ -9068,10 +9178,12 @@ void AppController::finishLiveBackgroundRemoval(
         noteLiveAccountsStep(QStringLiteral("removal:5-delete"), userId);
     }
     noteLiveAccountsStep(QStringLiteral("removal:6-record"), userId);
-    const bool keepForReset = !cleanupOk && m_appLock
-        && m_appLock->resetInProgress();
-    if (!keepForReset)
-        m_accounts->removeAccount(userId);
+    const bool credentialsOk = m_accounts->removeAccount(userId);
+    cleanupOk = cleanupOk && credentialsOk;
+    if (cleanupOk) {
+        m_settings->clearPendingSignOut(userId);
+        m_settings->clearAppLockCleanupIdentity(userId);
+    }
     if (m_appLock)
         m_appLock->accountRemovalFinished(userId, cleanupOk, !cleanupOk);
     if (signOut == SignOut::Failed || signOut == SignOut::TimedOut) {

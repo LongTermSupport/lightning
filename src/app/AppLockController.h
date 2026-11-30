@@ -95,7 +95,11 @@ public:
     Q_INVOKABLE void setWindowHidden(bool hidden);
     void setAccountSource(std::function<QStringList()> source);
     void setAccountRemover(std::function<void(const QString &)> remover);
+    void setCleanupRetrier(
+        std::function<bool(const QString &)> retrier);
     void refreshAccountCount();
+    bool hasPendingCleanup(const QString &userId) const
+    { return m_pendingCleanup.contains(userId); }
     void setShortcutAllowedCheck(std::function<bool(const QString &)> check)
     { m_shortcutAllowed = std::move(check); }
     void rememberClipboardHash(const QByteArray &hash);
@@ -189,6 +193,7 @@ private:
     QTimer m_retryTimer;
     std::function<QStringList()> m_accountSource;
     std::function<void(const QString &)> m_accountRemover;
+    std::function<bool(const QString &)> m_cleanupRetrier;
     std::function<bool(const QString &)> m_shortcutAllowed;
     QList<QByteArray> m_clipboardHashes;
     PendingActivation m_pending;

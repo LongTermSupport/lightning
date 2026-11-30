@@ -681,6 +681,12 @@ void AppLockController::setAccountRemover(
     m_accountRemover = std::move(remover);
 }
 
+void AppLockController::setCleanupRetrier(
+    std::function<bool(const QString &)> retrier)
+{
+    m_cleanupRetrier = std::move(retrier);
+}
+
 void AppLockController::persistPendingCleanup()
 {
     if (m_settings)
@@ -775,14 +781,23 @@ void AppLockController::advanceReset()
             return;
         }
         m_resetPendingId = current.first();
+        if (!m_pendingCleanup.contains(m_resetPendingId)) {
+            m_pendingCleanup.append(m_resetPendingId);
+            persistPendingCleanup();
+        }
         m_resetElapsed.restart();
         m_accountRemover(m_resetPendingId);
         return;
     }
-    if (!m_pendingCleanup.isEmpty()) {
-        m_resetCleanupIncomplete = true;
-        failReset();
-        return;
+    while (!m_pendingCleanup.isEmpty()) {
+        const QString userId = m_pendingCleanup.first();
+        if (!m_cleanupRetrier || !m_cleanupRetrier(userId)) {
+            m_resetCleanupIncomplete = true;
+            failReset();
+            return;
+        }
+        m_pendingCleanup.removeFirst();
+        persistPendingCleanup();
     }
     finishReset();
 }
@@ -790,19 +805,36 @@ void AppLockController::advanceReset()
 void AppLockController::accountRemovalFinished(const QString &userId, bool ok,
                                                bool cleanupIncomplete)
 {
-    if (!m_resetInProgress || m_resetPendingId != userId)
+    const bool inReset = m_resetInProgress && m_resetPendingId == userId;
+    if (!inReset && !m_pendingCleanup.contains(userId))
         return;
     if (!ok) {
-        if (cleanupIncomplete && !m_pendingCleanup.contains(userId)) {
+        if (!m_pendingCleanup.contains(userId)) {
             m_pendingCleanup.append(userId);
             persistPendingCleanup();
         }
-        m_resetCleanupIncomplete = cleanupIncomplete;
-        failReset();
+        if (inReset) {
+            m_resetCleanupIncomplete = cleanupIncomplete;
+            failReset();
+        } else {
+            Q_EMIT stateChanged();
+        }
         return;
     }
     if (m_pendingCleanup.removeAll(userId) > 0)
         persistPendingCleanup();
+    if (!inReset) {
+        // A confirmed reset outlives its UI wait: a late success finishes it
+        // when nothing else is left, while a late failure keeps the verifier.
+        if (!m_resetInProgress && m_locked && enabled()
+            && m_pendingCleanup.isEmpty()
+            && (!m_accountSource || m_accountSource().isEmpty())) {
+            finishReset();
+        } else {
+            Q_EMIT stateChanged();
+        }
+        return;
+    }
     ++m_resetRemoved;
     m_resetPendingId.clear();
     m_resetElapsed.restart();

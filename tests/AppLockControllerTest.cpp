@@ -578,6 +578,47 @@ private Q_SLOTS:
         QVERIFY(!restarted.enabled());
     }
 
+    void aLateCleanupCompletionFinishesTheConfirmedReset()
+    {
+        auto store = settings();
+        AppLockController lock(store.get());
+        QStringList accounts{ QStringLiteral("@alice:example.org") };
+        lock.setAccountSource([&accounts] { return accounts; });
+        lock.setAccountRemover([&accounts](const QString &) {
+            // The removal is still running when the UI wait expires.
+        });
+        lock.setResetTimeoutMsForTest(200);
+        lockWith(lock, QStringLiteral("secret1"));
+        lock.resetForForgottenPasscode(QStringLiteral("SIGN OUT"));
+        QTRY_VERIFY_WITH_TIMEOUT(!lock.resetInProgress(), 3000);
+        QVERIFY(lock.locked());
+        QVERIFY(lock.enabled());
+
+        accounts.clear();
+        lock.accountRemovalFinished(QStringLiteral("@alice:example.org"),
+                                    true);
+        QTRY_VERIFY_WITH_TIMEOUT(!lock.locked(), 3000);
+        QVERIFY(!lock.enabled());
+    }
+
+    void aLateCleanupFailureKeepsTheVerifier()
+    {
+        auto store = settings();
+        AppLockController lock(store.get());
+        QStringList accounts{ QStringLiteral("@alice:example.org") };
+        lock.setAccountSource([&accounts] { return accounts; });
+        lock.setAccountRemover([&accounts](const QString &) {});
+        lock.setResetTimeoutMsForTest(200);
+        lockWith(lock, QStringLiteral("secret1"));
+        lock.resetForForgottenPasscode(QStringLiteral("SIGN OUT"));
+        QTRY_VERIFY_WITH_TIMEOUT(!lock.resetInProgress(), 3000);
+
+        lock.accountRemovalFinished(QStringLiteral("@alice:example.org"),
+                                    false, true);
+        QVERIFY(lock.locked());
+        QVERIFY(lock.enabled());
+    }
+
     void resetWithNoAccountsOnlyClearsTheLock()
     {
         auto store = settings();
