@@ -593,6 +593,10 @@ impl Outcome {
     }
 
     fn succeed(mut self, facts: Option<IdentityFacts>) {
+        if !self.timelines.lifecycle_current(self.lifecycle) {
+            self.finished = true;
+            return;
+        }
         let mut event = json!({
             "type": "identity_action_result",
             "op_id": self.op_id,
@@ -611,6 +615,10 @@ impl Outcome {
     }
 
     fn fail(mut self, failure: ActionFailure) {
+        if !self.timelines.lifecycle_current(self.lifecycle) {
+            self.finished = true;
+            return;
+        }
         enqueue(
             &self.events,
             json!({
