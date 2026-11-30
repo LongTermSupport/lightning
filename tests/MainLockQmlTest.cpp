@@ -252,7 +252,7 @@ private Q_SLOTS:
         auto *clipboard = QGuiApplication::clipboard();
         QVERIFY(clipboard);
         clipboard->clear();
-        lightning::handoff::HandoffExporter exporter;
+        HandoffExporter exporter;
         const QVariantMap fields{
             { QStringLiteral("kind"), QStringLiteral("task") },
             { QStringLiteral("title"), QStringLiteral("private writer note") },
