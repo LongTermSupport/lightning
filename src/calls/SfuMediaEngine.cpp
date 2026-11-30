@@ -7014,7 +7014,7 @@ void SfuMediaEngine::unpublish(const QString &cid)
         if (portal)
             Q_EMIT cameraPortalReleased(cid);
         if (m_cameraPublishCids.remove(cid))
-            Q_EMIT cameraCaptureReleased(cid);
+            emitCameraCaptureReleased(cid);
         return;
     }
     if (m_publishedMedia.load() > 0)
@@ -7037,7 +7037,7 @@ void SfuMediaEngine::unpublish(const QString &cid)
         if (portal)
             Q_EMIT cameraPortalReleased(cid);
         if (m_cameraPublishCids.remove(cid))
-            Q_EMIT cameraCaptureReleased(cid);
+            emitCameraCaptureReleased(cid);
         renegotiatePublisher();
         return;
     }
@@ -7141,8 +7141,25 @@ void SfuMediaEngine::noteTeardownComplete(const QString &cid,
     if (portal)
         Q_EMIT cameraPortalReleased(cid);
     if (m_cameraPublishCids.remove(cid))
-        Q_EMIT cameraCaptureReleased(cid);
+        emitCameraCaptureReleased(cid);
     renegotiatePublisher();
+}
+
+void SfuMediaEngine::emitCameraCaptureReleased(const QString &cid)
+{
+    if (m_holdCameraCaptureReleaseForTest) {
+        m_heldCameraCaptureReleases.append(cid);
+        return;
+    }
+    Q_EMIT cameraCaptureReleased(cid);
+}
+
+void SfuMediaEngine::releaseHeldCameraCaptureForTest()
+{
+    const QStringList held = m_heldCameraCaptureReleases;
+    m_heldCameraCaptureReleases.clear();
+    for (const QString &cid : held)
+        Q_EMIT cameraCaptureReleased(cid);
 }
 
 void SfuMediaEngine::noteAbandonedStartFinished(const QString &cid)
@@ -7151,7 +7168,7 @@ void SfuMediaEngine::noteAbandonedStartFinished(const QString &cid)
         return;
     Q_EMIT cameraPortalReleased(cid);
     if (m_cameraPublishCids.remove(cid))
-        Q_EMIT cameraCaptureReleased(cid);
+        emitCameraCaptureReleased(cid);
 }
 
 void SfuMediaEngine::renegotiateAfterResume()

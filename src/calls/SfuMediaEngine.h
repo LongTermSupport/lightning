@@ -71,6 +71,12 @@ public:
     DeviceChoice cameraChoice() const;
     DeviceChoice microphoneChoice() const;
     DeviceChoice speakerChoice() const;
+    /// A camera publication that has reached the point of holding a capture
+    /// (or waiting for one); a pick that never got here needs no release.
+    bool cameraCaptureRegistered(const QString &cid) const
+    {
+        return m_cameraPublishCids.contains(cid);
+    }
 
     static QString shareLimitsCaps(int maxHeight, int fps,
                                    bool glMemory = false);
@@ -612,6 +618,11 @@ public:
 
     void noteTeardownComplete(const QString &cid, quint64 generation);
     void noteAbandonedStartFinished(const QString &cid);
+    void holdCameraCaptureReleaseForTest(bool hold)
+    {
+        m_holdCameraCaptureReleaseForTest = hold;
+    }
+    void releaseHeldCameraCaptureForTest();
 
     void noteMicrophoneStarted(const QString &cid, quint64 generation,
                                bool ok, qint64 tookMs);
@@ -744,6 +755,7 @@ Q_SIGNALS:
 
 private:
     friend class SfuMediaEngineTest;
+    void emitCameraCaptureReleased(const QString &cid);
     bool publishShareBackup(const QString &cid, GstElement *primary, bool glMemory);
     static QString offerForSfu(const QString &sdp, bool multiCodec);
     static QString offerIdentity(const QString &sdp);
@@ -1036,6 +1048,8 @@ private:
         = std::make_shared<std::atomic<int>>(0);
     bool m_failNextPublishLink = false;
     bool m_failNextShareBackup = false;
+    bool m_holdCameraCaptureReleaseForTest = false;
+    QStringList m_heldCameraCaptureReleases;
     int m_offersDropped = 0;
     mutable QMutex m_receiveBinMutex;
     struct ReceiveBin {

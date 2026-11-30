@@ -986,6 +986,17 @@ void SfuCallController::fallBackToPortalCamera(const QString &category)
     requestCameraAccess();
 }
 
+bool SfuCallController::cameraCaptureRegistered(const QString &cid) const
+{
+#ifdef HAVE_LIGHTNING_WEBRTC
+    if (!m_engine.isNull())
+        return m_engine->cameraCaptureRegistered(cid);
+#else
+    Q_UNUSED(cid);
+#endif
+    return true;
+}
+
 bool SfuCallController::cameraChosen() const
 {
     if (m_cameraChosenForTest >= 0)

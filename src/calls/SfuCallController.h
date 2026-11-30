@@ -573,6 +573,7 @@ public:
     { m_releaseCameraPortalOnUnpublishForTest = on; }
     bool cameraFellBackForTest() const { return m_cameraFellBack; }
     QString cameraCidForTest() const { return m_cameraCid; }
+    quint64 callGenerationForTest() const { return m_callGeneration; }
     bool cameraFellBackToPortalForTest() const
     {
         return m_cameraFellBackToPortal;
@@ -808,6 +809,7 @@ private:
     bool cameraPortalWired() const;
     void requestCameraAccess();
     bool cameraChosen() const;
+    bool cameraCaptureRegistered(const QString &cid) const;
     void fallBackToPortalCamera(const QString &category);
     void fallBackToDeviceCamera(const QString &category,
                                 const QString &retiredCid = {});
