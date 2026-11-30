@@ -1023,10 +1023,12 @@ private Q_SLOTS:
         const QByteArray packed = rawDeflate(bomb);
         QVERIFY(!packed.isEmpty());
         QVERIFY(packed.size() < bomb.size() / 100);
+        const QByteArray live = packed.left(qMax<qsizetype>(1, packed.size() * 3 / 4));
+
         TestZipEntry e;
         e.name = QByteArray("room-keys.txt");
         e.contents = bomb;
-        e.payload = packed;
+        e.payload = live;
         e.deflated = true;
         e.declaredBytes = 64 * 1024;
 
@@ -1040,10 +1042,12 @@ private Q_SLOTS:
         QVERIFY(!ok);
         QVERIFY(out.isEmpty());
         QCOMPARE(stats.entries, 0);
+        QVERIFY(stats.inflatedBytes > 0);
         QVERIFY(stats.inflatedBytes <= 64 * 1024);
         QVERIFY(stats.inflatedBytes < bomb.size());
 
         TestZipEntry bounded = e;
+        bounded.payload = packed;
         bounded.declaredBytes = bomb.size();
         lx::ZipLimits roomy = limits;
         roomy.maxEntryBytes = bomb.size();
