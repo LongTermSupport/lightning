@@ -675,7 +675,6 @@ private slots:
         SfuCallController call;
         SfuMediaEngine engine;
         engine.setTestSourceMode(true);
-        engine.setShareAudioCaptureForTest({});
         call.setClient(&client);
         call.setMediaEngine(&engine);
         call.setShareAudioSupportedForTest(true);
