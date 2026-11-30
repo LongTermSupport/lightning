@@ -52,6 +52,9 @@ private Q_SLOTS:
     void graceExpiryClearsHandoffForExplicitRetry();
     void canceledPendingRequesterReleasesReservation();
     void stalePendingRequestIdentityIsCleanedUp();
+    void dictationExistingGrantRefusesDuringCall();
+    void releaseBeyondGraceRequiresRetry();
+    void abandonedReleasedReservationExpires();
     void stopGraceUsesInjectedMonotonicClock();
     void dictationRefusesDuringCallButCaptionsAreInteractive();
     void backgroundHeldByCallAndLowResource();
@@ -80,7 +83,7 @@ void AiAdmissionPolicyTest::disabledPolicyStartsNothing()
                work(lightning::ai::WorkOrigin::CallCaptions, 1), 1000),
            AiAdmissionState::Admit, AiAdmissionReason::None);
     QVERIFY(policy.aiHeavySlotBusy());
-    QVERIFY(policy.releaseAiWork(1, QStringLiteral("@a:example.org"), 1));
+    QVERIFY(policy.releaseAiWork(1, QStringLiteral("@a:example.org"), 1, 0));
     QVERIFY(!policy.aiHeavySlotBusy());
 }
 
@@ -149,11 +152,11 @@ void AiAdmissionPolicyTest::foregroundAndBackgroundShareOneHeavySlot()
     QVERIFY(!preempt.requiresRetry);
     QCOMPARE(policy.aiHeavyJobId(), quint64(10));
 
-    QVERIFY(!policy.releaseAiWork(10, accountB, 1));
-    QVERIFY(!policy.releaseAiWork(10, accountA, 2));
+    QVERIFY(!policy.releaseAiWork(10, accountB, 1, 0));
+    QVERIFY(!policy.releaseAiWork(10, accountA, 2, 0));
     QCOMPARE(policy.aiHeavyJobId(), quint64(10));
 
-    QVERIFY(policy.releaseAiWork(10, accountA, 1));
+    QVERIFY(policy.releaseAiWork(10, accountA, 1, 0));
     QCOMPARE(policy.aiHeavyJobId(), quint64(0));
 
     expect(policy.requestAiWork(
@@ -169,7 +172,7 @@ void AiAdmissionPolicyTest::foregroundAndBackgroundShareOneHeavySlot()
            AiAdmissionState::Hold, AiAdmissionReason::SlotBusy);
     QCOMPARE(policy.aiHeavyJobId(), quint64(12));
 
-    QVERIFY(policy.releaseAiWork(12, accountA, 1));
+    QVERIFY(policy.releaseAiWork(12, accountA, 1, 0));
     expect(policy.requestAiWork(
                work(lightning::ai::WorkOrigin::DeferrableWork, 11,
                     accountB, 2),
@@ -225,10 +228,10 @@ void AiAdmissionPolicyTest::captionsPreemptOnlyAfterConfirmedStop()
            AiAdmissionState::Busy, AiAdmissionReason::StopUnconfirmed);
     QCOMPARE(policy.aiHeavyJobId(), quint64(20));
 
-    QVERIFY(!policy.releaseAiWork(20, account, 2));
+    QVERIFY(!policy.releaseAiWork(20, account, 2, 0));
     QCOMPARE(policy.aiHeavyJobId(), quint64(20));
 
-    QVERIFY(policy.releaseAiWork(20, account, 1));
+    QVERIFY(policy.releaseAiWork(20, account, 1, 0));
     QCOMPARE(policy.aiHeavyJobId(), quint64(0));
     expect(policy.requestAiWork(captions, 5000), AiAdmissionState::Admit,
            AiAdmissionReason::None);
@@ -240,7 +243,7 @@ void AiAdmissionPolicyTest::captionsPreemptOnlyAfterConfirmedStop()
            AiAdmissionState::Hold, AiAdmissionReason::SlotBusy);
     QCOMPARE(policy.aiHeavyJobId(), quint64(21));
 
-    QVERIFY(policy.releaseAiWork(21, account, 1));
+    QVERIFY(policy.releaseAiWork(21, account, 1, 0));
 }
 
 void AiAdmissionPolicyTest::userInferenceIsInterruptedByCaptions()
@@ -276,12 +279,12 @@ void AiAdmissionPolicyTest::userInferenceIsInterruptedByCaptions()
     QVERIFY(atGrace.requiresRetry);
     QCOMPARE(policy.aiHeavyJobId(), quint64(25));
 
-    QVERIFY(policy.releaseAiWork(25, account, 1));
+    QVERIFY(policy.releaseAiWork(25, account, 1, 0));
     QCOMPARE(policy.aiHeavyJobId(), quint64(0));
     expect(policy.requestAiWork(captions, 3000), AiAdmissionState::Admit,
            AiAdmissionReason::None);
     QCOMPARE(policy.aiHeavyJobId(), quint64(26));
-    QVERIFY(policy.releaseAiWork(26, account, 1));
+    QVERIFY(policy.releaseAiWork(26, account, 1, 0));
 }
 
 void AiAdmissionPolicyTest::handoffReservesSlotForRequester()
@@ -303,7 +306,7 @@ void AiAdmissionPolicyTest::handoffReservesSlotForRequester()
     expect(policy.requestAiWork(captions, 1499), AiAdmissionState::Hold,
            AiAdmissionReason::CancellingLowerPriority);
 
-    QVERIFY(policy.releaseAiWork(30, account, 1));
+    QVERIFY(policy.releaseAiWork(30, account, 1, 1499));
     QCOMPARE(policy.aiHeavyJobId(), quint64(0));
 
     // The released slot stays reserved for the captions request that caused
@@ -328,14 +331,14 @@ void AiAdmissionPolicyTest::handoffReservesSlotForRequester()
            AiAdmissionState::Busy, AiAdmissionReason::SlotBusy);
     QCOMPARE(policy.aiHeavyJobId(), quint64(31));
 
-    QVERIFY(policy.releaseAiWork(31, account, 1));
+    QVERIFY(policy.releaseAiWork(31, account, 1, 0));
     QCOMPARE(policy.aiHeavyJobId(), quint64(0));
     expect(policy.requestAiWork(
                work(lightning::ai::WorkOrigin::UserMessage, 32, account),
                1501),
            AiAdmissionState::Admit, AiAdmissionReason::None);
     QCOMPARE(policy.aiHeavyJobId(), quint64(32));
-    QVERIFY(policy.releaseAiWork(32, account, 1));
+    QVERIFY(policy.releaseAiWork(32, account, 1, 0));
 }
 
 void AiAdmissionPolicyTest::graceExpiryClearsHandoffForExplicitRetry()
@@ -362,7 +365,7 @@ void AiAdmissionPolicyTest::graceExpiryClearsHandoffForExplicitRetry()
     QVERIFY(atGrace.requiresRetry);
     QCOMPARE(policy.aiHeavyJobId(), quint64(40));
 
-    QVERIFY(policy.releaseAiWork(40, account, 1));
+    QVERIFY(policy.releaseAiWork(40, account, 1, 0));
     QCOMPARE(policy.aiHeavyJobId(), quint64(0));
 
     // The expired handoff is gone; an unrelated request is not blocked by it.
@@ -377,11 +380,11 @@ void AiAdmissionPolicyTest::graceExpiryClearsHandoffForExplicitRetry()
            AiAdmissionReason::CancellingLowerPriority);
     QCOMPARE(retry.cancelJobId, quint64(42));
 
-    QVERIFY(policy.releaseAiWork(42, account, 1));
+    QVERIFY(policy.releaseAiWork(42, account, 1, 0));
     expect(policy.requestAiWork(captions, 2602), AiAdmissionState::Admit,
            AiAdmissionReason::None);
     QCOMPARE(policy.aiHeavyJobId(), quint64(41));
-    QVERIFY(policy.releaseAiWork(41, account, 1));
+    QVERIFY(policy.releaseAiWork(41, account, 1, 0));
 }
 
 void AiAdmissionPolicyTest::canceledPendingRequesterReleasesReservation()
@@ -398,11 +401,11 @@ void AiAdmissionPolicyTest::canceledPendingRequesterReleasesReservation()
     expect(policy.requestAiWork(captions, 0), AiAdmissionState::Hold,
            AiAdmissionReason::CancellingLowerPriority);
 
-    QVERIFY(policy.releaseAiWork(50, account, 1));
+    QVERIFY(policy.releaseAiWork(50, account, 1, 0));
     QCOMPARE(policy.aiHeavyJobId(), quint64(0));
 
-    QVERIFY(!policy.releaseAiWork(51, account, 2));
-    QVERIFY(policy.releaseAiWork(51, account, 1));
+    QVERIFY(!policy.releaseAiWork(51, account, 2, 0));
+    QVERIFY(policy.releaseAiWork(51, account, 1, 0));
 
     expect(policy.requestAiWork(
                work(lightning::ai::WorkOrigin::UserMessage, 52, account), 1),
@@ -413,12 +416,12 @@ void AiAdmissionPolicyTest::canceledPendingRequesterReleasesReservation()
     expect(afterCancel, AiAdmissionState::Hold,
            AiAdmissionReason::CancellingLowerPriority);
     QCOMPARE(afterCancel.cancelJobId, quint64(52));
-    QVERIFY(policy.releaseAiWork(52, account, 1));
+    QVERIFY(policy.releaseAiWork(52, account, 1, 0));
 
     expect(policy.requestAiWork(captions, 2), AiAdmissionState::Admit,
            AiAdmissionReason::None);
     QCOMPARE(policy.aiHeavyJobId(), quint64(51));
-    QVERIFY(policy.releaseAiWork(51, account, 1));
+    QVERIFY(policy.releaseAiWork(51, account, 1, 0));
 }
 
 void AiAdmissionPolicyTest::stalePendingRequestIdentityIsCleanedUp()
@@ -442,14 +445,136 @@ void AiAdmissionPolicyTest::stalePendingRequestIdentityIsCleanedUp()
            AiAdmissionState::Busy, AiAdmissionReason::SlotBusy);
     QCOMPARE(policy.aiHeavyJobId(), quint64(60));
 
-    QVERIFY(policy.releaseAiWork(60, account, 1));
+    QVERIFY(policy.releaseAiWork(60, account, 1, 0));
     QCOMPARE(policy.aiHeavyJobId(), quint64(0));
 
     expect(policy.requestAiWork(
                work(lightning::ai::WorkOrigin::UserMessage, 62, account), 2),
            AiAdmissionState::Admit, AiAdmissionReason::None);
     QCOMPARE(policy.aiHeavyJobId(), quint64(62));
-    QVERIFY(policy.releaseAiWork(62, account, 1));
+    QVERIFY(policy.releaseAiWork(62, account, 1, 0));
+}
+
+void AiAdmissionPolicyTest::dictationExistingGrantRefusesDuringCall()
+{
+    ResourcePolicy policy;
+    policy.setAiEnabled(true);
+    const QString account = QStringLiteral("@a:example.org");
+    const AiWorkRequest dictation =
+        work(lightning::ai::WorkOrigin::Dictation, 120, account, 1,
+             2 * kMiB);
+
+    expect(policy.requestAiWork(dictation, 0), AiAdmissionState::Admit,
+           AiAdmissionReason::None);
+    QCOMPARE(policy.aiHeavyJobId(), quint64(120));
+    QCOMPARE(policy.aiPreparedBytesUsed(), 2 * kMiB);
+
+    policy.setCallActive(true);
+    expect(policy.requestAiWork(dictation, 0), AiAdmissionState::Busy,
+           AiAdmissionReason::CallActive);
+    QCOMPARE(policy.aiHeavyJobId(), quint64(120));
+    QCOMPARE(policy.aiPreparedBytesUsed(), 2 * kMiB);
+
+    policy.setCallActive(false);
+    expect(policy.requestAiWork(dictation, 0), AiAdmissionState::Admit,
+           AiAdmissionReason::None);
+    QCOMPARE(policy.aiHeavyJobId(), quint64(120));
+    QCOMPARE(policy.aiPreparedBytesUsed(), 2 * kMiB);
+
+    QVERIFY(policy.releaseAiWork(120, account, 1, 0));
+    QVERIFY(!policy.aiHeavySlotBusy());
+    QCOMPARE(policy.aiPreparedBytesUsed(), qint64(0));
+}
+
+void AiAdmissionPolicyTest::releaseBeyondGraceRequiresRetry()
+{
+    ResourcePolicy policy;
+    policy.setAiEnabled(true);
+    const QString account = QStringLiteral("@a:example.org");
+
+    expect(policy.requestAiWork(
+               work(lightning::ai::WorkOrigin::UserMessage, 130, account),
+               1000),
+           AiAdmissionState::Admit, AiAdmissionReason::None);
+    const AiWorkRequest captions =
+        work(lightning::ai::WorkOrigin::CallCaptions, 131, account);
+    expect(policy.requestAiWork(captions, 1000), AiAdmissionState::Hold,
+           AiAdmissionReason::CancellingLowerPriority);
+
+    // The stop is confirmed just beyond the bound, before the requester polls.
+    QVERIFY(policy.releaseAiWork(130, account, 1, 2501));
+    QVERIFY(!policy.aiHeavySlotBusy());
+
+    // The missed bound does not leave the released slot reserved.
+    expect(policy.requestAiWork(
+               work(lightning::ai::WorkOrigin::UserMessage, 132, account),
+               2501),
+           AiAdmissionState::Admit, AiAdmissionReason::None);
+    QCOMPARE(policy.aiHeavyJobId(), quint64(132));
+
+    const AiAdmission retry = policy.requestAiWork(captions, 2501);
+    expect(retry, AiAdmissionState::Busy,
+           AiAdmissionReason::StopUnconfirmed);
+    QCOMPARE(retry.terminateJobId, quint64(130));
+    QVERIFY(retry.requiresRetry);
+    QCOMPARE(policy.aiHeavyJobId(), quint64(132));
+
+    // The explicit retry starts a fresh bounded handoff.
+    const AiAdmission restarted = policy.requestAiWork(captions, 2502);
+    expect(restarted, AiAdmissionState::Hold,
+           AiAdmissionReason::CancellingLowerPriority);
+    QCOMPARE(restarted.cancelJobId, quint64(132));
+
+    QVERIFY(policy.releaseAiWork(132, account, 1, 2502));
+    expect(policy.requestAiWork(captions, 2503), AiAdmissionState::Admit,
+           AiAdmissionReason::None);
+    QCOMPARE(policy.aiHeavyJobId(), quint64(131));
+    QVERIFY(policy.releaseAiWork(131, account, 1, 2503));
+}
+
+void AiAdmissionPolicyTest::abandonedReleasedReservationExpires()
+{
+    ResourcePolicy policy;
+    policy.setAiEnabled(true);
+    const QString account = QStringLiteral("@a:example.org");
+
+    expect(policy.requestAiWork(
+               work(lightning::ai::WorkOrigin::UserMessage, 140, account), 0),
+           AiAdmissionState::Admit, AiAdmissionReason::None);
+    const AiWorkRequest captions =
+        work(lightning::ai::WorkOrigin::CallCaptions, 141, account);
+    expect(policy.requestAiWork(captions, 0), AiAdmissionState::Hold,
+           AiAdmissionReason::CancellingLowerPriority);
+
+    // The release is in the grace window, so the requester gets a reservation.
+    QVERIFY(policy.releaseAiWork(140, account, 1, 1000));
+    QCOMPARE(policy.aiHeavyJobId(), quint64(0));
+
+    expect(policy.requestAiWork(
+               work(lightning::ai::WorkOrigin::UserMessage, 142, account),
+               2499),
+           AiAdmissionState::Busy, AiAdmissionReason::SlotBusy);
+    QCOMPARE(policy.aiHeavyJobId(), quint64(0));
+
+    // The abandoned reservation expires 1500 ms after the confirmed release.
+    expect(policy.requestAiWork(
+               work(lightning::ai::WorkOrigin::UserMessage, 142, account),
+               2500),
+           AiAdmissionState::Admit, AiAdmissionReason::None);
+    QCOMPARE(policy.aiHeavyJobId(), quint64(142));
+
+    const AiAdmission retry = policy.requestAiWork(captions, 2500);
+    expect(retry, AiAdmissionState::Busy,
+           AiAdmissionReason::StopUnconfirmed);
+    QCOMPARE(retry.terminateJobId, quint64(140));
+    QVERIFY(retry.requiresRetry);
+    QCOMPARE(policy.aiHeavyJobId(), quint64(142));
+
+    QVERIFY(policy.releaseAiWork(142, account, 1, 2500));
+    expect(policy.requestAiWork(captions, 2501), AiAdmissionState::Admit,
+           AiAdmissionReason::None);
+    QCOMPARE(policy.aiHeavyJobId(), quint64(141));
+    QVERIFY(policy.releaseAiWork(141, account, 1, 2501));
 }
 
 void AiAdmissionPolicyTest::stopGraceUsesInjectedMonotonicClock()
@@ -507,19 +632,19 @@ void AiAdmissionPolicyTest::dictationRefusesDuringCallButCaptionsAreInteractive(
     QCOMPARE(policy.holds(), callHolds);
     QCOMPARE(policy.mediaMaxConcurrent(), media);
     QCOMPARE(policy.mediaMaxHeavyConcurrent(), heavy);
-    QVERIFY(policy.releaseAiWork(41, QStringLiteral("@a:example.org"), 1));
+    QVERIFY(policy.releaseAiWork(41, QStringLiteral("@a:example.org"), 1, 0));
 
     expect(policy.requestAiWork(
                work(lightning::ai::WorkOrigin::UserMessage, 42), 0),
            AiAdmissionState::Admit, AiAdmissionReason::None);
     QCOMPARE(policy.holds(), callHolds);
-    QVERIFY(policy.releaseAiWork(42, QStringLiteral("@a:example.org"), 1));
+    QVERIFY(policy.releaseAiWork(42, QStringLiteral("@a:example.org"), 1, 0));
 
     policy.setCallActive(false);
     expect(policy.requestAiWork(
                work(lightning::ai::WorkOrigin::Dictation, 43), 0),
            AiAdmissionState::Admit, AiAdmissionReason::None);
-    QVERIFY(policy.releaseAiWork(43, QStringLiteral("@a:example.org"), 1));
+    QVERIFY(policy.releaseAiWork(43, QStringLiteral("@a:example.org"), 1, 0));
 }
 
 void AiAdmissionPolicyTest::backgroundHeldByCallAndLowResource()
@@ -540,7 +665,7 @@ void AiAdmissionPolicyTest::backgroundHeldByCallAndLowResource()
     expect(policy.requestAiWork(
                work(lightning::ai::WorkOrigin::CallCaptions, 52), 0),
            AiAdmissionState::Admit, AiAdmissionReason::None);
-    QVERIFY(policy.releaseAiWork(52, QStringLiteral("@a:example.org"), 1));
+    QVERIFY(policy.releaseAiWork(52, QStringLiteral("@a:example.org"), 1, 0));
 
     policy.setCallActive(false);
     policy.setLowResourceMode(true);
@@ -553,7 +678,7 @@ void AiAdmissionPolicyTest::backgroundHeldByCallAndLowResource()
     expect(policy.requestAiWork(
                work(lightning::ai::WorkOrigin::CallCaptions, 55), 0),
            AiAdmissionState::Admit, AiAdmissionReason::None);
-    QVERIFY(policy.releaseAiWork(55, QStringLiteral("@a:example.org"), 1));
+    QVERIFY(policy.releaseAiWork(55, QStringLiteral("@a:example.org"), 1, 0));
 }
 
 void AiAdmissionPolicyTest::preparedByteBudgetIsSharedAcrossAccounts()
@@ -594,11 +719,11 @@ void AiAdmissionPolicyTest::preparedByteBudgetIsSharedAcrossAccounts()
                0),
            AiAdmissionState::Hold, AiAdmissionReason::PreparedByteBudget);
 
-    QVERIFY(!policy.releaseAiWork(60, accountA, 2));
+    QVERIFY(!policy.releaseAiWork(60, accountA, 2, 0));
     QCOMPARE(policy.aiPreparedBytesUsed(),
              ResourcePolicy::kAiPreparedByteBudget);
 
-    QVERIFY(policy.releaseAiWork(60, accountA, 1));
+    QVERIFY(policy.releaseAiWork(60, accountA, 1, 0));
     QCOMPARE(policy.aiPreparedBytesUsed(), 28 * kMiB);
 
     expect(policy.requestAiWork(
@@ -615,10 +740,10 @@ void AiAdmissionPolicyTest::preparedByteBudgetIsSharedAcrossAccounts()
                0),
            AiAdmissionState::Hold, AiAdmissionReason::PreparedByteBudget);
 
-    QVERIFY(policy.releaseAiWork(62, accountB, 1));
+    QVERIFY(policy.releaseAiWork(62, accountB, 1, 0));
     QCOMPARE(policy.aiHeavyJobId(), quint64(0));
     QCOMPARE(policy.aiPreparedBytesUsed(), 100 * kMiB);
-    QVERIFY(policy.releaseAiWork(64, accountC, 1));
+    QVERIFY(policy.releaseAiWork(64, accountC, 1, 0));
     QCOMPARE(policy.aiPreparedBytesUsed(), qint64(0));
 }
 
@@ -640,14 +765,14 @@ void AiAdmissionPolicyTest::modelTransferHeldWhileCaptionsRun()
            AiAdmissionState::Hold, AiAdmissionReason::InteractiveActive);
     QCOMPARE(policy.aiPreparedBytesUsed(), qint64(0));
 
-    QVERIFY(policy.releaseAiWork(70, account, 1));
+    QVERIFY(policy.releaseAiWork(70, account, 1, 0));
     expect(policy.requestAiWork(
                work(lightning::ai::WorkOrigin::ModelDownload, 71, account,
                     1, kMiB),
                0),
            AiAdmissionState::Admit, AiAdmissionReason::None);
     QCOMPARE(policy.aiPreparedBytesUsed(), kMiB);
-    QVERIFY(policy.releaseAiWork(71, account, 1));
+    QVERIFY(policy.releaseAiWork(71, account, 1, 0));
 }
 
 void AiAdmissionPolicyTest::staleReleaseCannotFreeReplacementSlot()
@@ -664,13 +789,13 @@ void AiAdmissionPolicyTest::staleReleaseCannotFreeReplacementSlot()
                work(lightning::ai::WorkOrigin::CallCaptions, 81, account), 0),
            AiAdmissionState::Hold,
            AiAdmissionReason::CancellingLowerPriority);
-    QVERIFY(policy.releaseAiWork(80, account, 1));
+    QVERIFY(policy.releaseAiWork(80, account, 1, 0));
     expect(policy.requestAiWork(
                work(lightning::ai::WorkOrigin::CallCaptions, 81, account), 1),
            AiAdmissionState::Admit, AiAdmissionReason::None);
     QCOMPARE(policy.aiHeavyJobId(), quint64(81));
 
-    QVERIFY(!policy.releaseAiWork(80, account, 1));
+    QVERIFY(!policy.releaseAiWork(80, account, 1, 0));
     QCOMPARE(policy.aiHeavyJobId(), quint64(81));
 
     expect(policy.requestAiWork(
@@ -678,11 +803,11 @@ void AiAdmissionPolicyTest::staleReleaseCannotFreeReplacementSlot()
            AiAdmissionState::Busy, AiAdmissionReason::SlotBusy);
     QCOMPARE(policy.aiHeavyJobId(), quint64(81));
 
-    QVERIFY(policy.releaseAiWork(81, account, 1));
+    QVERIFY(policy.releaseAiWork(81, account, 1, 0));
     expect(policy.requestAiWork(
                work(lightning::ai::WorkOrigin::UserMessage, 82, account), 1),
            AiAdmissionState::Admit, AiAdmissionReason::None);
-    QVERIFY(policy.releaseAiWork(82, account, 1));
+    QVERIFY(policy.releaseAiWork(82, account, 1, 0));
 }
 
 void AiAdmissionPolicyTest::idempotentRequestDoesNotDoubleReserve()
@@ -722,7 +847,7 @@ void AiAdmissionPolicyTest::idempotentRequestDoesNotDoubleReserve()
            AiAdmissionState::Busy, AiAdmissionReason::InvalidRequest);
     QCOMPARE(policy.aiPreparedBytesUsed(), 10 * kMiB);
 
-    QVERIFY(policy.releaseAiWork(90, account, 1));
+    QVERIFY(policy.releaseAiWork(90, account, 1, 0));
     QCOMPARE(policy.aiPreparedBytesUsed(), qint64(0));
 }
 

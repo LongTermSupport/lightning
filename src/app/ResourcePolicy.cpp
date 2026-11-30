@@ -140,8 +140,43 @@ void ResourcePolicy::setAiEnabled(bool enabled)
     if (m_aiEnabled == enabled)
         return;
     m_aiEnabled = enabled;
-    if (!enabled)
+    if (!enabled) {
         m_aiPreemptionActive = false;
+        m_aiRetryPending = false;
+    }
+}
+
+bool ResourcePolicy::sameAiRequester(const AiWorkRequest &a,
+                                    const AiWorkRequest &b)
+{
+    return a.jobId == b.jobId && a.accountId == b.accountId
+        && a.sessionGeneration == b.sessionGeneration;
+}
+
+bool ResourcePolicy::sameAiRequest(const AiWorkRequest &a,
+                                   const AiWorkRequest &b)
+{
+    return sameAiRequester(a, b) && a.origin == b.origin
+        && a.preparedBytes == b.preparedBytes;
+}
+
+void ResourcePolicy::requireAiRetry(const AiWorkRequest &requester,
+                                    quint64 targetJobId)
+{
+    m_aiRetry.requester = requester;
+    m_aiRetry.targetJobId = targetJobId;
+    m_aiRetryPending = true;
+}
+
+AiAdmission ResourcePolicy::takeAiRetry()
+{
+    const quint64 target = m_aiRetry.targetJobId;
+    m_aiRetryPending = false;
+    AiAdmission decision = admission(
+        AiAdmissionState::Busy, AiAdmissionReason::StopUnconfirmed, true);
+    decision.cancelJobId = target;
+    decision.terminateJobId = target;
+    return decision;
 }
 
 AiAdmission ResourcePolicy::grantAiWork(const AiWorkRequest &request)
@@ -178,6 +213,20 @@ AiAdmission ResourcePolicy::requestAiWork(const AiWorkRequest &request,
         return admission(AiAdmissionState::Busy,
                          AiAdmissionReason::InvalidRequest);
 
+    if (request.origin == ai::WorkOrigin::Dictation && m_callActive) {
+        if (m_aiPreemptionActive
+            && sameAiRequester(request, m_aiPreemption.requester)) {
+            m_aiPreemptionActive = false;
+        }
+        return admission(AiAdmissionState::Busy, AiAdmissionReason::CallActive);
+    }
+
+    if (m_aiRetryPending && sameAiRequester(request, m_aiRetry.requester)) {
+        if (sameAiRequest(request, m_aiRetry.requester))
+            return takeAiRetry();
+        m_aiRetryPending = false;
+    }
+
     const auto existing = m_aiGrants.constFind(request.jobId);
     if (existing != m_aiGrants.constEnd()) {
         const bool sameOwner = existing->accountId == request.accountId
@@ -192,69 +241,56 @@ AiAdmission ResourcePolicy::requestAiWork(const AiWorkRequest &request,
 
     const bool interactive = ai::workOriginIsInteractive(request.origin);
 
-    if (request.origin == ai::WorkOrigin::Dictation && m_callActive) {
-        if (m_aiPreemptionActive
-            && m_aiPreemption.requester.jobId == request.jobId
-            && m_aiPreemption.requester.accountId == request.accountId
-            && m_aiPreemption.requester.sessionGeneration
-                == request.sessionGeneration) {
-            m_aiPreemptionActive = false;
-        }
-        return admission(AiAdmissionState::Busy, AiAdmissionReason::CallActive);
-    }
-
     if (m_aiPreemptionActive) {
         const AiWorkRequest &pending = m_aiPreemption.requester;
-        const bool sameRequester = request.jobId == pending.jobId
-            && request.accountId == pending.accountId
-            && request.sessionGeneration == pending.sessionGeneration;
-        const bool sameRequest = sameRequester
-            && request.origin == pending.origin
-            && request.preparedBytes == pending.preparedBytes;
+        const bool sameRequester = sameAiRequester(request, pending);
+        const bool sameRequest = sameAiRequest(request, pending);
+        const bool targetReleased = m_aiPreemption.targetJobId == 0;
 
         if (sameRequester && !sameRequest) {
             // A pending request whose identity changed is stale; drop the
             // reservation instead of blocking the new request behind it.
             m_aiPreemptionActive = false;
-        } else if (!sameRequester) {
-            return interactive
-                ? admission(AiAdmissionState::Busy,
-                            AiAdmissionReason::SlotBusy, true)
-                : admission(AiAdmissionState::Hold,
-                            AiAdmissionReason::SlotBusy);
-        } else if (m_aiPreemption.targetJobId == 0) {
-            m_aiPreemptionActive = false;
-            if (m_aiHeavyJobId != 0) {
-                return admission(AiAdmissionState::Busy,
-                                 AiAdmissionReason::SlotBusy, true);
-            }
-            if (request.preparedBytes > kAiPreparedByteBudget
-                || m_aiPreparedBytes + request.preparedBytes
-                    > kAiPreparedByteBudget) {
-                return admission(AiAdmissionState::Hold,
-                                 AiAdmissionReason::PreparedByteBudget);
-            }
-            return grantAiWork(request);
         } else {
-            const quint64 elapsed =
-                monotonicMs >= m_aiPreemption.startedMs
-                ? monotonicMs - m_aiPreemption.startedMs : 0;
-            if (elapsed < kAiStopGraceMs) {
+            const quint64 boundStart = targetReleased
+                ? m_aiPreemption.releasedMs : m_aiPreemption.startedMs;
+            const quint64 elapsed = monotonicMs >= boundStart
+                ? monotonicMs - boundStart : 0;
+
+            if (elapsed >= kAiStopGraceMs) {
+                const quint64 target = m_aiPreemption.targetJobId;
+                requireAiRetry(pending, target);
+                m_aiPreemptionActive = false;
+                if (sameRequester)
+                    return takeAiRetry();
+                // Any observer expires the handoff; unrelated requests then
+                // proceed normally while the measured requester gets Retry.
+            } else if (!sameRequester) {
+                return interactive
+                    ? admission(AiAdmissionState::Busy,
+                                AiAdmissionReason::SlotBusy, true)
+                    : admission(AiAdmissionState::Hold,
+                                AiAdmissionReason::SlotBusy);
+            } else if (targetReleased) {
+                m_aiPreemptionActive = false;
+                if (m_aiHeavyJobId != 0) {
+                    return admission(AiAdmissionState::Busy,
+                                     AiAdmissionReason::SlotBusy, true);
+                }
+                if (request.preparedBytes > kAiPreparedByteBudget
+                    || m_aiPreparedBytes + request.preparedBytes
+                        > kAiPreparedByteBudget) {
+                    return admission(AiAdmissionState::Hold,
+                                     AiAdmissionReason::PreparedByteBudget);
+                }
+                return grantAiWork(request);
+            } else {
                 AiAdmission decision = admission(
                     AiAdmissionState::Hold,
                     AiAdmissionReason::CancellingLowerPriority);
                 decision.cancelJobId = m_aiPreemption.targetJobId;
                 return decision;
             }
-
-            const quint64 target = m_aiPreemption.targetJobId;
-            m_aiPreemptionActive = false;
-            AiAdmission decision = admission(
-                AiAdmissionState::Busy,
-                AiAdmissionReason::StopUnconfirmed, true);
-            decision.cancelJobId = target;
-            decision.terminateJobId = target;
-            return decision;
         }
     }
 
@@ -294,6 +330,7 @@ AiAdmission ResourcePolicy::requestAiWork(const AiWorkRequest &request,
         m_aiPreemptionActive = true;
         m_aiPreemption.targetJobId = m_aiHeavyJobId;
         m_aiPreemption.startedMs = monotonicMs;
+        m_aiPreemption.releasedMs = 0;
         m_aiPreemption.requester = request;
         AiAdmission decision = admission(
             AiAdmissionState::Hold,
@@ -306,7 +343,7 @@ AiAdmission ResourcePolicy::requestAiWork(const AiWorkRequest &request,
 }
 
 bool ResourcePolicy::releaseAiWork(quint64 jobId, const QString &accountId,
-                                   quint64 sessionGeneration)
+                                   quint64 sessionGeneration, quint64 monotonicMs)
 {
     auto it = m_aiGrants.find(jobId);
     if (it != m_aiGrants.end()) {
@@ -317,12 +354,24 @@ bool ResourcePolicy::releaseAiWork(quint64 jobId, const QString &accountId,
 
         const bool wasPreemptTarget = m_aiPreemptionActive
             && m_aiPreemption.targetJobId == jobId;
+        const AiWorkRequest pending = m_aiPreemption.requester;
+        const quint64 startedMs = m_aiPreemption.startedMs;
         m_aiPreparedBytes -= it->preparedBytes;
         if (m_aiHeavyJobId == jobId)
             m_aiHeavyJobId = 0;
         m_aiGrants.erase(it);
-        if (wasPreemptTarget)
-            m_aiPreemption.targetJobId = 0;
+
+        if (wasPreemptTarget) {
+            const quint64 releasedAt =
+                monotonicMs >= startedMs ? monotonicMs : startedMs;
+            if (releasedAt - startedMs >= kAiStopGraceMs) {
+                requireAiRetry(pending, jobId);
+                m_aiPreemptionActive = false;
+            } else {
+                m_aiPreemption.targetJobId = 0;
+                m_aiPreemption.releasedMs = releasedAt;
+            }
+        }
         return true;
     }
 
@@ -331,6 +380,14 @@ bool ResourcePolicy::releaseAiWork(quint64 jobId, const QString &accountId,
         && m_aiPreemption.requester.accountId == accountId
         && m_aiPreemption.requester.sessionGeneration == sessionGeneration) {
         m_aiPreemptionActive = false;
+        return true;
+    }
+
+    if (m_aiRetryPending
+        && m_aiRetry.requester.jobId == jobId
+        && m_aiRetry.requester.accountId == accountId
+        && m_aiRetry.requester.sessionGeneration == sessionGeneration) {
+        m_aiRetryPending = false;
         return true;
     }
     return false;

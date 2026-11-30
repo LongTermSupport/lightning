@@ -105,7 +105,7 @@ public:
 
     AiAdmission requestAiWork(const AiWorkRequest &request, quint64 monotonicMs);
     bool releaseAiWork(quint64 jobId, const QString &accountId,
-                       quint64 sessionGeneration);
+                       quint64 sessionGeneration, quint64 monotonicMs);
     quint64 aiHeavyJobId() const { return m_aiHeavyJobId; }
     bool aiHeavySlotBusy() const { return m_aiHeavyJobId != 0; }
     qint64 aiPreparedBytesUsed() const { return m_aiPreparedBytes; }
@@ -148,10 +148,22 @@ private:
     struct AiPreemption {
         quint64 targetJobId = 0;
         quint64 startedMs = 0;
+        quint64 releasedMs = 0;
         AiWorkRequest requester;
     };
 
+    struct AiRetry {
+        AiWorkRequest requester;
+        quint64 targetJobId = 0;
+    };
+
+    static bool sameAiRequester(const AiWorkRequest &a,
+                                const AiWorkRequest &b);
+    static bool sameAiRequest(const AiWorkRequest &a,
+                              const AiWorkRequest &b);
     AiAdmission grantAiWork(const AiWorkRequest &request);
+    AiAdmission takeAiRetry();
+    void requireAiRetry(const AiWorkRequest &requester, quint64 targetJobId);
     quint32 holdBits() const;
     Limits compute() const;
     void refresh();
@@ -174,6 +186,8 @@ private:
     qint64 m_aiPreparedBytes = 0;
     AiPreemption m_aiPreemption;
     bool m_aiPreemptionActive = false;
+    AiRetry m_aiRetry;
+    bool m_aiRetryPending = false;
 };
 
 }
