@@ -3945,7 +3945,7 @@ Item {
                                     title: qsTr("Choose an application icon image")
                                     fileMode: "open"
                                     nameFilters: [
-                                        qsTr("Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif)"),
+                                        ImageFormats.nameFilter(qsTr("Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif)")),
                                         qsTr("All files (*)")
                                     ]
                                     onAccepted: customAppIconError.message =
@@ -8630,7 +8630,7 @@ Item {
                                         purpose: "image"
                                         currentFolder: app.defaultFileDialogFolder()
                                         title: qsTr("Choose a profile picture")
-                                        nameFilters: [qsTr("Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp *.svg)")]
+                                        nameFilters: [ImageFormats.nameFilter(qsTr("Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp *.svg)"))]
                                         onAccepted: ownAvatarCrop.openFor(selectedFile)
                                     }
                                     ImageCropDialog {
@@ -9101,7 +9101,7 @@ Item {
                                     purpose: "image"
                                     currentFolder: app.defaultFileDialogFolder()
                                     title: qsTr("Choose a banner image")
-                                    nameFilters: [qsTr("Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp *.svg)")]
+                                    nameFilters: [ImageFormats.nameFilter(qsTr("Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp *.svg)"))]
                                     onAccepted: ownBannerCrop.openFor(
                                         selectedFile)
                                 }

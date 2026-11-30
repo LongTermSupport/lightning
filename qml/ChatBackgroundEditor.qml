@@ -752,7 +752,7 @@ ColumnLayout {
         id: pictureDialog
         purpose: "image"
         title: qsTr("Choose a background picture")
-        nameFilters: [ qsTr("Images (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)") ]
+        nameFilters: [ ImageFormats.nameFilter(qsTr("Images (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)")) ]
         // The file is read, sniffed, re-encoded and previewed from memory by
         // the controller; QML never loads the chosen path itself.
         onAccepted: {

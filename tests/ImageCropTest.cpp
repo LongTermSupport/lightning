@@ -1,5 +1,6 @@
 
 #include "media/ImageCropper.h"
+#include "media/ImageFormatSupport.h"
 #include "media/StagedImageStore.h"
 #include "media/SvgRasterJob.h"
 
@@ -91,6 +92,17 @@ bool writeFile(const QString &path, const QByteArray &bytes)
     if (!file.open(QIODevice::WriteOnly))
         return false;
     return file.write(bytes) == bytes.size();
+}
+
+QByteArray tinyAvif()
+{
+    return QByteArray::fromBase64(
+        "AAAAHGZ0eXBhdmlmAAAAAG1pZjFhdmlmbWlhZgAAANZtZXRhAAAAAAAAACFoZGxy"
+        "AAAAAAAAAABwaWN0AAAAAAAAAAAAAAAAAAAAACJpbG9jAAAAAERAAAEAAQAAAAAA"
+        "+gABAAAAAAAAAB8AAAAjaWluZgAAAAAAAQAAABVpbmZlAgAAAAABAABhdjAxAAAA"
+        "AA5waXRtAAAAAAABAAAAVmlwcnAAAAA4aXBjbwAAAAxhdjFDgQAMAAAAABRpc3Bl"
+        "AAAAAAAAAAgAAAAIAAAAEHBpeGkAAAAAAwgICAAAABZpcG1hAAAAAAAAAAEAAQOB"
+        "AgMAAAAnbWRhdBIACggYCL9ggIaDQjIRFkAGGGGEAAB5TNw9XlmqekY=");
 }
 
 }
@@ -223,6 +235,53 @@ private Q_SLOTS:
         QVERIFY(sniffRasterMime(QByteArray("\xff", 1)).isEmpty());
         QVERIFY(sniffRasterMime(QByteArray("\xff\x0b", 2) + QByteArray(24, 'x'))
                     .isEmpty());
+    }
+
+    void avifSniffsFromItsBmffBrands()
+    {
+        QCOMPARE(sniffRasterMime(tinyAvif()), QStringLiteral("image/avif"));
+        const QByteArray compatible =
+            QByteArray("\x00\x00\x00\x14" "ftypmif1\x00\x00\x00\x00avis", 20)
+            + QByteArray(4, '\0');
+        QCOMPARE(sniffRasterMime(compatible), QStringLiteral("image/avif"));
+        const QByteArray mp4 =
+            QByteArray("\x00\x00\x00\x18" "ftypmp42\x00\x00\x00\x00isom", 20)
+            + QByteArray(4, '\0');
+        QVERIFY(sniffRasterMime(mp4).isEmpty());
+    }
+
+    void anAvifImageIsDecodedAndReencodedAsPng()
+    {
+        if (!lightning::imagefmt::canDecode(QStringLiteral("avif")))
+            QSKIP("Qt has no AVIF image plugin");
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("src.avif"));
+        QVERIFY(writeFile(path, tinyAvif()));
+
+        StagedImageStore staged;
+        ImageCropper cropper;
+        cropper.setStagedImages(&staged);
+        const QVariantMap info = cropper.load(QUrl::fromLocalFile(path));
+        QVERIFY2(info.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(info.value(QStringLiteral("error")).toString()));
+        QCOMPARE(info.value(QStringLiteral("mime")).toString(),
+                 QStringLiteral("image/avif"));
+        QCOMPARE(info.value(QStringLiteral("width")).toInt(), 8);
+        QCOMPARE(info.value(QStringLiteral("height")).toInt(), 8);
+
+        const QUrl out = cropper.crop(2, 2, 4, 4, 512);
+        QVERIFY(!out.isEmpty());
+        QVERIFY(cropper.lastError().isEmpty());
+        QVERIFY(out.toLocalFile().endsWith(QStringLiteral(".png")));
+        QFile file(out.toLocalFile());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(sniffRasterMime(file.readAll()), QStringLiteral("image/png"));
+        file.close();
+        QImageReader reader(out.toLocalFile());
+        QCOMPARE(reader.size(), QSize(4, 4));
+        cropper.clearSession();
     }
 
     // Untrusted SVG must never enter a media path; only the bytes decide, not

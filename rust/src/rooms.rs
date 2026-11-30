@@ -119,6 +119,29 @@ pub(crate) fn event_source_retryable(category: &str) -> bool {
     !matches!(category, "not_found" | "forbidden")
 }
 
+fn is_avif(bytes: &[u8]) -> bool {
+    if bytes.len() < 12 || &bytes[4..8] != b"ftyp" {
+        return false;
+    }
+    let declared =
+        u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    let end = if declared >= 16 && declared <= bytes.len() {
+        declared
+    } else {
+        bytes.len()
+    };
+    let mut offset = 8;
+    while offset + 4 <= end {
+        if &bytes[offset..offset + 4] == b"avif"
+            || &bytes[offset..offset + 4] == b"avis"
+        {
+            return true;
+        }
+        offset += if offset == 8 { 8 } else { 4 };
+    }
+    false
+}
+
 pub(crate) fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.len() < 12 {
         return None;
@@ -131,6 +154,8 @@ pub(crate) fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
         Some("image/gif")
     } else if bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
         Some("image/webp")
+    } else if is_avif(bytes) {
+        Some("image/avif")
     } else if bytes.starts_with(&[0x00, 0x00, 0x00, 0x0C, b'J', b'X', b'L', b' ', 0x0D, 0x0A, 0x87, 0x0A])
     {
         Some("image/jxl")
@@ -7314,6 +7339,16 @@ mod tests {
         let mut webp = b"RIFF\x00\x00\x00\x00WEBP".to_vec();
         webp.extend_from_slice(&[0; 4]);
         assert_eq!(sniff_image_mime(&webp), Some("image/webp"));
+
+        let mut avif = b"\x00\x00\x00\x18ftypavif\x00\x00\x00\x00mif1".to_vec();
+        avif.extend_from_slice(&[0; 4]);
+        assert_eq!(sniff_image_mime(&avif), Some("image/avif"));
+        let mut avis = b"\x00\x00\x00\x14ftypmif1\x00\x00\x00\x00avis".to_vec();
+        avis.extend_from_slice(&[0; 4]);
+        assert_eq!(sniff_image_mime(&avis), Some("image/avif"));
+        let mut mp4 = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00isom".to_vec();
+        mp4.extend_from_slice(&[0; 4]);
+        assert_eq!(sniff_image_mime(&mp4), None);
 
         let mut jxl_box =
             b"\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a\x00\x00\x00\x14ftypjxl ".to_vec();

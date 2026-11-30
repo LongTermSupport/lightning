@@ -975,6 +975,8 @@ set(APP_SOURCES
     src/media/StagedImageProvider.cpp
     src/media/ImageCropper.h
     src/media/ImageCropper.cpp
+    src/media/ImageFormats.h
+    src/media/ImageFormats.cpp
     src/media/MediaPlaybackController.h
     src/media/MediaPlaybackController.cpp
     src/media/VideoPosterExtractor.h
@@ -1622,7 +1624,7 @@ function(_lightning_configure_qml_module target _scope)
     endif()
     # qmltyperegistrar probes each QML_ELEMENT header as <HeaderName.h>, so
     # every directory holding a registered type must be on the include path.
-    target_include_directories(${target} ${_scope} src/models src/threads src/crypto src/gif src/update src/calls src/theme src/stickers src/privacy src/i18n)
+    target_include_directories(${target} ${_scope} src/models src/threads src/crypto src/gif src/update src/calls src/theme src/stickers src/privacy src/i18n src/media)
     # Build-only GIF key header (may be keyless); include path only, no values.
     target_include_directories(${target} ${_scope} "${LIGHTNING_GENERATED_DIR}")
 
@@ -6894,6 +6896,18 @@ if(BUILD_TESTING)
     target_link_libraries(image-crop-test PRIVATE
         Qt6::Core Qt6::Gui Qt6::Test)
     add_test(NAME image-crop COMMAND image-crop-test)
+
+    # Image picker filters: avif/jxl appear only when this process can decode
+    # them, and every picker builds its filter through the helper.
+    qt_add_executable(image-name-filter-test
+        tests/ImageFilterTest.cpp
+    )
+    target_include_directories(image-name-filter-test PRIVATE src)
+    target_compile_definitions(image-name-filter-test PRIVATE
+        LIGHTNING_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(image-name-filter-test PRIVATE
+        Qt6::Core Qt6::Gui Qt6::Test)
+    add_test(NAME image-name-filter COMMAND image-name-filter-test)
 
     # Crop wiring: one crop dialog, every display-image upload routed through
     # it, and chat attachments, Save-As and the local app icon left alone.

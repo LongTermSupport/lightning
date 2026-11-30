@@ -1,6 +1,7 @@
 #include "media/ImageCropper.h"
 
 #include "media/AnimatedImageSniff.h"
+#include "media/ImageFormatSupport.h"
 #include "media/ImageMetadataSize.h"
 
 #include "media/StagedImageStore.h"
@@ -64,25 +65,7 @@ CropPlan planCrop(const QSize &source, const QRectF &requested, int maxEdge)
 
 QString sniffRasterMime(const QByteArray &bytes)
 {
-    const auto starts = [&bytes](const char *magic, int len) {
-        return bytes.size() >= len
-               && std::memcmp(bytes.constData(), magic, size_t(len)) == 0;
-    };
-    if (starts("\x89PNG\r\n\x1a\n", 8))
-        return QStringLiteral("image/png");
-    if (starts("\xff\xd8\xff", 3))
-        return QStringLiteral("image/jpeg");
-    if (starts("GIF87a", 6) || starts("GIF89a", 6))
-        return QStringLiteral("image/gif");
-    if (bytes.size() >= 12 && starts("RIFF", 4)
-        && std::memcmp(bytes.constData() + 8, "WEBP", 4) == 0)
-        return QStringLiteral("image/webp");
-    if (starts("BM", 2))
-        return QStringLiteral("image/bmp");
-    if (starts("\x00\x00\x00\x0CJXL \r\n\x87\n", 12)
-        || starts("\xff\x0a", 2))
-        return QStringLiteral("image/jxl");
-    return QString();
+    return lightning::imagefmt::sniffRasterMime(bytes);
 }
 
 OutputFormat chooseOutputFormat(const QString &sourceMime, bool hasAlpha)
