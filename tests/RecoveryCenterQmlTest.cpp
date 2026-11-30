@@ -387,6 +387,24 @@ qreal sceneCenterX(QQuickItem *item)
     return sceneRect(item).center().x();
 }
 
+QString rectText(const QRectF &rect)
+{
+    return QStringLiteral("[%1,%2 %3x%4]")
+        .arg(qRound(rect.x()))
+        .arg(qRound(rect.y()))
+        .arg(qRound(rect.width()))
+        .arg(qRound(rect.height()));
+}
+
+QString namedAncestor(QQuickItem *item)
+{
+    for (QQuickItem *p = item; p; p = p->parentItem()) {
+        if (!p->objectName().isEmpty())
+            return p->objectName();
+    }
+    return QStringLiteral("<unnamed>");
+}
+
 QString accessibleName(QQuickItem *item)
 {
     return QQmlProperty::read(item, QStringLiteral("Accessible.name"),
@@ -403,7 +421,7 @@ QList<QQuickItem *> visibleActionsInVisualOrder(QQuickItem *section)
         if (action->isVisible())
             actions.append(action);
     }
-    std::sort(actions.begin(), actions.end(),
+    std::stable_sort(actions.begin(), actions.end(),
               [](QQuickItem *a, QQuickItem *b) {
                   const QRectF ra = sceneRect(a);
                   const QRectF rb = sceneRect(b);
@@ -1077,6 +1095,13 @@ private slots:
 
         auto *refresh = harness.find(QStringLiteral("recoveryCenterRefresh"));
         QVERIFY(refresh);
+        auto *firstAction = harness.find(
+            QStringLiteral("recoveryCenterAction_deviceUnverified"));
+        auto *secondAction = harness.find(
+            QStringLiteral("recoveryCenterAction_backupAbsent"));
+        QVERIFY(firstAction && secondAction);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            sceneRect(firstAction).top() < sceneRect(secondAction).top(), 2000);
         const QList<QQuickItem *> actions =
             visibleActionsInVisualOrder(harness.section);
         QCOMPARE(actions.size(), 3);
@@ -1232,33 +1257,50 @@ private slots:
 
         QList<QQuickItem *> stack{ card };
         int contained = 0;
+        QStringList overflows;
         while (!stack.isEmpty()) {
             QQuickItem *item = stack.takeLast();
             if (item->isVisible() && item->width() > 0 && item->height() > 0) {
                 const QRectF rect = sceneRect(item);
-                QVERIFY2(cardRect.adjusted(-1, -1, 1, 1).contains(rect),
-                         qPrintable(QStringLiteral("%1 leaves its card: "
-                                                   "[%2,%3 %4x%5] in [%6,%7 %8x%9]")
-                                        .arg(item->objectName())
-                                        .arg(rect.x()).arg(rect.y())
-                                        .arg(rect.width()).arg(rect.height())
-                                        .arg(cardRect.x()).arg(cardRect.y())
-                                        .arg(cardRect.width())
-                                        .arg(cardRect.height())));
+                if (!cardRect.adjusted(-1, -1, 1, 1).contains(rect)) {
+                    overflows << QStringLiteral("%1 (%2) under %3 %4 leaves "
+                                                "card %5")
+                                     .arg(item->objectName(),
+                                          QString::fromLatin1(
+                                              item->metaObject()->className()),
+                                          namedAncestor(item->parentItem()),
+                                          rectText(rect), rectText(cardRect));
+                }
                 ++contained;
             }
             stack.append(item->childItems());
         }
+        auto *checked = harness.find(
+            QStringLiteral("recoveryCenterChecked_longText"));
+        auto *action = harness.find(
+            QStringLiteral("recoveryCenterAction_longText"));
+        QVERIFY2(overflows.isEmpty(),
+                 qPrintable(QStringLiteral("row=%1 checked=%2 action=%3\n%4")
+                                .arg(rectText(sceneRect(row)),
+                                     checked ? rectText(sceneRect(checked))
+                                             : QStringLiteral("missing"),
+                                     action ? rectText(sceneRect(action))
+                                            : QStringLiteral("missing"),
+                                     overflows.join('\n'))));
         QVERIFY2(contained >= 5, qPrintable(QStringLiteral("only %1 items").arg(contained)));
 
         const QRectF rowRect = sceneRect(row);
+        QStringList rowOverflows;
         for (QQuickItem *child : row->childItems()) {
             if (!child->isVisible() || child->width() <= 0 || child->height() <= 0)
                 continue;
-            QVERIFY2(rowRect.adjusted(-1, -1, 1, 1).contains(sceneRect(child)),
-                     qPrintable(QStringLiteral("%1 leaves its row")
-                                    .arg(child->objectName())));
+            if (!rowRect.adjusted(-1, -1, 1, 1).contains(sceneRect(child)))
+                rowOverflows << QStringLiteral("%1 %2 outside %3")
+                                    .arg(child->objectName(),
+                                         rectText(sceneRect(child)),
+                                         rectText(rowRect));
         }
+        QVERIFY2(rowOverflows.isEmpty(), qPrintable(rowOverflows.join('\n')));
     }
 
     void settingsKeepsOneRecoveryKeyEntryAndTheCenterAddsNone()
