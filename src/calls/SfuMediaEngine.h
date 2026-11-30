@@ -926,6 +926,7 @@ private:
         std::atomic<bool> live{true};
         quint64 generation = 0;
         QString trackKey;
+        qint64 nextArrivalUs = -1;
         // Shared by the callback and detach, so no sample outlives its track.
         QMutex mutex;
     };

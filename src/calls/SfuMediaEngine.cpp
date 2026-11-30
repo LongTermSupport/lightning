@@ -10758,9 +10758,15 @@ void SfuMediaEngine::attachCaptionTap(GstElement *bin, const QString &trackKey)
             if (count > 0) {
                 QMutexLocker lock(&tap->mutex);
                 if (tap->live.load()) {
+                    if (tap->nextArrivalUs < 0)
+                        tap->nextArrivalUs = gst_util_get_timestamp() / 1000;
+                    const qint64 arrivalUs = tap->nextArrivalUs;
+                    tap->nextArrivalUs +=
+                        qint64(count) * 1000000
+                        / CaptionAudioMixer::kSampleRate;
                     mixer->push(trackKey, tap->generation,
                                 reinterpret_cast<const qint16 *>(map.data),
-                                count, gst_util_get_timestamp() / 1000);
+                                count, arrivalUs);
                     m_captionSamples.fetch_add(quint64(count));
                 } else {
                     m_captionLateSamples.fetch_add(quint64(count));
