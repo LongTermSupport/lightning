@@ -238,7 +238,9 @@ void RtcController::setRoomEncrypted(const QString &roomId, bool encrypted)
     // A live lane's slot policy depends on the room's encryption state. Keep
     // the recheck owed across an in-flight read so a pre-upgrade reply cannot
     // clear it.
-    if (encrypted && !wasEncrypted && m_sessions.contains(roomId)) {
+    if (encrypted && !wasEncrypted
+        && (m_sessions.contains(roomId)
+            || m_roomsBeingRead.contains(roomId))) {
         if (m_roomsBeingRead.contains(roomId)) {
             m_pokedRooms.insert(roomId);
             if (m_pokeCoalesceMs > 0)
