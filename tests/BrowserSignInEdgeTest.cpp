@@ -174,6 +174,53 @@ private Q_SLOTS:
         QCoreApplication::setApplicationName(QStringLiteral("browser-sign-in-edge-test"));
     }
 
+    // Run before any other Rust client: the process's first persistent
+    // SQLite open can outlast the restore budget after earlier clients.
+    void anSsoLoginTokenReachesTheServerDecodedAndTheSessionIsSaved()
+    {
+        DiscoveryHomeserver homeserver;
+        homeserver.expectedLoginToken = QStringLiteral("abc+def%ghi");
+        homeserver.loginUserId = QStringLiteral("@sso-ok:example.org");
+        const quint16 port = homeserver.listen();
+        QVERIFY(port != 0);
+        const QString hs = QStringLiteral("http://127.0.0.1:%1").arg(port);
+
+        InMemorySecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy urlReady(&client, &MatrixClient::ssoBrowserUrlReady);
+        QSignalSpy succeeded(&client, &MatrixClient::loginSucceeded);
+        QSignalSpy failed(&client, &MatrixClient::loginFailed);
+
+        client.beginSsoLogin(hs, QString());
+        QTRY_VERIFY2_WITH_TIMEOUT(!urlReady.isEmpty(),
+                                  "the SSO page was never announced", 30000);
+        const QUrl ssoUrl(urlReady.first().at(0).toString());
+        const QString redirect =
+            QUrlQuery(ssoUrl).queryItemValue(QStringLiteral("redirectUrl"),
+                                             QUrl::FullyDecoded);
+        QVERIFY2(!redirect.isEmpty(), qPrintable(ssoUrl.toString()));
+        QVERIFY(deliverCallback(redirect,
+                                QStringLiteral("?loginToken=abc%2Bdef%25ghi")));
+
+        QTRY_VERIFY2_WITH_TIMEOUT(!failed.isEmpty() || !succeeded.isEmpty(),
+                                  "the SSO callback was never answered", 30000);
+        QCOMPARE(failed.count(), 0);
+        QCOMPARE(homeserver.tokenLogins, 1);
+        QCOMPARE(homeserver.loginToken, homeserver.expectedLoginToken);
+        QCOMPARE(settings.authTypeFor(homeserver.loginUserId), QStringLiteral("sso"));
+        QVERIFY(!settings.isOAuthAccount(homeserver.loginUserId));
+        QVERIFY(settings.hasSavedAccount(homeserver.loginUserId));
+        QCOMPARE(settings.accessTokenFor(homeserver.loginUserId),
+                 QStringLiteral("sso-access"));
+        QCOMPARE(settings.refreshTokenFor(homeserver.loginUserId),
+                 QStringLiteral("sso-refresh"));
+        QCOMPARE(settings.accountRecord(homeserver.loginUserId)
+                     .value(QStringLiteral("deviceId")).toString(),
+                 homeserver.loginDeviceId);
+    }
+
     void aStoppedAttemptsDeadlineNeverCountsInTheNextOne()
     {
         OAuthCallbackServer server;
@@ -342,51 +389,6 @@ private Q_SLOTS:
         QVERIFY2(auth.lastError().contains(QStringLiteral("sign-in page")),
                  qPrintable(auth.lastError()));
         QVERIFY(auth.browserLoginUnavailable());
-    }
-
-    void anSsoLoginTokenReachesTheServerDecodedAndTheSessionIsSaved()
-    {
-        DiscoveryHomeserver homeserver;
-        homeserver.expectedLoginToken = QStringLiteral("abc+def%ghi");
-        homeserver.loginUserId = QStringLiteral("@sso-ok:example.org");
-        const quint16 port = homeserver.listen();
-        QVERIFY(port != 0);
-        const QString hs = QStringLiteral("http://127.0.0.1:%1").arg(port);
-
-        InMemorySecretStore secrets;
-        SettingsManager settings;
-        settings.setSecretStore(&secrets);
-        RustSdkMatrixClient client(&settings);
-        QSignalSpy urlReady(&client, &MatrixClient::ssoBrowserUrlReady);
-        QSignalSpy succeeded(&client, &MatrixClient::loginSucceeded);
-        QSignalSpy failed(&client, &MatrixClient::loginFailed);
-
-        client.beginSsoLogin(hs, QString());
-        QTRY_VERIFY2_WITH_TIMEOUT(!urlReady.isEmpty(),
-                                  "the SSO page was never announced", 30000);
-        const QUrl ssoUrl(urlReady.first().at(0).toString());
-        const QString redirect =
-            QUrlQuery(ssoUrl).queryItemValue(QStringLiteral("redirectUrl"),
-                                             QUrl::FullyDecoded);
-        QVERIFY2(!redirect.isEmpty(), qPrintable(ssoUrl.toString()));
-        QVERIFY(deliverCallback(redirect,
-                                QStringLiteral("?loginToken=abc%2Bdef%25ghi")));
-
-        QTRY_VERIFY2_WITH_TIMEOUT(!failed.isEmpty() || !succeeded.isEmpty(),
-                                  "the SSO callback was never answered", 30000);
-        QCOMPARE(failed.count(), 0);
-        QCOMPARE(homeserver.tokenLogins, 1);
-        QCOMPARE(homeserver.loginToken, homeserver.expectedLoginToken);
-        QCOMPARE(settings.authTypeFor(homeserver.loginUserId), QStringLiteral("sso"));
-        QVERIFY(!settings.isOAuthAccount(homeserver.loginUserId));
-        QVERIFY(settings.hasSavedAccount(homeserver.loginUserId));
-        QCOMPARE(settings.accessTokenFor(homeserver.loginUserId),
-                 QStringLiteral("sso-access"));
-        QCOMPARE(settings.refreshTokenFor(homeserver.loginUserId),
-                 QStringLiteral("sso-refresh"));
-        QCOMPARE(settings.accountRecord(homeserver.loginUserId)
-                     .value(QStringLiteral("deviceId")).toString(),
-                 homeserver.loginDeviceId);
     }
 
     void anExpiredSsoLoginTokenFailsAndSavesNothing()
