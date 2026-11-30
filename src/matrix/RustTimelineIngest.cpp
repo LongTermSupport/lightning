@@ -515,6 +515,12 @@ QList<TimelineEvent> eventsFromItemArray(const QJsonArray &items,
     return out;
 }
 
+bool shouldEmitEventEdited(const DiffOutcome &outcome)
+{
+    return outcome.kind == DiffOutcome::Changed && outcome.sourceEdit
+        && !outcome.becameRedacted && !outcome.becameDecrypted;
+}
+
 DiffOutcome applyTimelineDiff(QList<TimelineEvent> &mirror,
                               const QJsonObject &diff,
                               const QString &roomId)

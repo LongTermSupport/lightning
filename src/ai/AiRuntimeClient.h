@@ -55,6 +55,7 @@ public:
     virtual ~AiRuntimeFactory() = default;
     virtual AiRuntime *runtimeFor(const QString &engineId,
                                   const QString &executablePath) = 0;
+    virtual void shutdownEngine(const QString &engineId) { Q_UNUSED(engineId) }
 };
 
 class AiRuntimeClient final : public AiRuntime
@@ -132,6 +133,7 @@ public:
     ~ProcessRuntimeFactory() override;
     AiRuntime *runtimeFor(const QString &engineId, const QString &executablePath) override;
     void shutdownAll();
+    void shutdownEngine(const QString &engineId) override;
 
 private:
     QObject *m_owner = nullptr;

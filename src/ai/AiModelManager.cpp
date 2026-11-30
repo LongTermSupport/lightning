@@ -469,6 +469,7 @@ bool AiModelManager::startDownload(const QString &modelId)
             });
     const QString target = directory + QLatin1Char('/') + file.name;
     if (m_offlineBytes.contains(modelId)) {
+        downloader->setTargetForTest(target);
         if (!m_offlinePaused)
             downloader->deliverForTest(QUrl(file.url), file.size,
                                        file.sha256.toLatin1(), target,
@@ -1005,6 +1006,14 @@ void AiModelManager::setFreeSpaceFunctionForTest(
     std::function<qint64(const QString &)> freeSpace)
 {
     m_freeSpace = std::move(freeSpace);
+}
+
+void AiModelManager::writePartialForTest(const QString &modelId,
+                                         const QByteArray &bytes)
+{
+    const auto it = m_downloads.constFind(modelId);
+    if (it != m_downloads.constEnd() && it->downloader)
+        it->downloader->writePartialForTest(bytes);
 }
 
 bool AiModelManager::isDownloading(const QString &modelId) const

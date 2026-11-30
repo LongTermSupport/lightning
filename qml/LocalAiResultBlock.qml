@@ -137,8 +137,8 @@ Rectangle {
                                             ? qsTr("Uncertain") : ""
                     activeFocusOnTab: true
                     font.italic: modelData.uncertain === true
-                    palette.buttonText: modelData.uncertain
-                                        ? AppTheme.stormTextMuted : AppTheme.stormText
+                    inkOverride: modelData.uncertain
+                                 ? AppTheme.stormTextMuted : "transparent"
                     onClicked: {
                         if (root.capability !== "transcription"
                                 || !root.ai || modelData.startMs < 0)

@@ -11,6 +11,7 @@
 #include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QSet>
 
 #include <functional>
 #include <memory>
@@ -81,6 +82,8 @@ public:
     Q_INVOKABLE double modelProgress(const QString &modelId) const;
 
     quint64 submit(JobRequest request);
+    std::optional<JobResult> submitResult(quint64 jobId) const;
+    Q_INVOKABLE QVariantMap submittedResult(quint64 jobId) const;
     void registerPreparer(Capability capability,
                           std::unique_ptr<SourcePreparer> preparer);
 
@@ -125,6 +128,7 @@ private:
     };
 
     static QString resultKey(const QString &eventId, const QString &capability);
+    void shutdownUnusedEngines();
     void refreshRegistry();
     void bump();
     std::optional<ModelInfo> selectedInfo(Capability capability) const;
@@ -153,14 +157,16 @@ private:
     QHash<QString, PendingResult> m_pending;
     QHash<quint64, JobIdentity> m_jobKeys;
     QHash<quint64, quint64> m_submitJobs;
+    QHash<quint64, JobResult> m_submitResults;
     QHash<quint64, JobResult> m_earlyResults;
     QHash<Capability, std::pair<EngineInfo, QString>> m_resolveOverride;
     QHash<QString, double> m_modelProgress;
     quint64 m_generation = 0;
     quint64 m_nextAttempt = 0;
+    quint64 m_nextRefusedId = 1ULL << 63;
     int m_revision = 0;
     bool m_labsVisible = false;
-    bool m_registryScanned = false;
+    mutable bool m_registryScanned = false;
     bool m_jobRequested = false;
 };
 

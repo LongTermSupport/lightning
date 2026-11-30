@@ -37,6 +37,7 @@ Rectangle {
         : capability
 
     objectName: "localAiCard_" + capability
+    Layout.fillWidth: true
     color: AppTheme.stormPanel
     radius: AppTheme.radiusMd
     border.color: AppTheme.stormBorder
@@ -240,6 +241,7 @@ Rectangle {
                         visible: modelData.state === "installed"
                         text: qsTr("Use")
                         enabled: {
+                            root.revision
                             if (modelData.state !== "installed")
                                 return false
                             if (root.maximumSelected <= 1)
@@ -247,7 +249,10 @@ Rectangle {
                             return root.isSelected(modelData.id)
                                    || root.selectedCount() < root.maximumSelected
                         }
-                        checked: root.isSelected(modelData.id)
+                        checked: {
+                            root.revision
+                            return root.isSelected(modelData.id)
+                        }
                         Accessible.role: root.maximumSelected <= 1
                                          ? Accessible.RadioButton
                                          : Accessible.CheckBox
@@ -265,6 +270,21 @@ Rectangle {
                                 checked = !checked
                         }
                     }
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    objectName: "localAiMaxHint_" + root.capability
+                    visible: {
+                        root.revision
+                        return root.maximumSelected > 1
+                            && root.selectedCount() >= root.maximumSelected
+                    }
+                    text: qsTr("Up to %1 models run together. Remove one to choose another.")
+                              .arg(root.maximumSelected)
+                    color: AppTheme.stormTextMuted
+                    font.pixelSize: AppTheme.settingsHintSize
+                    wrapMode: Text.WordWrap
                 }
 
                 Dialog {

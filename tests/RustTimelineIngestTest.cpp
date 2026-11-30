@@ -7,6 +7,7 @@
 #include <QtTest/QtTest>
 
 using matrix::rust_timeline::DiffOutcome;
+using matrix::rust_timeline::shouldEmitEventEdited;
 using matrix::rust_timeline::TimelineGenerationTracker;
 using matrix::rust_timeline::applyTimelineDiff;
 using matrix::rust_timeline::eventFromItemJson;
@@ -573,6 +574,7 @@ void RustTimelineIngestTest::contentEditSetDiffCarriesTheEditedFlag()
     const auto outcome = applyTimelineDiff(mirror, diff, kRoom);
     QCOMPARE(outcome.kind, DiffOutcome::Changed);
     QVERIFY(outcome.sourceEdit);
+    QVERIFY(shouldEmitEventEdited(outcome));
     QCOMPARE(mirror.first().body, QStringLiteral("edited body"));
 }
 
@@ -598,6 +600,7 @@ void RustTimelineIngestTest::receiptOnlySetDiffIsNotAnEdit()
     const auto outcome = applyTimelineDiff(mirror, diff, kRoom);
     QCOMPARE(outcome.kind, DiffOutcome::Changed);
     QVERIFY(!outcome.sourceEdit);
+    QVERIFY(!shouldEmitEventEdited(outcome));
     QCOMPARE(mirror.first().body, QStringLiteral("body 0"));
 }
 
@@ -623,6 +626,7 @@ void RustTimelineIngestTest::reactionOnlySetDiffIsNotAnEdit()
     const auto outcome = applyTimelineDiff(mirror, diff, kRoom);
     QCOMPARE(outcome.kind, DiffOutcome::Changed);
     QVERIFY(!outcome.sourceEdit);
+    QVERIFY(!shouldEmitEventEdited(outcome));
     QCOMPARE(mirror.first().body, QStringLiteral("body 0"));
 }
 

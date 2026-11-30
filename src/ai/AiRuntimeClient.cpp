@@ -498,6 +498,13 @@ void ProcessRuntimeFactory::shutdownAll()
         runtime->shutdown();
 }
 
+void ProcessRuntimeFactory::shutdownEngine(const QString &engineId)
+{
+    const auto it = m_runtimes.constFind(engineId);
+    if (it != m_runtimes.constEnd())
+        it.value()->shutdown();
+}
+
 AiRuntime *ProcessRuntimeFactory::runtimeFor(const QString &engineId,
                                              const QString &executablePath)
 {

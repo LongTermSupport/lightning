@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
+#include <QFont>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -147,7 +148,7 @@ private:
         modelJson.write(QJsonDocument(record).toJson());
     }
 
-    void loadRow(bool withPreparers)
+    void loadRow(bool withPreparers, bool withTranscriptionPreparer = true)
     {
         m_controller = std::make_unique<AppController>(AppController::MockBackend);
         QSignalSpy loginSpy(m_controller->auth(), &AuthManager::loginSucceeded);
@@ -170,9 +171,11 @@ private:
             ai()->registerPreparer(
                 Capability::Translation,
                 std::make_unique<TestPreparer>(Capability::Translation));
-            ai()->registerPreparer(
-                Capability::Transcription,
-                std::make_unique<TestPreparer>(Capability::Transcription));
+            if (withTranscriptionPreparer) {
+                ai()->registerPreparer(
+                    Capability::Transcription,
+                    std::make_unique<TestPreparer>(Capability::Transcription));
+            }
         }
 
         QVariantMap fixture;
@@ -233,13 +236,6 @@ private:
             QStringLiteral("localAiTranslateMenuItem")));
     }
 
-    void enableOnlyTranslation()
-    {
-        // The controller starts with both caps on in loadRow; turn transcription
-        // off so only the translation entry can be offered.
-        ai()->setCapabilityEnabled(QStringLiteral("transcription"), false);
-        QTest::qWait(20);
-    }
 
 private Q_SLOTS:
     void initTestCase()
@@ -278,8 +274,7 @@ private Q_SLOTS:
 
     void onlyTheRegisteredPreparerIsOffered()
     {
-        loadRow(true);
-        enableOnlyTranslation();
+        loadRow(true, false);
         openMenu();
         QTRY_VERIFY(m_row->findChild<QQuickItem *>(
                         QStringLiteral("localAiTranslateMenuItem"))->isVisible());
@@ -368,6 +363,15 @@ private Q_SLOTS:
         }()));
         QCOMPARE(accessibleName(segments, QStringLiteral("Accessible.description")),
                  QStringLiteral("Uncertain"));
+        auto *firstSegment = block->findChild<QQuickItem *>(
+            QStringLiteral("localAiSegment_0"));
+        QVERIFY(firstSegment);
+        const QFont uncertainFont = segments->property("font").value<QFont>();
+        const QFont plainFont = firstSegment->property("font").value<QFont>();
+        QVERIFY(uncertainFont.italic());
+        QVERIFY(!plainFont.italic());
+        QVERIFY(segments->property("_ink").value<QColor>()
+                != firstSegment->property("_ink").value<QColor>());
 
         QMetaObject::invokeMethod(segments, "clicked");
         QTRY_COMPARE(m_controller->voicePlayback()->position(), qint64(1000));

@@ -65,6 +65,8 @@ TimelineEvent eventFromItemJson(const QJsonObject &item, const QString &roomId);
 QList<TimelineEvent> eventsFromItemArray(const QJsonArray &items,
                                          const QString &roomId);
 
+// The bridge's single decision for emitting eventEdited.
+bool shouldEmitEventEdited(const DiffOutcome &outcome);
 DiffOutcome applyTimelineDiff(QList<TimelineEvent> &mirror,
                               const QJsonObject &diff,
                               const QString &roomId);

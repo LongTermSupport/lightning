@@ -300,6 +300,11 @@ private Q_SLOTS:
         m_manager->setOfflineBytesForTest(QStringLiteral("mock-model"), mockBytes());
         m_manager->setOfflinePausedForTest(true);
         QVERIFY(m_manager->startDownload(QStringLiteral("mock-model")));
+        m_manager->writePartialForTest(QStringLiteral("mock-model"),
+                                       QByteArrayLiteral("MOCK"));
+        QDirIterator before(storeRoot(), { QStringLiteral("*.part") }, QDir::Files,
+                            QDirIterator::Subdirectories);
+        QVERIFY(before.hasNext());
         m_manager->cancelDownload(QStringLiteral("mock-model"));
         QCOMPARE(finished.count(), 1);
         QCOMPARE(finished.takeFirst().at(2).toString(), QStringLiteral("cancelled"));

@@ -70,6 +70,7 @@ public:
     void setFreeSpaceFunctionForTest(std::function<qint64(const QString &)> freeSpace);
     void setOfflineBytesForTest(const QString &modelId, const QByteArray &bytes);
     void setOfflinePausedForTest(bool paused) { m_offlinePaused = paused; }
+    void writePartialForTest(const QString &modelId, const QByteArray &bytes);
     void setMaxImportBytesForTest(qint64 bytes) { m_maxImportBytes = bytes; }
     void setMetadataWriteFailureForTest(bool fail) { m_metadataWriteFailure = fail; }
     void rescan();

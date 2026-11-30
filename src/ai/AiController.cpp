@@ -90,12 +90,15 @@ AiController::AiController(QObject *parent, AiRuntimeFactory *runtimeFactory)
                     if (it->jobId != 0)
                         m_jobs->cancel(it->jobId);
                     if (!it->roomId.isEmpty())
-                        m_results.removeEvent(it->roomId, it->eventId);
+                        m_results.removeEventCapability(it->roomId, it->eventId,
+                                                       capability);
                     m_pending.erase(it);
                 }
             }
             if (!anyEnabled && m_ownedRuntimes)
                 m_ownedRuntimes->shutdownAll();
+            else if (m_settings->enabled())
+                shutdownUnusedEngines();
         }
         if (m_settings->enabled() && m_labsVisible && !m_registryScanned)
             refreshRegistry();
@@ -207,6 +210,24 @@ void AiController::setLabsVisible(bool visible)
         refreshRegistry();
 }
 
+void AiController::shutdownUnusedEngines()
+{
+    if (!m_runtimes)
+        return;
+    QSet<QString> used;
+    for (Capability capability : kAllCapabilities) {
+        if (!m_settings->capabilityEnabled(capability))
+            continue;
+        const auto selected = selectedInfo(capability);
+        if (selected)
+            used.insert(selected->engine);
+    }
+    for (const EngineInfo &engine : m_registry->allEngines()) {
+        if (!used.contains(engine.id))
+            m_runtimes->shutdownEngine(engine.id);
+    }
+}
+
 void AiController::refreshRegistry()
 {
     if (!m_settings->enabled() || !(m_labsVisible || m_jobRequested))
@@ -222,6 +243,10 @@ QString AiController::availabilityFor(Capability capability) const
 {
     if (!m_settings->enabled() || !m_settings->capabilityEnabled(capability))
         return QStringLiteral("disabled");
+    if (!m_registryScanned) {
+        m_registry->refresh();
+        m_registryScanned = true;
+    }
     if (!hasEngineFor(capability))
         return QStringLiteral("runtime_missing");
     if (installedFor(capability).isEmpty())
@@ -282,18 +307,29 @@ std::optional<ModelInfo> AiController::selectedInfo(Capability capability) const
     const QList<ModelInfo> installed = installedFor(capability);
     if (installed.isEmpty())
         return std::nullopt;
-    for (const QString &id : m_settings->selectedModels(capability)) {
+    QList<ModelInfo> candidates = installed;
+    const QString preferredEngine = m_settings->engine(capability);
+    if (!preferredEngine.isEmpty()) {
+        QList<ModelInfo> filtered;
         for (const ModelInfo &info : installed) {
+            if (info.engine == preferredEngine)
+                filtered.append(info);
+        }
+        if (!filtered.isEmpty())
+            candidates = filtered;
+    }
+    for (const QString &id : m_settings->selectedModels(capability)) {
+        for (const ModelInfo &info : candidates) {
             if (info.id == id)
                 return info;
         }
     }
     const QString single = m_settings->model(capability);
-    for (const ModelInfo &info : installed) {
+    for (const ModelInfo &info : candidates) {
         if (info.id == single)
             return info;
     }
-    return installed.first();
+    return candidates.first();
 }
 
 std::optional<std::pair<EngineInfo, QString>>
@@ -442,14 +478,17 @@ bool AiController::setModelSelected(const QString &capability, const QString &id
             m_settings->setModel(*cap, QString());
         return true;
     }
+    if (maximum == 1) {
+        m_settings->setSelectedModels(*cap, { id });
+        m_settings->setModel(*cap, id);
+        return true;
+    }
     if (current.contains(id))
         return true;
     if (current.size() >= maximum)
         return false;
     current.append(id);
     m_settings->setSelectedModels(*cap, current);
-    if (maximum == 1)
-        m_settings->setModel(*cap, id);
     return true;
 }
 
@@ -697,8 +736,10 @@ void AiController::onJobFinished(const JobResult &result)
             return;
         const bool current = submit.value() == m_generation;
         m_submitJobs.erase(submit);
-        if (current && result.source.sessionGeneration == m_generation)
+        if (current && result.source.sessionGeneration == m_generation) {
+            m_submitResults.insert(result.jobId, result);
             Q_EMIT resultReady(result.jobId);
+        }
         return;
     }
 
@@ -818,8 +859,13 @@ void AiController::cancelEvent(const QString &eventId, const QString &capability
         else
             ++job;
     }
-    if (!it->roomId.isEmpty())
-        m_results.removeEvent(it->roomId, eventId);
+    const auto capabilityValue = capabilityFromId(capability);
+    if (!it->roomId.isEmpty()) {
+        if (capabilityValue)
+            m_results.removeEventCapability(it->roomId, eventId, *capabilityValue);
+        else
+            m_results.removeEvent(it->roomId, eventId);
+    }
     m_pending.erase(it);
     if (jobId != 0)
         m_jobs->cancel(jobId);
@@ -840,8 +886,13 @@ void AiController::discard(const QString &eventId, const QString &capability)
         else
             ++job;
     }
-    if (!it->roomId.isEmpty())
-        m_results.removeEvent(it->roomId, eventId);
+    const auto capabilityValue = capabilityFromId(capability);
+    if (!it->roomId.isEmpty()) {
+        if (capabilityValue)
+            m_results.removeEventCapability(it->roomId, eventId, *capabilityValue);
+        else
+            m_results.removeEvent(it->roomId, eventId);
+    }
     m_pending.erase(it);
     if (jobId != 0)
         m_jobs->cancel(jobId);
@@ -885,9 +936,15 @@ quint64 AiController::submit(JobRequest request)
     ErrorCode error = ErrorCode::None;
     if (!resolveModels(request, &engine, &paths, &ids, &error)) {
         Q_UNUSED(ids);
-        Q_UNUSED(error);
-        Q_EMIT resultReady(0);
-        return 0;
+        const quint64 refusedId = ++m_nextRefusedId;
+        JobResult refused;
+        refused.jobId = refusedId;
+        refused.capability = request.capability;
+        refused.error = error;
+        refused.source = request.source;
+        m_submitResults.insert(refusedId, refused);
+        Q_EMIT resultReady(refusedId);
+        return refusedId;
     }
 
     request.source.sessionGeneration = m_generation;
@@ -912,6 +969,31 @@ quint64 AiController::submit(JobRequest request)
     return jobId;
 }
 
+std::optional<JobResult> AiController::submitResult(quint64 jobId) const
+{
+    const auto it = m_submitResults.constFind(jobId);
+    if (it == m_submitResults.constEnd())
+        return std::nullopt;
+    return it.value();
+}
+
+QVariantMap AiController::submittedResult(quint64 jobId) const
+{
+    QVariantMap map;
+    const auto result = submitResult(jobId);
+    if (!result)
+        return map;
+    map.insert(QStringLiteral("state"),
+               result->error == ErrorCode::None ? QStringLiteral("done")
+                                                : QStringLiteral("failed"));
+    map.insert(QStringLiteral("text"), result->text);
+    map.insert(QStringLiteral("errorId"), errorId(result->error));
+    map.insert(QStringLiteral("errorText"), errorText(result->error, result->capability));
+    map.insert(QStringLiteral("language"), result->language);
+    map.insert(QStringLiteral("extra"), result->extra.toVariantMap());
+    return map;
+}
+
 void AiController::clearAll()
 {
     ++m_generation;
@@ -921,6 +1003,7 @@ void AiController::clearAll()
     m_pending.clear();
     m_jobKeys.clear();
     m_submitJobs.clear();
+    m_submitResults.clear();
     m_earlyResults.clear();
     if (m_ownedRuntimes)
         m_ownedRuntimes->shutdownAll();
