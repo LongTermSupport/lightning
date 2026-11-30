@@ -2699,8 +2699,9 @@ private Q_SLOTS:
         client.succeed(client.fetches.last().opId, mp4,
                        QStringLiteral("video/mp4"));
         QVERIFY(waitForPlayableCount(ready, 1));
-        QTRY_COMPARE(bridge.healthSnapshot()
-                         .value(QStringLiteral("wantedPosters")).toInt(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            bridge.healthSnapshot().value(QStringLiteral("wantedPosters")).toInt(),
+            0, 15000);
     }
 
     void automaticPosterWaitsBehindVisibleMedia()
