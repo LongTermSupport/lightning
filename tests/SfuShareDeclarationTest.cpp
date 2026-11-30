@@ -700,7 +700,7 @@ private slots:
                     gatesAtPublication.append(
                         engine.shareVideoGateClosedForTest());
             });
-        QObject::connect(&call, &SfuCallController::mediaStateChanged, &call,
+        QObject::connect(&call, &SfuCallController::mediaStateChanged, &engine,
             [&] {
                 if (observe)
                     pausedSeenByUi.append(call.screenSharePaused());
