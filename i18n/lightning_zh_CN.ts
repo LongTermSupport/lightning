@@ -13276,7 +13276,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>无法读取剪贴板中的图片。</translation>
     </message>
     <message>
-        <location line="+327"/>
+        <location line="+347"/>
         <source>Photo details could not be removed from this image, so it was not sent. You can change this under Settings, Privacy.</source>
         <translation>无法从此图片中移除照片详情，因此未发送。你可以在“设置 → 隐私”中更改此项。</translation>
     </message>
@@ -13322,7 +13322,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>MessageComposerBar</name>
     <message>
-        <location filename="../qml/MessageComposerBar.qml" line="+766"/>
+        <location filename="../qml/MessageComposerBar.qml" line="+775"/>
         <location line="+33"/>
         <source>Add link</source>
         <translation>添加链接</translation>
@@ -13743,7 +13743,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>录制语音消息</translation>
     </message>
     <message>
-        <location line="-3281"/>
+        <location line="-3290"/>
         <source>A recording is already in progress.</source>
         <translation>已有录音正在进行。</translation>
     </message>
@@ -13763,7 +13763,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>语音录制不可用。</translation>
     </message>
     <message>
-        <location line="+2998"/>
+        <location line="+3007"/>
         <location line="+1"/>
         <source>More</source>
         <translation>更多</translation>
@@ -22535,7 +22535,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
 <context>
     <name>ScheduledSendController</name>
     <message>
-        <location filename="../src/models/ScheduledSendController.cpp" line="+77"/>
+        <location filename="../src/models/ScheduledSendController.cpp" line="+78"/>
         <source>Kept in Lightning instead: the server cannot hold an encrypted message.</source>
         <translation>改为保存在 Lightning 中：服务器无法保存加密消息。</translation>
     </message>
@@ -22575,7 +22575,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>房间未接受此消息。消息未发送。</translation>
     </message>
     <message>
-        <location line="+320"/>
+        <location line="+343"/>
         <source>Lightning closed before the server confirmed this message. Check the room before scheduling it again.</source>
         <translation>在服务器确认此消息之前，Lightning 已关闭。请在再次定时发送前检查该房间。</translation>
     </message>
@@ -22585,12 +22585,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>发送此消息时 Lightning 已关闭。请在再次发送前检查该房间。</translation>
     </message>
     <message>
-        <location line="+74"/>
+        <location line="+79"/>
         <source>Attachment</source>
         <translation>附件</translation>
     </message>
     <message>
-        <location line="+72"/>
+        <location line="+73"/>
         <source>The server could not be asked to cancel this message.</source>
         <translation>无法请求服务器取消此消息。</translation>
     </message>
@@ -23137,7 +23137,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
 <context>
     <name>SendLaterDialog</name>
     <message>
-        <location filename="../qml/SendLaterDialog.qml" line="+158"/>
+        <location filename="../qml/SendLaterDialog.qml" line="+165"/>
         <source>Send later</source>
         <translation>稍后发送</translation>
     </message>
@@ -23188,11 +23188,11 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+7"/>
-        <source>Sends %1 (your local time).</source>
-        <translation>将于 %1 发送（你的本地时间）。</translation>
+        <source>Sends %1 (%2).</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+12"/>
         <source>Repeat</source>
         <translation type="unfinished"></translation>
     </message>
@@ -23222,7 +23222,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+9"/>
+        <source>Next occurrence: %1 (%2).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+11"/>
         <source>Your homeserver will hold this message and send it at that time, even if Lightning is closed.</source>
         <translation>即使 Lightning 已关闭，你的主服务器也会保存此消息，并在该时间发送。</translation>
     </message>
@@ -23238,12 +23243,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+6"/>
-        <location line="+181"/>
+        <location line="+191"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
     <message>
-        <location line="-175"/>
+        <location line="-185"/>
         <source>Schedule</source>
         <translation>定时</translation>
     </message>
@@ -23298,7 +23303,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+7"/>
+        <source>Next in %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+12"/>
         <source>Uploading %1…</source>
         <translation>正在上传 %1…</translation>
     </message>
@@ -30530,7 +30540,7 @@ Note: importing keys does not verify this session.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="+52"/>
         <source>Snippets</source>
         <translation type="unfinished"></translation>
     </message>

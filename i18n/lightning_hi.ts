@@ -13332,7 +13332,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>क्लिपबोर्ड की इमेज पढ़ी नहीं जा सकी।</translation>
     </message>
     <message>
-        <location line="+327"/>
+        <location line="+347"/>
         <source>Photo details could not be removed from this image, so it was not sent. You can change this under Settings, Privacy.</source>
         <translation>इस तस्वीर से फ़ोटो विवरण हटाए नहीं जा सके, इसलिए यह नहीं भेजी गई। आप इसे सेटिंग्स, गोपनीयता में बदल सकते हैं।</translation>
     </message>
@@ -13378,7 +13378,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>MessageComposerBar</name>
     <message>
-        <location filename="../qml/MessageComposerBar.qml" line="+766"/>
+        <location filename="../qml/MessageComposerBar.qml" line="+775"/>
         <location line="+33"/>
         <source>Add link</source>
         <translation>लिंक जोड़ें</translation>
@@ -13799,7 +13799,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>वॉइस संदेश रिकॉर्ड करें</translation>
     </message>
     <message>
-        <location line="-3281"/>
+        <location line="-3290"/>
         <source>A recording is already in progress.</source>
         <translation>एक रिकॉर्डिंग पहले से चल रही है।</translation>
     </message>
@@ -13819,7 +13819,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>वॉइस रिकॉर्डिंग उपलब्ध नहीं है।</translation>
     </message>
     <message>
-        <location line="+2998"/>
+        <location line="+3007"/>
         <location line="+1"/>
         <source>More</source>
         <translation>और</translation>
@@ -22642,7 +22642,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
 <context>
     <name>ScheduledSendController</name>
     <message>
-        <location filename="../src/models/ScheduledSendController.cpp" line="+77"/>
+        <location filename="../src/models/ScheduledSendController.cpp" line="+78"/>
         <source>Kept in Lightning instead: the server cannot hold an encrypted message.</source>
         <translation>इसकी जगह Lightning में रखा गया: सर्वर एन्क्रिप्टेड संदेश नहीं रख सकता।</translation>
     </message>
@@ -22682,7 +22682,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>रूम ने यह संदेश स्वीकार नहीं किया। यह नहीं भेजा गया।</translation>
     </message>
     <message>
-        <location line="+320"/>
+        <location line="+343"/>
         <source>Lightning closed before the server confirmed this message. Check the room before scheduling it again.</source>
         <translation>सर्वर की पुष्टि से पहले Lightning बंद हो गया। दोबारा शेड्यूल करने से पहले रूम जाँच लें।</translation>
     </message>
@@ -22692,12 +22692,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>इसे भेजते समय Lightning बंद हो गया। दोबारा भेजने से पहले रूम जाँच लें।</translation>
     </message>
     <message>
-        <location line="+74"/>
+        <location line="+79"/>
         <source>Attachment</source>
         <translation>अटैचमेंट</translation>
     </message>
     <message>
-        <location line="+72"/>
+        <location line="+73"/>
         <source>The server could not be asked to cancel this message.</source>
         <translation>इस संदेश को रद्द करने के लिए सर्वर से कहा नहीं जा सका।</translation>
     </message>
@@ -23247,7 +23247,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
 <context>
     <name>SendLaterDialog</name>
     <message>
-        <location filename="../qml/SendLaterDialog.qml" line="+158"/>
+        <location filename="../qml/SendLaterDialog.qml" line="+165"/>
         <source>Send later</source>
         <translation>बाद में भेजें</translation>
     </message>
@@ -23298,11 +23298,11 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+7"/>
-        <source>Sends %1 (your local time).</source>
-        <translation>%1 को भेजेगा (आपका स्थानीय समय)।</translation>
+        <source>Sends %1 (%2).</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+12"/>
         <source>Repeat</source>
         <translation type="unfinished"></translation>
     </message>
@@ -23332,7 +23332,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+9"/>
+        <source>Next occurrence: %1 (%2).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+11"/>
         <source>Your homeserver will hold this message and send it at that time, even if Lightning is closed.</source>
         <translation>आपका होमसर्वर इस संदेश को रखेगा और उसी समय भेज देगा, भले ही Lightning बंद हो।</translation>
     </message>
@@ -23348,12 +23353,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+6"/>
-        <location line="+181"/>
+        <location line="+191"/>
         <source>Cancel</source>
         <translation>रद्द करें</translation>
     </message>
     <message>
-        <location line="-175"/>
+        <location line="-185"/>
         <source>Schedule</source>
         <translation>शेड्यूल करें</translation>
     </message>
@@ -23408,7 +23413,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+7"/>
+        <source>Next in %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+12"/>
         <source>Uploading %1…</source>
         <translation>%1 अपलोड हो रहा है…</translation>
     </message>
@@ -30658,7 +30668,7 @@ Note: importing keys does not verify this session.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="+52"/>
         <source>Snippets</source>
         <translation type="unfinished"></translation>
     </message>
