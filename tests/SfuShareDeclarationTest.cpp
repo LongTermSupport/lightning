@@ -208,12 +208,12 @@ void countBuffersAt(GstElement *sink, std::atomic<int> *counter)
 
 struct PatternFrames {
     std::atomic<int> frames{0};
-    std::atomic<int> red{0};
-    std::atomic<int> blue{0};
+    std::atomic<int> bright{0};
+    std::atomic<int> dark{0};
 };
 
-// The receive bin ends in an RGBA appsink in test mode. Solid red and solid
-// blue survive VP8 far enough to tell the two cameras apart by their means.
+// The receive bin ends in an RGBA appsink in test mode. A white and a black
+// test pattern stay at the ends of the luma range through VP8.
 void countPatternsAt(GstElement *videoBin, PatternFrames *counts)
 {
     GstElement *sink = firstSinkOf(videoBin);
@@ -232,22 +232,22 @@ void countPatternsAt(GstElement *videoBin, PatternFrames *counts)
             GstMapInfo map;
             if (!gst_buffer_map(buffer, &map, GST_MAP_READ))
                 return GST_PAD_PROBE_OK;
-            quint64 red = 0;
-            quint64 blue = 0;
+            quint64 luma = 0;
             guint samples = 0;
             for (gsize at = 0; at + 2 < map.size; at += 64) {
-                red += map.data[at];
-                blue += map.data[at + 2];
+                luma += 299u * map.data[at] + 587u * map.data[at + 1]
+                    + 114u * map.data[at + 2];
                 ++samples;
             }
             gst_buffer_unmap(buffer, &map);
             if (samples == 0)
                 return GST_PAD_PROBE_OK;
             ++counts->frames;
-            if (red > blue + quint64(samples) * 40)
-                ++counts->red;
-            else if (blue > red + quint64(samples) * 40)
-                ++counts->blue;
+            const quint64 mean = luma / (quint64(samples) * 1000u);
+            if (mean > 160)
+                ++counts->bright;
+            else if (mean < 80)
+                ++counts->dark;
             return GST_PAD_PROBE_OK;
         },
         counts, nullptr);
@@ -907,7 +907,7 @@ private slots:
         sender.setTestSourceMode(true);
         receiver.setTestSourceMode(true);
         sender.setVideoSourceForTest(
-            QStringLiteral("videotestsrc is-live=true pattern=red"));
+            QStringLiteral("videotestsrc is-live=true pattern=white"));
         QString failure;
         wireLoopback(sender, receiver, this, &failure);
         const auto stop = qScopeGuard([&] {
@@ -936,8 +936,8 @@ private slots:
                            .arg(first.frames.load())
                            .arg(failure)),
             30000);
-        QVERIFY2(first.red.load() > 0, "the far end never saw camera A");
-        QCOMPARE(first.blue.load(), 0);
+        QVERIFY2(first.bright.load() > 0, "the far end never saw camera A");
+        QCOMPARE(first.dark.load(), 0);
 
         sender.publishAudio(QStringLiteral("audio"));
         sender.publishVideo(QStringLiteral("stable-video"), false, -1);
@@ -950,7 +950,7 @@ private slots:
             45000);
 
         sender.setVideoSourceForTest(
-            QStringLiteral("videotestsrc is-live=true pattern=blue"));
+            QStringLiteral("videotestsrc is-live=true pattern=black"));
         sender.setPreferredDevices(
             {QString(), QStringLiteral("Camera B"), false}, {}, {});
         QTRY_COMPARE_WITH_TIMEOUT(client.cameras.size(), 2, 10000);
@@ -968,9 +968,9 @@ private slots:
                            .arg(second.frames.load())
                            .arg(failure)),
             30000);
-        QVERIFY2(second.blue.load() > 0,
+        QVERIFY2(second.dark.load() > 0,
                  "the far end never decoded the new camera's source");
-        QCOMPARE(second.red.load(), 0);
+        QCOMPARE(second.bright.load(), 0);
 
         std::atomic<int> audio{0};
         std::atomic<int> stable{0};
