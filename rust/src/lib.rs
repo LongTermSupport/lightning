@@ -3565,6 +3565,7 @@ pub unsafe extern "C" fn mx_rust_recover_from_backup(
                 &events,
                 json!({ "type": "key_backup_status", "state": "attempted" }),
             );
+            let expected_marker = recovery::read_marker(&store_path);
             let pre_identity = recovery::FactsIdentity { lifecycle, attempt: 0 };
             let pre_facts = recovery::collect_fresh_facts(
                 &client,
@@ -3576,13 +3577,16 @@ pub unsafe extern "C" fn mx_rust_recover_from_backup(
                 Some(verified) => verified,
                 None => own_session_cross_signed(&client).await,
             };
-            let mut marker = match recovery::SetupMarker::begin(
+            let mut marker = match recovery::SetupMarker::begin_claimed(
                 &store_path,
                 recovery::SetupAction::Recover,
                 pre_facts.facts,
+                &expected_marker,
+                || timelines.lifecycle_current(lifecycle),
             ) {
                 Ok(marker) => marker,
-                Err(_) => {
+                Err(recovery::ClaimError::Stale) => return,
+                Err(recovery::ClaimError::Io(_)) => {
                     enqueue_recover_start_failure(
                         &events, &client, lifecycle, verified_before,
                     )

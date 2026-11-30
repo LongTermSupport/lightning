@@ -139,6 +139,9 @@ const MAX_MARKER_BYTES: u64 = 16 * 1024;
 static SETUP_IN_FLIGHT: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
 
+/// Serialises the check and the file replacement of every marker mutation.
+static MARKER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 static NEXT_ATTEMPT: AtomicU64 = AtomicU64::new(1);
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 
@@ -369,6 +372,14 @@ fn sync_parent(path: &Path) {
     let _ = path;
 }
 
+#[derive(Debug)]
+pub(crate) enum ClaimError {
+    /// The lifecycle retired or another attempt replaced the marker after the
+    /// preflight snapshot was taken.
+    Stale,
+    Io(io::Error),
+}
+
 pub(crate) struct SetupMarker {
     store: PathBuf,
     record: SetupRecord,
@@ -382,8 +393,37 @@ impl SetupMarker {
         action: SetupAction,
         pre: RecoveryFacts,
     ) -> io::Result<Self> {
+        let expected = read_marker(store);
+        Self::begin_claimed(store, action, pre, &expected, || true).map_err(|err| match err {
+            ClaimError::Io(err) => err,
+            ClaimError::Stale => io::Error::new(io::ErrorKind::Other, "marker changed"),
+        })
+    }
+
+    /// Claim the marker only while `still_current` is true and the marker is
+    /// still the snapshot taken before the preflight. The lifecycle check and
+    /// the write share the marker lock, so a retired lifecycle or a newer
+    /// attempt cannot lose its marker to this prepare.
+    pub(crate) fn begin_claimed(
+        store: &Path,
+        action: SetupAction,
+        pre: RecoveryFacts,
+        expected: &MarkerState,
+        still_current: impl FnOnce() -> bool,
+    ) -> Result<Self, ClaimError> {
         let path = marker_path(store)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no account store"))?;
+            .ok_or_else(|| ClaimError::Io(io::Error::new(
+                io::ErrorKind::NotFound, "no account store",
+            )))?;
+        let _guard = MARKER_LOCK.lock().map_err(|_| {
+            ClaimError::Io(io::Error::new(
+                io::ErrorKind::Other,
+                "marker lock poisoned",
+            ))
+        })?;
+        if !still_current() || setup_in_flight(store) || read_marker(store) != *expected {
+            return Err(ClaimError::Stale);
+        }
         let record = SetupRecord {
             v: MARKER_VERSION,
             action,
@@ -393,7 +433,7 @@ impl SetupMarker {
             post_key_id: None,
             started_ms: now_ms(),
         };
-        write_record(&path, &record)?;
+        write_record(&path, &record).map_err(ClaimError::Io)?;
         if let Ok(mut running) = SETUP_IN_FLIGHT.lock() {
             running.insert(store.to_path_buf());
         }
@@ -442,6 +482,9 @@ impl SetupMarker {
     fn advance(&mut self, phase: SetupPhase, post_key_id: Option<SsssKeyId>) -> io::Result<()> {
         let path = marker_path(&self.store)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no account store"))?;
+        let _guard = MARKER_LOCK.lock().map_err(|_| {
+            io::Error::new(io::ErrorKind::Other, "marker lock poisoned")
+        })?;
         match read_marker(&self.store) {
             MarkerState::Recorded(current) if current.attempt == self.record.attempt => {}
             _ => {
@@ -462,6 +505,9 @@ impl SetupMarker {
     }
 
     pub(crate) fn finish(self) {
+        let Ok(_guard) = MARKER_LOCK.lock() else {
+            return;
+        };
         if let MarkerState::Recorded(current) = read_marker(&self.store) {
             if current.attempt == self.record.attempt {
                 if let Some(path) = marker_path(&self.store) {
@@ -924,6 +970,9 @@ pub(crate) fn settle_marker(
     if !state.clears_marker() {
         return false;
     }
+    let Ok(_guard) = MARKER_LOCK.lock() else {
+        return false;
+    };
     match read_marker(store) {
         MarkerState::Recorded(record) if record.attempt == attempt => {}
         _ => return false,
@@ -1888,6 +1937,106 @@ mod tests {
         );
         drop(marker);
         assert!(!setup_in_flight(&store));
+        acknowledge_interrupted_setup(&store);
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    struct ControlledPreflight {
+        started: tokio::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+        release: std::sync::Arc<tokio::sync::Notify>,
+    }
+
+    impl RecoveryFactsSource for ControlledPreflight {
+        fn backup_exists_on_server(
+            &self,
+        ) -> impl std::future::Future<Output = Result<bool, ()>> + Send {
+            async move {
+                let sender = self.started.lock().await.take();
+                if let Some(sender) = sender {
+                    let _ = sender.send(());
+                }
+                self.release.notified().await;
+                Ok(true)
+            }
+        }
+
+        fn backup_enabled_here(&self) -> impl std::future::Future<Output = bool> + Send {
+            async { false }
+        }
+
+        fn own_cross_signed(
+            &self,
+        ) -> impl std::future::Future<Output = Result<bool, ()>> + Send {
+            async { Ok(false) }
+        }
+
+        fn ssss_key_id(
+            &self,
+        ) -> impl std::future::Future<Output = Result<Option<SsssKeyId>, ()>> + Send {
+            async { Ok(None) }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_retired_preflight_cannot_replace_the_current_marker() {
+        let store = test_store("recover-retired-preflight");
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let release = std::sync::Arc::new(tokio::sync::Notify::new());
+        let source = ControlledPreflight {
+            started: tokio::sync::Mutex::new(Some(started_tx)),
+            release: std::sync::Arc::clone(&release),
+        };
+        let expected = read_marker(&store);
+        let identity = FactsIdentity {
+            lifecycle: 6,
+            attempt: marker_attempt(&expected),
+        };
+        let mut facts = std::pin::pin!(collect_fresh_facts(
+            &source,
+            identity,
+            Duration::from_secs(10),
+        ));
+        tokio::select! {
+            _ = started_rx => {}
+            _ = &mut facts => panic!("the fact read finished before it was released"),
+        }
+
+        let current = SetupMarker::begin(
+            &store,
+            SetupAction::Recover,
+            RecoveryFacts::unknown(),
+        )
+        .unwrap();
+        let current_attempt = current.attempt();
+        let before = marker_bytes(&store);
+        let live = std::sync::atomic::AtomicBool::new(false);
+        release.notify_one();
+        let fresh = facts.await;
+        assert!(fresh.complete());
+
+        let claim = SetupMarker::begin_claimed(
+            &store,
+            SetupAction::Recover,
+            fresh.facts,
+            &expected,
+            || live.load(std::sync::atomic::Ordering::SeqCst),
+        );
+        assert!(
+            matches!(claim, Err(ClaimError::Stale)),
+            "a retired preflight must not claim the marker"
+        );
+        assert_eq!(
+            marker_bytes(&store),
+            before,
+            "the current attempt's marker must survive unchanged"
+        );
+        assert_eq!(marker_attempt(&read_marker(&store)), current_attempt);
+        assert_eq!(
+            phase_on_disk(&store),
+            Some(SetupPhase::Prepared),
+            "the stale preflight must not record a started mutation"
+        );
+        drop(current);
         acknowledge_interrupted_setup(&store);
         let _ = std::fs::remove_dir_all(&store);
     }
