@@ -5163,11 +5163,11 @@ true,2147483,
         GstElement *bin = receiver.receiveBinForTest(QStringLiteral("first"));
         QVERIFY(bin);
         QString why;
-        GstElement *base = SfuMediaEngine::buildReceiveBin(
+        GstElement *baselineBin = SfuMediaEngine::buildReceiveBin(
             false, QStringLiteral("outvol_base"), true, &why);
-        QVERIFY2(base, qPrintable(why));
-        const int baseElements = elementCount(base);
-        gst_object_unref(gst_object_ref_sink(base));
+        QVERIFY2(baselineBin, qPrintable(why));
+        const int baseElements = elementCount(baselineBin);
+        gst_object_unref(gst_object_ref_sink(baselineBin));
         QCOMPARE(captionBranchElements(bin), 0);
         QCOMPARE(elementsNamed(bin, "recvqueue"), 1);
         QCOMPARE(elementsNamed(bin, "capsink"), 0);
@@ -5206,11 +5206,11 @@ true,2147483,
         QCOMPARE(elementsNamed(bin, "captee"), 1);
         QCOMPARE(captionBranchElements(bin), 3);
         QString why;
-        GstElement *base = SfuMediaEngine::buildReceiveBin(
+        GstElement *baselineBin = SfuMediaEngine::buildReceiveBin(
             false, QStringLiteral("outvol_base"), true, &why);
-        QVERIFY2(base, qPrintable(why));
-        QCOMPARE(elementCount(bin), elementCount(base) + 6);
-        gst_object_unref(gst_object_ref_sink(base));
+        QVERIFY2(baselineBin, qPrintable(why));
+        QCOMPARE(elementCount(bin), elementCount(baselineBin) + 6);
+        gst_object_unref(gst_object_ref_sink(baselineBin));
         std::atomic<int> playback{0};
         GstElement *volume = elementWithPrefix(bin, "outvol_");
         QVERIFY(volume);
