@@ -9382,6 +9382,13 @@ mod rel_s04 {
 
     /// A real send-queue attachment (file plus thumbnail) is pinned by the SDK
     /// and must survive the normal clear and a restart; an evictable row must not.
+    fn plain_uri(source: &MediaSource) -> &matrix_sdk::ruma::MxcUri {
+        match source {
+            MediaSource::Plain(uri) => uri,
+            _ => panic!("the test expects a plain media source"),
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn clear_kept_media_preserves_queued_attachment_and_thumbnail() {
         let store = Store::new("rel-s04-pin");
@@ -9468,8 +9475,16 @@ mod rel_s04 {
         let (after_txn, after_file, after_thumbnail) =
             queued_attachment(&client, room_id).await;
         assert_eq!(after_txn, transaction_id, "the send-queue transaction changed");
-        assert_eq!(after_file, file, "the attachment was re-keyed");
-        assert_eq!(after_thumbnail, thumbnail, "the thumbnail was re-keyed");
+        assert_eq!(
+            plain_uri(&after_file),
+            plain_uri(&file),
+            "the attachment was re-keyed"
+        );
+        assert_eq!(
+            plain_uri(&after_thumbnail),
+            plain_uri(&thumbnail),
+            "the thumbnail was re-keyed"
+        );
         assert_eq!(
             store_bytes(&client, &after_file).await.as_deref(),
             Some(&b"queued attachment bytes"[..]),

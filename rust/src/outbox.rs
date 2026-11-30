@@ -833,11 +833,8 @@ mod tests {
     use super::*;
     use matrix_sdk::ruma::{
         event_id,
-        events::room::{
-            message::{FileInfo, FileMessageEventContent, MessageType, RoomMessageEventContent},
-            MediaSource,
-        },
-        mxc_uri, UInt,
+        events::room::message::{FileInfo, FileMessageEventContent, MessageType, RoomMessageEventContent},
+        mxc_uri, room_id, UInt,
     };
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
 
@@ -1166,12 +1163,12 @@ mod tests {
 
         let mut file = FileMessageEventContent::plain(
             "report.pdf".to_owned(),
-            MediaSource::Plain(mxc_uri!("mxc://example/report").to_owned()),
+            mxc_uri!("mxc://example/report").to_owned(),
         );
         file.filename = Some("../hidden/report.pdf".to_owned());
         let mut info = FileInfo::new();
         info.mimetype = Some("application/pdf".to_owned());
-        info.size = Some(UInt::from(4096u64));
+        info.size = Some(UInt::from(4096u32));
         file.info = Some(Box::new(info));
         queue
             .send(RoomMessageEventContent::new(MessageType::File(file)).into())
