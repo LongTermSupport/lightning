@@ -1183,10 +1183,14 @@ mod tests {
             let mut all = BTreeMap::new();
             for entry in fs::read_dir(dir).unwrap().flatten() {
                 if entry.file_type().unwrap().is_file() {
-                    all.insert(
-                        entry.file_name().to_string_lossy().into_owned(),
-                        fs::read(entry.path()).unwrap(),
-                    );
+                    let bytes = match fs::read(entry.path()) {
+                        Ok(bytes) => bytes,
+                        Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                        Err(err) => {
+                            panic!("cannot read {}: {err}", entry.path().display())
+                        }
+                    };
+                    all.insert(entry.file_name().to_string_lossy().into_owned(), bytes);
                 }
             }
             all
@@ -1449,6 +1453,13 @@ mod tests {
             let root_before = fs::read(&root).unwrap();
             let cache_before = dir_bytes(&cached);
             let key_before = fs::read(cached.join("lightning-key-id")).unwrap();
+            let owner = 20;
+            crate::mediastore::set_key(
+                owner,
+                &store.0,
+                Some(crate::mediastore::KeyBytes([0x5A; 32])),
+                true,
+            );
 
             let (config, probe) = crate::mediastore::open_account_stores_with(
                 &store.0,
@@ -1476,6 +1487,7 @@ mod tests {
                 assert_eq!(fs::read(&root).unwrap(), root_before);
                 assert_eq!(dir_bytes(&cached), cache_before);
             }
+            crate::mediastore::forget(owner, &store.0);
         }
 
         #[tokio::test]
