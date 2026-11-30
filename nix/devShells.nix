@@ -6,6 +6,9 @@
       qt = pkgs.qt6;
       # The same dictionaries the package bundles (see package.nix).
       spellDictionaries = pkgs.callPackage ./spell-dictionaries.nix { };
+      # PKG-AI-02: nixpkgs translatelocally vendors the pinned Bergamot commit.
+      bergamotLane = pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isx86_64;
+      bergamotModel = pkgs.translatelocally-models.fr-en-tiny;
       developer = pkgs.writeShellApplication {
         name = "lightning-dev";
         runtimeInputs = with pkgs; [
@@ -69,6 +72,10 @@
           # Spell checking: libhunspell is dlopen'd (see LD_LIBRARY_PATH and
           # DICPATH below), so the dev build and its tests can check spelling.
           hunspell
+        ]
+        ++ pkgs.lib.optionals bergamotLane [
+          pkgs.translatelocally
+          bergamotModel
         ];
 
         shellHook = ''
@@ -111,6 +118,13 @@
           # nixpkgs ships the libnice GStreamer plugin in libnice's own
           # output, which the gst hook does not add.
           export GST_PLUGIN_SYSTEM_PATH_1_0="${pkgs.libnice.out}/lib/gstreamer-1.0''${GST_PLUGIN_SYSTEM_PATH_1_0:+:$GST_PLUGIN_SYSTEM_PATH_1_0}"
+
+          ${pkgs.lib.optionalString bergamotLane ''
+          export LIGHTNING_BERGAMOT_MODEL_DIR="${bergamotModel}/share/translateLocally/models"
+          export LIGHTNING_BERGAMOT_SOURCE_DIR="${pkgs.translatelocally.src}"
+          export LIGHTNING_BERGAMOT_DRV="${pkgs.translatelocally.drvPath}"
+          export XDG_DATA_DIRS="${bergamotModel}/share''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
+          ''}
 
           echo "Lightning dev shell — Qt ${qt.qtbase.version}"
           echo "Local Rust build:       lightning-dev configure; lightning-dev build"

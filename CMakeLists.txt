@@ -1943,6 +1943,26 @@ if(BUILD_TESTING)
         message(STATUS "Python3 interpreter not found; skipping Python source-contract tests")
     endif()
 
+    # PKG-AI-02: the locked dev shell supplies the pinned engine and model; a
+    # host install never satisfies this lane.
+    if(Python3_Interpreter_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+       AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+        add_test(NAME bergamot-smoke
+            COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/ai/bergamot-smoke/bergamot_smoke.py")
+        set_tests_properties(bergamot-smoke PROPERTIES
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 600)
+    endif()
+    if(ENABLE_RUST_SDK_BACKEND AND Python3_Interpreter_FOUND
+       AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+       AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+        add_test(NAME bergamot-source-build
+            COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/ai/bergamot-smoke/bergamot_source_build.py")
+        set_tests_properties(bergamot-source-build PROPERTIES
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 2400 RUN_SERIAL TRUE)
+    endif()
+
     find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
     lightning_add_rnnoise_tests()
     lightning_add_deepfilternet_tests()
