@@ -105,6 +105,12 @@ private:
         quint64 loadWatchId = 0;
     };
 
+    struct OutboxFrame {
+        QByteArray bytes;
+        quint64 runJobId = 0;
+        quint64 loadWatchId = 0;
+    };
+
     void startIfNeeded();
     void sendFrame(const QJsonObject &header, const QByteArray &payload = {});
     bool shouldDefer() const;
@@ -127,7 +133,7 @@ private:
     QString m_executablePath;
     QProcess m_process;
     runtime::FrameReader m_reader;
-    QByteArray m_outbox;
+    QList<OutboxFrame> m_outbox;
     QTimer m_idleTimer;
 
     QHash<quint64, RequestState> m_requests;

@@ -189,6 +189,10 @@ public:
             for (const QString &key : keys)
                 names.append(key);
             result.extra.insert(QStringLiteral("env"), names);
+#ifdef Q_OS_WIN
+            result.extra.insert(QStringLiteral("pathValue"),
+                                qEnvironmentVariable("PATH"));
+#endif
         }
         result.modelId = firstLoadedModel();
         return result;

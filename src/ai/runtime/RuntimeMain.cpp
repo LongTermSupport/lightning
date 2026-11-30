@@ -371,7 +371,7 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
     }
 
     stopWorker();
-    return 0;
+    return reader.failed() || !reader.atFrameBoundary() ? 2 : 0;
 }
 
 } // namespace lightning::ai::runtime

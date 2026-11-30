@@ -3,6 +3,7 @@
 #include "ai/runtime/AiFrame.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -95,6 +96,8 @@ private Q_SLOTS:
     void secondRunWhileOneIsActiveIsBusy();
     void cancelOfADeferredRunDropsItWithoutSpawn();
     void orderedWorkQueueKeepsLoadsAndCancelConsistent();
+    void cancelBeforeTheFirstWriteNeverSendsTheRun();
+    void eofOutsideAFrameExitsZeroAndInsideAFrameExitsTwo();
 };
 
 void AiRuntimeClientTest::initTestCase()
@@ -268,6 +271,13 @@ void AiRuntimeClientTest::stderrContentNeverReachesTheLog()
 void AiRuntimeClientTest::childEnvironmentCarriesOnlyTheAllowlist()
 {
     qputenv("LIGHTNING_AI_TEST_SECRET", "parent-only");
+#ifdef Q_OS_WIN
+    const QByteArray savedPath = qgetenv("PATH");
+    const QString marker = QStringLiteral("LIGHTNING_AI_PARENT_PATH_MARKER");
+    qputenv("PATH", marker.toUtf8() + ';'
+                        + QDir::toNativeSeparators(QCoreApplication::applicationDirPath())
+                              .toUtf8());
+#endif
     AiRuntimeClient client(kMockRuntime);
     QSignalSpy finished(&client, &AiRuntime::jobFinished);
 
@@ -275,6 +285,9 @@ void AiRuntimeClientTest::childEnvironmentCarriesOnlyTheAllowlist()
     QVERIFY(finished.wait(15000));
     const JobResult result = takeResult(finished);
     qunsetenv("LIGHTNING_AI_TEST_SECRET");
+#ifdef Q_OS_WIN
+    qputenv("PATH", savedPath);
+#endif
     QVERIFY(result.error == ErrorCode::None);
 
     QStringList names;
@@ -284,11 +297,20 @@ void AiRuntimeClientTest::childEnvironmentCarriesOnlyTheAllowlist()
 
     QVERIFY(!names.contains(QStringLiteral("LIGHTNING_AI_TEST_SECRET")));
 
-    const QSet<QString> allowed{QStringLiteral("LANG"), QStringLiteral("LC_ALL"),
-                                QStringLiteral("OMP_NUM_THREADS"),
-                                QStringLiteral("SystemRoot")};
+    QSet<QString> allowed{QStringLiteral("LANG"), QStringLiteral("LC_ALL"),
+                          QStringLiteral("OMP_NUM_THREADS"),
+                          QStringLiteral("SystemRoot")};
+#ifdef Q_OS_WIN
+    allowed.insert(QStringLiteral("PATH"));
+#endif
     for (const QString &name : std::as_const(names))
         QVERIFY2(allowed.contains(name), qPrintable(name));
+
+#ifdef Q_OS_WIN
+    const QString childPath = result.extra.value(QStringLiteral("pathValue")).toString();
+    QVERIFY(!childPath.contains(marker));
+    QCOMPARE(childPath, QDir::toNativeSeparators(QCoreApplication::applicationDirPath()));
+#endif
 }
 
 
@@ -855,6 +877,90 @@ void AiRuntimeClientTest::orderedWorkQueueKeepsLoadsAndCancelConsistent()
 
     process.kill();
     QVERIFY(process.waitForFinished(2000));
+}
+
+void AiRuntimeClientTest::cancelBeforeTheFirstWriteNeverSendsTheRun()
+{
+    AiRuntimeClient client(kMockRuntime);
+    QSignalSpy finished(&client, &AiRuntime::jobFinished);
+
+    JobRequest request = transcriptionRequest(QStringLiteral("stderr"));
+    request.payload = QByteArrayLiteral("STARTUP-PAYLOAD-MARKER");
+
+    client.run(110, request);
+    QCOMPARE(client.spawnCount(), 1);
+    client.cancel(110);
+
+    QCOMPARE(finished.count(), 1);
+    const JobResult result = takeResult(finished);
+    QCOMPARE(result.error, ErrorCode::Cancelled);
+    QVERIFY(result.text.isEmpty());
+
+    QTest::qWait(500);
+    QCOMPARE(client.stderrBytes(), 0);
+    QCOMPARE(finished.count(), 0);
+}
+
+void AiRuntimeClientTest::eofOutsideAFrameExitsZeroAndInsideAFrameExitsTwo()
+{
+    auto appendU32 = [](QByteArray &out, quint32 value) {
+        out.append(char((value >> 24) & 0xff));
+        out.append(char((value >> 16) & 0xff));
+        out.append(char((value >> 8) & 0xff));
+        out.append(char(value & 0xff));
+    };
+    auto exitFor = [](const QByteArray &input) -> std::optional<int> {
+        QProcess process;
+        process.setProgram(kMockRuntime);
+        process.start();
+        if (!process.waitForStarted(5000))
+            return std::nullopt;
+        if (!input.isEmpty()) {
+            process.write(input);
+            process.waitForBytesWritten(2000);
+        }
+        process.closeWriteChannel();
+        if (!process.waitForFinished(10000)) {
+            process.kill();
+            process.waitForFinished(2000);
+            return std::nullopt;
+        }
+        if (process.exitStatus() != QProcess::NormalExit)
+            return std::nullopt;
+        return int(process.exitCode());
+    };
+
+    const auto empty = exitFor({});
+    QVERIFY(empty.has_value());
+    QCOMPARE(*empty, 0);
+
+    const QByteArray hello =
+        lightning::ai::runtime::encodeFrame({{QStringLiteral("op"), QStringLiteral("hello")},
+                                             {QStringLiteral("re"), 1},
+                                             {QStringLiteral("protocol"), 1}});
+    const auto complete = exitFor(hello);
+    QVERIFY(complete.has_value());
+    QCOMPARE(*complete, 0);
+
+    const auto halfLength = exitFor(QByteArray(2, '\0'));
+    QVERIFY(halfLength.has_value());
+    QCOMPARE(*halfLength, 2);
+
+    QByteArray shortHeader;
+    appendU32(shortHeader, 10);
+    shortHeader.append(QByteArrayLiteral("abc"));
+    const auto truncatedHeader = exitFor(shortHeader);
+    QVERIFY(truncatedHeader.has_value());
+    QCOMPARE(*truncatedHeader, 2);
+
+    const QByteArray header = QByteArrayLiteral("{\"op\":\"run\"}");
+    QByteArray emptyPayload;
+    appendU32(emptyPayload, quint32(header.size()));
+    emptyPayload.append(header);
+    appendU32(emptyPayload, 5);
+    const auto missingPayload = exitFor(emptyPayload);
+    QVERIFY(missingPayload.has_value());
+    QCOMPARE(*missingPayload, 2);
 }
 
 QTEST_GUILESS_MAIN(AiRuntimeClientTest)

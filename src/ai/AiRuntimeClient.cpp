@@ -3,6 +3,7 @@
 #include "ai/AiLog.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonValue>
 #include <QLoggingCategory>
@@ -107,6 +108,10 @@ QProcessEnvironment AiRuntimeClient::minimalEnvironment() const
     const QString systemRoot = qEnvironmentVariable("SystemRoot");
     if (!systemRoot.isEmpty())
         environment.insert(QStringLiteral("SystemRoot"), systemRoot);
+    // CreateProcess supplies the parent PATH when an environment block omits
+    // it; point the loader at the directory holding the runtime's DLLs instead.
+    environment.insert(QStringLiteral("PATH"),
+                       QDir::toNativeSeparators(QCoreApplication::applicationDirPath()));
 #endif
     for (auto it = m_extraEnvironment.constBegin(); it != m_extraEnvironment.constEnd();
          ++it) {
@@ -161,7 +166,7 @@ void AiRuntimeClient::queueFrame(const QByteArray &frame, quint64 runJobId,
         m_deferredFrames.append({frame, runJobId, loadWatchId});
         return;
     }
-    m_outbox.append(frame);
+    m_outbox.append({frame, runJobId, loadWatchId});
     if (m_process.state() == QProcess::Running)
         flushOutbox();
     if (runJobId != 0) {
@@ -186,7 +191,7 @@ void AiRuntimeClient::dispatchDeferred()
     m_deferredFrames.clear();
     startIfNeeded();
     for (const DeferredFrame &deferred : frames) {
-        m_outbox.append(deferred.bytes);
+        m_outbox.append({deferred.bytes, deferred.runJobId, deferred.loadWatchId});
         if (deferred.runJobId != 0) {
             startWatchdog(deferred.runJobId, m_generation);
             m_idleTimer.stop();
@@ -204,7 +209,10 @@ void AiRuntimeClient::flushOutbox()
         return;
     if (m_process.state() != QProcess::Running)
         return;
-    m_process.write(m_outbox);
+    QByteArray bytes;
+    for (const OutboxFrame &frame : m_outbox)
+        bytes.append(frame.bytes);
+    m_process.write(bytes);
     m_outbox.clear();
 }
 
@@ -382,11 +390,20 @@ void AiRuntimeClient::cancel(quint64 jobId)
     if (it == m_jobs.end() || it->cancelled)
         return;
 
-    if (it->generation > m_generation) {
-        for (int i = m_deferredFrames.size() - 1; i >= 0; --i) {
-            if (m_deferredFrames.at(i).runJobId == jobId)
-                m_deferredFrames.removeAt(i);
+    bool queuedOnly = false;
+    for (int i = m_deferredFrames.size() - 1; i >= 0; --i) {
+        if (m_deferredFrames.at(i).runJobId == jobId) {
+            m_deferredFrames.removeAt(i);
+            queuedOnly = true;
         }
+    }
+    for (int i = m_outbox.size() - 1; i >= 0; --i) {
+        if (m_outbox.at(i).runJobId == jobId) {
+            m_outbox.removeAt(i);
+            queuedOnly = true;
+        }
+    }
+    if (queuedOnly) {
         JobResult result;
         result.jobId = jobId;
         result.capability = it->request.capability;
