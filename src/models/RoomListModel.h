@@ -95,6 +95,18 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
+    struct TagSnapshot {
+        QString roomId;
+        bool favourite = false;
+        bool lowPriority = false;
+        bool archived = false;
+    };
+    enum TagField {
+        FavouriteField = 1,
+        LowPriorityField = 2,
+        ArchiveField = 4,
+    };
+
     Q_INVOKABLE QVariantMap findRoom(const QString &roomId) const;
     Q_INVOKABLE QStringList roomIdsBetween(int first, int last) const;
 
@@ -117,6 +129,16 @@ public:
     Q_INVOKABLE void setRoomLowPriority(const QString &roomId, bool lowPriority);
     Q_INVOKABLE bool isRoomArchived(const QString &roomId) const;
     Q_INVOKABLE void setRoomArchived(const QString &roomId, bool archived);
+
+    // Last tag change only, in memory and scoped to the account. Undoing one
+    // writes the previous favourite/low-priority/archived values back through
+    // the same setters; it never touches anything else.
+    bool canUndoTagChange() const { return !m_tagUndo.isEmpty(); }
+    Q_INVOKABLE bool undoTagChange();
+    Q_INVOKABLE void clearTagUndoHistory();
+    void beginTagUndoBatch();
+    void endTagUndoBatch();
+    void discardTagUndoBatch();
     static constexpr int kArchivedFilter = 5;
     Q_INVOKABLE static QString roomPermalink(const QString &roomId,
                                              const QString &canonicalAlias = QString());
@@ -231,6 +253,21 @@ private:
     bool m_reconciling = false;
     QTimer m_holdCap;
     QHash<QString, BridgeBadge> m_advertisedBridges;
+    struct TagUndoStep {
+        QList<TagSnapshot> rooms;
+        QString label;
+        int fields = 0;
+    };
+    bool tagSnapshotFor(const QString &roomId, TagSnapshot &out) const;
+    void recordTagUndo(const QString &roomId, const QString &label,
+                       int fields);
+    void applyTagUndo(const TagUndoStep &step);
+    QList<TagUndoStep> m_tagUndo;
+    QHash<QString, TagSnapshot> m_tagBatch;
+    QString m_tagBatchLabel;
+    int m_tagBatchFields = 0;
+    bool m_tagBatchOpen = false;
+    static constexpr int kMaxTagUndoEntries = 20;
 
 Q_SIGNALS:
     void roomMarkedRead(const QString &roomId);
@@ -244,4 +281,7 @@ Q_SIGNALS:
     void orderHeldChanged();
     void sortModeChanged();
     void callRoomIdChanged();
+    void undoChanged();
+    void undoOffered(const QString &label);
+    void undoHistoryCleared();
 };

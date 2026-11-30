@@ -96,6 +96,9 @@ public:
         bool initialSyncComplete = true;
         SoundMode soundMode = SoundMentionsAndDirect;
         bool senderIsIgnored = false;
+        // Notification-only mute: the message, the activity row and the
+        // unread counts stay.
+        bool senderMuted = false;
         QString senderMemberName;
         QString senderProfileName;
         bool localModeUnsynced = false;

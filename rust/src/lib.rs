@@ -1,4 +1,8 @@
 
+// The send tasks' generator layouts recurse past the default 128 when they
+// hold the resolved attachment source beside the SDK's send futures.
+#![recursion_limit = "256"]
+
 use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
     ffi::{c_char, c_uchar, CStr, CString},
@@ -5648,12 +5652,15 @@ pub unsafe extern "C" fn mx_rust_backup_action(
             let encryption = client.encryption();
             let recovery = encryption.recovery();
             let backups = encryption.backups();
+            let mut before_change = false;
             let result: Result<Option<String>, String> = match action.as_str() {
-                "enable" => recovery
-                    .enable()
-                    .await
-                    .map(Some)
-                    .map_err(|e| e.to_string()),
+                "enable" => match recovery.enable().await {
+                    Ok(key) => Ok(Some(key)),
+                    Err(err) => {
+                        before_change = crate::recovery::setup_failed_before_change(&err);
+                        Err(err.to_string())
+                    }
+                },
                 "create_backup" => recovery
                     .enable_backup()
                     .await
@@ -5680,7 +5687,7 @@ pub unsafe extern "C" fn mx_rust_backup_action(
                 return;
             }
             if let Some(marker) = marker {
-                marker.finish();
+                marker.finish_on(result.is_ok() || before_change);
             }
             match result {
                 Ok(key) => enqueue(
@@ -10102,6 +10109,7 @@ pub unsafe extern "C" fn mx_rust_timeline_send_attachment(
     ptr: *mut c_void,
     room_id: *const c_char,
     local_path: *const c_char,
+    filename: *const c_char,
     mime: *const c_char,
     caption: *const c_char,
     width: u64,
@@ -10116,12 +10124,14 @@ pub unsafe extern "C" fn mx_rust_timeline_send_attachment(
         let in_reply_to = unsafe { reply_target_arg(in_reply_to) }?;
         let room_id = unsafe { cstr_arg(room_id) }?;
         let local_path = unsafe { cstr_arg(local_path) }?;
+        let filename = unsafe { cstr_arg(filename) }?;
         let mime = unsafe { cstr_arg(mime) }?;
         let caption = unsafe { cstr_arg(caption) }?;
         rooms::send_attachment_path(
             bridge,
             room_id,
             local_path,
+            filename,
             mime,
             caption,
             width,
@@ -10140,6 +10150,7 @@ pub unsafe extern "C" fn mx_rust_timeline_send_video(
     ptr: *mut c_void,
     room_id: *const c_char,
     local_path: *const c_char,
+    filename: *const c_char,
     mime: *const c_char,
     caption: *const c_char,
     width: u64,
@@ -10157,12 +10168,13 @@ pub unsafe extern "C" fn mx_rust_timeline_send_video(
         let in_reply_to = unsafe { reply_target_arg(in_reply_to) }?;
         let room_id = unsafe { cstr_arg(room_id) }?;
         let local_path = unsafe { cstr_arg(local_path) }?;
+        let filename = unsafe { cstr_arg(filename) }?;
         let mime = unsafe { cstr_arg(mime) }?;
         let caption = unsafe { cstr_arg(caption) }?;
         let poster = unsafe { poster_arg(thumb_data, thumb_len, thumb_width, thumb_height) };
         rooms::send_video_path(
-            bridge, room_id, local_path, mime, caption, width, height,
-            duration_ms, poster, in_reply_to, op_id,
+            bridge, room_id, local_path, filename, mime, caption, width,
+            height, duration_ms, poster, in_reply_to, op_id,
         )
         .map(|_| String::new())
     })
@@ -10332,6 +10344,7 @@ pub unsafe extern "C" fn mx_rust_thread_send_video(
     room_id: *const c_char,
     root_event_id: *const c_char,
     local_path: *const c_char,
+    filename: *const c_char,
     mime: *const c_char,
     caption: *const c_char,
     width: u64,
@@ -10350,12 +10363,13 @@ pub unsafe extern "C" fn mx_rust_thread_send_video(
         let room_id = unsafe { cstr_arg(room_id) }?;
         let root = unsafe { cstr_arg(root_event_id) }?;
         let local_path = unsafe { cstr_arg(local_path) }?;
+        let filename = unsafe { cstr_arg(filename) }?;
         let mime = unsafe { cstr_arg(mime) }?;
         let caption = unsafe { cstr_arg(caption) }?;
         let poster = unsafe { poster_arg(thumb_data, thumb_len, thumb_width, thumb_height) };
         rooms::send_thread_video_path(
-            bridge, room_id, root, local_path, mime, caption, width, height,
-            duration_ms, poster, in_reply_to, op_id,
+            bridge, room_id, root, local_path, filename, mime, caption,
+            width, height, duration_ms, poster, in_reply_to, op_id,
         )
         .map(|_| String::new())
     })
@@ -10473,6 +10487,7 @@ pub unsafe extern "C" fn mx_rust_thread_send_attachment(
     room_id: *const c_char,
     root_event_id: *const c_char,
     local_path: *const c_char,
+    filename: *const c_char,
     mime: *const c_char,
     caption: *const c_char,
     width: u64,
@@ -10488,11 +10503,12 @@ pub unsafe extern "C" fn mx_rust_thread_send_attachment(
         let room_id = unsafe { cstr_arg(room_id) }?;
         let root = unsafe { cstr_arg(root_event_id) }?;
         let local_path = unsafe { cstr_arg(local_path) }?;
+        let filename = unsafe { cstr_arg(filename) }?;
         let mime = unsafe { cstr_arg(mime) }?;
         let caption = unsafe { cstr_arg(caption) }?;
         rooms::send_thread_attachment_path(
-            bridge, room_id, root, local_path, mime, caption, width, height,
-            animated != 0, duration_ms, in_reply_to, op_id,
+            bridge, room_id, root, local_path, filename, mime, caption,
+            width, height, animated != 0, duration_ms, in_reply_to, op_id,
         )
         .map(|_| String::new())
     })
@@ -21705,6 +21721,311 @@ mod modern_sync_auth_tests {
         assert!(events.iter().any(is_reset), "no reset untraced: {events:?}");
         assert!(events.iter().all(|v| v.get("trace").is_none()),
                 "an untraced sync emitted a trace: {events:?}");
+    }
+}
+
+#[cfg(test)]
+mod sync_probe_selection_tests {
+    use super::{
+        indexall, run_authoritative_sync, syncnotify, timeline, warm_rooms, SyncMode,
+        VerificationLive,
+    };
+    use std::collections::VecDeque;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::path::Path;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::thread;
+    use std::time::Duration;
+
+    use matrix_sdk::{
+        authentication::matrix::MatrixSession,
+        ruma::{OwnedDeviceId, OwnedUserId},
+        store::RoomLoadSettings,
+        Client, SessionMeta, SessionTokens,
+    };
+
+    fn read_request(stream: &mut TcpStream) -> (String, String) {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let head_end = loop {
+            let n = stream.read(&mut chunk).unwrap_or(0);
+            if n == 0 {
+                return (String::new(), String::new());
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos + 4;
+            }
+        };
+        let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
+        let length = head
+            .lines()
+            .find_map(|line| {
+                line.to_ascii_lowercase()
+                    .strip_prefix("content-length:")
+                    .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+            })
+            .unwrap_or(0);
+        while buf.len() < head_end + length {
+            let n = stream.read(&mut chunk).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+        }
+        let body = String::from_utf8_lossy(&buf[head_end..]).to_string();
+        (head.lines().next().unwrap_or("").to_owned(), body)
+    }
+
+    fn respond(stream: &mut TcpStream, status: &str, payload: &str) {
+        let response = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
+             Connection: close\r\nContent-Length: {}\r\n\r\n{}",
+            payload.len(),
+            payload
+        );
+        let _ = stream.write_all(response.as_bytes());
+        let _ = stream.flush();
+    }
+
+    #[derive(Clone, Copy)]
+    enum Versions {
+        Supported,
+        Absent,
+        TransientThenAbsent { transient: usize },
+    }
+
+    #[derive(Default)]
+    struct Seen {
+        versions_requests: AtomicUsize,
+        classic_syncs: AtomicUsize,
+        sliding_syncs: AtomicUsize,
+    }
+
+    const SUPPORTED_VERSIONS: &str =
+        r#"{"versions":["v1.1","v1.11"],"unstable_features":{"org.matrix.simplified_msc3575":true}}"#;
+
+    fn serve(versions: Versions, refuse_sliding: bool, seen: Arc<Seen>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("addr");
+        let (ready_tx, ready_rx) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = ready_tx.send(());
+            let pos = Arc::new(AtomicUsize::new(0));
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let seen = Arc::clone(&seen);
+                let pos = Arc::clone(&pos);
+                thread::spawn(move || {
+                    let (line, _) = read_request(&mut stream);
+                    let target = line.split_whitespace().nth(1).unwrap_or("");
+                    let path = target.split_once('?').map_or(target, |(p, _)| p).to_owned();
+                    if path.starts_with("/_matrix/client/versions") {
+                        let n = seen.versions_requests.fetch_add(1, Ordering::SeqCst) + 1;
+                        match versions {
+                            Versions::Supported => respond(&mut stream, "200 OK",
+                                                           SUPPORTED_VERSIONS),
+                            Versions::Absent => respond(&mut stream, "200 OK",
+                                r#"{"versions":["v1.1","v1.11"],"unstable_features":{}}"#),
+                            Versions::TransientThenAbsent { transient } => {
+                                if n <= transient {
+                                    respond(&mut stream, "503 Service Unavailable",
+                                            r#"{"errcode":"M_UNKNOWN","error":"gateway"}"#);
+                                } else {
+                                    respond(&mut stream, "200 OK",
+                                        r#"{"versions":["v1.1","v1.11"],"unstable_features":{}}"#);
+                                }
+                            }
+                        }
+                    } else if path == "/_matrix/client/v3/sync" {
+                        let n = seen.classic_syncs.fetch_add(1, Ordering::SeqCst) + 1;
+                        respond(&mut stream, "200 OK", &format!(r#"{{"next_batch":"s{n}"}}"#));
+                    } else if path.contains("simplified_msc3575/sync") {
+                        seen.sliding_syncs.fetch_add(1, Ordering::SeqCst);
+                        if refuse_sliding {
+                            respond(&mut stream, "404 Not Found",
+                                r#"{"errcode":"M_UNRECOGNIZED","error":"no sliding sync here"}"#);
+                        } else {
+                            thread::sleep(Duration::from_millis(50));
+                            let n = pos.fetch_add(1, Ordering::SeqCst) + 1;
+                            respond(&mut stream, "200 OK", &format!(r#"{{"pos":"{n}"}}"#));
+                        }
+                    } else if path.contains("/keys/upload") {
+                        respond(&mut stream, "200 OK",
+                                r#"{"one_time_key_counts":{"signed_curve25519":50}}"#);
+                    } else if path.contains("/keys/query") {
+                        respond(&mut stream, "200 OK", r#"{"device_keys":{},"failures":{}}"#);
+                    } else {
+                        respond(&mut stream, "200 OK", "{}");
+                    }
+                });
+            }
+        });
+        ready_rx.recv().expect("listener thread started");
+        format!("{}:{}", addr.ip(), addr.port())
+    }
+
+    async fn restored_client(addr: &str) -> Client {
+        let client = matrix_sdk::Client::builder()
+            .homeserver_url(format!("http://{addr}"))
+            .build()
+            .await
+            .expect("client");
+        let session = MatrixSession {
+            meta: SessionMeta {
+                user_id: OwnedUserId::try_from("@me:example.org").expect("user id"),
+                device_id: OwnedDeviceId::from("TESTDEVICE"),
+            },
+            tokens: SessionTokens {
+                access_token: "probe-token".to_owned(),
+                refresh_token: None,
+            },
+        };
+        client
+            .matrix_auth()
+            .restore_session(session, RoomLoadSettings::default())
+            .await
+            .expect("restore");
+        client
+    }
+
+    fn drain(events: &Arc<Mutex<VecDeque<String>>>) -> Vec<serde_json::Value> {
+        events.lock().unwrap().iter().map(|e| serde_json::from_str(e).unwrap()).collect()
+    }
+
+    #[derive(Clone, Copy)]
+    enum Want {
+        ClassicServed,
+        ClassicServedAfterModern,
+        ModernSelected,
+    }
+
+    fn reached(events: &[serde_json::Value], seen: &Seen, want: Want) -> bool {
+        let mode = |m: &str| {
+            events.iter().any(|v| v["type"] == "room_list_mode" && v["mode"] == m)
+        };
+        match want {
+            Want::ClassicServed => {
+                mode("classic_fallback") && seen.classic_syncs.load(Ordering::SeqCst) >= 1
+            }
+            Want::ClassicServedAfterModern => {
+                mode("classic_fallback")
+                    && seen.classic_syncs.load(Ordering::SeqCst) >= 1
+                    && seen.sliding_syncs.load(Ordering::SeqCst) >= 1
+            }
+            Want::ModernSelected => {
+                mode("sliding_sync") && seen.sliding_syncs.load(Ordering::SeqCst) >= 1
+            }
+        }
+    }
+
+    fn run(versions: Versions, refuse_sliding: bool, want: Want, deadline: Duration)
+        -> (Vec<serde_json::Value>, SyncMode, Arc<Seen>)
+    {
+        let seen = Arc::new(Seen::default());
+        let addr = serve(versions, refuse_sliding, Arc::clone(&seen));
+        let events: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let sync_mode = Arc::new(Mutex::new(SyncMode::Probing));
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            let client = restored_client(&addr).await;
+            let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+            let watched = Arc::clone(&events);
+            let watched_seen = Arc::clone(&seen);
+            let watcher = async move {
+                let end = tokio::time::Instant::now() + deadline;
+                while tokio::time::Instant::now() < end {
+                    if reached(&drain(&watched), &watched_seen, want) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                let _ = cancel_tx.send(());
+            };
+            let verification_live: VerificationLive = Arc::new(|| false);
+            let timelines = Arc::new(timeline::TimelineRegistry::new(Arc::clone(&events)));
+            tokio::join!(
+                run_authoritative_sync(
+                    client,
+                    Arc::clone(&events),
+                    Arc::new(Mutex::new(None)),
+                    Arc::new(indexall::Control::new(Path::new(""))),
+                    Arc::new(AtomicBool::new(false)),
+                    Arc::clone(&sync_mode),
+                    Arc::new(Mutex::new(None)),
+                    Arc::new(Mutex::new(None)),
+                    Arc::new(Mutex::new(Default::default())),
+                    timelines,
+                    Arc::new(AtomicBool::new(false)),
+                    verification_live,
+                    Arc::new(syncnotify::SyncNotify::default()),
+                    cancel_rx,
+                ),
+                watcher
+            );
+        });
+        let mode = *sync_mode.lock().unwrap();
+        (drain(&events), mode, seen)
+    }
+
+    #[test]
+    fn an_absent_capability_selects_classic_sync() {
+        let (events, mode, seen) =
+            run(Versions::Absent, false, Want::ClassicServed, Duration::from_secs(40));
+        assert_eq!(seen.versions_requests.load(Ordering::SeqCst), 1, "{events:?}");
+        assert!(seen.classic_syncs.load(Ordering::SeqCst) >= 1, "{events:?}");
+        assert_eq!(seen.sliding_syncs.load(Ordering::SeqCst), 0,
+                   "a server without the capability was asked for sliding sync: {events:?}");
+        assert_eq!(mode, SyncMode::ClassicSyncFallback, "{events:?}");
+    }
+
+    #[test]
+    fn an_advertised_capability_selects_modern_sync() {
+        let (events, mode, seen) =
+            run(Versions::Supported, false, Want::ModernSelected, Duration::from_secs(40));
+        assert_eq!(seen.versions_requests.load(Ordering::SeqCst), 1, "{events:?}");
+        assert_eq!(mode, SyncMode::SlidingSync, "{events:?}");
+        assert!(seen.sliding_syncs.load(Ordering::SeqCst) >= 1,
+                "the modern sync endpoint was never used: {events:?}");
+        assert_eq!(seen.classic_syncs.load(Ordering::SeqCst), 0,
+                   "a supported server also ran classic sync: {events:?}");
+    }
+
+    #[test]
+    fn an_unsupported_modern_endpoint_falls_back_to_classic_sync() {
+        let (events, mode, seen) = run(
+            Versions::Supported,
+            true,
+            Want::ClassicServedAfterModern,
+            Duration::from_secs(40),
+        );
+        assert!(seen.sliding_syncs.load(Ordering::SeqCst) >= 1,
+                "the modern endpoint was never tried: {events:?}");
+        assert!(seen.classic_syncs.load(Ordering::SeqCst) >= 1,
+                "classic sync never ran after the refusal: {events:?}");
+        assert_eq!(mode, SyncMode::ClassicSyncFallback, "{events:?}");
+        assert!(events.iter().any(|v| v["type"] == "room_list_mode"
+                                      && v["mode"] == "classic_fallback"
+                                      && v["reason"] == "unsupported"), "{events:?}");
+    }
+
+    #[test]
+    fn a_temporary_probe_failure_is_retried_until_the_capability_answers() {
+        let (events, mode, seen) = run(
+            Versions::TransientThenAbsent { transient: 2 },
+            false,
+            Want::ClassicServed,
+            Duration::from_secs(40),
+        );
+        assert!(seen.versions_requests.load(Ordering::SeqCst) >= 3,
+                "a 503 was not retried before the capability answer: {events:?}");
+        assert_eq!(mode, SyncMode::ClassicSyncFallback, "{events:?}");
+        assert!(seen.classic_syncs.load(Ordering::SeqCst) >= 1, "{events:?}");
     }
 }
 

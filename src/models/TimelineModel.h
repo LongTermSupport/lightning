@@ -304,6 +304,9 @@ public:
     Q_INVOKABLE int stateActivityRowCount() const;
     Q_INVOKABLE int stateGroupCount() const;
     Q_INVOKABLE QVariantMap messageDetails(const QString &eventId) const;
+    // A plain reading view over the loaded rows: message order, current edit
+    // text, redaction state and a stable source link per row.
+    Q_INVOKABLE QVariantList readerRows() const;
     Q_INVOKABLE QVariantMap cumulativeReadersForEvent(const QString &eventId) const;
     Q_INVOKABLE void requestEditHistory(const QString &eventId);
     Q_INVOKABLE void requestEventSource(const QString &eventId);
@@ -399,6 +402,7 @@ private Q_SLOTS:
 private:
     const TimelineEvent *eventForId(const QString &eventId) const;
     const TimelineEvent *loadedReplyTarget(const TimelineEvent &reply) const;
+    QString replySenderUserId(const TimelineEvent &reply) const;
     void refreshQuotesOfRepliesTo(const QSet<QString> &inserted);
     void recomputeSearch();
     void reload();

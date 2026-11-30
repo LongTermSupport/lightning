@@ -1426,6 +1426,55 @@ fn an_encrypted_root_takes_only_encrypted_edits() {
     assert!(valid_root_edit(&encrypted, &plain_edit, Some(&info)).is_some());
 }
 
+#[test]
+fn a_timestamp_tie_between_root_edits_keeps_the_larger_event_id() {
+    use matrix_sdk::ruma::EventId;
+    let root = EventId::parse("$root").unwrap();
+    let content =
+        || TimelineItemContent::MsgLike(matrix_sdk_ui::timeline::MsgLikeContent::redacted());
+    let edit = |ts: u64, id: &str| RootEdit {
+        ts,
+        edit_id: EventId::parse(id).unwrap().to_owned(),
+        content: content(),
+    };
+    let mut tally = ThreadTally::default();
+    assert!(tally.edit_root(&root, edit(2000, "$b")));
+    assert!(
+        !tally.edit_root(&root, edit(2000, "$a")),
+        "a smaller event id replaced a larger one at the same timestamp"
+    );
+    assert_eq!(tally.root_edits.get(&root).unwrap().edit_id.as_str(), "$b");
+    assert!(tally.edit_root(&root, edit(2000, "$c")));
+    assert_eq!(tally.root_edits.get(&root).unwrap().edit_id.as_str(), "$c");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_root_edit_timestamp_tie_takes_the_larger_event_id() {
+    let server = MatrixMockServer::new().await;
+    let client = threaded_client(&server).await;
+    let mut root = message("$root", "original", 1000);
+    sync(
+        &client,
+        vec![
+            message("$before", "before", 500),
+            root.clone(),
+            edit("$z-late", "$root", "larger id wins", 1500),
+            edit("$a-early", "$root", "smaller id loses", 1500),
+        ],
+        "1",
+    )
+    .await;
+    root["room_id"] = json!(ROOM);
+    server
+        .mock_room_threads()
+        .ok(vec![Raw::from_json_string(root.to_string()).unwrap()], None)
+        .mount()
+        .await;
+    let (events, task) = open_list(&client).await;
+    listed_preview(&events, "larger id wins").await;
+    task.abort();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn redactions_of_a_root_and_its_edits_reach_the_thread_list() {
     let server = MatrixMockServer::new().await;

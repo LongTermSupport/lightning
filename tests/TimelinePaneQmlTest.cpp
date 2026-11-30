@@ -6,6 +6,8 @@
 
 #include <functional>
 
+#include <algorithm>
+
 #include <limits>
 
 #include <QGuiApplication>
@@ -570,10 +572,15 @@ private:
     static QList<TimelineEvent> textFixture(const QString &roomId, int count,
                                             const QString &prefix,
                                             const QString &body,
-                                            int baseSecondsAgo = 40000)
+                                            int baseSecondsAgo = 40000,
+                                            bool sameDate = false)
     {
-        const QDateTime base =
-            QDateTime::currentDateTimeUtc().addSecs(-baseSecondsAgo);
+        // Sender grouping compares dates; a wall-clock base can put events 3
+        // and 4 across midnight.
+        const QDateTime base = sameDate
+            ? QDateTime(QDateTime::currentDateTimeUtc().date().addDays(-1),
+                        QTime(12, 0), QTimeZone::UTC)
+            : QDateTime::currentDateTimeUtc().addSecs(-baseSecondsAgo);
         QList<TimelineEvent> events;
         for (int i = 0; i < count; ++i) {
             TimelineEvent e;
@@ -4334,6 +4341,102 @@ false);
                  "with a message selected, letters belong to the selection");
         QCOMPARE(composer->property("text").toString(), QString());
         QCOMPARE(realWarnings(warnings), QStringList{});
+    }
+
+    void clickingEmptyTimelineBackgroundPutsTheCaretInTheComposer()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller, 0).isEmpty());
+        const QString roomId = QStringLiteral("!general:mock.local");
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QQuickItem *root = paneWithEvents(controller, engine, window, roomId,
+                                          textFixture(roomId, 2, "bg", "hello"),
+                                          0, 700, &timeline);
+        QVERIFY(root != nullptr);
+        QVERIFY(timeline != nullptr);
+        auto *composer = root->findChild<QQuickItem *>(
+            QStringLiteral("composerInput"));
+        QVERIFY(composer != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(timeline->property("count").toInt(), 2,
+                                  kSignalTimeoutMs);
+
+        QList<QRectF> rows;
+        for (int row = 0; row < timeline->property("count").toInt(); ++row) {
+            QVariant itemValue;
+            QVERIFY(QMetaObject::invokeMethod(timeline, "itemAtViewRow",
+                                              Q_RETURN_ARG(QVariant, itemValue),
+                                              Q_ARG(QVariant, QVariant(row))));
+            auto *item = itemValue.value<QQuickItem *>();
+            QVERIFY(item != nullptr);
+            rows.append(item->mapRectToScene(
+                QRectF(0, 0, item->width(), item->height())));
+        }
+        const QRectF viewport = timeline->mapRectToScene(
+            QRectF(0, 0, timeline->width(), timeline->height()));
+        QPoint blank;
+        bool found = false;
+        for (int y = int(viewport.top()) + 4;
+             y < int(viewport.bottom()) - 4 && !found; y += 4) {
+            const QPointF scene(viewport.center().x(), y);
+            const bool onRow = std::any_of(
+                rows.cbegin(), rows.cend(),
+                [&scene](const QRectF &rect) { return rect.contains(scene); });
+            if (!onRow) {
+                blank = scene.toPoint();
+                found = true;
+            }
+        }
+        QVERIFY2(found, "the fixture has no empty timeline background");
+
+        QVERIFY(composer->setProperty("text", QStringLiteral("draft")));
+        QVERIFY(composer->setProperty("cursorPosition", 2));
+        timeline->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(timeline->hasActiveFocus(), kSignalTimeoutMs);
+
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, blank);
+        QTRY_VERIFY_WITH_TIMEOUT(composer->hasActiveFocus(), kSignalTimeoutMs);
+        QCOMPARE(composer->property("cursorPosition").toInt(), 2);
+        QTest::keyClick(&window, Qt::Key_X);
+        QCOMPARE(composer->property("text").toString(), QStringLiteral("drxaft"));
+    }
+
+    void clickingAMessageKeepsTheComposerUnfocused()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller, 0).isEmpty());
+        const QString roomId = QStringLiteral("!general:mock.local");
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QQuickItem *root = paneWithEvents(controller, engine, window, roomId,
+                                          textFixture(roomId, 2, "row", "hello"),
+                                          0, 700, &timeline);
+        QVERIFY(root != nullptr);
+        QVERIFY(timeline != nullptr);
+        auto *composer = root->findChild<QQuickItem *>(
+            QStringLiteral("composerInput"));
+        QVERIFY(composer != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(timeline->property("count").toInt(), 2,
+                                  kSignalTimeoutMs);
+
+        QVariant itemValue;
+        QVERIFY(QMetaObject::invokeMethod(timeline, "itemAtViewRow",
+                                          Q_RETURN_ARG(QVariant, itemValue),
+                                          Q_ARG(QVariant, QVariant(0))));
+        auto *row = itemValue.value<QQuickItem *>();
+        QVERIFY(row != nullptr);
+        QVERIFY(row->height() > 0);
+        const QPoint centre = row->mapToScene(QPointF(row->width() / 2,
+                                                      row->height() / 2)).toPoint();
+
+        timeline->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(timeline->hasActiveFocus(), kSignalTimeoutMs);
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, centre);
+        QTRY_VERIFY_WITH_TIMEOUT(timeline->hasActiveFocus(), kSignalTimeoutMs);
+        QVERIFY2(!composer->hasActiveFocus(),
+                 "a click on a message must not put the caret in the composer");
     }
 
     void ctrlGStepsTheFindResultsAndCtrlShiftGGoesBack()
@@ -8209,6 +8312,23 @@ kFilteredPages + 6);
         return rows;
     }
 
+    void theRowBandFixtureKeepsItsEventsOnOneDate()
+    {
+        const QString roomId = QStringLiteral("!general:mock.local");
+        const QDate yesterday =
+            QDateTime::currentDateTimeUtc().date().addDays(-1);
+        const QDateTime justBeforeMidnight(yesterday, QTime(23, 59),
+                                           QTimeZone::UTC);
+        const int baseSecondsAgo = static_cast<int>(
+            justBeforeMidnight.secsTo(QDateTime::currentDateTimeUtc()));
+        const auto events = textFixture(roomId, 6, QStringLiteral("date"),
+                                        QStringLiteral("date probe"),
+                                        baseSecondsAgo, true);
+        QCOMPARE(events.size(), 6);
+        for (const auto &event : events)
+            QCOMPARE(event.timestamp.date(), events.first().timestamp.date());
+    }
+
     void theBoundaryPixelBetweenTwoRowsBelongsToTheLowerRow_data()
     {
         QTest::addColumn<int>("layout");
@@ -8236,7 +8356,7 @@ kFilteredPages + 6);
 
         const QString roomId = QStringLiteral("!general:mock.local");
         auto events = textFixture(roomId, 6, QStringLiteral("edge"),
-                                  QStringLiteral("boundary"));
+                                  QStringLiteral("boundary"), 40000, true);
         if (group) {
             for (int i = 1; i < events.size(); i += 2) {
                 events[i].sender = QStringLiteral("@bob:mock.local");
@@ -8317,7 +8437,7 @@ kFilteredPages + 6);
 
         const QString roomId = QStringLiteral("!general:mock.local");
         auto events = textFixture(roomId, 6, QStringLiteral("hband"),
-                                  QStringLiteral("hover band"));
+                                  QStringLiteral("hover band"), 40000, true);
         if (group) {
             for (int i = 1; i < events.size(); i += 2) {
                 events[i].sender = QStringLiteral("@bob:mock.local");
@@ -8364,16 +8484,19 @@ kFilteredPages + 6);
         const int last = qCeil(top) + gap + 2;
         for (int y = first; y <= last; ++y) {
             QTest::mouseMove(&window, QPoint(x, y));
-            QCoreApplication::processEvents();
             const bool inLower = y >= top;
             const QString want = inLower ? lowerKey : upperKey;
-            const QString got = timeline->property("hoveredActionsKey").toString();
-            QVERIFY2(got == want && (!inLower || lowerHover->property("hovered").toBool()),
-                     qPrintable(QStringLiteral(
-                         "y=%1 (row top %2, gap %3): hovered key '%4', want '%5' "
-                         "(lower '%6' hovered=%7)")
-                         .arg(y).arg(top).arg(gap).arg(got, want, lowerKey)
-                         .arg(lowerHover->property("hovered").toBool())));
+            QTRY_VERIFY2_WITH_TIMEOUT(
+                timeline->property("hoveredActionsKey").toString() == want
+                    && (!inLower || lowerHover->property("hovered").toBool()),
+                qPrintable(QStringLiteral(
+                    "y=%1 (row top %2, gap %3): hovered key '%4', want '%5' "
+                    "(lower '%6' hovered=%7)")
+                    .arg(y).arg(top).arg(gap)
+                    .arg(timeline->property("hoveredActionsKey").toString(),
+                         want, lowerKey)
+                    .arg(lowerHover->property("hovered").toBool())),
+                1000);
         }
 
         // The hovered row is the row the gestures land on, at the boundary

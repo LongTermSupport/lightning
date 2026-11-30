@@ -8,6 +8,7 @@
 #include <QMetaProperty>
 #include <QtTest/QtTest>
 
+#include <QClipboard>
 #include <QGuiApplication>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -718,6 +719,160 @@ private Q_SLOTS:
         QTest::touchEvent(&window, touch).release(0, at);
         QTRY_VERIFY2(scroll->property("contentY").toReal() > 0,
                      "a touch drag does not scroll a long root");
+    }
+
+    void theThreadRootTextCanBeCopiedByKeyboard()
+    {
+        QSettings().remove(QStringLiteral("timeline/threadRootCollapsed"));
+        AppController controller(AppController::MockBackend);
+        QVERIFY(login(controller));
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        const QString rootId = firstThreadRootId(*mock, kGeneral);
+        QVERIFY(!rootId.isEmpty());
+        const auto events = mock->timeline(kGeneral);
+        int rootIndex = -1;
+        for (int i = 0; i < events.size(); ++i)
+            if (events.at(i).eventId == rootId)
+                rootIndex = i;
+        QVERIFY(rootIndex >= 0);
+        TimelineEvent rootEvent = events.at(rootIndex);
+        rootEvent.body = QStringLiteral("first keyboard selectable line\n"
+                                        "second line");
+        mock->changeEventAtForTest(kGeneral, rootIndex, rootEvent);
+        controller.thread()->openThread(kGeneral, rootId);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.thread()->state(),
+                                  ThreadController::Ready, kSignalTimeoutMs);
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QSignalSpy createdSpy(&engine, &QQmlApplicationEngine::objectCreated);
+        engine.loadFromModule(QStringLiteral("MatrixClient"),
+                              QStringLiteral("ThreadPanel"));
+        if (createdSpy.isEmpty())
+            QVERIFY(createdSpy.wait(kSignalTimeoutMs));
+        auto *root = qobject_cast<QQuickItem *>(
+            createdSpy.at(0).at(0).value<QObject *>());
+        QVERIFY(root != nullptr);
+        QQuickWindow window;
+        window.resize(340, 700);
+        root->setParentItem(window.contentItem());
+        root->setSize(QSizeF(window.width(), window.height()));
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window, kSignalTimeoutMs));
+
+        auto *body = root->findChild<QQuickItem *>(
+            QStringLiteral("threadRootBody"));
+        QVERIFY(body);
+        QTRY_VERIFY(body->isVisible());
+        QTRY_COMPARE(shownText(body), rootEvent.body);
+
+        body->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(body->hasActiveFocus());
+        body->setProperty("cursorPosition", 0);
+        for (int i = 0; i < 5; ++i)
+            QTest::keyClick(&window, Qt::Key_Right, Qt::ShiftModifier);
+        QCOMPARE(body->property("selectedText").toString(),
+                 QStringLiteral("first"));
+        QGuiApplication::clipboard()->setText(QStringLiteral("untouched"));
+        QTest::keyClick(&window, Qt::Key_C, Qt::ControlModifier);
+        QTRY_COMPARE(QGuiApplication::clipboard()->text(),
+                     QStringLiteral("first"));
+
+        QTest::keyClick(&window, Qt::Key_A, Qt::ControlModifier);
+        QGuiApplication::clipboard()->setText(QStringLiteral("untouched"));
+        QTest::keyClick(&window, Qt::Key_C, Qt::ControlModifier);
+        const QString copied = QGuiApplication::clipboard()->text();
+        QVERIFY2(copied.contains(QStringLiteral("first keyboard selectable line")),
+                 qPrintable(copied));
+        QVERIFY2(copied.contains(QStringLiteral("second line")), qPrintable(copied));
+    }
+
+    void aHiddenSpoilerInTheRootIsNotSelectableByMouse_data()
+    {
+        QTest::addColumn<bool>("spoiler");
+        QTest::newRow("plain root") << false;
+        QTest::newRow("hidden spoiler") << true;
+    }
+
+    void aHiddenSpoilerInTheRootIsNotSelectableByMouse()
+    {
+        QFETCH(bool, spoiler);
+        AppController controller(AppController::MockBackend);
+        QVERIFY(login(controller));
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        const QString rootId = firstThreadRootId(*mock, kGeneral);
+        QVERIFY(!rootId.isEmpty());
+        controller.thread()->openThread(kGeneral, rootId);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.thread()->state(),
+                                  ThreadController::Ready, kSignalTimeoutMs);
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QSignalSpy createdSpy(&engine, &QQmlApplicationEngine::objectCreated);
+        engine.loadFromModule(QStringLiteral("MatrixClient"),
+                              QStringLiteral("ThreadPanel"));
+        if (createdSpy.isEmpty())
+            QVERIFY(createdSpy.wait(kSignalTimeoutMs));
+        auto *root = qobject_cast<QQuickItem *>(
+            createdSpy.at(0).at(0).value<QObject *>());
+        QVERIFY(root != nullptr);
+        QQuickWindow window;
+        window.resize(400, 700);
+        root->setParentItem(window.contentItem());
+        root->setSize(QSizeF(window.width(), window.height()));
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window, kSignalTimeoutMs));
+
+        QVariantMap data = root->property("rootData").toMap();
+        data.insert(QStringLiteral("loaded"), true);
+        data.insert(QStringLiteral("redacted"), false);
+        data.insert(QStringLiteral("undecryptable"), false);
+        data.insert(QStringLiteral("body"), QStringLiteral("visiblewords the-butler-did-it"));
+        data.insert(QStringLiteral("formattedBody"),
+                    spoiler
+                    ? QStringLiteral(
+                          "visiblewords <a href=\"spoiler:toggle\" "
+                          "style=\"text-decoration:none\"><span "
+                          "style=\"background-color:#333333;color:#333333\">"
+                          "the-butler-did-it</span></a>")
+                    : QStringLiteral("visiblewords the-butler-did-it"));
+        QVERIFY(root->setProperty("rootData", data));
+        auto *body = root->findChild<QQuickItem *>(
+            QStringLiteral("threadRootBody"));
+        QVERIFY(body);
+        QTRY_VERIFY(body->isVisible());
+        QTRY_COMPARE(body->property("selectByMouse").toBool(), !spoiler);
+        QTRY_COMPARE(body->property("selectByKeyboard").toBool(), !spoiler);
+
+        if (spoiler) {
+            body->forceActiveFocus(Qt::TabFocusReason);
+            QTRY_VERIFY(body->hasActiveFocus());
+            for (int i = 0; i < 5; ++i)
+                QTest::keyClick(&window, Qt::Key_Right, Qt::ShiftModifier);
+            QVERIFY2(body->property("selectedText").toString().isEmpty(),
+                     "Shift+arrows selected a covered spoiler");
+        }
+
+        // Release inside the first word: a release over the spoiler link
+        // toggles it instead, which is the link's own click behaviour.
+        const QPoint from = body->mapToScene(QPointF(2, 8)).toPoint();
+        const QPoint to = body->mapToScene(QPointF(60, 8)).toPoint();
+        QTest::mousePress(&window, Qt::LeftButton, {}, from);
+        for (int x = from.x(); x <= to.x(); x += 10) {
+            QTest::mouseMove(&window, QPoint(x, from.y()));
+            QTest::qWait(10);
+        }
+        QTest::mouseRelease(&window, Qt::LeftButton, {}, to);
+        if (spoiler) {
+            QVERIFY2(body->property("selectedText").toString().isEmpty(),
+                     "dragging selected a covered spoiler");
+        } else {
+            QTRY_VERIFY2(body->property("selectedText").toString()
+                             .contains(QStringLiteral("visible")),
+                         "dragging a plain root selected nothing");
+        }
     }
 
     void draggingTheReplyScrollBarUpStopsFollowingTheNewestReply()

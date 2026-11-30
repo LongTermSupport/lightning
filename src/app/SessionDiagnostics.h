@@ -28,6 +28,12 @@ struct Report {
 
     QString secretStoreBackend;
     bool secretStoreSecure = false;
+    QString secretStoreState;
+    bool secretStoreMissesInconclusive = false;
+    QString mediaCacheMode;
+    int storeHandlesLive = 0;
+    int storeHandlesRetiring = 0;
+    int storeCloseUnconfirmed = 0;
 
     int accountCount = 0;
     QStringList accountHashes;

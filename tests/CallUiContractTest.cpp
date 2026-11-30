@@ -4152,6 +4152,139 @@ ApplicationWindow {
                  "no QML surface may touch QSettings");
     }
 
+    void thePreflightPanelChecksEveryDeviceBeforeJoining()
+    {
+        const QString raw =
+            read(QStringLiteral(QML_DIR "/CallPreflightPanel.qml"));
+        QVERIFY2(!raw.isEmpty(), "the call preflight panel is missing");
+        const QString panel = normalized(raw);
+        QVERIFY(panel.contains(
+            QStringLiteral("objectName: \"callPreflightPanel\"")));
+        QVERIFY(panel.contains(QStringLiteral("CallDeviceSettings {")));
+        QVERIFY(panel.contains(QStringLiteral("settingsOnly: false")));
+        QVERIFY(panel.contains(
+            QStringLiteral("onClosed: app.audioTester.stop()")));
+        QVERIFY(panel.contains(QStringLiteral("Component.onDestruction")));
+        QVERIFY(panel.contains(QStringLiteral("refreshFromServer")));
+        QVERIFY(panel.contains(QStringLiteral("discover")));
+
+        const QString panelCode = code(raw);
+        QVERIFY2(!panelCode.contains(QStringLiteral("startCall("))
+                     && !panelCode.contains(QStringLiteral("placeCall("))
+                     && !panelCode.contains(QStringLiteral("groupCall.join")),
+                 "the preflight panel must never join a call");
+        QVERIFY2(!panelCode.contains(QStringLiteral("setRoomEncrypted"))
+                     && !panelCode.contains(QStringLiteral("setIceServers")),
+                 "the preflight panel must not touch call encryption or "
+                 "transport");
+
+        const QString devices = normalized(
+            read(QStringLiteral(QML_DIR "/CallDeviceSettings.qml")));
+        QVERIFY(devices.contains(
+            QStringLiteral("objectName: \"cameraPreviewSection\"")));
+        QVERIFY(devices.contains(
+            QStringLiteral("objectName: \"cameraPreviewButton\"")));
+        QVERIFY(devices.contains(
+            QStringLiteral("app.audioTester.attachCameraSink(videoSink)")));
+        QVERIFY(devices.contains(
+            QStringLiteral("app.audioTester.detachCameraSink(videoSink)")));
+        QVERIFY(devices.contains(
+            QStringLiteral("app.audioTester.startCameraPreview()")));
+        QVERIFY(devices.contains(
+            QStringLiteral("app.audioTester.stopCameraPreview()")));
+        QVERIFY(devices.contains(
+            QStringLiteral("cameraPreview.running ? qsTr(\"Stop preview\")")));
+        QVERIFY2(!code(read(QStringLiteral(QML_DIR "/CallDeviceSettings.qml")))
+                      .contains(QStringLiteral("QSettings")),
+                 "no QML surface may touch QSettings");
+    }
+
+    void theCallMenuOffersThePreflightCheck()
+    {
+        const QString menu = normalized(
+            read(QStringLiteral(QML_DIR "/CallFormatMenu.qml")));
+        QVERIFY(menu.contains(
+            QStringLiteral("objectName: \"callFormatMenuPreflight\"")));
+        QVERIFY(menu.contains(QStringLiteral("signal preflightRequested")));
+        QVERIFY(menu.contains(
+            QStringLiteral("Check camera and microphone")));
+
+        const QString pane = normalized(
+            read(QStringLiteral(QML_DIR "/TimelinePane.qml")));
+        QVERIFY(pane.contains(QStringLiteral("CallPreflightPanel {")));
+        QVERIFY(pane.contains(QStringLiteral("onPreflightRequested")));
+        QVERIFY(pane.contains(QStringLiteral("callPreflightPanel.open()")));
+    }
+
+    void closingThePreflightPanelStopsTheCameraPreview()
+    {
+        AppController controller(AppController::MockBackend);
+        QSignalSpy loginSpy(controller.auth(), &AuthManager::loginSucceeded);
+        controller.auth()->login(QStringLiteral("https://mock.local"),
+                                 QStringLiteral("alice"),
+                                 QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+        QVERIFY(controller.audioTester() != nullptr);
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(R"(
+import QtQuick
+import QtQuick.Controls
+import MatrixClient
+
+ApplicationWindow {
+    width: 640
+    height: 900
+    visible: true
+    property alias panel: p
+    CallPreflightPanel { id: p; roomId: "!call:mock.local" }
+}
+)"), QUrl(QStringLiteral("qrc:/preflighttest.qml")));
+        QVERIFY2(component.errors().isEmpty(),
+                 qPrintable(component.errorString()));
+        std::unique_ptr<QObject> owner(component.create());
+        QVERIFY2(owner != nullptr, qPrintable(component.errorString()));
+        auto *panel = owner->property("panel").value<QObject *>();
+        QVERIFY(panel != nullptr);
+
+        QVERIFY(QMetaObject::invokeMethod(panel, "open"));
+        settle();
+        QVERIFY(panel->property("opened").toBool());
+
+#ifdef HAVE_LIGHTNING_WEBRTC
+        if (!controller.audioTester()->built())
+            QSKIP("this build has no call media engine");
+        controller.audioTester()->setTestSourceMode(true);
+        controller.audioTester()->setRuntimeAvailable(true);
+        bool started = false;
+        QVERIFY(QMetaObject::invokeMethod(controller.audioTester(),
+                                          "startCameraPreview",
+                                          Q_RETURN_ARG(bool, started)));
+        if (!started) {
+            const QString why =
+                controller.audioTester()->property("cameraError").toString();
+            if (why == QLatin1String("unavailable"))
+                QSKIP("the GStreamer runtime is unavailable");
+            QFAIL(qPrintable(QStringLiteral("the preview did not start: %1")
+                                 .arg(why)));
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(
+            controller.audioTester()
+                ->property("cameraPreviewRunning").toBool(),
+            8000);
+
+        QVERIFY(QMetaObject::invokeMethod(panel, "close"));
+        settle();
+        QVERIFY(!panel->property("opened").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !controller.audioTester()
+                 ->property("cameraPreviewRunning").toBool(),
+            8000);
+#endif
+    }
+
     void noiseSuppressionIsOneChoiceThatReachesTheEngine()
     {
         const QString settings =

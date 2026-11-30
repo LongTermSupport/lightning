@@ -87,6 +87,7 @@ void RoomListModel::setClient(MatrixClient *client)
     m_hold.release();
     m_directAvatars->setClient(m_client);
     clearAdvertisedBridges();
+    clearTagUndoHistory();
     if (m_client) {
         connect(m_client, &MatrixClient::roomsChanged,
                 this, &RoomListModel::refresh);
@@ -109,6 +110,7 @@ void RoomListModel::setClient(MatrixClient *client)
             m_unarchiveRequested.clear();
             m_archivedMarks.clear();
             m_archivedMarksLoaded = false;
+            clearTagUndoHistory();
         });
         // Only a mark-as-read WE asked for announces itself: the event carries
         // the room alone (not the event it landed on), and the same event also
@@ -1213,7 +1215,7 @@ void RoomListModel::unarchiveOnNewUnread(const RoomInfo &room, bool counts)
             return;
         for (const RoomInfo &r : m_client->rooms()) {
             if (r.id == id && r.isArchived && r.membership == RoomInfo::Joined) {
-                setRoomArchived(id, false);
+                m_client->setRoomArchived(id, false);
                 return;
             }
         }
@@ -1247,12 +1249,26 @@ bool RoomListModel::isRoomFavourite(const QString &roomId) const
 
 void RoomListModel::setRoomFavourite(const QString &roomId, bool favourite)
 {
-    if (m_client) m_client->setRoomFavourite(roomId, favourite);
+    if (!m_client) return;
+    TagSnapshot current;
+    if (m_client->supportsRoomFavourites()
+        && tagSnapshotFor(roomId, current) && current.favourite != favourite) {
+        recordTagUndo(roomId, tr("Favourites changed"),
+                      FavouriteField | LowPriorityField);
+    }
+    m_client->setRoomFavourite(roomId, favourite);
 }
 
 void RoomListModel::setRoomLowPriority(const QString &roomId, bool lowPriority)
 {
-    if (m_client) m_client->setRoomLowPriority(roomId, lowPriority);
+    if (!m_client) return;
+    TagSnapshot current;
+    if (m_client->supportsRoomFavourites()
+        && tagSnapshotFor(roomId, current) && current.lowPriority != lowPriority) {
+        recordTagUndo(roomId, tr("Low priority changed"),
+                      LowPriorityField | FavouriteField);
+    }
+    m_client->setRoomLowPriority(roomId, lowPriority);
 }
 
 bool RoomListModel::isRoomArchived(const QString &roomId) const
@@ -1268,7 +1284,139 @@ bool RoomListModel::isRoomArchived(const QString &roomId) const
 
 void RoomListModel::setRoomArchived(const QString &roomId, bool archived)
 {
-    if (m_client) m_client->setRoomArchived(roomId, archived);
+    if (!m_client) return;
+    TagSnapshot current;
+    if (m_client->supportsRoomFavourites()
+        && tagSnapshotFor(roomId, current) && current.archived != archived) {
+        recordTagUndo(roomId, tr("Archive changed"), ArchiveField);
+    }
+    m_client->setRoomArchived(roomId, archived);
+}
+
+bool RoomListModel::tagSnapshotFor(const QString &roomId, TagSnapshot &out) const
+{
+    if (!m_client || roomId.isEmpty())
+        return false;
+    for (const RoomInfo &room : m_client->rooms()) {
+        if (room.id != roomId)
+            continue;
+        out.roomId = roomId;
+        out.favourite = room.isFavourite;
+        out.lowPriority = room.lowPriority;
+        out.archived = room.isArchived;
+        return true;
+    }
+    return false;
+}
+
+void RoomListModel::recordTagUndo(const QString &roomId, const QString &label,
+                                  int fields)
+{
+    TagSnapshot before;
+    if (!tagSnapshotFor(roomId, before))
+        return;
+    if (m_tagBatchOpen) {
+        if (!m_tagBatch.contains(roomId))
+            m_tagBatch.insert(roomId, before);
+        if (m_tagBatchLabel.isEmpty())
+            m_tagBatchLabel = label;
+        m_tagBatchFields |= fields;
+        return;
+    }
+    TagUndoStep step;
+    step.rooms.append(before);
+    step.label = label;
+    step.fields = fields;
+    m_tagUndo.append(step);
+    while (m_tagUndo.size() > kMaxTagUndoEntries)
+        m_tagUndo.removeFirst();
+    Q_EMIT undoOffered(label);
+    Q_EMIT undoChanged();
+}
+
+void RoomListModel::beginTagUndoBatch()
+{
+    m_tagBatchOpen = true;
+    m_tagBatch.clear();
+    m_tagBatchLabel.clear();
+    m_tagBatchFields = 0;
+}
+
+void RoomListModel::endTagUndoBatch()
+{
+    if (!m_tagBatchOpen)
+        return;
+    m_tagBatchOpen = false;
+    if (m_tagBatch.isEmpty()) {
+        m_tagBatchLabel.clear();
+        m_tagBatchFields = 0;
+        return;
+    }
+    TagUndoStep step;
+    step.rooms = m_tagBatch.values();
+    step.label = m_tagBatchLabel.isEmpty() ? tr("Room tags changed")
+                                           : m_tagBatchLabel;
+    step.fields = m_tagBatchFields;
+    m_tagBatch.clear();
+    m_tagBatchLabel.clear();
+    m_tagBatchFields = 0;
+    m_tagUndo.append(step);
+    while (m_tagUndo.size() > kMaxTagUndoEntries)
+        m_tagUndo.removeFirst();
+    Q_EMIT undoOffered(step.label);
+    Q_EMIT undoChanged();
+}
+
+void RoomListModel::discardTagUndoBatch()
+{
+    m_tagBatchOpen = false;
+    m_tagBatch.clear();
+    m_tagBatchLabel.clear();
+    m_tagBatchFields = 0;
+}
+
+void RoomListModel::applyTagUndo(const TagUndoStep &step)
+{
+    if (!m_client || !m_client->supportsRoomFavourites())
+        return;
+    for (const TagSnapshot &before : step.rooms) {
+        TagSnapshot current;
+        if (!tagSnapshotFor(before.roomId, current))
+            continue;
+        // Write the previous value even if the local row already shows it:
+        // the first write may still be in flight, and the server must end
+        // on the value the user asked to restore.
+        if (step.fields & FavouriteField)
+            m_client->setRoomFavourite(before.roomId, before.favourite);
+        if (step.fields & LowPriorityField)
+            m_client->setRoomLowPriority(before.roomId, before.lowPriority);
+        if (step.fields & ArchiveField)
+            m_client->setRoomArchived(before.roomId, before.archived);
+    }
+}
+
+bool RoomListModel::undoTagChange()
+{
+    if (!m_client || m_tagUndo.isEmpty())
+        return false;
+    const TagUndoStep step = m_tagUndo.takeLast();
+    applyTagUndo(step);
+    Q_EMIT undoChanged();
+    return true;
+}
+
+void RoomListModel::clearTagUndoHistory()
+{
+    const bool hadHistory = !m_tagUndo.isEmpty();
+    const bool hadBatch = m_tagBatchOpen || !m_tagBatch.isEmpty();
+    m_tagUndo.clear();
+    discardTagUndoBatch();
+    if (hadHistory) {
+        Q_EMIT undoHistoryCleared();
+        Q_EMIT undoChanged();
+    } else if (hadBatch) {
+        Q_EMIT undoChanged();
+    }
 }
 
 QString RoomListModel::roomPermalink(const QString &roomId,

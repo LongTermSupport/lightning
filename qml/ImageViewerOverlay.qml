@@ -24,10 +24,42 @@ Popup {
         else
             app.downloads.download(key, name, mime)
     }
+    // Only the request this viewer started may write its result into the
+    // notice; other copy requests and stale ones are ignored.
+    property real pendingCopyRequestId: 0
+    property real completedCopyRequestId: 0
+    property bool completedCopyOk: true
+    property string completedCopyMessage: ""
+    property bool saveNoticeIsCopy: false
+
+    function dropPendingCopy() {
+        pendingCopyRequestId = 0
+        if (saveNoticeIsCopy) {
+            saveNotice.text = ""
+            saveNoticeTimer.stop()
+            saveNoticeIsCopy = false
+        }
+    }
+    function showCopyResult(requestId, ok, message) {
+        if (requestId === 0 || requestId !== pendingCopyRequestId)
+            return
+        pendingCopyRequestId = 0
+        saveNoticeIsCopy = true
+        saveNotice.text = ok ? qsTr("Copied") : message
+        saveNotice.ok = ok
+        saveNoticeTimer.restart()
+    }
     function copyCurrent() {
         if (viewer.actionKey.length === 0 || !app.mediaBridge.supported)
             return
-        app.copyImageToClipboard(viewer.actionKey)
+        // A synchronous completion (cached or unavailable) arrives before the
+        // call returns its id, so keep it until the id is known.
+        pendingCopyRequestId = 0
+        completedCopyRequestId = 0
+        var requestId = app.copyImageToClipboard(viewer.actionKey)
+        pendingCopyRequestId = requestId
+        if (requestId !== 0 && completedCopyRequestId === requestId)
+            showCopyResult(requestId, completedCopyOk, completedCopyMessage)
     }
     objectName: "imageViewerOverlay"
     parent: Overlay.overlay
@@ -122,6 +154,7 @@ Popup {
             return
         entries = shown
         currentIndex = at
+        viewer.dropPendingCopy()
         resetView()
         open()
         loadCurrent()
@@ -255,6 +288,7 @@ Popup {
         if (index === currentIndex)
             return
         currentIndex = index
+        viewer.dropPendingCopy()
         resetView()
         loadCurrent()
     }
@@ -337,9 +371,11 @@ Popup {
     }
 
     onOpened: {
+        viewer.dropPendingCopy()
         if (viewer.usesBridge && viewer.bridgeSource === "")
             viewer.loadCurrent()
     }
+    onClosed: viewer.dropPendingCopy()
 
     Connections {
         target: app.mediaBridge
@@ -360,6 +396,7 @@ Popup {
         function onSaveFinished(ok, message, mediaKey) {
             if (viewer.opened && viewer.current !== null
                     && mediaKey === viewer.actionKey) {
+                viewer.saveNoticeIsCopy = false
                 saveNotice.text = message
                 saveNotice.ok = ok
                 saveNoticeTimer.restart()
@@ -369,12 +406,13 @@ Popup {
 
     Connections {
         target: app
-        function onCopyImageFinished(ok, message) {
+        function onCopyImageFinished(ok, message, requestId) {
             if (!viewer.opened)
                 return
-            saveNotice.text = ok ? qsTr("Copied") : message
-            saveNotice.ok = ok
-            saveNoticeTimer.restart()
+            viewer.completedCopyRequestId = requestId
+            viewer.completedCopyOk = ok
+            viewer.completedCopyMessage = message
+            viewer.showCopyResult(requestId, ok, message)
         }
     }
 
@@ -386,7 +424,7 @@ Popup {
             iconName: "content_copy"
             text: qsTr("Copy image")
             enabled: viewer.actionKey.length > 0 && app.mediaBridge.supported
-            onTriggered: app.copyImageToClipboard(viewer.actionKey)
+            onTriggered: viewer.copyCurrent()
         }
         AppMenuItem {
             objectName: "viewerSaveImage"

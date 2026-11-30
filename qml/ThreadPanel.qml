@@ -8,6 +8,7 @@ import "VimEditing.js" as VimEditing
 Rectangle {
     id: panel
     AttachmentImageEditDialog { id: threadImageEditor }
+    AttachmentRenameDialog { id: threadRenameDialog }
     property bool composerExpanded: false
     // Forum view state: this panel only, never stored or shared; a room change clears it.
     property string forumSort: "activity"
@@ -1097,6 +1098,8 @@ Rectangle {
                         objectName: "threadRootBody"
                         readOnly: true
                         selectByMouse: !panel.rootHasHiddenSpoiler
+                        // Read-only TextEdit defaults this off; without it Shift+arrows cannot select.
+                        selectByKeyboard: !panel.rootHasHiddenSpoiler
                         selectionColor: AppTheme.textSelection
                         selectedTextColor: AppTheme.text
                         textFormat: panel.rootIsPlaceholder ? Text.PlainText
@@ -2280,6 +2283,21 @@ Rectangle {
                                     }
                                 }
                                 IconButton {
+                                    visible: model.state !== "dispatching"
+                                             && model.state !== "sent"
+                                    implicitWidth: 20; implicitHeight: 20
+                                    radius: AppTheme.radiusSm
+                                    iconName: "edit_square"
+                                    iconSize: 14
+                                    Accessible.name: qsTr("Rename %1").arg(model.fileName)
+                                    ToolTip.text: Accessible.name
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 500
+                                    onClicked: threadRenameDialog.openFor(
+                                                   app.thread.attachments, index,
+                                                   model.fileName)
+                                }
+                                IconButton {
                                     visible: model.isImage && model.state !== "dispatching"
                                              && model.state !== "sent"
                                              && model.previewSource
@@ -3255,6 +3273,28 @@ Rectangle {
                 return
             }
             app.thread.sendVoiceMessage(filePath, mime, durationMs, waveform)
+        }
+        function onRecovered(filePath, mime, durationMs, waveform, reason) {
+            app.endVoiceRecording()
+            if (panel.threadPostBlocked) {
+                app.discardPreparedVoice(filePath)
+                return
+            }
+            panel.voiceWantsPreview = false
+            panel.discardPendingVoice()
+            panel.pendingVoice = { filePath: filePath, mime: mime,
+                                   durationMs: durationMs,
+                                   waveform: waveform }
+            panel.attachmentNotice = reason === "disconnect"
+                ? qsTr("The microphone was disconnected. The recording was kept — review it below.")
+                : qsTr("The recording reached the maximum length and was kept — review it below.")
+            threadNoticeTimer.restart()
+        }
+        function onCapApproaching() {
+            panel.attachmentNotice =
+                qsTr("Approaching the %1-minute recording limit; the recording will stop and be kept for review.")
+                    .arg(Math.round(app.voiceRecorder.maxDurationMs / 60000))
+            threadNoticeTimer.restart()
         }
         function onFailed(message) {
             app.endVoiceRecording()

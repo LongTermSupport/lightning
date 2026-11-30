@@ -39,6 +39,7 @@ NotificationContextBuilder::build(const NotificationContextInputs &in)
     context.soundMode =
         static_cast<NotificationManager::SoundMode>(in.soundMode);
     context.senderIsIgnored = in.senderIsIgnored;
+    context.senderMuted = in.senderMuted;
     context.senderMemberName = in.senderMemberName;
     context.senderProfileName = in.senderProfileName;
     context.accountUserId = in.accountUserId;
