@@ -748,10 +748,16 @@ private Q_SLOTS:
         replacement.roomId = kRoomA;
         replacement.eventId = QStringLiteral("$replaced-new");
         Q_EMIT mock->eventReplaced(kRoomA, eventId, replacement);
-        QCOMPARE(aiState(ai, eventId), QStringLiteral("none"));
+        QCOMPARE(aiState(ai, eventId), QStringLiteral("failed"));
+        QCOMPARE(aiResult(ai, eventId)
+                     .value(QStringLiteral("errorId")).toString(),
+                 QStringLiteral("source_changed"));
 
         QTest::qWait(1500);
-        QCOMPARE(aiState(ai, eventId), QStringLiteral("none"));
+        QCOMPARE(aiState(ai, eventId), QStringLiteral("failed"));
+        QCOMPARE(aiResult(ai, eventId)
+                     .value(QStringLiteral("errorId")).toString(),
+                 QStringLiteral("source_changed"));
         QVERIFY(!aiResult(ai, eventId).contains(QStringLiteral("text")));
     }
 
