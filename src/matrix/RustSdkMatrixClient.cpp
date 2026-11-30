@@ -13170,6 +13170,8 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
                 { QStringLiteral("timestampMs"),
                   static_cast<qint64>(
                       row.value(QStringLiteral("timestamp_ms")).toDouble()) },
+                { QStringLiteral("editId"),
+                  row.value(QStringLiteral("edit_id")).toString() },
             });
         }
         Q_EMIT localSearchFinished(
@@ -14237,6 +14239,12 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
                          row.value(QStringLiteral("has_link")).toBool());
             entry.insert(QStringLiteral("body"),
                          row.value(QStringLiteral("body")).toString());
+            entry.insert(QStringLiteral("replyToEventId"),
+                         row.value(QStringLiteral("reply_to_event_id")).toString());
+            entry.insert(QStringLiteral("editId"),
+                         row.value(QStringLiteral("edit_id")).toString());
+            entry.insert(QStringLiteral("replacesEventId"),
+                         row.value(QStringLiteral("edit_target_event_id")).toString());
             results.append(entry);
         }
         Q_EMIT messageSearchFinished(
