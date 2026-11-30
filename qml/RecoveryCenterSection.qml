@@ -12,6 +12,18 @@ ColumnLayout {
 
     readonly property var center: (typeof app !== "undefined" && app)
                                   ? app.recoveryCenter : null
+    readonly property var readiness: root.center ? root.center.readiness : null
+    property bool guideOpen: false
+    readonly property var readinessRows: [
+        { key: "sessionVerified",
+          label: qsTr("This session verified") },
+        { key: "backupUsable",
+          label: qsTr("Backup exists and is usable here") },
+        { key: "upload",
+          label: qsTr("Local key upload") },
+        { key: "otherVerifiedDevice",
+          label: qsTr("Another verified session known") }
+    ]
     readonly property var actionTargets: ({
         "openVerification": { section: "sessions", anchor: "verificationStatusCard" },
         "openRecoveryKeyEntry": { section: "privacy", anchor: "recoveryEntry" },
@@ -61,6 +73,18 @@ ColumnLayout {
         if (actionId === "openBackupProgress") return qsTr("View backup progress")
         if (actionId === "openCredentialHelp") return qsTr("Credential help")
         return qsTr("Open")
+    }
+    function readinessValueText(key, entry) {
+        if (!entry)
+            return qsTr("Unknown")
+        if (key === "upload") {
+            if (entry.state === "unknown") return qsTr("Unknown")
+            if (entry.state === "nothing") return qsTr("Nothing to back up")
+            return qsTr("%1 of %2 keys").arg(entry.backedUp).arg(entry.total)
+        }
+        if (entry.state === "yes") return qsTr("Yes")
+        if (entry.state === "no") return qsTr("No")
+        return qsTr("Unknown")
     }
     function checkedText(observedAt) {
         if (!observedAt)
@@ -222,6 +246,142 @@ ColumnLayout {
                             onClicked: root.activate(issueRow.actionId)
                         }
                     }
+                }
+            }
+
+            ColumnLayout {
+                id: readinessGroup
+                objectName: "recoveryReadinessGroup"
+                visible: root.readiness !== null
+                         && root.readiness.observed === true
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                spacing: AppTheme.spacing8
+
+                Label {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    text: qsTr("Readiness")
+                    color: AppTheme.stormTextSecondary
+                    font.pixelSize: AppTheme.settingsOptionSize
+                    font.weight: AppTheme.weightStrong
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                Repeater {
+                    model: root.readinessRows
+
+                    delegate: ColumnLayout {
+                        id: readinessRow
+                        readonly property var row: modelData
+                        readonly property var entry:
+                            root.readiness ? root.readiness[row.key] : null
+                        objectName: "recoveryReadinessRow_" + row.key
+
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        spacing: AppTheme.spacing4
+                        Accessible.role: Accessible.Grouping
+                        Accessible.name: row.label + " "
+                                         + root.readinessValueText(
+                                               row.key, readinessRow.entry)
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            spacing: AppTheme.spacing8
+                            Label {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                Layout.preferredWidth: 0
+                                wrapMode: Text.WordWrap
+                                color: AppTheme.stormText
+                                font.pixelSize: AppTheme.settingsHintSize
+                                text: readinessRow.row.label
+                                textFormat: Text.PlainText
+                                Accessible.role: Accessible.StaticText
+                                Accessible.name: text
+                            }
+                            Label {
+                                objectName: "recoveryReadinessValue_"
+                                            + readinessRow.row.key
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                Layout.preferredWidth: 0
+                                wrapMode: Text.WordWrap
+                                color: AppTheme.stormText
+                                font.pixelSize: AppTheme.settingsHintSize
+                                font.weight: AppTheme.weightStrong
+                                text: root.readinessValueText(
+                                          readinessRow.row.key,
+                                          readinessRow.entry)
+                                textFormat: Text.PlainText
+                                Accessible.role: Accessible.StaticText
+                                Accessible.name: text
+                            }
+                        }
+                        Label {
+                            objectName: "recoveryReadinessObserved_"
+                                        + readinessRow.row.key
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            Layout.preferredWidth: 0
+                            wrapMode: Text.WordWrap
+                            color: AppTheme.stormTextMuted
+                            font.pixelSize: AppTheme.textMeta
+                            visible: text.length > 0
+                            text: readinessRow.entry
+                                  ? root.checkedText(readinessRow.entry.observedAt)
+                                  : ""
+                            textFormat: Text.PlainText
+                        }
+                    }
+                }
+
+                Label {
+                    objectName: "recoveryReadinessReminder"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.preferredWidth: 0
+                    wrapMode: Text.WordWrap
+                    color: AppTheme.stormTextMuted
+                    font.pixelSize: AppTheme.settingsHintSize
+                    text: qsTr("Keep your recovery key somewhere you can reach "
+                               + "it if this device is lost.")
+                    textFormat: Text.PlainText
+                }
+
+                AppButton {
+                    objectName: "recoveryReadinessGuide"
+                    Layout.minimumWidth: implicitWidth
+                    storm: true
+                    size: "sm"
+                    text: root.guideOpen ? qsTr("Hide how to test recovery")
+                                         : qsTr("How to test recovery")
+                    Accessible.name: text
+                    onClicked: root.guideOpen = !root.guideOpen
+                }
+
+                Label {
+                    objectName: "recoveryReadinessGuideText"
+                    visible: root.guideOpen
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.preferredWidth: 0
+                    wrapMode: Text.WordWrap
+                    lineHeight: AppTheme.lineHeightBody
+                    lineHeightMode: Text.ProportionalHeight
+                    color: AppTheme.stormTextMuted
+                    font.pixelSize: AppTheme.settingsHintSize
+                    text: qsTr("Lightning has not tested a restore. This page "
+                               + "only shows what this installation observes. "
+                               + "To test recovery yourself, use a separate "
+                               + "device or profile: sign in there, enter your "
+                               + "recovery key in the normal recovery flow, "
+                               + "check that an old encrypted message decrypts, "
+                               + "then sign that test session out.")
+                    textFormat: Text.PlainText
                 }
             }
         }

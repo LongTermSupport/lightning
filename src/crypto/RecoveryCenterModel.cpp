@@ -5,7 +5,7 @@
 #include "crypto/CryptoHealthModel.h"
 
 RecoveryCenterModel::RecoveryCenterModel(QObject *parent)
-    : QAbstractListModel(parent)
+    : QAbstractListModel(parent), m_readiness(emptyReadiness())
 {
     m_refreshTimer.setSingleShot(true);
     connect(&m_refreshTimer, &QTimer::timeout, this, [this] {
@@ -67,6 +67,115 @@ QDateTime RecoveryCenterModel::now() const
     return m_clock ? m_clock() : QDateTime::currentDateTimeUtc();
 }
 
+QVariantMap RecoveryCenterModel::emptyReadiness()
+{
+    QVariantMap map;
+    map.insert(QStringLiteral("resultType"),
+               QStringLiteral("readinessObserved"));
+    map.insert(QStringLiteral("observed"), false);
+    return map;
+}
+
+QVariantMap RecoveryCenterModel::buildReadiness() const
+{
+    auto entry = [](const QString &state, const QDateTime &at) {
+        QVariantMap map;
+        map.insert(QStringLiteral("state"), state);
+        map.insert(QStringLiteral("observedAt"), at);
+        return map;
+    };
+
+    const bool healthObserved =
+        m_health && m_health->cryptoSupported()
+        && (m_health->cryptoReady() || m_health->cryptoError());
+    if (!healthObserved)
+        return emptyReadiness();
+
+    QVariantMap readiness;
+    readiness.insert(QStringLiteral("resultType"),
+                     QStringLiteral("readinessObserved"));
+    readiness.insert(QStringLiteral("observed"), true);
+    const QDateTime healthObservedAt = m_health->lastRefreshed();
+    const QDateTime progressObservedAt =
+        m_refreshStartedAt.isValid() ? m_refreshStartedAt : healthObservedAt;
+
+    auto triStateName = [](CryptoHealthModel::TriState state) {
+        switch (state) {
+        case CryptoHealthModel::Yes:
+            return QStringLiteral("yes");
+        case CryptoHealthModel::No:
+            return QStringLiteral("no");
+        default:
+            return QStringLiteral("unknown");
+        }
+    };
+
+    QString session = QStringLiteral("unknown");
+    QString backupExists = QStringLiteral("unknown");
+    QString backupUsable = QStringLiteral("unknown");
+    if (m_health->cryptoReady()) {
+        session = triStateName(m_health->currentDeviceVerified());
+        backupExists = triStateName(m_health->keyBackupAvailable());
+        if (m_health->keyBackupAvailable() == CryptoHealthModel::Yes)
+            backupUsable = m_health->keyBackupUsable()
+                ? QStringLiteral("yes") : QStringLiteral("no");
+        else
+            backupUsable = backupExists;
+    }
+    readiness.insert(QStringLiteral("sessionVerified"),
+                     entry(session, healthObservedAt));
+    readiness.insert(QStringLiteral("backupExists"),
+                     entry(backupExists, healthObservedAt));
+    readiness.insert(QStringLiteral("backupUsable"),
+                     entry(backupUsable, healthObservedAt));
+
+    QVariantMap upload;
+    upload.insert(QStringLiteral("observedAt"), progressObservedAt);
+    if (!m_backup || !m_backup->progressAnswered()
+        || !m_refreshStartedAt.isValid()) {
+        upload.insert(QStringLiteral("state"), QStringLiteral("unknown"));
+        upload.insert(QStringLiteral("backedUp"), 0);
+        upload.insert(QStringLiteral("total"), 0);
+    } else if (m_backup->backedUp() == 0 && m_backup->total() == 0) {
+        upload.insert(QStringLiteral("state"), QStringLiteral("nothing"));
+        upload.insert(QStringLiteral("backedUp"), 0);
+        upload.insert(QStringLiteral("total"), 0);
+    } else {
+        upload.insert(QStringLiteral("state"),
+                      m_backup->backedUp() < m_backup->total()
+                          ? QStringLiteral("some")
+                          : QStringLiteral("complete"));
+        upload.insert(QStringLiteral("backedUp"), m_backup->backedUp());
+        upload.insert(QStringLiteral("total"), m_backup->total());
+    }
+    readiness.insert(QStringLiteral("upload"), upload);
+
+    QString otherVerified = QStringLiteral("unknown");
+    if (m_devicesLoaded) {
+        otherVerified = QStringLiteral("no");
+        for (const QVariant &value : m_sessionDevices) {
+            const QVariantMap device = value.toMap();
+            if (!device.value(QStringLiteral("isCurrent")).toBool()
+                && device.value(QStringLiteral("trusted")).toBool()) {
+                otherVerified = QStringLiteral("yes");
+                break;
+            }
+        }
+    }
+    readiness.insert(QStringLiteral("otherVerifiedDevice"),
+                     entry(otherVerified, m_devicesObservedAt));
+    return readiness;
+}
+
+void RecoveryCenterModel::setSessionDevices(bool loaded,
+                                            const QVariantList &devices)
+{
+    m_sessionDevices = devices;
+    m_devicesLoaded = loaded && !devices.isEmpty();
+    m_devicesObservedAt = m_devicesLoaded ? now() : QDateTime{};
+    rebuild();
+}
+
 void RecoveryCenterModel::setSources(CryptoHealthModel *health,
                                      CryptoBootstrapModel *bootstrap,
                                      BackupController *backup)
@@ -106,6 +215,9 @@ void RecoveryCenterModel::setAccountUserId(const QString &userId)
 void RecoveryCenterModel::resetForAccount(const QString &userId)
 {
     abortRefresh();
+    m_sessionDevices.clear();
+    m_devicesLoaded = false;
+    m_devicesObservedAt = QDateTime{};
     const QString trimmed = userId.trimmed();
     if (m_accountUserId != trimmed) {
         m_accountUserId = trimmed;
@@ -142,6 +254,8 @@ void RecoveryCenterModel::setRefreshTimeoutMsForTest(int ms)
 void RecoveryCenterModel::abortRefresh()
 {
     m_refreshTimer.stop();
+    m_refreshStartedAt = QDateTime{};
+    m_readiness = emptyReadiness();
     const bool wasRefreshing = m_refreshing;
     m_refreshing = false;
     m_refreshFailed = false;
@@ -157,6 +271,9 @@ void RecoveryCenterModel::onHealthChanged()
         // A new session epoch began: rows from the old one are not about this
         // account any more.
         abortRefresh();
+        m_sessionDevices.clear();
+        m_devicesLoaded = false;
+        m_devicesObservedAt = QDateTime{};
         m_generation = m_health->generation();
         Q_EMIT generationChanged();
         publish({});
@@ -204,16 +321,17 @@ void RecoveryCenterModel::refresh()
     m_refreshFailed = false;
     m_refreshStartedAt = now();
     Q_EMIT refreshingChanged();
+    if (m_backup)
+        m_backup->requestProgress();
     rebuild();
     if (m_healthRefresh)
         m_healthRefresh();
-    if (m_backup)
-        m_backup->requestProgress();
     m_refreshTimer.start(m_refreshTimeoutMs);
 }
 
 void RecoveryCenterModel::rebuild()
 {
+    m_readiness = buildReadiness();
     QVector<Row> rows;
     const QDateTime healthObserved =
         m_health ? m_health->lastRefreshed() : QDateTime{};
@@ -375,6 +493,7 @@ void RecoveryCenterModel::publish(const QVector<Row> &rows)
     m_rows = rows;
     endResetModel();
     ++m_revision;
+    Q_EMIT readinessChanged();
     Q_EMIT revisionChanged();
 }
 

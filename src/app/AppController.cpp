@@ -460,6 +460,13 @@ AppController::AppController(Backend backend, bool screenshotDemo,
             [this] {
         m_recoveryCenter->setCredentialsUnavailable(m_keyringUnavailable);
     });
+    connect(this, &AppController::sessionDevicesChanged, m_recoveryCenter.get(),
+            [this] {
+        m_recoveryCenter->setSessionDevices(
+            !m_sessionDevicesLoading && !m_sessionDevicesFailed
+                && !m_sessionDevices.isEmpty(),
+            m_sessionDevices);
+    });
     m_spaces       = std::make_unique<SpaceManager>(this);
     m_threads      = std::make_unique<ThreadManager>(this);
     m_presence     = std::make_unique<PresenceManager>(this);
