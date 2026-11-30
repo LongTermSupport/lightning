@@ -26,14 +26,20 @@ public:
     {
         ++helloCalls;
         if (replayCached && !cachedReply.isEmpty()) {
-            if (autoHello)
+            outstanding = true;
+            if (autoHello) {
+                outstanding = false;
                 emit helloFinished(true, cachedReply);
+            }
             return;
         }
         cachedReply = replyFor(version, capabilities);
         replayCached = true;
-        if (autoHello)
+        outstanding = true;
+        if (autoHello) {
+            outstanding = false;
             emit helloFinished(true, cachedReply);
+        }
     }
 
     void restart() override
@@ -41,6 +47,11 @@ public:
         ++restarts;
         replayCached = false;
         cachedReply = {};
+        if (emitRestartFailure && !restartFailureEmitted && outstanding) {
+            restartFailureEmitted = true;
+            outstanding = false;
+            emit helloFinished(false, {});
+        }
     }
 
     QJsonObject replyFor(const QString &engineVersion,
@@ -66,6 +77,7 @@ public:
             capabilityIds.isEmpty() ? capabilities : capabilityIds;
         cachedReply = replyFor(replyVersion, replyCapabilities);
         replayCached = true;
+        outstanding = false;
         emit helloFinished(true, cachedReply);
     }
 
@@ -89,6 +101,9 @@ public:
     int restarts = 0;
     bool autoHello = true;
     bool replayCached = false;
+    bool outstanding = false;
+    bool emitRestartFailure = false;
+    bool restartFailureEmitted = false;
 };
 
 class AiRegistryFakeFactory : public AiRuntimeFactory
@@ -133,6 +148,7 @@ private Q_SLOTS:
     void staleHelloFromAReplacedRuntimeIsIgnored();
     void sameRuntimeIsRestartedWhenTheFingerprintChanges();
     void midFlightFingerprintChangeReissuesTheProbe();
+    void supersededHelloFailureIsNotCached();
 };
 
 void AiEngineRegistryTest::cleanup()
@@ -287,6 +303,10 @@ void AiEngineRegistryTest::staleHelloFromAReplacedRuntimeIsIgnored()
                          [&](const EngineInfo &info) {
                              replacementVersion = info.version;
                          });
+    QCOMPARE(factory.calls, 1);
+    QCOMPARE(registry.spawnCountForTest(), 1);
+
+    firstRuntime.completeCachedHello();
     QCOMPARE(factory.calls, 2);
     QCOMPARE(registry.spawnCountForTest(), 2);
 
@@ -368,6 +388,48 @@ void AiEngineRegistryTest::midFlightFingerprintChangeReissuesTheProbe()
     QCOMPARE(answeredVersion, QStringLiteral("2.0.0"));
     QCOMPARE(registry.engine(QStringLiteral("foo"))->version,
              QStringLiteral("2.0.0"));
+}
+
+void AiEngineRegistryTest::supersededHelloFailureIsNotCached()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("lightning-ai-foo"));
+    QVERIFY(writeFile(path));
+
+    AiRegistryFakeRuntime runtime;
+    runtime.autoHello = false;
+    runtime.emitRestartFailure = true;
+    runtime.version = QStringLiteral("1.0.0");
+    AiRegistryFakeFactory factory;
+    factory.sequence = {&runtime};
+    AiEngineRegistry registry(&factory);
+    registry.setSearchDirectoriesForTest({directory.path()});
+    registry.refresh();
+
+    QString firstVersion;
+    QString secondVersion;
+    registry.ensureHello(QStringLiteral("foo"),
+                         [&](const EngineInfo &info) { firstVersion = info.version; });
+    QVERIFY(firstVersion.isEmpty());
+
+    QVERIFY(writeFile(path, QByteArrayLiteral("changed-size")));
+    registry.refresh();
+    runtime.version = QStringLiteral("2.0.0");
+    registry.ensureHello(QStringLiteral("foo"),
+                         [&](const EngineInfo &info) { secondVersion = info.version; });
+    QVERIFY(secondVersion.isEmpty());
+
+    runtime.completeCachedHello();
+    runtime.completeHello(QStringLiteral("2.0.0"));
+
+    QCOMPARE(firstVersion, QStringLiteral("2.0.0"));
+    QCOMPARE(secondVersion, QStringLiteral("2.0.0"));
+    const auto engine = registry.engine(QStringLiteral("foo"));
+    QVERIFY(engine.has_value());
+    QCOMPARE(engine->version, QStringLiteral("2.0.0"));
+    QVERIFY(engine->capabilities.contains(Capability::Transcription));
+    QCOMPARE(registry.engines(Capability::Transcription).size(), 1);
 }
 
 QTEST_GUILESS_MAIN(AiEngineRegistryTest)

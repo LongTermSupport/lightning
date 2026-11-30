@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLoggingCategory>
+#include <QPointer>
 #include <QProcess>
 #include <QSet>
 #include <QSignalSpy>
@@ -86,6 +87,7 @@ private Q_SLOTS:
     void jobSubmittedDuringShutdownWaitsForTheNextProcess();
     void oldShutdownTimerCannotKillTheReplacement();
     void factoryReplacementKeepsTheOldRuntimeAlive();
+    void replacingAStoppedRuntimeDeletesItImmediately();
 };
 
 void AiRuntimeClientTest::initTestCase()
@@ -343,6 +345,7 @@ void AiRuntimeClientTest::loadTimeoutClearsLoadingAndNextJobWorks()
     QVERIFY(client.loadedModel().isEmpty());
 
     const int spawns = client.spawnCount();
+    client.setWatchdogTimeoutForTest(0);
     QSignalSpy finished(&client, &AiRuntime::jobFinished);
     client.run(70, transcriptionRequest());
     QVERIFY(finished.wait(15000));
@@ -508,6 +511,34 @@ void AiRuntimeClientTest::factoryReplacementKeepsTheOldRuntimeAlive()
     second->run(51, transcriptionRequest());
     QVERIFY(secondFinished.wait(8000));
     QVERIFY(takeResult(secondFinished).error == ErrorCode::None);
+}
+
+void AiRuntimeClientTest::replacingAStoppedRuntimeDeletesItImmediately()
+{
+    const QFileInfo mock(kMockRuntime);
+    const QString alternatePath =
+        mock.absolutePath() + QStringLiteral("/./") + mock.fileName();
+    QVERIFY(alternatePath != kMockRuntime);
+
+    lightning::ai::ProcessRuntimeFactory factory;
+    AiRuntime *first = factory.runtimeFor(QStringLiteral("mock"), kMockRuntime);
+    QVERIFY(first);
+
+    {
+        QSignalSpy hello(first, &AiRuntime::helloFinished);
+        first->hello();
+        QVERIFY(hello.wait(10000));
+
+        QSignalSpy exited(first, &AiRuntime::exited);
+        first->shutdown();
+        QVERIFY(exited.wait(5000));
+    }
+
+    QPointer<QObject> watcher(first);
+    AiRuntime *second = factory.runtimeFor(QStringLiteral("mock"), alternatePath);
+    QVERIFY(second);
+    QVERIFY(second != first);
+    QVERIFY(watcher.isNull());
 }
 
 QTEST_GUILESS_MAIN(AiRuntimeClientTest)

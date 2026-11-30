@@ -58,17 +58,18 @@ private:
         QString path;
         qint64 size = 0;
         QDateTime modified;
+        bool retried = false;
     };
 
     QStringList searchDirectories() const;
-    void startHello(const QString &engineId);
+    void startHello(const QString &engineId, bool retried = false);
     void finishHello(const QString &engineId, quint64 serial, bool ok,
                      const QJsonObject &hello);
 
     AiRuntimeFactory *m_factory = nullptr;
     QMap<QString, EngineInfo> m_engines;
     QHash<QString, CacheEntry> m_cache;
-    QHash<AiRuntime *, quint64> m_runtimeSerial;
+    QMetaObject::Connection m_helloConnection;
     QSet<AiRuntime *> m_connections;
     QHash<QString, InFlightHello> m_inFlight;
     QHash<QString, QList<std::function<void(const EngineInfo &)>>> m_pending;
