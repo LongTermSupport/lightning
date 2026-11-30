@@ -1986,8 +1986,11 @@ true, ringSeconds, acceptOffered,
     m_openRoomPermissions->setClient(m_client.get());
     connect(m_client.get(), &MatrixClient::roomOwnPermissionsReceived, this,
             [this](quint64, const QString &roomId, const QVariantMap &) {
-                if (!roomId.isEmpty() && roomId == m_currentRoomId)
+                if (!roomId.isEmpty() && roomId == m_currentRoomId) {
                     ++m_permissionRevision;
+                    // The permission binding may have run before this counter.
+                    notifyCallResultChanged();
+                }
             });
     m_backup->setClient(m_client.get());
     m_accountPrefs->setEmojiCatalog(m_emojiCatalog.get());
