@@ -698,7 +698,7 @@ mod tests {
     }
 
     #[test]
-    fn a_completed_result_is_not_an_interruption_and_only_a_matching_reconciliation_clears_it() {
+    fn a_completed_cross_signing_result_is_not_an_interruption_and_only_a_matching_reconciliation_clears_it() {
         let store = test_store("result-known");
         let mut marker =
             SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
