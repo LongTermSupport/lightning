@@ -997,6 +997,8 @@ set(APP_SOURCES
     src/backup/BackupManifest.cpp
     src/backup/PortableBackupController.h
     src/backup/PortableBackupController.cpp
+    src/backup/RecoveryBundleExportController.h
+    src/backup/RecoveryBundleExportController.cpp
     src/crypto/SignOutKeyRisk.h
     src/crypto/SignOutKeyRisk.cpp
     src/privacy/AccountPrefs.h
@@ -1376,6 +1378,7 @@ set(APP_QML_FILES
     qml/ChatBackgroundEditor.qml
     qml/ChatBackgroundSettings.qml
     qml/SettingsBackupSection.qml
+    qml/RecoveryBundleDialog.qml
     qml/MediaPreviewSettings.qml
     qml/LowBandwidthProfileCard.qml
     qml/StorageDashboardCard.qml
@@ -5201,6 +5204,18 @@ if(BUILD_TESTING)
     target_link_libraries(settings-backup-section-qml-test PRIVATE Qt6::Test)
     add_test(NAME settings-backup-section-qml COMMAND settings-backup-section-qml-test)
     set_tests_properties(settings-backup-section-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Recovery-bundle export and restore UI: truthful scope copy, explicit
+    # preview/confirm, empty-selection refusal and separate restore outcomes.
+    qt_add_executable(recovery-bundle-qml-test
+        tests/RecoveryBundleQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(recovery-bundle-qml-test)
+    target_link_libraries(recovery-bundle-qml-test PRIVATE Qt6::Test)
+    add_test(NAME recovery-bundle-qml COMMAND recovery-bundle-qml-test)
+    set_tests_properties(recovery-bundle-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # The low-bandwidth media profile switch and the storage dashboard cards:
