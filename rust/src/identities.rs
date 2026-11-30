@@ -1,9 +1,9 @@
 //! Room identity-warning subscriptions.
 //!
-//! One SDK subscription per visible room, shared by every view of that room
-//! and cancelled with the last one. The stream controls warning membership
-//! only: `Pinned`, `Verified` and membership removal drop a warning and are
-//! never reported as trust facts.
+//! One SDK subscription per visible room, owned by the integrated room-view
+//! registry and cancelled with the last visible view. The stream controls
+//! warning membership only: `Pinned`, `Verified` and membership removal drop a
+//! warning and are never reported as trust facts.
 
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -45,7 +45,6 @@ impl WarningKind {
 struct Subscription {
     generation: u64,
     epoch: u64,
-    refs: usize,
     revision: u64,
     warnings: BTreeMap<String, WarningKind>,
     abort: Option<tokio::task::AbortHandle>,
@@ -56,7 +55,7 @@ struct Inner {
     rooms: BTreeMap<String, Subscription>,
 }
 
-/// Ref-counted registry of visible-room subscriptions.
+/// Tracks one subscription per room the timeline registry reports as visible.
 pub struct Registry {
     epoch: AtomicU64,
     next_generation: AtomicU64,
@@ -72,38 +71,52 @@ impl Registry {
         }
     }
 
-    /// `Some(generation)` asks the caller to start one task; `None` means an
-    /// existing subscription for the room was reused.
-    pub fn open(&self, room_id: &str) -> Option<u64> {
-        let Ok(mut inner) = self.inner.lock() else { return None };
+    /// Reconciles subscriptions with the authoritative visible-room list.
+    /// Returns only rooms that need a new task, so repeated idempotent opens
+    /// never count as new ownership. Retired rooms are aborted and their
+    /// queued events removed under the same lock as `publish_*`.
+    pub fn sync_visible(
+        &self,
+        events: &EventQueueRef,
+        visible: &[String],
+    ) -> Vec<(String, u64)> {
+        let Ok(mut inner) = self.inner.lock() else {
+            return Vec::new();
+        };
         let epoch = self.epoch.load(Ordering::SeqCst);
-        let mut stale = false;
-        if let Some(sub) = inner.rooms.get_mut(room_id) {
-            if sub.epoch == epoch {
-                sub.refs = sub.refs.saturating_add(1);
-                return None;
+        let mut retired = Vec::new();
+        inner.rooms.retain(|room, sub| {
+            let keep = visible.iter().any(|id| id == room) && sub.epoch == epoch;
+            if !keep {
+                if let Some(abort) = sub.abort.take() {
+                    abort.abort();
+                }
+                retired.push(room.clone());
             }
-            if let Some(abort) = sub.abort.take() {
-                abort.abort();
+            keep
+        });
+        if !retired.is_empty() {
+            purge_identity_events(events, Some(&retired));
+        }
+        let mut starts = Vec::new();
+        for room in visible {
+            if inner.rooms.contains_key(room) {
+                continue;
             }
-            stale = true;
+            let generation = self.next_generation.fetch_add(1, Ordering::SeqCst) + 1;
+            inner.rooms.insert(
+                room.clone(),
+                Subscription {
+                    generation,
+                    epoch,
+                    revision: 0,
+                    warnings: BTreeMap::new(),
+                    abort: None,
+                },
+            );
+            starts.push((room.clone(), generation));
         }
-        if stale {
-            inner.rooms.remove(room_id);
-        }
-        let generation = self.next_generation.fetch_add(1, Ordering::SeqCst) + 1;
-        inner.rooms.insert(
-            room_id.to_owned(),
-            Subscription {
-                generation,
-                epoch,
-                refs: 1,
-                revision: 0,
-                warnings: BTreeMap::new(),
-                abort: None,
-            },
-        );
-        Some(generation)
+        starts
     }
 
     pub fn attach(
@@ -123,26 +136,8 @@ impl Registry {
         abort.abort();
     }
 
-    pub fn close(&self, room_id: &str) {
-        let Ok(mut inner) = self.inner.lock() else { return };
-        let last = match inner.rooms.get_mut(room_id) {
-            Some(sub) => {
-                sub.refs = sub.refs.saturating_sub(1);
-                sub.refs == 0
-            }
-            None => false,
-        };
-        if last {
-            if let Some(sub) = inner.rooms.remove(room_id) {
-                if let Some(abort) = sub.abort {
-                    abort.abort();
-                }
-            }
-        }
-    }
-
-    /// Ends every subscription and rejects their later callbacks.
-    pub fn close_all(&self) {
+    /// Account change or shutdown: retire every subscription and queued event.
+    pub fn clear(&self, events: &EventQueueRef) {
         self.epoch.fetch_add(1, Ordering::SeqCst);
         let Ok(mut inner) = self.inner.lock() else { return };
         for (_, sub) in std::mem::take(&mut inner.rooms) {
@@ -150,6 +145,7 @@ impl Registry {
                 abort.abort();
             }
         }
+        purge_identity_events(events, None);
     }
 
     pub fn live_handlers(&self) -> usize {
@@ -165,34 +161,46 @@ impl Registry {
         })
     }
 
-    pub fn snapshot(
+    pub fn publish_snapshot(
         &self,
+        events: &EventQueueRef,
         room_id: &str,
         generation: u64,
         changes: &[IdentityStatusChange],
-    ) -> Option<Value> {
-        self.apply(room_id, generation, changes, true)
+    ) -> bool {
+        self.publish(events, room_id, generation, changes, true)
     }
 
-    pub fn update(
+    pub fn publish_update(
         &self,
+        events: &EventQueueRef,
         room_id: &str,
         generation: u64,
         changes: &[IdentityStatusChange],
-    ) -> Option<Value> {
-        self.apply(room_id, generation, changes, false)
+    ) -> bool {
+        self.publish(events, room_id, generation, changes, false)
     }
 
     /// Reports a subscription that could not start. Category labels only, so
     /// no SDK error text can reach the UI.
-    pub fn failed(&self, room_id: &str, generation: u64, category: &str) -> Option<Value> {
-        let mut inner = self.inner.lock().ok()?;
-        let sub = inner.rooms.get_mut(room_id)?;
+    pub fn publish_failed(
+        &self,
+        events: &EventQueueRef,
+        room_id: &str,
+        generation: u64,
+        category: &str,
+    ) -> bool {
+        let Ok(mut inner) = self.inner.lock() else {
+            return false;
+        };
+        let Some(sub) = inner.rooms.get_mut(room_id) else {
+            return false;
+        };
         if sub.generation != generation || sub.epoch != self.epoch.load(Ordering::SeqCst) {
-            return None;
+            return false;
         }
         sub.revision = sub.revision.saturating_add(1);
-        Some(json!({
+        let event = json!({
             "type": "identity_warnings",
             "room_id": room_id,
             "view_generation": generation,
@@ -201,20 +209,29 @@ impl Registry {
             "state": "failed",
             "complete": false,
             "category": category,
-        }))
+        });
+        crate::enqueue(events, event);
+        true
     }
 
-    fn apply(
+    /// Validation, revision update and enqueue stay under the registry lock so
+    /// a last-view close cannot interleave between them.
+    fn publish(
         &self,
+        events: &EventQueueRef,
         room_id: &str,
         generation: u64,
         changes: &[IdentityStatusChange],
         snapshot: bool,
-    ) -> Option<Value> {
-        let mut inner = self.inner.lock().ok()?;
-        let sub = inner.rooms.get_mut(room_id)?;
+    ) -> bool {
+        let Ok(mut inner) = self.inner.lock() else {
+            return false;
+        };
+        let Some(sub) = inner.rooms.get_mut(room_id) else {
+            return false;
+        };
         if sub.generation != generation || sub.epoch != self.epoch.load(Ordering::SeqCst) {
-            return None;
+            return false;
         }
         let mut added = Vec::new();
         let mut removed = Vec::new();
@@ -237,7 +254,7 @@ impl Registry {
             }
         }
         if !snapshot && added.is_empty() && removed.is_empty() {
-            return None;
+            return false;
         }
         sub.revision = sub.revision.saturating_add(1);
         let warnings: Vec<Value> = sub
@@ -245,7 +262,7 @@ impl Registry {
             .iter()
             .map(|(user, kind)| json!({ "user_id": user, "kind": kind.as_str() }))
             .collect();
-        Some(json!({
+        let event = json!({
             "type": "identity_warnings",
             "room_id": room_id,
             "view_generation": generation,
@@ -256,7 +273,9 @@ impl Registry {
             "warnings": warnings,
             "added": added,
             "removed": removed,
-        }))
+        });
+        crate::enqueue(events, event);
+        true
     }
 }
 
@@ -278,6 +297,25 @@ impl Drop for Registry {
     }
 }
 
+/// Drops warning events a retired room can no longer deliver.
+fn purge_identity_events(events: &EventQueueRef, rooms: Option<&[String]>) {
+    let Ok(mut queue) = events.lock() else { return };
+    queue.retain(|line| {
+        if !line.contains("identity_warnings") {
+            return true;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            return true;
+        };
+        if value.get("type").and_then(Value::as_str) != Some("identity_warnings") {
+            return true;
+        }
+        let Some(rooms) = rooms else { return false };
+        let room = value.get("room_id").and_then(Value::as_str).unwrap_or("");
+        !rooms.iter().any(|retired| retired == room)
+    });
+}
+
 /// Consumes one SDK identity-status stream. The SDK yields nothing for an
 /// empty initial snapshot, so the first poll decides between ready-empty and
 /// the first batch before any update can arrive.
@@ -296,17 +334,15 @@ pub async fn drive<S>(
         Some(Some(batch)) => batch.as_slice(),
         _ => &[],
     };
-    let Some(event) = registry.snapshot(&room_id, generation, initial) else {
+    if !registry.publish_snapshot(&events, &room_id, generation, initial) {
         return;
-    };
-    crate::enqueue(&events, event);
+    }
     if matches!(first, Some(None)) {
         return;
     }
     while let Some(batch) = stream.next().await {
-        match registry.update(&room_id, generation, &batch) {
-            Some(event) => crate::enqueue(&events, event),
-            None => break,
+        if !registry.publish_update(&events, &room_id, generation, &batch) {
+            break;
         }
     }
 }
@@ -345,6 +381,10 @@ mod tests {
         }
     }
 
+    fn rooms(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| (*id).to_owned()).collect()
+    }
+
     async fn drive_all(
         registry: Arc<Registry>,
         events: EventQueueRef,
@@ -366,7 +406,7 @@ mod tests {
     async fn empty_initial_snapshot_is_ready_not_loading() {
         let registry = Arc::new(Registry::new());
         let events = queue();
-        let generation = registry.open("!room:example.org").unwrap();
+        let generation = registry.sync_visible(&events, &rooms(&["!room:example.org"]))[0].1;
 
         drive_all(registry.clone(), events.clone(), "!room:example.org", generation, vec![]).await;
 
@@ -377,15 +417,13 @@ mod tests {
         assert_eq!(events[0]["revision"], 1);
         assert_eq!(events[0]["warnings"], serde_json::json!([]));
         assert_eq!(registry.live_handlers(), 1);
-        registry.close("!room:example.org");
-        assert_eq!(registry.live_handlers(), 0);
     }
 
     #[tokio::test]
     async fn nonempty_initial_snapshot_reports_each_warning_kind() {
         let registry = Arc::new(Registry::new());
         let events = queue();
-        let generation = registry.open("!room:example.org").unwrap();
+        let generation = registry.sync_visible(&events, &rooms(&["!room:example.org"]))[0].1;
 
         drive_all(
             registry.clone(),
@@ -404,21 +442,21 @@ mod tests {
         assert_eq!(events[0]["state"], "ready");
         assert_eq!(events[0]["complete"], true);
         assert_eq!(events[0]["warnings"].as_array().unwrap().len(), 2);
-        let names: Vec<&str> = events[0]["added"]
+        let kinds: Vec<&str> = events[0]["added"]
             .as_array()
             .unwrap()
             .iter()
             .map(|entry| entry["kind"].as_str().unwrap())
             .collect();
-        assert!(names.contains(&"pin_violation"));
-        assert!(names.contains(&"verification_violation"));
+        assert!(kinds.contains(&"pin_violation"));
+        assert!(kinds.contains(&"verification_violation"));
     }
 
     #[tokio::test]
     async fn pending_first_poll_is_ready_empty_then_updates_are_revisioned() {
         let registry = Arc::new(Registry::new());
         let events = queue();
-        let generation = registry.open("!room:example.org").unwrap();
+        let generation = registry.sync_visible(&events, &rooms(&["!room:example.org"]))[0].1;
         let mut polls = 0;
         let stream = stream::poll_fn(move |_cx| {
             polls += 1;
@@ -457,7 +495,7 @@ mod tests {
     async fn pinned_after_pin_violation_removes_the_warning_without_trust() {
         let registry = Arc::new(Registry::new());
         let events = queue();
-        let generation = registry.open("!room:example.org").unwrap();
+        let generation = registry.sync_visible(&events, &rooms(&["!room:example.org"]))[0].1;
 
         drive_all(
             registry.clone(),
@@ -485,7 +523,7 @@ mod tests {
     async fn verified_after_verification_violation_removes_the_warning_without_trust() {
         let registry = Arc::new(Registry::new());
         let events = queue();
-        let generation = registry.open("!room:example.org").unwrap();
+        let generation = registry.sync_visible(&events, &rooms(&["!room:example.org"]))[0].1;
 
         drive_all(
             registry.clone(),
@@ -509,105 +547,133 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn equal_rooms_share_one_subscription_until_the_last_close() {
-        let registry = Registry::new();
-        let first = registry.open("!room:example.org").unwrap();
-        assert_eq!(registry.open("!room:example.org"), None);
-        assert_eq!(registry.live_handlers(), 1);
-
-        registry.close("!room:example.org");
-        assert_eq!(registry.live_handlers(), 1);
-        assert!(registry.is_current("!room:example.org", first));
-
-        registry.close("!room:example.org");
-        assert_eq!(registry.live_handlers(), 0);
-        assert!(!registry.is_current("!room:example.org", first));
-    }
-
-    #[tokio::test]
-    async fn closed_room_rejects_late_updates() {
+    async fn duplicate_opens_are_idempotent_and_the_final_close_retires() {
         let registry = Registry::new();
         let events = queue();
-        let generation = registry.open("!room:example.org").unwrap();
-        registry.close("!room:example.org");
+        let first = registry.sync_visible(&events, &rooms(&["!room:example.org"]));
+        assert_eq!(first.len(), 1);
+        assert!(registry
+            .sync_visible(&events, &rooms(&["!room:example.org"]))
+            .is_empty());
+        assert_eq!(registry.live_handlers(), 1);
 
-        assert!(registry
-            .snapshot(
-                "!room:example.org",
-                generation,
-                &[change("@bob:example.org", IdentityState::PinViolation)],
-            )
-            .is_none());
-        assert!(registry
-            .update(
-                "!room:example.org",
-                generation,
-                &[change("@bob:example.org", IdentityState::Pinned)],
-            )
-            .is_none());
-        assert!(take(&events).is_empty());
+        assert!(registry.publish_snapshot(
+            &events,
+            "!room:example.org",
+            first[0].1,
+            &[change("@bob:example.org", IdentityState::PinViolation)],
+        ));
+        assert_eq!(take(&events).len(), 1);
+
+        assert!(registry.sync_visible(&events, &[]).is_empty());
+        assert_eq!(registry.live_handlers(), 0);
+        assert!(take(&events).is_empty(), "the closed room's event was discarded");
+        assert!(!registry.publish_update(
+            &events,
+            "!room:example.org",
+            first[0].1,
+            &[change("@bob:example.org", IdentityState::Pinned)],
+        ));
     }
 
     #[tokio::test]
-    async fn account_switch_retires_the_old_generation() {
+    async fn reload_retires_the_other_open_room_and_keeps_the_target() {
         let registry = Registry::new();
-        let old = registry.open("!room:example.org").unwrap();
-        registry.close_all();
-        let new = registry.open("!room:example.org").unwrap();
+        let events = queue();
+        let starts = registry.sync_visible(
+            &events,
+            &rooms(&["!reload:example.org", "!other:example.org"]),
+        );
+        let reload_generation = starts[0].1;
+        let other_generation = starts[1].1;
+        assert!(registry.publish_snapshot(
+            &events,
+            "!reload:example.org",
+            reload_generation,
+            &[change("@bob:example.org", IdentityState::PinViolation)],
+        ));
+        assert!(registry.publish_snapshot(
+            &events,
+            "!other:example.org",
+            other_generation,
+            &[change("@carol:example.org", IdentityState::PinViolation)],
+        ));
+
+        assert!(registry
+            .sync_visible(&events, &rooms(&["!reload:example.org"]))
+            .is_empty());
+        assert_eq!(registry.live_handlers(), 1);
+        assert!(registry.is_current("!reload:example.org", reload_generation));
+        assert!(!registry.is_current("!other:example.org", other_generation));
+        let queued = take(&events);
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0]["room_id"], "!reload:example.org");
+    }
+
+    #[tokio::test]
+    async fn close_then_reopen_discards_old_generation_and_queued_events() {
+        let registry = Registry::new();
+        let events = queue();
+        let old = registry.sync_visible(&events, &rooms(&["!room:example.org"]))[0].1;
+        assert!(registry.publish_snapshot(
+            &events,
+            "!room:example.org",
+            old,
+            &[change("@bob:example.org", IdentityState::PinViolation)],
+        ));
+
+        assert!(registry.sync_visible(&events, &[]).is_empty());
+        assert!(take(&events).is_empty());
+
+        let new = registry.sync_visible(&events, &rooms(&["!room:example.org"]))[0].1;
+        assert_ne!(old, new);
+        assert!(!registry.publish_snapshot(&events, "!room:example.org", old, &[]));
+        assert!(registry.publish_snapshot(&events, "!room:example.org", new, &[]));
+        assert_eq!(take(&events).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn account_change_retires_every_generation() {
+        let registry = Registry::new();
+        let events = queue();
+        let old = registry.sync_visible(&events, &rooms(&["!room:example.org"]))[0].1;
+        registry.clear(&events);
+        let new = registry.sync_visible(&events, &rooms(&["!room:example.org"]))[0].1;
 
         assert_ne!(old, new);
         assert_eq!(registry.live_handlers(), 1);
-        assert!(registry
-            .snapshot(
-                "!room:example.org",
-                old,
-                &[change("@bob:example.org", IdentityState::PinViolation)],
-            )
-            .is_none());
-        assert!(registry
-            .snapshot("!room:example.org", new, &[])
-            .is_some());
-    }
-
-    #[tokio::test]
-    async fn reopen_gets_a_fresh_generation() {
-        let registry = Registry::new();
-        let first = registry.open("!room:example.org").unwrap();
-        registry.close("!room:example.org");
-        let second = registry.open("!room:example.org").unwrap();
-
-        assert_ne!(first, second);
-        assert!(registry
-            .update(
-                "!room:example.org",
-                first,
-                &[change("@bob:example.org", IdentityState::PinViolation)],
-            )
-            .is_none());
+        assert!(!registry.publish_snapshot(&events, "!room:example.org", old, &[]));
+        assert!(registry.publish_snapshot(&events, "!room:example.org", new, &[]));
     }
 
     #[tokio::test]
     async fn every_visible_room_has_its_own_single_subscription() {
         let registry = Registry::new();
-        let _first = registry.open("!one:example.org").unwrap();
-        let _second = registry.open("!two:example.org").unwrap();
+        let events = queue();
+        let starts = registry.sync_visible(&events, &rooms(&["!one:example.org", "!two:example.org"]));
+        assert_eq!(starts.len(), 2);
         assert_eq!(registry.live_handlers(), 2);
 
-        registry.close("!one:example.org");
+        registry.sync_visible(&events, &rooms(&["!two:example.org"]));
         assert_eq!(registry.live_handlers(), 1);
-        registry.close("!two:example.org");
+        registry.sync_visible(&events, &[]);
         assert_eq!(registry.live_handlers(), 0);
     }
 
     #[tokio::test]
     async fn failed_subscription_is_categorized_without_sdk_text() {
         let registry = Registry::new();
-        let generation = registry.open("!room:example.org").unwrap();
-        let event = registry
-            .failed("!room:example.org", generation, "subscribe_failed")
-            .unwrap();
-        assert_eq!(event["state"], "failed");
-        assert_eq!(event["category"], "subscribe_failed");
-        assert!(event.get("message").is_none());
+        let events = queue();
+        let generation = registry.sync_visible(&events, &rooms(&["!room:example.org"]))[0].1;
+        assert!(registry.publish_failed(
+            &events,
+            "!room:example.org",
+            generation,
+            "subscribe_failed",
+        ));
+        let events = take(&events);
+        assert_eq!(events[0]["state"], "failed");
+        assert_eq!(events[0]["category"], "subscribe_failed");
+        assert!(events[0].get("message").is_none());
     }
 }

@@ -585,8 +585,10 @@ char *mx_rust_timeline_close(void *client);
  * and the context/thread list if they belong to it. Both keep the existing
  * timeline_open/close semantics. "error: view_limit" when the cap is reached.
  *
- * Each visible room also owns one identity-warning subscription, shared by
- * duplicate views and ended by the last close or an account change. It emits
+ * Each visible room also owns one identity-warning subscription, keyed by the
+ * timeline registry's actual open-room set: a repeated idempotent open adds no
+ * ownership, reload_at_live retires a room it closes, and the last close or an
+ * account change cancels the stream and discards its queued events. It emits
  * {type:"identity_warnings", room_id, view_generation, lifecycle, revision,
  *  state:"ready"|"update"|"failed", complete, warnings:[{user_id, kind}],
  *  added:[{user_id, kind}], removed:[user_id]}.
