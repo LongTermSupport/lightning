@@ -22871,6 +22871,9 @@ mod ignore_preview_wiring_tests {
 mod forged_edit_tests;
 
 #[cfg(test)]
+mod send_queue_characterization_tests;
+
+#[cfg(test)]
 mod event_cache_burst_tests;
 
 mod community;
