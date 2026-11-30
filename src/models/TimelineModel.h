@@ -285,6 +285,7 @@ public:
         QString mediaKey;
         QString kind;
         QString revision;
+        QString operationId;
         QString seekability;
         QString filename;
         QString mimetype;
@@ -299,12 +300,14 @@ public:
                                                  const QString &eventId,
                                                  bool spoilerRevealed) const;
     // The validated local media key for an audio, video or playable file row.
-    // Seekability is not implied; callers verify it through MediaBridge.
-    Q_INVOKABLE QString playableMediaKeyForEvent(const QString &eventId) const;
-    // Records the player's actual seekability verdict for one source revision.
-    Q_INVOKABLE void recordSharedPlaybackSeekability(const QString &eventId,
-                                                     const QString &revision,
-                                                     bool seekable);
+    // Seekability is not implied; callers verify it through MediaBridge. A
+    // covered spoiler yields no key until the reader passes spoilerRevealed.
+    Q_INVOKABLE QString playableMediaKeyForEvent(const QString &eventId,
+                                                 bool spoilerRevealed) const;
+    // Records the player's actual seekability verdict for the operation the
+    // descriptor issued. Stale account/backend/view generations are rejected.
+    Q_INVOKABLE bool recordSharedPlaybackSeekability(
+        const QString &eventId, const QString &operationId, bool seekable);
 
     void setInlineImageAspect(std::function<double(const QString &source)> aspect);
     void setInlineImageResolver(
@@ -440,6 +443,8 @@ private:
     int rowForEventId(const QString &eventId) const;
     QString sharedPlaybackKeyForEvent(const QString &eventId,
                                       QString *reason) const;
+    QString sharedPlaybackProbeId(const TimelineEvent &event,
+                                  const QString &revision) const;
     // Lazily rebuilt eventId -> row map behind rowForEventId/eventForId. Every
     // structural mutation (and whole-event replacement, which can rename local:
     // -> remote) calls invalidateRowIndex(); the next lookup rebuilds in O(n).
@@ -542,6 +547,7 @@ public:
 private:
     QSet<QString> m_spoilersRevealed;
     QHash<QString, QPair<QString, bool>> m_sharedSeekability;
+    quint64 m_viewGeneration = 0;
     QSet<QString> m_cancelRequested;
     QSet<QString> m_tooLateToCancel;
     QString m_selfUserId;

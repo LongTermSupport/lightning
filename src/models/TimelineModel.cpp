@@ -598,6 +598,8 @@ void TimelineModel::setClient(MatrixClient *client)
     if (m_client)
         m_client->disconnect(this);
     m_client = client;
+    ++m_viewGeneration;
+    m_sharedSeekability.clear();
     m_selfUserId = m_client ? m_client->currentUserId() : QString{};
     if (m_client) {
         connect(m_client, &MatrixClient::eventAppended,
@@ -725,6 +727,7 @@ void TimelineModel::setRoomId(const QString &roomId)
     endSearch();
     m_spoilersRevealed.clear();
     m_sharedSeekability.clear();
+    ++m_viewGeneration;
     m_cancelRequested.clear();
     m_tooLateToCancel.clear();
     if (!m_threadFilterRootId.isEmpty()) {
@@ -2868,6 +2871,7 @@ void TimelineModel::onLoggedOut()
     m_cancelRequested.clear();
     m_tooLateToCancel.clear();
     m_sharedSeekability.clear();
+    ++m_viewGeneration;
     m_imageGridAnnounced.clear();
     m_roomId.clear();
     m_realRoomId.clear();
@@ -3305,6 +3309,7 @@ QVariantMap TimelineModel::SharedPlaybackSource::toVariantMap() const
     map.insert(QStringLiteral("mediaKey"), mediaKey);
     map.insert(QStringLiteral("kind"), kind);
     map.insert(QStringLiteral("revision"), revision);
+    map.insert(QStringLiteral("operationId"), operationId);
     map.insert(QStringLiteral("seekability"), seekability);
     map.insert(QStringLiteral("filename"), filename);
     map.insert(QStringLiteral("mimetype"), mimetype);
@@ -3346,27 +3351,54 @@ QString TimelineModel::sharedPlaybackKeyForEvent(const QString &eventId,
     return event->mediaKey;
 }
 
-QString TimelineModel::playableMediaKeyForEvent(const QString &eventId) const
+QString TimelineModel::playableMediaKeyForEvent(const QString &eventId,
+                                                 bool spoilerRevealed) const
 {
+    const TimelineEvent *event = eventForId(eventId);
+    if (!event || (event->mediaSpoiler && !spoilerRevealed))
+        return {};
     return sharedPlaybackKeyForEvent(eventId, nullptr);
 }
 
-void TimelineModel::recordSharedPlaybackSeekability(const QString &eventId,
-                                                    const QString &revision,
+QString TimelineModel::sharedPlaybackProbeId(const TimelineEvent &event,
+                                             const QString &revision) const
+{
+    QByteArray material;
+    const auto add = [&material](const QString &value) {
+        const QByteArray bytes = value.toUtf8();
+        material += QByteArray::number(bytes.size());
+        material += ':';
+        material += bytes;
+    };
+    add(QString::number(m_viewGeneration));
+    add(m_selfUserId);
+    add(m_realRoomId);
+    add(event.eventId);
+    add(revision);
+    return QString::fromLatin1(
+        QCryptographicHash::hash(material, QCryptographicHash::Sha256).toHex());
+}
+
+bool TimelineModel::recordSharedPlaybackSeekability(const QString &eventId,
+                                                    const QString &operationId,
                                                     bool seekable)
 {
-    if (eventId.isEmpty() || revision.isEmpty())
-        return;
+    if (eventId.isEmpty() || operationId.isEmpty())
+        return false;
     const TimelineEvent *event = eventForId(eventId);
-    if (!event || sharedPlaybackRevision(*event) != revision)
-        return;
+    if (!event)
+        return false;
+    const QString revision = sharedPlaybackRevision(*event);
     if (sharedPlaybackKeyForEvent(eventId, nullptr).isEmpty())
-        return;
+        return false;
+    if (operationId != sharedPlaybackProbeId(*event, revision))
+        return false;
     if (m_sharedSeekability.size() >= 64
         && !m_sharedSeekability.contains(eventId))
         m_sharedSeekability.clear();
     m_sharedSeekability.insert(eventId,
                                QPair<QString, bool>(revision, seekable));
+    return true;
 }
 
 QVariantMap TimelineModel::sharedPlaybackSource(const QString &accountId,
@@ -3421,6 +3453,7 @@ QVariantMap TimelineModel::sharedPlaybackSource(const QString &accountId,
     source.mediaKey = key;
     source.kind = kind;
     source.revision = revision;
+    source.operationId = sharedPlaybackProbeId(*event, revision);
     source.seekability = QStringLiteral("pending");
     source.filename = event->mediaFilename;
     source.mimetype = event->mediaMimetype;

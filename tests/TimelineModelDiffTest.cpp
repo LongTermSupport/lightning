@@ -76,22 +76,26 @@ QVariantMap resolveSharedSource(
     return source;
 }
 
-QString resolvePlayableKey(TimelineModel *model, const QString &eventId)
+QString resolvePlayableKey(TimelineModel *model, const QString &eventId,
+                           bool spoilerRevealed = false)
 {
     QString key;
     const bool invoked = QMetaObject::invokeMethod(
         model, "playableMediaKeyForEvent", Qt::DirectConnection,
-        Q_RETURN_ARG(QString, key), Q_ARG(QString, eventId));
+        Q_RETURN_ARG(QString, key), Q_ARG(QString, eventId),
+        Q_ARG(bool, spoilerRevealed));
     return invoked ? key : QStringLiteral("missing");
 }
 
 bool recordSeekability(TimelineModel *model, const QString &eventId,
-                       const QString &revision, bool seekable)
+                       const QString &operationId, bool seekable)
 {
-    return QMetaObject::invokeMethod(
+    bool accepted = false;
+    const bool invoked = QMetaObject::invokeMethod(
         model, "recordSharedPlaybackSeekability", Qt::DirectConnection,
-        Q_ARG(QString, eventId), Q_ARG(QString, revision),
-        Q_ARG(bool, seekable));
+        Q_RETURN_ARG(bool, accepted), Q_ARG(QString, eventId),
+        Q_ARG(QString, operationId), Q_ARG(bool, seekable));
+    return invoked && accepted;
 }
 
 class FakeClient : public MatrixClient
@@ -101,6 +105,7 @@ public:
     explicit FakeClient(QObject *parent = nullptr) : MatrixClient(parent) {}
 
     QList<TimelineEvent> mirror;
+    QString userId = QStringLiteral("@me:example.org");
     QStringList retriedTransactions;
     QStringList cancelledTransactions;
     bool cancelSupported = true;
@@ -113,10 +118,7 @@ public:
     void logout() override { Q_EMIT loggedOut(); }
     bool restoreSession() override { return false; }
     bool isLoggedIn() const override { return true; }
-    QString currentUserId() const override
-    {
-        return QStringLiteral("@me:example.org");
-    }
+    QString currentUserId() const override { return userId; }
     QString homeserverUrl() const override { return {}; }
     void startSync() override {}
     void stopSync() override {}
@@ -237,6 +239,7 @@ private Q_SLOTS:
     void sharedPlaybackRefusesRedactedUndecryptableAndUnresolvedSources();
     void sharedPlaybackHonoursSpoilerReveal();
     void sharedPlaybackRevisionTracksSourceEditsAndRedaction();
+    void sharedPlaybackRejectsALateProbeAfterReplacement();
     void sharedPlaybackRefusesUntrustedMediaKeys();
     void sharedPlaybackKeepsImageKeyAndVoiceRunBehavior();
     void appendAddsRow();
@@ -471,9 +474,14 @@ void TimelineModelDiffTest::sharedPlaybackResolvesAudioVideoAndPlayableFiles()
         QVERIFY(QRegularExpression(QStringLiteral("^[0-9a-f]{64}$"))
                     .match(revision)
                     .hasMatch());
+        const QString operation =
+            pending.value(QStringLiteral("operationId")).toString();
+        QVERIFY(QRegularExpression(QStringLiteral("^[0-9a-f]{64}$"))
+                    .match(operation)
+                    .hasMatch());
         QCOMPARE(resolvePlayableKey(m_model, id), id);
 
-        QVERIFY(recordSeekability(m_model, id, revision, true));
+        QVERIFY(recordSeekability(m_model, id, operation, true));
         const QVariantMap source = resolveSharedSource(m_model, id);
         QCOMPARE(source.value(QStringLiteral("eligible")).toBool(), true);
         QCOMPARE(source.value(QStringLiteral("category")).toString(),
@@ -521,10 +529,13 @@ void TimelineModelDiffTest::sharedPlaybackResolvesARecognisedUndatedFile()
     const QString revision =
         pending.value(QStringLiteral("revision")).toString();
     QCOMPARE(revision.size(), 64);
+    const QString operation =
+        pending.value(QStringLiteral("operationId")).toString();
+    QCOMPARE(operation.size(), 64);
     QCOMPARE(resolvePlayableKey(m_model, QStringLiteral("$undated")),
              QStringLiteral("$undated"));
 
-    QVERIFY(recordSeekability(m_model, QStringLiteral("$undated"), revision,
+    QVERIFY(recordSeekability(m_model, QStringLiteral("$undated"), operation,
                               false));
     const QVariantMap nonseekable =
         resolveSharedSource(m_model, QStringLiteral("$undated"));
@@ -534,7 +545,7 @@ void TimelineModelDiffTest::sharedPlaybackResolvesARecognisedUndatedFile()
     QCOMPARE(nonseekable.value(QStringLiteral("reason")).toString(),
              QStringLiteral("nonseekable"));
 
-    QVERIFY(recordSeekability(m_model, QStringLiteral("$undated"), revision,
+    QVERIFY(recordSeekability(m_model, QStringLiteral("$undated"), operation,
                               true));
     const QVariantMap source =
         resolveSharedSource(m_model, QStringLiteral("$undated"));
@@ -743,6 +754,17 @@ void TimelineModelDiffTest::sharedPlaybackHonoursSpoilerReveal()
              QStringLiteral("spoiler"));
     QVERIFY(!hidden.contains(QStringLiteral("mediaKey")));
 
+    int fetches = 0;
+    const auto requestPlayable = [&fetches](const QString &key) {
+        if (!key.isEmpty())
+            ++fetches;
+    };
+    requestPlayable(resolvePlayableKey(m_model, QStringLiteral("$spoiler"),
+                                       false));
+    QCOMPARE(fetches, 0);
+    requestPlayable(hidden.value(QStringLiteral("mediaKey")).toString());
+    QCOMPARE(fetches, 0);
+
     const QVariantMap pending =
         resolveSharedSource(m_model, QStringLiteral("$spoiler"), true);
     QVERIFY(pending.contains(QStringLiteral("eligible")));
@@ -754,9 +776,12 @@ void TimelineModelDiffTest::sharedPlaybackHonoursSpoilerReveal()
     QCOMPARE(pending.value(QStringLiteral("mediaKey")).toString(),
              QStringLiteral("$spoiler"));
     QCOMPARE(pending.value(QStringLiteral("spoiler")).toBool(), true);
-    const QString revision =
-        pending.value(QStringLiteral("revision")).toString();
-    QVERIFY(recordSeekability(m_model, QStringLiteral("$spoiler"), revision,
+    QCOMPARE(resolvePlayableKey(m_model, QStringLiteral("$spoiler"), true),
+             QStringLiteral("$spoiler"));
+    const QString operation =
+        pending.value(QStringLiteral("operationId")).toString();
+    QCOMPARE(operation.size(), 64);
+    QVERIFY(recordSeekability(m_model, QStringLiteral("$spoiler"), operation,
                               true));
     const QVariantMap revealed =
         resolveSharedSource(m_model, QStringLiteral("$spoiler"), true);
@@ -785,7 +810,10 @@ void TimelineModelDiffTest::sharedPlaybackRevisionTracksSourceEditsAndRedaction(
     const QString first =
         firstPending.value(QStringLiteral("revision")).toString();
     QCOMPARE(first.size(), 64);
-    QVERIFY(recordSeekability(m_model, QStringLiteral("$edit"), first, true));
+    const QString firstOperation =
+        firstPending.value(QStringLiteral("operationId")).toString();
+    QVERIFY(recordSeekability(m_model, QStringLiteral("$edit"),
+                              firstOperation, true));
     QCOMPARE(resolveSharedSource(m_model, QStringLiteral("$edit"))
                  .value(QStringLiteral("eligible"))
                  .toBool(),
@@ -805,7 +833,11 @@ void TimelineModelDiffTest::sharedPlaybackRevisionTracksSourceEditsAndRedaction(
         secondPending.value(QStringLiteral("revision")).toString();
     QCOMPARE(second.size(), 64);
     QVERIFY(second != first);
-    QVERIFY(recordSeekability(m_model, QStringLiteral("$edit"), second, true));
+    QVERIFY(secondPending.value(QStringLiteral("operationId")).toString()
+            != firstOperation);
+    QVERIFY(recordSeekability(
+        m_model, QStringLiteral("$edit"),
+        secondPending.value(QStringLiteral("operationId")).toString(), true));
     QCOMPARE(resolveSharedSource(m_model, QStringLiteral("$edit"))
                  .value(QStringLiteral("eligible"))
                  .toBool(),
@@ -824,7 +856,9 @@ void TimelineModelDiffTest::sharedPlaybackRevisionTracksSourceEditsAndRedaction(
     const QString third =
         thirdPending.value(QStringLiteral("revision")).toString();
     QVERIFY(third != second);
-    QVERIFY(recordSeekability(m_model, QStringLiteral("$edit"), third, true));
+    QVERIFY(recordSeekability(
+        m_model, QStringLiteral("$edit"),
+        thirdPending.value(QStringLiteral("operationId")).toString(), true));
     const QVariantMap source =
         resolveSharedSource(m_model, QStringLiteral("$edit"));
     QCOMPARE(source.value(QStringLiteral("eligible")).toBool(), true);
@@ -841,6 +875,91 @@ void TimelineModelDiffTest::sharedPlaybackRevisionTracksSourceEditsAndRedaction(
     QCOMPARE(redactedMap.value(QStringLiteral("reason")).toString(),
              QStringLiteral("redacted"));
     QVERIFY(!redactedMap.contains(QStringLiteral("revision")));
+}
+
+void TimelineModelDiffTest::sharedPlaybackRejectsALateProbeAfterReplacement()
+{
+    const TimelineEvent probe =
+        makeMedia(QStringLiteral("$probe"), TimelineEvent::Audio,
+                  QStringLiteral("audio/ogg"), 0);
+    m_client->mirror = { probe };
+    Q_EMIT m_client->timelineReset(kRoom);
+    QCOMPARE(m_model->rowCount(), 1);
+
+    const QString oldOperation =
+        resolveSharedSource(m_model, QStringLiteral("$probe"))
+            .value(QStringLiteral("operationId"))
+            .toString();
+    QCOMPARE(oldOperation.size(), 64);
+
+    auto *sameAccount = new FakeClient(this);
+    sameAccount->mirror = { probe };
+    m_model->setClient(sameAccount);
+    QCOMPARE(m_model->rowCount(), 1);
+    const QVariantMap afterBackend =
+        resolveSharedSource(m_model, QStringLiteral("$probe"));
+    QCOMPARE(afterBackend.value(QStringLiteral("reason")).toString(),
+             QStringLiteral("seekability_pending"));
+    const QString backendOperation =
+        afterBackend.value(QStringLiteral("operationId")).toString();
+    QVERIFY(backendOperation != oldOperation);
+    QVERIFY(!recordSeekability(m_model, QStringLiteral("$probe"),
+                              oldOperation, true));
+    QCOMPARE(resolveSharedSource(m_model, QStringLiteral("$probe"))
+                 .value(QStringLiteral("eligible"))
+                 .toBool(),
+             false);
+    QVERIFY(recordSeekability(m_model, QStringLiteral("$probe"),
+                              backendOperation, true));
+    QCOMPARE(resolveSharedSource(m_model, QStringLiteral("$probe"))
+                 .value(QStringLiteral("eligible"))
+                 .toBool(),
+             true);
+
+    auto *otherAccount = new FakeClient(this);
+    otherAccount->userId = QStringLiteral("@other:example.org");
+    otherAccount->mirror = { probe };
+    m_model->setClient(otherAccount);
+    QCOMPARE(m_model->rowCount(), 1);
+    const QVariantMap afterAccount = resolveSharedSource(
+        m_model, QStringLiteral("$probe"), false,
+        QStringLiteral("@other:example.org"));
+    QCOMPARE(afterAccount.value(QStringLiteral("reason")).toString(),
+             QStringLiteral("seekability_pending"));
+    const QString accountOperation =
+        afterAccount.value(QStringLiteral("operationId")).toString();
+    QVERIFY(accountOperation != backendOperation);
+    QVERIFY(!recordSeekability(m_model, QStringLiteral("$probe"),
+                              backendOperation, true));
+    QVERIFY(recordSeekability(m_model, QStringLiteral("$probe"),
+                              accountOperation, true));
+    QCOMPARE(resolveSharedSource(m_model, QStringLiteral("$probe"), false,
+                                 QStringLiteral("@other:example.org"))
+                 .value(QStringLiteral("eligible"))
+                 .toBool(),
+             true);
+
+    m_model->setRoomId(QStringLiteral("!elsewhere:example.org"));
+    QCOMPARE(m_model->rowCount(), 0);
+    m_model->setRoomId(kRoom);
+    QCOMPARE(m_model->rowCount(), 1);
+    const QVariantMap afterView = resolveSharedSource(
+        m_model, QStringLiteral("$probe"), false,
+        QStringLiteral("@other:example.org"));
+    QCOMPARE(afterView.value(QStringLiteral("reason")).toString(),
+             QStringLiteral("seekability_pending"));
+    const QString viewOperation =
+        afterView.value(QStringLiteral("operationId")).toString();
+    QVERIFY(viewOperation != accountOperation);
+    QVERIFY(!recordSeekability(m_model, QStringLiteral("$probe"),
+                              accountOperation, true));
+    QVERIFY(recordSeekability(m_model, QStringLiteral("$probe"),
+                              viewOperation, true));
+    QCOMPARE(resolveSharedSource(m_model, QStringLiteral("$probe"), false,
+                                 QStringLiteral("@other:example.org"))
+                 .value(QStringLiteral("eligible"))
+                 .toBool(),
+             true);
 }
 
 void TimelineModelDiffTest::sharedPlaybackRefusesUntrustedMediaKeys()
