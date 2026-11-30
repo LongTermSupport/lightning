@@ -6719,10 +6719,9 @@ QString AppController::sessionDiagnosticsText() const
         for (const QString &uid : ids)
             r.accountHashes.append(hashIdentifier(uid));
         r.activeAccountHash = hashIdentifier(m_settings->activeAccountUserId());
-        if (r.strictTrustConfigured.isEmpty())
-            r.strictTrustConfigured =
-                m_settings->strictDeviceTrust() ? QStringLiteral("on")
-                                               : QStringLiteral("off");
+        r.strictTrustConfigured =
+            m_settings->strictDeviceTrust() ? QStringLiteral("on")
+                                           : QStringLiteral("off");
         if (auto *secrets = m_settings->secretStore()) {
             r.secretStoreBackend = secrets->backendName();
             r.secretStoreSecure = secrets->isSecure();
