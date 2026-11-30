@@ -709,7 +709,7 @@ private slots:
         QList<bool> audioMutedSeen;
         bool observeAudio = false;
         QObject::connect(&call, &SfuCallController::shareAudioStatusChanged,
-            &call, [&] {
+            &engine, [&] {
                 if (observeAudio)
                     audioMutedSeen.append(engine.shareAudioMuted());
             });
