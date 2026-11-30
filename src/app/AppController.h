@@ -1452,7 +1452,9 @@ private:
     std::unique_ptr<AccountAvatarStore> m_accountAvatars;
     std::unique_ptr<MediaVisibilityStore> m_mediaVisibility;
     std::unique_ptr<VoiceRecorder> m_voiceRecorder;
+#ifdef LIGHTNING_ENABLE_LOCAL_AI
     std::unique_ptr<lightning::ai::AiController> m_ai;
+#endif
     QString m_voiceOwner;
     void retryFailedNotificationModes();
     void refreshStoredNotificationModes();

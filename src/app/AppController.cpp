@@ -2394,10 +2394,12 @@ true, ringSeconds, acceptOffered,
             [this](const QString &id) { m_autoMarkRead->setAccount(id); });
     connect(this, &AppController::accountSwitchingChanged, m_autoMarkRead.get(),
             [this] { if (m_accountSwitching) m_autoMarkRead->setAccount({}); });
+#ifdef LIGHTNING_ENABLE_LOCAL_AI
     connect(this, &AppController::accountSwitchingChanged, this, [this] {
         if (m_accountSwitching && m_ai)
             m_ai->clearAll();
     });
+#endif
     m_spaceModeration->setClient(m_client.get());
     m_roomClosure->setClient(m_client.get());
     m_mediaBridge->setClient(m_client.get());
@@ -4083,8 +4085,10 @@ QObject *AppController::ai()
                     });
         }
     }
-#endif
     return m_ai.get();
+#else
+    return nullptr;
+#endif
 }
 QAbstractItemModel *AppController::timelineView() const
 { return m_timelineView.get(); }
@@ -6904,8 +6908,10 @@ void AppController::onLoginSucceeded()
             m_mediaVisibility->reloadForAccount();
         if (m_moderation)
             m_moderation->resetForAccountChange();
+#ifdef LIGHTNING_ENABLE_LOCAL_AI
         if (m_ai)
             m_ai->clearAll();
+#endif
         if (m_pushRules)
             m_pushRules->resetForAccountChange();
         if (m_roomClosure)

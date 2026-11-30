@@ -62,6 +62,8 @@ TimelineEvent eventFromItemJson(const QJsonObject &item, const QString &roomId);
 QList<TimelineEvent> eventsFromItemArray(const QJsonArray &items,
                                          const QString &roomId);
 
+// True only when the set update changed message content, not a role/receipt.
+bool diffIsSourceEdit(const TimelineEvent &event);
 DiffOutcome applyTimelineDiff(QList<TimelineEvent> &mirror,
                               const QJsonObject &diff,
                               const QString &roomId);

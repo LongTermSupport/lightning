@@ -666,4 +666,10 @@ QHash<QString, MemberInfo> membersFromPayload(const QJsonArray &rows)
     return members;
 }
 
+
+bool diffIsSourceEdit(const TimelineEvent &event)
+{
+    return event.edited;
+}
+
 }

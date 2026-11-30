@@ -26,7 +26,9 @@
 #include "ai/AiEngineRegistry.h"
 #include "ai/AiModelManager.h"
 #include "app/AppController.h"
+#include "app/SettingsManager.h"
 #include "auth/AuthManager.h"
+#include "media/MediaVisibilityStore.h"
 #include "media/VoicePlaybackController.h"
 
 using lightning::ai::AiController;
@@ -285,6 +287,30 @@ private Q_SLOTS:
                      QStringLiteral("localAiTranscribeMenuItem"))->isVisible());
         QVERIFY(!m_row->findChild<QQuickItem *>(
                      QStringLiteral("localAiExtractTextMenuItem"))->isVisible());
+    }
+
+    void hiddenOrCollapsedMediaHidesTranscription()
+    {
+        loadRow(true);
+        openMenu();
+        auto *transcribe = m_row->findChild<QQuickItem *>(
+            QStringLiteral("localAiTranscribeMenuItem"));
+        QVERIFY(transcribe);
+        QTRY_VERIFY(transcribe->isVisible());
+
+        const QString key = m_row->property("mediaVisibilityKey").toString();
+        QVERIFY(!key.isEmpty());
+        m_controller->mediaVisibility()->setHidden(key, true);
+        QTRY_VERIFY(m_row->property("mediaHidden").toBool());
+        QTRY_VERIFY(!transcribe->isVisible());
+
+        m_controller->mediaVisibility()->setHidden(key, false);
+        QTRY_VERIFY(transcribe->isVisible());
+
+        m_controller->settings()->setCollapseEmbeds(true);
+        QTRY_VERIFY(m_row->property("collapseEmbedsSetting").toBool());
+        QTRY_VERIFY(!transcribe->isVisible());
+        m_controller->settings()->setCollapseEmbeds(false);
     }
 
     void doneResultLoadsTheBlockAndDiscardUnloadsIt()

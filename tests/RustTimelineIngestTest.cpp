@@ -7,6 +7,7 @@
 #include <QtTest/QtTest>
 
 using matrix::rust_timeline::DiffOutcome;
+using matrix::rust_timeline::diffIsSourceEdit;
 using matrix::rust_timeline::TimelineGenerationTracker;
 using matrix::rust_timeline::applyTimelineDiff;
 using matrix::rust_timeline::eventFromItemJson;
@@ -86,6 +87,8 @@ private Q_SLOTS:
     void mediaFilenameLosesBidiControls();
     void parsesPollItem();
     void pollAbsentFieldsKeepDefaults();
+    void contentEditSetDiffCarriesTheEditedFlag();
+    void receiptOnlySetDiffIsNotAnEdit();
     void pollVoteUpdatesInPlaceViaSet();
 
     void appendAppends();
@@ -555,6 +558,43 @@ void RustTimelineIngestTest::parsesPollItem()
     QVERIFY(e.pollAnswers.at(0).byMe);
     QCOMPARE(e.pollAnswers.at(1).count, 1);
     QVERIFY(!e.pollAnswers.at(1).byMe);
+}
+
+void RustTimelineIngestTest::contentEditSetDiffCarriesTheEditedFlag()
+{
+    auto mirror = mirrorOf(1);
+    QJsonObject updated = itemJson(QStringLiteral("item0"),
+                                   QStringLiteral("$ev0"),
+                                   QStringLiteral("edited body"));
+    updated.insert(QStringLiteral("edited"), true);
+    QJsonObject diff = diffJson(QStringLiteral("set"));
+    diff.insert(QStringLiteral("index"), 0);
+    diff.insert(QStringLiteral("item"), updated);
+    const auto outcome = applyTimelineDiff(mirror, diff, kRoom);
+    QCOMPARE(outcome.kind, DiffOutcome::Changed);
+    QVERIFY(diffIsSourceEdit(outcome.items.first()));
+    QCOMPARE(mirror.first().body, QStringLiteral("edited body"));
+}
+
+void RustTimelineIngestTest::receiptOnlySetDiffIsNotAnEdit()
+{
+    auto mirror = mirrorOf(1);
+    QJsonObject updated = itemJson(QStringLiteral("item0"),
+                                   QStringLiteral("$ev0"),
+                                   QStringLiteral("body 0"));
+    QJsonArray receipts;
+    QJsonObject receipt;
+    receipt.insert(QStringLiteral("user_id"),
+                   QStringLiteral("@bob:example.org"));
+    receipt.insert(QStringLiteral("ts_ms"), 1700000001000.0);
+    receipts.append(receipt);
+    updated.insert(QStringLiteral("read_by"), receipts);
+    QJsonObject diff = diffJson(QStringLiteral("set"));
+    diff.insert(QStringLiteral("index"), 0);
+    diff.insert(QStringLiteral("item"), updated);
+    const auto outcome = applyTimelineDiff(mirror, diff, kRoom);
+    QCOMPARE(outcome.kind, DiffOutcome::Changed);
+    QVERIFY(!diffIsSourceEdit(outcome.items.first()));
 }
 
 void RustTimelineIngestTest::pollAbsentFieldsKeepDefaults()

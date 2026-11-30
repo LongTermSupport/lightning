@@ -419,10 +419,19 @@ Item {
         if (root.localAiBlockLoader || !root.localAiBlockComponent)
             return
         var target = root.bubbleContent ? root.bubbleContent : root
-        root.localAiBlockLoader = root.localAiBlockComponent.createObject(target, {
-            roomId: root.timelineModel ? root.timelineModel.roomId : "",
-            eventId: model.eventId || "",
-            mediaKey: model.mediaKey || ""
+        root.localAiBlockLoader = root.localAiBlockComponent.createObject(target)
+        if (!root.localAiBlockLoader)
+            return
+        root.localAiBlockLoader.roomId = Qt.binding(function() {
+            return root.timelineModel
+                ? root.timelineModel.realRoomIdForEvent(model.eventId || "")
+                : ""
+        })
+        root.localAiBlockLoader.eventId = Qt.binding(function() {
+            return model.eventId || ""
+        })
+        root.localAiBlockLoader.mediaKey = Qt.binding(function() {
+            return model.mediaKey || ""
         })
     }
     function syncLocalAiBlocks() {
@@ -4343,12 +4352,16 @@ Item {
                 iconName: "graphic_eq"
                 text: qsTr("Transcribe")
                 visible: app.ai && app.ai.revision >= 0
-                         && !root.spoilerHidden
+                         && !root.spoilerHidden && !root.mediaHidden
+                         && !root.collapseEmbedsSetting
                          && app.ai.canRun("transcription",
-                                          root.timelineModel ? root.timelineModel.roomId : "",
+                                          root.timelineModel
+                                              ? root.timelineModel.realRoomIdForEvent(root.menuEventId)
+                                              : "",
                                           root.menuEventId)
                 onTriggered: app.ai.runForEvent(
-                    "transcription", root.timelineModel ? root.timelineModel.roomId : "",
+                    "transcription", root.timelineModel
+                        ? root.timelineModel.realRoomIdForEvent(root.menuEventId) : "",
                     root.menuEventId, ({ revealed: !root.spoilerHidden }))
             }
             AppMenuItem {
@@ -4360,10 +4373,13 @@ Item {
                          && !root.spoilerHidden && !root.mediaHidden
                          && !root.collapseEmbedsSetting
                          && app.ai.canRun("ocr",
-                                          root.timelineModel ? root.timelineModel.roomId : "",
+                                          root.timelineModel
+                                              ? root.timelineModel.realRoomIdForEvent(root.menuEventId)
+                                              : "",
                                           root.menuEventId)
                 onTriggered: app.ai.runForEvent(
-                    "ocr", root.timelineModel ? root.timelineModel.roomId : "",
+                    "ocr", root.timelineModel
+                        ? root.timelineModel.realRoomIdForEvent(root.menuEventId) : "",
                     root.menuEventId, ({ revealed: !root.spoilerHidden }))
             }
             AppMenuItem {
@@ -4374,10 +4390,13 @@ Item {
                 visible: app.ai && app.ai.revision >= 0
                          && !root.spoilerHidden
                          && app.ai.canRun("translation",
-                                          root.timelineModel ? root.timelineModel.roomId : "",
+                                          root.timelineModel
+                                              ? root.timelineModel.realRoomIdForEvent(root.menuEventId)
+                                              : "",
                                           root.menuEventId)
                 onTriggered: app.ai.runForEvent(
-                    "translation", root.timelineModel ? root.timelineModel.roomId : "",
+                    "translation", root.timelineModel
+                        ? root.timelineModel.realRoomIdForEvent(root.menuEventId) : "",
                     root.menuEventId, ({ revealed: !root.spoilerHidden }))
             }
             AppMenuItem {
