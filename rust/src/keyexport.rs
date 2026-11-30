@@ -79,11 +79,14 @@ impl CancelGate {
     }
 }
 
-struct CancelOnDrop(Arc<CancelGate>);
+struct StrictWaiter {
+    gate: Arc<CancelGate>,
+    task: tokio::task::JoinHandle<Result<usize, &'static str>>,
+}
 
-impl Drop for CancelOnDrop {
+impl Drop for StrictWaiter {
     fn drop(&mut self) {
-        self.0.cancel();
+        self.gate.cancel();
     }
 }
 
@@ -358,15 +361,19 @@ where
     F: std::future::Future<Output = Result<usize, &'static str>> + Send + 'static,
 {
     let gate = Arc::new(CancelGate::default());
-    let task = spawn_strict(
-        &tokio::runtime::Handle::current(),
-        target,
-        keep,
-        Arc::clone(&gate),
-        write,
-    );
-    let _waiter = CancelOnDrop(gate);
-    task.await.unwrap_or(Err("write_failed"))
+    let mut waiter = StrictWaiter {
+        gate: Arc::clone(&gate),
+        task: spawn_strict(
+            &tokio::runtime::Handle::current(),
+            target,
+            keep,
+            gate,
+            write,
+        ),
+    };
+    std::future::poll_fn(|cx| std::future::Future::poll(std::pin::Pin::new(&mut waiter.task), cx))
+        .await
+        .unwrap_or(Err("write_failed"))
 }
 
 #[allow(clippy::too_many_arguments)]
