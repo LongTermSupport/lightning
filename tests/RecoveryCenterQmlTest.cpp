@@ -9,11 +9,9 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
-#include <QQmlExpression>
 #include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
-#include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -292,7 +290,8 @@ struct SectionHarness {
     int healthRefreshes = 0;
 
     explicit SectionHarness(int refreshTimeoutMs = 60000,
-                            QObject *centerOverride = nullptr, bool rtl = false)
+                            QObject *centerOverride = nullptr, bool rtl = false,
+                            qreal scale = 1.0)
     {
         health.setSupported(true);
         backup.setClient(&client);
@@ -303,6 +302,19 @@ struct SectionHarness {
 
         engine = new QQmlEngine;
         engine->rootContext()->setContextProperty(QStringLiteral("app"), fakeApp);
+        if (!qFuzzyCompare(scale, 1.0)) {
+            QQmlComponent theme(engine);
+            theme.setData(QByteArray("import QtQuick\nimport MatrixClient\n"
+                                     "QtObject { Component.onCompleted: "
+                                     "AppTheme.textScale = %1 }")
+                              .replace("%1", QByteArray::number(scale, 'f', 2)),
+                          QUrl());
+            QObject *owner = theme.create();
+            if (!owner)
+                qWarning("%s", qPrintable(theme.errorString()));
+            QCoreApplication::processEvents();
+            delete owner;
+        }
         component = new QQmlComponent(engine);
         component->setData(sectionScene(rtl), QUrl());
         root = component->create();
@@ -442,17 +454,6 @@ QString actionIssueId(QQuickItem *action)
 {
     const QString prefix = QStringLiteral("recoveryCenterAction_");
     return action->objectName().mid(prefix.size());
-}
-
-void setTextScale(QObject *scope, qreal scale)
-{
-    QQmlExpression expression(qmlContext(scope), nullptr,
-                              QStringLiteral("AppTheme.textScale = %1")
-                                  .arg(scale));
-    expression.evaluate();
-    if (expression.hasError())
-        qWarning("%s", qPrintable(expression.error().toString()));
-    QCoreApplication::processEvents();
 }
 
 QString longExplanation()
@@ -1234,14 +1235,10 @@ private slots:
         const QString explanation = longExplanation();
         QVERIFY(explanation.size() >= 300);
         LongTextModel model(explanation);
-        SectionHarness harness(60000, &model);
+        SectionHarness harness(60000, &model, false, 1.5);
         QVERIFY2(harness.section, qPrintable(harness.loadError));
         harness.window->resize(360, 1200);
         QCoreApplication::processEvents();
-
-        setTextScale(harness.window, 1.5);
-        const auto restore = qScopeGuard(
-            [&harness] { setTextScale(harness.window, 1.0); });
 
         auto *row = harness.find(QStringLiteral("recoveryCenterRow_longText"));
         auto *explanationItem =
