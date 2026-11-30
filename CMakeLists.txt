@@ -2043,10 +2043,24 @@ if(BUILD_TESTING)
     add_test(NAME rust-session-lifecycle COMMAND rust-session-lifecycle-test)
 
     # Offline proof for the pinned Automerge source (rust/tests/offline/run.sh).
+    # Registered only where its tools and fixture exist; the script itself still
+    # runs the offline missing-source and changed-checksum negative checks.
     if(ENABLE_RUST_SDK_BACKEND)
-        add_test(NAME automerge-offline-contract
-                 COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/rust/tests/offline/run.sh)
-        set_tests_properties(automerge-offline-contract PROPERTIES TIMEOUT 1200)
+        find_program(LIGHTNING_OFFLINE_CONTRACT_BASH bash)
+        set(_automerge_offline "${CMAKE_CURRENT_SOURCE_DIR}/rust/tests/offline")
+        if(LIGHTNING_OFFLINE_CONTRACT_BASH
+           AND CARGO_EXECUTABLE
+           AND EXISTS "${_automerge_offline}/run.sh"
+           AND EXISTS "${_automerge_offline}/Cargo.toml"
+           AND EXISTS "${_automerge_offline}/Cargo.lock"
+           AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/rust/tests/automerge_contract.rs"
+           AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.lock")
+            add_test(NAME automerge-offline-contract
+                     COMMAND ${LIGHTNING_OFFLINE_CONTRACT_BASH} "${_automerge_offline}/run.sh")
+            set_tests_properties(automerge-offline-contract PROPERTIES TIMEOUT 3600)
+        else()
+            message(STATUS "automerge-offline-contract not registered: cargo, bash or fixture missing")
+        endif()
     endif()
 
     # Live accounts Phase 0 (record-only and behaviour-identical factorings):

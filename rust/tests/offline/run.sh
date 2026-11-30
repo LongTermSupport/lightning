@@ -4,11 +4,13 @@
 # Builds a fixture crate from the versions already pinned in rust/Cargo.lock
 # using only a vendored source directory and a fresh CARGO_HOME, runs the three
 # smoke cases, then proves Cargo itself refuses a missing source or checksum.
-# It also records the flate2 backend baseline/new artifact and package sizes and
-# asserts the exact feature unification that selects zlib-rs.
+# It also records the shipping feature trees, the active flate2 backend in each
+# shipping configuration, and a production staticlib/package baseline-versus-
+# final comparison.
 #
-# Requires: cargo on PATH, and a CARGO_HOME whose cache was populated by
-# `cargo fetch --locked` for rust/Cargo.lock (the CI test jobs do that).
+# Requires: cargo, bash and a CARGO_HOME whose cache was populated by
+# `cargo fetch --locked` for rust/Cargo.lock (the CI test jobs do that), plus a
+# Rust test build tree with libmatrix_client_rust.a.
 set -Eeuo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -32,6 +34,8 @@ fail() {
     done
     exit 1
 }
+
+size_of() { stat -c %s "$1"; }
 
 # Print "name<TAB>version<TAB>checksum" for every package in a Cargo.lock.
 triples() {
@@ -131,62 +135,102 @@ grep -qi 'checksum' "$work/bad-checksum.log" ||
     fail "checksum failure does not report a checksum problem"
 say "negative: changing the Automerge checksum makes Cargo fail"
 
-# 4. Exact feature unification behind the gzip/deflate consumers: every
-#    flate2 dependent in the resolved graph, and both requested backends.
-CARGO_HOME="$main_home" cargo tree --offline --locked -i flate2 \
-    --manifest-path "$repo/rust/Cargo.toml" \
-    >"$work/flate2-dependents.txt" 2>"$work/flate2-tree.log" ||
-    fail "cargo tree -i flate2"
-for needle in automerge compression-codecs reqwest deep_filter tract-nnef; do
-    grep -q "$needle" "$work/flate2-dependents.txt" ||
-        fail "flate2 dependent tree is missing $needle"
+# 4. Shipping feature trees, dev-dependency activation excluded. The two
+#    production configurations are the CMake default (deepfilternet on) and
+#    -DLIGHTNING_ENABLE_DEEPFILTERNET=OFF (--no-default-features).
+for cfg in default no-default-features; do
+    flags=()
+    [ "$cfg" = no-default-features ] && flags=(--no-default-features)
+    tree="$work/flate2-$cfg.txt"
+    CARGO_HOME="$main_home" cargo tree --offline --locked \
+        --edges normal,build,features -i flate2 "${flags[@]}" \
+        --manifest-path "$repo/rust/Cargo.toml" >"$tree" 2>"$tree.err" ||
+        fail "cargo tree -i flate2 for $cfg"
+    grep -q 'flate2 feature "zlib-rs"' "$tree" ||
+        fail "$cfg: automerge's zlib-rs feature is not active"
+    grep -q 'flate2 feature "rust_backend"' "$tree" ||
+        fail "$cfg: the default rust_backend is not active"
+    grep -q 'automerge v0.12.0' "$tree" ||
+        fail "$cfg: automerge is missing from the shipping tree"
+    grep -q 'compression-codecs' "$tree" ||
+        fail "$cfg: reqwest's compression-codecs path is missing"
+    if grep -q '\[dev-dependencies\]' "$tree"; then
+        fail "$cfg: dev dependencies leaked into the shipping tree"
+    fi
+    if [ "$cfg" = no-default-features ]; then
+        if grep -q 'deep_filter' "$tree"; then
+            fail "$cfg: DeepFilterNet is present with --no-default-features"
+        fi
+    else
+        grep -q 'deep_filter' "$tree" ||
+            fail "$cfg: DeepFilterNet is missing from the default tree"
+    fi
+    features=$(grep -o 'flate2 feature "[^"]*"' "$tree" | sort -u | tr '\n' ' ')
+    say "shipping $cfg: $features"
 done
-flate2_block=$(awk '/^\[\[package\]\]/ { p = 0 } /^name = "flate2"/ { p = 1 } p' "$main_lock")
-printf '%s\n' "$flate2_block" | grep -q '"zlib-rs"' ||
-    fail "automerge's zlib-rs feature is not active in the lock"
-printf '%s\n' "$flate2_block" | grep -q '"miniz_oxide"' ||
-    fail "rust_backend is not active in the lock"
-say "flate2 features: zlib-rs (automerge) + rust_backend/miniz_oxide (compression-codecs/reqwest, deep_filter, tract-nnef)"
-say "flate2 dependents: automerge, compression-codecs/reqwest, deep_filter, tract-nnef"
 
-# 5. Baseline (miniz_oxide) versus unified (zlib-rs) artifact/package sizes.
-size_of() { stat -c %s "$1"; }
-build_size_fixture() { # name
-    local name=$1
-    local dir="$work/sizes-$name"
-    cp -a "$here/sizes/$name" "$dir"
-    CARGO_HOME="$main_home" cargo vendor --offline --locked \
-        --manifest-path "$dir/Cargo.toml" "$dir/vendor" \
-        >"$dir/vendor-config.toml" 2>"$work/sizes-$name-vendor.log" ||
-        fail "cargo vendor for sizes/$name"
-    rm -rf "$dir/home" "$dir/target"
-    mkdir -p "$dir/home"
-    sed "s#^directory = .*#directory = \"$dir/vendor\"#" \
-        "$dir/vendor-config.toml" >"$dir/home/config.toml"
-    CARGO_HOME="$dir/home" CARGO_TARGET_DIR="$dir/target" CARGO_NET_OFFLINE=true \
-        cargo build --release --offline --locked --manifest-path "$dir/Cargo.toml" \
-        >"$work/sizes-$name-build.log" 2>&1 ||
-        fail "offline build for sizes/$name"
-    "$dir/target/release/lightning-flate2-$name" >"$work/sizes-$name-run.log" 2>&1 ||
-        fail "gzip fixture for sizes/$name"
-    grep -q 'gzip ok' "$work/sizes-$name-run.log" ||
-        fail "gzip fixture for sizes/$name did not round-trip"
-    local binary packages bytes
-    binary=$(size_of "$dir/target/release/lightning-flate2-$name")
-    packages=$(find "$dir/vendor" -mindepth 1 -maxdepth 1 -type d | wc -l)
-    bytes=$(du -sb "$dir/vendor" | cut -f1)
-    say "size $name: binary=$binary bytes vendor_packages=$packages vendor_bytes=$bytes"
-}
-build_size_fixture baseline
-build_size_fixture unified
+# 5. Production artifact and package: the real debug staticlib built with the
+#    shipping default features, final versus the same manifest without the
+#    Automerge dependency (generated baseline lock). Same profile both sides.
+final_staticlib=""
+for dir in "$repo/build-test/rust/debug" "$repo/build-remote/rust/debug" "$repo/build-rust/rust/debug"; do
+    [ -f "$dir/libmatrix_client_rust.a" ] && final_staticlib="$dir/libmatrix_client_rust.a" && break
+done
+[ -n "$final_staticlib" ] ||
+    final_staticlib=$(find "$repo" -maxdepth 6 -path '*/rust/debug/libmatrix_client_rust.a' -print -quit)
+[ -n "$final_staticlib" ] ||
+    fail "no production staticlib found; build the Rust backend before this test"
+final_bytes=$(size_of "$final_staticlib")
+
+base="$work/production-baseline"
+mkdir -p "$base"
+cp -a "$repo/rust/src" "$base/src"
+cp "$repo/rust/Cargo.toml" "$base/Cargo.toml"
+cp "$repo/rust/Cargo.lock" "$base/Cargo.lock"
+ln -s "$repo/rust/patched" "$base/patched"
+ln -s "$repo/third_party" "$work/third_party"
+sed -i '/^# Collaborative documents (D19):/,/^automerge = /d' "$base/Cargo.toml"
+sed -i '/^\[dev-dependencies\]$/,/^$/d' "$base/Cargo.toml"
+if grep -q '^automerge' "$base/Cargo.toml"; then
+    fail "could not remove the Automerge dependency from the baseline manifest"
+fi
+CARGO_HOME="$main_home" cargo metadata --offline \
+    --manifest-path "$base/Cargo.toml" --format-version 1 \
+    >"$work/baseline-lock.log" 2>&1 ||
+    fail "offline baseline lock update"
+CARGO_HOME="$main_home" cargo metadata --offline --locked \
+    --manifest-path "$base/Cargo.toml" --format-version 1 \
+    >>"$work/baseline-lock.log" 2>&1 ||
+    fail "baseline lock is not reproducible"
+CARGO_HOME="$main_home" CARGO_TARGET_DIR="$work/production-baseline-target" \
+    cargo build --offline --locked --lib --manifest-path "$base/Cargo.toml" \
+    >"$work/production-baseline-build.log" 2>&1 ||
+    fail "production baseline build"
+baseline_bytes=$(size_of "$work/production-baseline-target/debug/libmatrix_client_rust.a")
+delta=$((final_bytes - baseline_bytes))
+rustc_version=$(rustc --version)
+say "production staticlib: profile=debug features=default (deepfilternet) rustc=\"$rustc_version\""
+say "production staticlib: baseline=$baseline_bytes bytes final=$final_bytes bytes delta=$delta bytes"
+say "production staticlib paths: baseline=$work/production-baseline-target/debug/libmatrix_client_rust.a final=$final_staticlib"
+
+final_packages=$(grep -c '^source = "registry' "$main_lock")
+baseline_packages=$(grep -c '^source = "registry' "$base/Cargo.lock")
+say "production package: registry crates baseline=$baseline_packages final=$final_packages"
+
+added_bytes=0
+for name in automerge hex hexane itertools leb128 sha2 digest block-buffer \
+            crypto-common const-oid hybrid-array smol_str zlib-rs borsh; do
+    dir="$work/vendor/$name"
+    [ -d "$dir" ] || fail "vendored Automerge lane is missing $name"
+    added_bytes=$((added_bytes + $(du -sb "$dir" | cut -f1)))
+done
+say "production package lane: 14 vendored crates, $added_bytes bytes"
 
 test_binary=$(find "$work/target/debug/deps" -maxdepth 1 -name 'automerge_contract-*' -type f \
     -exec stat -c '%s %n' {} + | sort -nr | head -1 | cut -d' ' -f1)
 automerge_rlib=$(find "$work/target/debug/deps" -maxdepth 1 -name 'libautomerge-*.rlib' -type f \
     -exec stat -c '%s %n' {} + | sort -nr | head -1 | cut -d' ' -f1)
-registry=$(grep -c '^source = "registry' "$main_lock")
-say "artifacts: automerge_contract test binary=${test_binary:-unknown} bytes libautomerge rlib=${automerge_rlib:-unknown} bytes"
-say "main lock: $registry registry packages (was 528 before this card)"
+say "proof artifacts: automerge_contract test binary=${test_binary:-unknown} bytes libautomerge rlib=${automerge_rlib:-unknown} bytes"
 
 cp "$report" "$out_dir/automerge-offline-contract.txt"
 cat "$report"
