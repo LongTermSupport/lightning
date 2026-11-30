@@ -1212,6 +1212,61 @@ private slots:
 #endif
     }
 
+    void aCancelAfterAdoptionStartsKeepsThePreviousAccount()
+    {
+#ifndef ENABLE_RUST_SDK_BACKEND
+        QSKIP("Browser sign-in exists on the Rust backend only.");
+#else
+        InMemorySecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        const QString kai = QStringLiteral("@kai:example.org");
+        const QString oldAccess = QStringLiteral("old-access");
+        const QString oldRefresh = QStringLiteral("old-refresh");
+        QVERIFY(settings.saveSession(QString::fromLatin1(kServer), kai,
+                                     QStringLiteral("OLDDEVICE"), oldAccess,
+                                     oldRefresh, QStringLiteral("oauth"),
+                                     QStringLiteral("client-id")));
+        const QString keys = seedStore(storeOf(kai));
+        QVERIFY(!keys.isEmpty());
+
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy failed(&client, &MatrixClient::loginFailed);
+        QSignalSpy succeeded(&client, &MatrixClient::loginSucceeded);
+        bool restoreStarted = false;
+        client.adoptBrowserSession(
+            QString::fromLatin1(kServer), kai, QStringLiteral("OLDDEVICE"),
+            QStringLiteral("client-id"), QStringLiteral("issued-access"),
+            QStringLiteral("issued-refresh"), QStringLiteral("oauth"),
+            [&restoreStarted](const matrix::app_data::AccountIdentity &, const QString &) {
+                restoreStarted = true;
+                return QString();
+            });
+        QVERIFY(restoreStarted);
+        QCOMPARE(settings.accessTokenFor(kai), QStringLiteral("issued-access"));
+
+        client.cancelOAuthLogin();
+        client.cancelSsoLogin();
+        QVERIFY(!failed.isEmpty());
+
+        QJsonObject late;
+        late.insert(QStringLiteral("type"), QStringLiteral("login_ok"));
+        late.insert(QStringLiteral("homeserver"), QString::fromLatin1(kServer));
+        late.insert(QStringLiteral("user_id"), kai);
+        late.insert(QStringLiteral("device_id"), QStringLiteral("OLDDEVICE"));
+        late.insert(QStringLiteral("access_token"), QStringLiteral("issued-access"));
+        late.insert(QStringLiteral("refresh_token"), QStringLiteral("issued-refresh"));
+        client.handleRustEventForTest(late);
+
+        QVERIFY2(succeeded.isEmpty(), "a cancelled pending adoption emitted success");
+        QCOMPARE(settings.accessTokenFor(kai), oldAccess);
+        QCOMPARE(settings.refreshTokenFor(kai), oldRefresh);
+        QCOMPARE(settings.accountRecord(kai).value(QStringLiteral("deviceId")).toString(),
+                 QStringLiteral("OLDDEVICE"));
+        QVERIFY(QFileInfo::exists(keys));
+#endif
+    }
+
     void aSignInTheKeyringDoesNotTakeIsNotKept_data()
     {
         QTest::addColumn<bool>("locked");

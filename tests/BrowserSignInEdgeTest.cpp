@@ -451,6 +451,63 @@ private Q_SLOTS:
         QVERIFY(QFileInfo::exists(oldKeys.fileName()));
     }
 
+    void aCancelAfterAdoptionStartsEndsOnlyTheIssuedSession()
+    {
+        DiscoveryHomeserver homeserver;
+        const quint16 port = homeserver.listen();
+        QVERIFY(port != 0);
+        const QString hs = QStringLiteral("http://127.0.0.1:%1").arg(port);
+        homeserver.tokenAccess = QStringLiteral("issued-access");
+        homeserver.tokenRefresh = QStringLiteral("issued-refresh");
+        const QString user = QStringLiteral("@issued:example.org");
+        const QString device = QStringLiteral("ISSUEDDEVICE");
+
+        CountingSecrets secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy failed(&client, &MatrixClient::loginFailed);
+        QSignalSpy succeeded(&client, &MatrixClient::loginSucceeded);
+
+        bool restoreStarted = false;
+        client.adoptBrowserSession(
+            hs, user, device, QString(), homeserver.tokenAccess,
+            homeserver.tokenRefresh, QStringLiteral("sso"),
+            [&restoreStarted](const matrix::app_data::AccountIdentity &, const QString &) {
+                restoreStarted = true;
+                return QString();
+            });
+        QVERIFY(restoreStarted);
+        QVERIFY(settings.hasSavedAccount(user));
+        QCOMPARE(settings.accessTokenFor(user), homeserver.tokenAccess);
+
+        client.cancelOAuthLogin();
+        client.cancelSsoLogin();
+        QVERIFY(!failed.isEmpty());
+        QVERIFY2(failed.last().at(0).toString().contains(QStringLiteral("cancelled")),
+                 qPrintable(failed.last().at(0).toString()));
+
+        QJsonObject late;
+        late.insert(QStringLiteral("type"), QStringLiteral("login_ok"));
+        late.insert(QStringLiteral("homeserver"), hs);
+        late.insert(QStringLiteral("user_id"), user);
+        late.insert(QStringLiteral("device_id"), device);
+        late.insert(QStringLiteral("access_token"), homeserver.tokenAccess);
+        late.insert(QStringLiteral("refresh_token"), homeserver.tokenRefresh);
+        client.handleRustEventForTest(late);
+
+        QTRY_COMPARE_WITH_TIMEOUT(homeserver.logouts, 1, 10000);
+        QCOMPARE(homeserver.lastLogoutAuthorization,
+                 QStringLiteral("Bearer ") + homeserver.tokenAccess);
+        QVERIFY2(succeeded.isEmpty(), "a cancelled pending adoption emitted success");
+        QVERIFY(!settings.hasSavedAccount(user));
+        QVERIFY(settings.accessTokenFor(user).isEmpty());
+        matrix::app_data::AccountIdentity identity;
+        QVERIFY(matrix::app_data::resolveAccountIdentity(hs, user, &identity));
+        QVERIFY2(!QFileInfo::exists(identity.rustStorePath),
+                 "a cancelled pending adoption kept its store");
+    }
+
     void aCancelledSsoExchangeKeepsItsHandleFromANewOAuthStart()
     {
         DiscoveryHomeserver homeserver;
