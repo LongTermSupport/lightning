@@ -22239,8 +22239,10 @@ mod utd_recovery_tests {
     use matrix_sdk_base::crypto::types::requests::AnyOutgoingRequest;
     use matrix_sdk_base::crypto::{LocalTrust, OlmMachine};
     use matrix_sdk_base::RequestedRequiredStates;
+    use matrix_sdk_ui::timeline::{Timeline, TimelineBuilder, TimelineFocus};
     use serde_json::json;
     use std::collections::BTreeMap;
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     const SESSION_IN_PATH: &str = "64H7XKokIx0ASkYDHZKlT5zd%2FZccz%2FcQspPNdvnNULA";
@@ -22363,6 +22365,85 @@ mod utd_recovery_tests {
             backup.enable_backup_v1(public).await.expect("backup enabled");
         }
         assert!(client.encryption().backups().are_enabled().await);
+    }
+
+    async fn client_with_explicit_backup_downloads(
+        server: &MatrixMockServer,
+    ) -> Client {
+        let mut settings = encryption_settings();
+        settings.backup_download_strategy = BackupDownloadStrategy::Manual;
+        let client = server
+            .client_builder()
+            .on_builder(|builder| builder.with_encryption_settings(settings))
+            .build()
+            .await;
+        client.encryption().wait_for_e2ee_initialization_tasks().await;
+        client
+    }
+
+    fn undecryptable_event_with_session(session_id: &str) -> serde_json::Value {
+        let mut event = undecryptable_event();
+        event["event_id"] =
+            json!(format!("$utd-{session_id}:morpheus.localhost"));
+        event["content"]["session_id"] = json!(session_id);
+        event
+    }
+
+    async fn timeline_with_utd_sessions(
+        client: &Client,
+        sessions: &[&str],
+    ) -> Arc<Timeline> {
+        let room = room_id!("!DovneieKSTkdHKpIXy:morpheus.localhost");
+        client.event_cache().subscribe().expect("event cache");
+        let mut response = v5::Response::new("pos-utd".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.required_state = vec![Raw::from_json_string(
+            json!({
+                "type": "m.room.encryption", "state_key": "",
+                "event_id": "$encryption", "origin_server_ts": 1698579035000u64,
+                "sender": "@example2:morpheus.localhost",
+                "content": { "algorithm": "m.megolm.v1.aes-sha2" }
+            })
+            .to_string(),
+        )
+        .unwrap()];
+        entry.timeline = sessions
+            .iter()
+            .map(|session| {
+                Raw::from_json_string(
+                    undecryptable_event_with_session(session).to_string(),
+                )
+                .unwrap()
+            })
+            .collect();
+        response.rooms.insert(room.to_owned(), entry);
+        client
+            .process_sliding_sync_test_helper(
+                &response, &RequestedRequiredStates::default(),
+            )
+            .await
+            .expect("sync processed");
+        let room = client.get_room(room).expect("room known");
+        let timeline = Arc::new(
+            TimelineBuilder::new(&room)
+                .with_focus(TimelineFocus::Live { hide_threaded_events: true })
+                .build()
+                .await
+                .expect("timeline"),
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let ids =
+                crate::timeline::utd_session_ids_for_test(&timeline).await;
+            if sessions.iter().all(|session| ids.iter().any(|id| id == session)) {
+                return timeline;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the timeline never exposed the UTD sessions: {ids:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
     }
 
     async fn add_own_device(client: &Client, trusted: bool) {
@@ -22753,6 +22834,166 @@ mod utd_recovery_tests {
                 "{outcome:?}: an unusable recovery must not download other rooms"
             );
         }
+    }
+
+    const STALE_SESSION_A: &str =
+        "OLDPASSSESSIONAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    const STALE_SESSION_B: &str =
+        "OLDPASSSESSIONBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+
+    #[test]
+    fn a_manual_retry_admitted_before_a_reset_fetches_nothing_in_the_new_epoch() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let room = "!DovneieKSTkdHKpIXy:morpheus.localhost";
+        let (server, client, timeline) = runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = client_with_explicit_backup_downloads(&server).await;
+            let timeline = timeline_with_utd_sessions(
+                &client, &[STALE_SESSION_A, STALE_SESSION_B],
+            )
+            .await;
+            enable_backup(&client).await;
+            (server, client, timeline)
+        });
+        let events: crate::EventQueueRef =
+            Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+        let registry = Arc::new(TimelineRegistry::new(events));
+        registry.set_active_timeline_for_test(room, timeline);
+        runtime.block_on(async {
+            registry
+                .retry_visible_decryption(
+                    &runtime, client.clone(), room.to_owned(),
+                )
+                .expect("live timeline");
+            apply_backup_recovery_outcome(
+                &registry, &client, BackupRecoveryOutcome::UsableBackup,
+            )
+            .await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert_eq!(
+                key_fetches_ending(&server, STALE_SESSION_A).await, 0,
+                "a retry admitted before the reset must not fetch in the new epoch"
+            );
+            assert_eq!(
+                key_fetches_ending(&server, STALE_SESSION_B).await, 0,
+                "a retry admitted before the reset must not fetch in the new epoch"
+            );
+
+            registry
+                .retry_visible_decryption(
+                    &runtime, client.clone(), room.to_owned(),
+                )
+                .expect("live timeline");
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while key_fetches_ending(&server, STALE_SESSION_A).await == 0
+                || key_fetches_ending(&server, STALE_SESSION_B).await == 0
+            {
+                assert!(
+                    Instant::now() < deadline,
+                    "a current retry must download each session"
+                );
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            assert_eq!(
+                key_fetches_ending(&server, STALE_SESSION_A).await, 1,
+                "a current retry fetches each session once"
+            );
+            assert_eq!(
+                key_fetches_ending(&server, STALE_SESSION_B).await, 1,
+                "a current retry fetches each session once"
+            );
+        });
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn an_automatic_pass_in_its_grace_cannot_fetch_after_a_recovery_reset() {
+        let server = MatrixMockServer::new().await;
+        let client = client_with_explicit_backup_downloads(&server).await;
+        let timeline =
+            timeline_with_utd_sessions(&client, &[STALE_SESSION_A]).await;
+        enable_backup(&client).await;
+        let events: crate::EventQueueRef =
+            Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+        let registry = Arc::new(TimelineRegistry::new(events));
+        let room = "!DovneieKSTkdHKpIXy:morpheus.localhost";
+        registry.set_active_room_for_test("!active:aaa.localhost");
+        let key = format!("{room}\u{1f}{STALE_SESSION_A}");
+        crate::timeline::recover_keys_for_utds_for_test(
+            &registry, &client, room, &timeline,
+            vec![STALE_SESSION_A.to_owned()],
+        );
+        let deadline = Instant::now() + Duration::from_millis(1_500);
+        while !registry.backup_attempt_recorded(&key) {
+            assert!(
+                Instant::now() < deadline,
+                "fixture: the automatic pass never entered its grace period"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        apply_backup_recovery_outcome(
+            &registry, &client, BackupRecoveryOutcome::UsableBackup,
+        )
+        .await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        assert_eq!(
+            key_fetches_ending(&server, STALE_SESSION_A).await, 0,
+            "a pass in its grace period must not fetch after the reset"
+        );
+        assert!(
+            registry.mark_backup_attempt_in(
+                registry.backup_epoch(), &key, Instant::now(),
+            ),
+            "the superseded pass must not mark the new epoch"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_whole_room_pass_in_backoff_does_not_retry_after_a_reset() {
+        let server = MatrixMockServer::new().await;
+        let client = client_with_explicit_backup_downloads(&server).await;
+        enable_backup(&client).await;
+        let events: crate::EventQueueRef =
+            Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+        let registry = Arc::new(TimelineRegistry::new(events));
+        registry.set_active_room_for_test("!active:aaa.localhost");
+        let old = "!stale:bbb.localhost";
+        let pass = {
+            let registry = Arc::clone(&registry);
+            let client = client.clone();
+            let old = old.to_owned();
+            tokio::spawn(async move {
+                registry.download_backup_keys_for_room(&client, &old).await;
+            })
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while key_fetches_ending(&server, "bbb.localhost").await == 0 {
+            assert!(
+                Instant::now() < deadline,
+                "the first whole-room request never arrived"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        apply_backup_recovery_outcome(
+            &registry, &client, BackupRecoveryOutcome::UsableBackup,
+        )
+        .await;
+        pass.await.expect("pass task");
+        assert_eq!(
+            key_fetches_ending(&server, "bbb.localhost").await, 1,
+            "the old room must not retry in the new epoch"
+        );
+
+        registry.download_backup_keys_for_room(&client, old).await;
+        assert_eq!(
+            key_fetches_ending(&server, "bbb.localhost").await, 3,
+            "an explicit open gets a fresh pass and its one bounded retry"
+        );
     }
 }
 

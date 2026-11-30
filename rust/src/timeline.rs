@@ -754,6 +754,14 @@ impl TimelineRegistry {
             .unwrap_or(0)
     }
 
+    #[cfg(test)]
+    pub(crate) fn backup_attempt_recorded(&self, key: &str) -> bool {
+        self.backup_download_attempts
+            .lock()
+            .map(|book| book.marks.contains_key(key))
+            .unwrap_or(false)
+    }
+
     fn mark_backup_attempt(&self, key: &str) -> bool {
         let epoch = self.backup_epoch();
         self.mark_backup_attempt_in(epoch, key, std::time::Instant::now())
@@ -872,6 +880,26 @@ impl TimelineRegistry {
             room_id: room_id.to_owned(),
             room_gen: 0,
             timeline: None,
+            task: None,
+            pagination_busy: Arc::new(AtomicBool::new(false)),
+            reached_start: Arc::new(AtomicBool::new(false)),
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_active_timeline_for_test(
+        &self,
+        room_id: &str,
+        timeline: Arc<Timeline>,
+    ) {
+        let mut guard = self
+            .active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = Some(ActiveTimeline {
+            room_id: room_id.to_owned(),
+            room_gen: 0,
+            timeline: Some(timeline),
             task: None,
             pagination_busy: Arc::new(AtomicBool::new(false)),
             reached_start: Arc::new(AtomicBool::new(false)),
@@ -2013,10 +2041,18 @@ impl TimelineRegistry {
             return;
         }
         emit("started");
+        if !self.lifecycle_current(lifecycle) || self.backup_epoch() != epoch {
+            return;
+        }
         let mut result = backups.download_room_keys_for_room(&room_ref).await;
-        if result.is_err() && self.lifecycle_current(lifecycle) {
+        if result.is_err()
+            && self.lifecycle_current(lifecycle)
+            && self.backup_epoch() == epoch
+        {
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-            result = backups.download_room_keys_for_room(&room_ref).await;
+            if self.lifecycle_current(lifecycle) && self.backup_epoch() == epoch {
+                result = backups.download_room_keys_for_room(&room_ref).await;
+            }
         }
         emit(if result.is_ok() { "ok" } else { "failed" });
         if result.is_err() {
@@ -3092,6 +3128,7 @@ impl TimelineRegistry {
             })
         };
         let context_timeline = self.context_timeline_for(&room_id);
+        let epoch = self.backup_epoch();
         let registry = Arc::clone(self);
         let events = Arc::clone(&self.events);
         runtime.spawn(async move {
@@ -3128,8 +3165,15 @@ impl TimelineRegistry {
             if backups.are_enabled().await {
                 if let Ok(room_ref) = RoomId::parse(&room_id) {
                     for session_id in &session_ids {
+                        if !registry.is_current(room_gen, lifecycle)
+                            || registry.backup_epoch() != epoch
+                        {
+                            break;
+                        }
                         let key = format!("{room_id}\u{1f}{session_id}");
-                        if !registry.mark_backup_attempt(&key) {
+                        if !registry.mark_backup_attempt_in(
+                            epoch, &key, std::time::Instant::now(),
+                        ) {
                             continue;
                         }
                         let _ = backups
@@ -7751,6 +7795,9 @@ fn recover_keys_for_utds(
                 registry.thread_current(generation, lifecycle)
             }
         };
+        let fresh = |registry: &Arc<TimelineRegistry>| {
+            current(registry) && registry.backup_epoch() == epoch
+        };
         if !current(&registry) {
             return;
         }
@@ -7796,7 +7843,7 @@ fn recover_keys_for_utds(
             return;
         }
         tokio::time::sleep(SDK_KEY_RECOVERY_GRACE).await;
-        if !current(&registry) {
+        if !fresh(&registry) {
             return;
         }
         let asked = wanted.len();
@@ -7811,7 +7858,7 @@ fn recover_keys_for_utds(
         let mut inconclusive = 0usize;
         let mut no_decryption_key = 0usize;
         for session_id in &wanted {
-            if !current(&registry) {
+            if !fresh(&registry) {
                 return;
             }
             let key = format!("{room_id}\u{1f}{session_id}");
@@ -7887,6 +7934,26 @@ async fn utd_session_ids(timeline: &Timeline) -> Vec<String> {
         }
     }
     session_ids
+}
+
+#[cfg(test)]
+pub(crate) async fn utd_session_ids_for_test(timeline: &Timeline) -> Vec<String> {
+    utd_session_ids(timeline).await
+}
+
+#[cfg(test)]
+pub(crate) fn recover_keys_for_utds_for_test(
+    registry: &Arc<TimelineRegistry>,
+    client: &Client,
+    room_id: &str,
+    timeline: &Arc<Timeline>,
+    sessions: Vec<String>,
+) {
+    let room_gen = registry.room_gen.load(Ordering::SeqCst);
+    recover_keys_for_utds(
+        registry, client, room_id, timeline, sessions,
+        RecoveryScope::Room(room_gen), registry.lifecycle(),
+    );
 }
 
 fn cleartext_thread_root(
