@@ -93,8 +93,11 @@ pub(crate) struct ImportPermit {
     _private: (),
 }
 
-impl Drop for ImportPermit {
-    fn drop(&mut self) {
+impl ImportPermit {
+    // Released only after the SDK import future returns: a dropped waiter may
+    // still have spawn_blocking work, so dropping the token deliberately keeps
+    // the permit held instead of admitting a second KDF.
+    pub(crate) fn release(self) {
         IMPORT_PERMIT_HELD.store(false, Ordering::SeqCst);
     }
 }
@@ -485,8 +488,10 @@ GYW19pdjg0qdXNk/eqZsQTsNWVo6A
         let _lock = permit_lock();
         let first = try_acquire_import_permit().expect("first permit");
         assert!(try_acquire_import_permit().is_none());
-        drop(first);
-        assert!(try_acquire_import_permit().is_some());
+        first.release();
+        let second = try_acquire_import_permit().expect("second permit");
+        assert!(try_acquire_import_permit().is_none());
+        second.release();
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -500,11 +505,12 @@ GYW19pdjg0qdXNk/eqZsQTsNWVo6A
         let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
         let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
         let worker = tokio::spawn(async move {
-            let _permit = permit;
+            let permit = permit;
             let snapshot = snapshot;
             let _ = started_tx.send(());
             let _ = release_rx.await;
             snapshot.cleanup();
+            permit.release();
         });
         started_rx.await.expect("worker started");
 
@@ -520,7 +526,8 @@ GYW19pdjg0qdXNk/eqZsQTsNWVo6A
 
         release_tx.send(()).unwrap();
         worker.await.expect("worker");
-        assert!(try_acquire_import_permit().is_some());
+        let after = try_acquire_import_permit().expect("permit after the job");
+        after.release();
         assert!(!staging.exists());
     }
     use matrix_sdk::{

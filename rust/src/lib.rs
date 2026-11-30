@@ -5192,7 +5192,7 @@ pub unsafe extern "C" fn mx_rust_import_room_keys(
         let import_flag = Arc::clone(&bridge.import_active);
         let registry = Arc::clone(&bridge.timelines);
         let handle = bridge.runtime.spawn(async move {
-                let _permit = permit;
+                let permit = permit;
                 enqueue(&events, json!({
                     "type": "room_key_import_started",
                 }));
@@ -5248,6 +5248,7 @@ pub unsafe extern "C" fn mx_rust_import_room_keys(
                     }
                 }
                 import_flag.store(false, Ordering::SeqCst);
+                permit.release();
         });
         if let Ok(mut guard) = bridge.import_task.lock() {
             *guard = Some(handle);
