@@ -10115,9 +10115,9 @@ false);
         client.emitSignal(peerCallSignal(CallSignal::Kind::Hangup,
                                          oldInvite.callId,
                                          QStringLiteral("old-hangup")));
-        disconnect(reentry);
 
         QTRY_COMPARE_WITH_TIMEOUT(terminal.count(), 2, 2000);
+        disconnect(reentry);
         QCOMPARE(callbacks, 3);
         QCOMPARE(incoming.count(), 2);
         QCOMPARE(calls.state(), CallController::State::Ended);
