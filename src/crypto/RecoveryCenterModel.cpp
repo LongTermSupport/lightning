@@ -177,15 +177,9 @@ QVariantMap RecoveryCenterModel::buildReadiness() const
 void RecoveryCenterModel::setSessionDevices(bool loaded,
                                             const QVariantList &devices)
 {
-    const bool nowLoaded = loaded && !devices.isEmpty();
-    // A rename re-announces the same cached list; keep its observation time.
-    if (nowLoaded == m_devicesLoaded && devices == m_sessionDevices) {
-        if (nowLoaded)
-            return;
-    }
     m_sessionDevices = devices;
-    m_devicesLoaded = nowLoaded;
-    m_devicesObservedAt = nowLoaded ? now() : QDateTime{};
+    m_devicesLoaded = loaded && !devices.isEmpty();
+    m_devicesObservedAt = m_devicesLoaded ? now() : QDateTime{};
     rebuild();
 }
 

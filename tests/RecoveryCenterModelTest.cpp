@@ -692,7 +692,7 @@ private Q_SLOTS:
                  QStringLiteral("some"));
     }
 
-    void readinessKeepsCachedDeviceObservationAcrossRenames()
+    void readinessKeepsCachedDeviceObservationUntilANewReply()
     {
         Fixture f;
         QDateTime clockAt =
@@ -711,8 +711,10 @@ private Q_SLOTS:
                 .toDateTime();
         QCOMPARE(first, clockAt);
 
+        // A rename or a refresh start does not call the model; an intervening
+        // rebuild keeps the cached observation and its time.
         clockAt = clockAt.addSecs(60);
-        QVERIFY(deliverDeviceList(f.model, true, cached));
+        f.apply(readySnapshot());
         QCOMPARE(readinessOf(f.model)
                      .value(QStringLiteral("otherVerifiedDevice"))
                      .toMap()
@@ -730,6 +732,17 @@ private Q_SLOTS:
                      .value(QStringLiteral("observedAt"))
                      .toDateTime(),
                  clockAt);
+
+        clockAt = clockAt.addSecs(60);
+        QVERIFY(deliverDeviceList(f.model, false, {}));
+        const QVariantMap failed =
+            readinessOf(f.model).value(QStringLiteral("otherVerifiedDevice"))
+                .toMap();
+        QCOMPARE(failed.value(QStringLiteral("state")).toString(),
+                 QStringLiteral("unknown"));
+        QVERIFY(!failed.value(QStringLiteral("observedAt"))
+                     .toDateTime()
+                     .isValid());
     }
 
     void readinessReportsPendingUploadCounts()
