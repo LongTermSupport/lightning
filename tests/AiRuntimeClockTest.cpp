@@ -5,6 +5,7 @@
 #include <QSignalSpy>
 #include <QtTest>
 
+using lightning::ai::AiRuntime;
 using lightning::ai::AiRuntimeClient;
 using lightning::ai::Capability;
 using lightning::ai::ErrorCode;
