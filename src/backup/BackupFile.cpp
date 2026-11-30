@@ -897,6 +897,7 @@ WriteResult writeBundle(const WriteRequest &request)
         result.error = QStringLiteral("staging_changed");
         return fail(result, staging);
     }
+    rememberEntry(&staging, keysName(), keyPath);
     if (cancelled(request))
         return fail({ WriteStatus::WriteFailed, QStringLiteral("cancelled") }, staging);
 
