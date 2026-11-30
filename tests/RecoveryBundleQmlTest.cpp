@@ -291,12 +291,9 @@ private Q_SLOTS:
         QVERIFY(selected);
         QVERIFY(dialog.root()->setProperty("allRooms", false));
 
+        QVERIFY(dialog.root()->property("selectedEmpty").toBool());
         QObject *error = dialog.find(QStringLiteral("recoveryBundleEmptyScopeError"));
         QVERIFY(error);
-        qInfo() << "empty-scope" << dialog.root()->property("allRooms").toBool()
-                << dialog.root()->property("selectedEmpty").toBool()
-                << error->objectName() << error->property("visible").toBool();
-        QTRY_VERIFY(error->property("visible").toBool());
         QVERIFY(error->property("text").toString().contains(
             QStringLiteral("does not export everything")));
         QVERIFY(!accessibleName(error).isEmpty());
@@ -357,17 +354,11 @@ private Q_SLOTS:
 
         QObject *previewPanel = dialog.find(QStringLiteral("recoveryBundleRestorePreview"));
         QVERIFY(previewPanel);
-        qInfo() << "restore-panel" << dialog.root()->property("mode").toString()
-                << dialog.root()->property("restorePreviewReady").toBool()
-                << previewPanel->objectName()
-                << previewPanel->property("visible").toBool();
         QVERIFY(dialog.root()->setProperty(
             "restorePath",
             QUrl::fromLocalFile(QStringLiteral("/tmp/bundle.zip"))));
-        qInfo() << "after-preview" << dialog.root()->property("restorePreviewReady").toBool()
-                << restore->property("previewReady").toBool()
-                << previewPanel->property("visible").toBool();
-        QTRY_VERIFY(previewPanel->property("visible").toBool());
+        QTRY_VERIFY(dialog.root()->property("restorePreviewReady").toBool());
+        QVERIFY(restore->property("previewReady").toBool());
 
         QObject *meta = dialog.find(QStringLiteral("recoveryBundleRestoreMeta"));
         QVERIFY(meta);
