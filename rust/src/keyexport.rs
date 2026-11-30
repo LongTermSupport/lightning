@@ -72,6 +72,16 @@ enum WriteTarget {
     Direct { created: bool },
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StagingPolicy {
+    /// Stand-alone exports: private staging when possible, otherwise the target.
+    AllowDirectFallback,
+    /// Backup output: private staging or a categorized failure, never the target.
+    Strict,
+    #[cfg(test)]
+    Direct,
+}
+
 fn staging_path(target: &Path) -> Option<PathBuf> {
     let parent = target.parent()?;
     let name = target.file_name()?;
@@ -114,6 +124,15 @@ fn sync_parent(path: &Path) {
     }
     #[cfg(not(unix))]
     let _ = path;
+}
+
+fn create_staging<C>(target: &Path, create: C) -> Result<PathBuf, &'static str>
+where
+    C: FnOnce(&Path) -> io::Result<()>,
+{
+    let path = staging_path(target).ok_or("invalid_path")?;
+    create(&path).map_err(|err| io_category(&err))?;
+    Ok(path)
 }
 
 fn io_category(err: &io::Error) -> &'static str {
@@ -167,7 +186,7 @@ pub(crate) async fn export_to(
         &ExportScope::AllRooms,
         on_collected,
         keep,
-        true,
+        StagingPolicy::AllowDirectFallback,
     )
     .await
 }
@@ -180,7 +199,56 @@ pub(crate) async fn export_selected_to(
     on_collected: impl Fn(usize) + Send + Sync,
     keep: impl Fn() -> bool,
 ) -> Result<usize, &'static str> {
-    export_scoped_with(client, target, passphrase, &scope, on_collected, keep, true).await
+    export_scoped_with(
+        client,
+        target,
+        passphrase,
+        &scope,
+        on_collected,
+        keep,
+        StagingPolicy::AllowDirectFallback,
+    )
+    .await
+}
+
+#[allow(dead_code)]
+pub(crate) async fn export_strict_to(
+    client: &matrix_sdk::Client,
+    target: &Path,
+    passphrase: &str,
+    on_collected: impl Fn(usize) + Send + Sync,
+    keep: impl Fn() -> bool,
+) -> Result<usize, &'static str> {
+    export_with(
+        client,
+        target,
+        passphrase,
+        on_collected,
+        keep,
+        StagingPolicy::Strict,
+    )
+    .await
+}
+
+#[allow(dead_code)]
+pub(crate) async fn export_selected_strict_to(
+    client: &matrix_sdk::Client,
+    target: &Path,
+    passphrase: &str,
+    scope: ExportScope,
+    on_collected: impl Fn(usize) + Send + Sync,
+    keep: impl Fn() -> bool,
+) -> Result<usize, &'static str> {
+    export_scoped_with(
+        client,
+        target,
+        passphrase,
+        &scope,
+        on_collected,
+        keep,
+        StagingPolicy::Strict,
+    )
+    .await
 }
 
 async fn export_with(
@@ -189,7 +257,7 @@ async fn export_with(
     passphrase: &str,
     on_collected: impl Fn(usize) + Send + Sync,
     keep: impl Fn() -> bool,
-    allow_staging: bool,
+    policy: StagingPolicy,
 ) -> Result<usize, &'static str> {
     export_scoped_with(
         client,
@@ -198,7 +266,7 @@ async fn export_with(
         &ExportScope::AllRooms,
         on_collected,
         keep,
-        allow_staging,
+        policy,
     )
     .await
 }
@@ -210,13 +278,55 @@ async fn export_scoped_with(
     scope: &ExportScope,
     on_collected: impl Fn(usize) + Send + Sync,
     keep: impl Fn() -> bool,
-    allow_staging: bool,
+    policy: StagingPolicy,
 ) -> Result<usize, &'static str> {
     precheck(target, passphrase)?;
 
-    let staging = staging_path(target)
-        .filter(|_| allow_staging)
-        .filter(|path| create_private(path).is_ok());
+    let collected = AtomicUsize::new(0);
+    run_export(
+        target,
+        policy,
+        create_private,
+        keep,
+        move |path| async move {
+            client
+                .encryption()
+                .export_room_keys(path, passphrase, |session| {
+                    if !scope.includes(session.room_id()) {
+                        return false;
+                    }
+                    let n = collected.fetch_add(1, Ordering::Relaxed) + 1;
+                    if n % PROGRESS_EVERY == 0 {
+                        on_collected(n);
+                    }
+                    true
+                })
+                .await
+                .map(|()| collected.load(Ordering::Relaxed))
+                .map_err(|err| sdk_category(&err))
+        },
+    )
+    .await
+}
+
+async fn run_export<C, W, F>(
+    target: &Path,
+    policy: StagingPolicy,
+    create: C,
+    keep: impl Fn() -> bool,
+    write: W,
+) -> Result<usize, &'static str>
+where
+    C: FnOnce(&Path) -> io::Result<()>,
+    W: FnOnce(PathBuf) -> F,
+    F: std::future::Future<Output = Result<usize, &'static str>>,
+{
+    let staging = match policy {
+        StagingPolicy::AllowDirectFallback => create_staging(target, create).ok(),
+        StagingPolicy::Strict => Some(create_staging(target, create)?),
+        #[cfg(test)]
+        StagingPolicy::Direct => None,
+    };
     let (write_path, how) = match staging {
         Some(path) => (path.clone(), WriteTarget::Staging(path)),
         None => {
@@ -225,25 +335,10 @@ async fn export_scoped_with(
         }
     };
 
-    let collected = AtomicUsize::new(0);
-    let result = client
-        .encryption()
-        .export_room_keys(write_path, passphrase, |session| {
-            if !scope.includes(session.room_id()) {
-                return false;
-            }
-            let n = collected.fetch_add(1, Ordering::Relaxed) + 1;
-            if n % PROGRESS_EVERY == 0 {
-                on_collected(n);
-            }
-            true
-        })
-        .await;
-    let exported = collected.load(Ordering::Relaxed);
-
+    let result = write(write_path).await;
     let wanted = keep();
     match (result, how) {
-        (Ok(()), WriteTarget::Staging(path)) => {
+        (Ok(exported), WriteTarget::Staging(path)) => {
             if !wanted {
                 let _ = std::fs::remove_file(&path);
                 return Err("cancelled");
@@ -256,7 +351,7 @@ async fn export_scoped_with(
             sync_parent(target);
             Ok(exported)
         }
-        (Ok(()), WriteTarget::Direct { created }) => {
+        (Ok(exported), WriteTarget::Direct { created }) => {
             if !wanted {
                 if created {
                     let _ = std::fs::remove_file(target);
@@ -266,23 +361,21 @@ async fn export_scoped_with(
             sync_file(target);
             Ok(exported)
         }
-        (Err(err), WriteTarget::Staging(path)) => {
+        (Err(category), WriteTarget::Staging(path)) => {
             let _ = std::fs::remove_file(&path);
-            Err(sdk_category(&err))
+            Err(category)
         }
-        (Err(err), WriteTarget::Direct { created: true }) => {
+        (Err(category), WriteTarget::Direct { created: true }) => {
             let _ = std::fs::remove_file(target);
-            Err(sdk_category(&err))
+            Err(category)
         }
-        (Err(err @ matrix_sdk::Error::Io(_)), WriteTarget::Direct { created: false }) => {
-            let category = sdk_category(&err);
+        (Err(category), WriteTarget::Direct { created: false }) => {
             Err(if matches!(category, "write_failed" | "disk_full") {
                 "partial_file"
             } else {
                 category
             })
         }
-        (Err(err), WriteTarget::Direct { created: false }) => Err(sdk_category(&err)),
     }
 }
 
@@ -678,6 +771,111 @@ mod tests {
             .collect()
     }
 
+    fn digest(path: &Path) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let bytes = std::fs::read(path).unwrap();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_strict_export_that_cannot_stage_leaves_an_existing_target_alone() {
+        let scratch = Scratch::new("strict-refuse");
+        let target = scratch.0.join("keys.txt");
+        std::fs::write(&target, "previous export").unwrap();
+        let before = digest(&target);
+        let writer_ran = Arc::new(AtomicBool::new(false));
+        let writer_ran_in = Arc::clone(&writer_ran);
+
+        let outcome = run_export(
+            &target,
+            StagingPolicy::Strict,
+            |_| Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+            || true,
+            move |_| {
+                writer_ran_in.store(true, Ordering::SeqCst);
+                async { Ok::<usize, &'static str>(1) }
+            },
+        )
+        .await;
+
+        assert_eq!(outcome, Err("permission_denied"));
+        assert!(
+            !writer_ran.load(Ordering::SeqCst),
+            "the SDK writer must not start without private staging"
+        );
+        assert_eq!(digest(&target), before);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "previous export");
+        assert!(partial_files(&scratch.0).is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stand_alone_export_still_writes_directly_when_staging_cannot_be_created() {
+        let scratch = Scratch::new("fallback");
+        let target = scratch.0.join("keys.txt");
+        std::fs::write(&target, "previous export").unwrap();
+
+        let outcome = run_export(
+            &target,
+            StagingPolicy::AllowDirectFallback,
+            |_| Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+            || true,
+            |path| async move {
+                std::fs::write(&path, "fresh export").unwrap();
+                Ok::<usize, &'static str>(1)
+            },
+        )
+        .await;
+
+        assert_eq!(outcome, Ok(1));
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "fresh export");
+        assert!(partial_files(&scratch.0).is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancellation_keeps_staging_until_the_writer_stops_then_removes_it() {
+        let scratch = Scratch::new("slow-cancel");
+        let target = scratch.0.join("keys.txt");
+        std::fs::write(&target, "previous export").unwrap();
+        let before = digest(&target);
+        let dir = scratch.0.clone();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+
+        let task = tokio::spawn(async move {
+            run_export(
+                &target,
+                StagingPolicy::Strict,
+                create_private,
+                || false,
+                |path| async move {
+                    std::fs::write(&path, "staged export").unwrap();
+                    let _ = started_tx.send(());
+                    let _ = release_rx.await;
+                    Ok::<usize, &'static str>(1)
+                },
+            )
+            .await
+        });
+
+        started_rx.await.expect("the writer has started");
+        assert_eq!(digest(&dir.join("keys.txt")), before);
+        assert_eq!(
+            partial_files(&dir).len(),
+            1,
+            "staging must persist while the writer owns it"
+        );
+
+        release_tx.send(()).unwrap();
+        assert_eq!(task.await.unwrap(), Err("cancelled"));
+        assert_eq!(digest(&dir.join("keys.txt")), before);
+        assert!(
+            partial_files(&dir).is_empty(),
+            "staging is removed once the writer has returned"
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn aborting_the_awaiting_task_never_cancels_the_export_or_its_cleanup() {
         let scratch = Scratch::new("abort");
@@ -754,9 +952,16 @@ mod tests {
         let source = client_on_store(&scratch.0.join("source"), "SOURCE").await;
         encrypted_message(&source, room_id!("!a:example.org"), "x").await;
         let file = scratch.0.join("keys.txt");
-        let exported = export_with(&source, &file, "pass", |_| {}, || true, false)
-            .await
-            .expect("export");
+        let exported = export_with(
+            &source,
+            &file,
+            "pass",
+            |_| {},
+            || true,
+            StagingPolicy::Direct,
+        )
+        .await
+        .expect("export");
         assert_eq!(exported, 1);
         let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
