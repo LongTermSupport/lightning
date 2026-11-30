@@ -3197,21 +3197,20 @@ mod sqlcipher_spike {
         if !enabled() {
             return;
         }
-        let ix = SearchIndex::open_in_memory().unwrap();
-        let version = cipher_version(&ix.conn).expect("SQLCipher is not linked");
+        // cipher_provider exists only once a key has created the codec context.
+        let conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "key", key_literal(&fixed_key(1))).unwrap();
+        let version = cipher_version(&conn).expect("SQLCipher is not linked");
         assert!(version.starts_with("4."), "unexpected SQLCipher version {version}");
-        let provider: String = ix
-            .conn
+        let provider: String = conn
             .query_row("PRAGMA cipher_provider", [], |r| r.get(0))
             .expect("cipher_provider");
         assert_eq!(provider, "openssl");
-        let sqlite: String = ix
-            .conn
+        let sqlite: String = conn
             .query_row("SELECT sqlite_version()", [], |r| r.get(0))
             .unwrap();
         assert_eq!(sqlite, "3.46.1");
-        let fts5: i64 = ix
-            .conn
+        let fts5: i64 = conn
             .query_row("SELECT sqlite_compileoption_used('ENABLE_FTS5')", [], |r| r.get(0))
             .unwrap();
         assert_eq!(fts5, 1, "the selected amalgamation has no FTS5");
