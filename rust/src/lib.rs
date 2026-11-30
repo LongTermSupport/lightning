@@ -17142,16 +17142,6 @@ mod tests {
             "progress never frees a terminal reservation"
         );
 
-        for op in 100_000..100_000 + 2 * cap {
-            super::enqueue_terminal_routed(
-                &queue,
-                Some(&media),
-                Some(&personal),
-                serde_json::json!({ "type": "progress", "op_id": op }),
-            );
-        }
-        assert_eq!(queue.lock().unwrap().len(), super::COMMAND_QUEUE_CAP);
-
         let mut order: Vec<u64> = (1..=cap).collect();
         order.sort_by_key(|op| op.wrapping_mul(2_654_435_761) % 1_009);
         for op in &order {
@@ -17160,6 +17150,16 @@ mod tests {
                 Some(&media),
                 Some(&personal),
                 serde_json::json!({ "type": "done", "op_id": op }),
+            );
+        }
+        assert_eq!(queue.lock().unwrap().len(), super::COMMAND_QUEUE_CAP);
+
+        for op in 100_000..100_000 + 2 * cap {
+            super::enqueue_terminal_routed(
+                &queue,
+                Some(&media),
+                Some(&personal),
+                serde_json::json!({ "type": "progress", "op_id": op }),
             );
         }
         assert!(queue.lock().unwrap().len() <= super::COMMAND_QUEUE_CAP);
