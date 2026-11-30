@@ -1104,6 +1104,7 @@ private:
     friend class E2eeBridgeTest;
     friend class NotificationProducerTest;
     friend class RoomListDrainTest;
+    friend class RoomKeyImportTest;
 
     void finishSignOut(const QString &serverResult, const QString &serverMessage);
     bool clearPersistedAccount(const matrix::app_data::AccountIdentity &identity,
