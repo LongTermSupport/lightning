@@ -330,7 +330,7 @@ pub(crate) fn validate_export(bytes: &[u8]) -> Result<u32, ImportError> {
     }
     let mut payload = String::with_capacity(trimmed.len());
     let mut closed = false;
-    for line in lines {
+    while let Some(line) = lines.next() {
         if line == ARMOR_END {
             if lines.next().is_some() {
                 return Err(ImportError::Malformed("trailing armor data"));
@@ -755,7 +755,7 @@ GYW19pdjg0qdXNk/eqZsQTsNWVo6A
                 .expect("reconciliation outcome");
             assert!(matches!(
                 outcome,
-                Ok(Err(ImportError::UnsupportedWorkFactor(value))) if value == rounds
+                Err(ImportError::UnsupportedWorkFactor(value)) if value == rounds
             ));
             assert_eq!(handoffs.load(Ordering::SeqCst), 0);
             let later = try_acquire_import_permit().expect("permit released");
