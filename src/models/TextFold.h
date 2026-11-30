@@ -7,24 +7,68 @@
 // One fold for every "type a few letters, find the name" surface, so the room
 // list filter, the quick switcher and the local message search (whose index
 // removes diacritics) agree: "cafe" finds "Café Zürich" and "CAFE" does too.
-// NFD, drop the combining marks, case-fold. Applied to the query AND the
-// candidate; folding only one side is the defect this exists to prevent.
+// NFD, drop the optional marks, case-fold, and keep Indic vowel signs and
+// supplementary-plane letters. Applied to the query AND the candidate;
+// folding only one side is the defect this exists to prevent.
 namespace textfold {
+
+// Unicode scalar values, so a letter outside the BMP is one character here
+// and not two surrogates that no category test recognises.
+inline QList<uint> scalars(const QString &text)
+{
+    QList<uint> out;
+    out.reserve(text.size());
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        const QChar ch = text.at(i);
+        if (ch.isHighSurrogate() && i + 1 < text.size()
+            && text.at(i + 1).isLowSurrogate()) {
+            out.append(QChar::surrogateToUcs4(ch, text.at(i + 1)));
+            ++i;
+        } else {
+            out.append(ch.unicode());
+        }
+    }
+    return out;
+}
+
+inline void appendScalar(QString &out, uint codePoint)
+{
+    if (codePoint > 0xFFFF) {
+        const uint v = codePoint - 0x10000;
+        out.append(QChar(QChar::highSurrogate(v)));
+        out.append(QChar(QChar::lowSurrogate(v)));
+    } else {
+        out.append(QChar(ushort(codePoint)));
+    }
+}
+
+inline bool isMark(uint codePoint)
+{
+    const QChar::Category category = QChar::category(codePoint);
+    return category == QChar::Mark_NonSpacing
+        || category == QChar::Mark_SpacingCombining
+        || category == QChar::Mark_Enclosing;
+}
+
+// The Indic scripts write vowels as marks on the consonant, so removing them
+// would make different words match each other.
+inline bool isIndicScalar(uint codePoint)
+{
+    return codePoint >= 0x0900 && codePoint <= 0x0DFF;  // Devanagari..Sinhala
+}
 
 inline QString fold(const QString &text)
 {
-    const QString decomposed = text.normalized(QString::NormalizationForm_D);
+    const QList<uint> decomposed =
+        scalars(text.normalized(QString::NormalizationForm_D));
     QString out;
     out.reserve(decomposed.size());
-    for (const QChar ch : decomposed) {
-        switch (ch.category()) {
-        case QChar::Mark_NonSpacing:
-        case QChar::Mark_SpacingCombining:
-        case QChar::Mark_Enclosing:
+    for (const uint codePoint : decomposed) {
+        // Latin accents and Arabic harakat are optional decoration for
+        // matching; Indic vowel signs and viramas change the word.
+        if (isMark(codePoint) && !isIndicScalar(codePoint))
             continue;
-        default:
-            out.append(ch);
-        }
+        appendScalar(out, codePoint);
     }
     return out.toCaseFolded();
 }
@@ -32,16 +76,18 @@ inline QString fold(const QString &text)
 // The human-readable "type a few words, find it" policy shared by the quick
 // switcher and Settings search (QML calls AppController::foldForSearch) and
 // the saved-messages filter: the name fold above, with anything that is not a
-// letter or digit collapsed to one space, so punctuation never has to be
-// typed. Matching only: never use it for an identifier's routing or display.
+// letter, digit or meaningful Indic mark collapsed to one space, so
+// punctuation never has to be typed. Matching only: never use it for an
+// identifier's routing or display.
 inline QString foldForSearch(const QString &text)
 {
-    const QString folded = fold(text);
+    const QList<uint> folded = scalars(fold(text));
     QString out;
     out.reserve(folded.size());
-    for (const QChar ch : folded) {
-        if (ch.isLetterOrNumber()) {
-            out.append(ch);
+    for (const uint codePoint : folded) {
+        if (QChar::isLetterOrNumber(codePoint)
+            || (isMark(codePoint) && isIndicScalar(codePoint))) {
+            appendScalar(out, codePoint);
         } else if (!out.isEmpty() && !out.endsWith(QLatin1Char(' '))) {
             out.append(QLatin1Char(' '));
         }

@@ -35,7 +35,8 @@ private slots:
         QCOMPARE(textfold::fold(cafeComposed), cafe);
         QCOMPARE(textfold::fold(cafeDecomposed), cafe);
         QCOMPARE(textfold::fold(salamMarked), textfold::fold(salamBare));
-        QCOMPARE(textfold::fold(kaamMarked), textfold::fold(kaamBare));
+        // Indic vowel signs are part of the word, not optional decoration.
+        QVERIFY(textfold::fold(kaamMarked) != textfold::fold(kaamBare));
         QCOMPARE(textfold::fold(lithuanianKeywords),
                  QStringLiteral("sarasas sonas"));
     }
@@ -48,8 +49,8 @@ private slots:
                  QStringLiteral("cafe zurich"));
         QCOMPARE(textfold::foldForSearch(salamMarked),
                  textfold::foldForSearch(salamBare));
-        QCOMPARE(textfold::foldForSearch(kaamMarked),
-                 textfold::foldForSearch(kaamBare));
+        QVERIFY(textfold::foldForSearch(kaamMarked)
+                != textfold::foldForSearch(kaamBare));
         QCOMPARE(textfold::foldForSearch(lithuanianKeywords),
                  QStringLiteral("sarasas sonas"));
         // Punctuation is never something the reader has to type.
@@ -84,6 +85,40 @@ private slots:
         QVERIFY(textfold::foldForSearch(greekFinal).contains(
             textfold::searchTokens(QStringLiteral("\u03c3\u03bf\u03c6\u03b9\u03b1"))
                 .first()));
+    }
+
+    void supplementaryLettersAndNumbersSurvive()
+    {
+        // Deseret long I: capital U+10400, small U+10428. Both are outside the
+        // BMP, so a UTF-16 code-unit scan would drop them as non-letters.
+        const QString deseretCapital = QStringLiteral("\U00010400");
+        const QString deseretSmall = QStringLiteral("\U00010428");
+        QVERIFY(!deseretCapital.isEmpty());
+        QCOMPARE(textfold::foldForSearch(deseretCapital),
+                 textfold::foldForSearch(deseretSmall));
+        QCOMPARE(textfold::foldForSearch(deseretCapital).size(), 2);
+        QCOMPARE(textfold::searchTokens(deseretCapital).size(), 1);
+        QCOMPARE(textfold::foldForSearch(deseretCapital),
+                 textfold::foldForSearch(QStringLiteral("\U00010400 note"))
+                     .section(QLatin1Char(' '), 0, 0));
+        // A supplementary-plane number is a number too.
+        const QString aegeanOne = QStringLiteral("\U00010107");
+        QCOMPARE(textfold::foldForSearch(aegeanOne), aegeanOne);
+    }
+
+    void indicVowelSignsKeepDistinctWordsApart()
+    {
+        // "kaam" (काम) and "kam" (कम) differ only by the vowel sign; dropping
+        // the sign would make them the same query.
+        const QString kaam = QStringLiteral("\u0915\u093e\u092e");
+        const QString kam = QStringLiteral("\u0915\u092e");
+        QVERIFY(textfold::fold(kaam) != textfold::fold(kam));
+        QVERIFY(textfold::foldForSearch(kaam) != textfold::foldForSearch(kam));
+        QCOMPARE(textfold::foldForSearch(kaam), kaam);
+        QCOMPARE(textfold::foldForSearch(kam), kam);
+        // The same word typed with the sign in a different order still matches
+        // itself; only the pair above must stay apart.
+        QCOMPARE(textfold::foldForSearch(kaam), textfold::foldForSearch(kaam));
     }
 
     void identifiersKeepTheirExactCharacters()

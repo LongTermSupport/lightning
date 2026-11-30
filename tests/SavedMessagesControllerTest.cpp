@@ -611,6 +611,41 @@ private Q_SLOTS:
         QCOMPARE(saved.entries().size(), 0);
     }
 
+    void aSupplementaryLetterQueryMatchesOnlyItsRow()
+    {
+        SavedFakeClient client;
+        client.useOps = true;
+        SavedMessagesController saved;
+        saved.setClient(&client);
+        const QString room = QStringLiteral("!room:example.org");
+        Q_EMIT client.accountPrefRead(client.lastType, true,
+                                      savedList({savedRef(room, QStringLiteral("$1"), 9),
+                                                 savedRef(room, QStringLiteral("$2"), 8)}));
+        saved.resolveVisible();
+        // Deseret long I, outside the BMP: one row has it, one does not.
+        client.answer(QStringLiteral("$1"), client.opFor.value(QStringLiteral("$1")),
+                      QStringLiteral("\U00010400 note"));
+        client.answer(QStringLiteral("$2"), client.opFor.value(QStringLiteral("$2")),
+                      QStringLiteral("plain note"));
+
+        saved.setQuery(QStringLiteral("\U00010400"));
+        QCOMPARE(saved.entries().size(), 1);
+        QCOMPARE(saved.entries().first().toMap()
+                     .value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$1"));
+        // The same letter typed in its other case still finds it.
+        saved.setQuery(QStringLiteral("\U00010428"));
+        QCOMPARE(saved.entries().size(), 1);
+        QCOMPARE(saved.entries().first().toMap()
+                     .value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$1"));
+        saved.setQuery(QStringLiteral("plain"));
+        QCOMPARE(saved.entries().size(), 1);
+        QCOMPARE(saved.entries().first().toMap()
+                     .value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$2"));
+    }
+
     void anEditReplacesTheResolvedPreviewAndItsFilterMatch()
     {
         SavedFakeClient client;
