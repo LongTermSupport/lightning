@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QHash>
+#include <QList>
 #include <QObject>
 #include <QPointer>
 #include <QtQml/qqmlregistration.h>
@@ -221,6 +222,11 @@ private:
         QVariantList earlyRemoteCandidates;
     };
 
+    struct DeferredIncoming {
+        CallSignal signal;
+        quint64 accountGeneration = 0;
+    };
+
     void onCallSignal(const CallSignal &signal);
     void onCallSendFinished(quint64 opId, bool ok, const QString &category,
                             const QString &callId, const QString &eventId);
@@ -268,6 +274,8 @@ private:
     bool recentlyEnded(const QString &callId) const;
     void rememberEnded(const QString &callId);
     void beginSession(Session &session);
+    void deferIncoming(const CallSignal &signal);
+    void dispatchDeferredIncoming();
     void setEndReason(EndReason reason);
     void endSession(EndReason reason);
     void setState(State state);
@@ -291,6 +299,7 @@ private:
     QTimer m_turnWaitTimer;
     int m_mediaConnectionTimeoutMs = 30000;
     QStringList m_recentEnded;
+    QList<DeferredIncoming> m_deferredIncoming;
     QHash<quint64, QString> m_pendingOps;
     QList<quint64> m_pendingOpOrder;
     // Bounds busy auto-rejects per session, or any room member could make us

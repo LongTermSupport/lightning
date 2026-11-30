@@ -24,6 +24,7 @@ constexpr int kRecentNoticesCap = 32;
 // At most this many busy auto-rejects per session; further unsolicited
 // invites are dropped silently so a hostile sender cannot pump outbound sends.
 constexpr int kMaxBusyRejectsPerSession = 8;
+constexpr int kMaxDeferredIncoming = 8;
 constexpr int kMaxPendingOps = 64;
 constexpr qint64 kMediaProductionTimeoutMs = 15000;
 constexpr quint64 kNegotiateLifetimeMs = 60000;
@@ -960,6 +961,10 @@ void CallController::handleInvite(const CallSignal &signal)
 {
     if (signal.own)
         return;
+    if (m_endingSession) {
+        deferIncoming(signal);
+        return;
+    }
     if (recentlyEnded(signal.callId))
         return;
     // An ignored sender gets nothing from us, not even a reject: any outbound
@@ -1211,6 +1216,10 @@ void CallController::handleRtcNotification(const CallSignal &signal)
 {
     if (signal.own)
         return;
+    if (m_endingSession) {
+        deferIncoming(signal);
+        return;
+    }
     if (recentlyEnded(signal.eventId) || m_recentNotices.contains(signal.eventId))
         return;
     if (m_senderIgnoredCheck && m_senderIgnoredCheck(signal.sender))
@@ -1441,6 +1450,27 @@ void CallController::setEndReason(EndReason reason)
     Q_EMIT endReasonChanged();
 }
 
+void CallController::deferIncoming(const CallSignal &signal)
+{
+    if (m_deferredIncoming.size() >= kMaxDeferredIncoming)
+        return;
+    m_deferredIncoming.append({signal, m_accountGeneration});
+}
+
+void CallController::dispatchDeferredIncoming()
+{
+    const QList<DeferredIncoming> pending = m_deferredIncoming;
+    m_deferredIncoming.clear();
+    for (const DeferredIncoming &entry : pending) {
+        if (entry.accountGeneration != m_accountGeneration || m_endingSession)
+            continue;
+        if (entry.signal.kind == CallSignal::Kind::Invite)
+            handleInvite(entry.signal);
+        else if (entry.signal.kind == CallSignal::Kind::RtcNotification)
+            handleRtcNotification(entry.signal);
+    }
+}
+
 void CallController::endSession(EndReason reason)
 {
     if (!sessionLive())
@@ -1471,7 +1501,6 @@ void CallController::endSession(EndReason reason)
     setEndReason(reason);
     m_cameraOn = false;
     setState(State::Ended);
-    m_endingSession = false;
     Q_EMIT videoStateChanged();
     if (wasInbound)
         Q_EMIT incomingCallEnded(roomId, callId, static_cast<int>(reason),
@@ -1479,6 +1508,11 @@ void CallController::endSession(EndReason reason)
     Q_EMIT callEnded(accountGeneration, callGeneration, roomId, callId,
                      direction, static_cast<int>(reason), wasActive);
     qCInfo(lcCalls) << "call ended reason=" << static_cast<int>(reason);
+    m_endingSession = false;
+    if (!m_deferredIncoming.isEmpty()) {
+        QMetaObject::invokeMethod(
+            this, [this] { dispatchDeferredIncoming(); }, Qt::QueuedConnection);
+    }
 }
 
 void CallController::setState(State state)
