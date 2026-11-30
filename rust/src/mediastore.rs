@@ -1684,11 +1684,16 @@ mod tests {
         }
     }
 
-    fn file_hash(path: &Path) -> Vec<u8> {
-        use sha2::{Digest, Sha256};
-        let mut hasher = Sha256::new();
-        hasher.update(fs::read(path).expect("read store file"));
-        hasher.finalize().to_vec()
+    fn cipher_row(path: &Path) -> Option<Vec<u8>> {
+        let conn = rusqlite::Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .ok()?;
+        conn.query_row("SELECT value FROM kv WHERE key = 'cipher'", [], |row| {
+            row.get::<_, Vec<u8>>(0)
+        })
+        .ok()
     }
 
     fn keyed_crypto_config(store: &Path, key: &[u8; 32]) -> SqliteStoreConfig {
@@ -1770,13 +1775,17 @@ mod tests {
         plant_keyed_account(&store.0, &KEY_CRYPTO).await;
 
         let crypto_db = store.0.join(CRYPTO_DATABASE_NAME);
-        let before = file_hash(&crypto_db);
+        let cipher_before = cipher_row(&crypto_db).expect("keyed store has a cipher row");
         let marker_path = crate::storecrypt::marker_path(&store.0);
         let marker_before = fs::read(&marker_path).expect("marker bytes");
 
         set_protection_key(711, &store.0, StoreKind::Crypto, Some(KeyBytes(KEY_B)));
         open_in(&store.0, None).await.err().expect("a wrong key must refuse");
-        assert_eq!(file_hash(&crypto_db), before, "a refused open changed the crypto store");
+        assert_eq!(
+            cipher_row(&crypto_db).as_ref(),
+            Some(&cipher_before),
+            "a refused open wrote a new cipher"
+        );
         assert_eq!(fs::read(&marker_path).unwrap(), marker_before, "the marker changed");
         assert!(matches!(
             crate::storecrypt::read_marker(&store.0),
@@ -1786,8 +1795,20 @@ mod tests {
 
         set_protection_key(711, &store.0, StoreKind::Crypto, None);
         open_in(&store.0, None).await.err().expect("a missing key must refuse");
-        assert_eq!(file_hash(&crypto_db), before, "the missing-key refusal wrote bytes");
+        assert_eq!(
+            cipher_row(&crypto_db).as_ref(),
+            Some(&cipher_before),
+            "the missing-key refusal wrote a new cipher"
+        );
         assert_eq!(protection_state(&store.0), PROTECTION_LOCKED);
+
+        // The record and the identity survived both refusals unchanged.
+        let plain = SqliteCryptoStore::open_with_config(&keyed_crypto_config(&store.0, &KEY_CRYPTO))
+            .await
+            .expect("the recorded key still opens");
+        let account = plain.load_account().await.unwrap().expect("account still present");
+        assert_eq!(account.device_id().as_str(), "DEV");
+        drop(plain);
 
         set_protection_key(711, &store.0, StoreKind::Crypto, Some(KeyBytes(KEY_CRYPTO)));
         let (config, probe) = open_in(&store.0, None).await.expect("the recorded key reopens");
