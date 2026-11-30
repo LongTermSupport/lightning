@@ -2472,6 +2472,105 @@ private Q_SLOTS:
         QCOMPARE(client.fetches.size(), 1);
     }
 
+    void idleToCallKeepsActiveVisibleAndShedsHeavyPrefetch()
+    {
+        FakeClient client;
+        MediaBridge bridge;
+        bridge.setClient(&client);
+        constexpr qint64 mb = 1024 * 1024;
+        for (int i = 0; i < 5; ++i)
+            bridge.prefetchPlayable(QStringLiteral("$spec%1").arg(i), mb);
+        bridge.mediaSource(QStringLiteral("$active"), QStringLiteral("full"));
+        QCOMPARE(client.fetches.size(), 6);
+        QCOMPARE(bridge.inflightCountForTest(), 6);
+        const quint64 activeOp = client.fetches.last().opId;
+
+        bridge.setAdmissionLimits(6, 4, false);
+        QCOMPARE(client.cancels.size(), 2);
+        QVERIFY(!client.cancels.contains(activeOp));
+        QCOMPARE(bridge.inflightCountForTest(), 4);
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        bridge.saveAs(QStringLiteral("$save"),
+                      QUrl::fromLocalFile(dir.filePath(QStringLiteral("save.bin"))));
+        QCOMPARE(client.fetches.size(), 7);
+        QCOMPARE(client.fetches.last().key, QStringLiteral("$save"));
+        QCOMPARE(bridge.inflightCountForTest(), 5);
+    }
+
+    void idleToCallShedsHeavyPrefetchForVisibleMediaAndSave()
+    {
+        FakeClient client;
+        MediaBridge bridge;
+        bridge.setClient(&client);
+        constexpr qint64 mb = 1024 * 1024;
+        for (int i = 0; i < 5; ++i)
+            bridge.prefetchPlayable(QStringLiteral("$spec%1").arg(i), mb);
+        QCOMPARE(client.fetches.size(), 5);
+
+        bridge.setAdmissionLimits(6, 4, false);
+        QCOMPARE(client.cancels.size(), 2);
+        QCOMPARE(bridge.inflightCountForTest(), 3);
+
+        bridge.mediaSource(QStringLiteral("$visible"), QStringLiteral("full"));
+        QCOMPARE(client.fetches.size(), 6);
+        QCOMPARE(client.fetches.last().key, QStringLiteral("$visible"));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        bridge.saveAs(QStringLiteral("$save"),
+                      QUrl::fromLocalFile(dir.filePath(QStringLiteral("save.bin"))));
+        QCOMPARE(client.fetches.size(), 7);
+        QCOMPARE(client.fetches.last().key, QStringLiteral("$save"));
+        QCOMPARE(bridge.inflightCountForTest(), 5);
+    }
+
+    void idleToCallShedsThumbnailsForASave()
+    {
+        FakeClient client;
+        MediaBridge bridge;
+        bridge.setClient(&client);
+        for (int i = 0; i < 7; ++i)
+            bridge.mediaSource(QStringLiteral("$thumb%1").arg(i),
+                               QStringLiteral("thumb"));
+        QCOMPARE(client.fetches.size(), 7);
+        QCOMPARE(bridge.inflightCountForTest(), 7);
+
+        bridge.setAdmissionLimits(6, 4, false);
+        QCOMPARE(client.cancels.size(), 2);
+        QCOMPARE(bridge.inflightCountForTest(), 5);
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        bridge.saveAs(QStringLiteral("$save"),
+                      QUrl::fromLocalFile(dir.filePath(QStringLiteral("save.bin"))));
+        QCOMPARE(client.fetches.size(), 8);
+        QCOMPARE(client.fetches.last().key, QStringLiteral("$save"));
+        QCOMPARE(bridge.inflightCountForTest(), 6);
+    }
+
+    void automaticPosterWaitsBehindVisibleMedia()
+    {
+        FakeClient client;
+        MediaBridge bridge;
+        bridge.setClient(&client);
+        bridge.setAdmissionLimits(2, 2, false);
+        bridge.videoPosterSource(QStringLiteral("$video"), 2 * 1024 * 1024);
+        QCOMPARE(client.fetches.size(), 0);
+        QCOMPARE(bridge.queuedCountForTest(), 1);
+
+        bridge.mediaSource(QStringLiteral("$image"), QStringLiteral("full"));
+        QCOMPARE(client.fetches.size(), 1);
+        QCOMPARE(client.fetches.last().key, QStringLiteral("$image"));
+
+        bridge.playableSource(QStringLiteral("$video"));
+        QCOMPARE(client.fetches.size(), 2);
+        QCOMPARE(client.fetches.last().key, QStringLiteral("$video"));
+        QCOMPARE(client.fetches.last().timeoutClass, 1);
+        QCOMPARE(bridge.queuedCountForTest(), 0);
+    }
+
     void starvedSpeculativeEventuallyDispatches()
     {
         FakeClient client;

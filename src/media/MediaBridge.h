@@ -255,6 +255,7 @@ private:
     void pump();
     bool canDispatch(const Pending &request) const;
     static bool isInteractiveRequest(const Pending &request);
+    void shedOptionalInflight();
     bool alreadyPending(const QString &cacheKey) const;
     void promoteQueuedRequest(const QString &cacheKey, int priority,
                               int timeoutClass);

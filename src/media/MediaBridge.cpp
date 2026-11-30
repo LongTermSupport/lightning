@@ -1030,7 +1030,7 @@ QString MediaBridge::requestVideoPoster(const QString &mediaKey, double sizeByte
         return {};
     }
     m_posterWanted.insert(playableKey);
-    prefetchPlayable(mediaKey, sizeBytes, capBytes, false);
+    prefetchPlayable(mediaKey, sizeBytes, capBytes, true);
     if (!alreadyPending(playableKey) && !m_playableFiles.contains(playableKey)
         && !m_playableWriting.contains(playableKey))
         m_posterWanted.remove(playableKey);
@@ -1418,10 +1418,58 @@ void MediaBridge::setAdmissionLimits(int max, int heavy, bool prefetchAllowed)
     if (nextMax == m_maxConcurrent && nextHeavy == m_maxHeavyConcurrent
         && prefetchAllowed == m_prefetchAllowed)
         return;
+    const bool lowered = nextMax < m_maxConcurrent
+        || nextHeavy < m_maxHeavyConcurrent;
     m_maxConcurrent = nextMax;
     m_maxHeavyConcurrent = nextHeavy;
     m_prefetchAllowed = prefetchAllowed;
+    if (lowered)
+        shedOptionalInflight();
     pump();
+}
+
+void MediaBridge::shedOptionalInflight()
+{
+    const int totalLimit = qMax(0, m_maxConcurrent - kInteractiveReserve);
+    const int heavyLimit = qMax(0, m_maxHeavyConcurrent - kInteractiveReserve);
+    int total = 0;
+    int heavy = 0;
+    for (const Pending &p : m_inflight) {
+        if (isInteractiveRequest(p))
+            continue;
+        ++total;
+        if (p.priority >= 2)
+            ++heavy;
+    }
+    while (total > totalLimit || heavy > heavyLimit) {
+        quint64 victim = 0;
+        int victimPriority = -1;
+        for (auto it = m_inflight.constBegin(); it != m_inflight.constEnd();
+             ++it) {
+            const Pending &p = it.value();
+            if (isInteractiveRequest(p))
+                continue;
+            if (heavy > heavyLimit && p.priority < 2)
+                continue;
+            if (p.priority > victimPriority) {
+                victim = it.key();
+                victimPriority = p.priority;
+            }
+        }
+        if (!victim)
+            break;
+        const Pending request = m_inflight.value(victim);
+        m_inflight.remove(victim);
+        ++m_statCancelled;
+        qCDebug(lcMediaTrace, "policy shed %s opId=%llu",
+                qUtf8Printable(keyTag(request.cacheKey)),
+                static_cast<unsigned long long>(victim));
+        if (m_client)
+            m_client->cancelMediaFetch(victim);
+        --total;
+        if (request.priority >= 2)
+            --heavy;
+    }
 }
 
 int MediaBridge::heavyInflightCount() const
