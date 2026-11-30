@@ -215,7 +215,9 @@ impl Registry {
     }
 
     /// Validation, revision update and enqueue stay under the registry lock so
-    /// a last-view close cannot interleave between them.
+    /// a last-view close cannot interleave between them. Returns false only
+    /// for a retired/stale subscription; an unchanged current batch returns
+    /// true without emitting, so the stream keeps running.
     fn publish(
         &self,
         events: &EventQueueRef,
@@ -254,7 +256,7 @@ impl Registry {
             }
         }
         if !snapshot && added.is_empty() && removed.is_empty() {
-            return false;
+            return true;
         }
         sub.revision = sub.revision.saturating_add(1);
         let warnings: Vec<Value> = sub
@@ -658,6 +660,34 @@ mod tests {
         assert_eq!(registry.live_handlers(), 1);
         registry.sync_visible(&events, &[]);
         assert_eq!(registry.live_handlers(), 0);
+    }
+
+    #[tokio::test]
+    async fn harmless_update_keeps_the_stream_and_a_later_violation_arrives() {
+        let registry = Arc::new(Registry::new());
+        let events = queue();
+        let generation = registry.sync_visible(&events, &rooms(&["!room:example.org"]))[0].1;
+
+        drive_all(
+            registry.clone(),
+            events.clone(),
+            "!room:example.org",
+            generation,
+            vec![
+                vec![],
+                vec![change("@bob:example.org", IdentityState::Pinned)],
+                vec![change("@bob:example.org", IdentityState::PinViolation)],
+            ],
+        )
+        .await;
+
+        let events = take(&events);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["state"], "ready");
+        assert_eq!(events[0]["warnings"], serde_json::json!([]));
+        assert_eq!(events[1]["state"], "update");
+        assert_eq!(events[1]["added"][0]["user_id"], "@bob:example.org");
+        assert_eq!(events[1]["added"][0]["kind"], "pin_violation");
     }
 
     #[tokio::test]
