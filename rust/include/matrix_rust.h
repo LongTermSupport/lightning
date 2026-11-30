@@ -1300,6 +1300,12 @@ char *mx_rust_stickers_upload_to_user_pack(void *client,
  * either half — so a change takes effect at the next sign-in, not now. Takes
  * no client handle for that reason. */
 char *mx_rust_set_strict_device_trust(int enabled);
+/* The strict-trust policy this handle captured at construction, as JSON:
+ * strict/effective/source/configured_strict/pending_change/pending_reconnect,
+ * client_built, adopted, and the SDK sending/receiving strategies. No
+ * account, device, store or room identity is included. Free with
+ * mx_rust_free_cstring. */
+char *mx_rust_trust_policy(void *client);
 /* Whether media the user opens is kept between sessions: the SDK media
  * store (encrypted with the account's key; encrypted-room media only when
  * that key is in a secure keyring), plus plain kept files inside the

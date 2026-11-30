@@ -6696,8 +6696,10 @@ QString AppController::sessionDiagnosticsText() const
     r.buildType = QStringLiteral("release");
 #endif
 #ifdef ENABLE_RUST_SDK_BACKEND
-    if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get()))
+    if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get())) {
         r.rustSdkVersion = rust->rustBackendVersion();
+        matrix::app_diagnostics::applyHandleTrustPolicy(rust->trustPolicy(), r);
+    }
 #endif
 
     r.osProduct = QSysInfo::prettyProductName();
@@ -6717,6 +6719,10 @@ QString AppController::sessionDiagnosticsText() const
         for (const QString &uid : ids)
             r.accountHashes.append(hashIdentifier(uid));
         r.activeAccountHash = hashIdentifier(m_settings->activeAccountUserId());
+        if (r.strictTrustConfigured.isEmpty())
+            r.strictTrustConfigured =
+                m_settings->strictDeviceTrust() ? QStringLiteral("on")
+                                               : QStringLiteral("off");
         if (auto *secrets = m_settings->secretStore()) {
             r.secretStoreBackend = secrets->backendName();
             r.secretStoreSecure = secrets->isSecure();

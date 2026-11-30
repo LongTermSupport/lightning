@@ -341,6 +341,15 @@ QString RustSdkMatrixClient::rustBackendVersion() const
     return takeRustString(mx_rust_version());
 }
 
+QJsonObject RustSdkMatrixClient::trustPolicy() const
+{
+    if (!m_rustHandle)
+        return {};
+    const QString raw = takeRustString(mx_rust_trust_policy(m_rustHandle));
+    const QJsonDocument doc = QJsonDocument::fromJson(raw.toUtf8());
+    return doc.isObject() ? doc.object() : QJsonObject{};
+}
+
 bool RustSdkMatrixClient::rustSupportsE2ee() const
 {
     return mx_rust_supports_e2ee(m_rustHandle) != 0;

@@ -109,6 +109,16 @@ QString pendingSettings(const Report &report)
     return {};
 }
 
+QString pendingReconnect(const Report &report)
+{
+    if (report.strictTrustEffective.isEmpty()
+        || report.strictTrustConfigured.isEmpty())
+        return QStringLiteral("unknown");
+    return report.strictTrustEffective != report.strictTrustConfigured
+        ? QStringLiteral("yes")
+        : QStringLiteral("no");
+}
+
 }
 
 QByteArray newReportSalt()
@@ -157,6 +167,30 @@ QString redactSensitive(const QString &input)
     out.replace(recoveryKeyGroups(), kRedacted);
     out.replace(matrixUserId(), QStringLiteral("@<redacted>"));
     return redactLongOpaqueRuns(out);
+}
+
+void applyHandleTrustPolicy(const QJsonObject &policy, Report &report)
+{
+    if (policy.isEmpty())
+        return;
+    QString profile =
+        policy.value(QStringLiteral("source")).toString()
+                == QLatin1String("background_profile")
+            ? QStringLiteral("background")
+            : QStringLiteral("foreground");
+    if (policy.value(QStringLiteral("adopted")).toBool())
+        profile += QStringLiteral(" (adopted)");
+    report.adoptedProfile = profile;
+    report.strictTrustConfigured =
+        policy.value(QStringLiteral("configured_strict")).toBool()
+            ? QStringLiteral("on")
+            : QStringLiteral("off");
+    report.strictTrustEffective =
+        policy.value(QStringLiteral("client_built")).toBool()
+            ? (policy.value(QStringLiteral("strict")).toBool()
+                   ? QStringLiteral("on")
+                   : QStringLiteral("off"))
+            : QString();
 }
 
 QString renderReport(const Report &report)
@@ -209,6 +243,8 @@ QString renderReport(const Report &report)
     out += line(QStringLiteral("strict_trust_configured"),
                 knownOrUnknown(report.strictTrustConfigured));
     out += line(QStringLiteral("pending_settings"), pendingSettings(report));
+    out += line(QStringLiteral("strict_trust_pending_reconnect"),
+                pendingReconnect(report));
 
     QString nextStep;
     if (report.secretStoreState == QLatin1String("locked_or_unavailable")) {

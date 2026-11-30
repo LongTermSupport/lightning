@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QJsonObject>
 #include <QString>
 #include <QStringList>
 
@@ -58,6 +59,10 @@ struct Report {
     bool crossSigningAvailable = false;
     bool keyBackupUsable = false;
 };
+
+// Safe per-handle policy JSON from mx_rust_trust_policy. A handle that has no
+// built client reports its effective policy as unknown, never as strict-off.
+void applyHandleTrustPolicy(const QJsonObject &policy, Report &report);
 
 QString renderReport(const Report &report);
 

@@ -10,6 +10,7 @@
 #include "storage/AppDataPaths.h"
 
 #include <QHash>
+#include <QJsonObject>
 #include <QPointer>
 #include <QPair>
 #include <QSet>
@@ -82,6 +83,8 @@ public:
     QString rustBackendName() const;
     QString rustBackendStatus() const;
     QString rustBackendVersion() const;
+    // Safe build policy only: no account, device, store or room identity.
+    QJsonObject trustPolicy() const;
     bool    rustSupportsE2ee() const;
 
     void setStorePathOverride(const QString &absolutePath);
