@@ -4063,12 +4063,18 @@ void SfuCallController::onMediaKeySent(quint64 op, bool ok,
         if (!t.userId.isEmpty() && !t.deviceId.isEmpty())
             missed.insert(keyTargetDevice(t));
     }
-    // A result belongs to the membership instance this send addressed. Once a
-    // replacement owns the device, the older result must not touch it.
-    const auto currentInstance = [this, &send](const QString &device) {
+    // A result is authoritative only for the membership the SFU lists for
+    // that device now. The recipient map keeps the last *dispatched* send, so
+    // a refused replacement would otherwise leave the old instance current.
+    QHash<QString, QString> liveInstances;
+    if (thisCall) {
+        for (const KeyTarget &t : mediaKeyTargets())
+            liveInstances.insert(keyTargetDevice(t), keyTargetSession(t));
+    }
+    const auto currentInstance = [&liveInstances, &send](const QString &device) {
         const auto sent = send.instances.constFind(device);
         return sent != send.instances.cend()
-            && m_keyRecipients.value(device) == sent.value();
+            && liveInstances.value(device) == sent.value();
     };
     if (ok) {
         qCInfo(lcSfuCall) << "media key sent index=" << keyIndex

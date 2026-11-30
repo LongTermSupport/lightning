@@ -2392,6 +2392,50 @@ private Q_SLOTS:
                  "an obsolete instance's result disturbed the pending switch");
     }
 
+    void aRefusedReplacementResultCannotFeedThePendingKeySwitch()
+    {
+        KeyLaneCall c({ QStringLiteral("ADEV") });
+        c.call.setKeyTimingForTest(100, 0, 60000);
+        c.sfuJoin(QStringLiteral("ADEV"), QStringLiteral("PA_A1"));
+        c.call.startKeyLaneForTest();
+        const int first = c.newest();
+        QCOMPARE(c.client.keySends.size(), 1);
+
+        // A join-time replacement on the same SFU sid rotates to a key whose
+        // send to the new instance stays pending.
+        c.answerMembership(KeyLaneCall::memberFor(QStringLiteral("ADEV"), 2000));
+        QCOMPARE(c.client.keySends.size(), 2);
+        const KeyRecordingClient::KeySend oldSend = c.lastSend();
+        QCOMPARE(oldSend.devices, QStringList{ QStringLiteral("ADEV") });
+        QVERIFY(c.call.pendingKeySwitchMsForTest() > 0);
+
+        // The next instance's dispatch is refused, so the recipient map still
+        // remembers the previous instance.
+        c.client.refuseSends = true;
+        c.answerMembership(KeyLaneCall::memberFor(QStringLiteral("ADEV"), 3000));
+        QCOMPARE(c.client.keySends.size(), 2);
+        QCOMPARE(c.call.deliveredKeyIndexForTest(), -1);
+
+        // The refused-replacement instance's predecessor answers late; it is
+        // not the live instance and must not report delivery or start the
+        // pending switch.
+        c.client.answerKeySend(oldSend, true);
+        QCOMPARE(c.call.deliveredKeyIndexForTest(), -1);
+        QVERIFY2(c.call.pendingKeySwitchMsForTest() > 1000,
+                 "a refused replacement's stale result changed the switch");
+        QCOMPARE(c.adopted(), first);
+
+        // Once the backend accepts again, the replacement is still retryable
+        // and gets exactly one send.
+        c.client.refuseSends = false;
+        QVERIFY(QMetaObject::invokeMethod(&c.call, "reconcileKeyLane"));
+        QCOMPARE(c.client.keySends.size(), 3);
+        QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("ADEV") });
+        QCOMPARE(c.lastSend().index, oldSend.index);
+        c.client.answerKeySend(c.lastSend(), true);
+        QTRY_COMPARE_WITH_TIMEOUT(c.adopted(), oldSend.index, 3000);
+    }
+
     void aStableMemberIdChangeOnTheSameSidSendsTheKeyOnce()
     {
         KeyLaneCall c({ QStringLiteral("ALICEDEV") });
