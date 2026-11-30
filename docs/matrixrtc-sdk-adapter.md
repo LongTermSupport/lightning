@@ -173,25 +173,44 @@ before choosing the stable lane.
 
 ## Fixtures and acceptance probe
 
-These are the request/response shapes and assertions the upgrade card must run;
-the current card cannot execute them because the 0.20 dependency is not
-installed. They are fixtures, not executed results.
+These are the request/response shapes from the ruma-client-api 0.26.0 types
+used by matrix-sdk 0.20.0, and the assertions the later isolated fixture must
+run on that dependency. The current card is documentation-only and the 0.18
+dependency remains blocked, so nothing here is an executed result.
 
-Request extension (inside the existing sliding sync request body):
+The sliding sync position and poll timeout are query parameters, not body
+fields (`#[ruma_api(query)]` on `Request::pos` and `Request::timeout`; the
+timeout is encoded in milliseconds). A resumed request is therefore:
+
+```http
+POST /_matrix/client/unstable/org.matrix.simplified_msc3575/sync?pos=s1&timeout=30000
+```
+
+with the body (`Request::{conn_id,txn_id,lists,room_subscriptions,extensions}`;
+`set_presence` is omitted at its default):
 
 ```json
 {
-  "pos": "s1",
-  "timeout": 30000,
-  "lists": { "room-list": { "ranges": [[0, 19]], "timeline_limit": 1 } },
+  "conn_id": "room-list",
+  "lists": {
+    "room-list": {
+      "ranges": [[0, 19]],
+      "timeline_limit": 1
+    }
+  },
   "extensions": {
     "org.matrix.msc4354.sticky_events": {
-      "enabled": true,
-      "since": "sticky-token-0"
+      "enabled": true
     }
   }
 }
 ```
+
+`request::StickyEvents` in 0.26.0 has only `enabled`, `limit`, `lists` and
+`rooms`; it has no continuation token, and `response::StickyEvents` has no
+`next_batch`. Omitting `lists` and `rooms` enables the extension for all lists,
+which is what `RoomListService` does. The position token (`Request::pos` and
+`Response::pos`) is the only resume point.
 
 Response extension with one encrypted membership:
 
@@ -200,7 +219,6 @@ Response extension with one encrypted membership:
   "pos": "s2",
   "extensions": {
     "org.matrix.msc4354.sticky_events": {
-      "next_batch": "sticky-token-1",
       "rooms": {
         "!call:example.test": {
           "events": [
@@ -226,6 +244,13 @@ Response extension with one encrypted membership:
   }
 }
 ```
+
+The later isolated fixture must prove typed serialization and deserialization
+through these exact 0.26.0 types, normal SDK decryption/encryption (no custom
+crypto), and position/reconnect behavior: an initial request with `pos: None`
+receives the live set, a resumed request carries the previous `Response::pos`,
+and a session restart without `pos` receives the still-live set again without
+creating duplicates.
 
 Decrypted content that the SDK must yield (the event type is carried inside the
 ciphertext; the envelope above is `m.room.encrypted`):
