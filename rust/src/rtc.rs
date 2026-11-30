@@ -1700,9 +1700,11 @@ enum MembershipWrite {
 struct MembershipOperation {
     latest: u64,
     fresh_pending: bool,
-    /// The local time at which a fresh instance was accepted. A refresh that
-    /// still sees the pre-repair event in the SDK must not go back below it.
-    fresh_floor_ms: Option<u64>,
+    /// The event id of the accepted fresh write and its exact server-assigned
+    /// origin timestamp. A refresh that still sees the pre-repair event uses
+    /// this identity, never a local clock reading.
+    fresh_event_id: Option<String>,
+    fresh_origin_ms: Option<u64>,
 }
 
 /// The newest publish/retract operation per (room, state key).
@@ -1745,6 +1747,7 @@ impl MembershipOperations {
         true
     }
 
+    #[cfg(test)]
     fn fresh_pending(&self, key: &str) -> bool {
         self.latest.get(key).is_some_and(|latest| latest.fresh_pending)
     }
@@ -1753,26 +1756,44 @@ impl MembershipOperations {
         self.latest.contains_key(key)
     }
 
-    fn note_fresh_instance(
-        &mut self, key: &str, operation: u64, accepted_ms: u64,
+    fn note_fresh_write(
+        &mut self, key: &str, operation: u64, event_id: &str,
+        origin_ms: Option<u64>,
     ) -> bool {
         let Some(latest) = self.latest.get_mut(key) else { return false };
         if latest.latest != operation { return false; }
-        latest.fresh_floor_ms = Some(
-            latest.fresh_floor_ms.map_or(accepted_ms, |old| old.max(accepted_ms)),
-        );
+        latest.fresh_event_id = Some(event_id.to_owned());
+        latest.fresh_origin_ms = origin_ms;
         true
     }
 
-    fn clear_instance_floor(&mut self, key: &str, operation: u64) -> bool {
+    fn note_fresh_origin(
+        &mut self, key: &str, operation: u64, origin_ms: u64,
+    ) -> bool {
         let Some(latest) = self.latest.get_mut(key) else { return false };
         if latest.latest != operation { return false; }
-        latest.fresh_floor_ms = None;
+        latest.fresh_origin_ms = Some(origin_ms);
         true
     }
 
+    fn clear_fresh_identity(&mut self, key: &str, operation: u64) -> bool {
+        let Some(latest) = self.latest.get_mut(key) else { return false };
+        if latest.latest != operation { return false; }
+        latest.fresh_event_id = None;
+        latest.fresh_origin_ms = None;
+        true
+    }
+
+    fn fresh_identity(&self, key: &str) -> (Option<String>, Option<u64>) {
+        match self.latest.get(key) {
+            Some(latest) => (latest.fresh_event_id.clone(), latest.fresh_origin_ms),
+            None => (None, None),
+        }
+    }
+
+    #[cfg(test)]
     fn fresh_instance_floor(&self, key: &str) -> Option<u64> {
-        self.latest.get(key).and_then(|latest| latest.fresh_floor_ms)
+        self.latest.get(key).and_then(|latest| latest.fresh_origin_ms)
     }
 }
 
@@ -1786,21 +1807,39 @@ fn accept_membership_operation(
         .unwrap_or(false)
 }
 
-fn note_fresh_membership_instance(
+fn note_fresh_membership_write(
     operations: &Mutex<MembershipOperations>, key: &str, operation: u64,
-    accepted_ms: u64,
+    event_id: &str, origin_ms: Option<u64>,
 ) {
     if let Ok(mut map) = operations.lock() {
-        map.note_fresh_instance(key, operation, accepted_ms);
+        map.note_fresh_write(key, operation, event_id, origin_ms);
     }
 }
 
-fn clear_membership_instance_floor(
+fn note_fresh_membership_origin(
+    operations: &Mutex<MembershipOperations>, key: &str, operation: u64,
+    origin_ms: u64,
+) {
+    if let Ok(mut map) = operations.lock() {
+        map.note_fresh_origin(key, operation, origin_ms);
+    }
+}
+
+fn clear_membership_fresh_identity(
     operations: &Mutex<MembershipOperations>, key: &str, operation: u64,
 ) {
     if let Ok(mut map) = operations.lock() {
-        map.clear_instance_floor(key, operation);
+        map.clear_fresh_identity(key, operation);
     }
+}
+
+fn membership_fresh_identity(
+    operations: &Mutex<MembershipOperations>, key: &str,
+) -> (Option<String>, Option<u64>) {
+    operations
+        .lock()
+        .map(|map| map.fresh_identity(key))
+        .unwrap_or((None, None))
 }
 
 fn membership_operation_current(
@@ -1818,10 +1857,31 @@ fn enqueue_membership_result(
     key: &str,
     operation: u64,
     value: serde_json::Value,
+    cancelled: serde_json::Value,
 ) {
     let Ok(mut map) = operations.lock() else { return };
-    if !map.settle(key, operation) { return; }
-    enqueue(events, value);
+    if map.settle(key, operation) {
+        enqueue(events, value);
+    } else {
+        enqueue(events, cancelled);
+    }
+}
+
+fn cancelled_publish_event(
+    lifecycle: u64, room_id: &str, op_id: u64,
+) -> serde_json::Value {
+    membership_published_event(
+        lifecycle, room_id, op_id, false, "cancelled", "", "", "", false)
+}
+
+fn cancelled_retract_event(
+    lifecycle: u64, room_id: &str, op_id: u64,
+) -> serde_json::Value {
+    json!({
+        "type": "rtc_membership_retracted", "op_id": op_id,
+        "lifecycle": lifecycle, "room_id": room_id, "ok": false,
+        "category": "cancelled",
+    })
 }
 
 fn membership_publish_key(room_id: &str, state_key: &str) -> String {
@@ -2117,11 +2177,44 @@ pub(crate) fn publish_membership(
         })
     };
 
+    let room_version = room
+        .clone_info()
+        .room_version()
+        .map(|v| v.to_string())
+        .unwrap_or_default();
+    let state_key = membership_state_key(&user_id, &device_id, &room_version);
+    let publish_key =
+        membership_publish_key(room.room_id().as_str(), &state_key);
+
+    // Admission runs on the dispatching thread, before the worker exists, so
+    // op ids are ordered the way C++ submitted them even if the runtime starts
+    // the workers in a different order.
+    let lifecycle = bridge.timelines.lifecycle();
+    let published_before = membership_published_in_this_process(&publish_key);
+    let write_seen = bridge
+        .rtc_membership_operations
+        .lock()
+        .map(|map| map.seen(&publish_key))
+        .unwrap_or(false);
+    let write = if fresh_session {
+        MembershipWrite::Fresh
+    } else if published_before || write_seen {
+        MembershipWrite::Refresh
+    } else {
+        MembershipWrite::Join
+    };
+    if !accept_membership_operation(
+        &bridge.rtc_membership_operations, &publish_key, op_id, write)
+    {
+        enqueue(&bridge.events,
+                cancelled_publish_event(lifecycle, &room_id, op_id));
+        return Ok(());
+    }
+
     let delays = Arc::clone(&bridge.rtc_membership_delays);
     let operations = Arc::clone(&bridge.rtc_membership_operations);
     let events = Arc::clone(&bridge.events);
     let timelines = Arc::clone(&bridge.timelines);
-    let lifecycle = timelines.lifecycle();
 
     bridge.spawn_room_action(async move {
         if !timelines.lifecycle_current(lifecycle) { return; }
@@ -2130,40 +2223,15 @@ pub(crate) fn publish_membership(
         } else {
             FocusSelection::OldestMembership
         };
-        let room_version = room
-            .clone_info()
-            .room_version()
-            .map(|v| v.to_string())
-            .unwrap_or_default();
-        let state_key =
-            membership_state_key(&user_id, &device_id, &room_version);
 
-        let publish_key =
-            membership_publish_key(room.room_id().as_str(), &state_key);
-        let published_before = membership_published_in_this_process(&publish_key);
-        let write_seen = operations
-            .lock()
-            .map(|map| map.seen(&publish_key))
-            .unwrap_or(false);
-        let write = if fresh_session {
-            MembershipWrite::Fresh
-        } else if published_before || write_seen {
-            MembershipWrite::Refresh
-        } else {
-            MembershipWrite::Join
-        };
-        if !accept_membership_operation(&operations, &publish_key, op_id, write)
-        {
-            enqueue(&events, membership_published_event(
-                lifecycle, &room_id, op_id, false, "cancelled",
-                "", "", "", false));
-            return;
-        }
         let mut registry = delays.lock().await;
+        if !timelines.lifecycle_current(lifecycle) { return; }
+        let is_refresh = membership_published_in_this_process(&publish_key);
         if !membership_operation_current(&operations, &publish_key, op_id) {
+            enqueue(&events,
+                    cancelled_publish_event(lifecycle, &room_id, op_id));
             return;
         }
-        let is_refresh = membership_published_in_this_process(&publish_key);
         let previous_delay = registry
             .delays
             .get(&publish_key)
@@ -2178,26 +2246,59 @@ pub(crate) fn publish_membership(
                 enqueue_membership_result(&operations, &events, &publish_key,
                     op_id, membership_published_event(
                         lifecycle, &room_id, op_id, false, &category,
-                        "", &previous_delay, "", indeterminate));
+                        "", &previous_delay, "", indeterminate),
+                    cancelled_publish_event(lifecycle, &room_id, op_id));
                 return;
             }
         };
         if reusable_delay.is_empty() { registry.delays.remove(&publish_key); }
-        let existing_created_ts = if is_refresh && !fresh_session {
-            read_own_created_ts(&room, &state_key).await
+
+        let existing_state = if is_refresh && !fresh_session {
+            read_own_membership_state(&room, &state_key).await
         } else {
             None
         };
-        let fresh_floor_ms = if is_refresh && !fresh_session {
-            operations
-                .lock()
-                .ok()
-                .and_then(|map| map.fresh_instance_floor(&publish_key))
+        let (fresh_event_id, mut fresh_origin) = if is_refresh && !fresh_session {
+            membership_fresh_identity(&operations, &publish_key)
         } else {
-            None
+            (None, None)
         };
+        if let Some(fresh_id) = fresh_event_id.as_deref() {
+            let caught_up = existing_state
+                .as_ref()
+                .and_then(|state| state.event_id.as_deref()) == Some(fresh_id);
+            if caught_up {
+                if fresh_origin.is_none() {
+                    fresh_origin = existing_state
+                        .as_ref()
+                        .and_then(|state| state.created_ts);
+                    if let Some(origin) = fresh_origin {
+                        note_fresh_membership_origin(
+                            &operations, &publish_key, op_id, origin);
+                    }
+                }
+            } else if fresh_origin.is_none() {
+                fresh_origin = fetch_event_origin_ts_ms(&room, fresh_id).await;
+                if let Some(origin) = fresh_origin {
+                    note_fresh_membership_origin(
+                        &operations, &publish_key, op_id, origin);
+                } else {
+                    // The accepted fresh event is not in the local state and
+                    // the server did not answer: writing the stale echo would
+                    // restore the identity the repair replaced.
+                    if !timelines.lifecycle_current(lifecycle) { return; }
+                    enqueue_membership_result(
+                        &operations, &events, &publish_key, op_id,
+                        cancelled_publish_event(lifecycle, &room_id, op_id),
+                        cancelled_publish_event(lifecycle, &room_id, op_id));
+                    return;
+                }
+            }
+        }
+        let existing_created_ts =
+            existing_state.as_ref().and_then(|state| state.created_ts);
         let created_ts = refresh_created_ts(
-            is_refresh, fresh_session, existing_created_ts, fresh_floor_ms);
+            is_refresh, fresh_session, existing_created_ts, fresh_origin);
         let focus = focus.map(|transport| LivekitTransport {
             service_url: transport.service_url.clone(),
             alias: transport
@@ -2219,7 +2320,10 @@ pub(crate) fn publish_membership(
             &device_id, &user_id, focus.as_ref(), selection, intent, created_ts,
             expires_ms);
 
+        if !timelines.lifecycle_current(lifecycle) { return; }
         if !membership_operation_current(&operations, &publish_key, op_id) {
+            enqueue(&events,
+                    cancelled_publish_event(lifecycle, &room_id, op_id));
             return;
         }
         let result = tokio::time::timeout(
@@ -2243,19 +2347,24 @@ pub(crate) fn publish_membership(
             Err(_) => (false, "network".to_owned(), String::new()),
         };
 
+        let fresh_origin = if fresh_session && !event_id.is_empty() {
+            let origin = fetch_event_origin_ts_ms(&room, &event_id).await;
+            note_fresh_membership_write(
+                &operations, &publish_key, op_id, &event_id, origin);
+            origin
+        } else {
+            None
+        };
+
         if ok {
             mark_membership_published(&user_id, &publish_key);
         }
-        if !event_id.is_empty() {
-            if fresh_session {
-                note_fresh_membership_instance(
-                    &operations, &publish_key, op_id, accepted_ms);
-            } else if !is_refresh {
-                clear_membership_instance_floor(
-                    &operations, &publish_key, op_id);
-            }
+        if !fresh_session && !is_refresh && !event_id.is_empty() {
+            clear_membership_fresh_identity(&operations, &publish_key, op_id);
         }
         if !membership_operation_current(&operations, &publish_key, op_id) {
+            enqueue(&events,
+                    cancelled_publish_event(lifecycle, &room_id, op_id));
             return;
         }
 
@@ -2315,23 +2424,28 @@ pub(crate) fn publish_membership(
                     delayed_category = "delayed_unsupported".to_owned();
                 }
             }
-            let short = own_membership_content_with_mode(
-                &device_id, &user_id, focus.as_ref(), selection, intent, created_ts,
-                fallback_expires_ms(created_ts, now_ms()));
-            let retry = tokio::time::timeout(
-                DISCOVERY_TIMEOUT,
-                room.send_state_event_raw(EV_MEMBER_LEGACY, &state_key, short),
-            )
-            .await;
-            match retry {
-                Ok(Ok(response)) => event_id = response.event_id.to_string(),
-                Ok(Err(err)) => {
-                    ok = false;
-                    category = classify_room_error(&err.to_string()).to_owned();
-                }
-                Err(_) => {
-                    ok = false;
-                    category = "network".to_owned();
+            let fallback_identity =
+                fallback_created_ts(fresh_session, fresh_origin, created_ts);
+            if !fresh_session || fallback_identity.is_some() {
+                let short = own_membership_content_with_mode(
+                    &device_id, &user_id, focus.as_ref(), selection, intent,
+                    fallback_identity,
+                    fallback_expires_ms(fallback_identity, now_ms()));
+                let retry = tokio::time::timeout(
+                    DISCOVERY_TIMEOUT,
+                    room.send_state_event_raw(EV_MEMBER_LEGACY, &state_key, short),
+                )
+                .await;
+                match retry {
+                    Ok(Ok(response)) => event_id = response.event_id.to_string(),
+                    Ok(Err(err)) => {
+                        ok = false;
+                        category = classify_room_error(&err.to_string()).to_owned();
+                    }
+                    Err(_) => {
+                        ok = false;
+                        category = "network".to_owned();
+                    }
                 }
             }
         }
@@ -2343,23 +2457,46 @@ pub(crate) fn publish_membership(
         enqueue_membership_result(&operations, &events, &publish_key, op_id,
             membership_published_event(
                 lifecycle, &room_id, op_id, ok, &category, &event_id,
-                &delay_id, &delayed_category, indeterminate));
+                &delay_id, &delayed_category, indeterminate),
+            cancelled_publish_event(lifecycle, &room_id, op_id));
     });
     Ok(())
 }
 
-async fn read_own_created_ts(room: &Room, state_key: &str) -> Option<u64> {
+async fn read_own_membership_state(room: &Room, state_key: &str)
+    -> Option<OwnMembershipState>
+{
     let raw = room
         .get_state_event(StateEventType::from(EV_MEMBER_LEGACY), state_key)
         .await
         .ok()
         .flatten()?;
     let value = raw_state_json(&raw)?;
-    inheritable_created_ts(
-        value.get("content")?,
-        value.get("origin_server_ts").and_then(|v| v.as_u64()),
-        now_ms(),
-    )
+    Some(OwnMembershipState {
+        event_id: value
+            .get("event_id")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned),
+        created_ts: inheritable_created_ts(
+            value.get("content")?,
+            value.get("origin_server_ts").and_then(|v| v.as_u64()),
+            now_ms(),
+        ),
+    })
+}
+
+async fn fetch_event_origin_ts_ms(room: &Room, event_id: &str) -> Option<u64> {
+    let event_id = EventId::parse(event_id).ok()?;
+    match tokio::time::timeout(DISCOVERY_TIMEOUT, room.event(&event_id, None)).await {
+        Ok(Ok(event)) => event.timestamp.map(|ts| u64::from(ts.get())),
+        _ => None,
+    }
+}
+
+fn fallback_created_ts(
+    fresh_session: bool, fresh_origin: Option<u64>, ordinary: Option<u64>,
+) -> Option<u64> {
+    if fresh_session { fresh_origin } else { ordinary }
 }
 
 fn inheritable_created_ts(
@@ -2544,40 +2681,40 @@ pub(crate) fn retract_membership(
         .ok_or_else(|| "no session".to_owned())?
         .to_string();
 
+    let room_version = room
+        .clone_info()
+        .room_version()
+        .map(|v| v.to_string())
+        .unwrap_or_default();
+    let state_key = membership_state_key(&user_id, &device_id, &room_version);
+    let publish_key =
+        membership_publish_key(room.room_id().as_str(), &state_key);
+
+    let lifecycle = bridge.timelines.lifecycle();
+    if !accept_membership_operation(
+        &bridge.rtc_membership_operations, &publish_key, op_id,
+        MembershipWrite::Leave)
+    {
+        enqueue(&bridge.events,
+                cancelled_retract_event(lifecycle, &room_id, op_id));
+        return Ok(());
+    }
+
     let delays = Arc::clone(&bridge.rtc_membership_delays);
     let operations = Arc::clone(&bridge.rtc_membership_operations);
     let events = Arc::clone(&bridge.events);
     let timelines = Arc::clone(&bridge.timelines);
-    let lifecycle = timelines.lifecycle();
 
     bridge.spawn_room_action(async move {
-        let room_version = room
-            .clone_info()
-            .room_version()
-            .map(|v| v.to_string())
-            .unwrap_or_default();
-        let state_key =
-            membership_state_key(&user_id, &device_id, &room_version);
-
-        let publish_key = membership_publish_key(room.room_id().as_str(), &state_key);
-        if !accept_membership_operation(
-            &operations, &publish_key, op_id, MembershipWrite::Leave)
-        {
-            enqueue(&events, json!({
-                "type": "rtc_membership_retracted", "op_id": op_id,
-                "lifecycle": lifecycle, "room_id": room_id, "ok": false,
-                "category": "cancelled",
-            }));
-            return;
-        }
         let mut registry = delays.lock().await;
         if !membership_operation_current(&operations, &publish_key, op_id) {
+            enqueue(&events,
+                    cancelled_retract_event(lifecycle, &room_id, op_id));
             return;
         }
         let delays = &mut registry.delays;
 
-        forget_membership_published(&membership_publish_key(
-            room.room_id().as_str(), &state_key));
+        forget_membership_published(&publish_key);
 
         let result = tokio::time::timeout(
             DISCOVERY_TIMEOUT,
@@ -2604,9 +2741,10 @@ pub(crate) fn retract_membership(
             Err(_) => (false, "network".to_owned()),
         };
         if ok {
-            clear_membership_instance_floor(&operations, &publish_key, op_id);
+            clear_membership_fresh_identity(&operations, &publish_key, op_id);
         }
-        enqueue_membership_result(&operations, &events, &publish_key, op_id,
+        enqueue_membership_result(
+            &operations, &events, &publish_key, op_id,
             json!({
                 "type": "rtc_membership_retracted",
                 "op_id": op_id,
@@ -2614,7 +2752,8 @@ pub(crate) fn retract_membership(
                 "room_id": room_id,
                 "ok": ok,
                 "category": category,
-            }));
+            }),
+            cancelled_retract_event(lifecycle, &room_id, op_id));
     });
     Ok(())
 }
@@ -3867,7 +4006,7 @@ mod tests {
     }
 
     #[test]
-    fn a_superseded_completion_is_not_enqueued() {
+    fn a_superseded_operation_settles_once_as_cancelled_with_its_id() {
         let operations = Mutex::new(MembershipOperations::default());
         let events = Arc::new(Mutex::new(VecDeque::new()));
         let key = "room\u{1f}device";
@@ -3876,17 +4015,59 @@ mod tests {
         assert!(accept_membership_operation(
             &operations, key, 52, MembershipWrite::Fresh));
 
-        enqueue_membership_result(&operations, &events, key, 51,
-                                  json!({ "op_id": 51 }));
-        assert!(
-            events.lock().unwrap().is_empty(),
-            "the delayed completion of the superseded refresh was delivered \
-             after the fresh repair had been admitted"
-        );
+        enqueue_membership_result(
+            &operations, &events, key, 51,
+            membership_published_event(
+                9, "!r:x", 51, true, "", "$old", "", "", false),
+            cancelled_publish_event(9, "!r:x", 51));
+        {
+            let queued = events.lock().unwrap();
+            assert_eq!(queued.len(), 1,
+                       "the superseded operation produced no terminal");
+            let event: serde_json::Value =
+                serde_json::from_str(queued.front().unwrap()).unwrap();
+            assert_eq!(event["op_id"], json!(51));
+            assert_eq!(event["category"], json!("cancelled"));
+            assert_eq!(event["ok"], json!(false));
+        }
 
-        enqueue_membership_result(&operations, &events, key, 52,
-                                  json!({ "op_id": 52 }));
-        assert_eq!(events.lock().unwrap().len(), 1);
+        enqueue_membership_result(
+            &operations, &events, key, 52,
+            membership_published_event(
+                9, "!r:x", 52, true, "", "$new", "", "", false),
+            cancelled_publish_event(9, "!r:x", 52));
+        {
+            let queued = events.lock().unwrap();
+            assert_eq!(queued.len(), 2);
+            let event: serde_json::Value =
+                serde_json::from_str(queued.back().unwrap()).unwrap();
+            assert_eq!(event["op_id"], json!(52));
+            assert_eq!(event["ok"], json!(true));
+            assert_eq!(event["event_id"], json!("$new"));
+        }
+    }
+
+    #[test]
+    fn a_superseded_retraction_settles_once_as_cancelled() {
+        let operations = Mutex::new(MembershipOperations::default());
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let key = "room\u{1f}device";
+        assert!(accept_membership_operation(
+            &operations, key, 95, MembershipWrite::Leave));
+        assert!(accept_membership_operation(
+            &operations, key, 96, MembershipWrite::Join));
+
+        enqueue_membership_result(
+            &operations, &events, key, 95,
+            json!({ "type": "rtc_membership_retracted", "op_id": 95,
+                    "ok": true, "category": "" }),
+            cancelled_retract_event(9, "!r:x", 95));
+        let queued = events.lock().unwrap();
+        assert_eq!(queued.len(), 1);
+        let event: serde_json::Value =
+            serde_json::from_str(queued.front().unwrap()).unwrap();
+        assert_eq!(event["op_id"], json!(95));
+        assert_eq!(event["category"], json!("cancelled"));
     }
 
     #[test]
@@ -3920,8 +4101,10 @@ mod tests {
             &operations, key, 66, MembershipWrite::Fresh));
         assert!(!accept_membership_operation(
             &operations, key, 67, MembershipWrite::Refresh));
-        enqueue_membership_result(&operations, &events, key, 66,
-                                  json!({ "op_id": 66 }));
+        enqueue_membership_result(
+            &operations, &events, key, 66,
+            json!({ "op_id": 66, "ok": true }),
+            cancelled_publish_event(9, "!r:x", 66));
         assert_eq!(
             events.lock().unwrap().len(), 1,
             "the refused refresh swallowed the accepted repair's completion"
@@ -3944,7 +4127,7 @@ mod tests {
         let mut operations = MembershipOperations::default();
         let key = "room\u{1f}device";
         assert!(operations.accept(key, 71, MembershipWrite::Fresh));
-        assert!(operations.note_fresh_instance(key, 71, 5_000));
+        assert!(operations.note_fresh_write(key, 71, "$fresh", Some(5_000)));
         assert!(operations.settle(key, 71));
 
         assert!(operations.accept(key, 72, MembershipWrite::Refresh));
@@ -3964,6 +4147,124 @@ mod tests {
             refresh_created_ts(true, false, Some(111), None),
             Some(111),
             "a normal refresh without a repair still keeps the join time"
+        );
+    }
+
+    #[test]
+    fn a_server_assigned_identity_survives_stale_echo_fallback_and_skew() {
+        let key = "room\u{1f}device";
+        let server_identity = 7_000_u64;
+        let local_now = 90_000_u64;
+        let old_echo = Some(111_u64);
+        let mut operations = MembershipOperations::default();
+        assert!(operations.accept(key, 81, MembershipWrite::Fresh));
+        assert!(operations.note_fresh_write(
+            key, 81, "$fresh", Some(server_identity)));
+        assert!(operations.settle(key, 81));
+        assert!(operations.accept(key, 82, MembershipWrite::Refresh));
+
+        let created = refresh_created_ts(
+            true, false, old_echo, operations.fresh_instance_floor(key));
+        assert_eq!(
+            created,
+            Some(server_identity),
+            "a local clock reading replaced the server-assigned identity"
+        );
+
+        let fallback = fallback_created_ts(true, Some(server_identity), created);
+        assert_eq!(fallback, Some(server_identity));
+        assert_eq!(
+            fallback_created_ts(true, None, Some(111)),
+            None,
+            "a fresh fallback without the exact server identity must not \
+             rewrite the membership under a new instance"
+        );
+
+        let refreshes = [
+            own_membership_content_with_mode(
+                "DEVICE", "@a:x", None, FocusSelection::OldestMembership,
+                "audio", created,
+                expires_for_refresh(MEMBERSHIP_EXPIRY_MS, created, local_now)),
+            own_membership_content_with_mode(
+                "DEVICE", "@a:x", None, FocusSelection::OldestMembership,
+                "audio", fallback,
+                fallback_expires_ms(fallback, local_now)),
+            own_membership_content_with_mode(
+                "DEVICE", "@a:x", None, FocusSelection::OldestMembership,
+                "audio", refresh_created_ts(
+                    true, false, Some(server_identity), Some(server_identity)),
+                expires_for_refresh(MEMBERSHIP_EXPIRY_MS, Some(server_identity),
+                                    local_now)),
+        ];
+        for wire in refreshes {
+            let member = parse_session_membership(&wire, "@a:x", local_now)
+                .expect("valid");
+            assert_eq!(
+                member.created_ts, server_identity,
+                "the wire identity changed across fresh/fallback/refresh"
+            );
+        }
+    }
+
+    #[test]
+    fn fresh_then_refresh_dispatched_before_either_worker_polls_stays_fresh() {
+        let mut operations = MembershipOperations::default();
+        let key = "room\u{1f}device";
+        assert!(operations.accept(key, 91, MembershipWrite::Fresh));
+        assert!(
+            !operations.accept(key, 92, MembershipWrite::Refresh),
+            "the refresh was admitted only because the fresh worker had not \
+             polled yet, so the repair intent was lost"
+        );
+        assert!(operations.is_current(key, 91));
+        assert!(operations.fresh_pending(key));
+    }
+
+    #[test]
+    fn admission_happens_before_the_worker_is_spawned() {
+        let src = include_str!("rtc.rs");
+        for (name, next) in [
+            ("pub(crate) fn publish_membership(",
+             "\nasync fn read_own_membership_state("),
+            ("pub(crate) fn retract_membership(",
+             "\nfn update_delayed("),
+        ] {
+            let start = src.find(name).expect("the operation fn");
+            let body = &src[start..];
+            let end = body.find(next).expect("the next fn");
+            let body = &body[..end];
+            let accept = body
+                .find("accept_membership_operation(")
+                .expect("admission");
+            let spawn = body.find("spawn_room_action(").expect("worker spawn");
+            assert!(
+                accept < spawn,
+                "{name} defers admission into a worker, so a later op can \
+                 win the dispatch race"
+            );
+        }
+    }
+
+    #[test]
+    fn a_stale_publish_generation_is_filtered_before_its_terminal() {
+        let src = include_str!("rtc.rs");
+        let start = src
+            .find("pub(crate) fn publish_membership(")
+            .expect("publish fn");
+        let body = &src[start..];
+        let end = body
+            .find("\nasync fn read_own_membership_state(")
+            .expect("next fn");
+        let body = &body[..end];
+        let terminal = body
+            .rfind("enqueue_membership_result(")
+            .expect("the final terminal");
+        let lifecycle = body[..terminal]
+            .rfind("lifecycle_current")
+            .expect("a stale-generation guard");
+        assert!(
+            lifecycle < terminal,
+            "a stale generation would settle the operation in a newer session"
         );
     }
 
