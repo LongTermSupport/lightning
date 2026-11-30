@@ -210,6 +210,11 @@ public:
         Q_UNUSED(reason);
         return ++opCounter;
     }
+    QString takeCallSessionDescription(const QString &eventId) override
+    {
+        Q_UNUSED(eventId);
+        return QStringLiteral("v=0 sdp");
+    }
     void finishLastSend(bool ok, const QString &category)
     {
         Q_EMIT callSendFinished(lastOp, ok, category, lastCallId, QString());
