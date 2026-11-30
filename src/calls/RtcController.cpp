@@ -231,8 +231,13 @@ void RtcController::setRoomEncrypted(const QString &roomId, bool encrypted)
             << "stale or incomplete; the call stays encrypted";
         return;
     }
+    const bool wasEncrypted = it != m_encryptedRooms.cend()
+        && it.value() == RoomEncryption::Yes;
     m_encryptedRooms.insert(roomId, wanted);
     Q_EMIT sessionChanged(roomId);
+    // A live lane's slot policy depends on the room's encryption state.
+    if (encrypted && !wasEncrypted && m_sessions.contains(roomId))
+        refresh(roomId);
 }
 
 void RtcController::setCanPublishMembership(const QString &roomId, bool can)
