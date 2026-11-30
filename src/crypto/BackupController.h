@@ -90,6 +90,7 @@ private:
     QString m_cancelReason;
     QString m_notice;
     QString m_recoveryKey;
+    QString m_recoveryKeyId;
     bool m_setupInterruptedPending = false;
     void showSetupInterrupted();
     QString m_backupState;

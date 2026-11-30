@@ -3602,9 +3602,9 @@ async fn own_session_cross_signed(client: &Client) -> bool {
         .is_some_and(|device| device.is_cross_signed_by_owner())
 }
 
-const RECOVERY_FACTS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+pub(crate) const RECOVERY_FACTS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-async fn current_ssss_key_id(client: &Client) -> Option<recovery::SsssKeyId> {
+pub(crate) async fn current_ssss_key_id(client: &Client) -> Option<recovery::SsssKeyId> {
     client
         .encryption()
         .secret_storage()
@@ -5867,6 +5867,7 @@ pub unsafe extern "C" fn mx_rust_backup_action(
             if !timelines.lifecycle_current(lifecycle) {
                 return;
             }
+            let mut post_key_id = None;
             if let Some(marker) = marker.as_mut() {
                 let post = tokio::time::timeout(
                     RECOVERY_FACTS_TIMEOUT,
@@ -5879,7 +5880,8 @@ pub unsafe extern "C" fn mx_rust_backup_action(
                     return;
                 }
                 if let Some(post) = post {
-                    let _ = marker.result_known(Some(post));
+                    let _ = marker.result_known(Some(post.clone()));
+                    post_key_id = Some(post);
                 }
             }
             if let Some(marker) = marker {
@@ -5892,6 +5894,7 @@ pub unsafe extern "C" fn mx_rust_backup_action(
                         "type": "backup_action_result", "op_id": op_id,
                         "lifecycle": lifecycle, "action": action, "ok": true,
                         "recovery_key": key.unwrap_or_default(),
+                        "key_id": post_key_id,
                     }),
                 ),
                 Err(message) => enqueue(
