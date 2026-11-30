@@ -167,6 +167,7 @@ Rectangle {
             spacing: 0
             CallControlButton {
                 objectName: "callBarMicButton"
+                toggle: true
                 iconName: root.micMuted ? "mic_off" : "mic"
                 role: root.micMuted ? "active" : "neutral"
                 diameter: root.controlDiameter
@@ -201,6 +202,7 @@ Rectangle {
             spacing: 0
             CallControlButton {
                 objectName: "callBarDeafenButton"
+                toggle: true
                 iconName: root.deafened ? "headset_off" : "headset_mic"
                 role: root.deafened ? "active" : "neutral"
                 diameter: root.controlDiameter
@@ -232,6 +234,7 @@ Rectangle {
                 spacing: 0
                 CallControlButton {
                     objectName: "callBarLegacyCameraButton"
+                    toggle: true
                     iconName: app.calls.cameraOn ? "videocam" : "videocam_off"
                     role: app.calls.cameraOn ? "active" : "neutral"
                     diameter: root.controlDiameter
@@ -262,6 +265,7 @@ Rectangle {
                 spacing: 0
                 CallControlButton {
                     objectName: "callBarCameraButton"
+                    toggle: true
                     iconName: app.groupCall.cameraOn ? "videocam"
                                                      : "videocam_off"
                     role: app.groupCall.cameraOn ? "active" : "neutral"
@@ -294,6 +298,7 @@ Rectangle {
                 spacing: 0
                 CallControlButton {
                     objectName: "callBarScreenShareButton"
+                    toggle: true
                     readonly property bool engaged: app.groupCall.screenSharing
                                                     || app.groupCall.screenShareStarting
                     iconName: engaged ? "stop_screen_share" : "screen_share"
@@ -402,6 +407,7 @@ Rectangle {
             visible: active
             sourceComponent: CallControlButton {
                 objectName: "callBarHandButton"
+                toggle: true
                 iconName: "front_hand"
                 role: app.groupCall.handRaised ? "active" : "neutral"
                 diameter: root.controlDiameter
