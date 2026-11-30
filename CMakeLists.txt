@@ -5314,6 +5314,7 @@ if(BUILD_TESTING)
     # a ringing CallController.
     qt_add_executable(call-ui-contract-test
         tests/CallUiContractTest.cpp
+        tests/support/FakeCaptionRecognizer.h
         ${APP_LIB_SOURCES}
     )
     lightning_configure_qml_test(call-ui-contract-test)
