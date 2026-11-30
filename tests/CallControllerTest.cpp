@@ -7201,6 +7201,7 @@ false);
 
     void aRapidCameraPickAppliesOnlyTheLastChoice()
     {
+        CameraSwitchLog log;
         RecordingCallClient client;
         SfuCallController call;
         call.setClient(&client);
@@ -7208,7 +7209,6 @@ false);
         call.setCallStateForTest(SfuCallController::State::Connected);
         call.setCameraPathForTest([](int) {}, [] {}, false, false);
         call.setCameraRouteForTest(false, false, true);
-        CameraSwitchLog log;
         call.setCameraSwitchReporter(reporterFor(log));
 
         call.setCameraOn(true);
@@ -7255,8 +7255,8 @@ false);
 #ifndef Q_OS_UNIX
         QSKIP("portal descriptors exist on Unix only");
 #endif
-        CameraPortalCall c;
         CameraSwitchLog log;
+        CameraPortalCall c;
         c.call.setCameraSwitchReporter(reporterFor(log));
         c.call.setCameraOn(true);
         QCOMPARE(c.requests, 1);
@@ -7301,8 +7301,8 @@ false);
 #ifndef Q_OS_UNIX
         QSKIP("portal descriptors exist on Unix only");
 #endif
-        CameraPortalCall c;
         CameraSwitchLog log;
+        CameraPortalCall c;
         c.call.setCameraSwitchReporter(reporterFor(log));
         c.call.setCameraSwitchWindowForTest(100);
         c.call.setCameraOn(true);
@@ -7333,8 +7333,8 @@ false);
 #ifndef Q_OS_UNIX
         QSKIP("portal descriptors exist on Unix only");
 #endif
-        CameraPortalCall c;
         CameraSwitchLog log;
+        CameraPortalCall c;
         c.call.setCameraSwitchReporter(reporterFor(log));
         c.call.setCameraOn(true);
         const int fd = CameraPortalCall::portalFd();
@@ -7361,6 +7361,7 @@ false);
 
     void aCameraOffDropsAPendingSwitchCompletion()
     {
+        CameraSwitchLog log;
         RecordingCallClient client;
         SfuCallController call;
         call.setClient(&client);
@@ -7368,7 +7369,6 @@ false);
         call.setCallStateForTest(SfuCallController::State::Connected);
         call.setCameraPathForTest([](int) {}, [] {}, false, false);
         call.setCameraRouteForTest(false, false, true);
-        CameraSwitchLog log;
         call.setCameraSwitchReporter(reporterFor(log));
         call.setCameraOn(true);
         const QString first = call.cameraCidForTest();
