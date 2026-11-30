@@ -23,16 +23,16 @@ Dialog {
     property string editingId: ""
     property ConversationPane openerPane: null
     property var openerTarget: null
+    property bool openerCaptured: false
     property string openedRoomId: ""
     property string openedAccountId: ""
 
     function openFor(snapshot) {
         openerPane = pane
         openerTarget = pane ? pane.composer : null
-        var snap = snapshot || ({})
-        message = snap
-        openedRoomId = snap.roomId ? snap.roomId
-                                   : (pane ? pane.roomId : "")
+        openerCaptured = true
+        message = snapshot || ({})
+        openedRoomId = pane ? pane.roomId : ""
         openedAccountId = app.accounts ? app.accounts.activeUserId : ""
         choice = "30m"
         editingId = ""
@@ -51,9 +51,10 @@ Dialog {
     readonly property string roomId: hasMessage ? message.roomId : pane.roomId
 
     function targetStillOpen() {
-        return !!root.openerPane && root.openerPane === pane
+        return root.openerCaptured && !!root.openerPane
+            && root.openerPane === pane
             && !!root.openerTarget && root.openerTarget === pane.composer
-            && root.openedRoomId !== "" && root.openedRoomId === pane.roomId
+            && root.openedRoomId === pane.roomId
             && root.openedAccountId
                === (app.accounts ? app.accounts.activeUserId : "")
     }

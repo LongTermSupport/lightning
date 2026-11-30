@@ -777,7 +777,7 @@ private Q_SLOTS:
         QVERIFY(delegate.contains(QStringLiteral(
             "onActivated: root.showThread(")));
         QVERIFY(delegate.contains(QStringLiteral(
-            "app.showThread(pane.roomId, rootId)")));
+            "pane.thread.openThread(pane.roomId, rootId)")));
         QVERIFY(!delegate.contains(QStringLiteral("reply(s) in thread")));
         QVERIFY(!delegate.contains(QStringLiteral("· in thread")));
 

@@ -334,6 +334,14 @@ private Q_SLOTS:
         settle();
         fillValidPoll();
         app->setCurrentRoomId(QStringLiteral("!other:mock.local"));
+        QCOMPARE(app->focusedPane()->roomId(), QStringLiteral("!other:mock.local"));
+        QCOMPARE(dialog->property("openedRoomId").toString(),
+                 QStringLiteral("!poll:mock.local"));
+        QVariant stillOpen;
+        QVERIFY(QMetaObject::invokeMethod(dialog, "targetStillOpen",
+                                          Q_RETURN_ARG(QVariant, stillOpen)));
+        QVERIFY2(!stillOpen.toBool(),
+                 "the retargeted poll still considers its target current");
         QSignalSpy finished(app->composer(), SIGNAL(pollCreateFinished(bool)));
         QVERIFY(finished.isValid());
         click(findVisual(content, QStringLiteral("createPollSubmitButton")));

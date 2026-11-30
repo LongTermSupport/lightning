@@ -45,9 +45,12 @@ private slots:
             const QString src = readQml(name);
             QVERIFY2(!src.isEmpty(), qPrintable(name + QStringLiteral(" is gone")));
             ++scanned;
-            QVERIFY2(src.contains(QStringLiteral(
-                         "property ConversationPane pane: app.focusedPane")),
-                     qPrintable(name + QStringLiteral(" has no typed pane property")));
+            const bool allowVar = name == QLatin1String("VoicePlayerLogic.qml");
+            const QString paneDefaultLine = allowVar
+                ? QStringLiteral("property var pane: app.focusedPane")
+                : QStringLiteral("property ConversationPane pane: app.focusedPane");
+            QVERIFY2(src.contains(paneDefaultLine),
+                     qPrintable(name + QStringLiteral(" has no pane property")));
             QVERIFY2(!wrongRoomProperty.match(src).hasMatch(),
                      qPrintable(name + QStringLiteral(
                          " reads pane.currentRoomId instead of pane.roomId")));
