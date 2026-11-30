@@ -334,9 +334,10 @@ WriteResult writeBundle(const WriteRequest &request)
         }
     }
     bool targetExisted = false;
-    if (!validTarget(request.targetPath, request.overwrite, &targetExisted, &result))
-        return result;
+    const bool targetOk = validTarget(request.targetPath, request.overwrite, &targetExisted, &result);
     result.targetExisted = targetExisted;
+    if (!targetOk)
+        return result;
     if (cancelled(request)) {
         result.status = WriteStatus::WriteFailed;
         result.error = QStringLiteral("cancelled");
