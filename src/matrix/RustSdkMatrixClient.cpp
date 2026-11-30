@@ -7906,7 +7906,7 @@ void RustSdkMatrixClient::handleTimelineEvent(const QJsonObject &event)
     }
 
     using matrix::rust_timeline::SyncRoute;
-    const bool liveTimeline = timelineActiveFor(roomId);
+    const bool liveTimeline = m_timelineTrackers.contains(roomId);
     const SyncRoute route =
         matrix::rust_timeline::syncRouteFor(liveTimeline, timelineEvent);
 
@@ -8039,7 +8039,7 @@ void RustSdkMatrixClient::handleEventDecrypted(const QJsonObject &event)
         return;
     decrypted.senderDisplayName = displayNameFor(roomId, decrypted.sender);
 
-    const bool liveTimeline = timelineActiveFor(roomId);
+    const bool liveTimeline = m_timelineTrackers.contains(roomId);
     if (!liveTimeline && decrypted.isEdit)
         m_timelines.remove(roomId);
     if (!liveTimeline) {
@@ -8065,7 +8065,7 @@ void RustSdkMatrixClient::handleEventRedacted(const QJsonObject &event)
         return;
     m_undecryptableSeen.take(redacts);
 
-    const bool liveTimeline = timelineActiveFor(roomId);
+    const bool liveTimeline = m_timelineTrackers.contains(roomId);
     if (liveTimeline) {
         const auto mirrorIt = m_timelines.constFind(roomId);
         if (mirrorIt != m_timelines.cend()) {
