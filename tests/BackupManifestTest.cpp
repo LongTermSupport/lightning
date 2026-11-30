@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QPair>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -192,12 +193,23 @@ private Q_SLOTS:
 
     void unknownTopLevelFieldsAreRejected()
     {
-        for (const char *field : { "userId", "roomId", "accessToken", "accountHash", "path",
-                                   "deviceKeys", "mxid" }) {
+        const QList<QPair<QString, QString>> hostile = {
+            { QStringLiteral("userId"), QStringLiteral("@alice:example.org") },
+            { QStringLiteral("roomId"), QStringLiteral("!abcdef:example.org") },
+            { QStringLiteral("accessToken"), QStringLiteral("syt_YWxpY2U_abc123") },
+            { QStringLiteral("refreshToken"), QStringLiteral("syt_refresh_abc123") },
+            { QStringLiteral("accountHash"),
+              QStringLiteral("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef") },
+            { QStringLiteral("path"),
+              QStringLiteral("/home/alice/.local/share/MatrixClient/store") },
+            { QStringLiteral("deviceKeys"), QStringLiteral("curve25519+ed25519") },
+            { QStringLiteral("mxid"), QStringLiteral("@alice:example.org") },
+        };
+        for (const auto &entry : hostile) {
             QJsonObject root = validObject();
-            root.insert(QString::fromLatin1(field), QStringLiteral("x"));
+            root.insert(entry.first, entry.second);
             const ParseResult result = parsed(root);
-            QVERIFY2(!result.ok, field);
+            QVERIFY2(!result.ok, qPrintable(entry.first));
             QCOMPARE(result.error, QStringLiteral("unexpected_field"));
         }
     }
@@ -276,6 +288,70 @@ private Q_SLOTS:
         result = parsed(root);
         QVERIFY(!result.ok);
         QCOMPARE(result.error, QStringLiteral("app_version"));
+
+        Manifest manifest = validManifest();
+        manifest.createdAt = QStringLiteral("yesterday");
+        QString error;
+        QVERIFY(buildManifest(manifest, &error).isEmpty());
+        QCOMPARE(error, QStringLiteral("created_at"));
+
+        manifest = validManifest();
+        manifest.appVersion = QStringLiteral("@alice:example.org");
+        error.clear();
+        QVERIFY(buildManifest(manifest, &error).isEmpty());
+        QCOMPARE(error, QStringLiteral("app_version"));
+    }
+
+    void appVersionAcceptsStableAndDevelopmentVersions()
+    {
+        for (const char *version : { "0.10.7", "0.11.0-dev.1", "0.11.0-rc1+build.7" }) {
+            Manifest manifest = validManifest();
+            manifest.appVersion = QString::fromLatin1(version);
+            QString error;
+            const QByteArray bytes = buildManifest(manifest, &error);
+            QVERIFY2(!bytes.isEmpty(), qPrintable(error));
+            const ParseResult result = parseManifest(bytes);
+            QVERIFY2(result.ok, qPrintable(result.error));
+            QCOMPARE(result.manifest.appVersion, QString::fromLatin1(version));
+        }
+    }
+
+    void appVersionRejectsUnsupportedForms()
+    {
+        for (const char *version : { "", "0.10", "v0.10.7", "0.10.7 ", "01.10.7", "0.10.7-",
+                                     "0.10.7+", "@alice:example.org",
+                                     "/home/alice/lightning", "syt_YWxpY2U_abc123" }) {
+            QJsonObject root = validObject();
+            root.insert(QStringLiteral("app_version"), QString::fromLatin1(version));
+            const ParseResult result = parsed(root);
+            QVERIFY2(!result.ok, version);
+            QCOMPARE(result.error, QStringLiteral("app_version"));
+        }
+    }
+
+    void duplicateJsonKeysAreRejected()
+    {
+        ParseResult result = parseManifest(QByteArrayLiteral(
+            "{\"format\":\"lightning-recovery-bundle\",\"version\":1,\"version\":2}"));
+        QVERIFY(!result.ok);
+        QCOMPARE(result.error, QStringLiteral("duplicate_key"));
+
+        result = parseManifest(QByteArrayLiteral(
+            "{\"format\":\"lightning-recovery-bundle\",\"version\":1,"
+            "\"entries\":[],\"entries\":[]}"));
+        QVERIFY(!result.ok);
+        QCOMPARE(result.error, QStringLiteral("duplicate_key"));
+
+        result = parseManifest(QByteArrayLiteral(
+            "{\"format\":\"lightning-recovery-bundle\",\"version\":1,"
+            "\"entries\":[{\"name\":\"room-keys.txt\",\"name\":\"settings.json\"}]}"));
+        QVERIFY(!result.ok);
+        QCOMPARE(result.error, QStringLiteral("duplicate_key"));
+
+        result = parseManifest(QByteArrayLiteral(
+            "{\"format\":\"lightning-recovery-bundle\",\"version\":1,\"a\\u0062\":1,\"ab\":2}"));
+        QVERIFY(!result.ok);
+        QCOMPARE(result.error, QStringLiteral("duplicate_key"));
     }
 
     void scopeAndRoomCountAreValidated()
@@ -575,6 +651,9 @@ private Q_SLOTS:
         hostileSettings.insert(QStringLiteral("reducedMotion"), QStringLiteral("yes"));
         hostileSettings.insert(QStringLiteral("accessToken"), QStringLiteral("redacted"));
         hostileSettings.insert(QStringLiteral("downloadFolder"), QStringLiteral("/home/user"));
+        hostileSettings.insert(QStringLiteral("userId"), QStringLiteral("@alice:example.org"));
+        hostileSettings.insert(QStringLiteral("roomId"), QStringLiteral("!abcdef:example.org"));
+        hostileSettings.insert(QStringLiteral("refreshToken"), QStringLiteral("syt_refresh_abc123"));
 
         QJsonObject root;
         root.insert(QStringLiteral("format"), QStringLiteral("lightning-settings"));
@@ -592,8 +671,14 @@ private Q_SLOTS:
                  QStringLiteral("type"));
         QVERIFY(preview.unknown.contains(QStringLiteral("accessToken")));
         QVERIFY(preview.unknown.contains(QStringLiteral("downloadFolder")));
+        QVERIFY(preview.unknown.contains(QStringLiteral("userId")));
+        QVERIFY(preview.unknown.contains(QStringLiteral("roomId")));
+        QVERIFY(preview.unknown.contains(QStringLiteral("refreshToken")));
         QVERIFY(!preview.document.settings.contains(QStringLiteral("accessToken")));
         QVERIFY(!preview.document.settings.contains(QStringLiteral("downloadFolder")));
+        QVERIFY(!preview.document.settings.contains(QStringLiteral("userId")));
+        QVERIFY(!preview.document.settings.contains(QStringLiteral("roomId")));
+        QVERIFY(!preview.document.settings.contains(QStringLiteral("refreshToken")));
         QVERIFY(!preview.document.settings.contains(QStringLiteral("textScale")));
         QVERIFY(!preview.document.settings.contains(QStringLiteral("reducedMotion")));
         QCOMPARE(preview.changes.size(), 1);
@@ -633,6 +718,25 @@ private Q_SLOTS:
         QVERIFY2(result.ok, qPrintable(result.error));
         QCOMPARE(result.doc.settings.value(QStringLiteral("textScale")).toInt(), 130);
         QCOMPARE(result.doc.app, QStringLiteral("0.10.7"));
+
+        const QByteArray devBytes = settingsForBackup(
+            &settings, QStringLiteral("0.11.0-dev.1"),
+            QStringLiteral("2026-11-29T12:00:00Z"), &error);
+        QVERIFY2(!devBytes.isEmpty(), qPrintable(error));
+        QCOMPARE(settingsport::parseDocument(devBytes).doc.app,
+                 QStringLiteral("0.11.0-dev.1"));
+
+        error.clear();
+        QVERIFY(settingsForBackup(&settings, QStringLiteral("@alice:example.org"),
+                                  QStringLiteral("2026-11-29T12:00:00Z"), &error)
+                    .isEmpty());
+        QCOMPARE(error, QStringLiteral("app_version"));
+
+        error.clear();
+        QVERIFY(settingsForBackup(&settings, QStringLiteral("0.11.0-dev.1"),
+                                  QStringLiteral("/home/alice"), &error)
+                    .isEmpty());
+        QCOMPARE(error, QStringLiteral("exported_at"));
 
         error.clear();
         QVERIFY(settingsForBackup(nullptr, QStringLiteral("0.10.7"), QString(), &error).isEmpty());
