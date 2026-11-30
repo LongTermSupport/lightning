@@ -6037,6 +6037,17 @@ if(BUILD_TESTING)
         set_tests_properties(redaction-signal PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+        # A scheduled own-event redaction's op id, lifecycle and refusal,
+        # through the real dispatcher. No FFI handle.
+        qt_add_executable(message-expiry-bridge-test
+            tests/MessageExpiryBridgeTest.cpp
+        )
+        lightning_configure_qml_test(message-expiry-bridge-test)
+        target_include_directories(message-expiry-bridge-test PRIVATE src)
+        add_test(NAME message-expiry-bridge COMMAND message-expiry-bridge-test)
+        set_tests_properties(message-expiry-bridge PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
         # A call must never downgrade an encrypted room to cleartext on a stale
         # room-list read. Pure unit test.
         qt_add_executable(call-encryption-state-test

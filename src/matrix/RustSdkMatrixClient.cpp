@@ -3630,6 +3630,14 @@ void RustSdkMatrixClient::redactOthersEvent(const QString &roomId,
     redactEventVia(true, roomId, eventId, reason);
 }
 
+quint64 RustSdkMatrixClient::requestScheduledOwnRedaction(
+    const QString &roomId, const QString &eventId)
+{
+    Q_UNUSED(roomId);
+    Q_UNUSED(eventId);
+    return 0;
+}
+
 quint64 RustSdkMatrixClient::requestUserRecentEvents(const QString &roomId,
                                                      const QString &userId,
                                                      const QString &from,

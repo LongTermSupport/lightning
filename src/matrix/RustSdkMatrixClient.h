@@ -230,6 +230,9 @@ public:
                      const QString &reason = QString()) override;
     void redactOthersEvent(const QString &roomId, const QString &eventId,
                            const QString &reason) override;
+    quint64 requestScheduledOwnRedaction(const QString &roomId,
+                                         const QString &eventId) override;
+    bool supportsScheduledRedaction() const override { return true; }
     quint64 requestUserRecentEvents(const QString &roomId,
                                     const QString &userId,
                                     const QString &from,
@@ -1098,6 +1101,7 @@ private:
     friend class E2eeBridgeTest;
     friend class NotificationProducerTest;
     friend class RedactionSignalTest;
+    friend class MessageExpiryBridgeTest;
     friend class RoomListDrainTest;
 
     void finishSignOut(const QString &serverResult, const QString &serverMessage);
@@ -1284,6 +1288,7 @@ private:
     quint64 m_redactionGeneration = 0;
     QSet<QString> m_recentRedactions;
     QList<QString> m_recentRedactionsOrder;
+    QHash<quint64, quint64> m_pendingScheduledRedactions;
     matrix::rust_timeline::TimelineGenerationTracker m_threadTracker;
     matrix::rust_timeline::TimelineGenerationTracker m_contextTracker;
     matrix::RecoveryReopenBudget m_recoveryReopens;

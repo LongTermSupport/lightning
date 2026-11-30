@@ -87,6 +87,7 @@ mod gifs;
 mod ignore;
 mod iotrace;
 mod ectrace;
+mod expiry;
 mod labs;
 mod bgsession;
 mod pushrules;
