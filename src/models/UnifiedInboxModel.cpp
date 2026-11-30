@@ -277,6 +277,24 @@ void UnifiedInboxModel::dropEvent(const QString &uid, const QString &eventId,
         });
 }
 
+void UnifiedInboxModel::decryptionConsumed(const QString &uid, const QString &eventId)
+{
+    forgetPending(uid, eventId);
+}
+
+void UnifiedInboxModel::dropDecryptedEvent(const QString &uid, const QString &eventId)
+{
+    forgetPending(uid, eventId);
+    dropWhere(
+        [&](const Entry &e) {
+            return e.accountUserId == uid && (e.eventId == eventId || e.editId == eventId);
+        },
+        [this, &uid](const Entry &e) {
+            if (!e.undecryptable)
+                rememberInvalidated(uid, e.eventId);
+        });
+}
+
 void UnifiedInboxModel::dropBacklogOutside(const QString &uid, const QSet<QString> &unreadRooms)
 {
     dropWhere(

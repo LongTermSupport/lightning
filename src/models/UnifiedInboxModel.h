@@ -98,6 +98,12 @@ public:
     void dropEvent(const QString &uid, const QString &eventId,
                    bool invalidateEvenIfAbsent = false,
                    bool pendingDecryption = false);
+    // A decryption that has arrived cannot arrive again: finish its pending
+    // suppression even when the event is rejected or skipped.
+    void decryptionConsumed(const QString &uid, const QString &eventId);
+    // Remove the placeholder this decryption completed without turning that
+    // removal into a suppression for a decryption that already arrived.
+    void dropDecryptedEvent(const QString &uid, const QString &eventId);
     void dropBacklogOutside(const QString &uid, const QSet<QString> &unreadRooms);
 
     Q_INVOKABLE QVariantMap entryAt(int row) const;

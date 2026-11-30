@@ -499,6 +499,8 @@ void BackgroundSessionHost::handleTimelineEvent(const QJsonObject &event, bool d
     const NotificationManager::Context context = contextFor(roomId, bg, timelineEvent);
     m_lastContext = context;
     feedInbox(timelineEvent, context, decrypted);
+    if (decrypted && m_deps.inbox)
+        m_deps.inbox->decryptionConsumed(m_identity.userId, timelineEvent.eventId);
     ++m_notifyEvents;
     if (lateForwarded)
         ++m_lateDecryptedEvents;
@@ -528,8 +530,12 @@ void BackgroundSessionHost::feedInbox(const TimelineEvent &event,
     if (event.isEdit)
         m_deps.inbox->dropRoomPlaceholder(m_identity.userId, event.roomId, event.eventId);
     if (!decision.notify || (event.isEdit && !decision.mention)) {
-        if (!event.isEdit)
-            m_deps.inbox->dropEvent(m_identity.userId, event.eventId);
+        if (!event.isEdit) {
+            if (isDecryption)
+                m_deps.inbox->dropDecryptedEvent(m_identity.userId, event.eventId);
+            else
+                m_deps.inbox->dropEvent(m_identity.userId, event.eventId);
+        }
         return;
     }
     // Catch-up replays each room's latest event whether or not it was read.

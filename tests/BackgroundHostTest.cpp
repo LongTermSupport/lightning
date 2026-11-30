@@ -148,6 +148,7 @@ private Q_SLOTS:
     void aDecryptedMentionEditUpdatesItsOriginalRow();
     void aRemovedPlaceholderSurvivesUnrelatedRedactionChurn();
     void aRedactedAbsentUtdEditCannotApplyLater();
+    void aCompletedDecryptionCannotDisplaceAStillPendingSuppression();
 
 private:
     std::unique_ptr<BackgroundSessionHost> makeHost(const QString &uid, const QString &label,
@@ -1295,6 +1296,46 @@ void BackgroundHostTest::aRedactedAbsentUtdEditCannotApplyLater()
              QStringLiteral("$original"));
     QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("preview")).toString(),
              QStringLiteral("fixture body"));
+}
+
+void BackgroundHostTest::aCompletedDecryptionCannotDisplaceAStillPendingSuppression()
+{
+    m_settings->setActiveAccountUserId(kBob);
+    m_activity->setActiveUserId(kBob);
+    auto host = makeHost(kAlice, QStringLiteral("Alice"));
+    m_activity->setLiveState(kAlice, AccountActivityModel::Running);
+    const QString room = QStringLiteral("!pending-inbox:example.org");
+    const QString otherRoom = QStringLiteral("!completed-inbox:example.org");
+    m_fake->setCounts(handleOf(*host),
+                      QJsonArray{QJsonArray{room, 1, 0, kHasUnread | kEncryptionKnown}},
+                      0, true);
+    host->drainOnce();
+    m_fake->pushEvent(handleOf(*host),
+                      undecryptableEvent(room, QStringLiteral("$keep")));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+    m_fake->setCounts(handleOf(*host),
+                      QJsonArray{QJsonArray{room, 0, 0, kEncryptionKnown}});
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 0);
+
+    for (int i = 0; i < 2048; ++i) {
+        const QString id = QStringLiteral("$done%1").arg(i);
+        m_fake->pushEvent(handleOf(*host), undecryptableEvent(otherRoom, id));
+        QJsonObject decrypted = decryptedEvent(otherRoom, id, QStringLiteral("done"));
+        QJsonObject inner = decrypted.value(QStringLiteral("event")).toObject();
+        inner.insert(QStringLiteral("push_notify"), false);
+        decrypted.insert(QStringLiteral("event"), inner);
+        m_fake->pushEvent(handleOf(*host), decrypted);
+        host->drainOnce();
+    }
+    QCOMPARE(m_inbox->count(), 0);
+
+    m_fake->pushEvent(handleOf(*host),
+                      decryptedEvent(room, QStringLiteral("$keep"),
+                                     QStringLiteral("late decryption")));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 0);
 }
 
 QTEST_MAIN(BackgroundHostTest)
