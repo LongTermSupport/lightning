@@ -369,7 +369,7 @@ private Q_SLOTS:
                              QStringLiteral("Imported 12 room keys."));
         restore->setProperty("settingsState", QStringLiteral("failed"));
         restore->setProperty("settingsMessage",
-                             QStringLiteral("Could not apply text scale."));
+                             QStringLiteral("The portable settings could not be fully applied."));
         restore->setProperty("state", QStringLiteral("partial"));
         restore->setProperty("message",
                              QStringLiteral("Room keys were imported, but the "
