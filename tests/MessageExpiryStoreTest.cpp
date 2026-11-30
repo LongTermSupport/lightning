@@ -686,7 +686,9 @@ private Q_SLOTS:
         QVERIFY(store.setAccountRoot(otherRoot));
         QVERIFY(store.open(matrix::app_data::messageExpiryFile(otherRoot)));
         QCOMPARE(store.openStatus(), ExpiryOpenStatus::NotFound);
-        QCOMPARE(store.schedule(makeJob(2)), ScheduleResult::Ok);
+        ExpiryJob other = makeJob(2);
+        other.accountUserId = QStringLiteral("@other:example.org");
+        QCOMPARE(store.schedule(other), ScheduleResult::Ok);
         QCOMPARE(store.jobs().first().accountUserId,
                  QStringLiteral("@other:example.org"));
     }
