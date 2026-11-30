@@ -1,4 +1,5 @@
 
+use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -19,6 +20,9 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::rooms::{classify_room_error, require_client};
+use crate::recovery::{
+    RecoveryFacts, SetupAction, SetupMarker, SetupPhase, SsssKeyId,
+};
 use crate::{enqueue, RustClient};
 
 pub(crate) enum UiaOperation {
@@ -102,6 +106,8 @@ pub(crate) struct CrossSigningJob {
     handle: Option<Arc<CrossSigningResetHandle>>,
     reset_started: bool,
     cancel: CancelToken,
+    store_path: PathBuf,
+    attempt: Option<SetupMarker>,
 }
 
 impl CrossSigningJob {
@@ -121,6 +127,8 @@ impl CrossSigningJob {
             handle: None,
             reset_started: false,
             cancel,
+            store_path: PathBuf::new(),
+            attempt: None,
         }
     }
 }
@@ -877,12 +885,63 @@ async fn storage_step(
     }
 }
 
+const LOCAL_STORAGE_UNAVAILABLE: &str = "local_storage_unavailable";
+
+fn attempt_action(kind: CrossSigningKind) -> SetupAction {
+    match kind {
+        CrossSigningKind::Setup => SetupAction::Enable,
+        CrossSigningKind::Reset => SetupAction::ResetKey,
+    }
+}
+
+/// Refuse before minting when the durable attempt record cannot be written.
+fn prepare_attempt(job: &mut CrossSigningJob) -> Result<(), &'static str> {
+    if job.attempt.is_none() {
+        job.attempt = Some(
+            SetupMarker::begin(&job.store_path, attempt_action(job.kind), RecoveryFacts::unknown())
+                .map_err(|_| LOCAL_STORAGE_UNAVAILABLE)?,
+        );
+    }
+    if let Some(attempt) = job.attempt.as_mut() {
+        if attempt.phase() == SetupPhase::Prepared {
+            attempt.mutation_started().map_err(|_| LOCAL_STORAGE_UNAVAILABLE)?;
+        }
+    }
+    Ok(())
+}
+
+/// Keep the earlier record when the result phase cannot be persisted.
+async fn record_attempt_result(client: &Client, mut attempt: SetupMarker) {
+    use matrix_sdk::ruma::events::secret_storage::default_key::SecretStorageDefaultKeyEventContent;
+
+    let post = match tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        client
+            .account()
+            .fetch_account_data_static::<SecretStorageDefaultKeyEventContent>(),
+    )
+    .await
+    {
+        Ok(Ok(Some(raw))) => raw
+            .deserialize()
+            .ok()
+            .and_then(|content| SsssKeyId::public(&content.key_id)),
+        _ => None,
+    };
+    if attempt.result_known(post).is_ok() {
+        attempt.finish();
+    }
+}
+
 async fn drive_cross_signing(
     client: &Client,
     job: &mut CrossSigningJob,
     auth: Option<AuthData>,
     on_approval: &(dyn Fn(String) + Send + Sync),
 ) -> Drive {
+    if prepare_attempt(job).is_err() {
+        return Drive::Failed(LOCAL_STORAGE_UNAVAILABLE);
+    }
     if job.storage.is_none() {
         if let Err(category) = precheck(client, job).await {
             return Drive::Failed(category);
@@ -972,6 +1031,9 @@ pub(crate) async fn run_cross_signing_pass(
     match drive {
         Drive::Done(key) => {
             release_slot(&pending_slot, op_id);
+            if let Some(attempt) = job.attempt.take() {
+                record_attempt_result(&client, attempt).await;
+            }
             enqueue(&events, result(true, key, ""));
         }
         Drive::Failed(category) => {
@@ -1041,7 +1103,8 @@ pub(crate) fn start_cross_signing(
         recovery_key: if recovery_key.is_empty() { None } else { Some(recovery_key) },
         replace_confirmed: replace_recovery_key,
     };
-    let job = CrossSigningJob::new(kind, action, consent, cancel);
+    let mut job = CrossSigningJob::new(kind, action, consent, cancel);
+    job.store_path = bridge.store_path.clone();
     let events = Arc::clone(&bridge.events);
     let timelines = Arc::clone(&bridge.timelines);
     let pending_slot = Arc::clone(&bridge.uia_pending);
@@ -1202,11 +1265,24 @@ mod cross_signing_server_tests {
         };
         let mut job =
             CrossSigningJob::new(kind, action, StorageConsent::default(), CancelToken::default());
+        job.store_path = job_store();
         if kind == CrossSigningKind::Setup {
             job.setup_plan = Some(SetupPlan::Bootstrap);
         }
         job.storage = Some(StoragePlan::Nothing);
         job
+    }
+
+    fn job_store() -> std::path::PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1);
+        let dir = std::env::temp_dir().join(format!(
+            "lightning-uia-job-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        dir
     }
 
     fn no_approval() -> impl Fn(String) + Send + Sync {
@@ -1637,5 +1713,240 @@ mod cross_signing_server_tests {
         assert!(abandon_on_teardown(&slot).is_none());
         assert!(slot.lock().unwrap().is_none());
         assert!(cancel.is_cancelled(), "teardown stops a polling job");
+    }
+
+    const ATTEMPT_FILE: &str = "recovery-setup-pending";
+
+    fn test_store(name: &str) -> std::path::PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1);
+        let dir = std::env::temp_dir().join(format!(
+            "lightning-uia-{name}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn attempt_record(store: &std::path::Path) -> serde_json::Value {
+        let bytes = std::fs::read(store.join(ATTEMPT_FILE)).expect("attempt record");
+        serde_json::from_slice(&bytes).expect("versioned attempt record")
+    }
+
+    async fn signing_uploads(server: &MatrixMockServer) -> usize {
+        server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter(|request| request.url.path().ends_with("/keys/device_signing/upload"))
+            .count()
+    }
+
+    fn wait_for_result(bridge: &RustClient, op_id: u64) -> Vec<serde_json::Value> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let seen: Vec<serde_json::Value> = bridge
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|event| serde_json::from_str::<serde_json::Value>(event).ok())
+                .filter(|value| {
+                    value["type"] == "backup_action_result" && value["op_id"] == op_id
+                })
+                .collect();
+            if !seen.is_empty() || std::time::Instant::now() >= deadline {
+                return seen;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    fn start_with_mock(
+        name: &str,
+    ) -> (RustClient, std::path::PathBuf, MatrixMockServer) {
+        let dir = test_store(name);
+        let bridge = RustClient::new(dir.clone()).expect("bridge");
+        let (server, client) = bridge.runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            (server, client)
+        });
+        *bridge.client.lock().unwrap() = Some(client);
+        (bridge, dir, server)
+    }
+
+    #[test]
+    fn starting_a_setup_writes_the_attempt_record_before_any_mutation() {
+        let (bridge, dir, server) = start_with_mock("start-setup");
+        start_cross_signing(
+            &bridge,
+            ACTION_SETUP_CROSS_SIGNING,
+            String::new(),
+            false,
+            91,
+        )
+        .expect("the job must start");
+        let results = wait_for_result(&bridge, 91);
+        assert!(!results.is_empty(), "the job must reach a terminal result");
+        let record = attempt_record(&dir);
+        assert_eq!(record["v"], 1);
+        assert_eq!(record["action"], "enable");
+        assert_eq!(record["phase"], "mutation_started");
+        bridge.runtime.block_on(async move { drop(server) });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn starting_a_reset_writes_its_own_attempt_record() {
+        let (bridge, dir, server) = start_with_mock("start-reset");
+        start_cross_signing(
+            &bridge,
+            ACTION_RESET_CROSS_SIGNING,
+            String::new(),
+            false,
+            92,
+        )
+        .expect("the job must start");
+        let results = wait_for_result(&bridge, 92);
+        assert!(!results.is_empty(), "the job must reach a terminal result");
+        let record = attempt_record(&dir);
+        assert_eq!(record["action"], "reset_key");
+        assert_eq!(record["phase"], "mutation_started");
+        bridge.runtime.block_on(async move { drop(server) });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_unwritable_attempt_record_refuses_before_any_sdk_call() {
+        let (bridge, dir, server) = start_with_mock("start-refusal");
+        std::fs::create_dir(dir.join(ATTEMPT_FILE)).unwrap();
+        start_cross_signing(
+            &bridge,
+            ACTION_SETUP_CROSS_SIGNING,
+            String::new(),
+            false,
+            93,
+        )
+        .expect("the job must start");
+        let results = wait_for_result(&bridge, 93);
+        assert_eq!(results.len(), 1, "exactly one result: {results:?}");
+        assert_eq!(results[0]["ok"], false);
+        assert_eq!(results[0]["category"], "local_storage_unavailable");
+        let requests = bridge
+            .runtime
+            .block_on(server.received_requests())
+            .unwrap_or_default();
+        assert!(
+            requests.is_empty(),
+            "the refusal must precede every SDK call, saw {}",
+            requests.len()
+        );
+        assert!(dir.join(ATTEMPT_FILE).is_dir(), "the unwritable marker is untouched");
+        bridge.runtime.block_on(async move { drop(server) });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_setup_that_fails_after_minting_keeps_the_attempt_record() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        server.mock_upload_keys().ok().mount().await;
+        server.mock_query_keys().ok().mount().await;
+        server.mock_upload_cross_signing_signatures().ok().mount().await;
+        server.mock_upload_cross_signing_keys().error500().mount().await;
+        let store = test_store("setup-minting-failure");
+        let mut job = job_with(CrossSigningKind::Setup);
+        job.store_path = store.clone();
+        let drive = drive_cross_signing(&client, &mut job, None, &no_approval()).await;
+        assert!(matches!(drive, Drive::Failed(_)), "the upload error must fail setup");
+        let record = attempt_record(&store);
+        assert_eq!(record["action"], "enable");
+        assert_eq!(record["phase"], "mutation_started");
+        assert_eq!(record["post_key_id"], serde_json::Value::Null);
+        assert!(
+            client.encryption().cross_signing_status().await.unwrap().is_complete(),
+            "the SDK saves the identity before the upload can fail"
+        );
+        assert_eq!(signing_uploads(&server).await, 1);
+        drop(job);
+        let bridge = crate::recovery::next_bridge_id();
+        assert!(crate::recovery::interrupted_setup_to_report(&store, bridge, 1));
+        crate::recovery::acknowledge_interrupted_setup(&store);
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[tokio::test]
+    async fn a_reset_that_fails_after_minting_keeps_the_attempt_record() {
+        let server = MatrixMockServer::new().await;
+        server
+            .mock_upload_cross_signing_keys()
+            .expect_access_token("TOKEN_1")
+            .error500()
+            .mount()
+            .await;
+        let (owner, victim) = two_sessions(&server).await;
+        owner
+            .encryption()
+            .bootstrap_cross_signing(None)
+            .await
+            .expect("owner identity");
+        let store = test_store("reset-minting-failure");
+        let mut job = job_with(CrossSigningKind::Reset);
+        job.store_path = store.clone();
+        let drive = drive_cross_signing(&victim, &mut job, None, &no_approval()).await;
+        assert!(matches!(drive, Drive::Failed(_)), "the upload error must fail the reset");
+        let record = attempt_record(&store);
+        assert_eq!(record["action"], "reset_key");
+        assert_eq!(record["phase"], "mutation_started");
+        assert_eq!(signing_uploads(&server).await, 1);
+        drop(job);
+        let bridge = crate::recovery::next_bridge_id();
+        assert!(crate::recovery::interrupted_setup_to_report(&store, bridge, 1));
+        crate::recovery::acknowledge_interrupted_setup(&store);
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[tokio::test]
+    async fn a_completed_setup_records_its_result_and_clears_the_attempt() {
+        let server = MatrixMockServer::new().await;
+        let (owner, _victim) = two_sessions(&server).await;
+        let store = test_store("setup-success");
+        let mut job = job_with(CrossSigningKind::Setup);
+        job.store_path = store.clone();
+        let drive = drive_cross_signing(&owner, &mut job, None, &no_approval()).await;
+        assert!(matches!(drive, Drive::Done(_)), "setup must complete");
+        assert!(
+            !store.join(ATTEMPT_FILE).exists(),
+            "a delivered result must not leave an interrupted notice"
+        );
+        assert!(signing_uploads(&server).await >= 1);
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn teardown_keeps_a_cross_signing_attempt_for_reconciliation() {
+        let store = test_store("teardown-attempt");
+        let mut job = job_with(CrossSigningKind::Setup);
+        job.store_path = store.clone();
+        prepare_attempt(&mut job).expect("the attempt record must be writable");
+        let slot = Arc::new(std::sync::Mutex::new(Some(UiaPending {
+            uia_id: 94,
+            session: Some("session".to_owned()),
+            op: Some(UiaOperation::CrossSigning(job)),
+            cancel: Some(CancelToken::default()),
+        })));
+        assert!(abandon_on_teardown(&slot).is_none());
+        assert!(slot.lock().unwrap().is_none());
+        let record = attempt_record(&store);
+        assert_eq!(record["action"], "enable");
+        assert_eq!(record["phase"], "mutation_started");
+        let bridge = crate::recovery::next_bridge_id();
+        assert!(crate::recovery::interrupted_setup_to_report(&store, bridge, 1));
+        crate::recovery::acknowledge_interrupted_setup(&store);
+        let _ = std::fs::remove_dir_all(&store);
     }
 }

@@ -425,6 +425,10 @@ impl SetupMarker {
         self.record.attempt
     }
 
+    pub(crate) fn phase(&self) -> SetupPhase {
+        self.record.phase
+    }
+
     fn advance(&mut self, phase: SetupPhase, post_key_id: Option<SsssKeyId>) -> io::Result<()> {
         let path = marker_path(&self.store)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no account store"))?;
