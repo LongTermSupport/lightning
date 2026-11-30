@@ -1090,22 +1090,39 @@ private Q_SLOTS:
 
     void zipRejectsAmbiguousPathSpellings()
     {
+        TestZipEntry manifest;
+        manifest.name = QByteArray("manifest.json");
+        manifest.contents = QByteArray("{}");
+        TestZipEntry keys;
+        keys.name = QByteArray("room-keys.txt");
+        keys.contents = QByteArray("keys");
         for (const char *name : {"./manifest.json", "manifest.json/", "manifest.json.",
                                  "sub/../manifest.json", "MANIFEST.JSON",
                                  "manifest.json "}) {
-            TestZipEntry manifest;
-            manifest.name = QByteArray(name);
-            manifest.contents = QByteArray("{}");
-            TestZipEntry keys;
-            keys.name = QByteArray("room-keys.txt");
-            keys.contents = QByteArray("keys");
+            TestZipEntry spelling;
+            spelling.name = QByteArray(name);
+            spelling.contents = QByteArray("{}");
             lx::ZipReadStats stats;
             bool ok = true;
-            const auto out = lx::readZip(makeZip({manifest, keys}), recoveryBundleLimits(),
-                                        &stats, &ok);
+            const auto out = lx::readZip(makeZip({manifest, keys, spelling}),
+                                        recoveryBundleLimits(), &stats, &ok);
             QVERIFY2(!ok, name);
             QVERIFY(out.isEmpty());
+            QCOMPARE(stats.entries, 2);
+            QCOMPARE(stats.inflatedBytes,
+                     qint64(manifest.contents.size() + keys.contents.size()));
         }
+
+        TestZipEntry settings;
+        settings.name = QByteArray("settings.json");
+        settings.contents = QByteArray("{}");
+        lx::ZipReadStats stats;
+        bool ok = false;
+        const auto control = lx::readZip(makeZip({manifest, keys, settings}),
+                                         recoveryBundleLimits(), &stats, &ok);
+        QVERIFY(ok);
+        QCOMPARE(control.size(), 3);
+        QCOMPARE(stats.entries, 3);
     }
 
     void zipRejectsBadCrc()
