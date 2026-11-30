@@ -438,10 +438,13 @@ system SQLite.
   finds no plaintext marker in the main file or WAL, reopens with the correct
   key, and rejects a wrong key without modifying the file.
 
-The exact package byte delta is recorded in the worker report from the release
-artifacts of the red (plain provider) and green (SQLCipher provider) pipelines
-on the same runner and profile. The focused runner builds and tests the Rust
-tree; it does not execute the Windows or macOS package lanes.
+The exact package byte delta is **not measured** by this card. The method is to
+compare the release artifact of the plain-provider build with the SQLCipher
+build on the same runner and profile (both pipelines build one); the focused
+runner does not export that artifact to the worker, and this worker may not read
+the API credential. Until that comparison is recorded, the section 5.2 "no more
+than 15 MiB" package gate is unproven. The focused runner does not execute the
+Windows or macOS package lanes.
 
 **Platform status.** Linux x86-64 is proved by the runner above. Windows and
 macOS remain **blocked** for a package claim: the vendored OpenSSL path is
