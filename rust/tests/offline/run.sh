@@ -43,7 +43,23 @@ fail() {
     exit 1
 }
 
-size_of() { stat -c %s "$1"; }
+size_of() { wc -c < "$1" | tr -d '[:space:]'; }
+
+# In-place edit without GNU sed -i.
+sed_edit() { # expression file
+    sed "$1" "$2" > "$2.tmp"
+    mv "$2.tmp" "$2"
+}
+
+largest_file() { # glob
+    local best=0 file bytes
+    for file in "$@"; do
+        [ -f "$file" ] || continue
+        bytes=$(size_of "$file")
+        [ "$bytes" -gt "$best" ] && best=$bytes
+    done
+    printf '%s' "$best"
+}
 
 # Print "name<TAB>version<TAB>checksum" for every package in a Cargo.lock.
 triples() {
@@ -67,9 +83,9 @@ make_baseline() {
     cp "$repo/rust/Cargo.lock" "$base/Cargo.lock"
     ln -s "$repo/rust/patched" "$base/patched"
     ln -s "$repo/third_party" "$work/third_party"
-    sed -i '/^# Collaborative documents (D19):/,/^automerge = /d' "$base/Cargo.toml"
-    sed -i '/^\[dev-dependencies\]$/,/^$/d' "$base/Cargo.toml"
-    sed -i "s#path = \"patched/#path = \"$repo/rust/patched/#g; s#path = \"../third_party/#path = \"$repo/third_party/#g" "$base/Cargo.toml"
+    sed_edit '/^# Collaborative documents (D19):/,/^automerge = /d' "$base/Cargo.toml"
+    sed_edit '/^\[dev-dependencies\]$/,/^$/d' "$base/Cargo.toml"
+    sed_edit "s#path = \"patched/#path = \"$repo/rust/patched/#g; s#path = \"../third_party/#path = \"$repo/third_party/#g" "$base/Cargo.toml"
     if grep -q '^automerge' "$base/Cargo.toml"; then
         fail "could not remove the Automerge dependency from the baseline manifest"
     fi
@@ -83,6 +99,15 @@ make_baseline() {
         fail "baseline lock is not reproducible"
 }
 
+if [ -n "${LIGHTNING_CONTRACT_REPORT_DIR:-}" ] && [ -n "${LIGHTNING_CONTRACT_BUILD_DIR:-}" ]; then
+    case "$out_dir" in
+        "$LIGHTNING_CONTRACT_BUILD_DIR"/*)
+            say "report directory: $out_dir (inside the build tree)" ;;
+        *)
+            say "report directory override: $out_dir (outside the build tree)" ;;
+    esac
+fi
+
 # 1. The committed fixture lock must mirror rust/Cargo.lock exactly, so the
 #    vendored run uses the same sources as the application build.
 mkdir -p "$work/crate"
@@ -90,7 +115,7 @@ cp "$here/Cargo.toml" "$here/Cargo.lock" "$work/crate/"
 cp "$repo/rust/tests/automerge_contract.rs" "$work/crate/automerge_contract.rs"
 triples "$main_lock" >"$work/main.triples"
 triples "$work/crate/Cargo.lock" >"$work/fixture.triples"
-awk -F '\t' '
+awk -F "$(printf '\t')" '
     NR == FNR { pinned[$1 "\t" $2] = $3; next }
     {
         if (pinned[$1 "\t" $2] != $3) {
@@ -102,7 +127,7 @@ awk -F '\t' '
 ' "$work/main.triples" "$work/fixture.triples" >"$work/mirror.txt" ||
     fail "fixture lock does not mirror rust/Cargo.lock"
 cat "$work/mirror.txt" | tee -a "$report"
-awk -F '\t' '$1 == "automerge" && $2 == "0.12.0" { found = 1 } END { exit !found }' \
+awk -F "$(printf '\t')" '$1 == "automerge" && $2 == "0.12.0" { found = 1 } END { exit !found }' \
     "$work/main.triples" || fail "rust/Cargo.lock does not pin automerge 0.12.0"
 say "rust/Cargo.lock pins automerge 0.12.0; fixture uses the same checksum"
 
@@ -115,9 +140,13 @@ CARGO_HOME="$main_home" "$cargo_bin" vendor --offline --locked \
     fail "cargo vendor --offline --locked"
 grep -q '^directory = ' "$work/vendor-config.toml" ||
     fail "cargo vendor printed no source replacement"
-automerge_vendor=$(find "$work/vendor" -mindepth 1 -maxdepth 1 -type d -name 'automerge' -print -quit)
-[ -n "$automerge_vendor" ] ||
-    automerge_vendor=$(find "$work/vendor" -mindepth 1 -maxdepth 1 -type d -name 'automerge-*' -print -quit)
+automerge_vendor=""
+for candidate in "$work/vendor"/automerge "$work/vendor"/automerge-*; do
+    if [ -d "$candidate" ]; then
+        automerge_vendor=$candidate
+        break
+    fi
+done
 [ -n "$automerge_vendor" ] || fail "cargo vendor produced no automerge source"
 automerge_dir=$(basename "$automerge_vendor")
 
@@ -157,8 +186,9 @@ say "negative: removing the Automerge source makes Cargo fail"
 
 cp -a "$work/vendor" "$work/vendor-bad"
 checksum_file="$work/vendor-bad/$automerge_dir/.cargo-checksum.json"
-sed -E -i 's/"package": ?"[0-9a-f]{64}"/"package":"0000000000000000000000000000000000000000000000000000000000000000"/' \
-    "$checksum_file"
+sed -E 's/"package": ?"[0-9a-f]{64}"/"package":"0000000000000000000000000000000000000000000000000000000000000000"/' \
+    "$checksum_file" > "$checksum_file.tmp"
+mv "$checksum_file.tmp" "$checksum_file"
 grep -q '0000000000000000' "$checksum_file" ||
     fail "could not rewrite the vendored Automerge checksum"
 if run_vendored "$work/vendor-bad" "$work/home-bad" \
@@ -212,7 +242,7 @@ for name in automerge hex hexane itertools leb128 sha2 digest block-buffer \
             crypto-common const-oid hybrid-array smol_str zlib-rs borsh; do
     dir="$work/vendor/$name"
     [ -d "$dir" ] || fail "vendored Automerge lane is missing $name"
-    added_bytes=$((added_bytes + $(du -sb "$dir" | cut -f1)))
+    added_bytes=$((added_bytes + $(du -sk "$dir" | awk '{print $1 * 1024}')))
 done
 say "source-vendor footprint (not an artifact/package size): 14 crates, $added_bytes bytes"
 
@@ -292,11 +322,10 @@ else
     say "size comparison skipped (set LIGHTNING_CONTRACT_MEASURE_SIZE=1)"
 fi
 
-test_binary=$(find "$work/target/debug/deps" -maxdepth 1 -name 'automerge_contract-*' -type f \
-    -exec stat -c '%s %n' {} + | sort -nr | head -1 | cut -d' ' -f1)
-automerge_rlib=$(find "$work/target/debug/deps" -maxdepth 1 -name 'libautomerge-*.rlib' -type f \
-    -exec stat -c '%s %n' {} + | sort -nr | head -1 | cut -d' ' -f1)
+test_binary=$(largest_file "$work/target/debug/deps"/automerge_contract-*)
+automerge_rlib=$(largest_file "$work/target/debug/deps"/libautomerge-*.rlib)
 say "proof artifacts: automerge_contract test binary=${test_binary:-unknown} bytes libautomerge rlib=${automerge_rlib:-unknown} bytes"
 
 cp "$report" "$out_dir/automerge-offline-contract.txt"
+[ -f "$out_dir/automerge-offline-contract.txt" ] || fail "report was not written"
 cat "$report"

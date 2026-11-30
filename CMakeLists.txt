@@ -2054,6 +2054,9 @@ if(BUILD_TESTING)
             string(JOIN " " _automerge_features ${LIGHTNING_CARGO_FEATURE_ARGS})
         endif()
         get_filename_component(_automerge_report_dir "${CMAKE_BINARY_DIR}/automerge-offline-contract" ABSOLUTE)
+        # The default proof path uses only POSIX sed/awk/du/wc, so it stays
+        # registered on every supported test host; the opt-in size lane may
+        # use host build tools.
         if(LIGHTNING_OFFLINE_CONTRACT_BASH
            AND LIGHTNING_OFFLINE_CONTRACT_RUSTC
            AND CARGO_EXECUTABLE

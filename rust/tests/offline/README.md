@@ -41,7 +41,8 @@ Measured in pipeline 3132000786 (SHA `bb668990`, cargo 1.98.0, rustc 1.98.1):
 | release archive (`lto=thin`, `codegen-units=16`) | 1,223,711,154 B | 1,224,402,992 B | +691,838 B |
 
 Registry crates: 528 baseline to 542 final. The source-vendor footprint
-(14 crates, 6,545,207 B in that run) is source bytes, not an artifact size.
+(14 crates, 6,545,207 B apparent size in that run) is source bytes, not an
+artifact size; the default path reports the portable `du -sk` value.
 
 Reproduce with:
 
@@ -51,7 +52,12 @@ LIGHTNING_CONTRACT_MEASURE_SIZE=1 ctest --test-dir build-test \
 ```
 
 CI registers it as the `automerge-offline-contract` CTest test when the Rust
-backend, cargo, rustc, bash and the fixture files are all present. The report is
-written under the build tree (`${CMAKE_BINARY_DIR}/automerge-offline-contract/`)
-unless `LIGHTNING_CONTRACT_REPORT_DIR` overrides it; when the variable is unset
-the script falls back to `CI_PROJECT_DIR/out`.
+backend, cargo, rustc, bash and the fixture files are all present. The CMake
+registration passes `LIGHTNING_CONTRACT_REPORT_DIR` through the test's CTest
+environment; `run.sh` honours that variable and writes
+`<report-dir>/automerge-offline-contract.txt`. The CMake default is
+`${CMAKE_BINARY_DIR}/automerge-offline-contract` (inside the build tree); only
+when the variable is unset does the script fall back to `CI_PROJECT_DIR/out`
+(and then to its temporary work directory). The default proof path uses only
+portable `/bin/sh` text utilities through bash; the opt-in size lane may use
+GNU-specific build tools.
