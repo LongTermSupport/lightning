@@ -1448,6 +1448,7 @@ set(APP_QML_FILES
     qml/CallSpeakerBubbles.qml
     qml/StreamInfoOverlay.qml
     qml/CallStage.qml
+    qml/CallCaptions.qml
     qml/CallTileGrid.qml
     qml/CallShareTile.qml
     # Why a video surface outside the call is empty on the software renderer.

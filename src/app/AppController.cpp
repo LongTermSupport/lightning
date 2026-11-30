@@ -62,6 +62,7 @@
 #include "app/ScreenshotDemoController.h"
 #endif
 #include "calls/CallController.h"
+#include "calls/captions/CallCaptionController.h"
 #include "calls/OneToOneDm.h"
 #include "calls/CallSoundPlayer.h"
 #ifdef HAVE_LIGHTNING_WEBRTC
@@ -1433,6 +1434,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     // SfuCallController reads the microphone gain and per-participant volumes
     // through the settings; without this every volume control is inert.
     m_groupCall->setSettings(m_settings.get());
+    connect(m_groupCall.get(), &SfuCallController::stateChanged, this,
+            &AppController::updateCallCaptionContext);
     connect(this, &AppController::errorReported, this,
             [this](const QString &message) {
                 m_callNotice.reported(message);
@@ -2796,6 +2799,11 @@ true, ringSeconds, acceptOffered,
     connect(m_client.get(), &MatrixClient::loggedOut, this, [this] {
         if (m_downloads)
             m_downloads->clear();
+    });
+    connect(m_client.get(), &MatrixClient::loggedOut, this, [this] {
+        ++m_callCaptionAccountEpoch;
+        m_callCaptionWasActive = false;
+        updateCallCaptionContext();
     });
     connect(m_client.get(), &MatrixClient::errorOccurred,
             this, &AppController::errorReported);
@@ -4218,6 +4226,27 @@ RtcController *AppController::rtc() const { return m_rtc.get(); }
 SfuCallController *AppController::groupCall() const
 {
     return m_groupCall.get();
+}
+
+CallCaptionController *AppController::callCaptions()
+{
+    if (!m_callCaptions) {
+        m_callCaptions = std::make_unique<CallCaptionController>(this);
+        updateCallCaptionContext();
+    }
+    return m_callCaptions.get();
+}
+
+void AppController::updateCallCaptionContext()
+{
+    if (!m_callCaptions)
+        return;
+    const bool active = m_groupCall && m_groupCall->active();
+    if (active && !m_callCaptionWasActive)
+        ++m_callCaptionGeneration;
+    m_callCaptionWasActive = active;
+    m_callCaptions->setCallContext(m_callCaptionAccountEpoch,
+                                   m_callCaptionGeneration, active);
 }
 
 CallDeviceController *AppController::callDevices() const
@@ -6981,6 +7010,9 @@ void AppController::onLoginSucceeded()
     refreshTrayAccountLabel();
     if (accountChanged) {
         clearCrossAccountCaches();
+        ++m_callCaptionAccountEpoch;
+        m_callCaptionWasActive = false;
+        updateCallCaptionContext();
         setCurrentRoomId(QString{});
         if (m_roomInfo)
             m_roomInfo->setRoomId(QString{});

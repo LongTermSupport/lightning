@@ -73,6 +73,7 @@ constexpr const char *kComponents[] = {
     "EmojiCompletionPopup",
     "StreamInfoOverlay",
     "CallStage",
+    "CallCaptions",
     "SettingsScreen",
     "RoomInfoPanel",
     "GifPicker",
