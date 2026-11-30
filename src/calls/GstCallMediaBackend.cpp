@@ -1410,7 +1410,6 @@ bool GstCallMediaBackend::startCameraLocked()
         return fail(QStringLiteral("camera_failed"));
     }
     m_session.camFront = front;
-    m_activeCamFront.store(reinterpret_cast<quintptr>(front));
     gst_element_set_locked_state(front, TRUE);
     gst_element_call_async(
         front, cameraStartAsync,
@@ -1424,7 +1423,6 @@ bool GstCallMediaBackend::startCameraLocked()
 void GstCallMediaBackend::stopCameraLocked()
 {
     GstElement *front = std::exchange(m_session.camFront, nullptr);
-    m_activeCamFront.store(0);
     if (!front || !m_session.pipeline) {
         closePortalFdLocked();
         return;

@@ -210,6 +210,10 @@ public:
                                     bool ok, bool chosenDevice, qint64 tookMs);
     void noteCameraFrontStarted(quintptr token, quint64 sessionSerial,
                                 quintptr frontToken, quint64 serial, bool ok);
+    void handleCameraLost(quintptr token, quint64 sessionSerial,
+                          quintptr frontToken, const QString &category);
+    void handleFailure(quintptr token, quint64 sessionSerial,
+                       const QString &category);
     void noteRemoteVideoFrame(quintptr token);
     bool remoteFrameWanted(int padSerial);
     bool microphoneFrontStartingForTest() const
@@ -243,11 +247,6 @@ private:
                                    const QString &candidate);
     Q_SLOT void handleGatheringComplete(quintptr token);
     Q_SLOT void handleConnectionState(quintptr token, int state);
-    Q_SLOT void handleCameraLost(quintptr token, quint64 sessionSerial,
-                                 quintptr frontToken,
-                                 const QString &category);
-    Q_SLOT void handleFailure(quintptr token, quint64 sessionSerial,
-                              const QString &category);
     bool tokenMatchesLiveSession(quintptr token) const;
 
     static void onNegotiationNeeded(GstElement *webrtc, void *userData);
@@ -265,9 +264,6 @@ private:
 
     Session m_session;
     bool m_sessionActive = false;
-    // Read by the bus sync handler on a streaming thread; only a pointer
-    // value is compared, never dereferenced there.
-    std::atomic<quintptr> m_activeCamFront{0};
     lightning::CallAllocatorHold m_callAllocator;
     // Read on a GStreamer thread in onPadAdded, written on the Qt thread;
     // atomic because pad-added cannot marshal without the track going audible
