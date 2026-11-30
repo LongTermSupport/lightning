@@ -288,7 +288,7 @@ GstPadProbeReturn countBuffer(GstPad *, GstPadProbeInfo *, gpointer counter)
     return GST_PAD_PROBE_OK;
 }
 
-QColor centreColour(const QVideoFrame &frame)
+QColor centreColour(QVideoFrame frame)
 {
     if (!frame.isValid() || !frame.map(QVideoFrame::ReadOnly))
         return {};
@@ -1062,12 +1062,15 @@ private Q_SLOTS:
         QCOMPARE(pair.negotiations, 0);
 
         camera = QStringLiteral("green");
+        QSignalSpy applied(&pair.caller,
+                           &GstCallMediaBackend::cameraSelectionApplied);
         pair.caller.cameraSelectionChanged(pair.callId, 101);
+        QTRY_COMPARE_WITH_TIMEOUT(applied.count(), 1, 6000);
         QTRY_VERIFY2_WITH_TIMEOUT(
             looksGreen(shown),
             qPrintable(QStringLiteral("far end colour %1 after the switch")
                            .arg(shown.name())),
-            15000);
+            10000);
         QCOMPARE(pair.negotiations, 0);
         QVERIFY(pair.failure.isEmpty());
     }
@@ -1145,7 +1148,7 @@ private Q_SLOTS:
         pair.caller.cameraSelectionChanged(pair.callId, 121);
         camera = QStringLiteral("blue");
         pair.caller.cameraSelectionChanged(pair.callId, 122);
-        QTRY_COMPARE_WITH_TIMEOUT(applied.count(), 1, 15000);
+        QTRY_COMPARE_WITH_TIMEOUT(applied.count(), 1, 6000);
         QCOMPARE(applied.at(0).at(1).toULongLong(), quint64(122));
         QCOMPARE(failed.count(), 0);
         QTRY_VERIFY2_WITH_TIMEOUT(
@@ -1197,7 +1200,7 @@ private Q_SLOTS:
                           &GstCallMediaBackend::cameraSelectionFailed);
         broken = true;
         pair.caller.cameraSelectionChanged(pair.callId, 131);
-        QTRY_COMPARE_WITH_TIMEOUT(failed.count(), 1, 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(failed.count(), 1, 6000);
         QCOMPARE(failed.at(0).at(2).toString(), QStringLiteral("start_failed"));
         QCOMPARE(cameraFailure, QStringLiteral("camera_failed"));
         QVERIFY(!pair.caller.cameraFrontLiveForTest());
