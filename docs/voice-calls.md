@@ -1549,12 +1549,12 @@ The table of chains is `src/calls/ReceiveVideoCodecs.h`.
 
 | Package | GStreamer source/version | Provider evidence | VP9 factories | AV1 factories |
 | --- | --- | --- | --- | --- |
-| AppImage | Debian 13.6 packages, no version pin (`.gitlab-ci.yml:576`) | closed list: `rtp`, `vpx` staged (`build-appimage.sh:141`); `rsrtp`, `libav`, `videoparsersbad`, `dav1d` not staged | `rtpvp9depay`, `vp9dec` NOT TESTED (factory not probed); `avdec_vp9` absent (`libav` not staged) | `rtpav1depay`, `av1parse`, `dav1ddec`, `avdec_av1` absent (`rsrtp`, `videoparsersbad`, `dav1d`, `libav` not staged) |
+| AppImage | Debian 13.6 packages, no version pin (`.gitlab-ci.yml:576`) | closed list: `rtp`, `vpx` staged (`build-appimage.sh:141`); `rsrtp`, `aom`, `libav`, `videoparsersbad`, `dav1d` not staged | `rtpvp9depay`, `vp9dec` NOT TESTED (factory not probed); `avdec_vp9` absent (`libav` not staged) | `rtpav1depay`, `av1parse`, `av1dec`, `dav1ddec`, `avdec_av1` absent (`rsrtp`, `videoparsersbad`, `aom`, `dav1d`, `libav` not staged) |
 | Snap | inherits the AppImage | same closed list (`build-snap.sh:32-36`; `validate-snap.sh:228`) | inherits the AppImage | inherits the AppImage |
-| deb | Debian 13.6 / Ubuntu 26.04 packages, no version pin (`.gitlab-ci.yml:279,338`) | `rtp`, `vpx`, `videoparsersbad` via `gstreamer1.0-plugins-good`/`-bad` Depends (`build-deb.sh:69`); `dav1d` within `-bad`, contents not inspected; `rsrtp` and `libav` not declared | all NOT TESTED (factories not probed; artifact not inspected) | all NOT TESTED (factories not probed; artifact not inspected) |
-| rpm | Fedora 44 / openSUSE Leap 16.0 packages, no version pin (`.gitlab-ci.yml:397,505`) | `rtp`, `vpx` via `gstreamer1-plugins-good` from the `vp8enc` Requires (`lightning.spec:35`); `videoparsersbad` from the same `-bad` package as `webrtcbin` (`:32`); `rsrtp` and `libav` not required | all NOT TESTED | all NOT TESTED |
-| Windows | 1.28.5 (`packaging-ci/packaging/windows/Dockerfile:193`) | closed list: `rtp`, `vpx` staged (`stage-windows-runtime.py:99,120`); `rsrtp`, `libav`, `videoparsersbad`, `dav1d` not staged | `rtpvp9depay`, `vp9dec` NOT TESTED (factory not probed); `avdec_vp9` absent | `rtpav1depay`, `av1parse`, `dav1ddec`, `avdec_av1` absent (`rsrtp`, `videoparsersbad`, `dav1d`, `libav` not staged) |
-| macOS | 1.28.6 default (`install-macos-gstreamer.sh:21`) | closed list: `rtp`, `vpx` staged (`stage-macos-gstreamer.sh:94-99`); `rsrtp`, `libav`, `videoparsersbad`, `dav1d` not staged | `rtpvp9depay`, `vp9dec` NOT TESTED (factory not probed); `avdec_vp9` absent | `rtpav1depay`, `av1parse`, `dav1ddec`, `avdec_av1` absent (`rsrtp`, `videoparsersbad`, `dav1d`, `libav` not staged) |
+| deb | Debian 13.6 / Ubuntu 26.04 packages, no version pin (`.gitlab-ci.yml:279,338`) | `rtp`, `vpx` via `gstreamer1.0-plugins-good`; `videoparsersbad` (`av1parse`) and `aom` (`av1dec`) via `gstreamer1.0-plugins-bad` (`build-deb.sh:69`). Debian trixie amd64 `-bad` file list has `libgstaom.so` and `libgstvideoparsersbad.so`, no `libgstdav1d.so`; Ubuntu 26.04 variant not inspected; `rsrtp` and `libav` not declared | all NOT TESTED (factories not probed; artifact not inspected) | `av1parse`, `av1dec` NOT TESTED (modules declared, factories not probed); `dav1ddec` not in Debian trixie `-bad`, other packages and Ubuntu variant NOT TESTED; `rtpav1depay` (`rsrtp`) and `avdec_av1` (`libav`) providers not declared, NOT TESTED |
+| rpm | Fedora 44 / openSUSE Leap 16.0 packages, no version pin (`.gitlab-ci.yml:397,505`) | `rtp`, `vpx` via `gstreamer1-plugins-good` from the `vp8enc` Requires (`lightning.spec:35`); `videoparsersbad` and `aom` within the same `-bad` package as `webrtcbin` (`:32`), contents not inspected; `rsrtp` and `libav` not required | all NOT TESTED | all NOT TESTED |
+| Windows | 1.28.5 (`packaging-ci/packaging/windows/Dockerfile:193`) | closed list: `rtp`, `vpx` staged (`stage-windows-runtime.py:99,120`); `rsrtp`, `aom`, `libav`, `videoparsersbad`, `dav1d` not staged | `rtpvp9depay`, `vp9dec` NOT TESTED (factory not probed); `avdec_vp9` absent | `rtpav1depay`, `av1parse`, `av1dec`, `dav1ddec`, `avdec_av1` absent (`rsrtp`, `videoparsersbad`, `aom`, `dav1d`, `libav` not staged) |
+| macOS | 1.28.6 default (`install-macos-gstreamer.sh:21`) | closed list: `rtp`, `vpx` staged (`stage-macos-gstreamer.sh:94-99`); `rsrtp`, `aom`, `libav`, `videoparsersbad`, `dav1d` not staged | `rtpvp9depay`, `vp9dec` NOT TESTED (factory not probed); `avdec_vp9` absent | `rtpav1depay`, `av1parse`, `av1dec`, `dav1ddec`, `avdec_av1` absent (`rsrtp`, `videoparsersbad`, `aom`, `dav1d`, `libav` not staged) |
 | Flatpak | KDE 6.11 runtime (`runtime-version` in both manifests); ximagesrc source pinned to gst-plugins-good 1.26.11 (`org.lightning_matrix.Lightning.yaml:40`, `packaging-ci/packaging/flatpak/org.lightning_matrix.Lightning.yaml.in:72`); runtime GStreamer version unverified | runtime-provided, not enumerated | all NOT TESTED | all NOT TESTED |
 
 No package probes a VP9 or AV1 factory: the packaged element probes stop at
@@ -1584,12 +1584,17 @@ artifact-provided case.
 
 ### AV1 decision record
 
-The reference sender is livekit-client (2.22.3 for the H.264 frame format,
-2.22.0 for the wire facts in `docs/matrixrtc.md`; no sender version is pinned
-in this tree).
-The reference refuses to encrypt AV1 and keeps a VP8 backup on an unencrypted
-publisher; both statements are the ones this file relies on and neither was
-re-verified upstream for this record.
+The reference sender is livekit-client v2.22.3 (tagged; 2.22.0 remains the
+older reference for the wire facts in `docs/matrixrtc.md`; no sender version is
+pinned in this tree). In that tag, `FrameCryptor.getUnencryptedBytes` throws
+for `detectedCodec === 'av1'` before encryption
+(`src/e2ee/worker/FrameCryptor.ts`), which keeps encrypted AV1 out of this
+receiver. The VP8 backup is a different, configurable publisher default:
+`publishDefaults.backupCodec` is `true` and resolves to `defaultVideoCodec`
+(`src/room/defaults.ts`), and `LocalParticipant` adds it only when
+`req.encryption === Encryption_Type.NONE`
+(`src/room/participant/LocalParticipant.ts`). The backup can be disabled; it
+is not an invariant and is not evidence that AV1 is encrypted.
 
 * Packaged GStreamer: Windows 1.28.5
   (`packaging-ci/packaging/windows/Dockerfile:193`), macOS 1.28.6
@@ -1602,11 +1607,15 @@ re-verified upstream for this record.
   distro image (Debian 13.6, Ubuntu 26.04, Fedora 44, openSUSE Leap 16.0) and
   pin no GStreamer version in this tree.
 * AV1 providers: `rsrtp` provides `rtpav1depay`; `videoparsersbad` provides
-  `av1parse`; `dav1d` provides `dav1ddec`; `libav` provides `avdec_av1`. The
-  closed AppImage, snap, Windows and macOS lists stage none of `rsrtp`,
-  `videoparsersbad`, `dav1d` or `libav`, so those factories are absent from
-  those bundles. deb and rpm package sets and the Flatpak runtime are not
-  inspected, so their AV1 factory availability is NOT TESTED.
+  `av1parse`; `aom` provides `av1dec`; `dav1d` provides `dav1ddec`; `libav`
+  provides `avdec_av1`. The closed AppImage, snap, Windows and macOS lists
+  stage none of `rsrtp`, `videoparsersbad`, `aom`, `dav1d` or `libav`, so those
+  factories are absent from those bundles. Debian trixie amd64's
+  `gstreamer1.0-plugins-bad` file list includes `libgstaom.so` and
+  `libgstvideoparsersbad.so` and excludes `libgstdav1d.so`; its factories are
+  not probed, the Ubuntu 26.04 variant is not inspected, and the rpm package
+  sets and Flatpak runtime are not inspected, so those AV1 factory
+  availabilities are NOT TESTED.
 * **Decision: AV1 receive stays disabled.** Enabling it needs a pinned sender
   that encrypts AV1, a receiver factory chain present in the shipped package,
   and a fixture that proves the encrypted frame path. An unencrypted-only
