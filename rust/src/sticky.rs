@@ -106,17 +106,12 @@ struct SeenEvent {
     order: StickyOrder,
     key: Option<StickyMemberKey>,
     expires_at_ms: u64,
+    upgradable: bool,
 }
 
 #[derive(Clone, Debug)]
 struct Block {
     order: StickyOrder,
-    expires_at_ms: u64,
-}
-
-#[derive(Clone, Debug)]
-struct Redaction {
-    room_id: String,
     expires_at_ms: u64,
 }
 
@@ -249,7 +244,7 @@ pub(crate) struct StickyStore {
     members: BTreeMap<StickyMemberKey, StickyMember>,
     seen: HashMap<String, SeenEvent>,
     blocks: BTreeMap<StickyMemberKey, Block>,
-    redactions: HashMap<String, Redaction>,
+    redactions: BTreeMap<(String, String), u64>,
     candidates: HashMap<String, Candidate>,
 }
 
@@ -291,9 +286,9 @@ impl StickyStore {
         self.seen.retain(|_, seen| seen.room_id != room_id);
         self.blocks.retain(|key, _| key.base.room_id != room_id);
         self.redactions
-            .retain(|_, redaction| redaction.room_id != room_id);
-        // Candidates stay only until their original lifetime so a queued
-        // decrypt is rejected by generation rather than silently dropped.
+            .retain(|(room, _), _| room.as_str() != room_id);
+        self.candidates
+            .retain(|_, candidate| candidate.room_id != room_id);
         self.incomplete.remove(room_id);
         let next = self.room_generation(room_id).saturating_add(1);
         self.room_generations.insert(room_id.to_owned(), next);
@@ -317,7 +312,14 @@ impl StickyStore {
         if meta.room_generation != self.room_generation(&meta.room_id) {
             return StickyIngest::Stale;
         }
-        if self.seen.contains_key(&meta.event_id) || self.candidates.contains_key(&meta.event_id) {
+        if self
+            .seen
+            .get(&meta.event_id)
+            .is_some_and(|seen| !seen.upgradable || meta.liveness_ttl().is_none())
+        {
+            return StickyIngest::Duplicate;
+        }
+        if self.candidates.contains_key(&meta.event_id) {
             return StickyIngest::Duplicate;
         }
         if self.redaction_applies(&meta.room_id, &meta.event_id) {
@@ -353,6 +355,8 @@ impl StickyStore {
     /// is the decryption time; the member's deadline still starts at receipt.
     pub(crate) fn resolve_candidate(
         &mut self,
+        room_id: &str,
+        room_generation: u64,
         event_id: &str,
         content: &Value,
         authenticated: Option<AuthenticatedDevice>,
@@ -361,6 +365,12 @@ impl StickyStore {
         self.purge(now_ms);
         if self.retired {
             return StickyIngest::Retired;
+        }
+        let Some(room_id) = sane(room_id) else {
+            return StickyIngest::Ignored;
+        };
+        if room_generation != self.room_generation(room_id) {
+            return StickyIngest::Stale;
         }
         let Some(candidate) = self.candidates.remove(event_id) else {
             if self.seen.contains_key(event_id) {
@@ -371,8 +381,16 @@ impl StickyStore {
         if candidate.generation != self.generation {
             return StickyIngest::Retired;
         }
-        if candidate.room_generation != self.room_generation(&candidate.room_id) {
+        if candidate.room_id != room_id
+            || candidate.room_generation != self.room_generation(&candidate.room_id)
+        {
             return StickyIngest::Stale;
+        }
+        if let Some(seen) = self.seen.get(event_id) {
+            if !seen.upgradable {
+                return StickyIngest::Duplicate;
+            }
+            self.seen.remove(event_id);
         }
         let meta = candidate.meta();
         if self.redaction_applies(&meta.room_id, event_id) {
@@ -406,8 +424,11 @@ impl StickyStore {
         if self.redaction_applies(&meta.room_id, &meta.event_id) {
             return StickyIngest::Redacted;
         }
-        if self.seen.contains_key(&meta.event_id) {
-            return StickyIngest::Duplicate;
+        if let Some(seen) = self.seen.get(&meta.event_id) {
+            if !seen.upgradable || meta.liveness_ttl().is_none() {
+                return StickyIngest::Duplicate;
+            }
+            self.seen.remove(&meta.event_id);
         }
         if let Some(candidate) = self.candidates.remove(&meta.event_id) {
             if candidate.generation != self.generation {
@@ -416,8 +437,18 @@ impl StickyStore {
             if candidate.room_generation != self.room_generation(&candidate.room_id) {
                 return StickyIngest::Stale;
             }
+            let candidate_meta = candidate.meta();
+            if candidate_meta.liveness_ttl().is_none() && meta.liveness_ttl().is_some() {
+                return self.ingest(
+                    meta,
+                    input.content,
+                    input.authenticated,
+                    received_at_ms,
+                    now_ms,
+                );
+            }
             return self.ingest(
-                candidate.meta(),
+                candidate_meta,
                 input.content,
                 input.authenticated,
                 candidate.received_at_ms,
@@ -549,8 +580,7 @@ impl StickyStore {
 
     fn redaction_applies(&self, room_id: &str, event_id: &str) -> bool {
         self.redactions
-            .get(event_id)
-            .is_some_and(|redaction| redaction.room_id == room_id)
+            .contains_key(&(room_id.to_owned(), event_id.to_owned()))
     }
 
     fn clear(&mut self) {
@@ -591,7 +621,7 @@ impl StickyStore {
         let key = StickyMemberKey { base, identity };
         if let Some(member) = parsed {
             if member.sticky_key != sticky_key {
-                self.record(meta, None, order, received_at_ms, retention_ms);
+                self.record(meta, None, order, received_at_ms, retention_ms, false);
                 return StickyIngest::Ignored;
             }
             if self
@@ -599,7 +629,7 @@ impl StickyStore {
                 .get(&key)
                 .is_some_and(|block| block.order >= order)
             {
-                self.record(meta, Some(key), order, received_at_ms, retention_ms);
+                self.record(meta, Some(key), order, received_at_ms, retention_ms, false);
                 return StickyIngest::Ignored;
             }
             return match member.action {
@@ -613,7 +643,7 @@ impl StickyStore {
             .as_object()
             .is_some_and(|object| object.contains_key("member"))
         {
-            self.record(meta, None, order, received_at_ms, retention_ms);
+            self.record(meta, None, order, received_at_ms, retention_ms, false);
             return StickyIngest::Ignored;
         }
         if self
@@ -621,7 +651,7 @@ impl StickyStore {
             .get(&key)
             .is_some_and(|block| block.order >= order)
         {
-            self.record(meta, Some(key), order, received_at_ms, retention_ms);
+            self.record(meta, Some(key), order, received_at_ms, retention_ms, false);
             return StickyIngest::Ignored;
         }
         self.leave(meta, key, order, received_at_ms)
@@ -638,23 +668,51 @@ impl StickyStore {
     ) -> StickyIngest {
         let retain_until_ms = meta.original_until(received_at_ms);
         let Some(ttl_ms) = meta.liveness_ttl() else {
-            self.record(meta, Some(key), order, received_at_ms, retain_until_ms);
+            self.record(
+                meta,
+                Some(key),
+                order,
+                received_at_ms,
+                retain_until_ms,
+                true,
+            );
             return StickyIngest::NotJoined;
         };
         let expires_at_ms = received_at_ms.saturating_add(ttl_ms);
         if expires_at_ms <= now_ms {
             self.block(key.clone(), order.clone(), retain_until_ms);
-            self.record(meta, Some(key), order, received_at_ms, retain_until_ms);
+            self.record(
+                meta,
+                Some(key),
+                order,
+                received_at_ms,
+                retain_until_ms,
+                false,
+            );
             return StickyIngest::Expired;
         }
         if let Some(existing) = self.members.get(&key) {
             if existing.order >= order {
-                self.record(meta, Some(key), order, received_at_ms, retain_until_ms);
+                self.record(
+                    meta,
+                    Some(key),
+                    order,
+                    received_at_ms,
+                    retain_until_ms,
+                    false,
+                );
                 return StickyIngest::Ignored;
             }
         } else if self.room_members(&meta.room_id) >= MAX_STICKY_MEMBERS {
             self.mark_incomplete(&meta.room_id);
-            self.record(meta, Some(key), order, received_at_ms, retain_until_ms);
+            self.record(
+                meta,
+                Some(key),
+                order,
+                received_at_ms,
+                retain_until_ms,
+                false,
+            );
             return StickyIngest::Incomplete;
         }
         if self.tombstone_count() >= MAX_STICKY_TOMBSTONES {
@@ -670,6 +728,7 @@ impl StickyStore {
             order.clone(),
             received_at_ms,
             retain_until_ms,
+            false,
         ) {
             return StickyIngest::Incomplete;
         }
@@ -714,7 +773,7 @@ impl StickyStore {
             self.members.remove(&key);
         }
         self.block(key.clone(), order.clone(), expired_at_ms);
-        self.record(meta, Some(key), order, received_at_ms, expired_at_ms);
+        self.record(meta, Some(key), order, received_at_ms, expired_at_ms, false);
         if removed {
             StickyIngest::Applied
         } else {
@@ -750,6 +809,7 @@ impl StickyStore {
         order: StickyOrder,
         _received_at_ms: u64,
         expires_at_ms: u64,
+        upgradable: bool,
     ) -> bool {
         if self.seen.contains_key(&meta.event_id) {
             return true;
@@ -765,26 +825,22 @@ impl StickyStore {
                 order,
                 key,
                 expires_at_ms,
+                upgradable,
             },
         );
         true
     }
 
     fn remember_redaction(&mut self, event_id: &str, room_id: &str, expires_at_ms: u64) -> bool {
-        if let Some(existing) = self.redactions.get_mut(event_id) {
-            existing.expires_at_ms = existing.expires_at_ms.max(expires_at_ms);
+        let key = (room_id.to_owned(), event_id.to_owned());
+        if let Some(existing) = self.redactions.get_mut(&key) {
+            *existing = (*existing).max(expires_at_ms);
             return true;
         }
         if self.tombstone_count() >= MAX_STICKY_TOMBSTONES {
             return false;
         }
-        self.redactions.insert(
-            event_id.to_owned(),
-            Redaction {
-                room_id: room_id.to_owned(),
-                expires_at_ms,
-            },
-        );
+        self.redactions.insert(key, expires_at_ms);
         true
     }
 
@@ -814,15 +870,29 @@ impl StickyStore {
             if candidate.room_generation != self.room_generation(&candidate.room_id) {
                 continue;
             }
+            if self
+                .seen
+                .get(&candidate.event_id)
+                .is_some_and(|seen| seen.upgradable)
+            {
+                self.seen.remove(&candidate.event_id);
+            }
             let meta = candidate.meta();
             let order = meta.order();
             let retention_ms = meta.original_until(candidate.received_at_ms);
-            self.record(meta, None, order, candidate.received_at_ms, retention_ms);
+            self.record(
+                meta,
+                None,
+                order,
+                candidate.received_at_ms,
+                retention_ms,
+                false,
+            );
         }
         self.seen.retain(|_, seen| seen.expires_at_ms > now_ms);
         self.blocks.retain(|_, block| block.expires_at_ms > now_ms);
         self.redactions
-            .retain(|_, redaction| redaction.expires_at_ms > now_ms);
+            .retain(|_, expires_at_ms| *expires_at_ms > now_ms);
     }
 }
 
@@ -949,6 +1019,18 @@ mod tests {
     fn redact(store: &mut StickyStore, room: &str, event_id: &str, now: u64) -> StickyIngest {
         let room_generation = store.room_generation(room);
         store.redact(1, room_generation, room, event_id, now)
+    }
+
+    fn resolve(
+        store: &mut StickyStore,
+        room: &str,
+        event_id: &str,
+        content: &Value,
+        authenticated: Option<AuthenticatedDevice>,
+        now: u64,
+    ) -> StickyIngest {
+        let room_generation = store.room_generation(room);
+        store.resolve_candidate(room, room_generation, event_id, content, authenticated, now)
     }
 
     #[test]
@@ -1113,6 +1195,218 @@ mod tests {
     }
 
     #[test]
+    fn ttl_less_copy_then_positive_ttl_establishes() {
+        let mut store = StickyStore::new(1);
+        assert_eq!(
+            apply(
+                &mut store,
+                "!r:x",
+                STABLE_EVENT_TYPE,
+                "$a",
+                "@a:x",
+                &content("m1", "join"),
+                device("@a:x", "D"),
+                None,
+                0,
+                Some(10_000),
+                1_000,
+                1_000,
+            ),
+            StickyIngest::NotJoined
+        );
+        assert!(store.view(1_000).members.is_empty());
+        assert_eq!(
+            apply(
+                &mut store,
+                "!r:x",
+                STABLE_EVENT_TYPE,
+                "$a",
+                "@a:x",
+                &content("m1", "join"),
+                device("@a:x", "D"),
+                Some(10_000),
+                0,
+                Some(10_000),
+                1_500,
+                1_500,
+            ),
+            StickyIngest::Applied
+        );
+        assert_eq!(store.view(1_500).members.len(), 1);
+        assert_eq!(store.view(11_499).members.len(), 1);
+        assert!(store.view(11_500).members.is_empty());
+    }
+
+    #[test]
+    fn positive_ttl_then_ttl_less_copy_does_not_renew() {
+        let mut store = StickyStore::new(1);
+        join(&mut store, "!r:x", "$a", "m1", "D", 1_000, 0, 1_000, 1_000);
+        assert_eq!(
+            apply(
+                &mut store,
+                "!r:x",
+                STABLE_EVENT_TYPE,
+                "$a",
+                "@a:x",
+                &content("m1", "join"),
+                device("@a:x", "D"),
+                None,
+                0,
+                Some(1_000),
+                1_500,
+                1_500,
+            ),
+            StickyIngest::Duplicate
+        );
+        assert_eq!(store.view(1_999).members.len(), 1);
+        assert!(store.view(2_000).members.is_empty());
+    }
+
+    #[test]
+    fn delayed_decryption_keeps_deadline_against_ttl_less_copy() {
+        let mut store = StickyStore::new(1);
+        assert_eq!(
+            store.remember_candidate(
+                StickyCandidateInput {
+                    account_generation: 1,
+                    room_generation: 0,
+                    room_id: "!r:x",
+                    event_type: STABLE_EVENT_TYPE,
+                    event_id: "$late",
+                    sender: "@a:x",
+                    server_ttl_ms: Some(1_000),
+                    origin_server_ts_ms: 0,
+                    sticky_duration_ms: Some(1_000),
+                },
+                1_000,
+            ),
+            StickyIngest::Applied
+        );
+        assert_eq!(
+            resolve(
+                &mut store,
+                "!r:x",
+                "$late",
+                &content("m1", "join"),
+                device("@a:x", "D"),
+                1_400
+            ),
+            StickyIngest::Applied
+        );
+        assert_eq!(
+            apply(
+                &mut store,
+                "!r:x",
+                STABLE_EVENT_TYPE,
+                "$late",
+                "@a:x",
+                &content("m1", "join"),
+                device("@a:x", "D"),
+                None,
+                0,
+                Some(1_000),
+                1_500,
+                1_500,
+            ),
+            StickyIngest::Duplicate
+        );
+        assert_eq!(store.view(1_999).members.len(), 1);
+        assert!(store.view(2_000).members.is_empty());
+    }
+
+    #[test]
+    fn ttl_less_copy_then_positive_candidate_resolves() {
+        let mut store = StickyStore::new(1);
+        assert_eq!(
+            apply(
+                &mut store,
+                "!r:x",
+                STABLE_EVENT_TYPE,
+                "$a",
+                "@a:x",
+                &content("m1", "join"),
+                device("@a:x", "D"),
+                None,
+                0,
+                Some(10_000),
+                1_000,
+                1_000,
+            ),
+            StickyIngest::NotJoined
+        );
+        assert_eq!(
+            store.remember_candidate(
+                StickyCandidateInput {
+                    account_generation: 1,
+                    room_generation: 0,
+                    room_id: "!r:x",
+                    event_type: STABLE_EVENT_TYPE,
+                    event_id: "$a",
+                    sender: "@a:x",
+                    server_ttl_ms: Some(1_000),
+                    origin_server_ts_ms: 0,
+                    sticky_duration_ms: Some(10_000),
+                },
+                1_200,
+            ),
+            StickyIngest::Applied
+        );
+        assert_eq!(
+            resolve(
+                &mut store,
+                "!r:x",
+                "$a",
+                &content("m1", "join"),
+                device("@a:x", "D"),
+                1_400
+            ),
+            StickyIngest::Applied
+        );
+        assert_eq!(store.view(2_199).members.len(), 1);
+        assert!(store.view(2_200).members.is_empty());
+    }
+
+    #[test]
+    fn ttl_less_candidate_does_not_block_positive_redelivery() {
+        let mut store = StickyStore::new(1);
+        assert_eq!(
+            store.remember_candidate(
+                StickyCandidateInput {
+                    account_generation: 1,
+                    room_generation: 0,
+                    room_id: "!r:x",
+                    event_type: STABLE_EVENT_TYPE,
+                    event_id: "$late",
+                    sender: "@a:x",
+                    server_ttl_ms: None,
+                    origin_server_ts_ms: 0,
+                    sticky_duration_ms: Some(1_000),
+                },
+                1_000,
+            ),
+            StickyIngest::NotJoined
+        );
+        assert_eq!(
+            apply(
+                &mut store,
+                "!r:x",
+                STABLE_EVENT_TYPE,
+                "$late",
+                "@a:x",
+                &content("m1", "join"),
+                device("@a:x", "D"),
+                Some(1_000),
+                0,
+                Some(1_000),
+                1_500,
+                1_500,
+            ),
+            StickyIngest::Applied
+        );
+        assert_eq!(store.view(1_500).members.len(), 1);
+    }
+
+    #[test]
     fn tombstone_expiry_boundary() {
         let mut store = StickyStore::new(1);
         apply(
@@ -1195,7 +1489,14 @@ mod tests {
             StickyIngest::Applied
         );
         assert_eq!(
-            store.resolve_candidate("$late", &content("m1", "join"), device("@a:x", "D"), 1_400,),
+            resolve(
+                &mut store,
+                "!r:x",
+                "$late",
+                &content("m1", "join"),
+                device("@a:x", "D"),
+                1_400,
+            ),
             StickyIngest::Applied
         );
         assert_eq!(store.view(1_999).members.len(), 1);
@@ -1220,7 +1521,14 @@ mod tests {
             1_000,
         );
         assert_ne!(
-            store.resolve_candidate("$late", &content("m1", "join"), device("@a:x", "D"), 2_001,),
+            resolve(
+                &mut store,
+                "!r:x",
+                "$late",
+                &content("m1", "join"),
+                device("@a:x", "D"),
+                2_001,
+            ),
             StickyIngest::Applied
         );
         assert!(store.view(2_001).members.is_empty());
@@ -1258,6 +1566,20 @@ mod tests {
             StickyIngest::Ignored
         );
         assert_eq!(store.view(2).members.len(), 1);
+    }
+
+    #[test]
+    fn foreign_unknown_redaction_does_not_hide_actual_room_redaction() {
+        let mut store = StickyStore::new(1);
+        assert_eq!(
+            redact(&mut store, "!other:x", "$a", 1),
+            StickyIngest::Applied
+        );
+        assert_eq!(redact(&mut store, "!r:x", "$a", 2), StickyIngest::Applied);
+        assert_eq!(
+            join(&mut store, "!r:x", "$a", "m1", "D", 10_000, 3, 3, 3),
+            StickyIngest::Redacted
+        );
     }
 
     #[test]
@@ -1461,6 +1783,8 @@ mod tests {
         assert_eq!(store.retire_room(1, "!r:x"), Some(old + 1));
         assert_eq!(
             store.resolve_candidate(
+                "!r:x",
+                old,
                 "$queued",
                 &content("m1", "join"),
                 device("@a:x", "D"),
@@ -1494,6 +1818,66 @@ mod tests {
             StickyIngest::Applied
         );
         assert_eq!(store.room_view("!r:x", 3_000).members.len(), 1);
+    }
+
+    #[test]
+    fn candidate_memory_is_bounded_across_room_generations() {
+        let mut store = StickyStore::new(1);
+        for generation in 0..3 {
+            assert_eq!(store.room_generation("!r:x"), generation);
+            for index in 0..MAX_STICKY_CANDIDATES {
+                let event_id = format!("$c{index}");
+                assert_eq!(
+                    store.remember_candidate(
+                        StickyCandidateInput {
+                            account_generation: 1,
+                            room_generation: generation,
+                            room_id: "!r:x",
+                            event_type: STABLE_EVENT_TYPE,
+                            event_id: &event_id,
+                            sender: "@a:x",
+                            server_ttl_ms: Some(10_000),
+                            origin_server_ts_ms: 0,
+                            sticky_duration_ms: Some(10_000),
+                        },
+                        1_000,
+                    ),
+                    StickyIngest::Applied
+                );
+            }
+            assert_eq!(store.candidates.len(), MAX_STICKY_CANDIDATES);
+            assert_eq!(
+                store.remember_candidate(
+                    StickyCandidateInput {
+                        account_generation: 1,
+                        room_generation: generation,
+                        room_id: "!r:x",
+                        event_type: STABLE_EVENT_TYPE,
+                        event_id: "$overflow",
+                        sender: "@a:x",
+                        server_ttl_ms: Some(10_000),
+                        origin_server_ts_ms: 0,
+                        sticky_duration_ms: Some(10_000),
+                    },
+                    1_000,
+                ),
+                StickyIngest::Incomplete
+            );
+            assert_eq!(store.retire_room(1, "!r:x"), Some(generation + 1));
+            assert!(store.candidates.is_empty());
+            assert_eq!(
+                store.resolve_candidate(
+                    "!r:x",
+                    generation,
+                    "$c0",
+                    &content("m1", "join"),
+                    device("@a:x", "D"),
+                    2_000,
+                ),
+                StickyIngest::Stale
+            );
+        }
+        assert_eq!(store.room_generations.len(), 1);
     }
 
     #[test]
