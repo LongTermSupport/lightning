@@ -75,6 +75,12 @@ QHash<QString, MemberInfo> membersFromPayload(const QJsonArray &rows);
 class TimelineGenerationTracker
 {
 public:
+    void seedLastGeneration(quint64 generation)
+    {
+        if (generation > m_lastGeneration)
+            m_lastGeneration = generation;
+    }
+
     void request(const QString &roomId)
     {
         m_requestedRoom = roomId;

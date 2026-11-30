@@ -395,6 +395,12 @@ public:
     bool openThreadView(const QString &roomId, const QString &rootEventId) override;
     void closeThreadView(const QString &roomId, const QString &rootEventId) override;
     QStringList openRoomViews() const override;
+    // Test seam: the same tracker bookkeeping as the public view calls, without
+    // a live Rust handle or FFI dispatch.
+    bool openRoomViewForTest(const QString &roomId);
+    void closeRoomViewForTest(const QString &roomId);
+    bool openThreadViewForTest(const QString &roomId, const QString &rootEventId);
+    void closeThreadViewForTest(const QString &roomId, const QString &rootEventId);
     void sendThreadReply(const QString &roomId,
                          const QString &threadRootEventId,
                          const QString &body) override;
@@ -1170,6 +1176,14 @@ private:
     bool roomViewEventCurrent(const QString &roomId, quint64 generation) const;
     bool threadViewEventCurrent(const QString &timelineId,
                                 quint64 generation) const;
+    enum class ViewAdmit { Refused, AlreadyOpen, Added };
+    ViewAdmit admitRoomView(const QString &roomId);
+    void retireRoomView(const QString &roomId);
+    ViewAdmit admitThreadView(const QString &roomId, const QString &rootEventId);
+    void retireThreadView(const QString &roomId, const QString &rootEventId);
+    void rememberViewGeneration(const QString &viewId, quint64 generation);
+    quint64 viewGenerationHighWater(const QString &viewId) const;
+    void clearViewGenerationMemory();
     quint64 moderateUser(const QString &roomId, const QString &userId,
                          const QString &reason, int op);
 
@@ -1280,6 +1294,9 @@ private:
         quint64 lastFilterOffered = 0;
         quint64 lastFilterDropped = 0;
     };
+    static constexpr int kMaxViewGenerationMemory = 64;
+    QHash<QString, quint64> m_viewGenerationHighWater;
+    QList<QString> m_viewGenerationOrder;
     QHash<QString, matrix::rust_timeline::TimelineGenerationTracker> m_timelineTrackers;
     quint64 m_staleDiffGeneration = 0;
     int m_staleDiffCount = 0;
