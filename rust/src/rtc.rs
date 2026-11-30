@@ -9,7 +9,7 @@ use matrix_sdk::event_handler::EventHandlerDropGuard;
 use matrix_sdk::ruma::events::macros::EventContent;
 use matrix_sdk::ruma::events::relation::Reference;
 use matrix_sdk::ruma::events::{Mentions, StateEventType};
-use matrix_sdk::ruma::{EventId, MilliSecondsSinceUnixEpoch, OwnedEventId};
+use matrix_sdk::ruma::{EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedServerName};
 use matrix_sdk_base::crypto::CollectStrategy;
 use matrix_sdk::config::RequestConfig;
 use matrix_sdk::ruma::api::client::state::get_state_events;
@@ -82,7 +82,22 @@ fn sane_string(value: Option<&serde_json::Value>, max: usize) -> Option<String> 
     sane(value?.as_str()?, max).map(ToOwned::to_owned)
 }
 
+fn sane_server_name(value: &str) -> Option<String> {
+    let name = sane(value, MAX_WIRE_LEN)?;
+    OwnedServerName::try_from(name)
+        .ok()
+        .map(|name| name.as_str().to_owned())
+}
+
 fn sane_https_url(value: &str) -> Option<String> {
+    sane_secure_url(value, "https")
+}
+
+fn sane_websocket_url(value: &str) -> Option<String> {
+    sane_secure_url(value, "wss")
+}
+
+fn sane_secure_url(value: &str, scheme: &str) -> Option<String> {
     let trimmed = sane(value, MAX_URL_LEN)?;
     // `Url::parse` drops surrounding whitespace, and we advertise this string
     // as written, so refuse it rather than publish a spelling nobody matches.
@@ -90,14 +105,14 @@ fn sane_https_url(value: &str) -> Option<String> {
         return None;
     }
     let parsed = url::Url::parse(trimmed).ok()?;
-    if parsed.scheme() != "https" {
+    if parsed.scheme() != scheme {
         return None;
     }
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return None;
     }
-    // This is an endpoint base. Appending /get_token or /sfu/get must
-    // extend the path, never a query or fragment (including empty ?/#).
+    // This is an endpoint base. Appending a token path must extend the path,
+    // never a query or fragment (including empty ?/#).
     if parsed.query().is_some() || parsed.fragment().is_some() {
         return None;
     }
@@ -602,6 +617,14 @@ pub(crate) struct AuthenticatedDevice {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RtcTransport {
+    /// MSC4195 `m.livekit` transport.
+    Livekit { url: String, server_name: Option<String> },
+    /// Legacy Element Call service URL, kept only for compatibility.
+    LegacyServiceUrl(LivekitTransport),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StableCallMembership {
     pub protocol: RtcProtocol,
     pub sender: String,
@@ -609,7 +632,7 @@ pub(crate) struct StableCallMembership {
     pub slot_id: String,
     pub action: MembershipAction,
     pub intent: Option<CallIntent>,
-    pub transports: Vec<LivekitTransport>,
+    pub transports: Vec<RtcTransport>,
     pub sticky_key: String,
     pub authenticated: Option<AuthenticatedDevice>,
 }
@@ -650,7 +673,30 @@ fn stable_content_within_bound(content: &serde_json::Value) -> bool {
     serde_json::to_writer(&mut writer, content).is_ok()
 }
 
-fn stable_transports(value: Option<&serde_json::Value>) -> Option<Vec<LivekitTransport>> {
+fn same_transport(left: &RtcTransport, right: &RtcTransport) -> bool {
+    match (left, right) {
+        (
+            RtcTransport::Livekit {
+                url: left_url,
+                server_name: left_server,
+            },
+            RtcTransport::Livekit {
+                url: right_url,
+                server_name: right_server,
+            },
+        ) => left_url == right_url && left_server == right_server,
+        (
+            RtcTransport::LegacyServiceUrl(left),
+            RtcTransport::LegacyServiceUrl(right),
+        ) => {
+            same_focus_url(&left.service_url, &right.service_url)
+                && left.alias == right.alias
+        }
+        _ => false,
+    }
+}
+
+fn stable_transports(value: Option<&serde_json::Value>) -> Option<Vec<RtcTransport>> {
     let Some(value) = value else {
         return Some(Vec::new());
     };
@@ -662,15 +708,26 @@ fn stable_transports(value: Option<&serde_json::Value>) -> Option<Vec<LivekitTra
             return None;
         }
         for entry in array {
-            let kind = sane_string(entry.get("type"), MAX_WIRE_LEN)?;
-            if kind != "livekit" {
-                continue;
-            }
-            let transport = parse_transport(entry)?;
-            if !transports.iter().any(|existing: &LivekitTransport| {
-                same_focus_url(&existing.service_url, &transport.service_url)
-                    && existing.alias == transport.alias
-            }) {
+            let object = entry.as_object()?;
+            let kind = sane_string(object.get("type"), MAX_WIRE_LEN)?;
+            let transport = match kind.as_str() {
+                "m.livekit" => {
+                    let url = sane_websocket_url(object.get("url")?.as_str()?)?;
+                    let server_name = match object.get("server_name") {
+                        Some(value) => Some(sane_server_name(value.as_str()?)?),
+                        None => None,
+                    };
+                    RtcTransport::Livekit { url, server_name }
+                }
+                "livekit" => {
+                    RtcTransport::LegacyServiceUrl(parse_transport(entry)?)
+                }
+                _ => continue,
+            };
+            if !transports
+                .iter()
+                .any(|existing| same_transport(existing, &transport))
+            {
                 transports.push(transport);
             }
         }
@@ -711,6 +768,14 @@ pub(crate) fn parse_stable_call_membership(
         "leave" => MembershipAction::Leave,
         _ => return None,
     };
+    if let (Some(stable), Some(unstable)) = (
+        object.get("sticky_key"),
+        object.get("msc4354_sticky_key"),
+    ) {
+        if stable != unstable {
+            return None;
+        }
+    }
     let sticky_key = sane(
         object
             .get("sticky_key")
@@ -4860,9 +4925,10 @@ mod tests {
             "application": { "type": "m.call", "intent": "m.video" },
             "transports": {
                 "published": [
-                    { "type": "livekit", "livekit_service_url": "https://sfu.example.org" }
+                    { "type": "m.livekit", "url": "wss://livekit.example.com",
+                      "server_name": "example.com" }
                 ],
-                "can_subscribe": ["livekit"]
+                "can_subscribe": ["m.livekit"]
             },
             "sticky_key": "member-1"
         })
@@ -4890,13 +4956,52 @@ mod tests {
         assert_eq!(member.action, MembershipAction::Join);
         assert_eq!(member.intent, Some(CallIntent::Video));
         assert_eq!(member.sticky_key, "member-1");
-        assert_eq!(member.transports.len(), 1);
-        assert_eq!(member.transports[0].service_url, "https://sfu.example.org");
+        assert_eq!(
+            member.transports,
+            vec![RtcTransport::Livekit {
+                url: "wss://livekit.example.com".to_owned(),
+                server_name: Some("example.com".to_owned()),
+            }]
+        );
         assert_eq!(
             member.authenticated.as_ref().map(|auth| auth.device_id.as_str()),
             Some("DEVICE")
         );
         assert!(member.eligible_for_key_distribution());
+    }
+
+    #[test]
+    fn stable_livekit_transport_keeps_its_schema_fields() {
+        let mut content = stable_membership_content();
+        content["transports"]["published"] = json!([
+            { "type": "m.livekit", "url": "wss://livekit.example.com/rtc" }
+        ]);
+        let member = parse_stable_call_membership(&content, "@a:x", None)
+            .expect("a livekit transport without server_name parses");
+        assert_eq!(
+            member.transports,
+            vec![RtcTransport::Livekit {
+                url: "wss://livekit.example.com/rtc".to_owned(),
+                server_name: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn legacy_service_url_is_the_compatibility_transport_variant() {
+        let mut content = stable_membership_content();
+        content["transports"]["published"] = json!([
+            { "type": "livekit", "livekit_service_url": "https://sfu.example.org" }
+        ]);
+        let member = parse_stable_call_membership(&content, "@a:x", None)
+            .expect("the legacy service URL still parses");
+        assert_eq!(
+            member.transports,
+            vec![RtcTransport::LegacyServiceUrl(LivekitTransport {
+                service_url: "https://sfu.example.org".to_owned(),
+                alias: None,
+            })]
+        );
     }
 
     #[test]
@@ -4949,6 +5054,16 @@ mod tests {
         let mut content = stable_membership_content();
         content["sticky_key"] = json!("another-member");
         assert!(parse_stable_call_membership(&content, "@a:x", None).is_none());
+    }
+
+    #[test]
+    fn conflicting_sticky_key_aliases_are_refused() {
+        let mut conflict = stable_membership_content();
+        conflict["msc4354_sticky_key"] = json!("member-2");
+        assert!(parse_stable_call_membership(&conflict, "@a:x", None).is_none());
+        let mut agreeing = stable_membership_content();
+        agreeing["msc4354_sticky_key"] = json!("member-1");
+        assert!(parse_stable_call_membership(&agreeing, "@a:x", None).is_some());
     }
 
     #[test]
@@ -5082,6 +5197,22 @@ mod tests {
         let mut malformed = stable_membership_content();
         malformed["transports"]["published"] = json!({ "not": "an array" });
         assert!(parse_stable_call_membership(&malformed, "@a:x", None).is_none());
+        for published in [
+            json!([{ "type": "m.livekit", "url": "ws://livekit.example.com" }]),
+            json!([{ "type": "m.livekit", "url": "https://livekit.example.com" }]),
+            json!([{ "type": "m.livekit",
+                     "url": "wss://user:pw@livekit.example.com" }]),
+            json!([{ "type": "m.livekit" }]),
+            json!([{ "type": "m.livekit", "url": "wss://livekit.example.com",
+                     "server_name": "bad name" }]),
+        ] {
+            let mut content = stable_membership_content();
+            content["transports"]["published"] = published.clone();
+            assert!(
+                parse_stable_call_membership(&content, "@a:x", None).is_none(),
+                "invalid livekit transport {published} must be refused"
+            );
+        }
         let mut bad_url = stable_membership_content();
         bad_url["transports"]["published"] = json!([
             { "type": "livekit", "livekit_service_url": "http://sfu.example.org" }
