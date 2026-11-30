@@ -559,6 +559,8 @@ QString CallController::presentableCallerName(const QString &userId,
 
 bool CallController::sessionLive() const
 {
+    if (m_endingSession)
+        return false;
     switch (m_state) {
     case State::Inviting:
     case State::Ringing:
@@ -576,6 +578,10 @@ bool CallController::placeCall(const QString &roomId, const QString &invitee,
                                bool video)
 {
     m_lastRefusal.clear();
+    if (m_endingSession) {
+        m_lastRefusal = QStringLiteral("call_in_progress");
+        return false;
+    }
     if (m_client && m_client->networkRouteActive()) {
         // A routed account does not call: the media would leave directly
         // (docs/network-profiles.md). CallControllerTest pins this token.
@@ -632,6 +638,10 @@ bool CallController::placeCall(const QString &roomId, const QString &invitee,
 bool CallController::answer(bool camera)
 {
     m_lastRefusal.clear();
+    if (m_endingSession) {
+        m_lastRefusal = QStringLiteral("call_in_progress");
+        return false;
+    }
     if (m_state != State::Ringing) {
         m_lastRefusal = QStringLiteral("not_ringing");
         return false;
@@ -681,6 +691,10 @@ bool CallController::placeCallWithOffer(const QString &roomId,
                                         const QString &invitee)
 {
     m_lastRefusal.clear();
+    if (m_endingSession) {
+        m_lastRefusal = QStringLiteral("call_in_progress");
+        return false;
+    }
     if (m_client && m_client->networkRouteActive()) {
         m_lastRefusal = QStringLiteral("network_route");
         return false;
@@ -729,7 +743,7 @@ bool CallController::placeCallWithOffer(const QString &roomId,
 
 bool CallController::rejectIncoming()
 {
-    if (m_state != State::Ringing || !m_client)
+    if (m_endingSession || m_state != State::Ringing || !m_client)
         return false;
     if (m_session.rtc) {
         trackOp(m_client->callRtcDecline(m_session.roomId,
@@ -746,7 +760,7 @@ bool CallController::rejectIncoming()
 
 void CallController::noteAnsweredByOtherLane(const QString &roomId)
 {
-    if (m_state != State::Ringing || roomId.isEmpty())
+    if (m_endingSession || m_state != State::Ringing || roomId.isEmpty())
         return;
     if (m_session.roomId != roomId)
         return;
@@ -756,7 +770,7 @@ void CallController::noteAnsweredByOtherLane(const QString &roomId)
 
 bool CallController::hangup()
 {
-    if (!m_client || !sessionLive())
+    if (m_endingSession || !m_client || !sessionLive())
         return false;
     const bool answerable = m_session.direction == Direction::Outbound
         || m_state == State::Connecting || m_state == State::Active;
@@ -913,6 +927,8 @@ void CallController::onCallSendFinished(quint64 opId, bool ok,
 
 void CallController::onLoggedOut()
 {
+    if (m_endingSession)
+        return;
     m_pendingOps.clear();
     m_pendingOpOrder.clear();
     m_busyRejectsThisSession = 0;
@@ -1429,6 +1445,7 @@ void CallController::endSession(EndReason reason)
 {
     if (!sessionLive())
         return;
+    m_endingSession = true;
     m_lifetimeTimer.stop();
     m_turnWaitTimer.stop();
     m_session.mediaWaitingForTurn = false;
@@ -1454,6 +1471,7 @@ void CallController::endSession(EndReason reason)
     setEndReason(reason);
     m_cameraOn = false;
     setState(State::Ended);
+    m_endingSession = false;
     Q_EMIT videoStateChanged();
     if (wasInbound)
         Q_EMIT incomingCallEnded(roomId, callId, static_cast<int>(reason),

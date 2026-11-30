@@ -283,6 +283,7 @@ private:
     QPointer<CallMediaBackend> m_mediaBackend;
     State m_state = State::Idle;
     EndReason m_endReason = EndReason::None;
+    bool m_endingSession = false;
     quint64 m_accountGeneration = 0;
     quint64 m_callGeneration = 0;
     Session m_session;
