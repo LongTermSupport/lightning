@@ -510,6 +510,7 @@ void RustSdkMatrixClient::clearLocalState()
     resetNotificationProducerState();
     m_pendingSends.clear();
     m_pendingProbes.clear();
+    m_pendingScheduledRedactions.clear();
     m_timelineTracker.reset();
     m_threadTracker.reset();
     m_contextTracker.reset();
@@ -3633,9 +3634,32 @@ void RustSdkMatrixClient::redactOthersEvent(const QString &roomId,
 quint64 RustSdkMatrixClient::requestScheduledOwnRedaction(
     const QString &roomId, const QString &eventId)
 {
-    Q_UNUSED(roomId);
-    Q_UNUSED(eventId);
-    return 0;
+    const quint64 opId = nextOpId();
+    const quint64 generation = m_lifecycle.activeGeneration();
+    m_pendingScheduledRedactions.insert(opId, generation);
+    const auto reject = [this, opId, generation, roomId, eventId] {
+        QMetaObject::invokeMethod(this, [this, opId, generation, roomId, eventId] {
+            if (m_pendingScheduledRedactions.value(opId, 0) != generation
+                || !m_lifecycle.acceptsActive(generation))
+                return;
+            m_pendingScheduledRedactions.remove(opId);
+            Q_EMIT scheduledRedactionFinished(opId, roomId, eventId, false,
+                                             QStringLiteral("rejected"), -1);
+        }, Qt::QueuedConnection);
+    };
+    if (!m_rustHandle || roomId.isEmpty() || eventId.isEmpty()
+        || isThreadTimelineId(roomId)) {
+        reject();
+        return opId;
+    }
+    const QByteArray room = roomId.toUtf8();
+    const QByteArray event = eventId.toUtf8();
+    if (mx_rust_room_redact_own_scheduled(
+            m_rustHandle, room.constData(), event.constData(), opId) != 0) {
+        qCWarning(lcRust) << "scheduled redaction refused before sending";
+        reject();
+    }
+    return opId;
 }
 
 quint64 RustSdkMatrixClient::requestUserRecentEvents(const QString &roomId,
@@ -7059,6 +7083,31 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
         handleTimelineRetryDecryption(event);
         return;
     }
+    if (type == QLatin1String("scheduled_redaction_finished")) {
+        const quint64 op = static_cast<quint64>(
+            event.value(QStringLiteral("op_id")).toDouble());
+        const auto pending = m_pendingScheduledRedactions.constFind(op);
+        if (op == 0 || pending == m_pendingScheduledRedactions.constEnd())
+            return;
+        const quint64 generation = *pending;
+        m_pendingScheduledRedactions.remove(op);
+        if (!m_lifecycle.acceptsActive(generation))
+            return;
+        const QString roomId =
+            event.value(QStringLiteral("room_id")).toString();
+        const QString eventId =
+            event.value(QStringLiteral("event_id")).toString();
+        if (roomId.isEmpty() || eventId.isEmpty())
+            return;
+        const bool ok = event.value(QStringLiteral("ok")).toBool();
+        const QString category =
+            event.value(QStringLiteral("category")).toString();
+        const qint64 retryAfterMs = static_cast<qint64>(
+            event.value(QStringLiteral("retry_after_ms")).toDouble(-1));
+        Q_EMIT scheduledRedactionFinished(op, roomId, eventId, ok, category,
+                                          retryAfterMs);
+        return;
+    }
     if (type == QLatin1String("timeline_redaction_finished")) {
         const QString roomId = event.value(QStringLiteral("room_id")).toString();
         const QString eventId = event.value(QStringLiteral("event_id")).toString();
@@ -7843,6 +7892,7 @@ void RustSdkMatrixClient::clearRecentRedactions()
     m_redactionGeneration = 0;
     m_recentRedactions.clear();
     m_recentRedactionsOrder.clear();
+    m_pendingScheduledRedactions.clear();
 }
 
 void RustSdkMatrixClient::handleEventRedacted(const QJsonObject &event,

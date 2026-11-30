@@ -733,6 +733,15 @@ char *mx_rust_timeline_redact_other(void *client,
                                     const char *room_id,
                                     const char *target_event_id,
                                     const char *reason);
+/* Own-event redaction that needs no open timeline: the SDK fetches the event,
+ * checks its outer sender against the session and only then sends the
+ * redaction. 0 when queued; non-zero means refused before any request. Answers
+ * on scheduled_redaction_finished {op_id, lifecycle, room_id, event_id, ok,
+ * category, retry_after_ms?} while that lifecycle is current. */
+int mx_rust_room_redact_own_scheduled(void *client,
+                                      const char *room_id,
+                                      const char *event_id,
+                                      uint64_t op_id);
 char *mx_rust_room_user_recent_events(void *client,
                                       const char *room_id,
                                       const char *user_id,

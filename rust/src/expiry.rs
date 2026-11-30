@@ -4,13 +4,16 @@
 //! fetched through the SDK, its outer sender is checked against the session,
 //! and only then is `Room::redact` sent.
 
-use matrix_sdk::Client;
+use matrix_sdk::{Client, RoomState};
+use serde_json::json;
 use std::sync::Arc;
 
 use crate::timeline::TimelineRegistry;
 use crate::EventQueueRef;
 
-#[cfg(test)]
+pub(crate) const LOOKUP_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(15);
+
 fn redaction_failure(err: &matrix_sdk::HttpError) -> (&'static str, Option<u64>) {
     (
         crate::timeline::redaction_error_category(
@@ -19,6 +22,40 @@ fn redaction_failure(err: &matrix_sdk::HttpError) -> (&'static str, Option<u64>)
         ),
         crate::timeline::redaction_retry_after_ms(err),
     )
+}
+
+fn fetch_failure(err: &matrix_sdk::Error) -> &'static str {
+    crate::rooms::classify_room_error(&err.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish(
+    events: &EventQueueRef,
+    timelines: &TimelineRegistry,
+    lifecycle: u64,
+    op_id: u64,
+    room_id: &str,
+    event_id: &str,
+    ok: bool,
+    category: &str,
+    retry_after_ms: Option<u64>,
+) {
+    if !timelines.lifecycle_current(lifecycle) {
+        return;
+    }
+    let mut payload = json!({
+        "type": "scheduled_redaction_finished",
+        "op_id": op_id,
+        "lifecycle": lifecycle,
+        "room_id": room_id,
+        "event_id": event_id,
+        "ok": ok,
+        "category": category,
+    });
+    if let Some(ms) = retry_after_ms {
+        payload["retry_after_ms"] = ms.into();
+    }
+    crate::enqueue(events, payload);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -32,9 +69,79 @@ pub(crate) fn redact_own_scheduled(
     op_id: u64,
     lifecycle: u64,
 ) {
-    let _ = (
-        runtime, client, events, timelines, room_id, event_id, op_id, lifecycle,
-    );
+    if !timelines.lifecycle_current(lifecycle) {
+        return;
+    }
+    runtime.spawn(async move {
+        let Some(room) = matrix_sdk::ruma::RoomId::parse(&room_id)
+            .ok()
+            .and_then(|id| client.get_room(&id))
+            .filter(|room| room.state() == RoomState::Joined)
+        else {
+            finish(&events, &timelines, lifecycle, op_id, &room_id, &event_id,
+                   false, "not_joined", None);
+            return;
+        };
+        let Ok(target) = matrix_sdk::ruma::EventId::parse(&event_id) else {
+            finish(&events, &timelines, lifecycle, op_id, &room_id, &event_id,
+                   false, "rejected", None);
+            return;
+        };
+        let loaded = tokio::time::timeout(
+            LOOKUP_TIMEOUT,
+            room.load_or_fetch_event(&target, None),
+        )
+        .await;
+        if !timelines.lifecycle_current(lifecycle) {
+            return;
+        }
+        let event = match loaded {
+            Err(_) => {
+                finish(&events, &timelines, lifecycle, op_id, &room_id,
+                       &event_id, false, "timeout", None);
+                return;
+            }
+            Ok(Err(err)) => {
+                finish(&events, &timelines, lifecycle, op_id, &room_id,
+                       &event_id, false, fetch_failure(&err), None);
+                return;
+            }
+            Ok(Ok(event)) => event,
+        };
+        let Ok(raw) = event.raw().deserialize_as::<serde_json::Value>() else {
+            finish(&events, &timelines, lifecycle, op_id, &room_id, &event_id,
+                   false, "rejected", None);
+            return;
+        };
+        let sender = raw.get("sender").and_then(|v| v.as_str()).unwrap_or("");
+        if sender != room.own_user_id().as_str() {
+            finish(&events, &timelines, lifecycle, op_id, &room_id, &event_id,
+                   false, "not_own", None);
+            return;
+        }
+        if raw
+            .get("unsigned")
+            .and_then(|u| u.get("redacted_because"))
+            .is_some()
+        {
+            finish(&events, &timelines, lifecycle, op_id, &room_id, &event_id,
+                   true, "already_redacted", None);
+            return;
+        }
+        let result = room.redact(&target, None, None).await;
+        if !timelines.lifecycle_current(lifecycle) {
+            return;
+        }
+        match result {
+            Ok(_) => finish(&events, &timelines, lifecycle, op_id, &room_id,
+                            &event_id, true, "", None),
+            Err(err) => {
+                let (category, retry) = redaction_failure(&err);
+                finish(&events, &timelines, lifecycle, op_id, &room_id,
+                       &event_id, false, category, retry);
+            }
+        }
+    });
 }
 
 #[cfg(test)]
