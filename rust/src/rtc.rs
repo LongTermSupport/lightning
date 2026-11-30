@@ -6858,6 +6858,11 @@ mod tests {
         assert_eq!(event["ok"], json!(false));
         assert_eq!(event["category"], json!("not_joined"));
         assert_eq!(event["indeterminate"], json!(false));
+        drop(events);
+        // RustClient::drop blocks on its own runtime; do it outside the test runtime.
+        std::thread::spawn(move || drop(bridge))
+            .join()
+            .expect("bridge drop");
     }
 
     async fn rtc_key_sent(bridge: &crate::RustClient) -> serde_json::Value {
