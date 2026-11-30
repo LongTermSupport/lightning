@@ -58,7 +58,7 @@ private Q_SLOTS:
         doneEvent.insert(QStringLiteral("affected_rooms"), 2);
         client.handleRustEventForTest(doneEvent);
         QCOMPARE(done.count(), 1);
-        QCOMPARE(failed.count(), 0, "only the owning import settles");
+        QVERIFY2(failed.count() == 0, "only the owning import settles");
         QCOMPARE(refused.count(), 1);
     }
 
