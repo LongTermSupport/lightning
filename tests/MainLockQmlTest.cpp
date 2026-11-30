@@ -20,7 +20,7 @@
 #include "calls/CallMediaBackend.h"
 #include "matrix/CallSignal.h"
 #include "matrix/MockMatrixClient.h"
-#include "app/NotificationManager.h"
+#include "notifications/NotificationManager.h"
 #include "privacy/Handoff.h"
 
 namespace {
