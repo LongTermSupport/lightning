@@ -160,6 +160,9 @@ public:
         }
         }
 
+        if (mode == QLatin1String("big"))
+            result.text = QString(100 * 1024, QLatin1Char('x'));
+
         result.extra.insert(QStringLiteral("loaded"), loadedModels(params));
         if (mode == QLatin1String("env")) {
             QJsonArray names;

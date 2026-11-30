@@ -286,6 +286,15 @@ void AiRuntimeClient::run(quint64 jobId, const JobRequest &request)
 {
     if (m_jobs.contains(jobId))
         return;
+    if (!m_jobs.isEmpty()) {
+        JobResult result;
+        result.jobId = jobId;
+        result.error = ErrorCode::Busy;
+        result.capability = request.capability;
+        result.source = request.source;
+        emit jobFinished(result);
+        return;
+    }
 
     if (m_executablePath.isEmpty()) {
         JobResult result;

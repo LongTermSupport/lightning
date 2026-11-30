@@ -16,6 +16,8 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <functional>
+#include <optional>
 #include <utility>
 
 using lightning::ai::AiRuntime;
@@ -88,6 +90,9 @@ private Q_SLOTS:
     void oldShutdownTimerCannotKillTheReplacement();
     void factoryReplacementKeepsTheOldRuntimeAlive();
     void replacingAStoppedRuntimeDeletesItImmediately();
+    void overlappingRunsRejectTheSecondAndTheActiveJobCancels();
+    void oversizedResultTerminatesImmediately();
+    void secondRunWhileOneIsActiveIsBusy();
 };
 
 void AiRuntimeClientTest::initTestCase()
@@ -538,6 +543,135 @@ void AiRuntimeClientTest::replacingAStoppedRuntimeDeletesItImmediately()
     AiRuntime *second = factory.runtimeFor(QStringLiteral("mock"), alternatePath);
     QVERIFY(second);
     QVERIFY(watcher.isNull());
+}
+
+void AiRuntimeClientTest::overlappingRunsRejectTheSecondAndTheActiveJobCancels()
+{
+    QProcess process;
+    process.setProgram(kMockRuntime);
+    process.start();
+    QVERIFY(process.waitForStarted(5000));
+
+    using lightning::ai::runtime::FrameReader;
+    using lightning::ai::runtime::encodeFrame;
+
+    FrameReader reader;
+    QByteArray pending;
+    auto send = [&](const QJsonObject &header, const QByteArray &payload = {}) {
+        if (process.write(encodeFrame(header, payload)) <= 0)
+            return false;
+        return process.waitForBytesWritten(1000);
+    };
+    auto readMatching = [&](const std::function<bool(const QJsonObject &)> &match,
+                            int timeoutMs) -> std::optional<QJsonObject> {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < timeoutMs) {
+            if (!pending.isEmpty()) {
+                reader.feed(pending);
+                pending.clear();
+            }
+            while (auto frame = reader.next()) {
+                if (match(frame->header))
+                    return frame->header;
+            }
+            if (process.waitForReadyRead(50))
+                pending += process.readAllStandardOutput();
+        }
+        return std::nullopt;
+    };
+    auto runFor = [](qint64 job, const QString &mode) {
+        return QJsonObject{
+            {QStringLiteral("op"), QStringLiteral("run")},
+            {QStringLiteral("job"), QJsonValue(double(job))},
+            {QStringLiteral("capability"), QStringLiteral("transcription")},
+            {QStringLiteral("params"), QJsonObject{{QStringLiteral("mock"), mode}}},
+            {QStringLiteral("payloadInfo"),
+             QJsonObject{{QStringLiteral("kind"), QStringLiteral("pcm16")}}}};
+    };
+
+    QVERIFY(send(runFor(1, QStringLiteral("slow")), QByteArray(64, '\0')));
+    QVERIFY(readMatching(
+                [](const QJsonObject &header) {
+                    return header.value(QStringLiteral("job")).toInteger() == 1
+                        && header.contains(QStringLiteral("fraction"));
+                },
+                5000)
+                .has_value());
+
+    QVERIFY(send(runFor(2, QStringLiteral("slow")), QByteArray(64, '\0')));
+    const auto rejected = readMatching(
+        [](const QJsonObject &header) {
+            return header.value(QStringLiteral("job")).toInteger() == 2
+                && header.contains(QStringLiteral("ok"));
+        },
+        3000);
+    QVERIFY(rejected.has_value());
+    QVERIFY(!rejected->value(QStringLiteral("ok")).toBool());
+    QCOMPARE(rejected->value(QStringLiteral("error")).toString(),
+             QStringLiteral("busy"));
+
+    QVERIFY(send(QJsonObject{{QStringLiteral("op"), QStringLiteral("cancel")},
+                             {QStringLiteral("job"), QJsonValue(1)}}));
+    const auto cancelled = readMatching(
+        [](const QJsonObject &header) {
+            return header.value(QStringLiteral("job")).toInteger() == 1
+                && header.contains(QStringLiteral("ok"));
+        },
+        5000);
+    QVERIFY(cancelled.has_value());
+    QVERIFY(!cancelled->value(QStringLiteral("ok")).toBool());
+    QCOMPARE(cancelled->value(QStringLiteral("error")).toString(),
+             QStringLiteral("cancelled"));
+
+    QVERIFY(send(runFor(3, {}), QByteArray(64, '\0')));
+    const auto finishedRun = readMatching(
+        [](const QJsonObject &header) {
+            return header.value(QStringLiteral("job")).toInteger() == 3
+                && header.contains(QStringLiteral("ok"));
+        },
+        5000);
+    QVERIFY(finishedRun.has_value());
+    QVERIFY(finishedRun->value(QStringLiteral("ok")).toBool());
+
+    process.kill();
+    QVERIFY(process.waitForFinished(2000));
+}
+
+void AiRuntimeClientTest::oversizedResultTerminatesImmediately()
+{
+    AiRuntimeClient client(kMockRuntime);
+    client.setWatchdogTimeoutForTest(10000);
+    QSignalSpy finished(&client, &AiRuntime::jobFinished);
+
+    client.run(80, transcriptionRequest(QStringLiteral("big")));
+    QVERIFY2(finished.wait(5000),
+             "an unencodable result must complete before the watchdog");
+    QCOMPARE(takeResult(finished).error, ErrorCode::InputTooLarge);
+}
+
+void AiRuntimeClientTest::secondRunWhileOneIsActiveIsBusy()
+{
+    AiRuntimeClient client(kMockRuntime);
+    QSignalSpy progress(&client, &AiRuntime::jobProgress);
+    QSignalSpy finished(&client, &AiRuntime::jobFinished);
+
+    client.run(90, transcriptionRequest(QStringLiteral("slow")));
+    QTRY_VERIFY_WITH_TIMEOUT(progress.count() > 0, 5000);
+
+    QSignalSpy second(&client, &AiRuntime::jobFinished);
+    client.run(91, transcriptionRequest());
+    QCOMPARE(second.count(), 1);
+    QCOMPARE(takeResult(second).error, ErrorCode::Busy);
+
+    client.cancel(90);
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(takeResult(finished).error, ErrorCode::Cancelled);
+
+    QSignalSpy later(&client, &AiRuntime::jobFinished);
+    client.run(92, transcriptionRequest());
+    QVERIFY(later.wait(10000));
+    QCOMPARE(takeResult(later).error, ErrorCode::None);
 }
 
 QTEST_GUILESS_MAIN(AiRuntimeClientTest)
