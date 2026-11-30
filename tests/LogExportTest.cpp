@@ -223,6 +223,12 @@ quint32 zipU32(const QByteArray &bytes, qsizetype at)
         | (quint32(quint8(bytes.at(at + 3))) << 24);
 }
 
+quint16 zipU16(const QByteArray &bytes, qsizetype at)
+{
+    return quint16(quint8(bytes.at(at)))
+        | (quint16(quint8(bytes.at(at + 1))) << 8);
+}
+
 void setZipU32(QByteArray &bytes, qsizetype at, quint32 value)
 {
     bytes[at] = char(value & 0xFF);
@@ -1127,22 +1133,37 @@ private Q_SLOTS:
 
     void zipRejectsBadCrc()
     {
-        TestZipEntry e;
-        e.name = QByteArray("manifest.json");
-        e.contents = QByteArray("hello");
-        QByteArray zip = makeZip({e});
-        const qsizetype central = zipCentralDirectory(zip);
-        const qsizetype local = qsizetype(zipU32(zip, central + 42));
-        const quint32 wrong = zipU32(zip, central + 16) ^ 1u;
-        setZipU32(zip, central + 16, wrong);
-        setZipU32(zip, local + 14, wrong);
+        TestZipEntry manifest;
+        manifest.name = QByteArray("manifest.json");
+        manifest.contents = QByteArray("{}");
+        TestZipEntry keys;
+        keys.name = QByteArray("room-keys.txt");
+        keys.contents = QByteArray("keys");
+        QByteArray zip = makeZip({manifest, keys});
+
+        lx::ZipReadStats clean;
+        bool ok = false;
+        const auto pristine = lx::readZip(zip, recoveryBundleLimits(), &clean, &ok);
+        QVERIFY(ok);
+        QCOMPARE(pristine.size(), 2);
+        QCOMPARE(clean.entries, 2);
+
+        const qsizetype first = zipCentralDirectory(zip);
+        const qsizetype second = first + 46 + zipU16(zip, first + 28)
+            + zipU16(zip, first + 30) + zipU16(zip, first + 32);
+        const qsizetype localSecond = qsizetype(zipU32(zip, second + 42));
+        QCOMPARE(zipU32(zip, second), quint32(0x02014b50));
+        const quint32 wrong = zipU32(zip, second + 16) ^ 1u;
+        setZipU32(zip, second + 16, wrong);
+        setZipU32(zip, localSecond + 14, wrong);
+
         lx::ZipReadStats stats;
-        bool ok = true;
+        ok = true;
         const auto out = lx::readZip(zip, recoveryBundleLimits(), &stats, &ok);
         QVERIFY(!ok);
         QVERIFY(out.isEmpty());
-        QCOMPARE(stats.inflatedBytes, qint64(0));
-        QCOMPARE(stats.entries, 0);
+        QCOMPARE(stats.entries, 1);
+        QCOMPARE(stats.inflatedBytes, qint64(manifest.contents.size()));
     }
 
     void recoveryBundleWriterOutputStillParses()

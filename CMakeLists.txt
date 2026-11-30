@@ -2587,6 +2587,8 @@ if(BUILD_TESTING)
         src/storage/SecretStore.h
         src/storage/AppDataPaths.cpp
         src/storage/PortableMode.cpp
+        src/update/Version.h
+        src/update/Version.cpp
     )
     target_include_directories(log-export-test PRIVATE src)
     target_link_libraries(log-export-test PRIVATE Qt6::Core Qt6::Gui Qt6::Test)
