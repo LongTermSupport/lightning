@@ -670,18 +670,19 @@ void WhisperRuntimeTest::catalogPinsVerifiedWhisperModels()
     struct Expected
     {
         const char *id;
+        const char *file;
         qint64 size;
         const char *sha256;
         bool recommended;
     };
     const Expected expected[] = {
-        {"whisper-tiny-q5_1", 32152673,
+        {"whisper-tiny-q5_1", "ggml-tiny-q5_1.bin", 32152673,
          "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
          false},
-        {"whisper-base-q5_1", 59707625,
+        {"whisper-base-q5_1", "ggml-base-q5_1.bin", 59707625,
          "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
          true},
-        {"whisper-small-q5_1", 190085487,
+        {"whisper-small-q5_1", "ggml-small-q5_1.bin", 190085487,
          "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
          false},
     };
@@ -715,14 +716,14 @@ void WhisperRuntimeTest::catalogPinsVerifiedWhisperModels()
         QCOMPARE(files.size(), 1);
         const QJsonObject file = files.first().toObject();
         QCOMPARE(file.value(QStringLiteral("name")).toString(),
-                 QString::fromLatin1(entry.id) + QStringLiteral(".bin"));
+                 QString::fromLatin1(entry.file));
         QCOMPARE(file.value(QStringLiteral("size")).toInteger(), entry.size);
         QCOMPARE(file.value(QStringLiteral("sha256")).toString(),
                  QString::fromLatin1(entry.sha256));
         QCOMPARE(file.value(QStringLiteral("url")).toString(),
                  QStringLiteral("https://huggingface.co/ggerganov/whisper.cpp/resolve/"
                                 "5359861c739e955e79d9a303bcbc70fb988958b1/")
-                     + QString::fromLatin1(entry.id) + QStringLiteral(".bin"));
+                     + QString::fromLatin1(entry.file));
     }
 }
 
