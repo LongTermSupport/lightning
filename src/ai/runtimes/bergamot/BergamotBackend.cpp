@@ -231,7 +231,7 @@ QJsonObject BergamotBackend::probe(const QString &modelPath,
     }
 
     const PairInfo info = readPairInfo(modelPath);
-    if (info.invalidRecord) {
+    if (info.invalidRecord || info.pairs.isEmpty()) {
         return {{QStringLiteral("ok"), false},
                 {QStringLiteral("error"), errorId(ErrorCode::ModelIncompatible)}};
     }
@@ -372,8 +372,10 @@ bool BergamotBackend::validateChain(const QList<PairInfo> &stages,
 
     const QString source = requestedSource.trimmed();
     const QString target = requestedTarget.trimmed();
-    if (source.isEmpty() != target.isEmpty())
+    if (source.isEmpty() || target.isEmpty())
         return fail("unsupported_format");
+    if (sameLanguage(source, target))
+        return fail("model_incompatible");
 
     QList<QPair<QString, QString>> chosen;
     auto find = [&stages](int index, const QString &from,
@@ -387,44 +389,21 @@ bool BergamotBackend::validateChain(const QList<PairInfo> &stages,
         return std::nullopt;
     };
 
-    if (!source.isEmpty()) {
-        if (sameLanguage(source, target))
+    if (stages.size() == 1) {
+        const auto pair = find(0, source, target);
+        if (!pair)
             return fail("model_incompatible");
-        if (stages.size() == 1) {
-            const auto pair = find(0, source, target);
-            if (!pair)
-                return fail("model_incompatible");
-            chosen.append(*pair);
-        } else {
-            if (sameLanguage(source, QStringLiteral("en"))
-                || sameLanguage(target, QStringLiteral("en"))) {
-                return fail("model_incompatible");
-            }
-            const auto first = find(0, source, QStringLiteral("en"));
-            const auto second = find(1, QStringLiteral("en"), target);
-            if (!first || !second)
-                return fail("model_incompatible");
-            chosen << *first << *second;
-        }
-    } else if (stages.size() == 1) {
-        chosen.append(stages.first().pairs.first());
+        chosen.append(*pair);
     } else {
-        bool found = false;
-        for (const auto &first : stages.at(0).pairs) {
-            if (!sameLanguage(first.second, QStringLiteral("en")))
-                continue;
-            for (const auto &second : stages.at(1).pairs) {
-                if (sameLanguage(second.first, QStringLiteral("en"))) {
-                    chosen << first << second;
-                    found = true;
-                    break;
-                }
-            }
-            if (found)
-                break;
-        }
-        if (!found)
+        if (sameLanguage(source, QStringLiteral("en"))
+            || sameLanguage(target, QStringLiteral("en"))) {
             return fail("model_incompatible");
+        }
+        const auto first = find(0, source, QStringLiteral("en"));
+        const auto second = find(1, QStringLiteral("en"), target);
+        if (!first || !second)
+            return fail("model_incompatible");
+        chosen << *first << *second;
     }
 
     if (chosen.size() == 2) {
@@ -467,6 +446,10 @@ JobResult BergamotBackend::run(Capability capability,
         params.value(QStringLiteral("source")).toString().trimmed();
     const QString requestedTarget =
         params.value(QStringLiteral("target")).toString().trimmed();
+    if (requestedSource.isEmpty() || requestedTarget.isEmpty())
+        return fail(ErrorCode::UnsupportedFormat);
+    if (sameLanguage(requestedSource, requestedTarget))
+        return fail(ErrorCode::ModelIncompatible);
     if (int(requested.size()) > kMaxLoadedModels)
         return fail(ErrorCode::ModelIncompatible);
 
@@ -643,8 +626,10 @@ BergamotBackend::PairInfo BergamotBackend::readPairInfo(const QString &modelDir)
 {
     PairInfo info;
     QFile file(modelDir + QStringLiteral("/model.json"));
-    if (!file.open(QIODevice::ReadOnly))
+    if (!file.open(QIODevice::ReadOnly)) {
+        info.invalidRecord = true;
         return info;
+    }
     if (file.size() > kMaxModelRecordBytes) {
         info.invalidRecord = true;
         return info;
@@ -686,6 +671,8 @@ BergamotBackend::PairInfo BergamotBackend::readPairInfo(const QString &modelDir)
         }
         info.pairs.append({source, target});
     }
+    if (info.pairs.isEmpty())
+        info.invalidRecord = true;
     return info;
 }
 

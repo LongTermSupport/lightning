@@ -179,6 +179,12 @@ QJsonObject parameters(const QStringList &models, const QString &source = {},
     return params;
 }
 
+QJsonObject direction(const QString &source, const QString &target)
+{
+    return {{QStringLiteral("source"), source},
+            {QStringLiteral("target"), target}};
+}
+
 QByteArray resultFrame(const JobResult &result)
 {
     QJsonObject header{
@@ -212,11 +218,16 @@ private Q_SLOTS:
     void probeAcceptsCompleteModelDir();
     void probeRejectsIncompleteModelDir_data();
     void probeRejectsIncompleteModelDir();
+    void probeRejectsModelWithoutManifest();
+    void probeRejectsModelWithEmptyPairs();
     void probeReadsPairsFromTheRecordNotTheDirectoryName();
     void directModelTranslates();
     void pivotUsesTheLoadedModelsInOrder();
     void paramsModelsLoadInOrder();
     void paramsMoreThanTwoModelsRejected();
+    void missingDirectionIsRejected_data();
+    void missingDirectionIsRejected();
+    void sameLanguageIsRejected();
     void invalidModelEntryIsRejected();
     void duplicateDirectoryIsRejected();
     void reversedDirectionIsRejected();
@@ -314,6 +325,52 @@ void BergamotBackendTest::probeRejectsIncompleteModelDir()
              QStringLiteral("model_incompatible"));
 }
 
+void BergamotBackendTest::probeRejectsModelWithoutManifest()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString dir = temp.filePath(QStringLiteral("nomanifest"));
+    QVERIFY(writeModel(dir, QStringLiteral("lt-de"), QStringLiteral("lt"),
+                       QStringLiteral("de")));
+    QVERIFY(QFile::remove(dir + QStringLiteral("/model.json")));
+
+    const auto state = std::make_shared<FakeState>();
+    BergamotBackend backend([state] {
+        return std::make_unique<FakeTranslationEngine>(state);
+    });
+
+    const QJsonObject probe = backend.probe(dir, Capability::Translation);
+    QVERIFY(!probe.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(probe.value(QStringLiteral("error")).toString(),
+             QStringLiteral("model_incompatible"));
+}
+
+void BergamotBackendTest::probeRejectsModelWithEmptyPairs()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString dir = temp.filePath(QStringLiteral("emptypairs"));
+    QVERIFY(writeModel(dir, QStringLiteral("lt-de"), QStringLiteral("lt"),
+                       QStringLiteral("de")));
+    const QJsonObject record{
+        {QStringLiteral("id"), QStringLiteral("lt-de")},
+        {QStringLiteral("languages"), QJsonArray{QStringLiteral("lt"),
+                                                 QStringLiteral("de")}},
+        {QStringLiteral("languagePairs"), QJsonArray{}}};
+    QVERIFY(writeFile(dir + QStringLiteral("/model.json"),
+                      QJsonDocument(record).toJson()));
+
+    const auto state = std::make_shared<FakeState>();
+    BergamotBackend backend([state] {
+        return std::make_unique<FakeTranslationEngine>(state);
+    });
+
+    const QJsonObject probe = backend.probe(dir, Capability::Translation);
+    QVERIFY(!probe.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(probe.value(QStringLiteral("error")).toString(),
+             QStringLiteral("model_incompatible"));
+}
+
 void BergamotBackendTest::probeReadsPairsFromTheRecordNotTheDirectoryName()
 {
     QTemporaryDir temp;
@@ -352,7 +409,9 @@ void BergamotBackendTest::directModelTranslates()
     QVERIFY2(backend.load(dir, Capability::Translation, 0, &error),
              qPrintable(error));
     std::atomic_bool cancelled{false};
-    const JobResult result = runText(backend, QStringLiteral("hello"), cancelled);
+    const JobResult result = runText(
+        backend, QStringLiteral("hello"), cancelled,
+        direction(QStringLiteral("lt"), QStringLiteral("de")));
 
     QCOMPARE(result.error, ErrorCode::None);
     QCOMPARE(result.text, QStringLiteral("de:hello"));
@@ -385,7 +444,9 @@ void BergamotBackendTest::pivotUsesTheLoadedModelsInOrder()
     QVERIFY2(backend.load(fromEnglish, Capability::Translation, 0, &error),
              qPrintable(error));
     std::atomic_bool cancelled{false};
-    const JobResult result = runText(backend, QStringLiteral("hello"), cancelled);
+    const JobResult result = runText(
+        backend, QStringLiteral("hello"), cancelled,
+        direction(QStringLiteral("lt"), QStringLiteral("de")));
 
     QCOMPARE(result.error, ErrorCode::None);
     QCOMPARE(result.text, QStringLiteral("de:en:hello"));
@@ -415,6 +476,8 @@ void BergamotBackendTest::paramsModelsLoadInOrder()
     QJsonObject params;
     params.insert(QStringLiteral("models"),
                   QJsonArray::fromStringList({toEnglish, fromEnglish}));
+    params.insert(QStringLiteral("source"), QStringLiteral("lt"));
+    params.insert(QStringLiteral("target"), QStringLiteral("de"));
     std::atomic_bool cancelled{false};
     const JobResult result =
         runText(backend, QStringLiteral("hello"), cancelled, params);
@@ -449,11 +512,90 @@ void BergamotBackendTest::paramsMoreThanTwoModelsRejected()
 
     QJsonObject params;
     params.insert(QStringLiteral("models"), QJsonArray::fromStringList(dirs));
+    params.insert(QStringLiteral("source"), QStringLiteral("lt"));
+    params.insert(QStringLiteral("target"), QStringLiteral("de"));
     std::atomic_bool cancelled{false};
     const JobResult result =
         runText(backend, QStringLiteral("hello"), cancelled, params);
 
     QCOMPARE(result.error, ErrorCode::ModelIncompatible);
+    QVERIFY(state->loadedPaths().isEmpty());
+    QVERIFY(state->translatedTexts().isEmpty());
+}
+
+void BergamotBackendTest::missingDirectionIsRejected_data()
+{
+    QTest::addColumn<QString>("source");
+    QTest::addColumn<QString>("target");
+    QTest::addColumn<bool>("includeSource");
+    QTest::addColumn<bool>("includeTarget");
+
+    QTest::newRow("missing-source")
+        << QString() << QStringLiteral("de") << false << true;
+    QTest::newRow("missing-target")
+        << QStringLiteral("lt") << QString() << true << false;
+    QTest::newRow("blank-source")
+        << QStringLiteral("   ") << QStringLiteral("de") << true << true;
+    QTest::newRow("blank-target")
+        << QStringLiteral("lt") << QStringLiteral("  ") << true << true;
+    QTest::newRow("missing-both")
+        << QString() << QString() << false << false;
+}
+
+void BergamotBackendTest::missingDirectionIsRejected()
+{
+    QFETCH(QString, source);
+    QFETCH(QString, target);
+    QFETCH(bool, includeSource);
+    QFETCH(bool, includeTarget);
+
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString dir = temp.filePath(QStringLiteral("direct"));
+    QVERIFY(writeModel(dir, QStringLiteral("lt-de"), QStringLiteral("lt"),
+                       QStringLiteral("de")));
+
+    const auto state = std::make_shared<FakeState>();
+    BergamotBackend backend([state] {
+        return std::make_unique<FakeTranslationEngine>(state);
+    });
+
+    QJsonObject params;
+    params.insert(QStringLiteral("models"), QJsonArray{dir});
+    if (includeSource)
+        params.insert(QStringLiteral("source"), source);
+    if (includeTarget)
+        params.insert(QStringLiteral("target"), target);
+    std::atomic_bool cancelled{false};
+    const JobResult result =
+        runText(backend, QStringLiteral("hello"), cancelled, params);
+
+    QCOMPARE(result.error, ErrorCode::UnsupportedFormat);
+    QVERIFY(result.text.isEmpty());
+    QVERIFY(state->loadedPaths().isEmpty());
+    QVERIFY(state->translatedTexts().isEmpty());
+}
+
+void BergamotBackendTest::sameLanguageIsRejected()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString dir = temp.filePath(QStringLiteral("direct"));
+    QVERIFY(writeModel(dir, QStringLiteral("lt-de"), QStringLiteral("lt"),
+                       QStringLiteral("de")));
+
+    const auto state = std::make_shared<FakeState>();
+    BergamotBackend backend([state] {
+        return std::make_unique<FakeTranslationEngine>(state);
+    });
+
+    std::atomic_bool cancelled{false};
+    const JobResult result = runText(
+        backend, QStringLiteral("hello"), cancelled,
+        parameters({dir}, QStringLiteral("lt"), QStringLiteral("LT")));
+
+    QCOMPARE(result.error, ErrorCode::ModelIncompatible);
+    QVERIFY(result.text.isEmpty());
     QVERIFY(state->loadedPaths().isEmpty());
     QVERIFY(state->translatedTexts().isEmpty());
 }
@@ -606,8 +748,9 @@ void BergamotBackendTest::failedSecondLoadIsNotPublished()
         runText(backend, QStringLiteral("hello"), cancelled, params);
     QCOMPARE(failed.error, ErrorCode::EngineFailed);
 
-    const JobResult unpublished =
-        runText(backend, QStringLiteral("hello"), cancelled);
+    const JobResult unpublished = runText(
+        backend, QStringLiteral("hello"), cancelled,
+        direction(QStringLiteral("lt"), QStringLiteral("de")));
     QCOMPARE(unpublished.error, ErrorCode::ModelMissing);
     QVERIFY(state->translatedTexts().isEmpty());
 
@@ -834,7 +977,8 @@ void BergamotBackendTest::chunksSplitAtParagraphBreaks()
 
     std::atomic_bool cancelled{false};
     const JobResult result = runText(
-        backend, QStringLiteral("one\n\ntwo\n\nthree"), cancelled);
+        backend, QStringLiteral("one\n\ntwo\n\nthree"), cancelled,
+        direction(QStringLiteral("lt"), QStringLiteral("de")));
 
     QCOMPARE(result.error, ErrorCode::None);
     QCOMPARE(state->translatedTexts(),
@@ -864,7 +1008,9 @@ void BergamotBackendTest::chunksAreCappedAtTwoThousandChars()
     const QString text = QString(2500, QLatin1Char('a'))
         + QStringLiteral("\n\nb");
     std::atomic_bool cancelled{false};
-    const JobResult result = runText(backend, text, cancelled);
+    const JobResult result = runText(
+        backend, text, cancelled,
+        direction(QStringLiteral("lt"), QStringLiteral("de")));
 
     QCOMPARE(result.error, ErrorCode::None);
     const QStringList texts = state->translatedTexts();
@@ -895,7 +1041,8 @@ void BergamotBackendTest::cancelBetweenChunksStopsTranslation()
     state->cancelAfter = &cancelled;
     state->cancelAfterCall = 1;
     const JobResult result = runText(
-        backend, QStringLiteral("one\n\ntwo\n\nthree"), cancelled);
+        backend, QStringLiteral("one\n\ntwo\n\nthree"), cancelled,
+        direction(QStringLiteral("lt"), QStringLiteral("de")));
 
     QCOMPARE(result.error, ErrorCode::Cancelled);
     QVERIFY(result.text.isEmpty());
@@ -919,7 +1066,9 @@ void BergamotBackendTest::cancelBeforeWorkReturnsCancelled()
              qPrintable(error));
 
     std::atomic_bool cancelled{true};
-    const JobResult result = runText(backend, QStringLiteral("hello"), cancelled);
+    const JobResult result = runText(
+        backend, QStringLiteral("hello"), cancelled,
+        direction(QStringLiteral("lt"), QStringLiteral("de")));
 
     QCOMPARE(result.error, ErrorCode::Cancelled);
     QVERIFY(state->translatedTexts().isEmpty());
@@ -942,8 +1091,9 @@ void BergamotBackendTest::inputAtCapIsAccepted()
              qPrintable(error));
 
     std::atomic_bool cancelled{false};
-    const JobResult result =
-        runText(backend, QString(20000, QLatin1Char('a')), cancelled);
+    const JobResult result = runText(
+        backend, QString(20000, QLatin1Char('a')), cancelled,
+        direction(QStringLiteral("lt"), QStringLiteral("de")));
 
     QCOMPARE(result.error, ErrorCode::None);
     QCOMPARE(result.extra.value(QStringLiteral("chunks")).toInt(), 10);
@@ -967,8 +1117,9 @@ void BergamotBackendTest::inputOverCapIsRejected()
              qPrintable(error));
 
     std::atomic_bool cancelled{false};
-    const JobResult result =
-        runText(backend, QString(20001, QLatin1Char('a')), cancelled);
+    const JobResult result = runText(
+        backend, QString(20001, QLatin1Char('a')), cancelled,
+        direction(QStringLiteral("lt"), QStringLiteral("de")));
 
     QCOMPARE(result.error, ErrorCode::InputTooLarge);
     QVERIFY(result.text.isEmpty());
@@ -983,7 +1134,9 @@ void BergamotBackendTest::runWithoutModelsIsModelMissing()
     });
 
     std::atomic_bool cancelled{false};
-    const JobResult result = runText(backend, QStringLiteral("hello"), cancelled);
+    const JobResult result = runText(
+        backend, QStringLiteral("hello"), cancelled,
+        direction(QStringLiteral("lt"), QStringLiteral("de")));
 
     QCOMPARE(result.error, ErrorCode::ModelMissing);
     QVERIFY(state->translatedTexts().isEmpty());
@@ -1007,7 +1160,9 @@ void BergamotBackendTest::unloadForgetsLoadedModels()
     backend.unload();
 
     std::atomic_bool cancelled{false};
-    const JobResult result = runText(backend, QStringLiteral("hello"), cancelled);
+    const JobResult result = runText(
+        backend, QStringLiteral("hello"), cancelled,
+        direction(QStringLiteral("lt"), QStringLiteral("de")));
 
     QCOMPARE(result.error, ErrorCode::ModelMissing);
     QVERIFY(state->translatedTexts().isEmpty());
