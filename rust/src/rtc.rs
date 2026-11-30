@@ -4970,6 +4970,10 @@ mod tests {
             )
             .expect("call-key send accepted");
             let sent = rtc_key_sent(&bridge).await;
+            // RustClient::drop blocks on its own runtime; do it outside the test runtime.
+            std::thread::spawn(move || drop(bridge))
+                .join()
+                .expect("call-key bridge drop");
             assert_eq!(seen.lock().unwrap().clone(), vec![expected]);
             assert_eq!(sent["ok"], false);
             assert_eq!(sent["category"], "partial");
