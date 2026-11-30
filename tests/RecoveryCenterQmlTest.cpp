@@ -97,15 +97,19 @@ class FakeApp : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(QObject *recoveryCenter READ recoveryCenter CONSTANT)
+    Q_PROPERTY(QObject *cryptoHealth READ cryptoHealth CONSTANT)
 public:
-    explicit FakeApp(RecoveryCenterModel *model, QObject *parent = nullptr)
-        : QObject(parent), m_model(model)
+    explicit FakeApp(RecoveryCenterModel *model, QObject *health,
+                     QObject *parent = nullptr)
+        : QObject(parent), m_model(model), m_health(health)
     {
     }
     QObject *recoveryCenter() const { return m_model; }
+    QObject *cryptoHealth() const { return m_health; }
 
 private:
     RecoveryCenterModel *m_model = nullptr;
+    QObject *m_health = nullptr;
 };
 
 const char *kSectionScene = R"QML(
@@ -213,14 +217,15 @@ struct SectionHarness {
     QString loadError;
     int healthRefreshes = 0;
 
-    explicit SectionHarness(int refreshTimeoutMs = 60000)
+    explicit SectionHarness(bool supported = true)
     {
         health.setSupported(true);
         backup.setClient(&client);
         model.setSources(&health, &bootstrap, &backup);
-        model.setRefreshTimeoutMsForTest(refreshTimeoutMs);
+        if (!supported)
+            health.setSupported(false);
         model.setHealthRefresh([this] { ++healthRefreshes; });
-        fakeApp = new FakeApp(&model);
+        fakeApp = new FakeApp(&model, &health);
 
         engine = new QQmlEngine;
         engine->rootContext()->setContextProperty(QStringLiteral("app"), fakeApp);
@@ -465,11 +470,11 @@ private slots:
 
     void unsupportedBackendHasNoFunctionalControl()
     {
-        SectionHarness harness;
+        SectionHarness harness(false);
         QVERIFY2(harness.section, qPrintable(harness.loadError));
-        harness.health.setSupported(false);
-        harness.model.refresh();
-        QCoreApplication::processEvents();
+        QVERIFY(!harness.model.refreshing());
+        QCOMPARE(harness.client.progressRequests, 0);
+        QCOMPARE(harness.healthRefreshes, 0);
 
         auto *row = harness.find(QStringLiteral("recoveryCenterRow_unsupported"));
         QVERIFY(row && row->isVisible());
@@ -483,7 +488,10 @@ private slots:
         QVERIFY(action);
         QVERIFY(!action->isVisible());
         QCOMPARE(visibleActionButtons(harness.section), 0);
-        QVERIFY(harness.find(QStringLiteral("recoveryCenterRefresh")));
+        auto *refresh = harness.find(QStringLiteral("recoveryCenterRefresh"));
+        QVERIFY(refresh);
+        QVERIFY(!refresh->isVisible());
+        QVERIFY(!refresh->property("enabled").toBool());
         QCOMPARE(harness.client.mutations(), 0);
     }
 
@@ -549,6 +557,8 @@ private slots:
         QVERIFY2(harness.section, qPrintable(harness.loadError));
         QVariantMap snapshot = readySnapshot();
         snapshot.insert(QStringLiteral("device_cross_signed"), false);
+        snapshot.insert(QStringLiteral("has_self_signing"), false);
+        snapshot.insert(QStringLiteral("has_user_signing"), false);
         snapshot.insert(QStringLiteral("backup_state"), QStringLiteral("unknown"));
         snapshot.insert(QStringLiteral("recovery_state"),
                         QStringLiteral("incomplete"));
@@ -917,6 +927,50 @@ private slots:
         QVERIFY2(row && row->isVisible(),
                  "the mock backend did not show the unsupported row");
         QCOMPARE(visibleActionButtons(row), 0);
+        QVERIFY(!m_controller->recoveryCenter()->refreshing());
+        auto *refresh = settingsItem(QStringLiteral("recoveryCenterRefresh"));
+        QVERIFY(refresh);
+        QVERIFY(!refresh->isVisible());
+        QVERIFY(!refresh->property("enabled").toBool());
+    }
+
+    void settingsNoIdentityUnverifiedOffersSetupGuidance()
+    {
+        resetControllerState();
+        m_controller->cryptoBootstrap()->reset();
+        showPrivacySection();
+        QVariantMap snapshot = readySnapshot();
+        snapshot.insert(QStringLiteral("device_cross_signed"), false);
+        snapshot.insert(QStringLiteral("has_master"), false);
+        snapshot.insert(QStringLiteral("has_self_signing"), false);
+        snapshot.insert(QStringLiteral("has_user_signing"), false);
+        snapshot.insert(QStringLiteral("own_identity_available"), false);
+        snapshot.insert(QStringLiteral("own_identity_verified"), false);
+        snapshot.insert(QStringLiteral("backup_exists_on_server"), false);
+        snapshot.insert(QStringLiteral("backup_state"), QStringLiteral("unknown"));
+        snapshot.insert(QStringLiteral("recovery_state"), QStringLiteral("enabled"));
+        applyHealth(snapshot);
+
+        auto *verifyAction = settingsItem(
+            QStringLiteral("recoveryCenterAction_deviceUnverified"));
+        QVERIFY2(verifyAction && verifyAction->isVisible(),
+                 "the recovery center did not show an action");
+        QCOMPARE(verifyAction->property("text").toString(),
+                 QStringLiteral("Set up cross-signing"));
+
+        QSignalSpy verificationSpy(
+            m_controller, &AppController::verificationStateChanged);
+        clickItem(verifyAction);
+        QTest::qWait(500);
+
+        auto *screen = settingsScreen();
+        QCOMPARE(screen->property("section").toString(),
+                 QStringLiteral("privacy"));
+        QCOMPARE(screen->property("searchRevealAnchor").toString(),
+                 QStringLiteral("crossSigningSetupCard"));
+        QCOMPARE(verificationSpy.count(), 0);
+        QVERIFY(m_controller->verificationState().isEmpty());
+        QVERIFY(!m_controller->verificationActive());
     }
 
     void settingsKeepsOneRecoveryKeyEntryAndTheCenterAddsNone()
