@@ -7,8 +7,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QRandomGenerator>
 #include <QTemporaryDir>
+#include <QTemporaryFile>
 
 #include <string>
 #include <utility>
@@ -521,22 +521,15 @@ public:
         const QFileInfo target(m_target);
         m_parent = target.absolutePath();
         const QString base = target.fileName();
-        for (int attempt = 0; attempt < 32; ++attempt) {
-            const QString leaf = QStringLiteral(".%1.tmp-%2")
-                                     .arg(base, QString::number(
-                                                    QRandomGenerator::global()->generate64(),
-                                                    36));
-            m_temp = QDir(m_parent).filePath(leaf);
-            m_file.setFileName(m_temp);
-            if (m_file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
-                m_open = true;
-                break;
-            }
-        }
-        if (!m_open) {
+        m_file.setFileTemplate(
+            QDir(m_parent).filePath(QStringLiteral(".%1.tmp-XXXXXX").arg(base)));
+        m_file.setAutoRemove(false);
+        if (!m_file.open()) {
             m_error = QStringLiteral("open");
             return false;
         }
+        m_open = true;
+        m_temp = m_file.fileName();
 #ifdef LIGHTNING_BACKUP_TEST
         if (g_fault == testing::Fault::Permissions) {
             m_error = QStringLiteral("permissions");
@@ -605,7 +598,7 @@ private:
     QString m_parent;
     QString m_temp;
     QString m_error;
-    QFile m_file;
+    QTemporaryFile m_file;
     bool m_overwrite = false;
     bool m_open = false;
     bool m_published = false;
