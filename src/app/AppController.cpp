@@ -4503,6 +4503,7 @@ QObject *AppController::ai()
                     : m_panes->paneForId(paneId);
                 if (!pane || pane->roomId() != roomId)
                     return scope;
+                const PaneSourceRef ref = m_panes->captureSource(pane->paneId());
                 ThreadController *thread = pane->thread();
                 if (paneId.isEmpty()) {
                     const bool inThread = thread && thread->active()
@@ -4520,7 +4521,6 @@ QObject *AppController::ai()
                         return scope;
                     scope.threadRootId = viewRootId;
                 }
-                const PaneSourceRef ref = m_panes->captureSource(pane->paneId());
                 scope.accountId = ref.accountUserId;
                 scope.accountGeneration = ref.generation;
                 scope.paneId = ref.paneId;
