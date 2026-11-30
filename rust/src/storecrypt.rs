@@ -1,11 +1,15 @@
 //! The protection marker and the pure per-store open plan. The marker is
-//! routing metadata, never proof of authenticity; nothing here touches the
-//! filesystem or opens a database.
+//! routing metadata, never proof of authenticity. Reading and writing the
+//! marker file is here; the plan itself opens no database.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 pub(crate) const MARKER_FILE: &str = "lightning-store-protection.json";
 pub(crate) const MARKER_VERSION: u32 = 1;
@@ -45,6 +49,17 @@ impl StoreKind {
 
     fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.name() == name)
+    }
+
+    pub(crate) fn from_index(index: u32) -> Option<Self> {
+        match index {
+            0 => Some(StoreKind::State),
+            1 => Some(StoreKind::EventCache),
+            2 => Some(StoreKind::Crypto),
+            3 => Some(StoreKind::Media),
+            4 => Some(StoreKind::Search),
+            _ => None,
+        }
     }
 }
 
@@ -191,6 +206,81 @@ pub(crate) fn parse_marker(bytes: &[u8]) -> Result<ProtectionMarker, Refuse> {
         layout_version: raw.layout_version,
         stores,
     })
+}
+
+/// A key fingerprint for one store kind: never the key, and distinct across
+/// kinds even if two stores were given the same bytes.
+pub(crate) fn store_key_id(kind: StoreKind, key: &[u8; 32]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"lightning store key id v1\0");
+    hasher.update(kind.name().as_bytes());
+    hasher.update(b"\0");
+    hasher.update(key);
+    hasher.finalize()[..16].iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+pub(crate) fn marker_path(root: &Path) -> PathBuf {
+    root.join(MARKER_FILE)
+}
+
+pub(crate) enum StoredMarker {
+    Absent,
+    Present(ProtectionMarker),
+    Refuse(Refuse),
+}
+
+/// Read-only: a missing marker is not distinguished from one removed between
+/// the read and the open, because the caller classifies the bytes too.
+pub(crate) fn read_marker(root: &Path) -> StoredMarker {
+    match fs::read(marker_path(root)) {
+        Ok(bytes) => match parse_marker(&bytes) {
+            Ok(marker) => StoredMarker::Present(marker),
+            Err(cause) => StoredMarker::Refuse(cause),
+        },
+        Err(err) if err.kind() == io::ErrorKind::NotFound => StoredMarker::Absent,
+        Err(_) => StoredMarker::Refuse(Refuse::MalformedMarker),
+    }
+}
+
+/// Write the marker beside a store it describes before any protected database
+/// exists, so a crash leaves either no marker or a complete one.
+pub(crate) fn write_marker_atomic(root: &Path, marker: &ProtectionMarker) -> io::Result<()> {
+    let text = marker
+        .to_json_pretty()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid protection marker"))?;
+    fs::create_dir_all(root)?;
+    let tmp = root.join(format!("{MARKER_FILE}.tmp"));
+    {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+    }
+    fs::rename(&tmp, marker_path(root))
+}
+
+/// Whether a store's database or any of its sidecars is on disk.
+pub(crate) fn disk_state(db: &Path) -> DiskState {
+    let present = |path: &Path| fs::symlink_metadata(path).is_ok();
+    if present(db) {
+        return DiskState::Database;
+    }
+    let any_sidecar = ["-wal", "-shm", "-journal"].iter().any(|suffix| {
+        let mut name = db.as_os_str().to_owned();
+        name.push(suffix);
+        present(Path::new(&name))
+    });
+    if any_sidecar {
+        DiskState::SidecarOnly
+    } else {
+        DiskState::Empty
+    }
 }
 
 fn valid_account_id(id: &str) -> bool {

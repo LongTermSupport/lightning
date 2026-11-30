@@ -37,6 +37,7 @@
 #include "models/UserLookup.h"
 #include "storage/AppDataPaths.h"
 #include "storage/SecretStore.h"
+#include "storage/StoreKeyCustody.h"
 
 #include <QDateTime>
 #include <QHash>
@@ -673,6 +674,7 @@ bool RustSdkMatrixClient::ensureRustHandleForStorePath(const QString &storePath,
         }
     }
 
+    applyStoreProtection(slug);
     applyMediaStoreKey(slug);
     if (!applyNetworkRoute(slug)) {
         mx_rust_destroy(m_rustHandle);
@@ -724,6 +726,81 @@ bool RustSdkMatrixClient::applyNetworkRoute(const QString &slug)
     qCInfo(lcRust) << "network route" << "slug=" << slug << "state=" << state
                    << "applied=" << result.isEmpty();
     return result.isEmpty();
+}
+
+void RustSdkMatrixClient::setStoreProtectionRequested(bool requested)
+{
+    m_storeProtectionRequested = requested;
+}
+
+QString RustSdkMatrixClient::storeProtectionState() const
+{
+    if (!m_rustHandle)
+        return {};
+    return takeRustString(mx_rust_store_protection_state(m_rustHandle));
+}
+
+void RustSdkMatrixClient::applyStoreProtection(const QString &slug)
+{
+    namespace stk = matrix::store_key;
+    if (!m_rustHandle)
+        return;
+    QString owner = (m_storePathOverride.isEmpty() && m_settings)
+        ? m_settings->accountOwningStoreSlug(slug)
+        : QString();
+    // A fresh sign-in has a recorded pending identity before the account is
+    // saved; its store keys belong to that user id.
+    if (owner.isEmpty() && m_storePathOverride.isEmpty() && m_openingIdentity.isValid()
+        && m_openingIdentity.effectiveStoreSlug() == slug)
+        owner = m_openingIdentity.userId;
+    const bool requested = m_storeProtectionRequested && !owner.isEmpty();
+    const QByteArray record = slug.toUtf8();
+    const QString applied = takeRustString(mx_rust_set_store_protection(
+        m_rustHandle, requested ? 1 : 0, record.constData()));
+    if (!applied.isEmpty()) {
+        qCWarning(lcRust) << "store protection request refused" << applied;
+        return;
+    }
+    const QString plan = takeRustString(mx_rust_store_protection_plan(m_rustHandle));
+    // A recorded keyed store is opened with its keys even when the preference
+    // is off; only a genuinely fresh store may create keys.
+    const bool restore = plan == QLatin1String("protected");
+    const bool create = plan == QLatin1String("fresh") && requested;
+    if (!restore && !create) {
+        qCInfo(lcRust) << "store protection" << "slug=" << slug
+                       << "plan=" << plan << "requested=" << requested;
+        return;
+    }
+    SecretStore *store = m_settings ? m_settings->secretStore() : nullptr;
+    const stk::AccountBinding account{ slug, owner };
+    const stk::StoreKeyKind kinds[] = {
+        stk::StoreKeyKind::State,
+        stk::StoreKeyKind::EventCache,
+        stk::StoreKeyKind::Crypto,
+    };
+    QStringList delivered;
+    for (const stk::StoreKeyKind kind : kinds) {
+        stk::Resolution resolution = create
+            ? stk::resolve(store, account, kind, true)
+            : stk::read(store, account, kind);
+        const auto *bytes = resolution.key.isEmpty()
+            ? nullptr
+            : reinterpret_cast<const unsigned char *>(resolution.key.constData());
+        takeRustString(mx_rust_set_store_key(
+            m_rustHandle, static_cast<unsigned int>(kind), bytes,
+            static_cast<unsigned long long>(resolution.key.size())));
+        if (resolution.state == stk::ResolutionState::Present)
+            delivered << QLatin1String(stk::secretName(kind));
+        else
+            qCWarning(lcRust) << "store key unavailable"
+                              << "kind=" << stk::secretName(kind)
+                              << "state=" << stk::describe(resolution.state);
+        resolution.key.fill('\0');
+        resolution.key.clear();
+    }
+    qCInfo(lcRust) << "store protection" << "slug=" << slug << "plan=" << plan
+                   << "requested=" << requested
+                   << "keys=" << delivered.join(QLatin1Char(','));
 }
 
 void RustSdkMatrixClient::applyMediaStoreKey(const QString &slug)

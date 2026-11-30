@@ -1317,6 +1317,32 @@ char *mx_rust_set_keep_media(int enabled);
 char *mx_rust_set_media_store_key(void *client, const unsigned char *key,
                                   unsigned long long key_len,
                                   int admit_encrypted);
+/* Whether a genuinely fresh store of this account may be opened with the
+ * delivered per-store keys. `account_record_id` is the recorded store slug
+ * the protection marker names. Off by default; a request is not proof of
+ * protection. Set right after mx_rust_create and before any sign-in or
+ * restore. SENSITIVE metadata: no key bytes. Returns "" or "error: ...". */
+char *mx_rust_set_store_protection(void *client, int requested,
+                                   const char *account_record_id);
+/* One typed store key for this handle, delivered before the first sign-in or
+ * restore. `kind` is matrix::store_key::StoreKeyKind: 0 state, 1 event cache,
+ * 2 crypto (the media store keeps its own FFI above). `key_len` 32 delivers
+ * the key; anything else records absence so a keyed store refuses instead of
+ * opening plaintext. SENSITIVE: the caller scrubs the key; this never logs
+ * it. Returns "" or "error: ...". */
+char *mx_rust_set_store_key(void *client, unsigned int kind,
+                            const unsigned char *key,
+                            unsigned long long key_len);
+/* Read-only classification before key creation: "fresh" (no state, crypto,
+ * event-cache or legacy media bytes and no marker), "existing" (existing
+ * bytes or a plain marker), "protected" (a keyed marker) or "refused" (an
+ * unreadable or unsupported marker). */
+char *mx_rust_store_protection_plan(void *client);
+/* The protection state the last open actually established, never the
+ * requested preference: "unprotected", "partial", "needs_inspection",
+ * "locked" or "protected". "partial" means state, event cache and crypto are
+ * keyed but search is still plain. */
+char *mx_rust_store_protection_state(void *client);
 /* This handle's network route (rust/src/route.rs), right after mx_rust_create
  * (or mx_rust_create_background) and before any sign-in or restore, like the
  * media store key. `route_json`: {"state":"none"}, {"state":"unavailable"}, or
