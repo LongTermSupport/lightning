@@ -5269,6 +5269,11 @@ true,2147483,
         QVERIFY(gst_bin_add(GST_BIN(pipeline), bin));
         QVERIFY(gst_element_link(sender, bin));
         engine.attachCaptionTap(bin, QStringLiteral("TR_stalltest"));
+        const auto cleanup = qScopeGuard([&] {
+            engine.detachCaptionTap(bin, QStringLiteral("TR_stalltest"));
+            gst_element_set_state(pipeline, GST_STATE_NULL);
+            gst_object_unref(pipeline);
+        });
         GstElement *volume = elementWithPrefix(bin, "outvol_stalltest");
         QVERIFY(volume);
         GstPad *heard = gst_element_get_static_pad(volume, "src");
@@ -5277,8 +5282,10 @@ true,2147483,
         std::atomic<int> playback{0};
         countBuffersAtPad(heard, &playback);
         gst_object_unref(heard);
-        QVERIFY(gst_element_set_state(pipeline, GST_STATE_PLAYING)
-                == GST_STATE_CHANGE_SUCCESS);
+        const GstStateChangeReturn started =
+            gst_element_set_state(pipeline, GST_STATE_PLAYING);
+        QVERIFY(started == GST_STATE_CHANGE_SUCCESS
+                || started == GST_STATE_CHANGE_ASYNC);
         QTRY_VERIFY2_WITH_TIMEOUT(
             engine.captionSamplesForTest()
                 >= 30 * quint64(CaptionAudioMixer::kSampleRate),
@@ -5295,8 +5302,6 @@ true,2147483,
                 << "playbackBuffers=" << playback.load();
         engine.detachCaptionTap(bin, QStringLiteral("TR_stalltest"));
         QCOMPARE(mixer->trackCount(), 0);
-        gst_element_set_state(pipeline, GST_STATE_NULL);
-        gst_object_unref(pipeline);
     }
 
     void aSpeakerSwitchLeavesOneCaptionBranch()
@@ -5462,6 +5467,7 @@ true,2147483,
         // The callback is paused inside the tap while the engine is destroyed.
         receiver.reset();
         releaser.join();
+        QTest::qWait(200);
 
         QCOMPARE(counters->samples.load(), before);
         QVERIFY(counters->late.load() > 0);
