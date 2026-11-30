@@ -794,8 +794,7 @@ Item {
           section: "privacy", breadcrumb: qsTr("Privacy & security · Sync"),
           anchor: "settingsSyncCard" },
         { title: qsTr("Back up this account"),
-          keywords: QT_TR_NOOP("recovery bundle room keys backup restore "
-                               "passphrase encrypted history"),
+          keywords: QT_TR_NOOP("recovery bundle room keys backup restore passphrase encrypted history"),
           section: "privacy", breadcrumb: qsTr("Privacy & security · Recovery bundle"),
           anchor: "recoveryBundleCard" },
 
