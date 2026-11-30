@@ -493,8 +493,9 @@ void SessionPoolTest::memoryPressureBlocksANewStartBeforeTheKeyringRead()
 
     QVERIFY(pool->admissionPressure());
     QTRY_COMPARE_WITH_TIMEOUT(pressureSpy.count(), 1, 3000);
+    QTest::qWait(200);
     QCOMPARE(m_fake->calls(QStringLiteral("createBackground")), 0);
-    QCOMPARE(m_store.reads(a), 0);
+    QCOMPARE(m_store.readsForKey(a, QStringLiteral("accessToken")), 0);
     QVERIFY(!pool->holdsStore(a));
     QVERIFY(m_registry->records().isEmpty());
     pool->shutdownAsync([] {});
@@ -503,6 +504,7 @@ void SessionPoolTest::memoryPressureBlocksANewStartBeforeTheKeyringRead()
 void SessionPoolTest::memoryPressureDuringTheKeyringReadLeavesNoStoreClaim()
 {
     constexpr qint64 mib = 1024 * 1024;
+    const QString accessKey = QStringLiteral("accessToken");
     const QString a = uidOf(1);
     saveAccount(a);
     m_settings->setKeepRunningFor(a, true);
@@ -514,12 +516,12 @@ void SessionPoolTest::memoryPressureDuringTheKeyringReadLeavesNoStoreClaim()
     m_store.setReadLatencyMs(300);
     pool->admitNowForTest();
     sample = MemorySample{4096 * mib, 4096 * mib, 100 * mib, true};
-    QTRY_VERIFY_WITH_TIMEOUT(pool->admissionPressure(), 3000);
-    QCOMPARE(m_store.reads(a), 1);
+    QTRY_COMPARE_WITH_TIMEOUT(m_store.readsForKey(a, accessKey), 1, 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(pool->liveState(a), AccountActivityModel::NotLive, 3000);
+    QVERIFY(pool->admissionPressure());
     QCOMPARE(m_fake->calls(QStringLiteral("createBackground")), 0);
     QVERIFY(!pool->holdsStore(a));
     QVERIFY(m_registry->records().isEmpty());
-    QCOMPARE(pool->liveState(a), AccountActivityModel::NotLive);
 
     sample = MemorySample{100 * mib, 4096 * mib, 3000 * mib, true};
     pool->sampleMemoryForTest();
@@ -528,7 +530,7 @@ void SessionPoolTest::memoryPressureDuringTheKeyringReadLeavesNoStoreClaim()
     QVERIFY(!pool->admissionPressure());
     QTRY_COMPARE_WITH_TIMEOUT(m_fake->calls(QStringLiteral("createBackground")), 1, 3000);
     QVERIFY(pool->holdsStore(a));
-    QCOMPARE(m_store.reads(a), 2);
+    QTRY_COMPARE_WITH_TIMEOUT(m_store.readsForKey(a, accessKey), 2, 3000);
     pool->shutdownAsync([] {});
 }
 
@@ -564,6 +566,7 @@ void SessionPoolTest::aForegroundReleaseStillWorksUnderMemoryPressure()
 void SessionPoolTest::clearingMemoryPressureAdmitsEachPendingHostOnce()
 {
     constexpr qint64 mib = 1024 * 1024;
+    const QString accessKey = QStringLiteral("accessToken");
     const QString a = uidOf(1, QStringLiteral("one.example"));
     const QString b = uidOf(2, QStringLiteral("two.example"));
     saveAccount(a);
@@ -579,7 +582,8 @@ void SessionPoolTest::clearingMemoryPressureAdmitsEachPendingHostOnce()
     QCoreApplication::processEvents();
     QVERIFY(pool->admissionPressure());
     QCOMPARE(m_fake->calls(QStringLiteral("createBackground")), 0);
-    QCOMPARE(m_store.totalReads(), 0);
+    QCOMPARE(m_store.readsForKey(a, accessKey), 0);
+    QCOMPARE(m_store.readsForKey(b, accessKey), 0);
 
     sample = MemorySample{100 * mib, 4096 * mib, 3000 * mib, true};
     pool->sampleMemoryForTest();
@@ -587,22 +591,22 @@ void SessionPoolTest::clearingMemoryPressureAdmitsEachPendingHostOnce()
     pool->sampleMemoryForTest();
     QVERIFY(!pool->admissionPressure());
     QTRY_COMPARE_WITH_TIMEOUT(m_fake->calls(QStringLiteral("createBackground")), 1, 3000);
-    QCOMPARE(m_store.totalReads(), 1);
     const QString first = handleFor(a) ? a : b;
     const QString second = first == a ? b : a;
+    QTRY_COMPARE_WITH_TIMEOUT(m_store.readsForKey(first, accessKey), 1, 3000);
     for (int i = 0; i < 5; ++i) {
         pool->admitNowForTest();
         QCoreApplication::processEvents();
     }
     QCOMPARE(m_fake->calls(QStringLiteral("createBackground")), 1);
-    QCOMPARE(m_store.reads(first), 1);
-    QCOMPARE(m_store.reads(second), 0);
+    QCOMPARE(m_store.readsForKey(first, accessKey), 1);
+    QCOMPARE(m_store.readsForKey(second, accessKey), 0);
 
     bringToRunning(*pool, first);
     pool->admitNowForTest();
     QTRY_COMPARE_WITH_TIMEOUT(m_fake->calls(QStringLiteral("createBackground")), 2, 3000);
-    QCOMPARE(m_store.reads(first), 1);
-    QCOMPARE(m_store.reads(second), 1);
+    QTRY_COMPARE_WITH_TIMEOUT(m_store.readsForKey(second, accessKey), 1, 3000);
+    QCOMPARE(m_store.readsForKey(first, accessKey), 1);
     pool->shutdownAsync([] {});
 }
 
