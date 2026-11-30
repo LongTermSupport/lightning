@@ -1001,7 +1001,11 @@ private slots:
         QVERIFY(drafts);
         QCOMPARE(composer->roomId(), QStringLiteral("!devs:mock.local"));
         composer->setText(QStringLiteral("unsaved current"));
-        QVERIFY(QMetaObject::invokeMethod(composer, "preserveDraft"));
+        QCOMPARE(composer->text(), QStringLiteral("unsaved current"));
+        composer->preserveDraft();
+        qDebug() << "shelf preserve" << composer->roomId() << composer->text()
+                 << composer->isEditing() << composer->isReplying()
+                 << drafts->load(QStringLiteral("!devs:mock.local"));
         QCOMPARE(drafts->load(QStringLiteral("!devs:mock.local"))
                      .value(QStringLiteral("text")).toString(),
                  QStringLiteral("unsaved current"));
