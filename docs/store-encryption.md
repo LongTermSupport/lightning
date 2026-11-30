@@ -113,21 +113,23 @@ never be treated as interchangeable. In particular:
 
 ## 3. Account states
 
-The state is computed from per-store markers, key resolution, a read-only
-classification of the recognized layout, and open results. It is never derived
-from the Labs preference. The labels below are design strings, not shipped
-translations.
+The table below is the single ordered decision procedure. Evaluate it from top to
+bottom and stop at the first matching condition; later rows are not consulted.
+The inputs are the protection marker, key-custody resolution, a read-only
+classification of the recognized layout, and the actual store-open results. The
+state is never derived from the Labs preference. The labels are design strings,
+not shipped translations.
 
-| Computed state | UI label | Condition | Residual disclosure | Action |
-|---|---|---|---|---|
-| `Unprotected` | Not protected | No store is protected; a key held by the insecure QSettings fallback or the portable file does not count. A recognized pre-feature account with no protection marker is this state, not `NeedsInspection`. | This account's stores are readable by anyone who copies the directory. | Protect storage |
-| `Protecting` | Protecting… | A migration or fresh key setup is in progress; the destination is not active yet. | The old plaintext generation is still authoritative until activation. | Cancel before activation; keep the account in use |
-| `Protected` | Protected | All five stores passed their marker/key/open checks, no active legacy plaintext media exists, no sibling plaintext copy is retained, and search is either protected or disabled with no old plaintext index. | Unlocked process, OS, swap/crash, old backups and snapshots, exported files and metadata remain exposed. | Change passphrase; protection details |
-| `ProtectedWithPlaintextRollbackCopy` | Protected — old plaintext copy retained | All selected stores are protected and active, but a sibling plaintext generation or copy from migration is retained pending cleanup. | The old plaintext bytes remain readable. | Finish cleanup |
-| `PartialProtection` | Partly protected | At least one store is unprotected, or active legacy plaintext media exists, or search is disabled while an old plaintext index remains. | Name every store that is still plaintext, including legacy media and the search index. | Protect storage, or finish cleanup |
-| `Locked` | Locked | The keyring or vault is locked/unavailable, so protected stores are not opened. Ownership may still be recognized; this is not `NeedsInspection`. | The data is unreadable, not missing; no bytes were changed. | Unlock, or Unlock with passphrase |
-| `MigrationBlocked` | Protection cannot migrate this account | A recognized existing plaintext account whose migration preflight, hook or provider failed or is unsupported. The session, stores and queued work stay in place. | Every current plaintext store remains as it is. | Keep using the account; retry after an update. Never sign in again |
-| `NeedsInspection` | Storage needs inspection | Ownership is ambiguous or inconsistent: an unrecognized store set, both media locations without an authoritative marker, conflicting generation/mode records, a malformed marker beside data, or multiple candidate roots. A missing marker on the recognized pre-feature layout alone is not this state. | Unknown; nothing may be created, recreated, re-keyed or cleaned until classified read-only. | Preserve and inspect; restore the marker from a backup; no create, no cache clean, no key creation |
+| Order | Computed state | UI label | Condition | Residual disclosure | Action |
+|---|---|---|---|---|---|
+| 1 | `NeedsInspection` | Storage needs inspection | Ownership classification is ambiguous or inconsistent: an unrecognized store set, both media locations without an authoritative marker, conflicting generation/mode records, a malformed marker beside data, multiple candidate roots, or a read-only probe that cannot decide. | Unknown. Nothing may be created, recreated, re-keyed, moved or cleaned until classified. | Preserve and inspect; restore the marker from a backup; no create, no cache clean, no key creation. |
+| 2 | `Locked` | Locked | Ownership is recognized and at least one protected store exists, but its keyring or vault is locked/unavailable so protected stores cannot be opened. Applies even when a plaintext residual is also present. | The protected stores are unreadable, not missing. Any plaintext residual remains readable. No bytes were changed. | Unlock, or Unlock with passphrase; recompute after unlock. |
+| 3 | `Protecting` | Protecting… | A protection or migration operation is in progress and the destination is not active. | The old or plaintext generation is still authoritative until activation. | Cancel before activation; keep the account in use. |
+| 4 | `MigrationBlocked` | Protection cannot migrate this account | Ownership is recognized; at least one existing plaintext store needs migration, and the preflight, connection hook or provider is unavailable or failed; no protection operation is currently running. | Name every plaintext store that remains; all are unchanged. | Keep using the account; retry after an update; never sign in again. |
+| 5 | `Unprotected` | Not protected | Ownership is recognized; no store is protected, and a key held by the insecure QSettings fallback or the portable file does not count. Includes a recognized pre-feature account whose protection marker is absent. Migration is not currently blocked and no protection operation is running. | All of this account's stores are readable by anyone who copies the directory. | Protect storage. |
+| 6 | `PartialProtection` | Partly protected | Ownership is recognized; at least one store is protected and at least one residual is unprotected: an unprotected state/crypto/event-cache/media store, an active legacy plaintext media store, or search disabled with an old plaintext index. | Name every plaintext store and residual, including legacy media and search. | Protect storage, or finish cleanup. |
+| 7 | `ProtectedWithPlaintextRollbackCopy` | Protected — old plaintext copy retained | All selected stores are protected and active; the only remaining plaintext is a retained sibling copy from an old generation or an interrupted migration. | The old plaintext bytes remain readable and must never resume network sends. | Finish cleanup. |
+| 8 | `Protected` | Protected | All five store checks pass; no active legacy plaintext media exists, no sibling plaintext copy is retained, and search is either protected or disabled with no old plaintext index. | Unlocked process, OS, swap/crash, old backups and snapshots, exported files and metadata remain exposed. | Change passphrase; protection details. |
 
 D8: no state, including `MigrationBlocked`, `Locked` or `NeedsInspection`, tells
 the user to log in again. The account, device and queued work stay in place.
@@ -139,55 +141,63 @@ none does. The UI recommends the OS keyring where one is available. A locked or
 unavailable keyring is never shown as a missing account and never triggers
 deletion.
 
-### 3.1 Precedence: legacy media, retained copies, disabled search
+### 3.1 Decision inputs and outcome order
 
-The per-store checks are facts; the account state is their most severe truthful
-summary. For the three residuals that decide between `Protected` and the honest
-alternatives:
-
-1. `NeedsInspection` outranks every other state when ownership cannot be
-   classified without writing. No key is created, no store is recreated and no
-   cleanup runs on a guess.
-2. `PartialProtection` is the state when any store is unprotected, an active
-   legacy plaintext media store is in use, or search is disabled while an old
-   plaintext index remains. An active legacy store is one used this session
-   because it holds a pinned, not-yet-uploaded attachment, with or without a
-   keyed media store beside it; the keyed store is preserved but not used for
-   the pinned rows, and neither store is deleted or re-keyed.
-3. `ProtectedWithPlaintextRollbackCopy` applies only when every selected store
-   is protected and the only remaining plaintext is a retained sibling copy
-   (an old generation or a copy produced by an interrupted migration). It is
-   never reported `Protected`.
-4. `Protected` is allowed only when none of 1–3 applies and all five store
-   checks pass.
-5. Disabled search with no old plaintext index is a passed search check and may
-   be part of `Protected`; the UI says search is disabled. Disabled search with
-   an old index is a `PartialProtection` residual (rule 2).
+| Term | Meaning in the ordered procedure |
+|---|---|
+| Ambiguous ownership | The recognized account identity or store set cannot be reconciled read-only. This is rule 1, ahead of every key or state fact. |
+| Locked custody | The protected stores exist but their keyring/vault is unavailable. This is rule 2, ahead of progress, migration and protection facts. |
+| Ongoing protection | A protection or migration operation is writing a not-yet-active destination. This is rule 3. |
+| Blocked migration | A recognized plaintext store needs migration and the reviewed route is unavailable or failed. This is rule 4, ahead of `Unprotected`. |
+| Wholly unprotected | A recognized layout has no protected store. This is rule 5. |
+| Mixed protection | At least one store is protected and at least one residual is plaintext. This is rule 6. |
+| Retained rollback copy | Every selected store is protected, but an old plaintext sibling is retained. This is rule 7, immediately before full protection. |
+| Full protection | All five checks pass and none of the residuals above exists. This is rule 8. |
 
 ### 3.2 Worked outcomes
 
-| Situation | Authoritative data | Computed state | Required behaviour |
-|---|---|---|---|
-| Queued/unsent attachment in the legacy plaintext media DB, and a keyed media DB also exists | the legacy plaintext DB for the pinned rows; the keyed DB preserved | `PartialProtection` | Use the legacy store for this session so the upload can finish. Do not open the keyed store for those rows by guessing, and do not delete or re-key either. After the pin clears, the legacy store is idle and may be removed only under the reviewed retention/cleanup rules with disclosure. At `83f82652` a pin untouched for 7 days is treated as abandoned and deleted; rel-2 preserves any pinned row. Migration is not authorized on the `83f82652` cleanup behaviour. |
-| Disabled search, old plaintext `lightning-search.sqlite3` present | old plaintext index | `PartialProtection` | Do not count the search check as passed; do not silently delete the index to claim `Protected`. Offer an explicit clear/reindex or the SQLCipher path, and name search as plaintext until then. |
-| Disabled search, no old plaintext index | none | may be `Protected` | The search check passes only with the UI saying search is disabled. If an old index appears later, the state drops back to `PartialProtection`. |
-| Retained old generation after activation | new protected generation; old plaintext copy read-only | `ProtectedWithPlaintextRollbackCopy` | Never send from the old generation; never auto-rollback after new writes; clean up only after validation and one successful restart; report remaining plaintext on failure. |
+| Situation | Order match | State and exact label | Action | Preservation and behaviour |
+|---|---|---|---|---|
+| Queued/unsent attachment in the legacy plaintext media DB, with a keyed media DB beside it | 6 | `PartialProtection` — "Partly protected" | "Protect storage, or finish cleanup" | Use the legacy store for the pinned rows so the upload can finish. The keyed store is preserved but not used for those rows; neither is deleted or re-keyed. After the pin clears the legacy store is idle and may be cleaned only under the reviewed retention/cleanup rules with disclosure. At `83f82652` a pin untouched for 7 days is deleted; rel-2 preserves it, and migration is not authorized on the baseline. |
+| Disabled search with an old plaintext `lightning-search.sqlite3` present | 6 | `PartialProtection` — "Partly protected" | "Protect storage, or finish cleanup" | Preserve the index; do not silently delete it to claim `Protected`. Offer an explicit clear/reindex or the SQLCipher path, and name search as plaintext until then. |
+| Disabled search with no old plaintext index | 8 | `Protected` — "Protected" | "Change passphrase; protection details" | The search check passes only with the UI saying search is disabled. If an old index appears later, recompute and drop to rule 6. |
+| Recognized all-plaintext layout, no protection marker | 5 | `Unprotected` — "Not protected" | "Protect storage" | Preserve the existing session, every store and queued work. No key is created until the user starts protection. This is not `NeedsInspection`; the migration route is offered. |
+| The same recognized all-plaintext layout after a failed preflight | 4 | `MigrationBlocked` — "Protection cannot migrate this account" | "Keep using the account; retry after an update. Never sign in again." | Preserve the existing session, every plaintext store and queued work. No key is created or recreated, and no cleanup, re-login, database recreation or key rotation runs. |
+| Locked protected layout with a plaintext residual (for example protected state/crypto/event-cache, a pinned legacy plaintext media DB and a plaintext search index) | 2 | `Locked` — "Locked" | "Unlock, or Unlock with passphrase" | Preserve every protected store and the plaintext residual. The protected stores are unreadable but untouched; the residual remains readable and is not cleaned or re-keyed while locked. No key creation or recreation. Recompute after unlock; if the residual remains, the result is rule 6. |
+| Retained old generation after activation | 7 | `ProtectedWithPlaintextRollbackCopy` — "Protected — old plaintext copy retained" | "Finish cleanup" | Keep the old generation read-only and never send from it. Clean up only after validation and one successful restart; report remaining plaintext on failure. No automatic rollback after new writes. |
+| All five checks pass with no residual | 8 | `Protected` — "Protected" | "Change passphrase; protection details" | No plaintext sibling, no active legacy media and no old search index. Unlocked process, OS, swap/crash, backups/snapshots, exported files and metadata remain the disclosed residuals. |
 
 ### 3.3 Downstream state acceptance checks
 
-- Ambiguous or inconsistent ownership fails closed to `NeedsInspection`; it
-  never creates a key or cleans a store to resolve the ambiguity.
-- A recognized pre-feature account with no protection marker reports
-  `Unprotected` or `MigrationBlocked`, preserves its session and stores, and
-  offers the migration route. Marker absence alone is not `NeedsInspection`.
-- `Protected` requires no active legacy plaintext media, no retained sibling
-  plaintext copy, and either protected search or disabled search with no old
+- The state test asserts exactly one outcome from the ordered procedure, plus
+  the exact label, action and named residual. A table row or code path that
+  produces two states for one input fails.
+- Ambiguous ownership returns `NeedsInspection` even when the provider is locked
+  or some stores would otherwise be protected. It performs no key creation,
+  recreation, re-keying, move or cleanup.
+- A locked protected layout with a plaintext residual returns `Locked`, not
+  `PartialProtection` or `Protected`. Both the protected stores and the
+  plaintext residual are preserved; no cleanup or key operation runs while
+  locked.
+- A recognized all-plaintext layout with no marker returns `Unprotected`, not
+  `NeedsInspection` or `MigrationBlocked`. It preserves session, stores and
+  queued work, and creates no key until the user starts protection.
+- The same layout after a failed preflight returns `MigrationBlocked`, not
+  `Unprotected`. It preserves session, stores and queued work, with no key
+  creation, recreation, cleanup, re-login or device rotation.
+- Mixed protection returns `PartialProtection` and names each plaintext store,
+  including active legacy media and an old search index.
+- A retained sibling plaintext copy returns
+  `ProtectedWithPlaintextRollbackCopy`, never `Protected`; the old generation
+  is read-only and never sends.
+- Full protection returns `Protected` only when all five checks pass and no
+  residual from rules 1–7 exists. Disabled search counts only with no old
   plaintext index.
-- `PartialProtection` names every plaintext residual, including legacy media
-  and search.
-- The state tests include the worked outcomes above. A mutation that removes
-  the preservation prerequisite must fail the legacy-media case, not silently
-  delete the only attachment copy.
+- Mutation cases must fail when the order changes: swapping rules 4 and 5 must
+  break the failed-preflight case; moving rule 2 after rule 6 must break the
+  locked-plus-residual case; and removing the preservation prerequisite must
+  fail the legacy-media case rather than silently delete the only attachment
+  copy.
 
 ## 4. Key custody and marker
 
