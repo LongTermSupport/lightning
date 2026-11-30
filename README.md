@@ -190,6 +190,11 @@ formally security audited.
 - [Threat model](docs/threat-model.md) and the
   [security rules for contributors](CONTRIBUTING.md#security-sensitive-areas)
 
+## Support
+
+Lightning is free and open source. If it's useful to you, you can support its
+development on [Ko-fi](https://ko-fi.com/lightningmatrix).
+
 ## Licence
 
 Copyright © 2026 Rokas Smetonis. Lightning is free software licensed under the GNU
