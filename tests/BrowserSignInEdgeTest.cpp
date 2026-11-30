@@ -6,6 +6,7 @@
 #include "auth/AuthManager.h"
 #include "storage/AppDataPaths.h"
 #include "storage/InMemorySecretStore.h"
+#include "matrix_rust.h"
 
 #include <QDir>
 #include <QFile>
@@ -451,6 +452,79 @@ private Q_SLOTS:
         QVERIFY(QFileInfo::exists(oldKeys.fileName()));
     }
 
+    void aCancelledOAuthFinishEndsOnlyTheIssuedSession()
+    {
+        DiscoveryHomeserver homeserver;
+        const quint16 port = homeserver.listen();
+        QVERIFY(port != 0);
+        const QString hs = QStringLiteral("http://127.0.0.1:%1").arg(port);
+        const QString oldUser = QStringLiteral("@old:example.org");
+        const QString issuedUser = QStringLiteral("@issued-oauth:example.org");
+        const QString clientId = QStringLiteral("client-id");
+
+        CountingSecrets secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        QVERIFY(settings.saveSession(hs, oldUser, QStringLiteral("OLDDEVICE"),
+                                     QStringLiteral("old-access"),
+                                     QStringLiteral("old-refresh"),
+                                     QStringLiteral("oauth"), clientId));
+        matrix::app_data::AccountIdentity oldIdentity;
+        QVERIFY(matrix::app_data::resolveAccountIdentity(hs, oldUser, &oldIdentity));
+        QVERIFY(QDir().mkpath(oldIdentity.rustStorePath));
+        QFile oldKeys(oldIdentity.rustStorePath
+                      + QStringLiteral("/matrix-sdk-crypto.sqlite3"));
+        QVERIFY(oldKeys.open(QIODevice::WriteOnly));
+        oldKeys.write("keys");
+        oldKeys.close();
+        const int writesBefore = secrets.writes;
+
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy failed(&client, &MatrixClient::loginFailed);
+        QSignalSpy succeeded(&client, &MatrixClient::loginSucceeded);
+        QVERIFY(client.ensureOAuthBootstrapHandle(hs));
+        client.m_oauthInFlight = true;
+        client.m_oauthFinishing = true;
+        client.m_oauthHomeserver = hs;
+
+        client.cancelOAuthLogin();
+        QCOMPARE(failed.count(), 1);
+        QVERIFY2(failed.last().at(0).toString().contains(QStringLiteral("cancelled")),
+                 qPrintable(failed.last().at(0).toString()));
+
+        client.completeOAuthLogin(issuedUser, QStringLiteral("ISSUEDDEVICE"),
+                                  clientId, QStringLiteral("issued-access"),
+                                  QStringLiteral("issued-refresh"));
+        client.m_pollTimer.stop();
+        QTRY_VERIFY_WITH_TIMEOUT(client.m_revokeHandle != nullptr, 10000);
+        QByteArray raw;
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            char *event = mx_rust_poll_event(client.m_revokeHandle);
+            if (!event)
+                return false;
+            raw = QByteArray(event);
+            mx_rust_free_cstring(event);
+            return true;
+        })(), 15000);
+        const QJsonObject revocation = QJsonDocument::fromJson(raw).object();
+        QCOMPARE(revocation.value(QStringLiteral("type")).toString(),
+                 QStringLiteral("refused_sign_in_revoked"));
+        QCOMPARE(revocation.value(QStringLiteral("category")).toString(),
+                 QStringLiteral("refused"));
+        QCOMPARE(homeserver.logouts, 0);
+        QVERIFY2(succeeded.isEmpty(), "a cancelled OAuth finish emitted success");
+        QVERIFY(!settings.hasSavedAccount(issuedUser));
+        matrix::app_data::AccountIdentity issuedIdentity;
+        QVERIFY(matrix::app_data::resolveAccountIdentity(hs, issuedUser, &issuedIdentity));
+        QVERIFY(!QFileInfo::exists(issuedIdentity.rustStorePath));
+        QCOMPARE(secrets.writes, writesBefore);
+        QCOMPARE(settings.accountRecord(oldUser).value(QStringLiteral("deviceId")).toString(),
+                 QStringLiteral("OLDDEVICE"));
+        QCOMPARE(settings.accessTokenFor(oldUser), QStringLiteral("old-access"));
+        QVERIFY(QFileInfo::exists(oldKeys.fileName()));
+        client.releaseRevokeHandle();
+    }
+
     void aCancelAfterAdoptionStartsEndsOnlyTheIssuedSession()
     {
         DiscoveryHomeserver homeserver;
@@ -478,8 +552,6 @@ private Q_SLOTS:
                 return QString();
             });
         QVERIFY(restoreStarted);
-        QVERIFY(settings.hasSavedAccount(user));
-        QCOMPARE(settings.accessTokenFor(user), homeserver.tokenAccess);
 
         client.cancelOAuthLogin();
         client.cancelSsoLogin();

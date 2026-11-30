@@ -1765,6 +1765,9 @@ void RustSdkMatrixClient::startOAuthAttempt(const QString &homeserver,
 
 void RustSdkMatrixClient::cancelOAuthLogin()
 {
+    // completeOAuthLogin() clears m_oauthInFlight when it hands the adoption to
+    // the asynchronous restore; a cancel then needs that pending adoption to
+    // end the issued session without touching the previous account.
     if (!m_oauthInFlight)
         return;
     // The exchange has already taken the SDK client, so aborting it would drop
@@ -1945,6 +1948,8 @@ void RustSdkMatrixClient::beginSsoLogin(const QString &homeserver,
 
 void RustSdkMatrixClient::cancelSsoLogin()
 {
+    // Same handoff as cancelOAuthLogin(): after completeSsoLogin() the restore
+    // owns the issued session until login_ok arrives.
     if (!m_ssoInFlight)
         return;
     if (m_ssoFinishing) {
@@ -2585,6 +2590,8 @@ void RustSdkMatrixClient::adoptBrowserSession(
         recordStoreLocation(identity);
     }
 
+    // The restore reports later as login_ok; until then this record and store
+    // are provisional and a cancel must still own this attempt to clean up.
     const QString result = restore(identity, deviceId);
     if (!result.isEmpty()) {
         m_browserAdoption = {};

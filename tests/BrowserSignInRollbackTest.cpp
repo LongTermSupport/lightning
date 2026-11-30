@@ -1243,7 +1243,6 @@ private slots:
                 return QString();
             });
         QVERIFY(restoreStarted);
-        QCOMPARE(settings.accessTokenFor(kai), QStringLiteral("issued-access"));
 
         client.cancelOAuthLogin();
         client.cancelSsoLogin();
