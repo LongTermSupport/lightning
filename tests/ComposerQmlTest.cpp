@@ -857,6 +857,7 @@ private slots:
         QQuickItem *rich = item("composerRichInput");
         QVERIFY(rich);
         QTRY_VERIFY(item("composerBar")->property("richMode").toBool());
+        QTest::qWait(100);
         auto *document = rich->property("textDocument")
                              .value<QQuickTextDocument *>();
         QVERIFY(document);
@@ -932,7 +933,7 @@ private slots:
 
         composer->setText(QStringLiteral("third unsaved"));
         QVERIFY(composer->restoreDraftVersion(room, 0));
-        QTRY_COMPARE(composer->text(), QStringLiteral("second"));
+        QCOMPARE(composer->text(), QStringLiteral("second"));
         bool keptUnsaved = false;
         for (const QVariant &value : drafts->versions(room))
             if (value.toMap().value(QStringLiteral("text")).toString()
