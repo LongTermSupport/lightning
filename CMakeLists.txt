@@ -1929,7 +1929,6 @@ if(BUILD_TESTING)
     if(Python3_Interpreter_FOUND)
         foreach(_py_contract IN ITEMS
                 camera-fixed-modes
-                call-handoff-contract
                 followup-app-sources
                 followup-qml-contracts
                 gui5c-regressions)
@@ -4737,6 +4736,15 @@ if(BUILD_TESTING)
     target_compile_definitions(call-controller-test PRIVATE
         "SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
     add_test(NAME call-controller COMMAND call-controller-test)
+
+    # The handoff contract's states, transition handlers, bounds and test map.
+    qt_add_executable(call-handoff-contract-test
+        tests/CallHandoffDocTest.cpp
+    )
+    target_link_libraries(call-handoff-contract-test PRIVATE Qt6::Core Qt6::Test)
+    target_compile_definitions(call-handoff-contract-test PRIVATE
+        REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME call-handoff-contract COMMAND call-handoff-contract-test)
 
     # Ring policy on a full AppController: ignore/mute/backlog gates,
     # ringForCalls, missed classification, notification-decline routing.
