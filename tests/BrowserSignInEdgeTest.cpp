@@ -35,6 +35,7 @@ public:
     int logouts = 0;
     int tokenLoginDelayMs = 0;
     int tokenLogins = 0;
+    QString lastLogoutAuthorization;
     QString tokenUser = QStringLiteral("@new:example.org");
     QString tokenDevice = QStringLiteral("NEWDEVICE");
     QString tokenAccess = QStringLiteral("new-access");
@@ -71,11 +72,15 @@ private:
             if (headerEnd < 0)
                 return;
             qsizetype length = 0;
+            QByteArray authorization;
             const QList<QByteArray> lines = buffer.left(headerEnd).split('\n');
             for (const QByteArray &raw : lines) {
-                const QByteArray line = raw.trimmed().toLower();
-                if (line.startsWith("content-length:"))
-                    length = line.mid(15).trimmed().toLongLong();
+                const QByteArray line = raw.trimmed();
+                const QByteArray lower = line.toLower();
+                if (lower.startsWith("content-length:"))
+                    length = lower.mid(15).trimmed().toLongLong();
+                else if (lower.startsWith("authorization:"))
+                    authorization = line.mid(14).trimmed();
             }
             if (buffer.size() < headerEnd + 4 + length)
                 return;
@@ -107,6 +112,7 @@ private:
                 reply(socket, 200, R"({"flows":[{"type":"m.login.password"}]})");
             } else if (path == "/_matrix/client/v3/logout") {
                 ++logouts;
+                lastLogoutAuthorization = QString::fromUtf8(authorization);
                 reply(socket, 200, "{}");
             } else {
                 reply(socket, 404, R"({"errcode":"M_UNRECOGNIZED","error":"not here"})");
@@ -427,6 +433,8 @@ private Q_SLOTS:
                  qPrintable(failed.last().at(0).toString()));
 
         QTRY_COMPARE_WITH_TIMEOUT(homeserver.logouts, 1, 30000);
+        QCOMPARE(homeserver.lastLogoutAuthorization,
+                 QStringLiteral("Bearer ") + homeserver.tokenAccess);
         QVERIFY2(succeeded.isEmpty(), "a cancelled sign-in adopted an account");
         QVERIFY(!settings.hasSavedAccount(homeserver.tokenUser));
         matrix::app_data::AccountIdentity newIdentity;
@@ -500,6 +508,8 @@ private Q_SLOTS:
         QCOMPARE(oauthUrl.count(), 0);
 
         QTRY_COMPARE_WITH_TIMEOUT(homeserver.logouts, 1, 30000);
+        QCOMPARE(homeserver.lastLogoutAuthorization,
+                 QStringLiteral("Bearer ") + homeserver.tokenAccess);
         QVERIFY(succeeded.isEmpty());
         QVERIFY(!settings.hasSavedAccount(homeserver.tokenUser));
         matrix::app_data::AccountIdentity newIdentity;
@@ -554,6 +564,7 @@ private Q_SLOTS:
         homeserver.tokenLoginDelayMs = 2000;
         const QString gone = QStringLiteral("@gone:example.org");
         homeserver.tokenUser = gone;
+        homeserver.tokenAccess = QStringLiteral("gone-access");
         const quint16 port = homeserver.listen();
         QVERIFY(port != 0);
         const QString hs = QStringLiteral("http://127.0.0.1:%1").arg(port);
@@ -600,6 +611,8 @@ private Q_SLOTS:
         const int writesAfterRemoval = secrets.writes;
 
         QTRY_COMPARE_WITH_TIMEOUT(homeserver.logouts, 1, 30000);
+        QCOMPARE(homeserver.lastLogoutAuthorization,
+                 QStringLiteral("Bearer ") + homeserver.tokenAccess);
         QVERIFY2(succeeded.isEmpty(), "a removed account's browser sign-in was adopted");
         QVERIFY(!failed.isEmpty());
         QVERIFY2(failed.last().at(0).toString().contains(QStringLiteral("removed")),
