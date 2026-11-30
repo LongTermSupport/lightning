@@ -1232,9 +1232,10 @@ private slots:
                  "the old camera's failure turned the new pick off");
         QVERIFY(call.cameraSwitchPendingForTest());
 
-        QTRY_VERIFY2_WITH_TIMEOUT(!call.cameraSwitchPendingForTest(), 30000,
+        QTRY_VERIFY2_WITH_TIMEOUT(!call.cameraSwitchPendingForTest(),
                                   "the new camera's first frame never "
-                                  "completed the switch");
+                                  "completed the switch",
+                                  30000);
         QCOMPARE(client.cameras.size(), 3);
         QTRY_VERIFY_WITH_TIMEOUT(
             receiver.receiveBinForTest(cameraC) != nullptr, 45000);
