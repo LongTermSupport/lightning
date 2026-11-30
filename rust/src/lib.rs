@@ -5191,13 +5191,33 @@ pub unsafe extern "C" fn mx_rust_import_room_keys(
         let events = Arc::clone(&bridge.events);
         let import_flag = Arc::clone(&bridge.import_active);
         let registry = Arc::clone(&bridge.timelines);
+        let lifecycle = registry.lifecycle();
         let handle = bridge.runtime.spawn(async move {
-                let permit = permit;
                 enqueue(&events, json!({
                     "type": "room_key_import_started",
+                    "lifecycle": lifecycle,
                 }));
-                let outcome = keyimport::with_snapshot(
-                    Path::new(&file_path),
+                let job = match keyimport::prepare_job(
+                    PathBuf::from(file_path),
+                    permit,
+                )
+                .await
+                {
+                    Ok(job) => job,
+                    Err(error) => {
+                        enqueue(&events, json!({
+                            "type": "room_key_import_failed",
+                            "category": error.category(),
+                            "message": error.message(),
+                            "lifecycle": lifecycle,
+                        }));
+                        import_flag.store(false, Ordering::SeqCst);
+                        return;
+                    }
+                };
+                let outcome = keyimport::run_import_job(
+                    job,
+                    || registry.lifecycle_current(lifecycle),
                     |snapshot| async {
                         client
                             .encryption()
@@ -5207,14 +5227,23 @@ pub unsafe extern "C" fn mx_rust_import_room_keys(
                 )
                 .await;
                 match outcome {
-                    Err(error) => {
+                    keyimport::ImportOutcome::CancelledBeforeStart => {
                         enqueue(&events, json!({
                             "type": "room_key_import_failed",
-                            "category": error.category(),
-                            "message": error.message(),
+                            "category": "cancelled",
+                            "message": "The room-key import was cancelled before any keys were imported.",
+                            "lifecycle": lifecycle,
                         }));
                     }
-                    Ok(Ok(import)) => {
+                    keyimport::ImportOutcome::Indeterminate => {
+                        enqueue(&events, json!({
+                            "type": "room_key_import_failed",
+                            "category": "indeterminate",
+                            "message": "The room-key import was interrupted after the SDK accepted it; its outcome is not known yet.",
+                            "lifecycle": lifecycle,
+                        }));
+                    }
+                    keyimport::ImportOutcome::Settled(Ok(import)) => {
                         let mut room_ids: Vec<String> = Vec::new();
                         for room in import.keys.keys() {
                             room_ids.push(room.to_string());
@@ -5223,6 +5252,7 @@ pub unsafe extern "C" fn mx_rust_import_room_keys(
                             "type": "room_key_import_progress",
                             "imported": import.imported_count,
                             "total": import.total_count,
+                            "lifecycle": lifecycle,
                         }));
                         enqueue(&events, json!({
                             "type": "room_key_import_done",
@@ -5230,6 +5260,7 @@ pub unsafe extern "C" fn mx_rust_import_room_keys(
                             "total": import.total_count,
                             "affected_rooms": room_ids.len(),
                             "room_ids": room_ids,
+                            "lifecycle": lifecycle,
                         }));
                         let sessions_by_room =
                             timeline::sessions_by_room_from_import(&import.keys);
@@ -5237,18 +5268,18 @@ pub unsafe extern "C" fn mx_rust_import_room_keys(
                             .retry_decryption_after_import(&sessions_by_room)
                             .await;
                     }
-                    Ok(Err(err)) => {
+                    keyimport::ImportOutcome::Settled(Err(err)) => {
                         let display = err.to_string();
                         let category = classify_import_error(&display);
                         enqueue(&events, json!({
                             "type": "room_key_import_failed",
                             "category": category,
                             "message": display,
+                            "lifecycle": lifecycle,
                         }));
                     }
                 }
                 import_flag.store(false, Ordering::SeqCst);
-                permit.release();
         });
         if let Ok(mut guard) = bridge.import_task.lock() {
             *guard = Some(handle);
@@ -23046,6 +23077,10 @@ mod keyimport_ffi_tests {
         {
             std::thread::sleep(Duration::from_millis(5));
         }
+
+        let released = keyimport::try_acquire_import_permit()
+            .expect("a rejected preflight must release the process permit");
+        released.release();
 
         // The sqlite pool finishes its shutdown with spawn_blocking, so the
         // client must be dropped inside a runtime.

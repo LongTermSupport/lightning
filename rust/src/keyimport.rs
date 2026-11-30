@@ -24,6 +24,20 @@ const BASE64: GeneralPurpose = GeneralPurpose::new(
 static IMPORT_PERMIT_HELD: AtomicBool = AtomicBool::new(false);
 static STAGING_SERIAL: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(all(unix, any(target_os = "linux", target_os = "android")))]
+const OPEN_NONBLOCK: std::os::raw::c_int = 0o4000;
+#[cfg(all(
+    unix,
+    any(
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    )
+))]
+const OPEN_NONBLOCK: std::os::raw::c_int = 0x0004;
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ImportError {
     Read(String),
@@ -111,14 +125,125 @@ pub(crate) fn try_acquire_import_permit() -> Option<ImportPermit> {
         .map(|_| ImportPermit { _private: () })
 }
 
+pub(crate) struct ImportJob {
+    permit: Option<ImportPermit>,
+    snapshot: Option<EncryptedSnapshot>,
+}
+
+impl ImportJob {
+    fn new(permit: ImportPermit, snapshot: EncryptedSnapshot) -> Self {
+        Self {
+            permit: Some(permit),
+            snapshot: Some(snapshot),
+        }
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        self.snapshot.as_ref().expect("import job snapshot").path()
+    }
+
+    // Finishes only after the SDK future returns. A dropped or aborted job
+    // leaks both instead of deleting a snapshot the blocking job may still read.
+    pub(crate) fn finish(mut self) {
+        if let Some(snapshot) = self.snapshot.take() {
+            snapshot.cleanup();
+        }
+        if let Some(permit) = self.permit.take() {
+            permit.release();
+        }
+    }
+}
+
+pub(crate) enum ImportOutcome<T, E> {
+    Settled(Result<T, E>),
+    CancelledBeforeStart,
+    Indeterminate,
+}
+
+pub(crate) async fn prepare_job(
+    path: PathBuf,
+    permit: ImportPermit,
+) -> Result<ImportJob, ImportError> {
+    match tokio::task::spawn_blocking(move || prepare_path(&path)).await {
+        Ok(Ok(snapshot)) => Ok(ImportJob::new(permit, snapshot)),
+        Ok(Err(error)) => {
+            permit.release();
+            Err(error)
+        }
+        Err(_) => {
+            permit.release();
+            Err(ImportError::Read(
+                "key-import preflight worker failed".to_owned(),
+            ))
+        }
+    }
+}
+
+pub(crate) async fn run_import_job<T, E, F, Fut>(
+    job: ImportJob,
+    still_current: impl Fn() -> bool,
+    consume: F,
+) -> ImportOutcome<T, E>
+where
+    F: FnOnce(PathBuf) -> Fut,
+    Fut: std::future::Future<Output = Result<T, E>>,
+{
+    if !still_current() {
+        job.finish();
+        return ImportOutcome::CancelledBeforeStart;
+    }
+    let path = job.path().to_path_buf();
+    let result = consume(path).await;
+    let current = still_current();
+    job.finish();
+    if current {
+        ImportOutcome::Settled(result)
+    } else {
+        ImportOutcome::Indeterminate
+    }
+}
+
+fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(all(
+        unix,
+        any(
+            target_os = "linux",
+            target_os = "android",
+            target_vendor = "apple",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd",
+            target_os = "dragonfly"
+        )
+    ))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(OPEN_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    Ok(file)
+}
+
 pub(crate) fn prepare_path(path: &Path) -> Result<EncryptedSnapshot, ImportError> {
-    let file = std::fs::File::open(path).map_err(|err| ImportError::Read(err.to_string()))?;
+    let listed = std::fs::metadata(path).map_err(|err| ImportError::Read(err.to_string()))?;
+    if !listed.is_file() {
+        return Err(ImportError::NotRegularFile);
+    }
+    if listed.len() > MAX_KEY_EXPORT_BYTES {
+        return Err(ImportError::TooLarge(listed.len()));
+    }
+    let file = open_regular(path).map_err(|err| ImportError::Read(err.to_string()))?;
     let metadata = file
         .metadata()
         .map_err(|err| ImportError::Read(err.to_string()))?;
-    if !metadata.is_file() {
-        return Err(ImportError::NotRegularFile);
-    }
     if metadata.len() > MAX_KEY_EXPORT_BYTES {
         return Err(ImportError::TooLarge(metadata.len()));
     }
@@ -139,18 +264,6 @@ pub(crate) fn prepare_bytes(bytes: &[u8]) -> Result<EncryptedSnapshot, ImportErr
     }
     validate_export(bytes)?;
     create_snapshot(bytes)
-}
-
-pub(crate) async fn with_snapshot<T, F, Fut>(path: &Path, consume: F) -> Result<T, ImportError>
-where
-    F: FnOnce(PathBuf) -> Fut,
-    Fut: std::future::Future<Output = T>,
-{
-    let snapshot = prepare_path(path)?;
-    let path = snapshot.path().to_path_buf();
-    let out = consume(path).await;
-    snapshot.cleanup();
-    Ok(out)
 }
 
 pub(crate) fn validate_export(bytes: &[u8]) -> Result<u32, ImportError> {
@@ -423,6 +536,30 @@ GYW19pdjg0qdXNk/eqZsQTsNWVo6A
 
     #[cfg(unix)]
     #[test]
+    fn a_fifo_is_rejected_without_blocking() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let scratch = Scratch::new("fifo");
+        let path = scratch.0.join("pipe");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .expect("mkfifo");
+        assert!(status.success());
+        let probe = path.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(prepare_path(&probe));
+        });
+        let outcome = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("a special file must not block validation");
+        assert!(matches!(outcome, Err(ImportError::NotRegularFile)));
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn the_snapshot_is_private_read_only_and_removed_only_on_cleanup() {
         use std::os::unix::fs::PermissionsExt;
 
@@ -448,6 +585,14 @@ GYW19pdjg0qdXNk/eqZsQTsNWVo6A
         assert!(!dir.exists());
     }
 
+    #[test]
+    fn bundle_bytes_share_the_validation_and_snapshot() {
+        let bytes = armored(&payload(1, 500_000, b"ciphertext"));
+        let snapshot = prepare_bytes(bytes.as_bytes()).unwrap();
+        assert!(snapshot.path().exists());
+        snapshot.cleanup();
+    }
+
     #[tokio::test]
     async fn replacing_the_original_after_preflight_cannot_change_the_consumed_bytes() {
         let scratch = Scratch::new("replace");
@@ -456,14 +601,10 @@ GYW19pdjg0qdXNk/eqZsQTsNWVo6A
             armored(&payload(1, 500_000, b"original")).as_bytes(),
         );
         let expected = std::fs::read(&original).unwrap();
-        let changed = original.clone();
-        let observed = with_snapshot(&original, move |snapshot| async move {
-            std::fs::write(&changed, "replaced after validation").unwrap();
-            std::fs::read(snapshot).unwrap()
-        })
-        .await
-        .unwrap();
-        assert_eq!(observed, expected);
+        let snapshot = prepare_path(&original).unwrap();
+        std::fs::write(&original, "replaced after validation").unwrap();
+        assert_eq!(std::fs::read(snapshot.path()).unwrap(), expected);
+        snapshot.cleanup();
         assert_eq!(
             std::fs::read(&original).unwrap(),
             b"replaced after validation"
@@ -472,15 +613,23 @@ GYW19pdjg0qdXNk/eqZsQTsNWVo6A
 
     #[tokio::test]
     async fn rejected_work_factors_never_reach_the_import_step() {
+        let _lock = permit_lock();
         let scratch = Scratch::new("spy");
         let path = scratch.write("keys.txt", armored(&payload(1, 1_000_001, b"x")).as_bytes());
         let calls = AtomicUsize::new(0);
-        let outcome = with_snapshot(&path, |_| async {
-            calls.fetch_add(1, Ordering::SeqCst);
-        })
-        .await;
-        assert_eq!(outcome, Err(ImportError::UnsupportedWorkFactor(1_000_001)));
+        let permit = try_acquire_import_permit().expect("permit");
+        match prepare_job(PathBuf::from(&path), permit).await {
+            Ok(job) => {
+                calls.fetch_add(1, Ordering::SeqCst);
+                job.finish();
+            }
+            Err(error) => {
+                assert_eq!(error, ImportError::UnsupportedWorkFactor(1_000_001));
+            }
+        }
         assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let later = try_acquire_import_permit().expect("permit released");
+        later.release();
     }
 
     #[test]
@@ -494,41 +643,97 @@ GYW19pdjg0qdXNk/eqZsQTsNWVo6A
         second.release();
     }
 
+    #[tokio::test]
+    async fn a_stale_generation_is_not_admitted_before_the_import() {
+        let _lock = permit_lock();
+        let scratch = Scratch::new("stale");
+        let path = scratch.write("keys.txt", armored(&payload(1, 500_000, b"x")).as_bytes());
+        let permit = try_acquire_import_permit().expect("permit");
+        let job = prepare_job(PathBuf::from(&path), permit)
+            .await
+            .expect("job");
+        let staging = job.path().parent().unwrap().to_path_buf();
+        let calls = AtomicUsize::new(0);
+        let outcome = run_import_job(
+            job,
+            || false,
+            |_| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                async { Ok::<(), ()>(()) }
+            },
+        )
+        .await;
+        assert!(matches!(outcome, ImportOutcome::CancelledBeforeStart));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(!staging.exists());
+        let later = try_acquire_import_permit().expect("permit released");
+        later.release();
+    }
+
+    #[tokio::test]
+    async fn a_generation_change_after_acceptance_is_indeterminate() {
+        let _lock = permit_lock();
+        let scratch = Scratch::new("indeterminate");
+        let path = scratch.write("keys.txt", armored(&payload(1, 500_000, b"x")).as_bytes());
+        let permit = try_acquire_import_permit().expect("permit");
+        let job = prepare_job(PathBuf::from(&path), permit)
+            .await
+            .expect("job");
+        let staging = job.path().parent().unwrap().to_path_buf();
+        let checks = AtomicUsize::new(0);
+        let outcome = run_import_job(
+            job,
+            || checks.fetch_add(1, Ordering::SeqCst) == 0,
+            |_| async { Ok::<(), ()>(()) },
+        )
+        .await;
+        assert!(matches!(outcome, ImportOutcome::Indeterminate));
+        assert_eq!(checks.load(Ordering::SeqCst), 2);
+        assert!(!staging.exists());
+        let later = try_acquire_import_permit().expect("permit released");
+        later.release();
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_cancelled_waiter_keeps_the_permit_and_snapshot_until_the_job_ends() {
+    async fn a_detached_waiter_still_lets_a_later_import_start_after_the_job_ends() {
         let _lock = permit_lock();
         let scratch = Scratch::new("cancel");
-        let original = scratch.write("keys.txt", armored(&payload(1, 500_000, b"x")).as_bytes());
-        let snapshot = prepare_path(&original).unwrap();
-        let staging = snapshot.path().parent().unwrap().to_path_buf();
+        let path = scratch.write("keys.txt", armored(&payload(1, 500_000, b"x")).as_bytes());
         let permit = try_acquire_import_permit().expect("permit");
+        let job = prepare_job(PathBuf::from(&path), permit)
+            .await
+            .expect("job");
+        let staging = job.path().parent().unwrap().to_path_buf();
         let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
         let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
-        let worker = tokio::spawn(async move {
-            let permit = permit;
-            let snapshot = snapshot;
-            let _ = started_tx.send(());
-            let _ = release_rx.await;
-            snapshot.cleanup();
-            permit.release();
+        let job_task = tokio::spawn(async move {
+            run_import_job(
+                job,
+                || true,
+                |_| async move {
+                    let _ = started_tx.send(());
+                    let _ = release_rx.await;
+                    Ok::<(), ()>(())
+                },
+            )
+            .await
         });
-        started_rx.await.expect("worker started");
+        started_rx.await.expect("held worker started");
 
-        let waiter = tokio::spawn(async {
-            let (_never_tx, never_rx) = tokio::sync::oneshot::channel::<()>();
-            let _ = never_rx.await;
-        });
+        let waiter = tokio::spawn(async { std::future::pending::<()>().await });
         waiter.abort();
         let _ = waiter.await;
 
         assert!(try_acquire_import_permit().is_none());
-        assert!(staging.exists(), "staging must outlive a cancelled waiter");
+        assert!(staging.exists(), "staging must outlive a detached waiter");
 
         release_tx.send(()).unwrap();
-        worker.await.expect("worker");
-        let after = try_acquire_import_permit().expect("permit after the job");
-        after.release();
+        let outcome = job_task.await.expect("job owner");
+        assert!(matches!(outcome, ImportOutcome::Settled(Ok(()))));
         assert!(!staging.exists());
+        let later = try_acquire_import_permit()
+            .expect("a later production-style admission after the job ends");
+        later.release();
     }
     use matrix_sdk::{
         authentication::matrix::MatrixSession,

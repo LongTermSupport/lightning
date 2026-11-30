@@ -3238,10 +3238,19 @@ true, ringSeconds, acceptOffered,
             if (category == QLatin1String("bad_passphrase")) {
                 m_roomKeyImportMessage = tr(
                     "The passphrase is incorrect or the key export is corrupted.");
-            } else if (category == QLatin1String("invalid_file")) {
+            } else if (category == QLatin1String("invalid_file")
+                       || category == QLatin1String("file_too_large")) {
                 m_roomKeyImportMessage = tr(
                     "The selected file is not a supported encrypted Matrix "
                     "room-key export.");
+            } else if (category == QLatin1String("unsupported_work_factor")) {
+                m_roomKeyImportMessage = tr(
+                    "This key export asks for more key-derivation work than "
+                    "Lightning will perform.");
+            } else if (category == QLatin1String("indeterminate")) {
+                m_roomKeyImportMessage = tr(
+                    "The room-key import was interrupted before its result was "
+                    "known. It may still complete.");
             } else if (category == QLatin1String("read_failed")) {
                 m_roomKeyImportMessage = tr(
                     "Lightning could not read the selected file.");
