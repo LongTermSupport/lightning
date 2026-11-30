@@ -3266,6 +3266,18 @@ if(BUILD_TESTING)
     set_tests_properties(forward-dialog-list-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # Rich replies (`m.in_reply_to`, not `m.thread`): the chip and its
+    # loaded-only count, and the popover that jumps to each replying row.
+    qt_add_executable(message-replies-qml-test
+        tests/MessageRepliesQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(message-replies-qml-test)
+    target_link_libraries(message-replies-qml-test PRIVATE Qt6::Test)
+    add_test(NAME message-replies-qml COMMAND message-replies-qml-test)
+    set_tests_properties(message-replies-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     qt_add_executable(message-copy-selection-qml-test
         tests/MessageCopySelectionQmlTest.cpp
         ${APP_LIB_SOURCES}
