@@ -691,6 +691,10 @@ class WarningCapture
 public:
     WarningCapture()
     {
+        {
+            QMutexLocker lock(&m_mutex);
+            m_warnings.clear();
+        }
         m_previous = qInstallMessageHandler(&WarningCapture::record);
     }
     ~WarningCapture() { qInstallMessageHandler(m_previous); }
