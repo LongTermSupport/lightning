@@ -23384,7 +23384,7 @@ mod utd_recovery_tests {
             .expect("store")
             .expect("sender device");
         assert!(sender.is_verified(), "fixture: the other user's sender is trusted");
-        assert_ne!(sender.user_id(), bob.user_id(), "fixture: the sender is another user");
+        assert_ne!(sender.user_id(), &bob.user_id, "fixture: the sender is another user");
         bob.own_device("BOBPHONE").await;
         link_olm(&alice, &bob).await;
 
