@@ -96,6 +96,18 @@ fn classify_sdk_error(err: &matrix_sdk::Error) -> &'static str {
     }
 }
 
+/// Recover errors raised while parsing the key or reading secret storage,
+/// before any secret is imported. Every other category may follow an import.
+pub(crate) fn recover_failed_before_import(category: &str) -> bool {
+    matches!(
+        category,
+        "recovery_key_wrong"
+            | "recovery_key_malformed"
+            | "no_secret_storage"
+            | "secret_storage_unsupported"
+    )
+}
+
 /// What a `recover()` that returned Ok actually restored. `Ok(())` alone
 /// also covers a recovery that restored no message keys, which was reported
 /// as "Recovery complete" (§6: never report a success that did nothing).
@@ -430,6 +442,15 @@ impl SetupMarker {
     fn advance(&mut self, phase: SetupPhase, post_key_id: Option<SsssKeyId>) -> io::Result<()> {
         let path = marker_path(&self.store)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no account store"))?;
+        match read_marker(&self.store) {
+            MarkerState::Recorded(current) if current.attempt == self.record.attempt => {}
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::Other,
+                    "a newer attempt owns the marker",
+                ))
+            }
+        }
         let mut next = self.record.clone();
         next.phase = phase;
         if post_key_id.is_some() {
@@ -676,6 +697,13 @@ pub(crate) fn marker_attempt(marker: &MarkerState) -> u64 {
     }
 }
 
+pub(crate) fn marker_action(marker: &MarkerState) -> Option<SetupAction> {
+    match marker {
+        MarkerState::Recorded(record) => Some(record.action),
+        MarkerState::Absent | MarkerState::Unknown => None,
+    }
+}
+
 pub(crate) fn setup_in_flight(store: &Path) -> bool {
     SETUP_IN_FLIGHT
         .lock()
@@ -819,6 +847,71 @@ pub(crate) fn reconcile_stored(
         current,
         operation_in_flight: setup_in_flight(store),
     })
+}
+
+/// The restart verdict for an interrupted restore. The key the user entered is
+/// not a saved-key acknowledgement, so only the observed postcondition decides.
+pub(crate) fn recover_reconciliation(
+    marker: &MarkerState,
+    fresh: &FreshFacts,
+    current: FactsIdentity,
+    operation_in_flight: bool,
+) -> RecoveryReconciliation {
+    use RecoveryReconciliation::*;
+    if fresh.identity != current || operation_in_flight || !fresh.complete() {
+        return Unknown;
+    }
+    let record = match marker {
+        MarkerState::Unknown => return Unknown,
+        MarkerState::Absent => return NoChange,
+        MarkerState::Recorded(record) if record.action == SetupAction::Recover => record,
+        MarkerState::Recorded(_) => return NoChange,
+    };
+    if record.phase == SetupPhase::Prepared {
+        return NoChange;
+    }
+    if facts_healthy(&fresh.facts) {
+        Reconciled
+    } else {
+        RecoveryPartlyApplied
+    }
+}
+
+pub(crate) fn reconcile_recover_stored(
+    store: &Path,
+    fresh: &FreshFacts,
+    lifecycle: u64,
+) -> RecoveryReconciliation {
+    let marker = read_marker(store);
+    let current = FactsIdentity { lifecycle, attempt: marker_attempt(&marker) };
+    recover_reconciliation(&marker, fresh, current, setup_in_flight(store))
+}
+
+/// Machine token for the restart notice. `state` is one allow-listed verdict
+/// name and the three flags are public booleans only (`?` = unread).
+pub(crate) fn recovery_notice_state(
+    state: RecoveryReconciliation,
+    facts: &RecoveryFacts,
+) -> String {
+    let verdict = match state {
+        RecoveryReconciliation::Unknown => "unknown",
+        RecoveryReconciliation::NoChange => "no_change",
+        RecoveryReconciliation::ReconcileRequired => "needs_retry",
+        RecoveryReconciliation::KeyNotAcknowledged => "key_not_acknowledged",
+        RecoveryReconciliation::Reconciled => "reconciled",
+        RecoveryReconciliation::RecoveryPartlyApplied => "partly_applied",
+    };
+    let flag = |value: Option<bool>| match value {
+        Some(true) => '1',
+        Some(false) => '0',
+        None => '?',
+    };
+    format!(
+        "recovery_reconcile:{verdict}:{}{}{}",
+        flag(facts.own_cross_signed),
+        flag(facts.backup_enabled_here),
+        flag(facts.backup_exists)
+    )
 }
 
 /// Remove the attempt marker only for a verdict that proves this attempt has
@@ -1795,6 +1888,129 @@ mod tests {
         );
         drop(marker);
         assert!(!setup_in_flight(&store));
+        acknowledge_interrupted_setup(&store);
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn a_failure_before_import_does_not_keep_a_restore_marker() {
+        for category in [
+            "recovery_key_wrong",
+            "recovery_key_malformed",
+            "no_secret_storage",
+            "secret_storage_unsupported",
+        ] {
+            assert!(recover_failed_before_import(category), "{category}");
+        }
+        for category in [
+            "network",
+            "server_refused",
+            "secret_storage_mismatch",
+            "backup_key_unreadable",
+            "failed",
+        ] {
+            assert!(
+                !recover_failed_before_import(category),
+                "{category} may follow an import"
+            );
+        }
+
+        let store = test_store("recover-before-import");
+        let mut marker =
+            SetupMarker::begin(&store, SetupAction::Recover, RecoveryFacts::unknown()).unwrap();
+        marker.mutation_started().unwrap();
+        marker.finish();
+        assert!(matches!(read_marker(&store), MarkerState::Absent));
+        let fresh = snapshot(
+            FactsIdentity { lifecycle: 6, attempt: 0 },
+            facts(None, false, false, false),
+        );
+        assert_eq!(
+            reconcile_recover_stored(&store, &fresh, 6),
+            RecoveryReconciliation::NoChange
+        );
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn an_import_then_backup_failure_keeps_the_actual_effects() {
+        let store = test_store("recover-import-then-backup-failure");
+        let mut marker = SetupMarker::begin(
+            &store,
+            SetupAction::Recover,
+            facts(Some("key-a"), true, false, false),
+        )
+        .unwrap();
+        let attempt = marker.attempt();
+        marker.mutation_started().unwrap();
+        marker.result_known(Some(key_id("key-a"))).unwrap();
+        drop(marker);
+
+        let imported_only = snapshot(
+            FactsIdentity { lifecycle: 6, attempt },
+            facts(Some("key-a"), true, false, true),
+        );
+        assert_eq!(
+            reconcile_recover_stored(&store, &imported_only, 6),
+            RecoveryReconciliation::RecoveryPartlyApplied,
+            "a verified session with no usable backup is a partial restore"
+        );
+        assert!(matches!(read_marker(&store), MarkerState::Recorded(_)));
+        assert_eq!(
+            recovery_notice_state(
+                RecoveryReconciliation::RecoveryPartlyApplied,
+                &imported_only.facts
+            ),
+            "recovery_reconcile:partly_applied:1:0:1"
+        );
+
+        let healthy = snapshot(
+            FactsIdentity { lifecycle: 6, attempt },
+            facts(Some("key-a"), true, true, true),
+        );
+        assert_eq!(
+            recover_reconciliation(&read_marker(&store), &healthy,
+                FactsIdentity { lifecycle: 6, attempt }, false),
+            RecoveryReconciliation::Reconciled
+        );
+        assert!(settle_marker(
+            &store,
+            attempt,
+            RecoveryReconciliation::Reconciled
+        ));
+        assert!(matches!(read_marker(&store), MarkerState::Absent));
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn a_stale_restore_result_does_not_touch_the_marker() {
+        let store = test_store("recover-stale");
+        let marker =
+            SetupMarker::begin(&store, SetupAction::Recover, RecoveryFacts::unknown()).unwrap();
+        let attempt = marker.attempt();
+        drop(marker);
+        let current = snapshot(
+            FactsIdentity { lifecycle: 6, attempt },
+            facts(Some("key-a"), true, true, true),
+        );
+        assert_eq!(
+            reconcile_recover_stored(&store, &current, 7),
+            RecoveryReconciliation::Unknown,
+            "a result from another lifecycle cannot clear the marker"
+        );
+        assert!(matches!(read_marker(&store), MarkerState::Recorded(_)));
+
+        let older = snapshot(
+            FactsIdentity { lifecycle: 6, attempt: attempt.saturating_sub(1) },
+            facts(Some("key-a"), true, true, true),
+        );
+        assert_eq!(
+            reconcile_recover_stored(&store, &older, 6),
+            RecoveryReconciliation::Unknown,
+            "a result from another attempt cannot clear the marker"
+        );
+        assert!(!settle_marker(&store, attempt, RecoveryReconciliation::Unknown));
+        assert!(matches!(read_marker(&store), MarkerState::Recorded(_)));
         acknowledge_interrupted_setup(&store);
         let _ = std::fs::remove_dir_all(&store);
     }
