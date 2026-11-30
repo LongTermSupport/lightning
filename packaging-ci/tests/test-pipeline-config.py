@@ -1169,7 +1169,8 @@ check("macos_floor_listing_violations" in _macos_validator,
       "the macOS validator uses the shared deployment-floor comparison")
 _floor_helper = _strip_shell_comments(_read("scripts", "macos-floor.sh"))
 for _needle in ("LC_BUILD_VERSION", "LC_VERSION_MIN_MACOSX",
-                "minos_fits_floor()", "macos_floor_listing_violations()"):
+                "minos_fits_floor()", "macos_floor_block_violations()",
+                "macos_floor_listing_violations()"):
     check(_needle in _floor_helper,
           f"the deployment-floor helper lost {_needle}, which its test runs")
 check("MACOS_DEPLOYMENT_FLOOR" in _macos_build,

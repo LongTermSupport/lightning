@@ -25,14 +25,19 @@ check "an equal minos fits the floor" 26.0 26.0 ok
 check "a patch-newer minos is flagged" 26.0 26.0.1 flagged
 check "a newer minos is flagged" 26.0 27.0 flagged
 
-# One artifact listing, as `otool -l -arch all` prints it; the fixture names
-# the slice so a failure can be traced to the bundled file.
+# One artifact listing, as `otool -l -arch all` prints it. Every needle must
+# appear in the diagnostic, so an artifact/slice can be traced from the output.
 LISTING_LABEL="Lightning.app/Contents/Frameworks/Sample.framework/Versions/A/Sample"
 listing_case() {
-    local desc="$1" floor="$2" want_rc="$3" needle="$4" listing="$5" rc out
+    local desc="$1" floor="$2" want_rc="$3" listing="$4" rc out needle ok=1
+    shift 4
     out="$(macos_floor_listing_violations "$floor" "$LISTING_LABEL" \
                <<<"$listing" 2>&1)" && rc=0 || rc=$?
-    if [[ "$rc" == "$want_rc" && "$out" == *"$needle"* ]]; then
+    [[ "$rc" == "$want_rc" ]] || ok=0
+    for needle in "$@"; do
+        [[ "$out" == *"$needle"* ]] || ok=0
+    done
+    if (( ok )); then
         printf '  ok: %s\n' "$desc"
     else
         printf '  FAIL: %s (rc %s wanted %s, output: %s)\n' \
@@ -41,38 +46,38 @@ listing_case() {
     fi
 }
 
-listing_case "a slice within the floor passes" 26.0 0 "" '
+listing_case "a slice within the floor passes" 26.0 0 '
 cmd LC_BUILD_VERSION
 cmdsize 32
 platform 1
 minos 14.0
 sdk 14.0'
 
-listing_case "a legacy LC_VERSION_MIN_MACOSX within the floor passes" 26.0 0 "" '
+listing_case "a legacy LC_VERSION_MIN_MACOSX within the floor passes" 26.0 0 '
 cmd LC_VERSION_MIN_MACOSX
 cmdsize 16
 version 10.13
 sdk 10.13'
 
-listing_case "a legacy hex version within the floor passes" 26.0 0 "" '
+listing_case "a legacy hex version within the floor passes" 26.0 0 '
 cmd LC_VERSION_MIN_MACOSX
 cmdsize 16
 version 0x000e0000
 sdk 0x000e0000'
 
-listing_case "an over-floor legacy slice is flagged" 26.0 1 "27.0" '
+listing_case "an over-floor legacy slice is flagged" 26.0 1 '
 cmd LC_VERSION_MIN_MACOSX
 cmdsize 16
 version 27.0
-sdk 27.0'
+sdk 27.0' "$LISTING_LABEL" "27.0"
 
-listing_case "an over-floor legacy hex slice is flagged" 26.0 1 "27.0.0" '
+listing_case "an over-floor legacy hex slice is flagged" 26.0 1 '
 cmd LC_VERSION_MIN_MACOSX
 cmdsize 16
 version 0x001b0000
-sdk 0x001b0000'
+sdk 0x001b0000' "$LISTING_LABEL" "27.0.0"
 
-listing_case "a universal binary with a higher later slice is flagged" 26.0 1 "27.0" '
+listing_case "a universal binary with a higher later slice is flagged" 26.0 1 '
 Lightning.app/Contents/Frameworks/Sample (architecture arm64):
 cmd LC_BUILD_VERSION
 cmdsize 32
@@ -84,13 +89,33 @@ cmd LC_BUILD_VERSION
 cmdsize 32
 platform 1
 minos 27.0
-sdk 27.0'
+sdk 27.0' "$LISTING_LABEL" "x86_64" "27.0"
 
-listing_case "an unreadable artifact names its path" 26.0 2 "$LISTING_LABEL" '
+listing_case "a universal binary with a slice lacking a macOS floor fails" 26.0 2 '
+Lightning.app/Contents/Frameworks/Sample (architecture arm64):
+cmd LC_BUILD_VERSION
+cmdsize 32
+platform 1
+minos 14.0
+sdk 14.0
+Lightning.app/Contents/Frameworks/Sample (architecture x86_64):
 Mach header
-     magic  cputype cpusubtype  caps    filetype ncmds sizeofcmds      flags'
+     magic  cputype cpusubtype  caps    filetype ncmds sizeofcmds      flags' \
+    "$LISTING_LABEL" "x86_64" "no macOS deployment statement"
 
-listing_case "an empty listing names its path" 26.0 2 "$LISTING_LABEL" ''
+listing_case "an iOS LC_BUILD_VERSION is not a macOS floor" 26.0 2 '
+cmd LC_BUILD_VERSION
+cmdsize 32
+platform 2
+minos 14.0
+sdk 14.0' "$LISTING_LABEL" "platform 2 is not macOS"
+
+listing_case "an unreadable artifact names its path" 26.0 2 '
+Mach header
+     magic  cputype cpusubtype  caps    filetype ncmds sizeofcmds      flags' \
+    "$LISTING_LABEL"
+
+listing_case "an empty listing names its path" 26.0 2 '' "$LISTING_LABEL"
 
 if (( failures > 0 )); then
     printf '%d deployment-floor comparisons wrong\n' "$failures" >&2

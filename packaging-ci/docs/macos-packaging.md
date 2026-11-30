@@ -154,12 +154,13 @@ instead of producing a false compatibility claim. Setting it without a matching
 closure is therefore a build error, by design.
 
 `validate-macos-artifacts.sh` then audits the assembled bundle against
-`LSMinimumSystemVersion`: every Mach-O's macOS slices are read with
-`otool -l -arch all` (both `LC_BUILD_VERSION` `minos` and legacy
-`LC_VERSION_MIN_MACOSX` `version`), a slice newer than the floor fails the
-bundle, and a Mach-O whose floor cannot be read is a failure named by its
-bundle-relative path, not a skip. This audit is independent of how the floor was
-chosen and lands with the validator.
+`LSMinimumSystemVersion`. Every Mach-O is read with `otool -l -arch all` and
+each architecture block is audited independently: its `LC_BUILD_VERSION`
+`minos` (only when the load command names `platform 1`, macOS) or legacy
+`LC_VERSION_MIN_MACOSX` `version` must fit the floor. A slice newer than the
+floor fails the bundle; a slice with no readable macOS statement fails and its
+diagnostic names the artifact and the slice, not a skip. This audit is
+independent of how the floor was chosen and lands with the validator.
 
 Open acceptance items for an older floor (need the release owner/coordinator to
 agree the floor and supply the closure):
