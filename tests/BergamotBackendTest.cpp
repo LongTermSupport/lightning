@@ -224,6 +224,8 @@ private Q_SLOTS:
     void incompatiblePivotStagesRejected();
     void failedSecondLoadIsNotPublished();
     void oversizedRecordIsRejected();
+    void oversizedMetadataResultIsBounded();
+    void oversizedMetadataProbeIsBounded();
     void expandedOutputIsRejected();
     void escapedOutputIsRejectedByHeaderBudget();
     void cancelBeforeModelLoadingStops();
@@ -635,6 +637,68 @@ void BergamotBackendTest::oversizedRecordIsRejected()
     const QJsonObject probe = backend.probe(dir, Capability::Translation);
     QVERIFY(!probe.value(QStringLiteral("ok")).toBool());
     QCOMPARE(probe.value(QStringLiteral("error")).toString(),
+             QStringLiteral("model_incompatible"));
+}
+
+void BergamotBackendTest::oversizedMetadataResultIsBounded()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString dir = temp.filePath(QStringLiteral("direct"));
+    const QString hugeId = QString(100000, QLatin1Char('m'));
+    QVERIFY(writeModel(dir, hugeId, QStringLiteral("lt"),
+                       QStringLiteral("de")));
+
+    const auto state = std::make_shared<FakeState>();
+    BergamotBackend backend([state] {
+        return std::make_unique<FakeTranslationEngine>(state);
+    });
+
+    std::atomic_bool cancelled{false};
+    const JobResult result = runText(
+        backend, QStringLiteral("hi"), cancelled,
+        parameters({dir}, QStringLiteral("lt"), QStringLiteral("de")));
+
+    QCOMPARE(result.error, ErrorCode::InputTooLarge);
+    QVERIFY(result.text.isEmpty());
+    QVERIFY(result.modelId.isEmpty());
+    QVERIFY(result.extra.isEmpty());
+    const QByteArray frame = resultFrame(result);
+    QVERIFY(!frame.isEmpty());
+    FrameReader reader;
+    reader.feed(frame);
+    const auto parsed = reader.next();
+    QVERIFY(parsed.has_value());
+    QCOMPARE(parsed->header.value(QStringLiteral("error")).toString(),
+             QStringLiteral("input_too_large"));
+    QVERIFY(parsed->header.value(QStringLiteral("text")).toString().isEmpty());
+}
+
+void BergamotBackendTest::oversizedMetadataProbeIsBounded()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString dir = temp.filePath(QStringLiteral("direct"));
+    const QString hugeId = QString(100000, QLatin1Char('m'));
+    QVERIFY(writeModel(dir, hugeId, QStringLiteral("lt"),
+                       QStringLiteral("de")));
+
+    const auto state = std::make_shared<FakeState>();
+    BergamotBackend backend([state] {
+        return std::make_unique<FakeTranslationEngine>(state);
+    });
+
+    const QJsonObject probe = backend.probe(dir, Capability::Translation);
+    QVERIFY(!probe.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(probe.value(QStringLiteral("error")).toString(),
+             QStringLiteral("model_incompatible"));
+    const QByteArray frame = encodeFrame(probe);
+    QVERIFY(!frame.isEmpty());
+    FrameReader reader;
+    reader.feed(frame);
+    const auto parsed = reader.next();
+    QVERIFY(parsed.has_value());
+    QCOMPARE(parsed->header.value(QStringLiteral("error")).toString(),
              QStringLiteral("model_incompatible"));
 }
 

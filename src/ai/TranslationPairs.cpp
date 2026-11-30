@@ -10,19 +10,30 @@ bool sameLanguage(const QString &a, const QString &b)
         && a.compare(b, Qt::CaseInsensitive) == 0;
 }
 
+bool usable(const ModelInfo &model)
+{
+    return model.state == ModelInfo::State::Installed
+        && model.capabilities.contains(Capability::Translation);
+}
+
+bool hasPair(const ModelInfo &model, const QString &source,
+             const QString &target)
+{
+    for (const auto &pair : model.languagePairs) {
+        if (sameLanguage(pair.first, source)
+            && sameLanguage(pair.second, target)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QString findModel(const QList<ModelInfo> &installed, const QString &source,
                   const QString &target)
 {
     for (const ModelInfo &model : installed) {
-        if (model.state != ModelInfo::State::Installed
-            || !model.capabilities.contains(Capability::Translation))
-            continue;
-        for (const auto &pair : model.languagePairs) {
-            if (sameLanguage(pair.first, source)
-                && sameLanguage(pair.second, target)) {
-                return model.id;
-            }
-        }
+        if (usable(model) && hasPair(model, source, target))
+            return model.id;
     }
     return {};
 }
@@ -61,19 +72,39 @@ TranslationPairPlan TranslationPairs::resolve(const QList<ModelInfo> &installed,
 
     if (!sameLanguage(plan.source, QStringLiteral("en"))
         && !sameLanguage(plan.target, QStringLiteral("en"))) {
-        const QString toEnglish =
-            findModel(installed, plan.source, QStringLiteral("en"));
-        if (toEnglish.isEmpty()) {
-            plan.missingPair = pairLabel(plan.source, QStringLiteral("en"));
-        } else {
-            const QString fromEnglish =
-                findModel(installed, QStringLiteral("en"), plan.target);
-            if (!fromEnglish.isEmpty()) {
+        bool hasToEnglish = false;
+        bool hasFromEnglish = false;
+        for (const ModelInfo &first : installed) {
+            if (!usable(first)
+                || !hasPair(first, plan.source, QStringLiteral("en"))) {
+                continue;
+            }
+            hasToEnglish = true;
+            for (const ModelInfo &second : installed) {
+                if (!usable(second)
+                    || second.id == first.id
+                    || !hasPair(second, QStringLiteral("en"), plan.target)) {
+                    continue;
+                }
+                hasFromEnglish = true;
                 plan.kind = TranslationPairPlan::Kind::Pivot;
-                plan.modelIds = {toEnglish, fromEnglish};
+                plan.modelIds = {first.id, second.id};
                 return plan;
             }
+        }
+        for (const ModelInfo &model : installed) {
+            if (usable(model)
+                && hasPair(model, QStringLiteral("en"), plan.target)) {
+                hasFromEnglish = true;
+                break;
+            }
+        }
+        if (!hasToEnglish) {
+            plan.missingPair = pairLabel(plan.source, QStringLiteral("en"));
+        } else if (!hasFromEnglish) {
             plan.missingPair = pairLabel(QStringLiteral("en"), plan.target);
+        } else {
+            plan.missingPair = pairLabel(plan.source, plan.target);
         }
     } else {
         plan.missingPair = pairLabel(plan.source, plan.target);

@@ -30,6 +30,8 @@ class TranslationPairsTest : public QObject
 private Q_SLOTS:
     void directPairIsPreferred();
     void pivotUsesEnglishInOrder();
+    void pivotSkipsAModelThatProvidesBothHalves();
+    void pivotUnsupportedWhenOnlyOneModelHasBothHalves();
     void reversedDirectionIsUnsupported();
     void missingSecondHalfIsNamed();
     void missingFirstHalfIsNamed();
@@ -75,6 +77,47 @@ void TranslationPairsTest::pivotUsesEnglishInOrder()
     QCOMPARE(plan.modelIds,
              (QStringList{QStringLiteral("lt-en"), QStringLiteral("en-de")}));
     QCOMPARE(plan.error(), ErrorCode::None);
+}
+
+void TranslationPairsTest::pivotSkipsAModelThatProvidesBothHalves()
+{
+    ModelInfo multi;
+    multi.id = QStringLiteral("multi");
+    multi.state = ModelInfo::State::Installed;
+    multi.capabilities = {Capability::Translation};
+    multi.languagePairs = {{QStringLiteral("lt"), QStringLiteral("en")},
+                           {QStringLiteral("en"), QStringLiteral("de")}};
+    const ModelInfo second = installedModel(QStringLiteral("alt-en-de"),
+                                            QStringLiteral("en"),
+                                            QStringLiteral("de"));
+
+    const TranslationPairPlan plan =
+        TranslationPairs::resolve({multi, second}, QStringLiteral("lt"),
+                                  QStringLiteral("de"));
+
+    QCOMPARE(plan.kind, TranslationPairPlan::Kind::Pivot);
+    QCOMPARE(plan.modelIds,
+             (QStringList{QStringLiteral("multi"), QStringLiteral("alt-en-de")}));
+    QCOMPARE(plan.error(), ErrorCode::None);
+}
+
+void TranslationPairsTest::pivotUnsupportedWhenOnlyOneModelHasBothHalves()
+{
+    ModelInfo multi;
+    multi.id = QStringLiteral("multi");
+    multi.state = ModelInfo::State::Installed;
+    multi.capabilities = {Capability::Translation};
+    multi.languagePairs = {{QStringLiteral("lt"), QStringLiteral("en")},
+                           {QStringLiteral("en"), QStringLiteral("de")}};
+
+    const TranslationPairPlan plan =
+        TranslationPairs::resolve({multi}, QStringLiteral("lt"),
+                                  QStringLiteral("de"));
+
+    QCOMPARE(plan.kind, TranslationPairPlan::Kind::Unsupported);
+    QVERIFY(plan.modelIds.isEmpty());
+    QCOMPARE(plan.error(), ErrorCode::UnsupportedLanguage);
+    QCOMPARE(plan.missingPair, QStringLiteral("lt\u2192de"));
 }
 
 void TranslationPairsTest::reversedDirectionIsUnsupported()

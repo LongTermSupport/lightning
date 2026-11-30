@@ -1,5 +1,7 @@
 #include "ai/runtimes/bergamot/BergamotBackend.h"
 
+#include "ai/runtime/AiFrame.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -18,6 +20,9 @@ namespace {
 
 constexpr int kMaxLoadedModels = 2;
 constexpr qsizetype kMaxModelRecordBytes = 256 * 1024;
+constexpr qsizetype kMaxHeaderMargin = 512;
+constexpr int kMaxErrorIdChars = 64;
+constexpr int kMaxVersionChars = 64;
 
 struct TextChunk
 {
@@ -92,6 +97,66 @@ bool outputFits(const QString &text)
     const QJsonObject probe{{QStringLiteral("text"), text}};
     return QJsonDocument(probe).toJson(QJsonDocument::Compact).size()
         <= kMaxTranslationResultJsonBytes;
+}
+
+QString boundedErrorId(const QString &id)
+{
+    return id.left(kMaxErrorIdChars);
+}
+
+QString boundedVersion(const QString &version)
+{
+    return version.left(kMaxVersionChars);
+}
+
+JobResult boundedError(Capability capability, ErrorCode error)
+{
+    JobResult result;
+    result.capability = capability;
+    result.error = error;
+    result.engineId = QStringLiteral("bergamot");
+    return result;
+}
+
+QJsonObject resultHeader(const JobResult &result)
+{
+    QJsonObject header;
+    header.insert(QStringLiteral("job"), 1);
+    header.insert(QStringLiteral("ok"), result.error == ErrorCode::None);
+    header.insert(QStringLiteral("text"), result.text);
+    header.insert(QStringLiteral("language"), result.language);
+    header.insert(QStringLiteral("confidence"), result.confidence);
+    header.insert(QStringLiteral("extra"), result.extra);
+    if (result.error != ErrorCode::None)
+        header.insert(QStringLiteral("error"), errorId(result.error));
+    if (!result.engineId.isEmpty())
+        header.insert(QStringLiteral("engine"), result.engineId);
+    if (!result.engineVersion.isEmpty())
+        header.insert(QStringLiteral("engineVersion"), result.engineVersion);
+    if (!result.modelId.isEmpty())
+        header.insert(QStringLiteral("model"), result.modelId);
+    QJsonArray segments;
+    for (const Segment &segment : result.segments) {
+        QJsonObject entry;
+        entry.insert(QStringLiteral("startMs"), segment.startMs);
+        entry.insert(QStringLiteral("endMs"), segment.endMs);
+        entry.insert(QStringLiteral("text"), segment.text);
+        entry.insert(QStringLiteral("confidence"), segment.confidence);
+        segments.append(entry);
+    }
+    header.insert(QStringLiteral("segments"), segments);
+    return header;
+}
+
+bool headerFits(const QJsonObject &header)
+{
+    return QJsonDocument(header).toJson(QJsonDocument::Compact).size()
+        <= kMaxHeaderBytes - kMaxHeaderMargin;
+}
+
+bool resultHeaderFits(const JobResult &result)
+{
+    return headerFits(resultHeader(result));
 }
 
 bool parseRequestedModels(const QJsonObject &params, QStringList *paths,
@@ -187,6 +252,10 @@ QJsonObject BergamotBackend::probe(const QString &modelPath,
         {QStringLiteral("languagePairs"), pairs}};
     if (!info.modelId.isEmpty())
         reply.insert(QStringLiteral("id"), info.modelId);
+    if (!headerFits(reply)) {
+        return {{QStringLiteral("ok"), false},
+                {QStringLiteral("error"), errorId(ErrorCode::ModelIncompatible)}};
+    }
     return reply;
 }
 
@@ -211,7 +280,7 @@ bool BergamotBackend::loadModel(const QString &modelPath,
     if (!created->loadPair(modelPath, &engineError)) {
         return fail(engineError.isEmpty()
                         ? errorId(ErrorCode::ModelIncompatible)
-                        : engineError);
+                        : boundedErrorId(engineError));
     }
     const PairInfo record = readPairInfo(modelPath);
     if (record.invalidRecord)
@@ -247,7 +316,7 @@ bool BergamotBackend::load(const QString &modelPath, Capability capability,
     PairInfo info;
     if (!loadModel(modelPath, &engine, &info, error))
         return false;
-    const QString version = engine->version();
+    const QString version = boundedVersion(engine->version());
 
     std::lock_guard<std::mutex> lock(m_mutex);
     if (m_loadedPaths.contains(modelPath))
@@ -381,33 +450,25 @@ JobResult BergamotBackend::run(Capability capability,
                                const RunContext &context)
 {
     Q_UNUSED(payloadInfo);
-    JobResult result;
-    result.capability = capability;
-    result.engineId = QStringLiteral("bergamot");
-    if (capability != Capability::Translation) {
-        result.error = ErrorCode::UnsupportedFormat;
-        return result;
-    }
-    if (context.cancelled.load()) {
-        result.error = ErrorCode::Cancelled;
-        return result;
-    }
+    auto fail = [capability](ErrorCode error) {
+        return boundedError(capability, error);
+    };
+    if (capability != Capability::Translation)
+        return fail(ErrorCode::UnsupportedFormat);
+    if (context.cancelled.load())
+        return fail(ErrorCode::Cancelled);
 
     QStringList requested;
     bool modelsPresent = false;
     QString paramError;
-    if (!parseRequestedModels(params, &requested, &modelsPresent, &paramError)) {
-        result.error = errorFor(paramError, ErrorCode::UnsupportedFormat);
-        return result;
-    }
+    if (!parseRequestedModels(params, &requested, &modelsPresent, &paramError))
+        return fail(errorFor(paramError, ErrorCode::UnsupportedFormat));
     const QString requestedSource =
         params.value(QStringLiteral("source")).toString().trimmed();
     const QString requestedTarget =
         params.value(QStringLiteral("target")).toString().trimmed();
-    if (int(requested.size()) > kMaxLoadedModels) {
-        result.error = ErrorCode::ModelIncompatible;
-        return result;
-    }
+    if (int(requested.size()) > kMaxLoadedModels)
+        return fail(ErrorCode::ModelIncompatible);
 
     bool sameSet = true;
     if (modelsPresent) {
@@ -415,10 +476,8 @@ JobResult BergamotBackend::run(Capability capability,
         for (const QString &path : requested) {
             const QString key =
                 QDir::cleanPath(QFileInfo(path).absoluteFilePath());
-            if (seen.contains(key)) {
-                result.error = ErrorCode::ModelIncompatible;
-                return result;
-            }
+            if (seen.contains(key))
+                return fail(ErrorCode::ModelIncompatible);
             seen.insert(key);
         }
         {
@@ -431,20 +490,15 @@ JobResult BergamotBackend::run(Capability capability,
             QStringList paths;
             QString version;
             for (const QString &path : requested) {
-                if (context.cancelled.load()) {
-                    result.error = ErrorCode::Cancelled;
-                    return result;
-                }
+                if (context.cancelled.load())
+                    return fail(ErrorCode::Cancelled);
                 std::shared_ptr<TranslationEngine> engine;
                 PairInfo info;
                 QString error;
-                if (!loadModel(path, &engine, &info, &error)) {
-                    result.error =
-                        errorFor(error, ErrorCode::ModelIncompatible);
-                    return result;
-                }
+                if (!loadModel(path, &engine, &info, &error))
+                    return fail(errorFor(error, ErrorCode::ModelIncompatible));
                 if (version.isEmpty())
-                    version = engine->version();
+                    version = boundedVersion(engine->version());
                 engines.append(engine);
                 stages.append(info);
                 paths.append(path);
@@ -454,14 +508,10 @@ JobResult BergamotBackend::run(Capability capability,
             QString chainError;
             if (!validateChain(stages, requestedSource, requestedTarget,
                                &selected, &chainError)) {
-                result.error =
-                    errorFor(chainError, ErrorCode::ModelIncompatible);
-                return result;
+                return fail(errorFor(chainError, ErrorCode::ModelIncompatible));
             }
-            if (context.cancelled.load()) {
-                result.error = ErrorCode::Cancelled;
-                return result;
-            }
+            if (context.cancelled.load())
+                return fail(ErrorCode::Cancelled);
 
             std::lock_guard<std::mutex> lock(m_mutex);
             m_engines = engines;
@@ -474,22 +524,26 @@ JobResult BergamotBackend::run(Capability capability,
     QList<std::shared_ptr<TranslationEngine>> engines;
     QList<PairInfo> stages;
     QStringList paths;
+    QString version;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         engines = m_engines;
         stages = m_pairs;
         paths = m_loadedPaths;
-        result.engineVersion = m_version;
+        version = m_version;
     }
 
     QList<QPair<QString, QString>> selected;
     QString chainError;
     if (!validateChain(stages, requestedSource, requestedTarget, &selected,
                        &chainError)) {
-        result.error = errorFor(chainError, ErrorCode::ModelIncompatible);
-        return result;
+        return fail(errorFor(chainError, ErrorCode::ModelIncompatible));
     }
 
+    JobResult result;
+    result.capability = capability;
+    result.engineId = QStringLiteral("bergamot");
+    result.engineVersion = version;
     result.modelId = stages.last().modelId;
     result.language = selected.isEmpty()
         ? requestedTarget
@@ -497,70 +551,51 @@ JobResult BergamotBackend::run(Capability capability,
     result.extra.insert(QStringLiteral("models"),
                         QJsonArray::fromStringList(paths));
 
-    if (payload.size() > kMaxTranslationChars * 4) {
-        result.error = ErrorCode::InputTooLarge;
-        return result;
-    }
+    if (payload.size() > kMaxTranslationChars * 4)
+        return fail(ErrorCode::InputTooLarge);
     const QString text = QString::fromUtf8(payload);
-    if (characterCount(text) > kMaxTranslationChars) {
-        result.error = ErrorCode::InputTooLarge;
-        return result;
-    }
+    if (characterCount(text) > kMaxTranslationChars)
+        return fail(ErrorCode::InputTooLarge);
 
     const QList<TextChunk> chunks = chunkText(text);
     const int chunkCount = int(chunks.size());
     result.extra.insert(QStringLiteral("chunks"), chunkCount);
     if (chunkCount == 0)
-        return result;
+        return resultHeaderFits(result) ? result : fail(ErrorCode::InputTooLarge);
 
     QString assembled;
     for (int i = 0; i < chunkCount; ++i) {
-        if (context.cancelled.load()) {
-            result.error = ErrorCode::Cancelled;
-            return result;
-        }
+        if (context.cancelled.load())
+            return fail(ErrorCode::Cancelled);
         QString translated = chunks.at(i).text;
         for (const std::shared_ptr<TranslationEngine> &engine : engines) {
-            if (context.cancelled.load()) {
-                result.error = ErrorCode::Cancelled;
-                return result;
-            }
+            if (context.cancelled.load())
+                return fail(ErrorCode::Cancelled);
             QString error;
             translated = engine->translate(translated, context.cancelled, &error);
             if (!error.isEmpty()) {
-                result.error = context.cancelled.load()
-                    ? ErrorCode::Cancelled
-                    : errorFor(error, ErrorCode::EngineFailed);
-                return result;
+                return fail(context.cancelled.load()
+                                ? ErrorCode::Cancelled
+                                : errorFor(error, ErrorCode::EngineFailed));
             }
-            if (context.cancelled.load()) {
-                result.error = ErrorCode::Cancelled;
-                return result;
-            }
-            if (!outputFits(translated)) {
-                result.error = ErrorCode::InputTooLarge;
-                return result;
-            }
-        }
-        if (assembled.size() > kMaxTranslationOutputChars) {
-            result.error = ErrorCode::InputTooLarge;
-            return result;
+            if (context.cancelled.load())
+                return fail(ErrorCode::Cancelled);
+            if (!outputFits(translated))
+                return fail(ErrorCode::InputTooLarge);
         }
         assembled += translated;
         assembled += chunks.at(i).separator;
-        if (assembled.size() > kMaxTranslationOutputChars) {
-            result.error = ErrorCode::InputTooLarge;
-            return result;
+        if (assembled.size() > kMaxTranslationOutputChars
+            || !outputFits(assembled)) {
+            return fail(ErrorCode::InputTooLarge);
         }
         if (context.progress)
             context.progress(double(i + 1) / double(chunkCount));
     }
 
-    if (!outputFits(assembled)) {
-        result.error = ErrorCode::InputTooLarge;
-        return result;
-    }
     result.text = assembled;
+    if (!resultHeaderFits(result))
+        return fail(ErrorCode::InputTooLarge);
     return result;
 }
 
