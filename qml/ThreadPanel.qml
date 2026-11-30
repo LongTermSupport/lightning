@@ -2486,6 +2486,9 @@ Rectangle {
                                         color: Qt.alpha(AppTheme.danger, 0.85)
                                     }
                                 }
+                                ParagraphDirection {
+                                    document: threadRichInput.textDocument
+                                }
                                 MouseArea {
                                     anchors.fill: parent
                                     acceptedButtons: Qt.RightButton
@@ -2717,6 +2720,9 @@ Rectangle {
                                 }
                             }
 
+                            ParagraphDirection {
+                                document: threadComposerInput.textDocument
+                            }
                             MouseArea {
                                 anchors.fill: parent
                                 acceptedButtons: Qt.RightButton

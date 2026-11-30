@@ -2473,6 +2473,9 @@ Item {
                                     color: Qt.alpha(AppTheme.danger, 0.85)
                                 }
                             }
+                            ParagraphDirection {
+                                document: richInput.textDocument
+                            }
                             MouseArea {
                                 anchors.fill: parent
                                 acceptedButtons: Qt.RightButton
@@ -3054,6 +3057,9 @@ Item {
                             // face; per-range, so surrounding words keep the UI
                             // face.
                             emojiFontFamily: app.emojiFontFamily || ""
+                        }
+                        ParagraphDirection {
+                            document: input.textDocument
                         }
                         }
                     }

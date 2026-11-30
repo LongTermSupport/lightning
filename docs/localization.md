@@ -94,6 +94,12 @@ and mirroring is horizontal.
 `qml/CodeBlock.qml` opts out (`LayoutMirroring.enabled: false`). Source code
 reads left-to-right in every language.
 
+The message body and both composers give every paragraph its own direction
+from its first strong character (`ParagraphDirection`), so an English line
+after an Arabic one is not right-aligned by the paragraph above it. A single
+paragraph still follows the Unicode bidi algorithm, which keeps a mixed
+identifier such as `!room:server` in reading order inside its sentence.
+
 **Arabic RTL has not been exercised on a real desktop.** The mechanism is in
 place and the layout direction is applied; how it actually looks is NOT TESTED.
 That includes the main window's SplitView reorder, which has only a source-level
