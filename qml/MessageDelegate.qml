@@ -7536,14 +7536,14 @@ Item {
                     if (Number(opId) !== Number(pollCard.voteOp)) return
                     if (pollEventId !== root.eventIdForActions()) return
                     if (category === "queued") {
-                        pollCard.pendingExpiry.stop()
+                        pendingExpiry.stop()
                         return
                     }
                     if (ok) {
                         pollCard.voteConfirmed = true
                         pollCard.votePendingFailed = false
                         pollCard.voteMayStillSend = false
-                        pollCard.pendingExpiry.stop()
+                        pendingExpiry.stop()
                         pollCard.announceVote(qsTr("Your vote was recorded."))
                         pollCard.retirePendingIfTallyCaughtUp()
                         return
@@ -7552,13 +7552,13 @@ Item {
                         // Still possibly on its way: keep it, but never offer a
                         // duplicate vote for it.
                         pollCard.voteMayStillSend = true
-                        pollCard.pendingExpiry.stop()
+                        pendingExpiry.stop()
                         return
                     }
                     pollCard.votePendingFailed = true
                     pollCard.voteConfirmed = false
                     pollCard.voteMayStillSend = false
-                    pollCard.pendingExpiry.stop()
+                    pendingExpiry.stop()
                     pollCard.announceVote(
                         qsTr("Your vote may not have been sent."))
                 }
