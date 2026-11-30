@@ -217,14 +217,17 @@ void PaneManager::syncThread(Entry &entry)
         return;
     ThreadController *thread = entry.pane->thread();
     if (!thread || !entry.visible || entry.threadRoot.isEmpty()) {
-        if (thread && thread->active())
+        if (thread && thread->active()) {
             thread->close();
+            entry.pane->advanceThreadComposerGeneration();
+        }
         return;
     }
     if (thread->active() && thread->roomId() == entry.pane->roomId()
         && thread->rootEventId() == entry.threadRoot)
         return;
     thread->openThread(entry.pane->roomId(), entry.threadRoot);
+    entry.pane->advanceThreadComposerGeneration();
 }
 
 void PaneManager::hideEntry(Entry &entry)
@@ -239,8 +242,10 @@ void PaneManager::hideEntry(Entry &entry)
         entry.pane->readReceipts()->flushFullyReadMarker();
         entry.pane->readReceipts()->setTimelineVisible(false);
     }
-    if (entry.pane->thread() && entry.pane->thread()->active())
+    if (entry.pane->thread() && entry.pane->thread()->active()) {
         entry.pane->thread()->close();
+        entry.pane->advanceThreadComposerGeneration();
+    }
     entry.pane->timeline()->setRoomId(QString());
 }
 
@@ -382,8 +387,10 @@ void PaneManager::applyWorkspace(const WorkspaceSet::Workspace &workspace)
                           entry.pane ? entry.pane->threadRootId() : QString());
     }
     for (ConversationPane *pane : std::as_const(leftovers)) {
-        if (pane)
+        if (pane) {
             pane->advanceComposerGeneration();
+            pane->advanceThreadComposerGeneration();
+        }
         for (Entry &entry : m_entries) {
             if (entry.pane == pane)
                 hideEntry(entry);
@@ -532,8 +539,36 @@ PaneSourceRef PaneManager::captureSource(const QString &paneId) const
     source.generation = m_accountGeneration ? m_accountGeneration() : 0;
     source.paneId = entry.id;
     source.roomId = entry.pane->roomId();
-    source.threadRootId = entry.pane->threadRootId();
-    source.composerGeneration = entry.pane->composerGeneration();
+    if (entry.pane->threadRootId().isEmpty()) {
+        source.composerGeneration = entry.pane->composerGeneration();
+    } else {
+        source.threadSource = true;
+        source.threadRootId = entry.pane->threadRootId();
+        source.composerGeneration = entry.pane->threadComposerGeneration();
+    }
+    return source;
+}
+
+PaneSourceRef PaneManager::captureThreadSource(const QString &paneId) const
+{
+    const int index = indexOfEntry(paneId);
+    if (index < 0 || !m_entries.at(index).pane)
+        return {};
+    ConversationPane *pane = m_entries.at(index).pane;
+    if (!pane->threadRootId().isEmpty())
+        return captureSource(paneId);
+    ThreadController *thread = pane->thread();
+    if (!thread || !thread->active() || thread->roomId() != pane->roomId()
+        || thread->rootEventId().isEmpty())
+        return {};
+    PaneSourceRef source;
+    source.accountUserId = m_accountUserId ? m_accountUserId() : QString();
+    source.generation = m_accountGeneration ? m_accountGeneration() : 0;
+    source.paneId = m_entries.at(index).id;
+    source.roomId = pane->roomId();
+    source.threadRootId = thread->rootEventId();
+    source.composerGeneration = pane->threadComposerGeneration();
+    source.threadSource = true;
     return source;
 }
 
@@ -549,10 +584,25 @@ ConversationPane *PaneManager::paneForSource(const PaneSourceRef &source) const
     const quint64 generation = m_accountGeneration ? m_accountGeneration() : 0;
     if (source.accountUserId != account || source.generation != generation
         || source.paneId != pane->paneId()
-        || source.roomId != pane->roomId()
-        || source.threadRootId != pane->threadRootId()
-        || source.composerGeneration != pane->composerGeneration())
+        || source.roomId != pane->roomId())
         return nullptr;
+    if (source.threadSource) {
+        if (pane->threadRootId().isEmpty()) {
+            ThreadController *thread = pane->thread();
+            if (!thread || !thread->active()
+                || thread->roomId() != pane->roomId()
+                || thread->rootEventId() != source.threadRootId)
+                return nullptr;
+        } else if (pane->threadRootId() != source.threadRootId) {
+            return nullptr;
+        }
+        if (source.composerGeneration != pane->threadComposerGeneration())
+            return nullptr;
+    } else {
+        if (!pane->threadRootId().isEmpty()
+            || source.composerGeneration != pane->composerGeneration())
+            return nullptr;
+    }
     return pane;
 }
 
@@ -602,6 +652,7 @@ void PaneManager::clearForAccountSwitch()
             entry.pane->thread()->close();
         if (entry.pane) {
             entry.pane->advanceComposerGeneration();
+            entry.pane->advanceThreadComposerGeneration();
             entry.pane->setVisible(false);
         }
     }

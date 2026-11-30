@@ -57,6 +57,7 @@ public:
     void setPaneId(const QString &paneId) { m_paneId = paneId; }
     void setVisible(bool visible);
     void advanceComposerGeneration();
+    void advanceThreadComposerGeneration();
 
     QString paneId() const { return m_paneId; }
     QString roomId() const { return m_roomId; }
@@ -64,6 +65,8 @@ public:
     bool isVisible() const { return m_visible; }
     // Never reused, so a captured value identifies this pane's current source.
     quint64 composerGeneration() const { return m_composerGeneration; }
+    quint64 threadComposerGeneration() const
+    { return m_threadComposerGeneration; }
 
     TimelineModel *timeline() const { return m_timeline.get(); }
     QAbstractItemModel *timelineView() const { return m_timelineView.get(); }
@@ -93,6 +96,7 @@ private:
     bool m_visible = true;
     QString m_threadRootId;
     quint64 m_composerGeneration = 0;
+    quint64 m_threadComposerGeneration = 0;
     // Destruction runs newest first: the scroll controllers and thread close
     // before the models they point at, and the model before its proxy.
     std::unique_ptr<TimelineModel> m_timeline;

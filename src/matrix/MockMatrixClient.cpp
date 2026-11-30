@@ -960,6 +960,7 @@ void MockMatrixClient::closeThread()
 
 bool MockMatrixClient::openRoomView(const QString &roomId)
 {
+    ++m_roomViewOpens;
     if (roomId.isEmpty() || !m_timelines.contains(roomId))
         return false;
     if (m_openRoomViews.contains(roomId))
@@ -972,6 +973,7 @@ bool MockMatrixClient::openRoomView(const QString &roomId)
 
 void MockMatrixClient::closeRoomView(const QString &roomId)
 {
+    ++m_roomViewCloses;
     m_openRoomViews.removeAll(roomId);
     const QStringList threadIds = openThreadViewsForTest();
     for (const QString &timelineId : threadIds) {
@@ -985,6 +987,7 @@ void MockMatrixClient::closeRoomView(const QString &roomId)
 bool MockMatrixClient::openThreadView(const QString &roomId,
                                       const QString &rootEventId)
 {
+    ++m_threadViewOpens;
     if (!m_timelines.contains(roomId)) {
         Q_EMIT threadTimelineFailed(roomId, rootEventId,
                                     QStringLiteral("unknown_room"));
@@ -1013,6 +1016,7 @@ bool MockMatrixClient::openThreadView(const QString &roomId,
 void MockMatrixClient::closeThreadView(const QString &roomId,
                                        const QString &rootEventId)
 {
+    ++m_threadViewCloses;
     const QString timelineId = threadTimelineId(roomId, rootEventId);
     if (!m_openThreadTimelineIds.contains(timelineId))
         return;

@@ -24,6 +24,7 @@ struct PaneSourceRef {
     QString roomId;
     QString threadRootId;
     quint64 composerGeneration = 0;
+    bool threadSource = false; // composerGeneration belongs to the thread
 };
 
 // Owns the panes of the active workspace: their order, focus, visibility and
@@ -93,6 +94,7 @@ public:
     QString paneLimitReason() const;
 
     PaneSourceRef captureSource(const QString &paneId) const;
+    PaneSourceRef captureThreadSource(const QString &paneId) const;
     ConversationPane *paneForSource(const PaneSourceRef &source) const;
     bool isCurrent(const PaneSourceRef &source) const;
 

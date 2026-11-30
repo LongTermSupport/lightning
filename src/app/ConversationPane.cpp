@@ -26,6 +26,7 @@ ConversationPane::ConversationPane(QObject *parent)
     , m_threadScroll(std::make_unique<TimelineScrollController>(this))
 {
     m_composerGeneration = nextComposerGeneration();
+    m_threadComposerGeneration = nextComposerGeneration();
     m_timelineView->setSourceModel(m_timeline.get());
     m_richComposer->setComposer(m_composer.get());
 }
@@ -33,6 +34,11 @@ ConversationPane::ConversationPane(QObject *parent)
 void ConversationPane::advanceComposerGeneration()
 {
     m_composerGeneration = nextComposerGeneration();
+}
+
+void ConversationPane::advanceThreadComposerGeneration()
+{
+    m_threadComposerGeneration = nextComposerGeneration();
 }
 
 void ConversationPane::setVisible(bool visible)
@@ -51,6 +57,7 @@ void ConversationPane::setTarget(const QString &roomId,
     m_threadRootId = threadRootId;
     if (changed) {
         advanceComposerGeneration();
+        advanceThreadComposerGeneration();
         Q_EMIT targetChanged();
     }
     m_thread->handleCurrentRoomChanged(roomId);

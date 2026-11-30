@@ -34,6 +34,16 @@ QString firstThreadRoot(MockMatrixClient *mock, const QString &roomId)
     return {};
 }
 
+QString anotherEventId(MockMatrixClient *mock, const QString &roomId,
+                       const QString &except)
+{
+    for (const TimelineEvent &event : mock->timeline(roomId)) {
+        if (!event.eventId.isEmpty() && event.eventId != except)
+            return event.eventId;
+    }
+    return {};
+}
+
 QStringList paneBodies(ConversationPane *pane)
 {
     QStringList out;
@@ -144,13 +154,19 @@ private Q_SLOTS:
         auto *mock = app.findChild<MockMatrixClient *>();
         QVERIFY(mock);
         const QStringList before = mock->openRoomViews();
+        mock->clearViewCallLogForTest();
 
         QVERIFY(app.panes()->focusPane(QStringLiteral("p1")));
         QCOMPARE(app.currentRoomId(), kRoomA);
         QVERIFY(app.panes()->focusPane(QStringLiteral("p2")));
         QCOMPARE(app.currentRoomId(), kRoomB);
+        QVERIFY(app.panes()->focusPane(QStringLiteral("p1")));
         QTest::qWait(50);
         QCOMPARE(mock->openRoomViews(), before);
+        QCOMPARE(mock->roomViewOpensForTest(), 0);
+        QCOMPARE(mock->roomViewClosesForTest(), 0);
+        QCOMPARE(mock->threadViewOpensForTest(), 0);
+        QCOMPARE(mock->threadViewClosesForTest(), 0);
     }
 
     void setCurrentRoomIdOnAShownRoomFocusesItsPane()
@@ -316,6 +332,121 @@ private Q_SLOTS:
             app.panes()->captureSource(reopened->paneId());
         QVERIFY(app.panes()->isCurrent(fresh));
         QCOMPARE(app.panes()->paneForSource(fresh), reopened);
+    }
+
+    void sideThreadSourceIsIndependentOfTheRoomAndRefusedOnReopen()
+    {
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        app.setCurrentRoomId(kRoomA);
+        auto *mock = app.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString root = firstThreadRoot(mock, kRoomA);
+        QVERIFY(!root.isEmpty());
+        const QString otherRoot = anotherEventId(mock, kRoomA, root);
+        QVERIFY(!otherRoot.isEmpty());
+        ConversationPane *pane = app.focusedPane();
+        QVERIFY(pane);
+        const PaneSourceRef roomSource =
+            app.panes()->captureSource(pane->paneId());
+        QVERIFY(!roomSource.threadSource);
+        QVERIFY(app.panes()->isCurrent(roomSource));
+
+        QVERIFY(app.workspaces()->setThreadPanel(pane->paneId(), root, true));
+        QTRY_COMPARE_WITH_TIMEOUT(pane->thread()->rootEventId(), root, 3000);
+        const PaneSourceRef threadSource =
+            app.panes()->captureThreadSource(pane->paneId());
+        QVERIFY(threadSource.threadSource);
+        QCOMPARE(threadSource.threadRootId, root);
+        QVERIFY(app.panes()->isCurrent(threadSource));
+        QVERIFY(app.panes()->isCurrent(roomSource));
+
+        // Focus movement must not disturb either source.
+        app.workspaces()->openInNewPane(kRoomB);
+        QTRY_COMPARE_WITH_TIMEOUT(app.panes()->rowCount(), 2, 3000);
+        QVERIFY(app.panes()->focusPane(pane->paneId()));
+        QVERIFY(app.panes()->isCurrent(threadSource));
+        QVERIFY(app.panes()->isCurrent(roomSource));
+
+        QVERIFY(app.workspaces()->setThreadPanel(pane->paneId(), otherRoot,
+                                                 true));
+        QTRY_COMPARE_WITH_TIMEOUT(pane->thread()->rootEventId(), otherRoot,
+                                  3000);
+        QVERIFY(!app.panes()->isCurrent(threadSource));
+        QVERIFY(app.panes()->isCurrent(roomSource));
+        const PaneSourceRef otherSource =
+            app.panes()->captureThreadSource(pane->paneId());
+        QVERIFY(app.panes()->isCurrent(otherSource));
+
+        QVERIFY(app.workspaces()->setThreadPanel(pane->paneId(), QString(),
+                                                 false));
+        QVERIFY(!app.panes()->isCurrent(otherSource));
+        QVERIFY(app.panes()->isCurrent(roomSource));
+
+        QVERIFY(app.workspaces()->setThreadPanel(pane->paneId(), otherRoot,
+                                                 true));
+        QTRY_COMPARE_WITH_TIMEOUT(pane->thread()->rootEventId(), otherRoot,
+                                  3000);
+        QVERIFY(!app.panes()->isCurrent(threadSource));
+        QVERIFY(!app.panes()->isCurrent(otherSource));
+        QVERIFY(app.panes()->isCurrent(roomSource));
+        const PaneSourceRef reopened =
+            app.panes()->captureThreadSource(pane->paneId());
+        QVERIFY(app.panes()->isCurrent(reopened));
+    }
+
+    void threadPaneSourceIsRefusedAfterRootChangeOrReopen()
+    {
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        app.setCurrentRoomId(kRoomA);
+        auto *mock = app.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString root = firstThreadRoot(mock, kRoomA);
+        QVERIFY(!root.isEmpty());
+        const QString otherRoot = anotherEventId(mock, kRoomA, root);
+        QVERIFY(!otherRoot.isEmpty());
+
+        app.workspaces()->openInNewPane(kRoomA, root);
+        QTRY_COMPARE_WITH_TIMEOUT(app.panes()->rowCount(), 2, 3000);
+        ConversationPane *threadPane = app.focusedPane();
+        QVERIFY(threadPane);
+        QCOMPARE(threadPane->threadRootId(), root);
+        const PaneSourceRef source =
+            app.panes()->captureSource(threadPane->paneId());
+        QVERIFY(source.threadSource);
+        QCOMPARE(source.threadRootId, root);
+        QVERIFY(app.panes()->isCurrent(source));
+
+        ConversationPane *roomPane = app.panes()->panes().at(0);
+        QVERIFY(roomPane != threadPane);
+        QVERIFY(app.panes()->focusPane(roomPane->paneId()));
+        QVERIFY(app.panes()->isCurrent(source));
+        QVERIFY(app.panes()->focusPane(threadPane->paneId()));
+        QVERIFY(app.panes()->isCurrent(source));
+
+        QVERIFY(app.workspaces()->replacePaneTarget(threadPane->paneId(),
+                                                    kRoomA, otherRoot));
+        QCOMPARE(threadPane->threadRootId(), otherRoot);
+        QVERIFY(!app.panes()->isCurrent(source));
+        const PaneSourceRef changed =
+            app.panes()->captureSource(threadPane->paneId());
+        QVERIFY(app.panes()->isCurrent(changed));
+
+        const QString paneId = threadPane->paneId();
+        QVERIFY(app.workspaces()->closePane(paneId));
+        QCOMPARE(app.panes()->rowCount(), 1);
+        QVERIFY(!app.panes()->isCurrent(changed));
+        app.workspaces()->openInNewPane(kRoomA, otherRoot);
+        QTRY_COMPARE_WITH_TIMEOUT(app.panes()->rowCount(), 2, 3000);
+        ConversationPane *reopened = app.focusedPane();
+        QVERIFY(reopened);
+        QCOMPARE(reopened->paneId(), paneId);
+        QCOMPARE(reopened->threadRootId(), otherRoot);
+        QVERIFY(!app.panes()->isCurrent(changed));
+        const PaneSourceRef reopenedSource =
+            app.panes()->captureSource(reopened->paneId());
+        QVERIFY(app.panes()->isCurrent(reopenedSource));
     }
 
     void aCapturedPaneSourceIsRefusedAfterAccountSwitch()
