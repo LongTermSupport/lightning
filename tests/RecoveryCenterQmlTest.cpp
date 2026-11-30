@@ -435,6 +435,8 @@ private slots:
         QVERIFY2(harness.section, qPrintable(harness.loadError));
         QVariantMap snapshot = readySnapshot();
         snapshot.insert(QStringLiteral("device_cross_signed"), false);
+        snapshot.insert(QStringLiteral("has_self_signing"), false);
+        snapshot.insert(QStringLiteral("has_user_signing"), false);
         snapshot.insert(QStringLiteral("backup_exists_on_server"), false);
         harness.apply(snapshot);
 
