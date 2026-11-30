@@ -829,7 +829,7 @@ private Q_SLOTS:
                     .value(QStringLiteral("canReportMessageInstead")).toBool());
         QCOMPARE(client.mockReportCallCount, 1);
 
-        ctl.reportMessageInstead();
+        QVERIFY(QMetaObject::invokeMethod(&ctl, "reportMessageInstead"));
         const QVariantMap fallback = ctl.reportDraft();
         QCOMPARE(fallback.value(QStringLiteral("kind")).toString(),
                  QStringLiteral("message"));

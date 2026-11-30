@@ -351,10 +351,11 @@ private Q_SLOTS:
         auto *mock = m_app->findChild<MockMatrixClient *>();
         QVERIFY(mock);
         mock->mockReportFailCategory = QStringLiteral("unsupported");
-        m_app->moderation()->beginUserReport(
-            QStringLiteral("@troll:mock.local"),
-            QStringLiteral("!room:mock.local"),
-            QStringLiteral("$event:mock.local"));
+        QVERIFY(QMetaObject::invokeMethod(
+            m_app->moderation(), "beginUserReport",
+            Q_ARG(QString, QStringLiteral("@troll:mock.local")),
+            Q_ARG(QString, QStringLiteral("!room:mock.local")),
+            Q_ARG(QString, QStringLiteral("$event:mock.local"))));
         m_app->moderation()->setCategory(QStringLiteral("harassment"));
         m_app->moderation()->submitReportDraft();
         QTRY_COMPARE_WITH_TIMEOUT(
