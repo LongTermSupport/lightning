@@ -66,6 +66,7 @@ public:
 
     Q_INVOKABLE int participantCount(const QString &roomId) const;
     int authoritativeParticipantCount(const QString &roomId) const;
+    Q_INVOKABLE bool membershipIncomplete(const QString &roomId) const;
     Q_INVOKABLE bool hasLiveSession(const QString &roomId) const;
     Q_INVOKABLE bool ownUserInSession(const QString &roomId) const;
     Q_INVOKABLE bool ownDeviceInSession(const QString &roomId) const;

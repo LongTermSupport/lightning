@@ -147,6 +147,10 @@ private Q_SLOTS:
     void slotClosedHidesTheSessionEntirely();
     void ownDeviceIsDistinctFromOwnUser();
     void oneFacePerPersonAcrossDevices();
+    void stableAliasResolvesThroughItsMemberInstance();
+    void unknownMembersWithoutDeviceStayDistinct();
+    void incompleteMembershipIsNotAuthoritative();
+    void aProtocolChangeAnnouncesAChange();
     void joinBlockKeepsItsCausesApart();
     void aRoutedAccountIsBlockedFromJoiningWhateverElseIsTrue();
     void unsupportedBackendDoesNothingAtAll();
@@ -388,6 +392,111 @@ void RtcSessionTest::oneFacePerPersonAcrossDevices()
     QCOMPARE(controller.participantCount(kRoom), 3);
     QCOMPARE(controller.participantUserIds(kRoom).count(), 2);
     QCOMPARE(controller.participantFaces(kRoom).count(), 2);
+}
+
+void RtcSessionTest::stableAliasResolvesThroughItsMemberInstance()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+    controller.refresh(kRoom);
+
+    RtcParticipant stable = person(QStringLiteral("@a:example.org"),
+                                   QStringLiteral("D1"));
+    stable.protocol = QStringLiteral("stable4143");
+    stable.memberInstance = QStringLiteral("member-1");
+    stable.authenticatedDevice = QStringLiteral("D1");
+    stable.wireFormat = QStringLiteral("rtc");
+    stable.rtcIdentity = QStringLiteral("member-1");
+    Q_EMIT client.rtcSessionReceived(client.lastSessionOp,
+                                     sessionFor(kRoom, {stable}));
+
+    QCOMPARE(controller.participantCount(kRoom), 1);
+    QVERIFY(!controller.membershipIncomplete(kRoom));
+    QCOMPARE(controller.rtcIdentityFor(kRoom,
+                                       QStringLiteral("@a:example.org"),
+                                       QStringLiteral("D1")),
+             QStringLiteral("member-1"));
+    const QVariantMap row = controller.participantForIdentity(
+        kRoom, QStringLiteral("member-1"));
+    QCOMPARE(row.value(QStringLiteral("userId")).toString(),
+             QStringLiteral("@a:example.org"));
+    QCOMPARE(row.value(QStringLiteral("deviceId")).toString(),
+             QStringLiteral("D1"));
+}
+
+void RtcSessionTest::unknownMembersWithoutDeviceStayDistinct()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+    controller.refresh(kRoom);
+
+    RtcParticipant first = person(QStringLiteral("@a:example.org"), QString());
+    first.protocol = QStringLiteral("stable4143");
+    first.memberInstance = QStringLiteral("member-1");
+    first.rtcIdentity = QStringLiteral("member-1");
+    first.wireFormat = QStringLiteral("rtc");
+    RtcParticipant second = first;
+    second.memberInstance = QStringLiteral("member-2");
+    second.rtcIdentity = QStringLiteral("member-2");
+    Q_EMIT client.rtcSessionReceived(client.lastSessionOp,
+                                     sessionFor(kRoom, {first, second}));
+
+    QCOMPARE(controller.participantCount(kRoom), 2);
+    QCOMPARE(controller.mediaKeyTargetsJson(kRoom), QStringLiteral("[]"));
+    QCOMPARE(controller.participantForIdentity(
+                 kRoom, QStringLiteral("member-2"))
+                 .value(QStringLiteral("userId")).toString(),
+             QStringLiteral("@a:example.org"));
+}
+
+void RtcSessionTest::incompleteMembershipIsNotAuthoritative()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+    controller.refresh(kRoom);
+
+    RtcSessionData data =
+        sessionFor(kRoom, {person(QStringLiteral("@a:example.org"),
+                                  QStringLiteral("D1"))});
+    data.source = QStringLiteral("store");
+    data.incompleteMembership = true;
+    Q_EMIT client.rtcSessionReceived(client.lastSessionOp, data);
+
+    QCOMPARE(controller.participantCount(kRoom), 1);
+    QVERIFY(controller.membershipIncomplete(kRoom));
+    QCOMPARE(controller.authoritativeParticipantCount(kRoom), -1);
+
+    controller.refresh(kRoom);
+    data.incompleteMembership = false;
+    Q_EMIT client.rtcSessionReceived(client.lastSessionOp, data);
+    QVERIFY(!controller.membershipIncomplete(kRoom));
+    QCOMPARE(controller.authoritativeParticipantCount(kRoom), 1);
+}
+
+void RtcSessionTest::aProtocolChangeAnnouncesAChange()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+    controller.refresh(kRoom);
+
+    RtcParticipant member = person(QStringLiteral("@a:example.org"),
+                                   QStringLiteral("D1"));
+    member.protocol = QStringLiteral("legacy3401");
+    Q_EMIT client.rtcSessionReceived(client.lastSessionOp,
+                                     sessionFor(kRoom, {member}));
+    QSignalSpy changed(&controller, &RtcController::sessionChanged);
+
+    controller.refresh(kRoom);
+    member.protocol = QStringLiteral("stable4143");
+    member.authenticatedDevice = QStringLiteral("D1");
+    member.memberInstance = QStringLiteral("member-1");
+    Q_EMIT client.rtcSessionReceived(client.lastSessionOp,
+                                     sessionFor(kRoom, {member}));
+    QCOMPARE(changed.count(), 1);
 }
 
 void RtcSessionTest::aRoutedAccountIsBlockedFromJoiningWhateverElseIsTrue()

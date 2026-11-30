@@ -501,6 +501,7 @@ void RtcController::onSessionReceived(quint64 opId,
         || previous.slotClosed != session.slotClosed
         || previous.slotPresent != session.slotPresent
         || previous.focusServiceUrl != session.focusServiceUrl
+        || previous.incompleteMembership != session.incompleteMembership
         || !std::equal(previous.participants.cbegin(),
                        previous.participants.cend(),
                        session.participants.cbegin(),
@@ -513,7 +514,10 @@ void RtcController::onSessionReceived(quint64 opId,
                                && a.focusSelection == b.focusSelection
                                && a.intent == b.intent
                                && a.displayName == b.displayName
-                               && a.avatarMxc == b.avatarMxc;
+                               && a.avatarMxc == b.avatarMxc
+                               && a.protocol == b.protocol
+                               && a.memberInstance == b.memberInstance
+                               && a.authenticatedDevice == b.authenticatedDevice;
                        });
     if (changed) {
         m_serverReadStreak.remove(session.roomId);
@@ -613,7 +617,15 @@ int RtcController::authoritativeParticipantCount(const QString &roomId) const
         && it->source != QLatin1String("server")
         && it->source != QLatin1String("server-none"))
         return -1;
+    if (it->incompleteMembership)
+        return -1;
     return it->slotClosed ? 0 : int(it->participants.size());
+}
+
+bool RtcController::membershipIncomplete(const QString &roomId) const
+{
+    const auto it = m_sessions.constFind(roomId);
+    return it != m_sessions.cend() && it->incompleteMembership;
 }
 
 bool RtcController::hasLiveSession(const QString &roomId) const
@@ -763,7 +775,9 @@ QVariantMap RtcController::participantForIdentity(
         if (!participant.hashedRtcIdentity.isEmpty())
             ++sessionHashTried;
         if (participant.rtcIdentity != identity
-            && participant.hashedRtcIdentity != identity)
+            && participant.hashedRtcIdentity != identity
+            && (participant.memberInstance.isEmpty()
+                || participant.memberInstance != identity))
             continue;
         // A duplicate member id under two devices can produce the same hash.
         // Do not bind a key ring to whichever membership happened to sort first.
