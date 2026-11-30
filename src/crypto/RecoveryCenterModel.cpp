@@ -3,6 +3,7 @@
 #include "crypto/BackupController.h"
 #include "crypto/CryptoBootstrapModel.h"
 #include "crypto/CryptoHealthModel.h"
+#include "crypto/SignOutKeyRisk.h"
 
 RecoveryCenterModel::RecoveryCenterModel(QObject *parent)
     : QAbstractListModel(parent)
@@ -93,6 +94,8 @@ void RecoveryCenterModel::setSources(CryptoHealthModel *health,
     if (m_backup) {
         connect(m_backup, &BackupController::progressChanged, this,
                 &RecoveryCenterModel::onProgressChanged);
+        connect(m_backup, &BackupController::setupInterruptedChanged, this,
+                [this] { rebuild(); });
     }
     Q_EMIT generationChanged();
     publish({});
@@ -301,7 +304,24 @@ void RecoveryCenterModel::rebuild()
                    "is checked: it could replace an existing backup."),
                 QStringLiteral("refresh"), healthObserved));
             break;
-        default:
+        default: {
+            const SignOutKeyRisk::Progress progress =
+                m_backup
+                    ? SignOutKeyRisk::progress(
+                          m_backup->backupState(), m_backup->uploadState(),
+                          m_backup->backedUp(), m_backup->total(),
+                          m_backup->progressAnswered())
+                    : SignOutKeyRisk::Progress{};
+            const auto appendProgressFailed = [&] {
+                rows.append(row(
+                    QStringLiteral("checkFailed"), Severity::Warning,
+                    Knowledge::Unknown,
+                    tr("Backup progress could not be checked"),
+                    tr("The key backup's state on the server could not be "
+                       "checked. Lightning will not report it as usable until "
+                       "that succeeds."),
+                    QStringLiteral("refresh"), progressObserved));
+            };
             if (!m_health->keyBackupUsable()) {
                 rows.append(row(
                     QStringLiteral("backupUnusable"), Severity::Warning,
@@ -310,69 +330,68 @@ void RecoveryCenterModel::rebuild()
                     tr("Enter your recovery key, or verify this session from "
                        "another session, to unlock the backup."),
                     QStringLiteral("openRecoveryKeyEntry"), healthObserved));
-            } else {
-                const auto appendProgressFailed = [&] {
+            }
+            if (progress.kind == SignOutKeyRisk::ProgressKind::Checking
+                && m_progressOutstanding) {
+                rows.append(row(
+                    QStringLiteral("checking"), Severity::Info,
+                    Knowledge::Checking, tr("Checking backup progress"),
+                    tr("The key backup exists. Lightning is checking how much "
+                       "of it this session can use."),
+                    QStringLiteral("refresh"), progressObserved));
+            } else if (progress.kind == SignOutKeyRisk::ProgressKind::Unknown
+                       || progress.kind
+                           == SignOutKeyRisk::ProgressKind::Checking) {
+                appendProgressFailed();
+            } else if (progress.kind
+                       == SignOutKeyRisk::ProgressKind::Uploading) {
+                rows.append(row(
+                    QStringLiteral("uploadPending"), Severity::Warning,
+                    Knowledge::Known, tr("Some keys are not backed up yet"),
+                    tr("%1 of %2 keys are reported backed up. Messages you "
+                       "have not seen may not be recoverable yet.")
+                        .arg(m_backup->backedUp())
+                        .arg(m_backup->total()),
+                    QStringLiteral("openBackupProgress"), progressObserved));
+                if (m_health->keyBackupUsable() && progress.uploadStateKnown) {
                     rows.append(row(
-                        QStringLiteral("checkFailed"), Severity::Warning,
-                        Knowledge::Unknown,
-                        tr("Backup progress could not be checked"),
-                        tr("The key backup's state on the server could not be "
-                           "checked. Lightning will not report it as usable "
-                           "until that succeeds."),
-                        QStringLiteral("refresh"), progressObserved));
-                };
-                if (m_backup && m_backup->progressAnswered()) {
-                    if (m_backup->total() > m_backup->backedUp()) {
-                        rows.append(row(
-                            QStringLiteral("uploadPending"), Severity::Warning,
-                            Knowledge::Known,
-                            tr("Some keys are not backed up yet"),
-                            tr("%1 of %2 keys are reported backed up. Messages "
-                               "you have not seen may not be recoverable yet.")
-                                .arg(m_backup->backedUp())
-                                .arg(m_backup->total()),
-                            QStringLiteral("openBackupProgress"),
-                            progressObserved));
-                    }
-                    const QString uploadState = m_backup->uploadState();
-                    const bool replyKnown =
-                        m_backup->backupState() == QLatin1String("enabled")
-                        && (uploadState == QLatin1String("done")
-                            || uploadState == QLatin1String("idle")
-                            || uploadState == QLatin1String("uploading"));
-                    if (replyKnown) {
-                        rows.append(row(
-                            QStringLiteral("backupUsable"), Severity::Info,
-                            Knowledge::Known,
-                            tr("This session can use the key backup"),
-                            tr("Lightning can read history that the backup "
-                               "holds. It cannot promise that every older "
-                               "message is in the backup."),
-                            QStringLiteral("openBackupProgress"), healthObserved));
-                    } else {
-                        appendProgressFailed();
-                    }
-                } else if (m_progressOutstanding) {
-                    rows.append(row(
-                        QStringLiteral("checking"), Severity::Info,
-                        Knowledge::Checking, tr("Checking backup progress"),
-                        tr("The key backup exists. Lightning is checking how "
-                           "much of it this session can use."),
-                        QStringLiteral("refresh"), progressObserved));
-                } else {
+                        QStringLiteral("backupUsable"), Severity::Info,
+                        Knowledge::Known,
+                        tr("This session can use the key backup"),
+                        tr("Lightning can read history that the backup holds. "
+                           "It cannot promise that every older message is in "
+                           "the backup."),
+                        QStringLiteral("openBackupProgress"), healthObserved));
+                } else if (!progress.uploadStateKnown) {
                     appendProgressFailed();
                 }
+            } else if (m_health->keyBackupUsable()) {
+                rows.append(row(
+                    QStringLiteral("backupUsable"), Severity::Info,
+                    Knowledge::Known, tr("This session can use the key backup"),
+                    tr("Lightning can read history that the backup holds. It "
+                       "cannot promise that every older message is in the "
+                       "backup."),
+                    QStringLiteral("openBackupProgress"), healthObserved));
             }
             break;
         }
+        }
 
-        if (m_health->recoveryRequired()) {
+        const bool setupInterrupted =
+            m_backup && m_backup->setupInterrupted();
+        if (m_health->recoveryRequired() || setupInterrupted) {
+            const QString guidance =
+                setupInterrupted ? m_backup->setupInterruptedGuidance()
+                                 : QString();
             rows.append(row(
                 QStringLiteral("setupIncomplete"), Severity::Warning,
                 Knowledge::Known, tr("Recovery setup is incomplete"),
-                tr("A previous recovery setup may have been partly applied. "
-                   "Lightning does not reset or reconcile it automatically; "
-                   "check the recovery controls."),
+                guidance.isEmpty()
+                    ? tr("A previous recovery setup may have been partly "
+                         "applied. Lightning does not reset or reconcile it "
+                         "automatically; check the recovery controls.")
+                    : guidance,
                 QStringLiteral("openBackupSetup"), healthObserved));
         }
     }

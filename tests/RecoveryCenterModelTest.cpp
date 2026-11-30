@@ -495,6 +495,62 @@ private Q_SLOTS:
         QVERIFY(issueIds(f.model).contains(QStringLiteral("backupUsable")));
     }
 
+    void disabledOrUnknownReplyWithPendingCountersStaysUnknown()
+    {
+        for (const QString &state : { QStringLiteral("disabled"),
+                                      QStringLiteral("unknown") }) {
+            Fixture f;
+            f.apply(readySnapshot());
+            f.model.refresh();
+            f.deliverProgress(state, QStringLiteral("uploading"), 3, 10);
+
+            QVERIFY2(!issueIds(f.model).contains(
+                         QStringLiteral("uploadPending")),
+                     qPrintable(state));
+            QVERIFY2(!issueIds(f.model).contains(
+                         QStringLiteral("backupUsable")),
+                     qPrintable(state));
+            QCOMPARE(rowFor(f.model, QStringLiteral("checkFailed"))
+                         .value(QString::fromLatin1(kKnowledge)).toString(),
+                     QStringLiteral("unknown"));
+        }
+    }
+
+    void enabledOutstandingKeysKeepProgressWhenLocalBackupIsUnusable()
+    {
+        Fixture f;
+        QVariantMap snapshot = readySnapshot();
+        snapshot.insert(QStringLiteral("backup_state"),
+                        QStringLiteral("unknown"));
+        f.apply(snapshot);
+        f.model.refresh();
+        f.deliverProgress(QStringLiteral("enabled"),
+                          QStringLiteral("uploading"), 3, 10);
+
+        QVERIFY(issueIds(f.model).contains(QStringLiteral("backupUnusable")));
+        QVERIFY(issueIds(f.model).contains(QStringLiteral("uploadPending")));
+        QVERIFY(!issueIds(f.model).contains(QStringLiteral("backupUsable")));
+    }
+
+    void interruptedSetupShowsItsGuidanceWithEnabledRecovery()
+    {
+        Fixture f;
+        f.apply(readySnapshot());
+        QVERIFY(!issueIds(f.model).contains(QStringLiteral("setupIncomplete")));
+
+        Q_EMIT f.client.backupActionFinished(
+            0, QStringLiteral("enable"), false, QString(),
+            QStringLiteral("setup_interrupted"));
+
+        QVERIFY(issueIds(f.model).contains(QStringLiteral("setupIncomplete")));
+        const QVariantMap row =
+            rowFor(f.model, QStringLiteral("setupIncomplete"));
+        QCOMPARE(row.value(QString::fromLatin1(kActionId)).toString(),
+                 QStringLiteral("openBackupSetup"));
+        QVERIFY(row.value(QString::fromLatin1(kExplanation)).toString()
+                    .contains(QStringLiteral("interrupted")));
+    }
+
     void everyActionIdComesFromTheFixedAllowlist()
     {
         Fixture f;
