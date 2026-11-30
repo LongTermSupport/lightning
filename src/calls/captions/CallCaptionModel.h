@@ -6,6 +6,8 @@
 #include <QElapsedTimer>
 #include <QVector>
 
+#include <functional>
+
 class CallCaptionModel : public QAbstractListModel
 {
     Q_OBJECT
@@ -22,7 +24,11 @@ public:
     static constexpr int kMaxSegments = 200;
     static constexpr qint64 kMaxHistoryMs = 120 * 1000;
 
+    using RetentionClock = std::function<qint64()>;
+
     explicit CallCaptionModel(QObject *parent = nullptr);
+
+    void setRetentionClock(RetentionClock clock);
 
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     QVariant data(const QModelIndex &index,
@@ -32,16 +38,18 @@ public:
     void append(const CaptionSegment &segment);
     void dropProvisional();
     void clear();
+    void expire();
 
     const QVector<CaptionSegment> &segments() const { return m_segments; }
 
 private:
     int provisionalRow(const CaptionSegment &segment) const;
-    void evict();
+    qint64 nowMs() const;
     void removeFirst();
 
     QVector<CaptionSegment> m_segments;
     QVector<qint64> m_effectiveMs;
-    QElapsedTimer m_clock;
+    QElapsedTimer m_elapsed;
+    RetentionClock m_clock;
     qint64 m_lastEffectiveMs = 0;
 };

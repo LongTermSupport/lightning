@@ -1,13 +1,45 @@
 #include "calls/captions/CallCaptionController.h"
 
 #include <QLoggingCategory>
+#include <QStringList>
 
 Q_LOGGING_CATEGORY(lcCallCaptions, "lightning.calls.captions")
 
 namespace {
 constexpr int kDrainIntervalMs = 250;
-constexpr qint64 kDrainUs = 250 * 1000;
+constexpr qint64 kDrainUs = kDrainIntervalMs * 1000;
 constexpr int kMaxSegmentChars = 500;
+
+const QStringList &knownFailureCategories()
+{
+    static const QStringList categories = {
+        QStringLiteral("feature_disabled"),
+        QStringLiteral("runtime_missing"),
+        QStringLiteral("model_missing"),
+        QStringLiteral("model_incompatible"),
+        QStringLiteral("unsupported_format"),
+        QStringLiteral("unsupported_language"),
+        QStringLiteral("input_too_large"),
+        QStringLiteral("source_unavailable"),
+        QStringLiteral("source_changed"),
+        QStringLiteral("busy"),
+        QStringLiteral("cancelled"),
+        QStringLiteral("timeout"),
+        QStringLiteral("runtime_crashed"),
+        QStringLiteral("engine_failed"),
+        QStringLiteral("microphone_unavailable"),
+        QStringLiteral("microphone_busy"),
+        QStringLiteral("call_active"),
+    };
+    return categories;
+}
+
+QString boundedFailureCategory(const QString &category)
+{
+    return knownFailureCategories().contains(category)
+        ? category
+        : QStringLiteral("unknown");
+}
 }
 
 CallCaptionController::CallCaptionController(QObject *parent)
@@ -48,25 +80,27 @@ bool CallCaptionController::wantsAudio() const
 
 void CallCaptionController::setRecognizer(CaptionRecognizer *recognizer)
 {
-    if (m_recognizer == recognizer)
+    if (m_recognizer.data() == recognizer)
         return;
     stopStream();
     if (m_recognizer)
-        disconnect(m_recognizer, nullptr, this, nullptr);
+        disconnect(m_recognizer.data(), nullptr, this, nullptr);
     m_recognizer = recognizer;
     m_userEnabled = false;
     if (m_recognizer) {
-        connect(m_recognizer, &CaptionRecognizer::availabilityChanged, this,
-                &CallCaptionController::onAvailabilityChanged);
-        connect(m_recognizer, &CaptionRecognizer::loading, this,
+        connect(m_recognizer.data(), &QObject::destroyed, this,
+                &CallCaptionController::onRecognizerDestroyed);
+        connect(m_recognizer.data(), &CaptionRecognizer::availabilityChanged,
+                this, &CallCaptionController::onAvailabilityChanged);
+        connect(m_recognizer.data(), &CaptionRecognizer::loading, this,
                 &CallCaptionController::onLoading);
-        connect(m_recognizer, &CaptionRecognizer::running, this,
+        connect(m_recognizer.data(), &CaptionRecognizer::running, this,
                 &CallCaptionController::onRunning);
-        connect(m_recognizer, &CaptionRecognizer::segment, this,
+        connect(m_recognizer.data(), &CaptionRecognizer::segment, this,
                 &CallCaptionController::onSegment);
-        connect(m_recognizer, &CaptionRecognizer::lagging, this,
+        connect(m_recognizer.data(), &CaptionRecognizer::lagging, this,
                 &CallCaptionController::onLagging);
-        connect(m_recognizer, &CaptionRecognizer::failed, this,
+        connect(m_recognizer.data(), &CaptionRecognizer::failed, this,
                 &CallCaptionController::onFailed);
     }
     updateIdleState();
@@ -168,6 +202,7 @@ void CallCaptionController::setLanguage(const QString &language)
 
 void CallCaptionController::drain()
 {
+    m_model.expire();
     if (!m_recognizer || !wantsAudio())
         return;
 
@@ -318,8 +353,21 @@ void CallCaptionController::onFailed(const CaptionStreamId &id,
     m_streamStarted = false;
     if (m_recognizer)
         m_recognizer->stop();
-    qCInfo(lcCallCaptions) << "recognition failed" << category;
+    qCInfo(lcCallCaptions) << "recognition failed"
+                           << boundedFailureCategory(category);
     setState(QStringLiteral("failed"));
+}
+
+void CallCaptionController::onRecognizerDestroyed()
+{
+    m_recognizer = nullptr;
+    m_userEnabled = false;
+    m_streamStarted = false;
+    ++m_requestSerial;
+    m_mixer.clear();
+    m_model.clear();
+    setGap(false);
+    setState(QStringLiteral("unavailable"));
 }
 
 QString CallCaptionController::sanitize(const QString &text)

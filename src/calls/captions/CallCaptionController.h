@@ -5,6 +5,7 @@
 #include "calls/captions/CaptionRecognizer.h"
 
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QTimer>
 
@@ -59,10 +60,11 @@ private:
     void onSegment(const CaptionSegment &segment);
     void onLagging(const CaptionStreamId &id, bool lagging);
     void onFailed(const CaptionStreamId &id, const QString &category);
+    void onRecognizerDestroyed();
     CaptionStreamId streamId() const;
     static QString sanitize(const QString &text);
 
-    CaptionRecognizer *m_recognizer = nullptr;
+    QPointer<CaptionRecognizer> m_recognizer;
     quint64 m_accountEpoch = 0;
     quint64 m_callGeneration = 0;
     quint64 m_requestSerial = 0;

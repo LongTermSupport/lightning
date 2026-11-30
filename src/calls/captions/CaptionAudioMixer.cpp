@@ -136,7 +136,9 @@ QList<CaptionPcmChunk> CaptionAudioMixer::take(const CaptionStreamId &id,
     if (!hasAudio)
         return chunks;
 
-    const qint64 maxFrames = maxUs * kSampleRate / 1000000 / kFrameSamples;
+    const qint64 maxSamples = maxUs * kSampleRate / 1000000;
+    const qint64 maxFrames =
+        (maxSamples + kFrameSamples - 1) / kFrameSamples;
     if (maxFrames <= 0)
         return chunks;
     const qint64 frames = std::min(tail - head + 1, maxFrames);
