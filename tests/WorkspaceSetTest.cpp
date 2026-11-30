@@ -269,8 +269,9 @@ private Q_SLOTS:
         QCOMPARE(set.activeId(), copy);
         QCOMPARE(workspaceById(set, copy)->name, QStringLiteral("Default copy"));
         QCOMPARE(workspaceById(set, copy)->panes.size(), 1);
+        QCOMPARE(workspaceById(set, copy)->panes.first().id, QStringLiteral("p2"));
         QCOMPARE(workspaceById(set, copy)->panes.first().room, QStringLiteral("!a:x"));
-        QCOMPARE(workspaceById(set, copy)->focus, QStringLiteral("p1"));
+        QCOMPARE(workspaceById(set, copy)->focus, QStringLiteral("p2"));
 
         while (set.workspaces().size() < WorkspaceSet::kMaxWorkspaces)
             QVERIFY(!set.create(QStringLiteral("x")).isEmpty());
