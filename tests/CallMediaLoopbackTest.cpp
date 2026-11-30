@@ -1271,6 +1271,7 @@ private Q_SLOTS:
 
     void aHealthObserverThatReplacesTheCallCannotRetargetTheOldNotification()
     {
+        using Health = CallMediaBackend::TransportHealth;
         const QString callId = QStringLiteral("health-reentrant");
         const QString replacementId = QStringLiteral("health-replacement");
         GstCallMediaBackend engine;
@@ -1281,9 +1282,8 @@ private Q_SLOTS:
         QObject guard;
         QObject::connect(&engine, &CallMediaBackend::transportHealthChanged,
                          &guard,
-                         [&](const QString &, TransportHealth state) {
-                             if (state != TransportHealth::Connected
-                                 || replaced)
+                         [&](const QString &, Health state) {
+                             if (state != Health::Connected || replaced)
                                  return;
                              replaced = true;
                              engine.close(callId);
@@ -1291,7 +1291,7 @@ private Q_SLOTS:
                          });
         QObject::connect(&engine, &CallMediaBackend::transportHealthChanged,
                          &guard,
-                         [&](const QString &observed, TransportHealth) {
+                         [&](const QString &observed, Health) {
                              laterHealth.append(observed);
                          });
         engine.createOffer(callId);
