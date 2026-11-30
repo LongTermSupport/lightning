@@ -81,9 +81,13 @@ void CallController::setClient(MatrixClient *client)
     if (m_client == client)
         return;
     m_pendingInvite.active = false;
+    m_pendingAnswer.active = false;
     m_membershipTimer.stop();
     m_membershipRoom.clear();
     m_membershipOp = 0;
+    m_answerRoom.clear();
+    m_answerCallId.clear();
+    m_answerOp = 0;
     m_membership = MembershipSnapshot();
     if (sessionLive())
         endSession(EndReason::SessionLost);
@@ -644,7 +648,7 @@ bool CallController::answer(bool camera)
         m_lastRefusal = QStringLiteral("not_ringing");
         return false;
     }
-    if (m_session.answerPending) {
+    if (m_session.answerPending || m_pendingAnswer.active) {
         m_lastRefusal = QStringLiteral("call_in_progress");
         return false;
     }
@@ -664,16 +668,34 @@ bool CallController::answer(bool camera)
         m_lastRefusal = QStringLiteral("unsupported_backend");
         return false;
     }
-    if (!currentRosterIsExactlyTwo(m_session.roomId, m_session.senderId)) {
-        m_lastRefusal = QStringLiteral("membership_not_two");
-        endSession(EndReason::SessionLost);
+    m_pendingAnswer.active = true;
+    m_pendingAnswer.camera = camera;
+    m_answerRoom = m_session.roomId;
+    m_answerCallId = m_session.callId;
+    m_answerOp = 0;
+    const quint64 op = m_client->requestRoomMembers(m_answerRoom);
+    if (op == 0) {
+        m_pendingAnswer.active = false;
+        m_answerRoom.clear();
+        m_answerCallId.clear();
+        m_lastRefusal = QStringLiteral("membership_unverified");
         return false;
     }
+    m_answerOp = op;
+    if (!m_pendingAnswer.active)
+        return m_session.answerPending;
+    return true;
+}
+
+void CallController::beginAnswer(bool camera)
+{
+    if (!sessionLive() || m_state != State::Ringing || !m_client)
+        return;
     const QString remoteOffer =
         m_client->takeCallSessionDescription(m_session.inviteEventId);
     if (remoteOffer.trimmed().isEmpty()) {
         m_lastRefusal = QStringLiteral("no_remote_offer");
-        return false;
+        return;
     }
     m_session.cameraOnAnswer = camera && m_session.video;
     m_session.answerPending = true;
@@ -685,7 +707,6 @@ bool CallController::answer(bool camera)
         m_turnWaitTimer.start();
     else
         startPendingMedia();
-    return true;
 }
 
 bool CallController::placeCallWithOffer(const QString &roomId,
@@ -926,9 +947,13 @@ void CallController::onCallSendFinished(quint64 opId, bool ok,
 void CallController::onLoggedOut()
 {
     m_pendingInvite.active = false;
+    m_pendingAnswer.active = false;
     m_membershipTimer.stop();
     m_membershipRoom.clear();
     m_membershipOp = 0;
+    m_answerRoom.clear();
+    m_answerCallId.clear();
+    m_answerOp = 0;
     m_membership = MembershipSnapshot();
     m_pendingOps.clear();
     m_pendingOpOrder.clear();
@@ -967,13 +992,8 @@ void CallController::handleInvite(const CallSignal &signal)
     // NotificationManager::senderIsIgnored).
     if (m_senderIgnoredCheck && m_senderIgnoredCheck(signal.sender))
         return;
-    if (m_pendingInvite.active) {
-        if (m_pendingInvite.signal.roomId == signal.roomId
-            && m_pendingInvite.signal.callId == signal.callId)
-            return;
-        m_pendingInvite.active = false;
-        m_membershipTimer.stop();
-    }
+    if (m_pendingInvite.active)
+        return;
     if (sessionLive() && signal.roomId == m_session.roomId
         && signal.callId == m_session.callId)
         return;
@@ -1046,35 +1066,40 @@ void CallController::onMembershipRefreshTimeout()
 void CallController::onRoomMembersReceived(quint64 opId, const QString &roomId,
                                            const QVariantMap &snapshot)
 {
+    if (m_pendingAnswer.active && roomId == m_answerRoom
+        && (m_answerOp == 0 || opId == m_answerOp)) {
+        MembershipSnapshot parsed;
+        const RosterAnswer answer = readRoster(snapshot, parsed);
+        if (answer == RosterAnswer::Incomplete)
+            return;
+        const QString answerCallId = m_answerCallId;
+        const bool camera = m_pendingAnswer.camera;
+        m_pendingAnswer.active = false;
+        m_answerRoom.clear();
+        m_answerCallId.clear();
+        m_answerOp = 0;
+        if (answer == RosterAnswer::Complete)
+            m_membership = parsed;
+        const bool current = answer == RosterAnswer::Complete
+            && m_session.roomId == roomId
+            && !answerCallId.isEmpty()
+            && m_session.callId == answerCallId
+            && rosterIsExactlyTwo(m_session.senderId);
+        if (!current) {
+            m_lastRefusal = QStringLiteral("membership_not_two");
+            endSession(EndReason::SessionLost);
+            return;
+        }
+        beginAnswer(camera);
+        return;
+    }
     if (roomId != m_membershipRoom)
         return;
     if (m_membershipOp != 0 && opId != m_membershipOp)
         return;
-    if (!snapshot.value(QStringLiteral("ok")).toBool())
-        return;
-    if (snapshot.value(QStringLiteral("partial")).toBool()
-        || snapshot.value(QStringLiteral("truncated")).toBool())
-        return;
     MembershipSnapshot parsed;
-    const QVariantList rows = snapshot.value(QStringLiteral("members")).toList();
-    for (const QVariant &value : rows) {
-        const QVariantMap row = value.toMap();
-        const QString membership =
-            row.value(QStringLiteral("membership")).toString();
-        if (membership != QLatin1String("joined")
-            && membership != QLatin1String("join"))
-            continue;
-        ++parsed.joinedCount;
-        QString user = row.value(QStringLiteral("user_id")).toString();
-        if (user.isEmpty())
-            user = row.value(QStringLiteral("userId")).toString();
-        parsed.joined.insert(user);
-    }
-    const int reported =
-        snapshot.value(QStringLiteral("joined_count"), -1).toInt();
-    if (reported >= 0 && reported != parsed.joinedCount)
+    if (readRoster(snapshot, parsed) != RosterAnswer::Complete)
         return;
-    parsed.valid = true;
     m_membership = parsed;
     if (!m_pendingInvite.active
         || m_pendingInvite.signal.roomId != roomId)
@@ -1102,17 +1127,65 @@ bool CallController::rosterIsExactlyTwo(const QString &sender) const
     return !sender.isEmpty() && m_membership.joined.contains(sender);
 }
 
-bool CallController::currentRosterIsExactlyTwo(const QString &roomId,
-                                               const QString &sender) const
+CallController::RosterAnswer
+CallController::readRoster(const QVariantMap &snapshot,
+                           MembershipSnapshot &out) const
 {
-    if (roomId != m_membershipRoom)
+    if (!snapshot.value(QStringLiteral("ok")).toBool())
+        return RosterAnswer::Failed;
+    if (snapshot.value(QStringLiteral("partial")).toBool()
+        || snapshot.value(QStringLiteral("truncated")).toBool())
+        return RosterAnswer::Incomplete;
+    MembershipSnapshot parsed;
+    const QVariantList rows = snapshot.value(QStringLiteral("members")).toList();
+    for (const QVariant &value : rows) {
+        const QVariantMap row = value.toMap();
+        const QString membership =
+            row.value(QStringLiteral("membership")).toString();
+        if (membership != QLatin1String("joined")
+            && membership != QLatin1String("join"))
+            continue;
+        ++parsed.joinedCount;
+        QString user = row.value(QStringLiteral("user_id")).toString();
+        if (user.isEmpty())
+            user = row.value(QStringLiteral("userId")).toString();
+        parsed.joined.insert(user);
+    }
+    const int reported =
+        snapshot.value(QStringLiteral("joined_count"), -1).toInt();
+    if (reported >= 0 && reported != parsed.joinedCount)
+        return RosterAnswer::Failed;
+    parsed.valid = true;
+    out = parsed;
+    return RosterAnswer::Complete;
+}
+
+bool CallController::pendingInviteTerminal(const CallSignal &signal) const
+{
+    if (!m_pendingInvite.active)
         return false;
-    const RoomInfo room =
-        m_client ? m_client->roomInfo(roomId) : RoomInfo();
-    if (room.joinedMemberCount > 0
-        && room.joinedMemberCount != m_membership.joinedCount)
+    const CallSignal &pending = m_pendingInvite.signal;
+    if (signal.roomId != pending.roomId
+        || signal.callId != pending.callId)
         return false;
-    return rosterIsExactlyTwo(sender);
+    switch (signal.kind) {
+    case CallSignal::Kind::Hangup:
+    case CallSignal::Kind::Reject:
+        return signal.own
+            || (!pending.sender.isEmpty()
+                && signal.sender == pending.sender);
+    case CallSignal::Kind::Answer:
+    case CallSignal::Kind::SelectAnswer:
+        return signal.own;
+    default:
+        return false;
+    }
+}
+
+void CallController::cancelPendingInvite()
+{
+    m_pendingInvite.active = false;
+    m_membershipTimer.stop();
 }
 
 void CallController::acceptIncomingInvite(const CallSignal &signal,
@@ -1171,6 +1244,10 @@ void CallController::acceptIncomingInvite(const CallSignal &signal,
     session.video = signal.hasVideo && videoSupported();
     session.remoteAudioMuted = signal.remoteAudioMuted;
     session.remoteVideoMuted = signal.remoteVideoMuted;
+    m_pendingAnswer.active = false;
+    m_answerRoom.clear();
+    m_answerCallId.clear();
+    m_answerOp = 0;
     m_session = session;
     m_busyRejectsThisSession = 0;
     m_endReason = EndReason::None;
@@ -1192,6 +1269,10 @@ void CallController::acceptIncomingInvite(const CallSignal &signal,
 
 void CallController::handleAnswer(const CallSignal &signal)
 {
+    if (pendingInviteTerminal(signal)) {
+        cancelPendingInvite();
+        return;
+    }
     if (!matchesSession(signal))
         return;
     if (signal.own) {
@@ -1275,6 +1356,10 @@ void CallController::handleStreamMetadata(const CallSignal &signal)
 
 void CallController::handleHangup(const CallSignal &signal)
 {
+    if (pendingInviteTerminal(signal)) {
+        cancelPendingInvite();
+        return;
+    }
     if (!matchesSession(signal))
         return;
     if (signal.own) {
@@ -1292,6 +1377,10 @@ void CallController::handleHangup(const CallSignal &signal)
 
 void CallController::handleReject(const CallSignal &signal)
 {
+    if (pendingInviteTerminal(signal)) {
+        cancelPendingInvite();
+        return;
+    }
     if (!matchesSession(signal))
         return;
     if (signal.own) {
@@ -1308,6 +1397,10 @@ void CallController::handleReject(const CallSignal &signal)
 
 void CallController::handleSelectAnswer(const CallSignal &signal)
 {
+    if (pendingInviteTerminal(signal)) {
+        cancelPendingInvite();
+        return;
+    }
     if (!matchesSession(signal))
         return;
     if (!signal.own && !fromExpectedPeer(signal))
@@ -1565,6 +1658,10 @@ void CallController::endSession(EndReason reason)
         return;
     m_lifetimeTimer.stop();
     m_turnWaitTimer.stop();
+    m_pendingAnswer.active = false;
+    m_answerRoom.clear();
+    m_answerCallId.clear();
+    m_answerOp = 0;
     m_session.mediaWaitingForTurn = false;
     m_session.pendingRemoteOffer.clear();
     m_session.earlyRemoteCandidates.clear();

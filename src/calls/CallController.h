@@ -225,9 +225,13 @@ private:
     void onRoomMembersReceived(quint64 opId, const QString &roomId,
                                const QVariantMap &snapshot);
     void onMembershipRefreshTimeout();
+    enum class RosterAnswer { Failed, Incomplete, Complete };
+    RosterAnswer readRoster(const QVariantMap &snapshot,
+                            MembershipSnapshot &out) const;
     bool rosterIsExactlyTwo(const QString &sender) const;
-    bool currentRosterIsExactlyTwo(const QString &roomId,
-                                   const QString &sender) const;
+    bool pendingInviteTerminal(const CallSignal &signal) const;
+    void cancelPendingInvite();
+    void beginAnswer(bool camera);
     void handleAnswer(const CallSignal &signal);
     void handleHangup(const CallSignal &signal);
     void handleReject(const CallSignal &signal);
@@ -296,9 +300,17 @@ private:
         CallSignal signal;
         qint64 deadlineMs = 0;
     };
+    struct PendingAnswer {
+        bool active = false;
+        bool camera = false;
+    };
     PendingInvite m_pendingInvite;
+    PendingAnswer m_pendingAnswer;
     QString m_membershipRoom;
     quint64 m_membershipOp = 0;
+    QString m_answerRoom;
+    QString m_answerCallId;
+    quint64 m_answerOp = 0;
     MembershipSnapshot m_membership;
     int m_mediaConnectionTimeoutMs = 30000;
     QStringList m_recentEnded;
