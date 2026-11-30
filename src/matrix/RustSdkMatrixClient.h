@@ -914,8 +914,16 @@ Q_SIGNALS:
     void localSessionCleanupFinished(bool ok, const QString &message);
 
 private:
+    struct PendingScheduledRedaction {
+        quint64 accountGeneration = 0;
+        quint64 handleGeneration = 0;
+        QString roomId;
+        QString eventId;
+    };
     void redactEventVia(bool others, const QString &roomId,
                         const QString &eventId, const QString &reason);
+    bool scheduledRedactionCurrent(
+        const PendingScheduledRedaction &pending) const;
     quint64 startIndexAll(unsigned mode);
     QString tokenOwnerForRunningSession() const;
     bool settleRetiringSignIn(const QString &userId);
@@ -1288,7 +1296,8 @@ private:
     quint64 m_redactionGeneration = 0;
     QSet<QString> m_recentRedactions;
     QList<QString> m_recentRedactionsOrder;
-    QHash<quint64, quint64> m_pendingScheduledRedactions;
+    QHash<quint64, PendingScheduledRedaction> m_pendingScheduledRedactions;
+    quint64 m_scheduledRedactionFfiCalls = 0;
     matrix::rust_timeline::TimelineGenerationTracker m_threadTracker;
     matrix::rust_timeline::TimelineGenerationTracker m_contextTracker;
     matrix::RecoveryReopenBudget m_recoveryReopens;

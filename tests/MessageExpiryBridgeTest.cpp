@@ -2,10 +2,13 @@
 
 #include "app/SettingsManager.h"
 #include "matrix/MockMatrixClient.h"
+#include "matrix_rust.h"
 
 #include <QCoreApplication>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QtTest>
 
 namespace {
@@ -15,13 +18,15 @@ const QString kEvent = QStringLiteral("$expiry-bridge:example.org");
 const QString kRoot = QStringLiteral("$expiry-root:example.org");
 
 QJsonObject scheduledResult(quint64 opId, bool ok, const QString &category,
-                            qint64 retryAfterMs = -1)
+                            qint64 retryAfterMs = -1,
+                            const QString &roomId = kRoom,
+                            const QString &eventId = kEvent)
 {
     QJsonObject payload{
         { QStringLiteral("type"), QStringLiteral("scheduled_redaction_finished") },
         { QStringLiteral("op_id"), double(opId) },
-        { QStringLiteral("room_id"), kRoom },
-        { QStringLiteral("event_id"), kEvent },
+        { QStringLiteral("room_id"), roomId },
+        { QStringLiteral("event_id"), eventId },
         { QStringLiteral("ok"), ok },
         { QStringLiteral("category"), category },
     };
@@ -35,6 +40,14 @@ QJsonObject scheduledResult(quint64 opId, bool ok, const QString &category,
 class MessageExpiryBridgeTest : public QObject
 {
     Q_OBJECT
+
+    static void remember(RustSdkMatrixClient &client, quint64 op,
+                         quint64 generation)
+    {
+        client.m_pendingScheduledRedactions.insert(
+            op, RustSdkMatrixClient::PendingScheduledRedaction{
+                    generation, client.m_handleGeneration, kRoom, kEvent });
+    }
 
 private Q_SLOTS:
     void theBaseBackendDoesNotSupportScheduledRedaction()
@@ -89,20 +102,55 @@ private Q_SLOTS:
         QCOMPARE(finished.count(), 1);
     }
 
-    void aCompositeThreadIdIsRefused()
+    void aFreshNoHandleClientStillRefusesAsynchronously()
     {
         SettingsManager settings;
         RustSdkMatrixClient client(&settings);
+        QSignalSpy finished(&client, &MatrixClient::scheduledRedactionFinished);
+
+        const quint64 op = client.requestScheduledOwnRedaction(kRoom, kEvent);
+        QVERIFY(op != 0);
+        QCOMPARE(finished.count(), 0);
+
+        QCoreApplication::processEvents();
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.at(0).at(0).toULongLong(), op);
+        QCOMPARE(finished.at(0).at(4).toString(), QStringLiteral("rejected"));
+        QCOMPARE(finished.at(0).at(5).toLongLong(), qint64(-1));
+    }
+
+    void aCompositeThreadIdIsRefusedBeforeTheFfiBoundary()
+    {
+        QTemporaryDir store;
+        QVERIFY(store.isValid());
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        client.m_rustHandle =
+            mx_rust_create(store.path().toUtf8().constData());
+        QVERIFY(client.m_rustHandle);
+        const auto cleanup = qScopeGuard([&] {
+            mx_rust_destroy(client.m_rustHandle);
+            client.m_rustHandle = nullptr;
+        });
         client.m_lifecycle.beginSession();
         QSignalSpy finished(&client, &MatrixClient::scheduledRedactionFinished);
 
         const QString composite = MatrixClient::threadTimelineId(kRoom, kRoot);
+        client.m_scheduledRedactionFfiCalls = 0;
         const quint64 op = client.requestScheduledOwnRedaction(composite, kEvent);
         QVERIFY(op != 0);
-        QCOMPARE(finished.count(), 0);
         QCoreApplication::processEvents();
         QCOMPARE(finished.count(), 1);
         QCOMPARE(finished.at(0).at(3).toBool(), false);
+        QCOMPARE(finished.at(0).at(4).toString(), QStringLiteral("rejected"));
+        QCOMPARE(client.m_scheduledRedactionFfiCalls, quint64(0));
+
+        finished.clear();
+        const quint64 valid = client.requestScheduledOwnRedaction(kRoom, kEvent);
+        QVERIFY(valid != 0);
+        QCOMPARE(client.m_scheduledRedactionFfiCalls, quint64(1));
+        QCoreApplication::processEvents();
+        QCOMPARE(finished.count(), 1);
         QCOMPARE(finished.at(0).at(4).toString(), QStringLiteral("rejected"));
     }
 
@@ -112,13 +160,54 @@ private Q_SLOTS:
         RustSdkMatrixClient client(&settings);
         const quint64 oldGeneration = client.m_lifecycle.beginSession();
         const quint64 op = client.nextOpId();
-        client.m_pendingScheduledRedactions.insert(op, oldGeneration);
+        remember(client, op, oldGeneration);
         client.m_lifecycle.beginSession();
         QSignalSpy finished(&client, &MatrixClient::scheduledRedactionFinished);
 
         client.handleRustEventForTest(scheduledResult(op, true, QString()));
 
         QCOMPARE(finished.count(), 0);
+    }
+
+    void aResultForAReplacedHandleIsIgnored()
+    {
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        const quint64 generation = client.m_lifecycle.beginSession();
+        const quint64 op = client.nextOpId();
+        remember(client, op, generation);
+        ++client.m_handleGeneration;
+        QSignalSpy finished(&client, &MatrixClient::scheduledRedactionFinished);
+
+        client.handleRustEventForTest(scheduledResult(op, true, QString()));
+
+        QCOMPARE(finished.count(), 0);
+    }
+
+    void aMismatchedTargetIsIgnoredWithoutConsumingThePendingOp()
+    {
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        const quint64 generation = client.m_lifecycle.beginSession();
+        const quint64 op = client.nextOpId();
+        remember(client, op, generation);
+        QSignalSpy finished(&client, &MatrixClient::scheduledRedactionFinished);
+
+        client.handleRustEventForTest(
+            scheduledResult(op, true, QString(), -1,
+                            QStringLiteral("!other:example.org"), kEvent));
+        QCOMPARE(finished.count(), 0);
+        QVERIFY(client.m_pendingScheduledRedactions.contains(op));
+
+        client.handleRustEventForTest(
+            scheduledResult(op, true, QString(), -1, kRoom,
+                            QStringLiteral("$other:example.org")));
+        QCOMPARE(finished.count(), 0);
+        QVERIFY(client.m_pendingScheduledRedactions.contains(op));
+
+        client.handleRustEventForTest(scheduledResult(op, true, QString()));
+        QCOMPARE(finished.count(), 1);
+        QVERIFY(!client.m_pendingScheduledRedactions.contains(op));
     }
 
     void anUnknownOpIsIgnoredAndACurrentResultArrivesOnce()
@@ -133,7 +222,7 @@ private Q_SLOTS:
         QCOMPARE(finished.count(), 0);
 
         const quint64 op = client.nextOpId();
-        client.m_pendingScheduledRedactions.insert(op, generation);
+        remember(client, op, generation);
         const QJsonObject result =
             scheduledResult(op, false, QStringLiteral("rate_limited"), 2500);
         client.handleRustEventForTest(result);
@@ -154,7 +243,7 @@ private Q_SLOTS:
         RustSdkMatrixClient client(&settings);
         const quint64 generation = client.m_lifecycle.beginSession();
         const quint64 op = client.nextOpId();
-        client.m_pendingScheduledRedactions.insert(op, generation);
+        remember(client, op, generation);
         QSignalSpy redacted(&client, &MatrixClient::eventRedacted);
 
         client.handleRustEventForTest(scheduledResult(op, true, QString()));

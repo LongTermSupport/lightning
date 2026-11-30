@@ -6390,8 +6390,7 @@ pub unsafe extern "C" fn mx_rust_room_redact_own_scheduled(
         let client = bridge.client.lock().ok().and_then(|guard| guard.clone())
             .ok_or_else(|| "no active Matrix session".to_owned())?;
         let lifecycle = bridge.timelines.lifecycle();
-        expiry::redact_own_scheduled(
-            &bridge.runtime,
+        bridge.spawn_room_action(expiry::redact_own_scheduled(
             client,
             Arc::clone(&bridge.events),
             Arc::clone(&bridge.timelines),
@@ -6399,7 +6398,7 @@ pub unsafe extern "C" fn mx_rust_room_redact_own_scheduled(
             event.to_string(),
             op_id,
             lifecycle,
-        );
+        ));
         Ok(())
     })) {
         Ok(Ok(())) => 0,
