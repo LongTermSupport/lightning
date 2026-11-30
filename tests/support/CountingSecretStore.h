@@ -63,6 +63,15 @@ public:
     {
         QMutexLocker l(&m_mutex);
         m_reads[userId] -= n;
+        if (n <= 0)
+            return;
+        const QString prefix = userId + QLatin1Char('\x1f');
+        for (auto it = m_keyReads.begin(); it != m_keyReads.end();) {
+            if (it.key().startsWith(prefix))
+                it = m_keyReads.erase(it);
+            else
+                ++it;
+        }
     }
     void resetCounts()
     {
