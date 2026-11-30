@@ -41,7 +41,7 @@ QJsonObject resultHeader(const JobResult &result)
     header.insert(QStringLiteral("confidence"), result.confidence);
     header.insert(QStringLiteral("extra"), result.extra);
     if (result.error != ErrorCode::None)
-        header.insert(QStringLiteral("error"), errorId(result.error));
+        header.insert(QStringLiteral("error"), lightning::ai::errorId(result.error));
     if (!result.engineId.isEmpty())
         header.insert(QStringLiteral("engine"), result.engineId);
     if (!result.engineVersion.isEmpty())
@@ -116,23 +116,23 @@ QJsonObject WhisperBackend::probe(const QString &modelPath,
 {
     if (!speechCapability(capability)) {
         return {{QStringLiteral("ok"), false},
-                {QStringLiteral("error"), errorId(ErrorCode::UnsupportedFormat)}};
+                {QStringLiteral("error"), lightning::ai::errorId(ErrorCode::UnsupportedFormat)}};
     }
     if (modelPath.isEmpty() || !m_factory) {
         return {{QStringLiteral("ok"), false},
-                {QStringLiteral("error"), errorId(ErrorCode::ModelIncompatible)}};
+                {QStringLiteral("error"), lightning::ai::errorId(ErrorCode::ModelIncompatible)}};
     }
 
     std::unique_ptr<WhisperEngine> engine = m_factory();
     if (!engine) {
         return {{QStringLiteral("ok"), false},
-                {QStringLiteral("error"), errorId(ErrorCode::EngineFailed)}};
+                {QStringLiteral("error"), lightning::ai::errorId(ErrorCode::EngineFailed)}};
     }
     QString error;
     if (!engine->load(modelPath, 0, &error)) {
         return {{QStringLiteral("ok"), false},
                 {QStringLiteral("error"),
-                 error.isEmpty() ? errorId(ErrorCode::ModelIncompatible) : error}};
+                 error.isEmpty() ? lightning::ai::errorId(ErrorCode::ModelIncompatible) : error}};
     }
 
     QStringList languages;
@@ -150,7 +150,7 @@ QJsonObject WhisperBackend::probe(const QString &modelPath,
 
     if (languages.isEmpty()) {
         return {{QStringLiteral("ok"), false},
-                {QStringLiteral("error"), errorId(ErrorCode::ModelIncompatible)}};
+                {QStringLiteral("error"), lightning::ai::errorId(ErrorCode::ModelIncompatible)}};
     }
 
     const QJsonObject reply{
@@ -159,7 +159,7 @@ QJsonObject WhisperBackend::probe(const QString &modelPath,
         {QStringLiteral("languages"), QJsonArray::fromStringList(languages)}};
     if (!replyFits(reply)) {
         return {{QStringLiteral("ok"), false},
-                {QStringLiteral("error"), errorId(ErrorCode::ModelIncompatible)}};
+                {QStringLiteral("error"), lightning::ai::errorId(ErrorCode::ModelIncompatible)}};
     }
     return reply;
 }
@@ -173,11 +173,11 @@ bool WhisperBackend::load(const QString &modelPath, Capability capability,
         return false;
     };
     if (!speechCapability(capability))
-        return fail(errorId(ErrorCode::UnsupportedFormat));
+        return fail(lightning::ai::errorId(ErrorCode::UnsupportedFormat));
     if (modelPath.isEmpty())
-        return fail(errorId(ErrorCode::ModelMissing));
+        return fail(lightning::ai::errorId(ErrorCode::ModelMissing));
     if (!m_factory)
-        return fail(errorId(ErrorCode::EngineFailed));
+        return fail(lightning::ai::errorId(ErrorCode::EngineFailed));
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -187,10 +187,10 @@ bool WhisperBackend::load(const QString &modelPath, Capability capability,
 
     std::unique_ptr<WhisperEngine> candidate = m_factory();
     if (!candidate)
-        return fail(errorId(ErrorCode::EngineFailed));
+        return fail(lightning::ai::errorId(ErrorCode::EngineFailed));
     QString error;
     if (!candidate->load(modelPath, threads, &error))
-        return fail(error.isEmpty() ? errorId(ErrorCode::ModelIncompatible) : error);
+        return fail(error.isEmpty() ? lightning::ai::errorId(ErrorCode::ModelIncompatible) : error);
 
     std::shared_ptr<WhisperEngine> engine(std::move(candidate));
     std::lock_guard<std::mutex> lock(m_mutex);

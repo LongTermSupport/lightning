@@ -129,7 +129,7 @@ public:
         }
 
         const qsizetype sampleCount = pcm16.size() / qsizetype(sizeof(qint16));
-        std::vector<float> samples(size_t(sampleCount));
+        std::vector<float> samples(static_cast<size_t>(sampleCount));
         const qint16 *input = reinterpret_cast<const qint16 *>(pcm16.constData());
         for (qsizetype i = 0; i < sampleCount; ++i)
             samples[size_t(i)] = float(input[i]) / 32768.0f;
