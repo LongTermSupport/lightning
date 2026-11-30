@@ -653,6 +653,8 @@ set(APP_SOURCES
     src/app/BulkRedactionController.cpp
     src/app/DraftStore.h
     src/app/DraftStore.cpp
+    src/app/WorkspaceSet.h
+    src/app/WorkspaceSet.cpp
     src/app/RichComposerBridge.h
     src/app/RichComposerBridge.cpp
     src/app/SessionDiagnostics.h
@@ -4613,6 +4615,17 @@ if(BUILD_TESTING)
     target_link_libraries(draft-store-test PRIVATE
         Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Test)
     add_test(NAME draft-store COMMAND draft-store-test)
+
+    # Workspaces: the pure pane layout model and its JSON form.
+    qt_add_executable(workspace-set-test
+        tests/WorkspaceSetTest.cpp
+        src/app/WorkspaceSet.h
+        src/app/WorkspaceSet.cpp
+    )
+    target_include_directories(workspace-set-test PRIVATE src)
+    target_link_libraries(workspace-set-test PRIVATE
+        Qt6::Core Qt6::Test)
+    add_test(NAME workspace-set COMMAND workspace-set-test)
 
     # Opt-in GUI stall heartbeat (LIGHTNING_GUI_STALL_TRACE).
     qt_add_executable(gui-stall-trace-test
