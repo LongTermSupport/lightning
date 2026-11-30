@@ -3466,6 +3466,9 @@ pub(crate) fn validate_media_key<'a>(
     olm_device_id: &'a str,
 ) -> Result<ValidatedMediaKey<'a>, &'static str> {
     let key = sane(&content.keys.key, 512).ok_or("key field is not usable")?;
+    if !media_key_material_ok(key, false) {
+        return Err("key is not valid base64 of 16 or 32 bytes");
+    }
     let room_id =
         sane(&content.room_id, MAX_WIRE_LEN).ok_or("room id is not usable")?;
     let claimed = sane(&content.member.claimed_device_id, MAX_WIRE_LEN)
@@ -4669,7 +4672,7 @@ mod tests {
     fn media_key_validation_accepts_the_whole_index_byte() {
         let content = |index: u8, claimed: &str| -> CallEncryptionKeysEventContent {
             serde_json::from_value(json!({
-                "keys": { "index": index, "key": "a2V5" },
+                "keys": { "index": index, "key": "AAAAAAAAAAAAAAAAAAAAAA==" },
                 "member": { "claimed_device_id": claimed },
                 "room_id": "!r:x",
             }))
@@ -4690,6 +4693,36 @@ mod tests {
         let c = content(1, "DEV");
         assert_eq!(validate_media_key(&c, "").err(),
                    Some("olm device id is not usable"));
+    }
+
+    #[test]
+    fn media_key_validation_refuses_malformed_or_oversized_material() {
+        let content = |key: &str| -> CallEncryptionKeysEventContent {
+            serde_json::from_value(json!({
+                "keys": { "index": 0, "key": key },
+                "member": { "claimed_device_id": "DEV" },
+                "room_id": "!r:x",
+            }))
+            .unwrap()
+        };
+        for bad in ["not base64!", "a2V5"] {
+            assert!(
+                validate_media_key(&content(bad), "DEV").is_err(),
+                "{bad} must be refused"
+            );
+        }
+        for size in [15, 17, 64] {
+            assert!(
+                validate_media_key(&content(&media_key_b64(size)), "DEV").is_err(),
+                "{size} bytes must be refused"
+            );
+        }
+        for size in [16, 32] {
+            let parsed = content(&media_key_b64(size));
+            let valid = validate_media_key(&parsed, "DEV")
+                .unwrap_or_else(|e| panic!("{size} bytes refused: {e}"));
+            assert_eq!(valid.index, 0);
+        }
     }
 
     fn media_key_b64(bytes: usize) -> String {
