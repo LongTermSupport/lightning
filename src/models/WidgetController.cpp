@@ -15,6 +15,12 @@ QString stableKey(const QVariantMap &row)
     return key.isEmpty() ? row.value(QStringLiteral("id")).toString() : key;
 }
 
+bool canOpenUrl(const QUrl &url)
+{
+    return url.isValid() && url.scheme() == QLatin1String("https")
+        && lightning::urls::isOpenableExternally(url);
+}
+
 QString originOf(const QUrl &url)
 {
     if (!url.isValid() || url.host().isEmpty())
@@ -326,7 +332,7 @@ QVariantMap WidgetController::buildReview(int row)
         { QStringLiteral("origin"), originOf(url) },
         { QStringLiteral("discloses"), discloses },
         { QStringLiteral("openable"),
-          !address.isEmpty() && !key.isEmpty() },
+          !key.isEmpty() && canOpenUrl(url) },
         { QStringLiteral("refusal"),
           target.value(QStringLiteral("refusal")) },
     };
@@ -399,8 +405,7 @@ QString WidgetController::confirmOpen(const QString &ticket)
                != pending.discloses)
         return QStringLiteral("changed");
     const QUrl url(pending.url);
-    if (!url.isValid() || url.scheme() != QLatin1String("https")
-        || !lightning::urls::isOpenableExternally(url))
+    if (!canOpenUrl(url))
         return QStringLiteral("refused");
     return m_opener(url) ? QStringLiteral("opened")
                          : QStringLiteral("launch_failed");

@@ -27,6 +27,15 @@ QVariantMap widget(const QString &id, const QString &url,
     };
 }
 
+QVariantMap widgetWithKey(const QString &id, const QString &stateKey,
+                          const QString &url,
+                          const QStringList &discloses = {})
+{
+    QVariantMap row = widget(id, url, {}, discloses);
+    row.insert(QStringLiteral("stateKey"), stateKey);
+    return row;
+}
+
 bool login(MockMatrixClient &client)
 {
     QSignalSpy spy(&client, &MatrixClient::loginSucceeded);
@@ -712,11 +721,38 @@ private Q_SLOTS:
             opened.append(url);
             return true;
         }, 0);
-        const QString ticket =
-            prepare(model, 0).value(QStringLiteral("ticket")).toString();
+        const QVariantMap prepared = prepare(model, 0);
+        const QString ticket = prepared.value(QStringLiteral("ticket")).toString();
         QVERIFY(!ticket.isEmpty());
+        QCOMPARE(prepared.value(QStringLiteral("openable")).toBool(), false);
 
         QCOMPARE(confirm(model, ticket), QStringLiteral("refused"));
+        QCOMPARE(opened.size(), 0);
+    }
+
+    void anHttpsAddressWithCredentialsIsNotOpenable()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        client.mockWidgets = {
+            widgetWithKey(QStringLiteral("w1"), QStringLiteral("w1"),
+                          QStringLiteral("https://user:pw@ok.example/a"),
+                          { QStringLiteral("connection") }),
+        };
+        WidgetController model;
+        model.setClient(&client);
+        model.setRoomId(QStringLiteral("!r:mock.local"));
+        QVERIFY(reload(model, 1, QStringLiteral("w1")));
+        QList<QUrl> opened;
+        installOpener(model, [&](const QUrl &url) {
+            opened.append(url);
+            return true;
+        }, 0);
+        const QVariantMap prepared = prepare(model, 0);
+        QVERIFY(!prepared.value(QStringLiteral("ticket")).toString().isEmpty());
+        QCOMPARE(prepared.value(QStringLiteral("openable")).toBool(), false);
+        QCOMPARE(confirm(model, prepared.value(QStringLiteral("ticket")).toString()),
+                 QStringLiteral("refused"));
         QCOMPARE(opened.size(), 0);
     }
 
@@ -922,6 +958,41 @@ private Q_SLOTS:
         QCOMPARE(confirm(model, second), QStringLiteral("opened"));
         QCOMPARE(opened.size(), 1);
         QCOMPARE(opened.first(), QUrl(QStringLiteral("https://new.example/x")));
+    }
+
+    void aNewStateKeyUnderTheSameBoundedIdIsGone()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        client.mockWidgets = {
+            widgetWithKey(QStringLiteral("bounded-id"),
+                          QStringLiteral("state-key-one"),
+                          QStringLiteral("https://ok.example/a"),
+                          { QStringLiteral("connection") }),
+        };
+        WidgetController model;
+        model.setClient(&client);
+        model.setRoomId(QStringLiteral("!r:mock.local"));
+        QVERIFY(reload(model, 1));
+        QList<QUrl> opened;
+        installOpener(model, [&](const QUrl &url) {
+            opened.append(url);
+            return true;
+        }, 0);
+        const QString ticket =
+            prepare(model, 0).value(QStringLiteral("ticket")).toString();
+        QVERIFY(!ticket.isEmpty());
+
+        client.mockWidgets = {
+            widgetWithKey(QStringLiteral("bounded-id"),
+                          QStringLiteral("state-key-two"),
+                          QStringLiteral("https://ok.example/a"),
+                          { QStringLiteral("connection") }),
+        };
+        QVERIFY(reload(model, 1));
+
+        QCOMPARE(confirm(model, ticket), QStringLiteral("gone"));
+        QCOMPARE(opened.size(), 0);
     }
 
     void everyFailureCategoryRendersAsASentence()
