@@ -8802,12 +8802,20 @@ bool AppController::claimCrossAccountOpen(const QString &accountUserId,
 {
     if (!m_sessionPool || !m_settings->hasSavedAccount(accountUserId))
         return false;
-    m_claimedOpen = ClaimedOpen{ roomId, eventId, threadRootId };
+    // A thread reply is parked by its real room, never the composite id.
+    QString targetRoom = roomId;
+    QString targetRoot = threadRootId;
+    if (MatrixClient::isThreadTimelineId(roomId)) {
+        targetRoom = MatrixClient::threadTimelineRoomId(roomId);
+        if (targetRoot.isEmpty())
+            targetRoot = MatrixClient::threadTimelineRootId(roomId);
+    }
+    m_claimedOpen = ClaimedOpen{ targetRoom, eventId, targetRoot };
     if (m_parkedOpen)
         cancelParkedOpenFor(m_parkedOpen->userId);
-    if (!roomId.isEmpty()) {
-        m_parkedOpen = ParkedOpen{ accountUserId, roomId, eventId,
-                                   threadRootId,
+    if (!targetRoom.isEmpty()) {
+        m_parkedOpen = ParkedOpen{ accountUserId, targetRoom, eventId,
+                                   targetRoot,
                                    m_sessionPool->epochFor(accountUserId) };
         if (!m_parkedOpenTimer) {
             m_parkedOpenTimer = std::make_unique<QTimer>();
