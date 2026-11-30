@@ -6615,6 +6615,40 @@ true,2147483,
                  SfuMediaEngine::cpuFallbackScaleStage(false, 2160));
     }
 
+    void aLiveCameraChoiceChangeIsAnnounced()
+    {
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        engine.start();
+        QSignalSpy changed(&engine, &SfuMediaEngine::cameraChoiceChanged);
+        engine.setPreferredDevices(
+            {QString(), QStringLiteral("Camera A"), false}, {}, {});
+        QCOMPARE(changed.count(), 0);
+
+        engine.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=white"));
+        engine.publishVideo(QStringLiteral("cid-camera"), false, -1);
+        QVERIFY(engine.hasPublishedBinForTest(QStringLiteral("cid-camera")));
+
+        engine.setPreferredDevices(
+            {QString(), QStringLiteral("Camera B"), false}, {}, {});
+        QCOMPARE(changed.count(), 1);
+        engine.setPreferredDevices(
+            {QString(), QStringLiteral("Camera B"), false}, {}, {});
+        QCOMPARE(changed.count(), 1);
+        engine.setPreferredDevices(
+            {QStringLiteral("camera-c"), QStringLiteral("Camera B"), false},
+            {}, {});
+        QCOMPARE(changed.count(), 2);
+
+        engine.unpublish(QStringLiteral("cid-camera"));
+        engine.stop();
+        engine.setPreferredDevices(
+            {QStringLiteral("camera-d"), QStringLiteral("Camera D"), false},
+            {}, {});
+        QCOMPARE(changed.count(), 2);
+    }
+
     void shareCapsAndBitrateAreRightAtEveryOfferedQuality()
     {
         struct Row { int h; int fps; int w; };
