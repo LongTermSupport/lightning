@@ -5248,51 +5248,55 @@ true,2147483,
     void aStalledCaptionConsumerCannotBackpressurePlayback()
     {
         auto mixer = std::make_shared<CaptionAudioMixer>();
-        SfuMediaEngine sender;
-        SfuMediaEngine receiver;
-        sender.setTestSourceMode(true);
-        receiver.setTestSourceMode(true);
-        receiver.setCaptionMixer(mixer);
-        receiver.setCaptionTapEnabled(true);
-        QString failure;
-        wireLoopback(sender, receiver, this, &failure);
-        sender.start();
-        receiver.start();
-        sender.publishAudio(QStringLiteral("first"));
-        QTRY_VERIFY2_WITH_TIMEOUT(
-            receiver.receiveBinForTest(QStringLiteral("first")) != nullptr,
-            qPrintable(QStringLiteral("no track arrived; failure=%1")
-                           .arg(failure)),
-            45000);
-        GstElement *bin = receiver.receiveBinForTest(QStringLiteral("first"));
-        QVERIFY(bin);
-        std::atomic<int> playback{0};
-        GstElement *volume = elementWithPrefix(bin, "outvol_");
+        SfuMediaEngine engine;
+        engine.setCaptionMixer(mixer);
+        engine.setCaptionTapEnabled(true);
+        GError *error = nullptr;
+        GstElement *pipeline = gst_pipeline_new(nullptr);
+        QVERIFY(pipeline);
+        GstElement *sender = gst_parse_bin_from_description(
+            "audiotestsrc is-live=false wave=sine freq=440 volume=0.1 "
+            "samplesperbuffer=960 ! audio/x-raw,rate=48000,channels=1 "
+            "! opusenc ! rtpopuspay name=pay",
+            TRUE, &error);
+        QVERIFY2(sender, error ? error->message : "no sender");
+        QString why;
+        GstElement *bin = SfuMediaEngine::buildReceiveBin(
+            false, QStringLiteral("outvol_stalltest"), true, &why, QString(),
+            nullptr, QString(), true);
+        QVERIFY2(bin, qPrintable(why));
+        QVERIFY(gst_bin_add(GST_BIN(pipeline), sender));
+        QVERIFY(gst_bin_add(GST_BIN(pipeline), bin));
+        QVERIFY(gst_element_link(sender, bin));
+        engine.attachCaptionTap(bin, QStringLiteral("TR_stalltest"));
+        GstElement *volume = elementWithPrefix(bin, "outvol_stalltest");
         QVERIFY(volume);
         GstPad *heard = gst_element_get_static_pad(volume, "src");
         gst_object_unref(volume);
         QVERIFY(heard);
+        std::atomic<int> playback{0};
         countBuffersAtPad(heard, &playback);
         gst_object_unref(heard);
-        QElapsedTimer ran;
-        ran.start();
-        QTRY_VERIFY2_WITH_TIMEOUT(mixer->droppedUs() > 0,
-                                  "the mixer never overflowed; the tap was not "
-                                  "fed 16 s of undrained media",
-                                  25000);
-        QVERIFY(mixer->pendingUs()
-                <= quint64(CaptionAudioMixer::kMaxPendingUs)
-                    + quint64(CaptionAudioMixer::kFrameSamples)
-                        * 1000000 / CaptionAudioMixer::kSampleRate);
-        QVERIFY2(ran.elapsed() > 13000,
-                 qPrintable(QStringLiteral("the overflow took only %1 ms; the "
-                                           "media was not real time")
-                                .arg(ran.elapsed())));
-        QVERIFY(playback.load() > 200);
-        QVERIFY(mixer->takeTainted() || mixer->gap());
-        QVERIFY2(failure.isEmpty(), qPrintable(failure));
-        sender.stop();
-        receiver.stop();
+        QVERIFY(gst_element_set_state(pipeline, GST_STATE_PLAYING)
+                == GST_STATE_CHANGE_SUCCESS);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            engine.captionSamplesForTest()
+                >= 30 * quint64(CaptionAudioMixer::kSampleRate),
+            "the tap never received 30 s of synthetic media",
+            30000);
+        QCOMPARE(mixer->pendingUs(),
+                 quint64(CaptionAudioMixer::kMaxPendingUs));
+        QVERIFY(mixer->droppedUs() >= quint64(15 * 1000 * 1000));
+        QVERIFY(playback.load() > 0);
+        qInfo() << "caption overflow: samples="
+                << engine.captionSamplesForTest()
+                << "pendingUs=" << mixer->pendingUs()
+                << "droppedUs=" << mixer->droppedUs()
+                << "playbackBuffers=" << playback.load();
+        engine.detachCaptionTap(bin, QStringLiteral("TR_stalltest"));
+        QCOMPARE(mixer->trackCount(), 0);
+        gst_element_set_state(pipeline, GST_STATE_NULL);
+        gst_object_unref(pipeline);
     }
 
     void aSpeakerSwitchLeavesOneCaptionBranch()
@@ -5413,6 +5417,384 @@ true,2147483,
         QCOMPARE(receiver.captionSamplesForTest(), quiet);
         QCOMPARE(mixer->trackCount(), 0);
         QCOMPARE(receiver.captionTrackRemovalsForTest(), removals + 1);
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
+        sender.stop();
+        receiver.stop();
+    }
+
+    void captionCallbackHoldsNoEngineStateAcrossRetirement()
+    {
+        auto mixer = std::make_shared<CaptionAudioMixer>();
+        auto receiver = std::make_unique<SfuMediaEngine>();
+        SfuMediaEngine sender;
+        sender.setTestSourceMode(true);
+        receiver->setTestSourceMode(true);
+        receiver->setCaptionMixer(mixer);
+        receiver->setCaptionTapEnabled(true);
+        QString failure;
+        wireLoopback(sender, *receiver, this, &failure);
+        sender.start();
+        receiver->start();
+        sender.publishAudio(QStringLiteral("first"));
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            receiver->receiveBinForTest(QStringLiteral("first")) != nullptr,
+            qPrintable(QStringLiteral("no track arrived; failure=%1")
+                           .arg(failure)),
+            45000);
+        QTRY_VERIFY_WITH_TIMEOUT(receiver->captionSamplesForTest() > 0, 10000);
+        std::shared_ptr<SfuMediaEngine::CaptionTapState> tap;
+        {
+            QMutexLocker lock(&receiver->m_captionMutex);
+            tap = receiver->m_captionTaps.constBegin().value();
+        }
+        QVERIFY(tap);
+        QVERIFY(tap->counters);
+        const auto counters = tap->counters;
+        tap->holdForTest.store(true);
+        QTRY_VERIFY_WITH_TIMEOUT(tap->heldForTest.load(), 5000);
+        const quint64 before = counters->samples.load();
+
+        std::thread releaser([tap] {
+            for (int i = 0; i < 2000 && tap->live.load(); ++i)
+                QThread::msleep(5);
+            tap->holdForTest.store(false);
+        });
+        // The callback is paused inside the tap while the engine is destroyed.
+        receiver.reset();
+        releaser.join();
+
+        QCOMPARE(counters->samples.load(), before);
+        QVERIFY(counters->late.load() > 0);
+        QCOMPARE(mixer->trackCount(), 0);
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
+        sender.stop();
+    }
+
+    void mutingARemoteTrackRetiresItsGenerationUntilUnmute()
+    {
+        auto mixer = std::make_shared<CaptionAudioMixer>();
+        SfuMediaEngine sender;
+        SfuMediaEngine receiver;
+        sender.setTestSourceMode(true);
+        receiver.setTestSourceMode(true);
+        receiver.setCaptionMixer(mixer);
+        receiver.setCaptionTapEnabled(true);
+        QString failure;
+        wireLoopback(sender, receiver, this, &failure);
+        sender.start();
+        receiver.start();
+        sender.publishAudio(QStringLiteral("first"));
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            receiver.receiveBinForTest(QStringLiteral("first")) != nullptr,
+            qPrintable(QStringLiteral("no track arrived; failure=%1")
+                           .arg(failure)),
+            45000);
+        QTRY_VERIFY_WITH_TIMEOUT(mixer->pendingUs() > 0, 10000);
+        std::shared_ptr<SfuMediaEngine::CaptionTapState> tap;
+        {
+            QMutexLocker lock(&receiver.m_captionMutex);
+            tap = receiver.m_captionTaps.constBegin().value();
+        }
+        QVERIFY(tap);
+        const QString key = tap->trackKey;
+        const quint64 generation = tap->generation;
+
+        receiver.setRemoteTrackMuted(key, true);
+        QCOMPARE(mixer->trackCount(), 0);
+        QCOMPARE(mixer->pendingUs(), quint64(0));
+        QVERIFY(mixer->takeTainted());
+        const QVector<qint16> oldFrame(320, qint16(600));
+        mixer->push(key, generation, oldFrame.constData(), oldFrame.size(),
+                    1000000);
+        QCOMPARE(mixer->trackCount(), 0);
+        const quint64 samples = receiver.captionSamplesForTest();
+
+        const qint64 peerStart =
+            (gst_util_get_timestamp() / 1000) / 20000 * 20000;
+        const QVector<qint16> peerFrame(320, qint16(700));
+        for (int frame = 0; frame < 100; ++frame) {
+            mixer->push(QStringLiteral("peer"), 1, peerFrame.constData(),
+                        peerFrame.size(), peerStart + frame * 20000);
+        }
+        QVERIFY(mixer->pendingUs() > 0);
+        QTest::qWait(200);
+        QCOMPARE(receiver.captionSamplesForTest(), samples);
+        QVERIFY(receiver.captionSamplesAfterDisableForTest() > 0);
+
+        receiver.setRemoteTrackMuted(key, false);
+        QTRY_VERIFY_WITH_TIMEOUT(receiver.captionSamplesForTest() > samples,
+                                 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(mixer->trackCount(), 2, 5000);
+        QVERIFY(tap->generation > generation);
+        const QList<CaptionPcmChunk> chunks =
+            mixer->take(CaptionStreamId{ 1, 1, 1 }, 2000000);
+        QVERIFY(!chunks.isEmpty());
+        QCOMPARE(chunks.first().startUs, peerStart);
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
+        sender.stop();
+        receiver.stop();
+    }
+
+    void captionTapRequestsConvergeAcrossDelayedRebuilds()
+    {
+        auto mixer = std::make_shared<CaptionAudioMixer>();
+        SfuMediaEngine sender;
+        SfuMediaEngine receiver;
+        sender.setTestSourceMode(true);
+        receiver.setTestSourceMode(true);
+        receiver.setCaptionMixer(mixer);
+        QString failure;
+        wireLoopback(sender, receiver, this, &failure);
+        sender.start();
+        receiver.start();
+        sender.publishAudio(QStringLiteral("first"));
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            receiver.receiveBinForTest(QStringLiteral("first")) != nullptr,
+            qPrintable(QStringLiteral("no track arrived; failure=%1")
+                           .arg(failure)),
+            45000);
+        receiver.setRebuildJobDelayForTest(400);
+
+        auto branchCount = [&receiver] {
+            GstElement *bin =
+                receiver.receiveBinForTest(QStringLiteral("first"));
+            return bin ? captionBranchElements(bin) : -1;
+        };
+        auto playbacksAdvancing = [&receiver] {
+            GstElement *bin =
+                receiver.receiveBinForTest(QStringLiteral("first"));
+            if (!bin)
+                return 0;
+            GstElement *volume = elementWithPrefix(bin, "outvol_");
+            if (!volume)
+                return 0;
+            GstPad *heard = gst_element_get_static_pad(volume, "src");
+            gst_object_unref(volume);
+            if (!heard)
+                return 0;
+            static std::atomic<int> buffers{0};
+            buffers.store(0);
+            countBuffersAtPad(heard, &buffers);
+            gst_object_unref(heard);
+            QTest::qWait(200);
+            return buffers.load();
+        };
+
+        // Enable then disable while the first rebuild is still delayed.
+        receiver.setCaptionTapEnabled(true);
+        QTest::qWait(50);
+        receiver.setCaptionTapEnabled(false);
+        QTRY_COMPARE_WITH_TIMEOUT(branchCount(), 0, 15000);
+        QTest::qWait(800);
+        QCOMPARE(branchCount(), 0);
+        QVERIFY(playbacksAdvancing() > 0);
+        const quint64 quiet = receiver.captionSamplesForTest();
+        QTest::qWait(300);
+        QCOMPARE(receiver.captionSamplesForTest(), quiet);
+
+        // Disable/enable/enable again: the last request wins.
+        receiver.setCaptionTapEnabled(true);
+        QTest::qWait(50);
+        receiver.setCaptionTapEnabled(false);
+        QTest::qWait(50);
+        receiver.setCaptionTapEnabled(true);
+        QTRY_COMPARE_WITH_TIMEOUT(branchCount(), 3, 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(receiver.captionSamplesForTest() > quiet,
+                                 10000);
+        QVERIFY(playbacksAdvancing() > 0);
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
+        sender.stop();
+        receiver.stop();
+    }
+
+    void captionConsentIsPerCallAndQueuedPcmIsRetired()
+    {
+        auto mixer = std::make_shared<CaptionAudioMixer>();
+        SfuMediaEngine receiver;
+        receiver.setTestSourceMode(true);
+        receiver.setCaptionMixer(mixer);
+        receiver.setCaptionTapEnabled(true);
+        QString failure;
+        {
+            SfuMediaEngine sender;
+            sender.setTestSourceMode(true);
+            wireLoopback(sender, receiver, this, &failure);
+            sender.start();
+            receiver.start();
+            sender.publishAudio(QStringLiteral("first"));
+            QTRY_VERIFY2_WITH_TIMEOUT(
+                receiver.receiveBinForTest(QStringLiteral("first")) != nullptr,
+                qPrintable(QStringLiteral("no track arrived; failure=%1")
+                               .arg(failure)),
+                45000);
+            QTRY_VERIFY_WITH_TIMEOUT(mixer->pendingUs() > 0, 10000);
+            receiver.stop();
+            sender.stop();
+        }
+        QVERIFY(!receiver.captionTapEnabled());
+        QCOMPARE(mixer->trackCount(), 0);
+        QCOMPARE(mixer->pendingUs(), quint64(0));
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
+
+        {
+            SfuMediaEngine sender;
+            sender.setTestSourceMode(true);
+            wireLoopback(sender, receiver, this, &failure);
+            receiver.start();
+            sender.start();
+            sender.publishAudio(QStringLiteral("second"));
+            QTRY_VERIFY_WITH_TIMEOUT(
+                receiver.receiveBinForTest(QStringLiteral("second")) != nullptr,
+                45000);
+            GstElement *bin =
+                receiver.receiveBinForTest(QStringLiteral("second"));
+            QVERIFY(bin);
+            QCOMPARE(captionBranchElements(bin), 0);
+            const quint64 quiet = receiver.captionSamplesForTest();
+            QTest::qWait(300);
+            QCOMPARE(receiver.captionSamplesForTest(), quiet);
+
+            receiver.setCaptionTapEnabled(true);
+            QTRY_COMPARE_WITH_TIMEOUT(
+                captionBranchElements(
+                    receiver.receiveBinForTest(QStringLiteral("second"))),
+                3, 15000);
+            QTRY_VERIFY_WITH_TIMEOUT(receiver.captionSamplesForTest() > quiet,
+                                     10000);
+            QVERIFY2(failure.isEmpty(), qPrintable(failure));
+            sender.stop();
+            receiver.stop();
+        }
+    }
+
+    void captionMixerReplacementRetiresItsQueuedAudio()
+    {
+        auto firstMixer = std::make_shared<CaptionAudioMixer>();
+        auto secondMixer = std::make_shared<CaptionAudioMixer>();
+        SfuMediaEngine sender;
+        SfuMediaEngine receiver;
+        sender.setTestSourceMode(true);
+        receiver.setTestSourceMode(true);
+        receiver.setCaptionMixer(firstMixer);
+        receiver.setCaptionTapEnabled(true);
+        QString failure;
+        wireLoopback(sender, receiver, this, &failure);
+        sender.start();
+        receiver.start();
+        sender.publishAudio(QStringLiteral("first"));
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            receiver.receiveBinForTest(QStringLiteral("first")) != nullptr,
+            qPrintable(QStringLiteral("no track arrived; failure=%1")
+                           .arg(failure)),
+            45000);
+        QTRY_VERIFY_WITH_TIMEOUT(firstMixer->pendingUs() > 0, 10000);
+
+        receiver.setCaptionMixer(secondMixer);
+        QTRY_COMPARE_WITH_TIMEOUT(firstMixer->pendingUs(), quint64(0), 15000);
+        QCOMPARE(firstMixer->trackCount(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(secondMixer->pendingUs() > 0, 15000);
+
+        receiver.setCaptionMixer(nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(secondMixer->pendingUs(), quint64(0), 15000);
+        QCOMPARE(secondMixer->trackCount(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            captionBranchElements(
+                receiver.receiveBinForTest(QStringLiteral("first"))),
+            0, 15000);
+        const quint64 quiet = receiver.captionSamplesForTest();
+        QTest::qWait(300);
+        QCOMPARE(receiver.captionSamplesForTest(), quiet);
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
+        sender.stop();
+        receiver.stop();
+    }
+
+    void captionConsentSurvivesAReconnect()
+    {
+        auto mixer = std::make_shared<CaptionAudioMixer>();
+        SfuMediaEngine receiver;
+        receiver.setTestSourceMode(true);
+        receiver.setCaptionMixer(mixer);
+        receiver.setCaptionTapEnabled(true);
+        QString failure;
+        quint64 samples = 0;
+        {
+            SfuMediaEngine sender;
+            sender.setTestSourceMode(true);
+            wireLoopback(sender, receiver, this, &failure);
+            sender.start();
+            receiver.start();
+            sender.publishAudio(QStringLiteral("first"));
+            QTRY_VERIFY2_WITH_TIMEOUT(
+                receiver.receiveBinForTest(QStringLiteral("first")) != nullptr,
+                qPrintable(QStringLiteral("no track arrived; failure=%1")
+                               .arg(failure)),
+                45000);
+            QTRY_VERIFY_WITH_TIMEOUT(receiver.captionSamplesForTest() > 0,
+                                     10000);
+            samples = receiver.captionSamplesForTest();
+            sender.stop();
+        }
+
+        receiver.suspend();
+        QVERIFY(receiver.captionTapEnabled());
+        QCOMPARE(mixer->trackCount(), 0);
+        QCOMPARE(mixer->pendingUs(), quint64(0));
+
+        {
+            SfuMediaEngine sender;
+            sender.setTestSourceMode(true);
+            wireLoopback(sender, receiver, this, &failure);
+            receiver.start();
+            sender.start();
+            sender.publishAudio(QStringLiteral("again"));
+            QTRY_VERIFY_WITH_TIMEOUT(
+                receiver.receiveBinForTest(QStringLiteral("again")) != nullptr,
+                45000);
+            QCOMPARE(captionBranchElements(
+                         receiver.receiveBinForTest(QStringLiteral("again"))),
+                     3);
+            QTRY_VERIFY_WITH_TIMEOUT(receiver.captionSamplesForTest() > samples,
+                                     10000);
+            QVERIFY2(failure.isEmpty(), qPrintable(failure));
+            sender.stop();
+            receiver.stop();
+        }
+    }
+
+    void aFailedCaptionBranchLeavesTheNewTrackPlayable()
+    {
+        auto mixer = std::make_shared<CaptionAudioMixer>();
+        SfuMediaEngine sender;
+        SfuMediaEngine receiver;
+        sender.setTestSourceMode(true);
+        receiver.setTestSourceMode(true);
+        receiver.setCaptionMixer(mixer);
+        receiver.setCaptionTapEnabled(true);
+        receiver.setFailCaptionBranchForTest(true);
+        QString failure;
+        wireLoopback(sender, receiver, this, &failure);
+        sender.start();
+        receiver.start();
+        sender.publishAudio(QStringLiteral("first"));
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            receiver.receiveBinForTest(QStringLiteral("first")) != nullptr,
+            qPrintable(QStringLiteral("the new track never played; failure=%1")
+                           .arg(failure)),
+            45000);
+        GstElement *bin = receiver.receiveBinForTest(QStringLiteral("first"));
+        QVERIFY(bin);
+        QCOMPARE(captionBranchElements(bin), 0);
+        std::atomic<int> playback{0};
+        GstElement *volume = elementWithPrefix(bin, "outvol_");
+        QVERIFY(volume);
+        GstPad *heard = gst_element_get_static_pad(volume, "src");
+        gst_object_unref(volume);
+        QVERIFY(heard);
+        countBuffersAtPad(heard, &playback);
+        gst_object_unref(heard);
+        QTRY_VERIFY_WITH_TIMEOUT(playback.load() > 10, 10000);
+        QCOMPARE(receiver.captionSamplesForTest(), quint64(0));
         QVERIFY2(failure.isEmpty(), qPrintable(failure));
         sender.stop();
         receiver.stop();

@@ -1341,6 +1341,12 @@ void SfuMediaEngine::teardown(bool endOfCall)
     m_sessionLive = std::make_shared<std::atomic<bool>>(true);
     m_active = false;
     detachAllCaptionTaps();
+    if (endOfCall) {
+        QMutexLocker lock(&m_captionMutex);
+        // Consent is per call, not per engine; a reconnect keeps it.
+        m_captionTapEnabled = false;
+        m_remoteMutedTracks.clear();
+    }
     for (const QString &cid : m_asyncStarts.keys())
         detachPendingStart(cid, m_publishedBins.value(cid, nullptr),
 true);
@@ -10436,14 +10442,24 @@ void SfuMediaEngine::rebuildReceiveBin(GstPad *pad, quint64 generation,
     std::optional<bool> tapOverride;
     if (suppressCaptionTap)
         tapOverride = false;
+    bool captionDropped = false;
     if (!prepareReceiveChain(m_subscriber.pipeline, entry.streamId,
                              entry.trackKey, entry.kind, &bin, &why,
-                             clientName, QString(), tapOverride)) {
+                             clientName, QString(), tapOverride,
+                             &captionDropped)) {
         if (bin)
             stopDetachedBinAsync(bin);
         finishReceiveRebuild(pad, generation, nullptr, false, why, level,
                              QString());
         return;
+    }
+    if (suppressCaptionTap)
+        captionDropped = true;
+    {
+        QMutexLocker lock(&m_receiveBinMutex);
+        auto it = m_receiveBins.find(pad);
+        if (it != m_receiveBins.end())
+            it->captionFallback = captionDropped;
     }
     auto *job = new RebuildJob;
     job->engine = this;
@@ -10469,6 +10485,8 @@ void SfuMediaEngine::noteReceiveChainRendering(GstPad *pad, quint64 generation)
         return;
     it->recoveredMs = QDateTime::currentMSecsSinceEpoch();
 }
+
+namespace { bool captionBranchPresent(GstElement *bin); }
 
 void SfuMediaEngine::finishReceiveRebuild(GstPad *pad, quint64 generation,
                                           GstElement *bin, bool ok,
@@ -10528,8 +10546,6 @@ void SfuMediaEngine::finishReceiveRebuild(GstPad *pad, quint64 generation,
         }
         return;
     }
-    if (entry.kind == QLatin1String("audio"))
-        attachCaptionTap(bin, entry.trackKey);
     const QString volumeName =
         outputVolumeElementName(volumeKeyFor(entry.streamId, entry.trackKey));
     if (level >= 0.0) {
@@ -10555,6 +10571,17 @@ void SfuMediaEngine::finishReceiveRebuild(GstPad *pad, quint64 generation,
         }
     }
     gst_pad_remove_probe(pad, probe);
+    if (!entry.captionFallback
+        && captionBranchPresent(bin) != captionTapActive()) {
+        qCInfo(lcSfuMedia)
+            << "reconciling the caption branch with the latest tap request "
+               "for stream="
+            << entry.streamId;
+        rebuildAudioBinsForCaptionTap();
+        return;
+    }
+    if (entry.kind == QLatin1String("audio"))
+        attachCaptionTap(bin, entry.trackKey);
     struct Rendering {
         SfuMediaEngine *engine;
         GstPad *pad;
@@ -10681,6 +10708,17 @@ void captionTapCtxFree(gpointer data)
 {
     delete static_cast<CaptionTapCtx *>(data);
 }
+
+bool captionBranchPresent(GstElement *bin)
+{
+    if (!bin)
+        return false;
+    GstElement *sink = gst_bin_get_by_name(GST_BIN(bin), "capsink");
+    if (!sink)
+        return false;
+    gst_object_unref(sink);
+    return true;
+}
 }
 
 void SfuMediaEngine::setCaptionMixer(std::shared_ptr<CaptionAudioMixer> mixer)
@@ -10763,6 +10801,8 @@ void SfuMediaEngine::attachCaptionTap(GstElement *bin, const QString &trackKey)
     auto tap = std::make_shared<CaptionTapState>();
     tap->generation = ++m_captionGeneration;
     tap->trackKey = trackKey;
+    tap->mixer = mixer;
+    tap->counters = m_captionCounters;
     {
         QMutexLocker lock(&m_captionMutex);
         if (!m_captionTapEnabled || m_captionMixer != mixer
@@ -10770,10 +10810,13 @@ void SfuMediaEngine::attachCaptionTap(GstElement *bin, const QString &trackKey)
             gst_object_unref(appsink);
             return;
         }
+        tap->muted.store(m_remoteMutedTracks.contains(trackKey));
         m_captionTaps.insert(bin, tap);
     }
     auto *ctx = new CaptionTapCtx;
-    ctx->sample = [this, tap, mixer, trackKey](GstElement *sinkElement) {
+    // Only the tap's own state is captured: this callback may outlive the bin
+    // and the engine, and must not touch either after retirement.
+    ctx->sample = [tap](GstElement *sinkElement) {
         GstSample *sample = gst_app_sink_pull_sample(GST_APP_SINK(sinkElement));
         if (!sample)
             return GST_FLOW_EOS;
@@ -10782,20 +10825,25 @@ void SfuMediaEngine::attachCaptionTap(GstElement *bin, const QString &trackKey)
         if (buffer && gst_buffer_map(buffer, &map, GST_MAP_READ)) {
             const int count = int(map.size / sizeof(qint16));
             if (count > 0) {
+                if (tap->holdForTest.load()) {
+                    tap->heldForTest.store(true);
+                    while (tap->holdForTest.load())
+                        QThread::msleep(2);
+                }
                 QMutexLocker lock(&tap->mutex);
-                if (tap->live.load()) {
+                if (tap->live.load() && !tap->muted.load()) {
                     if (tap->nextArrivalUs < 0)
                         tap->nextArrivalUs = gst_util_get_timestamp() / 1000;
                     const qint64 arrivalUs = tap->nextArrivalUs;
                     tap->nextArrivalUs +=
                         qint64(count) * 1000000
                         / CaptionAudioMixer::kSampleRate;
-                    mixer->push(trackKey, tap->generation,
-                                reinterpret_cast<const qint16 *>(map.data),
-                                count, arrivalUs);
-                    m_captionSamples.fetch_add(quint64(count));
+                    tap->mixer->push(tap->trackKey, tap->generation,
+                                     reinterpret_cast<const qint16 *>(map.data),
+                                     count, arrivalUs);
+                    tap->counters->samples.fetch_add(quint64(count));
                 } else {
-                    m_captionLateSamples.fetch_add(quint64(count));
+                    tap->counters->late.fetch_add(quint64(count));
                 }
             }
             gst_buffer_unmap(buffer, &map);
@@ -10813,19 +10861,18 @@ void SfuMediaEngine::attachCaptionTap(GstElement *bin, const QString &trackKey)
 void SfuMediaEngine::detachCaptionTap(GstElement *bin, const QString &trackKey)
 {
     std::shared_ptr<CaptionTapState> tap;
-    std::shared_ptr<CaptionAudioMixer> mixer;
     {
         QMutexLocker lock(&m_captionMutex);
         tap = m_captionTaps.take(bin);
-        mixer = m_captionMixer;
     }
     if (!tap)
         return;
     QMutexLocker lock(&tap->mutex);
     if (!tap->live.exchange(false))
         return;
-    if (mixer) {
-        mixer->removeTrack(trackKey.isEmpty() ? tap->trackKey : trackKey);
+    if (tap->mixer) {
+        // Retire from the mixer this tap actually fed, not a replacement.
+        tap->mixer->removeTrack(trackKey.isEmpty() ? tap->trackKey : trackKey);
         m_captionTrackRemovals.fetch_add(1);
     }
 }
@@ -10833,20 +10880,58 @@ void SfuMediaEngine::detachCaptionTap(GstElement *bin, const QString &trackKey)
 void SfuMediaEngine::detachAllCaptionTaps()
 {
     QHash<GstElement *, std::shared_ptr<CaptionTapState>> taps;
-    std::shared_ptr<CaptionAudioMixer> mixer;
     {
         QMutexLocker lock(&m_captionMutex);
         taps.swap(m_captionTaps);
-        mixer = m_captionMixer;
     }
     for (const auto &tap : std::as_const(taps)) {
         QMutexLocker lock(&tap->mutex);
         if (!tap->live.exchange(false))
             continue;
-        if (mixer) {
-            mixer->removeTrack(tap->trackKey);
+        if (tap->mixer) {
+            tap->mixer->removeTrack(tap->trackKey);
             m_captionTrackRemovals.fetch_add(1);
         }
+    }
+}
+
+void SfuMediaEngine::setRemoteTrackMuted(const QString &trackKey, bool muted)
+{
+    if (trackKey.isEmpty())
+        return;
+    std::shared_ptr<CaptionTapState> tap;
+    {
+        QMutexLocker lock(&m_captionMutex);
+        if (muted)
+            m_remoteMutedTracks.insert(trackKey);
+        else
+            m_remoteMutedTracks.remove(trackKey);
+        for (auto it = m_captionTaps.cbegin(); it != m_captionTaps.cend(); ++it) {
+            if (it.value()->trackKey == trackKey) {
+                tap = it.value();
+                break;
+            }
+        }
+    }
+    if (!tap)
+        return;
+    QMutexLocker lock(&tap->mutex);
+    if (!tap->live.load())
+        return;
+    if (muted) {
+        if (tap->muted.exchange(true))
+            return;
+        if (tap->mixer) {
+            tap->mixer->removeTrack(tap->trackKey);
+            m_captionTrackRemovals.fetch_add(1);
+        }
+    } else {
+        if (!tap->muted.exchange(false))
+            return;
+        // The retired generation stays rejected; the resumed one is newer,
+        // and its clock restarts at the resumed audio rather than the mute.
+        tap->generation = ++m_captionGeneration;
+        tap->nextArrivalUs = -1;
     }
 }
 
@@ -10856,7 +10941,8 @@ GstElement *SfuMediaEngine::buildReceiveBin(bool video,
                                             const QString &pulseClientName,
                                             const OutputSink *speaker,
                                             const QString &videoCodec,
-                                            bool captionTap)
+                                            bool captionTap,
+                                            bool failCaptionBranch)
 {
     QString description;
     if (video) {
@@ -10887,6 +10973,9 @@ GstElement *SfuMediaEngine::buildReceiveBin(bool video,
                 "! appsink name=capsink drop=true max-buffers=4 "
                 "sync=false emit-signals=false "
                 "captee. ! volume name=%1 ! %2");
+            if (failCaptionBranch)
+                description += QStringLiteral(
+                    " captee. ! lightning-caption-test-missing");
         } else {
             description += QStringLiteral(" ! volume name=%1 ! %2");
         }
@@ -10958,10 +11047,12 @@ bool SfuMediaEngine::attachReceiveChain(GstElement *pipeline, GstPad *srcPad,
                                         const QString &mediaKind,
                                         GstElement **binOut, QString *why,
                                         const QString &pulseClientName,
-                                        const QString &videoCodec)
+                                        const QString &videoCodec,
+                                        bool *captionDropped)
 {
     return prepareReceiveChain(pipeline, streamId, trackKey, mediaKind,
-                               binOut, why, pulseClientName, videoCodec)
+                               binOut, why, pulseClientName, videoCodec,
+                               std::nullopt, captionDropped)
         && startReceiveChain(srcPad, *binOut, why);
 }
 
@@ -10972,9 +11063,12 @@ bool SfuMediaEngine::prepareReceiveChain(GstElement *pipeline,
                                          GstElement **binOut, QString *why,
                                          const QString &pulseClientName,
                                          const QString &videoCodec,
-                                         std::optional<bool> captionTap)
+                                         std::optional<bool> captionTap,
+                                         bool *captionDropped)
 {
     *binOut = nullptr;
+    if (captionDropped)
+        *captionDropped = false;
     const bool video = mediaKind == QLatin1String("video");
     const QString volumeName =
         outputVolumeElementName(volumeKeyFor(streamId, trackKey));
@@ -10993,12 +11087,23 @@ bool SfuMediaEngine::prepareReceiveChain(GstElement *pipeline,
     const bool echoTap = !video && m_echoCancel.load()
         && calls::noise::webrtcDspAvailable()
         && calls::noise::EchoReference::available();
-    const bool tapBranch = !video
-        && captionTap.value_or(captionTapActive());
+    bool tapBranch = !video && captionTap.value_or(captionTapActive());
     QString buildError;
     GstElement *bin =
         buildReceiveBin(video, volumeName, testSourceMode(), &buildError,
-                        client, speakerPtr, videoCodec, tapBranch);
+                        client, speakerPtr, videoCodec, tapBranch,
+                        m_failCaptionBranchForTest);
+    if (!bin && tapBranch) {
+        // A caption-only failure must not take the track's playback with it.
+        qCWarning(lcSfuMedia)
+            << "the caption branch could not be built for stream=" << streamId
+            << "(" << buildError << "); continuing without it";
+        tapBranch = false;
+        if (captionDropped)
+            *captionDropped = true;
+        bin = buildReceiveBin(video, volumeName, testSourceMode(), &buildError,
+                              client, speakerPtr, videoCodec, false);
+    }
     if (!bin) {
         *why = QStringLiteral("could not be BUILT: %1").arg(buildError);
         return false;
@@ -11168,9 +11273,10 @@ void SfuMediaEngine::onPadAdded(GstElement *webrtc, void *pad, void *userData)
     const quint64 generation = engine->m_generation.load();
     GstElement *bin = nullptr;
     QString why;
+    bool captionDropped = false;
     const bool attached = engine->attachReceiveChain(
         pipeline, srcPad, streamId, trackMid, mediaKind, &bin, &why, QString(),
-        videoCodec);
+        videoCodec, &captionDropped);
     gst_object_unref(pipeline);
     if (!attached) {
         qCWarning(lcSfuMedia)
@@ -11190,6 +11296,8 @@ void SfuMediaEngine::onPadAdded(GstElement *webrtc, void *pad, void *userData)
         engine->m_receiveBins.insert(
             static_cast<GstPad *>(pad),
             ReceiveBin{bin, streamId, mediaKind, padTransceiverMid, trackMid});
+        engine->m_receiveBins[static_cast<GstPad *>(pad)].captionFallback =
+            captionDropped;
     }
     if (!padTransceiverMid.isEmpty()) {
         engine->retireReceiveBins({padTransceiverMid},

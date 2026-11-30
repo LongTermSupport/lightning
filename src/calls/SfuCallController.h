@@ -764,7 +764,8 @@ private:
                               const QString &source) const;
 
     bool mergeParticipants(const QVariantList &updates);
-    void noteRemoteTrackMutes(const QVariantList &updates);
+    void noteRemoteTrackMutes(const QVariantList &updates,
+                              int connection = 0);
     void rebuildModels();
     void rebuildShareModel();
 

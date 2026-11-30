@@ -2156,7 +2156,7 @@ void SfuCallController::updateSubscriberParticipants(
             != QLatin1String("disconnected"))
             forwarded.append(row);
     }
-    noteRemoteTrackMutes(forwarded);
+    noteRemoteTrackMutes(forwarded, id);
     onSfuParticipants({});
 }
 
@@ -2907,7 +2907,8 @@ void SfuCallController::onSfuParticipants(const QVariantList &updates)
         m_rtc->refresh(m_roomId);
 }
 
-void SfuCallController::noteRemoteTrackMutes(const QVariantList &updates)
+void SfuCallController::noteRemoteTrackMutes(const QVariantList &updates,
+                                              int connection)
 {
     constexpr int kMaxTrackedTracks = kMaxParticipants * 8;
     for (const QVariant &value : updates) {
@@ -2937,6 +2938,23 @@ void SfuCallController::noteRemoteTrackMutes(const QVariantList &updates)
             }
             it->muted = muted;
             ++it->changes;
+#ifdef HAVE_LIGHTNING_WEBRTC
+            SfuMediaEngine *engine = connection == 0
+                ? m_engine.data()
+                : m_subscriberEngines.value(connection).data();
+            if (engine && track.value(QStringLiteral("kind")).toString()
+                    == QLatin1String("audio")) {
+                // Subscriber rows carry the connection prefix; the engine
+                // keys a track by the SID inside its own SDP.
+                const QString prefix =
+                    QStringLiteral("c%1:").arg(connection);
+                const QString engineKey = connection == 0
+                    ? trackSid
+                    : (trackSid.startsWith(prefix) ? trackSid.mid(prefix.size())
+                                                   : trackSid);
+                engine->setRemoteTrackMuted(engineKey, muted);
+            }
+#endif
             if (it->changes > 5 && it->changes % 50 != 0)
                 continue;
             qCInfo(lcSfuCall)

@@ -236,6 +236,9 @@ public:
     void setCaptionMixer(std::shared_ptr<CaptionAudioMixer> mixer);
     void setCaptionTapEnabled(bool enabled);
     bool captionTapEnabled() const;
+    /// A remote track's mute is authoritative from the SFU; a muted track is
+    /// fenced off its current mixer generation until it is unmuted.
+    void setRemoteTrackMuted(const QString &trackKey, bool muted);
 
     /// Start a session. Tears down any previous one; the generation bump
     /// invalidates in-flight callbacks. Media keys are kept: they belong to
@@ -332,7 +335,8 @@ public:
                                        const QString &pulseClientName = QString(),
                                        const OutputSink *speaker = nullptr,
                                        const QString &videoCodec = QString(),
-                                       bool captionTap = false);
+                                       bool captionTap = false,
+                                       bool failCaptionBranch = false);
     /// What this runtime can decode, VP8 first. VP9 is answered only on an
     /// encrypted call: livekit-client publishes a VP8 backup by default when
     /// it does not encrypt, and that backup is what an unencrypted call should get.
@@ -446,10 +450,13 @@ public:
         }
         return nullptr;
     }
-    quint64 captionSamplesForTest() const { return m_captionSamples.load(); }
+    quint64 captionSamplesForTest() const
+    {
+        return m_captionCounters->samples.load();
+    }
     quint64 captionSamplesAfterDisableForTest() const
     {
-        return m_captionLateSamples.load();
+        return m_captionCounters->late.load();
     }
     int captionTrackRemovalsForTest() const
     {
@@ -513,6 +520,10 @@ public:
     int retireAllReceiveBinsForTest();
     int receiveVolumeElementsForTest() const;
     void setReceiveRebuildDelayForTest(int ms) { m_rebuildBaseDelayMs = ms; }
+    void setFailCaptionBranchForTest(bool on)
+    {
+        m_failCaptionBranchForTest = on;
+    }
     void failReceiveRebuildsForTest(bool fail) { m_failReceiveRebuilds = fail; }
     void setFreshRebuildRunAfterForTest(int ms) { m_freshRebuildRunAfterMs = ms; }
     void rebuiltReceiveChainsNeverRenderForTest(bool never)
@@ -935,10 +946,12 @@ private:
     bool m_captionTapEnabled = false;
     /// Generations grow: a re-added track outranks a removed tap's late samples.
     std::atomic<quint64> m_captionGeneration{0};
-    std::atomic<quint64> m_captionSamples{0};
-    std::atomic<quint64> m_captionLateSamples{0};
+    std::shared_ptr<CaptionTapCounters> m_captionCounters =
+        std::make_shared<CaptionTapCounters>();
     std::atomic<quint64> m_captionTrackRemovals{0};
     QHash<GstElement *, std::shared_ptr<CaptionTapState>> m_captionTaps;
+    QSet<QString> m_remoteMutedTracks;
+    bool m_failCaptionBranchForTest = false;
     std::atomic<bool> m_echoCancel{false};
     bool m_micEchoAfterStart = false;
     bool m_echoGivenUp = false;
@@ -1087,6 +1100,7 @@ private:
         bool rearmed = false;
         bool captionTapChange = false;
         bool captionRetried = false;
+        bool captionFallback = false;
     };
     QHash<GstPad *, ReceiveBin> m_receiveBins;
     /// Retire the receive bins fed by these transceivers, except the one on
@@ -1112,13 +1126,15 @@ private:
                             const QString &mediaKind, GstElement **binOut,
                             QString *why,
                             const QString &pulseClientName = QString(),
-                            const QString &videoCodec = QString());
+                            const QString &videoCodec = QString(),
+                            bool *captionDropped = nullptr);
     bool prepareReceiveChain(GstElement *pipeline, const QString &streamId,
                              const QString &trackKey, const QString &mediaKind,
                              GstElement **binOut, QString *why,
                              const QString &pulseClientName = QString(),
                              const QString &videoCodec = QString(),
-                             std::optional<bool> captionTap = std::nullopt);
+                             std::optional<bool> captionTap = std::nullopt,
+                             bool *captionDropped = nullptr);
     /// The other half: start the bin and link it. May block on the device;
     /// touches no engine state.
     static bool startReceiveChain(GstPad *srcPad, GstElement *bin,
