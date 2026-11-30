@@ -674,16 +674,24 @@ bool SettingsManager::setWorkspacesJson(const QString &userId,
                                         const QByteArray &json)
 {
     const QString slug = slugForSavedAccount(userId);
-    if (slug.isEmpty() || json.size() > lightning::WorkspaceSet::kMaxJsonBytes)
+    if (slug.isEmpty() || json.isEmpty()
+        || json.size() > lightning::WorkspaceSet::kMaxJsonBytes) {
         return false;
+    }
     const QString key = accountKey(slug, kAccountWorkspaces);
     if (m_store->value(key).toByteArray() == json)
         return true;
-    if (json.isEmpty())
-        m_store->remove(key);
-    else
-        m_store->setValue(key, json);
+    const QVariant previous = m_store->value(key);
+    const bool hadPrevious = m_store->contains(key);
+    m_store->setValue(key, json);
     m_store->sync();
+    if (m_store->status() != QSettings::NoError) {
+        if (hadPrevious)
+            m_store->setValue(key, previous);
+        else
+            m_store->remove(key);
+        return false;
+    }
     return true;
 }
 

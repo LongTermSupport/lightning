@@ -4,10 +4,12 @@
 #include "storage/AppDataPaths.h"
 #include "storage/SecretStore.h"
 
+#include <QDir>
 #include <QFile>
 #include <QHash>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -559,6 +561,8 @@ private Q_SLOTS:
 
         QVERIFY(!s.setWorkspacesJson(uidN(1), QByteArray(32 * 1024 + 1, 'x')));
         QCOMPARE(s.workspacesJson(uidN(1)), one);
+        QVERIFY(!s.setWorkspacesJson(uidN(1), QByteArray()));
+        QCOMPARE(s.workspacesJson(uidN(1)), one);
 
         QVERIFY(s.clearSessionForAccount(uidN(1)));
         QVERIFY(s.workspacesJson(uidN(1)).isEmpty());
@@ -585,6 +589,40 @@ private Q_SLOTS:
         QVERIFY(!readProperties(&s, Export).contains(QStringLiteral("workspaces")));
         QVERIFY(!readSettings(&s, Export).contains(QStringLiteral("workspaces")));
         QVERIFY(!readSettings(&s, Sync).contains(QStringLiteral("workspaces")));
+    }
+
+    void workspacesWriteFailureIsSurfaced()
+    {
+        CountingSecretStore store;
+        const QString path = QSettings().fileName();
+        const QByteArray one =
+            R"({"v":1,"active":"w1","workspaces":[{"id":"w1","name":"One","focus":"p1","panes":[{"id":"p1","room":"!one:x","thread":"","threadPanel":false,"size":1.0}]}]})";
+        const QByteArray two =
+            R"({"v":1,"active":"w1","workspaces":[{"id":"w1","name":"Two","focus":"p1","panes":[{"id":"p1","room":"!two:x","thread":"","threadPanel":false,"size":1.0}]}]})";
+        {
+            SettingsManager s;
+            s.setSecretStore(&store);
+            save(s, uidN(1));
+            QVERIFY(s.setWorkspacesJson(uidN(1), one));
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            const QByteArray saved = file.readAll();
+            file.close();
+            QVERIFY(!saved.isEmpty());
+            QVERIFY(QFile::remove(path));
+            QVERIFY(QDir().mkpath(path));
+            const auto putBack = qScopeGuard([&] {
+                QDir().rmdir(path);
+                QFile restored(path);
+                if (restored.open(QIODevice::WriteOnly))
+                    restored.write(saved);
+            });
+            QVERIFY(!s.setWorkspacesJson(uidN(1), two));
+            QCOMPARE(s.workspacesJson(uidN(1)), one);
+        }
+        SettingsManager restarted;
+        restarted.setSecretStore(&store);
+        QCOMPARE(restarted.workspacesJson(uidN(1)), one);
     }
 
 private:
