@@ -1,9 +1,14 @@
 
+use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use matrix_sdk::encryption::recovery::RecoveryError;
 use matrix_sdk::encryption::secret_storage::{ImportError, SecretStorageError};
 use matrix_sdk_base::crypto::secret_storage::DecodeError;
+use serde::{Deserialize, Serialize};
 
 /// Whether a Sessions row is trusted, from matrix-sdk's own predicates.
 ///
@@ -115,42 +120,367 @@ pub(crate) fn recover_outcome(backup_usable: bool, session_verified: bool) -> &'
 }
 
 const SETUP_MARKER: &str = "recovery-setup-pending";
+const MARKER_VERSION: u32 = 1;
+const MAX_MARKER_BYTES: u64 = 16 * 1024;
 
 static SETUP_IN_FLIGHT: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+static NEXT_ATTEMPT: AtomicU64 = AtomicU64::new(1);
+static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 
 fn marker_path(store: &Path) -> Option<PathBuf> {
     (!store.as_os_str().is_empty()).then(|| store.join(SETUP_MARKER))
 }
 
+/// The key-minting routes a marker can describe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SetupAction {
+    Enable,
+    ResetKey,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SetupPhase {
+    Prepared,
+    MutationStarted,
+    ResultKnown,
+}
+
+/// A public secret-storage key identifier. Never a recovery key or key bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub(crate) struct SsssKeyId(String);
+
+impl Serialize for SsssKeyId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl SsssKeyId {
+    pub(crate) fn public(value: &str) -> Option<Self> {
+        let ok = !value.is_empty()
+            && value.len() <= 128
+            && !value.chars().any(|c| c.is_whitespace() || c.is_control());
+        ok.then(|| Self(value.to_owned()))
+    }
+}
+
+impl TryFrom<String> for SsssKeyId {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::public(&value).ok_or_else(|| "not a public key identifier".to_owned())
+    }
+}
+
+/// Fresh pre-state facts. `None` means the read failed or was not attempted,
+/// and it is never turned into `false`; `facts_known` is set only when every
+/// fact is present.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RecoveryFacts {
+    pub(crate) ssss_key_id: Option<SsssKeyId>,
+    pub(crate) backup_exists: Option<bool>,
+    pub(crate) backup_enabled_here: Option<bool>,
+    pub(crate) own_cross_signed: Option<bool>,
+    pub(crate) facts_known: bool,
+}
+
+impl RecoveryFacts {
+    pub(crate) fn new(
+        ssss_key_id: Option<SsssKeyId>,
+        backup_exists: Option<bool>,
+        backup_enabled_here: Option<bool>,
+        own_cross_signed: Option<bool>,
+    ) -> Self {
+        let facts_known = backup_exists.is_some()
+            && backup_enabled_here.is_some()
+            && own_cross_signed.is_some();
+        Self {
+            ssss_key_id,
+            backup_exists,
+            backup_enabled_here,
+            own_cross_signed,
+            facts_known,
+        }
+    }
+
+    pub(crate) fn unknown() -> Self {
+        Self::new(None, None, None, None)
+    }
+
+    fn booleans_known(&self) -> bool {
+        self.backup_exists.is_some()
+            && self.backup_enabled_here.is_some()
+            && self.own_cross_signed.is_some()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SetupRecord {
+    pub(crate) v: u32,
+    pub(crate) action: SetupAction,
+    pub(crate) phase: SetupPhase,
+    pub(crate) attempt: u64,
+    pub(crate) pre: RecoveryFacts,
+    pub(crate) post_key_id: Option<SsssKeyId>,
+    pub(crate) started_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MarkerState {
+    Absent,
+    /// Legacy empty, truncated, malformed or otherwise untrusted: interrupted
+    /// work whose shape this build cannot reconcile.
+    Unknown,
+    Recorded(SetupRecord),
+}
+
+/// Read the marker without trusting it: anything outside the versioned,
+/// allow-listed schema is `Unknown`, never a successful baseline.
+pub(crate) fn read_marker(store: &Path) -> MarkerState {
+    let Some(path) = marker_path(store) else {
+        return MarkerState::Absent;
+    };
+    let Ok(meta) = fs::metadata(&path) else {
+        return MarkerState::Absent;
+    };
+    if !meta.is_file() || meta.len() > MAX_MARKER_BYTES {
+        return MarkerState::Unknown;
+    }
+    let Ok(bytes) = fs::read(&path) else {
+        return MarkerState::Unknown;
+    };
+    let Ok(text) = String::from_utf8(bytes) else {
+        return MarkerState::Unknown;
+    };
+    decode_record(&text).map_or(MarkerState::Unknown, MarkerState::Recorded)
+}
+
+fn decode_record(text: &str) -> Option<SetupRecord> {
+    let record: SetupRecord = serde_json::from_str(text).ok()?;
+    let facts_consistent = !record.pre.facts_known || record.pre.booleans_known();
+    (record.v == MARKER_VERSION && facts_consistent).then_some(record)
+}
+
+fn next_attempt(store: &Path) -> u64 {
+    let previous = match read_marker(store) {
+        MarkerState::Recorded(record) => record.attempt,
+        MarkerState::Absent | MarkerState::Unknown => 0,
+    };
+    NEXT_ATTEMPT
+        .fetch_add(1, Ordering::Relaxed)
+        .max(previous.saturating_add(1))
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis().min(u128::from(u64::MAX)) as u64)
+        .unwrap_or(0)
+}
+
+fn write_record(path: &Path, record: &SetupRecord) -> io::Result<()> {
+    let body = serde_json::to_vec(record)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "marker has no directory"))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "marker has no name"))?;
+    let mut leaf = std::ffi::OsString::from(".");
+    leaf.push(name);
+    leaf.push(format!(
+        ".tmp-{}-{}",
+        std::process::id(),
+        NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+    ));
+    let tmp = parent.join(leaf);
+    // A crash leftover would keep its old mode: OpenOptions::mode applies only
+    // to a file it creates.
+    let _ = fs::remove_file(&tmp);
+    {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp)?;
+        if let Err(err) = file.write_all(&body).and_then(|()| file.sync_all()) {
+            drop(file);
+            let _ = fs::remove_file(&tmp);
+            return Err(err);
+        }
+    }
+    #[cfg(test)]
+    if take_replace_failure() {
+        let _ = fs::remove_file(&tmp);
+        return Err(io::Error::new(
+            io::ErrorKind::Other,
+            "injected replacement failure",
+        ));
+    }
+    if let Err(err) = replace_file(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    sync_parent(path)
+}
+
+#[cfg(not(windows))]
+fn replace_file(tmp: &Path, path: &Path) -> io::Result<()> {
+    fs::rename(tmp, path)
+}
+
+#[cfg(windows)]
+fn replace_file(tmp: &Path, path: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    if !path.exists() {
+        return fs::rename(tmp, path);
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn ReplaceFileW(
+            replaced: *const u16,
+            replacement: *const u16,
+            backup: *const u16,
+            flags: u32,
+            exclude: *mut core::ffi::c_void,
+            reserved: *mut core::ffi::c_void,
+        ) -> i32;
+    }
+
+    const REPLACEFILE_WRITE_THROUGH: u32 = 1;
+    let wide = |value: &Path| -> Vec<u16> {
+        value.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
+    };
+    let target = wide(path);
+    let source = wide(tmp);
+    let replaced = unsafe {
+        ReplaceFileW(
+            target.as_ptr(),
+            source.as_ptr(),
+            std::ptr::null(),
+            REPLACEFILE_WRITE_THROUGH,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if replaced == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn sync_parent(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    if let Some(parent) = path.parent() {
+        fs::File::open(parent)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    static REPLACE_FAILURE: std::cell::Cell<bool> = std::cell::Cell::new(false);
+}
+
+#[cfg(test)]
+fn fail_next_replace() {
+    REPLACE_FAILURE.with(|flag| flag.set(true));
+}
+
+#[cfg(test)]
+fn take_replace_failure() -> bool {
+    REPLACE_FAILURE.with(|flag| flag.replace(false))
+}
+
 pub(crate) struct SetupMarker {
     store: PathBuf,
-    finished: bool,
+    record: SetupRecord,
 }
 
 impl SetupMarker {
-    pub(crate) fn start(store: &Path) -> Self {
-        if let Some(path) = marker_path(store) {
-            let _ = std::fs::write(path, b"");
-        }
+    /// Write the prepared record before any SDK call. `Err` leaves the old
+    /// marker untouched and means the caller must not start a mutation.
+    pub(crate) fn begin(
+        store: &Path,
+        action: SetupAction,
+        pre: RecoveryFacts,
+    ) -> io::Result<Self> {
+        let path = marker_path(store)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no account store"))?;
+        let record = SetupRecord {
+            v: MARKER_VERSION,
+            action,
+            phase: SetupPhase::Prepared,
+            attempt: next_attempt(store),
+            pre,
+            post_key_id: None,
+            started_ms: now_ms(),
+        };
+        write_record(&path, &record)?;
         if let Ok(mut running) = SETUP_IN_FLIGHT.lock() {
             running.insert(store.to_path_buf());
         }
-        Self { store: store.to_path_buf(), finished: false }
+        Ok(Self { store: store.to_path_buf(), record })
     }
 
-    pub(crate) fn finish(mut self) {
-        if let Some(path) = marker_path(&self.store) {
-            let _ = std::fs::remove_file(path);
+    /// Durably record that the SDK call which can create or rotate secrets is
+    /// about to start. `Err` means the caller must not perform it.
+    pub(crate) fn mutation_started(&mut self) -> io::Result<()> {
+        self.advance(SetupPhase::MutationStarted, None)
+    }
+
+    /// Record the returned public key identity, never the secret itself.
+    pub(crate) fn result_known(&mut self, post_key_id: Option<SsssKeyId>) -> io::Result<()> {
+        self.advance(SetupPhase::ResultKnown, post_key_id)
+    }
+
+    pub(crate) fn attempt(&self) -> u64 {
+        self.record.attempt
+    }
+
+    fn advance(&mut self, phase: SetupPhase, post_key_id: Option<SsssKeyId>) -> io::Result<()> {
+        let path = marker_path(&self.store)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no account store"))?;
+        let mut next = self.record.clone();
+        next.phase = phase;
+        if post_key_id.is_some() {
+            next.post_key_id = post_key_id;
         }
-        self.finished = true;
+        write_record(&path, &next)?;
+        self.record = next;
+        Ok(())
     }
 
-    /// Clear the marker only when the action completed. An error can follow a
-    /// committed remote change whose key was never shown, so it stays
-    /// reportable at the next start instead.
-    pub(crate) fn finish_on(self, succeeded: bool) {
-        if succeeded {
+    pub(crate) fn finish(self) {
+        if let MarkerState::Recorded(current) = read_marker(&self.store) {
+            if current.attempt == self.record.attempt {
+                if let Some(path) = marker_path(&self.store) {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+    }
+
+    /// Clear the marker only when the caller can prove no remote change needs
+    /// reconciliation. A minted key is not such proof: the user may never have
+    /// saved it, so the record stays reportable until acknowledgement.
+    pub(crate) fn finish_on(self, clear: bool) {
+        if clear {
             self.finish();
         }
     }
@@ -318,14 +648,14 @@ mod tests {
         let store = dir.as_path();
         let bridge = next_bridge_id();
 
-        SetupMarker::start(store).finish_on(false);
+        start_marker(store).finish_on(false);
         assert!(
             interrupted_setup_to_report(store, bridge, 1),
             "an error after the key is minted must stay reportable"
         );
         acknowledge_interrupted_setup(store);
 
-        SetupMarker::start(store).finish_on(true);
+        start_marker(store).finish_on(true);
         assert!(
             !interrupted_setup_to_report(store, bridge, 2),
             "a completed setup must clear the marker"
@@ -347,7 +677,7 @@ mod tests {
         let first = next_bridge_id();
         assert!(!interrupted_setup_to_report(store, first, 1), "no marker, nothing to report");
 
-        let marker = SetupMarker::start(store);
+        let marker = start_marker(store);
         assert!(!interrupted_setup_to_report(store, first, 1), "still running");
         drop(marker);
         assert!(interrupted_setup_to_report(store, first, 1), "an aborted action is reported");
@@ -359,15 +689,463 @@ mod tests {
         acknowledge_interrupted_setup(store);
         assert!(!interrupted_setup_to_report(store, second, 3), "acknowledged: gone");
 
-        SetupMarker::start(store).finish();
+        start_marker(store).finish();
         assert!(!interrupted_setup_to_report(store, second, 4), "a reported action left nothing");
 
         std::fs::write(store.join(SETUP_MARKER), b"").unwrap();
         assert!(interrupted_setup_to_report(store, second, 5));
         acknowledge_interrupted_setup(store);
 
-        SetupMarker::start(Path::new("")).finish();
+        assert!(SetupMarker::begin(
+            Path::new(""),
+            SetupAction::Enable,
+            RecoveryFacts::unknown()
+        )
+        .is_err());
         assert!(!interrupted_setup_to_report(Path::new(""), second, 6));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn test_store(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "lightning-recovery-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn marker_bytes(store: &Path) -> Vec<u8> {
+        std::fs::read(store.join(SETUP_MARKER)).expect("marker file")
+    }
+
+    fn start_marker(store: &Path) -> SetupMarker {
+        SetupMarker::begin(store, SetupAction::Enable, RecoveryFacts::unknown())
+            .expect("marker written")
+    }
+
+    fn phase_on_disk(store: &Path) -> Option<SetupPhase> {
+        match read_marker(store) {
+            MarkerState::Recorded(record) => Some(record.phase),
+            MarkerState::Absent | MarkerState::Unknown => None,
+        }
+    }
+
+    fn valid_record() -> SetupRecord {
+        SetupRecord {
+            v: MARKER_VERSION,
+            action: SetupAction::Enable,
+            phase: SetupPhase::Prepared,
+            attempt: 1,
+            pre: RecoveryFacts::unknown(),
+            post_key_id: None,
+            started_ms: 0,
+        }
+    }
+
+    #[test]
+    fn a_started_setup_writes_a_versioned_prepared_record() {
+        let store = test_store("versioned");
+        let marker = start_marker(&store);
+        let value: serde_json::Value = serde_json::from_slice(&marker_bytes(&store))
+            .expect("the marker must be a JSON record, not an empty file");
+        assert_eq!(value["v"], 1);
+        assert_eq!(value["action"], "enable");
+        assert_eq!(value["phase"], "prepared");
+        assert!(value["attempt"].as_u64().unwrap() >= 1);
+        assert_eq!(value["pre"]["facts_known"], false);
+        assert_eq!(value["post_key_id"], serde_json::Value::Null);
+        drop(marker);
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_started_setup_writes_the_marker_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let store = test_store("private");
+        let marker = start_marker(&store);
+        let mode = std::fs::metadata(store.join(SETUP_MARKER))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0, "group and others must not read the marker");
+        drop(marker);
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn a_marker_round_trips_the_versioned_record() {
+        let store = test_store("round-trip");
+        let key = SsssKeyId::public("public-key-id").unwrap();
+        let facts = RecoveryFacts::new(Some(key), Some(true), Some(false), Some(true));
+        let marker = SetupMarker::begin(&store, SetupAction::ResetKey, facts.clone()).unwrap();
+        assert!(marker.attempt() >= 1);
+        match read_marker(&store) {
+            MarkerState::Recorded(record) => {
+                assert_eq!(record.v, MARKER_VERSION);
+                assert_eq!(record.action, SetupAction::ResetKey);
+                assert_eq!(record.phase, SetupPhase::Prepared);
+                assert_eq!(record.attempt, marker.attempt());
+                assert_eq!(record.pre, facts);
+                assert!(record.pre.facts_known);
+                assert_eq!(record.post_key_id, None);
+            }
+            other => panic!("expected the record, got {other:?}"),
+        }
+        drop(marker);
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn each_phase_is_on_disk_before_the_next_step() {
+        let store = test_store("phases");
+        let mut marker =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        assert_eq!(phase_on_disk(&store), Some(SetupPhase::Prepared));
+        marker.mutation_started().unwrap();
+        assert_eq!(phase_on_disk(&store), Some(SetupPhase::MutationStarted));
+        let post = SsssKeyId::public("new-public-key-id").unwrap();
+        marker.result_known(Some(post.clone())).unwrap();
+        match read_marker(&store) {
+            MarkerState::Recorded(record) => {
+                assert_eq!(record.phase, SetupPhase::ResultKnown);
+                assert_eq!(record.post_key_id, Some(post));
+                assert_eq!(record.attempt, marker.attempt());
+            }
+            other => panic!("expected the record, got {other:?}"),
+        }
+        marker.finish();
+        assert!(matches!(read_marker(&store), MarkerState::Absent));
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn attempt_ids_increase_across_attempts() {
+        let store = test_store("attempts");
+        let first =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        let first_id = first.attempt();
+        drop(first);
+        let second =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        let second_id = second.attempt();
+        assert!(second_id > first_id);
+        second.finish();
+        let third =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        assert!(third.attempt() > second_id, "a deleted marker does not reset the discriminator");
+        third.finish();
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn legacy_truncated_and_unknown_version_markers_stay_unknown() {
+        let store = test_store("legacy");
+        let path = store.join(SETUP_MARKER);
+        let mut unknown_versions = valid_record();
+        unknown_versions.v = 2;
+        let mut unknown_fields: serde_json::Value =
+            serde_json::to_value(valid_record()).unwrap();
+        unknown_fields
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".to_owned(), true.into());
+        let mut inconsistent: serde_json::Value =
+            serde_json::to_value(valid_record()).unwrap();
+        inconsistent["pre"]["facts_known"] = true.into();
+        let mut bad_key: serde_json::Value =
+            serde_json::to_value(valid_record()).unwrap();
+        bad_key["pre"]["ssss_key_id"] = "has space".into();
+        let cases = [
+            Vec::new(),
+            b"{\"v\":1,".to_vec(),
+            b"not json".to_vec(),
+            serde_json::to_vec(&unknown_versions).unwrap(),
+            serde_json::to_vec(&unknown_fields).unwrap(),
+            serde_json::to_vec(&inconsistent).unwrap(),
+            serde_json::to_vec(&bad_key).unwrap(),
+        ];
+        for body in cases {
+            std::fs::write(&path, &body).unwrap();
+            assert_eq!(
+                read_marker(&store),
+                MarkerState::Unknown,
+                "{}",
+                String::from_utf8_lossy(&body)
+            );
+            assert!(
+                interrupted_setup_to_report(&store, next_bridge_id(), 1),
+                "an untrusted marker is still interrupted work"
+            );
+        }
+
+        let marker =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        assert!(matches!(read_marker(&store), MarkerState::Recorded(_)));
+        marker.finish();
+        assert!(matches!(read_marker(&store), MarkerState::Absent));
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn a_failed_write_refuses_the_attempt_and_leaves_the_old_state_intact() {
+        let store = test_store("write-failure");
+        let path = store.join(SETUP_MARKER);
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("keep"), b"old state").unwrap();
+
+        let refused = SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown());
+        assert!(refused.is_err(), "a marker that cannot be replaced must refuse the attempt");
+        assert!(path.is_dir());
+        assert_eq!(std::fs::read(path.join("keep")).unwrap(), b"old state");
+        assert!(matches!(read_marker(&store), MarkerState::Unknown));
+
+        let missing = store.join("missing-store");
+        assert!(
+            SetupMarker::begin(&missing, SetupAction::Enable, RecoveryFacts::unknown()).is_err()
+        );
+        assert!(!missing.exists());
+
+        let leftovers: Vec<String> = std::fs::read_dir(&store)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name != SETUP_MARKER && name != "missing-store")
+            .collect();
+        assert!(leftovers.is_empty(), "temporary files left behind: {leftovers:?}");
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn a_failed_phase_write_refuses_to_proceed_and_leaves_the_destination_intact() {
+        let store = test_store("phase-failure");
+        let mut marker =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        let path = store.join(SETUP_MARKER);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("keep"), b"old state").unwrap();
+
+        assert!(marker.mutation_started().is_err());
+        assert!(path.is_dir());
+        assert_eq!(std::fs::read(path.join("keep")).unwrap(), b"old state");
+        drop(marker);
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn a_failed_atomic_replacement_keeps_the_previous_marker_bytes() {
+        let store = test_store("replace-failure");
+        let mut marker =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        let before = marker_bytes(&store);
+        fail_next_replace();
+        assert!(marker.mutation_started().is_err());
+        assert_eq!(marker_bytes(&store), before, "the previous marker must survive");
+        assert!(matches!(
+            read_marker(&store),
+            MarkerState::Recorded(record) if record.phase == SetupPhase::Prepared
+        ));
+        let leftovers: Vec<String> = std::fs::read_dir(&store)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name != SETUP_MARKER)
+            .collect();
+        assert!(leftovers.is_empty(), "temporary files left behind: {leftovers:?}");
+        marker.finish();
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn the_marker_schema_cannot_carry_secret_material() {
+        let store = test_store("secret");
+        let secret = "EsT s3cr3t RECOVERY key SENTINEL aBcD";
+        assert!(
+            SsssKeyId::public(secret).is_none(),
+            "a recovery key is not a public key identifier"
+        );
+        let marker = SetupMarker::begin(
+            &store,
+            SetupAction::Enable,
+            RecoveryFacts::new(
+                SsssKeyId::public("public-key-id"),
+                Some(true),
+                Some(true),
+                Some(true),
+            ),
+        )
+        .unwrap();
+        let text = String::from_utf8(marker_bytes(&store)).unwrap();
+        assert!(!text.contains(secret));
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let mut keys: Vec<&str> =
+            value.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            ["action", "attempt", "phase", "post_key_id", "pre", "started_ms", "v"]
+        );
+        let mut pre_keys: Vec<&str> = value["pre"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        pre_keys.sort_unstable();
+        assert_eq!(
+            pre_keys,
+            [
+                "backup_enabled_here",
+                "backup_exists",
+                "facts_known",
+                "own_cross_signed",
+                "ssss_key_id",
+            ]
+        );
+        drop(marker);
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn an_unwritable_marker_refuses_enable_before_any_sdk_write() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use std::ffi::{CStr, CString};
+        use std::time::{Duration, Instant};
+
+        fn take(raw: *mut std::ffi::c_char) -> String {
+            if raw.is_null() {
+                return String::new();
+            }
+            let text = unsafe { CStr::from_ptr(raw) }.to_string_lossy().into_owned();
+            unsafe { crate::mx_rust_free_cstring(raw) };
+            text
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "lightning-recovery-action-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("recovery-setup-pending")).unwrap();
+        let store = CString::new(dir.to_string_lossy().as_bytes()).unwrap();
+        let handle = crate::mx_rust_create(store.as_ptr());
+        assert!(!handle.is_null(), "bridge");
+        let bridge = unsafe { crate::bridge(handle) }.expect("bridge");
+
+        let server = bridge.runtime.block_on(MatrixMockServer::new());
+        let client = bridge.runtime.block_on(async {
+            let client = server
+                .client_builder()
+                .on_builder(|builder| {
+                    builder.with_encryption_settings(crate::encryption_settings())
+                })
+                .build()
+                .await;
+            client.encryption().wait_for_e2ee_initialization_tasks().await;
+            client
+        });
+        *bridge.client.lock().unwrap() = Some(client);
+        std::thread::sleep(Duration::from_millis(200));
+        let before = bridge
+            .runtime
+            .block_on(server.server().received_requests())
+            .unwrap_or_default()
+            .len();
+
+        let action = CString::new("enable").unwrap();
+        let refused = take(unsafe { crate::mx_rust_backup_action(handle, action.as_ptr(), 41) });
+        assert!(refused.is_empty(), "dispatch failed: {refused}");
+
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut result = None;
+        while result.is_none() && Instant::now() < deadline {
+            loop {
+                let text = take(unsafe { crate::mx_rust_poll_event(handle) });
+                if text.is_empty() {
+                    break;
+                }
+                let event: serde_json::Value =
+                    serde_json::from_str(&text).expect("polled event is JSON");
+                if event["type"] == "backup_action_result" && event["op_id"] == 41 {
+                    result = Some(event);
+                    break;
+                }
+            }
+            if result.is_none() {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        let result = result.expect("a refused action must report");
+        assert_eq!(result["ok"], false);
+        assert_eq!(result["category"], "local_storage");
+
+        let requests = bridge
+            .runtime
+            .block_on(server.server().received_requests())
+            .unwrap_or_default();
+        let writes = requests
+            .iter()
+            .skip(before)
+            .filter(|request| {
+                let path = request.url.path();
+                request.method.as_str() != "GET"
+                    && (path.contains("m.secret_storage")
+                        || path.contains("/room_keys/version"))
+            })
+            .count();
+        assert_eq!(writes, 0, "a refused marker write reached the SDK");
+
+        unsafe { crate::mx_rust_destroy(handle) };
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn retirement_while_facts_are_pending_writes_no_marker() {
+        let store = test_store("retire-facts");
+        let events: crate::EventQueueRef =
+            std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+        let timelines = crate::timeline::TimelineRegistry::new(events);
+        let lifecycle = timelines.lifecycle();
+        let facts = async {
+            timelines.advance_lifecycle();
+            RecoveryFacts::unknown()
+        };
+        let start = crate::prepare_recovery_marker(
+            &store,
+            SetupAction::Enable,
+            lifecycle,
+            &timelines,
+            facts,
+        )
+        .await;
+        assert!(matches!(start, crate::MarkerStart::Stale));
+        assert!(matches!(read_marker(&store), MarkerState::Absent));
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn a_successful_key_identity_stays_until_acknowledged() {
+        let store = test_store("success-interrupted");
+        let mut marker =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        marker.mutation_started().unwrap();
+        let post = SsssKeyId::public("new-public-key-id").unwrap();
+        marker.result_known(Some(post.clone())).unwrap();
+        drop(marker);
+
+        match read_marker(&store) {
+            MarkerState::Recorded(record) => {
+                assert_eq!(record.phase, SetupPhase::ResultKnown);
+                assert_eq!(record.post_key_id, Some(post));
+            }
+            other => panic!("expected the result-known record, got {other:?}"),
+        }
+        let bridge = next_bridge_id();
+        assert!(interrupted_setup_to_report(&store, bridge, 1));
+        acknowledge_interrupted_setup(&store);
+        assert!(matches!(read_marker(&store), MarkerState::Absent));
+        assert!(!interrupted_setup_to_report(&store, bridge, 2));
+        let _ = std::fs::remove_dir_all(&store);
     }
 }
