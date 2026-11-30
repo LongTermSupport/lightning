@@ -1824,6 +1824,11 @@ mod cross_signing_server_tests {
     fn an_unwritable_attempt_record_refuses_before_any_sdk_call() {
         let (bridge, dir, server) = start_with_mock("start-refusal");
         std::fs::create_dir(dir.join(ATTEMPT_FILE)).unwrap();
+        let before = bridge
+            .runtime
+            .block_on(server.received_requests())
+            .unwrap_or_default()
+            .len();
         start_cross_signing(
             &bridge,
             ACTION_SETUP_CROSS_SIGNING,
@@ -1836,14 +1841,15 @@ mod cross_signing_server_tests {
         assert_eq!(results.len(), 1, "exactly one result: {results:?}");
         assert_eq!(results[0]["ok"], false);
         assert_eq!(results[0]["category"], "local_storage_unavailable");
-        let requests = bridge
+        let after = bridge
             .runtime
             .block_on(server.received_requests())
-            .unwrap_or_default();
-        assert!(
-            requests.is_empty(),
-            "the refusal must precede every SDK call, saw {}",
-            requests.len()
+            .unwrap_or_default()
+            .len();
+        assert_eq!(
+            after, before,
+            "the refusal must precede every SDK call, saw {} new",
+            after - before
         );
         assert!(dir.join(ATTEMPT_FILE).is_dir(), "the unwritable marker is untouched");
         bridge.runtime.block_on(async move { drop(server) });
@@ -1894,6 +1900,7 @@ mod cross_signing_server_tests {
             .bootstrap_cross_signing(None)
             .await
             .expect("owner identity");
+        let uploads_before = signing_uploads(&server).await;
         let store = test_store("reset-minting-failure");
         let mut job = job_with(CrossSigningKind::Reset);
         job.store_path = store.clone();
@@ -1902,7 +1909,7 @@ mod cross_signing_server_tests {
         let record = attempt_record(&store);
         assert_eq!(record["action"], "reset_key");
         assert_eq!(record["phase"], "mutation_started");
-        assert_eq!(signing_uploads(&server).await, 1);
+        assert_eq!(signing_uploads(&server).await, uploads_before + 1);
         drop(job);
         let bridge = crate::recovery::next_bridge_id();
         assert!(crate::recovery::interrupted_setup_to_report(&store, bridge, 1));
@@ -1910,21 +1917,41 @@ mod cross_signing_server_tests {
         let _ = std::fs::remove_dir_all(&store);
     }
 
-    #[tokio::test]
-    async fn a_completed_setup_records_its_result_and_clears_the_attempt() {
-        let server = MatrixMockServer::new().await;
-        let (owner, _victim) = two_sessions(&server).await;
-        let store = test_store("setup-success");
+    #[test]
+    fn a_completed_setup_records_its_result_and_clears_the_attempt() {
+        let dir = test_store("setup-success");
+        let bridge = RustClient::new(dir.clone()).expect("bridge");
+        let (server, client) = bridge.runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            server.mock_crypto_endpoints_preset().await;
+            let client = server.client_builder().build().await;
+            (server, client)
+        });
+        *bridge.client.lock().unwrap() = Some(client.clone());
+        let store = dir.clone();
         let mut job = job_with(CrossSigningKind::Setup);
         job.store_path = store.clone();
-        let drive = drive_cross_signing(&owner, &mut job, None, &no_approval()).await;
-        assert!(matches!(drive, Drive::Done(_)), "setup must complete");
+        let lifecycle = bridge.timelines.lifecycle();
+        let events = Arc::clone(&bridge.events);
+        let timelines = Arc::clone(&bridge.timelines);
+        let pending_slot = Arc::clone(&bridge.uia_pending);
+        bridge.runtime.block_on(run_cross_signing_pass(
+            client,
+            job,
+            None,
+            95,
+            lifecycle,
+            events,
+            timelines,
+            pending_slot,
+        ));
         assert!(
             !store.join(ATTEMPT_FILE).exists(),
             "a delivered result must not leave an interrupted notice"
         );
-        assert!(signing_uploads(&server).await >= 1);
-        let _ = std::fs::remove_dir_all(&store);
+        assert!(bridge.runtime.block_on(signing_uploads(&server)) >= 1);
+        bridge.runtime.block_on(async move { drop(server) });
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
