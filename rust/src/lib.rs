@@ -3599,6 +3599,37 @@ async fn own_session_cross_signed(client: &Client) -> bool {
         .is_some_and(|device| device.is_cross_signed_by_owner())
 }
 
+const RECOVERY_FACTS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+async fn current_ssss_key_id(client: &Client) -> Option<recovery::SsssKeyId> {
+    client
+        .encryption()
+        .secret_storage()
+        .fetch_default_key_id()
+        .await
+        .ok()
+        .flatten()
+        .and_then(|content| content.deserialize().ok())
+        .and_then(|content| recovery::SsssKeyId::public(&content.key_id))
+}
+
+async fn collect_recovery_facts(client: &Client) -> recovery::RecoveryFacts {
+    let facts = tokio::time::timeout(RECOVERY_FACTS_TIMEOUT, async {
+        let key_id = current_ssss_key_id(client).await;
+        let backup_exists = client.encryption().backups().exists_on_server().await.ok();
+        let backup_enabled_here = client.encryption().backups().are_enabled().await;
+        let own_cross_signed = own_session_cross_signed(client).await;
+        recovery::RecoveryFacts::new(
+            key_id,
+            backup_exists,
+            Some(backup_enabled_here),
+            Some(own_cross_signed),
+        )
+    })
+    .await;
+    facts.unwrap_or_else(|_| recovery::RecoveryFacts::unknown())
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn mx_rust_acknowledge_interrupted_setup(ptr: *mut c_void) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -5646,9 +5677,49 @@ pub unsafe extern "C" fn mx_rust_backup_action(
         let lifecycle = bridge.timelines.lifecycle();
         let timelines = Arc::clone(&bridge.timelines);
         let store_path = bridge.store_path.clone();
-        let mints_key = matches!(action.as_str(), "enable" | "reset_key");
+        let marker_action = match action.as_str() {
+            "enable" => Some(recovery::SetupAction::Enable),
+            "reset_key" => Some(recovery::SetupAction::ResetKey),
+            _ => None,
+        };
         bridge.spawn_reported_action("backup_action", async move {
-            let marker = mints_key.then(|| recovery::SetupMarker::start(&store_path));
+            let mut marker = match marker_action {
+                Some(kind) => {
+                    let pre = collect_recovery_facts(&client).await;
+                    match recovery::SetupMarker::begin(&store_path, kind, pre) {
+                        Ok(marker) => Some(marker),
+                        Err(_) => {
+                            if timelines.lifecycle_current(lifecycle) {
+                                enqueue(
+                                    &events,
+                                    json!({
+                                        "type": "backup_action_result", "op_id": op_id,
+                                        "lifecycle": lifecycle, "action": action,
+                                        "ok": false, "category": "local_storage",
+                                    }),
+                                );
+                            }
+                            return;
+                        }
+                    }
+                }
+                None => None,
+            };
+            if let Some(marker) = marker.as_mut() {
+                if marker.mutation_started().is_err() {
+                    if timelines.lifecycle_current(lifecycle) {
+                        enqueue(
+                            &events,
+                            json!({
+                                "type": "backup_action_result", "op_id": op_id,
+                                "lifecycle": lifecycle, "action": action,
+                                "ok": false, "category": "local_storage",
+                            }),
+                        );
+                    }
+                    return;
+                }
+            }
             let encryption = client.encryption();
             let recovery = encryption.recovery();
             let backups = encryption.backups();
@@ -5685,6 +5756,16 @@ pub unsafe extern "C" fn mx_rust_backup_action(
             };
             if !timelines.lifecycle_current(lifecycle) {
                 return;
+            }
+            if let Some(marker) = marker.as_mut() {
+                let post = tokio::time::timeout(
+                    RECOVERY_FACTS_TIMEOUT,
+                    current_ssss_key_id(&client),
+                )
+                .await
+                .ok()
+                .flatten();
+                let _ = marker.result_known(post);
             }
             if let Some(marker) = marker {
                 marker.finish_on(result.is_ok() || before_change);
