@@ -4099,7 +4099,9 @@ void SfuCallController::onMediaKeySent(quint64 op, bool ok,
         }
         if (delivered <= 0)
             return;
-        bool currentDelivery = false;
+        // A send with no per-device record has no instance to invalidate, so
+        // the backend's delivered count is the only evidence there is.
+        bool currentDelivery = send.devices.isEmpty();
         bool reachesKeyInUse = false;
         for (const QString &device : send.devices) {
             if (missed.contains(device) || !currentInstance(device))
