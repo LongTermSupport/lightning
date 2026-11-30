@@ -62,6 +62,10 @@ public:
 
     Q_INVOKABLE void refresh(const QString &roomId);
     Q_INVOKABLE void refreshFromServer(const QString &roomId);
+    /// Milliseconds until refreshFromServer() would issue a read again; 0
+    /// when it can be called now. Lets a deferred caller coalesce instead of
+    /// queueing a poked duplicate.
+    qint64 serverReadCooldownRemainingMs(const QString &roomId) const;
     Q_INVOKABLE void discover(const QString &roomId);
 
     Q_INVOKABLE int participantCount(const QString &roomId) const;
@@ -173,6 +177,7 @@ private:
     void scheduleExpiryReread();
     bool expiryReadDue(const QString &roomId, qint64 expiresAtMs,
                        qint64 nowMs) const;
+    qint64 serverReadCooldownFor(const QString &roomId) const;
     bool transportReachableFor(const QString &roomId) const;
 
     QPointer<MatrixClient> m_client;
