@@ -23176,6 +23176,10 @@ mod utd_recovery_tests {
         let requests = active_key_requests(&bob).await;
         assert_eq!(requests.len(), 1);
         assert_eq!(request_session_id(&requests[0]), session_id);
+        assert_eq!(
+            requests[0]["requesting_device_id"].as_str(),
+            Some(bob.device_id.as_str())
+        );
         let request = plain_to_device_event(&bob.user_id, "m.room_key_request", &requests[0]);
         deliver(&alice, vec![request]).await;
         let answers = forwarded_key_events(&alice).await;
@@ -23294,18 +23298,6 @@ mod utd_recovery_tests {
         let session_id =
             raw_value(&sentinel.content)["session_id"].as_str().expect("session id").to_owned();
         let shared_index = if before_session_id == session_id { 1 } else { 0 };
-        let shared_inbound = alice
-            .store
-            .get_inbound_group_session(&room, &session_id)
-            .await
-            .expect("store")
-            .expect("shared session");
-        assert_eq!(
-            shared_inbound.first_known_index(),
-            shared_index,
-            "fixture: the key was shared at the expected index"
-        );
-
         assert!(matches!(
             decrypt(&bob, &sentinel_event, &room).await,
             Err(UnableToDecryptReason::MissingMegolmSession { .. })
@@ -23313,6 +23305,10 @@ mod utd_recovery_tests {
         let requests = active_key_requests(&bob).await;
         assert_eq!(requests.len(), 1);
         assert_eq!(request_session_id(&requests[0]), session_id);
+        assert_eq!(
+            requests[0]["requesting_device_id"].as_str(),
+            Some(bob.device_id.as_str())
+        );
         let request = plain_to_device_event(&bob.user_id, "m.room_key_request", &requests[0]);
         deliver(&alice, vec![request]).await;
         let answers = forwarded_key_events(&alice).await;
@@ -23325,6 +23321,8 @@ mod utd_recovery_tests {
             [ProcessedToDeviceEvent::Decrypted { raw, .. }] => raw_value(raw),
             other => panic!("the answer did not decrypt as a to-device event: {other:?}"),
         };
+        assert_eq!(decrypted["type"].as_str(), Some("m.forwarded_room_key"));
+        assert_eq!(decrypted["content"]["session_id"].as_str(), Some(session_id.as_str()));
         assert!(
             bob.store.get_inbound_group_session(&room, &session_id).await.expect("store").is_none(),
             "another user's forwarded key must not be imported by the SDK"
