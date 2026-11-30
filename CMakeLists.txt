@@ -8918,9 +8918,9 @@ if(BUILD_TESTING AND LIGHTNING_ENABLE_LOCAL_AI)
         endif()
         string(APPEND _lai_snapshot "TARGET ${_lai_target}\n")
         string(APPEND _lai_snapshot
-            "LINK $<TARGET_GENEX_EVAL:${_lai_target},$<TARGET_PROPERTY:${_lai_target},LINK_LIBRARIES>>\n")
+            "LINK $<JOIN:$<TARGET_GENEX_EVAL:${_lai_target},$<TARGET_PROPERTY:${_lai_target},LINK_LIBRARIES>>,\nLINK >\n")
         string(APPEND _lai_snapshot
-            "IFACE $<TARGET_GENEX_EVAL:${_lai_target},$<TARGET_PROPERTY:${_lai_target},INTERFACE_LINK_LIBRARIES>>\n")
+            "IFACE $<JOIN:$<TARGET_GENEX_EVAL:${_lai_target},$<TARGET_PROPERTY:${_lai_target},INTERFACE_LINK_LIBRARIES>>,\nIFACE >\n")
     endforeach()
     if(NOT _lai_snapshot)
         message(FATAL_ERROR "could not resolve the GUI target's link inputs")

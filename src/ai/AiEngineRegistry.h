@@ -69,6 +69,7 @@ private:
     void runtimeDestroyed(const QString &engineId, quint64 serial);
     void settlePending(const QString &engineId);
     void clearHelloConnections(const QString &engineId);
+    void discardPublishedAnswer(const QString &engineId);
 
     AiRuntimeFactory *m_factory = nullptr;
     QMap<QString, EngineInfo> m_engines;

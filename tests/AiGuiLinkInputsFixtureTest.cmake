@@ -32,8 +32,9 @@ if(_check EQUAL 0)
     message(FATAL_ERROR
         "the link-input check ignored a generator-wrapped helper:\n${_check_output}")
 endif()
-string(FIND "${_check_output}${_check_error}" "whisper" _position)
+string(FIND "${_check_output}${_check_error}"
+    "the GUI target links an inference library: whisper" _position)
 if(_position EQUAL -1)
     message(FATAL_ERROR
-        "the link-input check did not report the inference library:\n${_check_output}${_check_error}")
+        "the link-input check did not report whisper itself:\n${_check_output}${_check_error}")
 endif()

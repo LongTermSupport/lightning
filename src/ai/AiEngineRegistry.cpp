@@ -180,6 +180,8 @@ void AiEngineRegistry::ensureHello(const QString &engineId,
             callback(cached.answer);
         return;
     }
+    if (cached.helloDone)
+        discardPublishedAnswer(engineId);
 
     m_pending[engineId].append(std::move(callback));
     if (m_inFlight.value(engineId).serial != 0)
@@ -194,6 +196,23 @@ void AiEngineRegistry::clearHelloConnections(const QString &engineId)
         QObject::disconnect(connection);
     if (const QMetaObject::Connection connection = m_runtimeConnections.take(engineId))
         QObject::disconnect(connection);
+}
+
+void AiEngineRegistry::discardPublishedAnswer(const QString &engineId)
+{
+    m_cache.remove(engineId);
+    auto it = m_engines.find(engineId);
+    if (it == m_engines.end())
+        return;
+    const bool published = it->installed || !it->version.isEmpty()
+        || !it->capabilities.isEmpty() || !it->modelFormats.isEmpty();
+    if (!published)
+        return;
+    it->installed = false;
+    it->version.clear();
+    it->capabilities.clear();
+    it->modelFormats.clear();
+    emit enginesChanged();
 }
 
 void AiEngineRegistry::settlePending(const QString &engineId)
@@ -272,6 +291,7 @@ void AiEngineRegistry::finishHello(const QString &engineId, quint64 serial,
     const QFileInfo file(it->path);
     if (inFlight.path != it->path || inFlight.size != file.size()
         || inFlight.modified != file.lastModified()) {
+        discardPublishedAnswer(engineId);
         startHello(engineId, inFlight.retried);
         return;
     }

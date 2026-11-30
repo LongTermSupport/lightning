@@ -183,6 +183,7 @@ private Q_SLOTS:
     void helloWithAForeignCapabilityIsRefused();
     void transientHelloFailureIsRetriedOnTheSameExecutable();
     void helloFromASupersededRequestIsIgnored();
+    void replacedExecutableDropsItsPublishedAnswer();
 };
 
 void AiEngineRegistryTest::cleanup()
@@ -756,6 +757,57 @@ void AiEngineRegistryTest::helloFromASupersededRequestIsIgnored()
     QCOMPARE(secondCallbacks, 2);
     QCOMPARE(runtime.helloCalls, 2);
     QCOMPARE(registry.spawnCountForTest(), 2);
+}
+
+void AiEngineRegistryTest::replacedExecutableDropsItsPublishedAnswer()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("lightning-ai-foo"));
+    QVERIFY(writeFile(path, QByteArrayLiteral("first")));
+
+    AiRegistryFakeRuntime runtime;
+    runtime.autoHello = false;
+    AiRegistryFakeFactory factory;
+    factory.sequence = {&runtime};
+    AiEngineRegistry registry(&factory);
+    registry.setSearchDirectoriesForTest({directory.path()});
+    registry.refresh();
+
+    EngineInfo first;
+    registry.ensureHello(QStringLiteral("foo"),
+                         [&](const EngineInfo &info) { first = info; });
+    runtime.completeHello(QStringLiteral("1.0"));
+    QCOMPARE(first.version, QStringLiteral("1.0"));
+    QCOMPARE(registry.engines(Capability::Transcription).size(), 1);
+
+    QVERIFY(writeFile(path, QByteArrayLiteral("second-executable")));
+    runtime.version = QStringLiteral("2.0");
+
+    int callbacks = 0;
+    EngineInfo answer;
+    registry.ensureHello(QStringLiteral("foo"), [&](const EngineInfo &info) {
+        ++callbacks;
+        answer = info;
+    });
+
+    QVERIFY(registry.engines(Capability::Transcription).isEmpty());
+    QVERIFY(registry.engine(QStringLiteral("foo"))->version.isEmpty());
+    QVERIFY(registry.engine(QStringLiteral("foo"))->capabilities.isEmpty());
+    QCOMPARE(callbacks, 0);
+    QCOMPARE(runtime.helloCalls, 2);
+
+    runtime.failHello();
+    QCOMPARE(callbacks, 0);
+    QCOMPARE(runtime.helloCalls, 3);
+
+    runtime.failHello();
+    QCOMPARE(callbacks, 1);
+    QVERIFY(answer.version.isEmpty());
+    QVERIFY(answer.capabilities.isEmpty());
+    QVERIFY(registry.engines(Capability::Transcription).isEmpty());
+    QVERIFY(registry.engine(QStringLiteral("foo"))->version.isEmpty());
+    QVERIFY(registry.engine(QStringLiteral("foo"))->capabilities.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(AiEngineRegistryTest)
