@@ -11168,8 +11168,10 @@ mod thread_list_tally_tests {
 #[cfg(test)]
 mod poll_queue_tests {
     use super::{ActiveTimeline, TimelineRegistry};
+    use matrix_sdk::deserialized_responses::TimelineEvent;
     use matrix_sdk::ruma::room_id;
-    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk::ruma::serde::Raw;
+    use matrix_sdk::test_utils::mocks::{MatrixMockServer, RoomRelationsResponseTemplate};
     use matrix_sdk_ui::timeline::TimelineBuilder;
     use serde_json::Value;
     use std::collections::{HashMap, VecDeque};
@@ -11247,10 +11249,6 @@ mod poll_queue_tests {
 
     #[test]
     fn a_poll_close_state_is_read_from_the_room_without_an_open_timeline() {
-        use matrix_sdk::deserialized_responses::TimelineEvent;
-        use matrix_sdk::ruma::serde::Raw;
-        use matrix_sdk::test_utils::mocks::RoomRelationsResponseTemplate;
-
         fn start(redacted: bool) -> Value {
             let mut event = json!({
                 "type": "org.matrix.msc3381.poll.start",
