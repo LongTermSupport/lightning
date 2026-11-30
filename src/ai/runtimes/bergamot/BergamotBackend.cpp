@@ -447,7 +447,7 @@ JobResult BergamotBackend::run(Capability capability,
                                const QJsonObject &params,
                                const QJsonObject &payloadInfo,
                                const QByteArray &payload,
-                               const RunContext &context)
+                               const runtime::RunContext &context)
 {
     Q_UNUSED(payloadInfo);
     auto fail = [capability](ErrorCode error) {

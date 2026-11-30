@@ -28,7 +28,7 @@ public:
     void unload() override;
     JobResult run(Capability capability, const QJsonObject &params,
                   const QJsonObject &payloadInfo, const QByteArray &payload,
-                  const RunContext &context) override;
+                  const runtime::RunContext &context) override;
 
 private:
     struct PairInfo
