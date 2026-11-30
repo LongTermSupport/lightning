@@ -888,6 +888,16 @@ impl CompletionGuard {
         }
         self.0.ledger.settle(self.0.key, self.0.family, terminal)
     }
+
+    /// A typed family event is the outward success payload, so the ledger
+    /// record is released instead of becoming an undelivered generic terminal.
+    pub(crate) fn finish_typed(&self) -> Settlement {
+        let settlement = self.finish(Terminal::Succeeded);
+        if settlement == Settlement::Won {
+            let _ = self.0.ledger.take_terminal(&self.0.key);
+        }
+        settlement
+    }
 }
 
 impl Drop for GuardInner {
@@ -1113,6 +1123,17 @@ mod tests {
         );
         assert_eq!(ledger.state(&reused), Some(State::Pending));
         assert_eq!(reused_guard.finish(Terminal::Cancelled), Settlement::Won);
+    }
+
+    #[test]
+    fn correlated_spawn_typed_success_releases_its_slot_without_a_generic_terminal() {
+        let ledger = ledger(2);
+        let key = OperationKey::new(1, 1, 10);
+        let guard = admit(&ledger, key, Family::Generic);
+        assert_eq!(guard.finish_typed(), Settlement::Won);
+        assert_eq!(ledger.state(&key), None);
+        assert_eq!(ledger.reserved(), 0);
+        assert!(ledger.poll_terminal().is_none());
     }
 
     #[test]
