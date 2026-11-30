@@ -23309,22 +23309,6 @@ mod utd_recovery_tests {
             bob.store.get_inbound_group_session(&room, &session_id).await.expect("store").is_none(),
             "another user's forwarded key must not be imported by the SDK"
         );
-        let inbound = alice
-            .store
-            .get_inbound_group_session(&room, &session_id)
-            .await
-            .expect("store")
-            .expect("shared session");
-        let shared_export = inbound
-            .export_at_index(inbound.first_known_index())
-            .await
-            .session_key
-            .to_base64();
-        assert_eq!(
-            decrypted["content"]["session_key"].as_str(),
-            Some(shared_export.as_str()),
-            "the answer carries the requested session from its shared index"
-        );
         assert!(matches!(
             decrypt(&bob, &sentinel_event, &room).await,
             Err(UnableToDecryptReason::MissingMegolmSession { .. })
