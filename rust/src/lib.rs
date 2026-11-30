@@ -3666,6 +3666,34 @@ where
     }
 }
 
+/// Confirm the current public SSSS key before writing the saved-key record.
+/// `None` means the account lifecycle retired while the facts were pending.
+pub(crate) async fn confirm_and_acknowledge_key<F>(
+    store: &Path,
+    expected: &recovery::SsssKeyId,
+    lifecycle: u64,
+    timelines: &timeline::TimelineRegistry,
+    attempt_at_dispatch: Option<u64>,
+    current: F,
+) -> Option<recovery::AckOutcome>
+where
+    F: std::future::Future<Output = Option<recovery::SsssKeyId>>,
+{
+    let current = tokio::time::timeout(RECOVERY_FACTS_TIMEOUT, current)
+        .await
+        .ok()
+        .flatten();
+    if !timelines.lifecycle_current(lifecycle) {
+        return None;
+    }
+    Some(recovery::record_key_acknowledgement(
+        store,
+        expected,
+        current.as_ref(),
+        attempt_at_dispatch,
+    ))
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn mx_rust_acknowledge_interrupted_setup(ptr: *mut c_void) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -3673,6 +3701,59 @@ pub unsafe extern "C" fn mx_rust_acknowledge_interrupted_setup(ptr: *mut c_void)
             recovery::acknowledge_interrupted_setup(&bridge.store_path);
         }
     }));
+}
+
+/// Acknowledge the saved recovery key bound to the public SSSS key ID the user
+/// was shown. A changed key, unavailable facts, a newer setup attempt or a
+/// failed write leaves the record unacknowledged. Answers on the poll queue as
+/// `backup_action_result {op_id, lifecycle, action:"ack_recovery_key", ok, category}`.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_ack_recovery_key(
+    ptr: *mut c_void,
+    key_id: *const c_char,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let key_id = unsafe { cstr_arg(key_id) }?;
+        let expected = recovery::SsssKeyId::public(&key_id)
+            .ok_or_else(|| "not a public secret-storage key identifier".to_owned())?;
+        let Some(client) = bridge.client.lock().ok().and_then(|guard| guard.clone()) else {
+            return Err("Rust SDK session is not logged in.".to_owned());
+        };
+        let events = Arc::clone(&bridge.events);
+        let timelines = Arc::clone(&bridge.timelines);
+        let lifecycle = timelines.lifecycle();
+        let store_path = bridge.store_path.clone();
+        let attempt = match recovery::read_marker(&store_path) {
+            recovery::MarkerState::Recorded(record) => Some(record.attempt),
+            recovery::MarkerState::Absent | recovery::MarkerState::Unknown => None,
+        };
+        bridge.spawn_reported_action("ack_recovery_key", async move {
+            let Some(outcome) = confirm_and_acknowledge_key(
+                &store_path,
+                &expected,
+                lifecycle,
+                &timelines,
+                attempt,
+                current_ssss_key_id(&client),
+            )
+            .await
+            else {
+                return;
+            };
+            let mut event = json!({
+                "type": "backup_action_result", "op_id": op_id,
+                "lifecycle": lifecycle, "action": "ack_recovery_key",
+                "ok": outcome.recorded(),
+            });
+            if !outcome.recorded() {
+                event["category"] = json!(outcome.category());
+            }
+            enqueue(&events, event);
+        });
+        Ok(String::new())
+    })
 }
 
 fn verification_sas_confirmed_event(flow_id: &str) -> serde_json::Value {
