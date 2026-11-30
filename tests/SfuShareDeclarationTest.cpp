@@ -893,6 +893,67 @@ private slots:
                                            "SID: %1").arg(log)));
     }
 
+    void aDeniedCameraSwitchKeepsTheMicSending()
+    {
+        if (!SfuMediaEngine::firstMissingElement(
+                 {QByteArrayLiteral("vp8enc"), QByteArrayLiteral("rtpvp8pay"),
+                  QByteArrayLiteral("rtpvp8depay"),
+                  QByteArrayLiteral("vp8dec")})
+                 .isEmpty())
+            QSKIP("no VP8 encode/decode chain");
+
+        SfuMediaEngine sender;
+        SfuMediaEngine receiver;
+        sender.setTestSourceMode(true);
+        receiver.setTestSourceMode(true);
+        sender.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=white"));
+        QString failure;
+        wireLoopback(sender, receiver, this, &failure);
+        const auto stop = qScopeGuard([&] {
+            sender.stop();
+            receiver.stop();
+        });
+        sender.start();
+        receiver.start();
+
+        DeclaringClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        call.setMediaEngine(&sender);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        sender.publishAudio(QStringLiteral("audio"));
+        call.setCameraOn(true);
+        QTRY_COMPARE_WITH_TIMEOUT(client.cameras.size(), 1, 10000);
+
+        sender.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=black"));
+        sender.setPreferredDevices(
+            {QString(), QStringLiteral("Camera B"), false}, {}, {});
+        QTRY_COMPARE_WITH_TIMEOUT(client.cameras.size(), 2, 10000);
+        const QString denied = client.cameras.last();
+        QVERIFY(QMetaObject::invokeMethod(
+            &call, "onEnginePublishFailed", Qt::DirectConnection,
+            Q_ARG(QString, denied), Q_ARG(QString, QStringLiteral("not_allowed"))));
+        QVERIFY(!call.cameraOn());
+
+        QTRY_VERIFY_WITH_TIMEOUT(
+            receiver.receiveBinForTest(QStringLiteral("audio")) != nullptr,
+            15000);
+        std::atomic<int> audio{0};
+        countBuffersAt(firstSinkOf(receiver.receiveBinForTest(
+                           QStringLiteral("audio"))),
+                       &audio);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            audio.load() > 5,
+            qPrintable(QStringLiteral("the microphone stopped after the "
+                                      "denied switch: %1 buffers, failure=%2")
+                           .arg(audio.load())
+                           .arg(failure)),
+            15000);
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
+    }
+
     void aLiveCameraSwitchReachesTheFarEnd()
     {
         if (!SfuMediaEngine::firstMissingElement(
