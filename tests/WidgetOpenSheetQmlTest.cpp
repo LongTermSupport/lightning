@@ -565,6 +565,7 @@ private Q_SLOTS:
             h.widgets.disclosureText(QStringLiteral("connection"));
         QTRY_VERIFY2(h.contentTexts().join(QLatin1Char('|')).contains(disclosure),
                      qPrintable(h.contentTexts().join(QLatin1Char('|'))));
+        QVERIFY(h.ticket().isEmpty());
 
         QQuickItem *open = h.item(QStringLiteral("widgetSheetOpen"));
         QQuickItem *review = h.item(QStringLiteral("widgetSheetReview"));
@@ -605,6 +606,7 @@ private Q_SLOTS:
         QQuickItem *review = h.item(QStringLiteral("widgetSheetReview"));
         QVERIFY(review);
         QVERIFY(review->isVisible());
+        QVERIFY(h.ticket().isEmpty());
 
         // Another room carrying the same widget state key must not inherit the
         // preview; a stale review must expose no confirm control.
@@ -653,6 +655,100 @@ private Q_SLOTS:
         QCOMPARE(h.notice(), stale);
     }
 
+    void aChangedToARefusedAddressShowsTheReasonAndNeverOpens()
+    {
+        SheetHarness h;
+        QVERIFY(h.build());
+        QVERIFY(h.rows({widget(QStringLiteral("w1"),
+                               QStringLiteral("https://meet.example.org/first"))},
+                       1));
+        QVERIFY(h.openRow(0));
+        QTRY_VERIFY(h.sheet->property("visible").toBool());
+
+        QVERIFY(h.rows({widget(QStringLiteral("w1"), QString(),
+                               QStringLiteral("Standup"),
+                               QStringLiteral("not_a_url"))},
+                       1));
+        QVERIFY(QMetaObject::invokeMethod(h.sheet, "submitOpen"));
+        settle();
+        QCOMPARE(h.opens, 0);
+        QVERIFY(h.ticket().isEmpty());
+        QQuickItem *refusal = h.item(QStringLiteral("widgetSheetRefusal"));
+        QVERIFY(refusal);
+        QTRY_VERIFY(refusal->isVisible());
+        QCOMPARE(refusal->property("text").toString(),
+                 h.widgets.refusalText(QStringLiteral("not_a_url")));
+
+        QQuickItem *review = h.item(QStringLiteral("widgetSheetReview"));
+        QQuickItem *open = h.item(QStringLiteral("widgetSheetOpen"));
+        QVERIFY(review);
+        QVERIFY(open);
+        QVERIFY(!review->isVisible());
+        QVERIFY(!open->isVisible());
+
+        // No hidden control may turn the refused replacement into an open.
+        QVERIFY(QMetaObject::invokeMethod(h.sheet, "submitOpen"));
+        settle();
+        if (review->isVisible())
+            h.click(QStringLiteral("widgetSheetReview"));
+        settle();
+        if (open->isVisible())
+            h.click(QStringLiteral("widgetSheetOpen"));
+        settle();
+        QCOMPARE(h.opens, 0);
+        QVERIFY(refusal->isVisible());
+        QCOMPARE(refusal->property("text").toString(),
+                 h.widgets.refusalText(QStringLiteral("not_a_url")));
+    }
+
+    void aChangedToAnUnsupportedWrapperShowsTheReasonAndNeverOpens()
+    {
+        SheetHarness h;
+        QVERIFY(h.build());
+        QVERIFY(h.rows({widget(QStringLiteral("w1"),
+                               QStringLiteral("https://meet.example.org/first"))},
+                       1));
+        QVERIFY(h.openRow(0));
+        QTRY_VERIFY(h.sheet->property("visible").toBool());
+
+        const QString reason = QStringLiteral("jitsi_wrapper_unsupported");
+        QVERIFY(h.rows({widget(
+                           QStringLiteral("w1"),
+                           QStringLiteral("https://element.example/widgets/jitsi.html"
+                                          "#conferenceId=room"),
+                           QStringLiteral("Element call"), reason)},
+                       1));
+        QVERIFY(QMetaObject::invokeMethod(h.sheet, "submitOpen"));
+        settle();
+        QCOMPARE(h.opens, 0);
+        QVERIFY(h.ticket().isEmpty());
+        QQuickItem *refusal = h.item(QStringLiteral("widgetSheetRefusal"));
+        QVERIFY(refusal);
+        QTRY_VERIFY(refusal->isVisible());
+        QCOMPARE(refusal->property("text").toString(),
+                 h.widgets.refusalText(reason));
+
+        QQuickItem *review = h.item(QStringLiteral("widgetSheetReview"));
+        QQuickItem *open = h.item(QStringLiteral("widgetSheetOpen"));
+        QVERIFY(review);
+        QVERIFY(open);
+        QVERIFY(!review->isVisible());
+        QVERIFY(!open->isVisible());
+
+        QVERIFY(QMetaObject::invokeMethod(h.sheet, "submitOpen"));
+        settle();
+        if (review->isVisible())
+            h.click(QStringLiteral("widgetSheetReview"));
+        settle();
+        if (open->isVisible())
+            h.click(QStringLiteral("widgetSheetOpen"));
+        settle();
+        QCOMPARE(h.opens, 0);
+        QVERIFY(refusal->isVisible());
+        QCOMPARE(refusal->property("text").toString(),
+                 h.widgets.refusalText(reason));
+    }
+
     void aRoomSwitchShowsAStaleNoticeAndOpensNothing()
     {
         SheetHarness h;
@@ -684,6 +780,8 @@ private Q_SLOTS:
 
         QVERIFY(h.click(QStringLiteral("widgetSheetOpen")));
         QCOMPARE(h.opens, 1);
+        QCOMPARE(h.opened.value(0),
+                 QStringLiteral("https://meet.example.org/standup"));
         QTRY_COMPARE(h.notice(), h.widgets.openOutcomeText(
                                     QStringLiteral("launch_failed")));
         QVERIFY(h.sheet->property("visible").toBool());

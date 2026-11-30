@@ -69,15 +69,15 @@ Dialog {
         }
         root.notice = app.widgets.openOutcomeText(outcome)
         if (outcome === "changed") {
-            var preview = app.widgets.reprepareOpen()
-            if (!preview || !preview.ticket) {
+            var preview = app.widgets.previewOpen()
+            if (!preview || Object.keys(preview).length === 0) {
                 root.ticket = ""
                 root.notice = app.widgets.openOutcomeText("stale")
                 root.close()
                 return
             }
             root.review(preview)
-            root.reviewing = true
+            root.reviewing = preview.openable === true
             return
         }
         root.ticket = ""
@@ -85,7 +85,7 @@ Dialog {
 
     function reviewChanged() {
         var next = app.widgets.reprepareOpen()
-        if (!next || !next.ticket) {
+        if (!next || Object.keys(next).length === 0) {
             root.ticket = ""
             root.notice = app.widgets.openOutcomeText("stale")
             root.close()
@@ -93,7 +93,8 @@ Dialog {
         }
         root.review(next)
         root.reviewing = false
-        root.notice = ""
+        if (root.ticket.length > 0)
+            root.notice = ""
     }
 
     contentItem: ColumnLayout {
