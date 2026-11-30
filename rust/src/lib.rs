@@ -17149,7 +17149,7 @@ mod tests {
                 &queue,
                 Some(&media),
                 Some(&personal),
-                serde_json::json!({ "type": "done", "op_id": op }),
+                serde_json::json!({ "kind": "done", "op_id": op }),
             );
         }
         assert_eq!(queue.lock().unwrap().len(), super::COMMAND_QUEUE_CAP);
@@ -17159,7 +17159,7 @@ mod tests {
                 &queue,
                 Some(&media),
                 Some(&personal),
-                serde_json::json!({ "type": "progress", "op_id": op }),
+                serde_json::json!({ "kind": "progress", "op_id": op }),
             );
         }
         assert!(queue.lock().unwrap().len() <= super::COMMAND_QUEUE_CAP);
@@ -17170,7 +17170,7 @@ mod tests {
             let Some(event) = event else { break };
             super::release_consumed_terminal(&queue, &event);
             let value: serde_json::Value = serde_json::from_str(&event).unwrap();
-            if value["type"] == "done" {
+            if value["kind"] == "done" {
                 *seen.entry(value["op_id"].as_u64().unwrap()).or_default() += 1;
             }
         }

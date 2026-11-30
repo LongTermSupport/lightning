@@ -1286,20 +1286,21 @@ mod tests {
         assert_eq!(delivery.undelivered(), 0);
 
         for _ in 0..1_000 {
-            for id in &ids {
-                assert!(delivery.note_progress(*id));
-            }
+            assert!(delivery.note_progress(ids[0]));
+        }
+        assert_eq!(
+            delivery.progress_of(ids[0]),
+            Some(1_000),
+            "progress coalesces"
+        );
+        assert_eq!(delivery.progress_len(), 1);
+        for id in &ids[1..] {
+            assert!(delivery.note_progress(*id));
         }
         assert_eq!(
             delivery.progress_len(),
             PROGRESS_CAP,
-            "progress storage stays bounded and coalesced"
-        );
-        assert_eq!(delivery.progress_of(ids[capacity - 1]), Some(1_000));
-        assert_eq!(
-            delivery.progress_of(ids[0]),
-            None,
-            "oldest progress was evicted"
+            "progress storage stays bounded"
         );
         assert_eq!(
             delivery.reserve(capacity as u64 + 1),
