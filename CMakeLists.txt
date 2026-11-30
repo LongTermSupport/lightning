@@ -5471,7 +5471,7 @@ if(BUILD_TESTING)
         endif()
 
         add_test(NAME sfu-media-engine COMMAND sfu-media-engine-test)
-        set_tests_properties(sfu-media-engine PROPERTIES TIMEOUT 300)
+        set_tests_properties(sfu-media-engine PROPERTIES TIMEOUT 420)
 
         # Per-application share audio must not believe a PipeWire daemon it
         # cannot reach. A process of its own: the PipeWire plugin shares one

@@ -1085,6 +1085,8 @@ private:
         bool givenUp = false;
         bool rearmOnGiveUp = false;
         bool rearmed = false;
+        bool captionTapChange = false;
+        bool captionRetried = false;
     };
     QHash<GstPad *, ReceiveBin> m_receiveBins;
     /// Retire the receive bins fed by these transceivers, except the one on
@@ -1115,7 +1117,8 @@ private:
                              const QString &trackKey, const QString &mediaKind,
                              GstElement **binOut, QString *why,
                              const QString &pulseClientName = QString(),
-                             const QString &videoCodec = QString());
+                             const QString &videoCodec = QString(),
+                             std::optional<bool> captionTap = std::nullopt);
     /// The other half: start the bin and link it. May block on the device;
     /// touches no engine state.
     static bool startReceiveChain(GstPad *srcPad, GstElement *bin,
@@ -1130,7 +1133,9 @@ private:
         std::make_shared<std::atomic<bool>>(true);
     std::atomic<int> m_receiveSinkEpoch{0};
     void scheduleReceiveRebuild(GstPad *pad, quint64 generation);
-    void rebuildReceiveBin(GstPad *pad, quint64 generation);
+    void rebuildReceiveBin(GstPad *pad, quint64 generation,
+                           bool captionTapChange = false,
+                           bool suppressCaptionTap = false);
     static void runRebuildJob(GstElement *pipeline, void *data);
     static constexpr int kMaxReceiveRebuilds = 5;
     void rearmReceiveChains();

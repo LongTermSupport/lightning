@@ -10344,7 +10344,9 @@ void SfuMediaEngine::runRebuildJob(GstElement *, void *data)
     });
 }
 
-void SfuMediaEngine::rebuildReceiveBin(GstPad *pad, quint64 generation)
+void SfuMediaEngine::rebuildReceiveBin(GstPad *pad, quint64 generation,
+                                       bool captionTapChange,
+                                       bool suppressCaptionTap)
 {
     if (!m_active || generation != m_generation.load()
         || !m_subscriber.pipeline)
@@ -10353,12 +10355,16 @@ void SfuMediaEngine::rebuildReceiveBin(GstPad *pad, quint64 generation)
     {
         QMutexLocker lock(&m_receiveBinMutex);
         auto it = m_receiveBins.find(pad);
-        if (it == m_receiveBins.end() || it->isolateProbe == 0
-            || it->rebuilding)
+        if (it == m_receiveBins.end() || it->rebuilding
+            || (it->isolateProbe == 0 && !captionTapChange))
             return;
+        it->captionTapChange = captionTapChange;
+        if (suppressCaptionTap)
+            it->captionRetried = true;
         it->rebuilding = true;
         it->givenUp = false;
-        it->rebuilds += 1;
+        if (!captionTapChange)
+            it->rebuilds += 1;
         it->lastRebuildMs = QDateTime::currentMSecsSinceEpoch();
         it->recoveredMs = 0;
         entry = it.value();
@@ -10427,9 +10433,12 @@ void SfuMediaEngine::rebuildReceiveBin(GstPad *pad, quint64 generation)
     }
     GstElement *bin = nullptr;
     QString why;
+    std::optional<bool> tapOverride;
+    if (suppressCaptionTap)
+        tapOverride = false;
     if (!prepareReceiveChain(m_subscriber.pipeline, entry.streamId,
                              entry.trackKey, entry.kind, &bin, &why,
-                             clientName)) {
+                             clientName, QString(), tapOverride)) {
         if (bin)
             stopDetachedBinAsync(bin);
         finishReceiveRebuild(pad, generation, nullptr, false, why, level,
@@ -10501,13 +10510,22 @@ void SfuMediaEngine::finishReceiveRebuild(GstPad *pad, quint64 generation,
             it->rearmed = false;
             it->rearmOnGiveUp = false;
             it->givenUp = false;
+            it->captionTapChange = false;
+            it->captionRetried = false;
         }
     }
     if (!ok) {
         qCWarning(lcSfuMedia) << "receive chain rebuild" << entry.rebuilds
                               << "for stream=" << entry.streamId
                               << "failed:" << why;
-        scheduleReceiveRebuild(pad, generation);
+        if (entry.captionTapChange && !entry.captionRetried) {
+            qCWarning(lcSfuMedia)
+                << "the caption tap rebuild failed; retrying this track "
+                   "without it so playback survives";
+            rebuildReceiveBin(pad, generation, true, true);
+        } else if (entry.isolateProbe != 0) {
+            scheduleReceiveRebuild(pad, generation);
+        }
         return;
     }
     if (entry.kind == QLatin1String("audio"))
@@ -10709,14 +10727,22 @@ void SfuMediaEngine::rebuildAudioBinsForCaptionTap()
     QList<GstPad *> pads;
     {
         QMutexLocker lock(&m_receiveBinMutex);
-        for (auto it = m_receiveBins.cbegin(); it != m_receiveBins.cend(); ++it) {
-            if (it->kind == QLatin1String("audio") && it->bin
-                && it->isolateProbe == 0 && !it->rebuilding)
-                pads.append(it.key());
+        for (auto it = m_receiveBins.begin(); it != m_receiveBins.end(); ++it) {
+            if (it->kind != QLatin1String("audio") || !it->bin
+                || it->isolateProbe != 0 || it->rebuilding)
+                continue;
+            // Drop while the chain is swapped, as isolateFailedReceiveBin
+            // does: a healthy pad is still streaming.
+            it->isolateProbe = gst_pad_add_probe(
+                it.key(),
+                static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_BUFFER
+                                             | GST_PAD_PROBE_TYPE_BUFFER_LIST),
+                dropRetiredPadProbe, nullptr, nullptr);
+            pads.append(it.key());
         }
     }
     for (GstPad *pad : std::as_const(pads))
-        rebuildReceiveBin(pad, generation);
+        rebuildReceiveBin(pad, generation, true);
 }
 
 void SfuMediaEngine::attachCaptionTap(GstElement *bin, const QString &trackKey)
@@ -10945,7 +10971,8 @@ bool SfuMediaEngine::prepareReceiveChain(GstElement *pipeline,
                                          const QString &mediaKind,
                                          GstElement **binOut, QString *why,
                                          const QString &pulseClientName,
-                                         const QString &videoCodec)
+                                         const QString &videoCodec,
+                                         std::optional<bool> captionTap)
 {
     *binOut = nullptr;
     const bool video = mediaKind == QLatin1String("video");
@@ -10966,11 +10993,12 @@ bool SfuMediaEngine::prepareReceiveChain(GstElement *pipeline,
     const bool echoTap = !video && m_echoCancel.load()
         && calls::noise::webrtcDspAvailable()
         && calls::noise::EchoReference::available();
-    const bool captionTap = !video && captionTapActive();
+    const bool tapBranch = !video
+        && captionTap.value_or(captionTapActive());
     QString buildError;
     GstElement *bin =
         buildReceiveBin(video, volumeName, testSourceMode(), &buildError,
-                        client, speakerPtr, videoCodec, captionTap);
+                        client, speakerPtr, videoCodec, tapBranch);
     if (!bin) {
         *why = QStringLiteral("could not be BUILT: %1").arg(buildError);
         return false;
