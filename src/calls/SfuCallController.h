@@ -732,7 +732,7 @@ private:
     static QString keyTargetDevice(const KeyTarget &target);
     static QString mediaKeyRingName(const QString &userId,
                                     const QString &deviceId);
-    void noteParticipantIdentities();
+    void noteParticipantIdentities(bool reconcileDepartures = true);
     void applyRaisedHand(const QString &reactionEventId,
                          const QString &identity);
     void applyCallReaction(const QString &identity, const QString &emoji);

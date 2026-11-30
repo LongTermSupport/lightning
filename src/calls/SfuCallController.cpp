@@ -3445,7 +3445,9 @@ void SfuCallController::onMediaKeyReceived(const QString &roomId,
             }
         }
     }
-    noteParticipantIdentities();
+    // Its own arrival pass must not retire a ring whose membership or SFU row
+    // may still be in flight.
+    noteParticipantIdentities(false);
 #else
     Q_UNUSED(sender);
     Q_UNUSED(claimedDeviceId);
@@ -3957,13 +3959,14 @@ void SfuCallController::clearIdentityReconciliationState()
     m_inboundRingGraceDeadlineMs = -1;
 }
 
-void SfuCallController::noteParticipantIdentities()
+void SfuCallController::noteParticipantIdentities(bool reconcileDepartures)
 {
 #ifdef HAVE_LIGHTNING_WEBRTC
     if (m_engine.isNull() || !m_rtc)
         return;
     rememberSfuIdentityBindings();
-    pruneDepartedInboundRings();
+    if (reconcileDepartures)
+        pruneDepartedInboundRings();
     QVariantList allRows;
     for (const QVariantMap &row : std::as_const(m_publisherParticipants))
         allRows.append(row);
@@ -4095,6 +4098,8 @@ void SfuCallController::noteParticipantIdentities()
     if (!qEnvironmentVariableIsEmpty("LIGHTNING_CALL_TRACE"))
         qCInfo(lcSfuCall) << "media key rings keyed=" << m_inboundRingKeys.size()
                           << "parked=" << m_parkedKeys.size();
+#else
+    Q_UNUSED(reconcileDepartures);
 #endif
 }
 
