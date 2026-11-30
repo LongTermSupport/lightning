@@ -31,6 +31,8 @@ class PendingOpsTest : public QObject
     }
 
 private Q_SLOTS:
+    void init() { m_now = 0; }
+
     void settledBeforeDeadlineNeverTimesOut()
     {
         pending::PendingTracker tracker = makeTracker();
