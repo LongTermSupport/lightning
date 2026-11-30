@@ -7975,7 +7975,10 @@ mod tests {
         )
         .await
         .expect("a 200 with no usable transport is still an answer");
-        assert!(answer.transports.is_empty());
+        assert!(
+            service_urls(&answer).is_empty(),
+            "an unusable endpoint entry must never be advertised"
+        );
         assert!(requested(&server, STABLE_PATH));
         assert!(requested(&server, WELL_KNOWN_PATH));
     }
@@ -8264,13 +8267,13 @@ mod tests {
             std::time::Duration::from_secs(2),
         )
         .await
-        .expect("the endpoint answer is accepted");
+        .expect("the well-known answer is accepted");
         assert!(requested(&server, STABLE_PATH));
+        assert_eq!(service_urls(&answer), vec!["https://legacy.example.org"]);
         assert!(
-            service_urls(&answer).is_empty(),
-            "a private focus URL must never be advertised"
+            requested(&server, WELL_KNOWN_PATH),
+            "private literals are unusable and fall back to the well-known"
         );
-        assert!(!requested(&server, WELL_KNOWN_PATH));
     }
 
     #[test]
