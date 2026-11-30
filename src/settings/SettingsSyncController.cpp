@@ -43,6 +43,8 @@ QString reasonText(const QString &code)
         return QObject::tr("not a value this version knows");
     if (code == QLatin1String("needs_custom_theme"))
         return QObject::tr("needs a custom theme the file does not contain");
+    if (code == QLatin1String("privacy"))
+        return QObject::tr("stays on this device; an import cannot change it");
     return QObject::tr("not valid");
 }
 
@@ -254,6 +256,8 @@ void SettingsSyncController::resetForAccount()
     m_removal = Removal::None;
     m_removalAttempts = 0;
     m_rereadWanted = false;
+    m_undoSettings.clear();
+    m_undoShortcuts.clear();
     m_started = false;
     m_enabled = false;
     m_switchKnown = false;
@@ -724,6 +728,173 @@ QString SettingsSyncController::labelFor(const QString &name) const
     return out;
 }
 
+QString SettingsSyncController::profileKey(const QString &name) const
+{
+    return QStringLiteral("deviceProfiles/")
+        + QString::fromLatin1(QUrl::toPercentEncoding(name));
+}
+
+QStringList SettingsSyncController::deviceProfiles() const
+{
+    static const QString prefix = QStringLiteral("deviceProfiles/");
+    QStringList names;
+    for (const QString &key : m_store.allKeys()) {
+        if (key.startsWith(prefix))
+            names.append(QUrl::fromPercentEncoding(
+                key.mid(prefix.size()).toUtf8()));
+    }
+    names.sort();
+    names.removeDuplicates();
+    return names;
+}
+
+bool SettingsSyncController::loadDeviceProfile(const QString &name,
+                                               QVariantMap *values,
+                                               QStringList *ignored,
+                                               QString *error) const
+{
+    if (!isProfileNameValid(name)) {
+        if (error)
+            *error = tr("Choose a profile name of up to 48 characters, without slashes.");
+        return false;
+    }
+    const QByteArray bytes = m_store.value(profileKey(name)).toByteArray();
+    if (bytes.isEmpty()) {
+        if (error)
+            *error = tr("That device profile no longer exists.");
+        return false;
+    }
+    QJsonParseError parseError;
+    const QJsonDocument doc = QJsonDocument::fromJson(bytes, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+        if (error)
+            *error = tr("That device profile could not be read.");
+        return false;
+    }
+    const QJsonObject root = doc.object();
+    if (root.value(QStringLiteral("version")).toInt(0) != 1
+        || !root.value(QStringLiteral("settings")).isObject()) {
+        if (error)
+            *error = tr("That device profile was made by a newer Lightning.");
+        return false;
+    }
+    const QJsonObject stored = root.value(QStringLiteral("settings")).toObject();
+    QVariantMap raw;
+    for (auto it = stored.constBegin(); it != stored.constEnd(); ++it)
+        raw.insert(it.key(), it.value().toVariant());
+    *values = sanitizeDeviceProfile(raw, ignored);
+    return true;
+}
+
+QString SettingsSyncController::saveDeviceProfile(const QString &name)
+{
+    if (!m_settings)
+        return tr("Settings are not available.");
+    if (!isProfileNameValid(name))
+        return tr("Choose a profile name of up to 48 characters, without slashes.");
+
+    const QVariantMap values =
+        sanitizeDeviceProfile(readSettings(m_settings.data(), Export));
+    QJsonObject settings;
+    for (auto it = values.constBegin(); it != values.constEnd(); ++it)
+        settings.insert(it.key(), QJsonValue::fromVariant(it.value()));
+    QJsonObject root;
+    root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("name"), name);
+    root.insert(QStringLiteral("settings"), settings);
+    m_store.setValue(profileKey(name),
+                     QJsonDocument(root).toJson(QJsonDocument::Compact));
+    Q_EMIT changed();
+    return {};
+}
+
+bool SettingsSyncController::deleteDeviceProfile(const QString &name)
+{
+    if (!isProfileNameValid(name) || !m_store.contains(profileKey(name)))
+        return false;
+    m_store.remove(profileKey(name));
+    Q_EMIT changed();
+    return true;
+}
+
+QVariantMap SettingsSyncController::previewDeviceProfile(const QString &name)
+{
+    QVariantMap out;
+    out.insert(QStringLiteral("ok"), false);
+    if (!m_settings) {
+        out.insert(QStringLiteral("error"), tr("Settings are not available."));
+        return out;
+    }
+    QVariantMap values;
+    QStringList ignored;
+    QString error;
+    if (!loadDeviceProfile(name, &values, &ignored, &error)) {
+        out.insert(QStringLiteral("error"), error);
+        return out;
+    }
+
+    const QVariantMap current = readSettings(m_settings.data(), Export);
+    QVariantList changes;
+    for (const Change &c : diff(current, values)) {
+        QVariantMap row;
+        row.insert(QStringLiteral("name"), c.name);
+        row.insert(QStringLiteral("label"), labelFor(c.name));
+        row.insert(QStringLiteral("group"), c.group);
+        row.insert(QStringLiteral("from"), c.from);
+        row.insert(QStringLiteral("to"), c.to);
+        row.insert(QStringLiteral("fromText"), enumText(c.name, c.from));
+        row.insert(QStringLiteral("toText"), enumText(c.name, c.to));
+        row.insert(QStringLiteral("scope"), scopeFor(c.name));
+        row.insert(QStringLiteral("restart"), restartRequirement(c.name));
+        changes.append(row);
+    }
+    QVariantList unsupported;
+    for (const QString &name : ignored) {
+        QVariantMap row;
+        row.insert(QStringLiteral("key"), name.left(64));
+        row.insert(QStringLiteral("label"), labelFor(name.left(64)));
+        unsupported.append(row);
+    }
+    out.insert(QStringLiteral("ok"), true);
+    out.insert(QStringLiteral("name"), name);
+    out.insert(QStringLiteral("changes"), changes);
+    out.insert(QStringLiteral("unsupported"), unsupported);
+    return out;
+}
+
+QVariantMap SettingsSyncController::applyDeviceProfile(const QString &name)
+{
+    QVariantMap out;
+    out.insert(QStringLiteral("ok"), false);
+    if (!m_settings) {
+        out.insert(QStringLiteral("error"), tr("Settings are not available."));
+        return out;
+    }
+    QVariantMap values;
+    QString error;
+    if (!loadDeviceProfile(name, &values, nullptr, &error)) {
+        out.insert(QStringLiteral("error"), error);
+        return out;
+    }
+    const QVariantMap before = readSettings(m_settings.data(), Export);
+    const int changedCount = int(diff(before, values).size());
+
+    m_applying = true;
+    const QStringList failed = writeSettings(m_settings.data(), values);
+    if (!failed.isEmpty()) {
+        writeSettings(m_settings.data(), before);
+        m_applying = false;
+        out.insert(QStringLiteral("error"),
+                   tr("Could not apply %1. Nothing was changed.").arg(labelFor(failed.first())));
+        return out;
+    }
+    m_applying = false;
+    onLocalTouched();
+    out.insert(QStringLiteral("ok"), true);
+    out.insert(QStringLiteral("applied"), changedCount);
+    return out;
+}
+
 QString SettingsSyncController::exportSettings(const QUrl &file)
 {
     if (!m_settings)
@@ -796,18 +967,29 @@ QVariantMap SettingsSyncController::previewImport(const QUrl &file)
         parsed.doc.settings.remove(QStringLiteral("theme"));
         parsed.rejected.insert(QStringLiteral("theme"), QStringLiteral("needs_custom_theme"));
     }
+    for (auto it = parsed.doc.settings.begin(); it != parsed.doc.settings.end();) {
+        if (isPrivacyRestriction(it.key())) {
+            parsed.rejected.insert(it.key(), QStringLiteral("privacy"));
+            it = parsed.doc.settings.erase(it);
+        } else {
+            ++it;
+        }
+    }
 
     const QVariantMap current = readSettings(m_settings.data(), Export);
     QVariantList changes;
     for (const Change &c : diff(current, parsed.doc.settings)) {
         QVariantMap row;
         row.insert(QStringLiteral("name"), c.name);
+        row.insert(QStringLiteral("restarts"), c.name == QLatin1String("interfaceZoom"));
         row.insert(QStringLiteral("label"), labelFor(c.name));
         row.insert(QStringLiteral("group"), c.group);
         row.insert(QStringLiteral("from"), c.from);
         row.insert(QStringLiteral("to"), c.to);
         row.insert(QStringLiteral("fromText"), enumText(c.name, c.from));
         row.insert(QStringLiteral("toText"), enumText(c.name, c.to));
+        row.insert(QStringLiteral("scope"), scopeFor(c.name));
+        row.insert(QStringLiteral("restart"), restartRequirement(c.name));
         changes.append(row);
     }
     QVariantList rejected;
@@ -818,13 +1000,25 @@ QVariantMap SettingsSyncController::previewImport(const QUrl &file)
         rejected.append(row);
     }
     int shortcutChanges = 0;
+    QVariantList shortcutConflicts;
     if (m_shortcuts) {
         QSet<QString> known;
         for (int row = 0; row < m_shortcuts->rowCount(); ++row)
             known.insert(m_shortcuts->data(m_shortcuts->index(row), ShortcutRegistry::IdRole).toString());
         for (auto it = parsed.doc.shortcuts.constBegin(); it != parsed.doc.shortcuts.constEnd(); ++it) {
-            if (known.contains(it.key()) && m_shortcuts->sequenceFor(it.key()) != it.value())
-                ++shortcutChanges;
+            if (!known.contains(it.key()) || m_shortcuts->sequenceFor(it.key()) == it.value())
+                continue;
+            ++shortcutChanges;
+            const QString problem = m_shortcuts->validationError(it.key(), it.value());
+            if (!problem.isEmpty()) {
+                QVariantMap row;
+                row.insert(QStringLiteral("id"), it.key());
+                row.insert(QStringLiteral("label"),
+                           m_shortcuts->descriptionFor(it.key()));
+                row.insert(QStringLiteral("sequence"), it.value());
+                row.insert(QStringLiteral("reason"), problem);
+                shortcutConflicts.append(row);
+            }
         }
     }
     int themesNew = 0;
@@ -845,8 +1039,17 @@ QVariantMap SettingsSyncController::previewImport(const QUrl &file)
     out.insert(QStringLiteral("newerVersion"), parsed.newerVersion);
     out.insert(QStringLiteral("changes"), changes);
     out.insert(QStringLiteral("rejected"), rejected);
+    QVariantList unsupported;
+    for (const QString &name : parsed.unknown) {
+        QVariantMap row;
+        row.insert(QStringLiteral("key"), name);
+        row.insert(QStringLiteral("label"), labelFor(name));
+        unsupported.append(row);
+    }
     out.insert(QStringLiteral("unknownCount"), int(parsed.unknown.size()));
+    out.insert(QStringLiteral("unsupported"), unsupported);
     out.insert(QStringLiteral("shortcutChanges"), shortcutChanges);
+    out.insert(QStringLiteral("shortcutConflicts"), shortcutConflicts);
     out.insert(QStringLiteral("shortcutsRejected"), int(parsed.shortcutsRejected.size()));
     out.insert(QStringLiteral("themesNew"), themesNew);
     out.insert(QStringLiteral("activeThemeDropped"),
@@ -902,7 +1105,11 @@ QVariantMap SettingsSyncController::applyImport()
         }
     }
 
-    const int changedCount = int(diff(before, parsed.doc.settings).size());
+    const QList<Change> appliedChanges = diff(before, parsed.doc.settings);
+    const int changedCount = int(appliedChanges.size());
+    QVariantMap undoSettings;
+    for (const Change &c : appliedChanges)
+        undoSettings.insert(c.name, c.from);
 
     m_applying = true;
     const QStringList failed = writeSettings(m_settings.data(), parsed.doc.settings);
@@ -923,19 +1130,55 @@ QVariantMap SettingsSyncController::applyImport()
         m_themes->setActiveThemeId(idForIndex.at(parsed.doc.activeTheme));
 
     int shortcutsSkipped = 0;
+    QMap<QString, QString> undoShortcuts;
     if (m_shortcuts) {
         for (auto it = parsed.doc.shortcuts.constBegin(); it != parsed.doc.shortcuts.constEnd(); ++it) {
-            if (m_shortcuts->sequenceFor(it.key()) == it.value())
+            const QString previous = m_shortcuts->sequenceFor(it.key());
+            if (previous == it.value())
                 continue;
-            if (!m_shortcuts->setBinding(it.key(), it.value()).isEmpty())
+            if (!m_shortcuts->setBinding(it.key(), it.value()).isEmpty()) {
                 ++shortcutsSkipped;
+                continue;
+            }
+            undoShortcuts.insert(it.key(), previous);
         }
     }
+
+    m_undoSettings = undoSettings;
+    m_undoShortcuts = undoShortcuts;
 
     out.insert(QStringLiteral("ok"), true);
     out.insert(QStringLiteral("applied"), changedCount);
     out.insert(QStringLiteral("shortcutsSkipped"), shortcutsSkipped);
     out.insert(QStringLiteral("themesAdded"), themesAdded);
     onLocalTouched();
+    Q_EMIT changed();
     return out;
+}
+
+bool SettingsSyncController::undoLastImport()
+{
+    if (m_undoSettings.isEmpty() && m_undoShortcuts.isEmpty())
+        return false;
+    if (m_settings && !m_undoSettings.isEmpty()) {
+        m_applying = true;
+        const QStringList failed = writeSettings(m_settings.data(), m_undoSettings);
+        m_applying = false;
+        if (!failed.isEmpty())
+            return false;
+    }
+    if (m_shortcuts) {
+        for (auto it = m_undoShortcuts.constBegin(); it != m_undoShortcuts.constEnd(); ++it) {
+            if (m_shortcuts->sequenceFor(it.key()) == it.value())
+                continue;
+            if (!m_shortcuts->setBinding(it.key(), it.value()).isEmpty())
+                return false;
+        }
+    }
+    // Cleared only after the writes succeeded, so a failed undo can be retried.
+    m_undoSettings.clear();
+    m_undoShortcuts.clear();
+    onLocalTouched();
+    Q_EMIT changed();
+    return true;
 }

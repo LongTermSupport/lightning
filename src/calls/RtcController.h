@@ -82,6 +82,11 @@ public:
     Q_INVOKABLE QVariantList participantFaces(const QString &roomId,
                                               int max = -1) const;
 
+    /// Live memberships of this account on its other devices, each an explicit
+    /// protocol-qualified member instance rather than a display name.
+    Q_INVOKABLE QVariantList ownOtherDeviceCandidates(
+        const QString &roomId) const;
+
     QString mediaKeyTargetsJson(const QString &roomId) const;
 
     QString sessionFocusFor(const QString &roomId) const;
@@ -116,10 +121,6 @@ public:
     void setRoomEncrypted(const QString &roomId, bool encrypted);
     QString rtcIdentityFor(const QString &roomId, const QString &userId,
                            const QString &deviceId) const;
-    /// Whether the snapshot lists this user/device at all, even when its
-    /// identity metadata is missing (so absence cannot be concluded).
-    bool hasMembershipDevice(const QString &roomId, const QString &userId,
-                             const QString &deviceId) const;
 
     QVariantMap participantForIdentity(const QString &roomId,
                                       const QString &identity) const;
@@ -136,6 +137,12 @@ public:
     using EncryptionResolver =
         std::function<RoomEncryption(const QString &roomId)>;
     void setEncryptionResolver(EncryptionResolver resolver);
+
+    using DeviceTrustResolver =
+        std::function<bool(const QString &userId, const QString &deviceId)>;
+    /// Cross-signing eligibility for one of this account's devices. Unset or
+    /// negative lists the candidate but never marks it Move-eligible.
+    void setDeviceTrustResolver(DeviceTrustResolver resolver);
 
     /// Whether this room's media must be encrypted. Unknown fails closed to
     /// true, so the failure mode is a refused call, never a cleartext one.
@@ -170,6 +177,7 @@ private:
     void scheduleExpiryReread();
     bool expiryReadDue(const QString &roomId, qint64 expiresAtMs,
                        qint64 nowMs) const;
+    qint64 serverReadCooldownFor(const QString &roomId) const;
     bool transportReachableFor(const QString &roomId) const;
 
     QPointer<MatrixClient> m_client;
@@ -231,6 +239,7 @@ private:
     // the irreversibility guard covers every room seen encrypted.
     mutable QHash<QString, RoomEncryption> m_encryptedRooms;
     EncryptionResolver m_encryptionResolver;
+    DeviceTrustResolver m_deviceTrustResolver;
     QHash<QString, bool> m_canPublishMembership;
     QSet<QString> m_permissionStale;
     QHash<QString, qint64> m_membershipRefusedAtMs;

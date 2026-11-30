@@ -46,6 +46,18 @@ public:
     void setNegotiationTimeoutForTest(int ms) { m_negotiationTimeoutMs = ms; }
     void failVideoReceiveForTest();
     void failCameraForTest();
+    quintptr mediaTokenForTest() const
+    { return reinterpret_cast<quintptr>(m_session.webrtc); }
+    void reportConnectionStateForTest(quintptr token, int state)
+    { handleConnectionState(token, state); }
+    void reportStatsForTest(quintptr token, quint64 inboundAudio,
+                            quint64 inboundAudioBytes, qint64 inboundLost,
+                            quint64 outboundAudio, quint64 inboundOther,
+                            int iceState)
+    {
+        handleStats(token, inboundAudio, inboundAudioBytes, inboundLost,
+                    outboundAudio, inboundOther, iceState);
+    }
     unsigned int microphoneRtpMtuForTest() const;
     int receivedAudioPacketsForTest() const
     { return m_receivedAudioPackets.load(); }
@@ -126,6 +138,7 @@ public:
                           const QString &sdp) override;
     QString localStreamId() const override { return m_session.streamId; }
     void attachVideoSink(bool self, QObject *sink) override;
+    void requestTransportHealth(const QString &callId) override;
     void close(const QString &callId) override;
 Q_SIGNALS:
     void cameraAccessNeeded(const QString &callId);
@@ -231,6 +244,7 @@ private:
                                    const QString &candidate);
     Q_SLOT void handleGatheringComplete(quintptr token);
     Q_SLOT void handleConnectionState(quintptr token, int state);
+    void reportTransportHealth(quintptr token, int state);
     Q_SLOT void handleCameraLost(quintptr token, const QString &category);
     Q_SLOT void handleFailure(quintptr token, const QString &category);
     bool tokenMatchesLiveSession(quintptr token) const;
@@ -261,6 +275,9 @@ private:
     std::atomic<int> m_micSwaps{0};
     std::shared_ptr<std::atomic<int>> m_speakerSwaps =
         std::make_shared<std::atomic<int>>(0);
+    // A late failure from a replaced output must not report as the current one.
+    std::shared_ptr<std::atomic<quint64>> m_audioDeviceGeneration =
+        std::make_shared<std::atomic<quint64>>(0);
     std::atomic<quint64> m_decodedBuffers{0};
     std::atomic<int> m_receivedVideoPackets{0};
     std::atomic<int> m_decodedVideoFrames{0};

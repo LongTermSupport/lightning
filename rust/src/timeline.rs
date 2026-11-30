@@ -640,6 +640,10 @@ pub struct TimelineRegistry {
     threads_in_live: AtomicBool,
     unthreaded_receipts: AtomicBool,
     stable_poll_tallies: Mutex<HashMap<String, crate::stablepoll::Tally>>,
+    /// Thread roots whose hidden-reply answer must be re-read because a shown
+    /// reply just reached an open thread panel.
+    hidden_reply_refresh: Mutex<Vec<(String, String)>>,
+    hidden_reply_notify: tokio::sync::Notify,
 }
 
 #[derive(Clone, Copy)]
@@ -700,7 +704,29 @@ impl TimelineRegistry {
             threads_in_live: AtomicBool::new(false),
             unthreaded_receipts: AtomicBool::new(false),
             stable_poll_tallies: Mutex::new(HashMap::new()),
+            hidden_reply_refresh: Mutex::new(Vec::new()),
+            hidden_reply_notify: tokio::sync::Notify::new(),
         }
+    }
+
+    fn request_hidden_reply_refresh(&self, room_id: &str, root: &str) {
+        if let Ok(mut pending) = self.hidden_reply_refresh.lock() {
+            if !pending.iter().any(|(room, id)| room == room_id && id == root) {
+                pending.push((room_id.to_owned(), root.to_owned()));
+            }
+        }
+        self.hidden_reply_notify.notify_one();
+    }
+
+    fn take_hidden_reply_refresh(&self, room_id: &str) -> Vec<String> {
+        let Ok(mut pending) = self.hidden_reply_refresh.lock() else {
+            return Vec::new();
+        };
+        let (mine, rest) = std::mem::take(&mut *pending)
+            .into_iter()
+            .partition(|(room, _)| room == room_id);
+        *pending = rest;
+        mine.into_iter().map(|(_, root)| root).collect()
     }
 
     pub fn set_threads_in_live(&self, on: bool) {
@@ -1023,6 +1049,9 @@ impl TimelineRegistry {
         self.close_thread();
         self.close_context();
         self.close_thread_list();
+        if let Ok(mut pending) = self.hidden_reply_refresh.lock() {
+            pending.clear();
+        }
         let room_gen = self.room_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let lifecycle = self.lifecycle_gen.load(Ordering::SeqCst);
         self.retire_media(&client);
@@ -2013,6 +2042,9 @@ impl TimelineRegistry {
         self.room_gen.fetch_add(1, Ordering::SeqCst);
         self.thread_gen.fetch_add(1, Ordering::SeqCst);
         self.clear_stable_poll_tallies();
+        if let Ok(mut pending) = self.hidden_reply_refresh.lock() {
+            pending.clear();
+        }
     }
 
     fn clear_stable_poll_tallies(&self) {
@@ -3444,6 +3476,20 @@ send queue owes nothing for them: {in_flight:?}"
                     enqueue(&events, value);
                 }
             }
+            _ = registry.hidden_reply_notify.notified() => {
+                if !registry.is_current(room_gen, lifecycle) {
+                    break;
+                }
+                for root in registry.take_hidden_reply_refresh(&room_id) {
+                    let Some((index, item)) = tail.find_event(&root) else { continue };
+                    let repaint = VectorDiff::Set { index, value: item };
+                    let mut value = diff_to_json(
+                        &room_id, room_gen, lifecycle, &repaint, &own_user, &registry,
+                    );
+                    annotate_room_gone(&room, &mut value).await;
+                    enqueue(&events, value);
+                }
+            }
             polls = stable_polls.next_update(), if stable_polls.watching() => {
                 if !registry.is_current(room_gen, lifecycle) {
                     break;
@@ -3694,6 +3740,11 @@ async fn open_thread_task(
             "items": snapshot,
         }),
     );
+    if shows_thread_reply(items.iter(), &root_event_id)
+        && forget_hidden_thread_replies(&root_event_id)
+    {
+        registry.request_hidden_reply_refresh(&room_id, &root_event_id);
+    }
 
     let poll_view = StablePollRepaint {
         room: &room, registry: &registry, events: &events, room_id: &room_id,
@@ -3732,12 +3783,14 @@ async fn open_thread_task(
                 let mut cleared = false;
                 let mut removed = false;
                 let mut polls_seen = Vec::new();
+                let mut shows_reply = false;
                 for diff in diffs {
                     cleared |= matches!(diff, VectorDiff::Clear);
                     removed |= matches!(diff, VectorDiff::Remove { .. }
                         | VectorDiff::Truncate { .. } | VectorDiff::PopFront
                         | VectorDiff::PopBack);
                     let changed = diff_items(&diff);
+                    shows_reply |= shows_thread_reply(changed.iter(), &root_event_id);
                     polls_seen.extend(stable_polls.observe(changed.iter()));
                     fetch_missing_reply_details(
                         &timeline, changed.iter(), &reply_details_fetched,
@@ -3778,6 +3831,9 @@ async fn open_thread_task(
                 }
                 if !polls_seen.is_empty() {
                     poll_view.refresh(&mut stable_polls, &polls_seen, &tail).await;
+                }
+                if shows_reply && forget_hidden_thread_replies(&root_event_id) {
+                    registry.request_hidden_reply_refresh(&room_id, &root_event_id);
                 }
                 // The room's event cache was cleared under us (the own-join
                 // reopen): the thread is empty and its start is unknown again.
@@ -4760,6 +4816,19 @@ fn diff_items(diff: &VectorDiff<Arc<TimelineItem>>) -> Vec<Arc<TimelineItem>> {
     }
 }
 
+/// Whether a thread timeline row set holds a reply the panel shows (anything
+/// but its root); such a row invalidates a count-only thread card.
+fn shows_thread_reply<'a>(
+    items: impl IntoIterator<Item = &'a Arc<TimelineItem>>,
+    root: &str,
+) -> bool {
+    items.into_iter().any(|item| {
+        item.as_event()
+            .and_then(|event| event.event_id())
+            .is_some_and(|id| id.as_str() != root)
+    })
+}
+
 fn diff_to_json(
     room_id: &str,
     room_gen: u64,
@@ -4959,17 +5028,59 @@ fn item_event_id(item: &Arc<TimelineItem>) -> Option<String> {
     item.as_event().and_then(|event| event.event_id()).map(|id| id.to_string())
 }
 
-/// A wedged echo rebuilt from the send-queue store keeps only the error's text,
-/// ruma's "[403 / M_FORBIDDEN] …".
+/// A wedge rebuilt from the send-queue store keeps only the error's text. Read
+/// a recognizable ruma server refusal instead of guessing from arbitrary text.
+fn server_refusal_status(msg: &str) -> Option<u16> {
+    let msg = msg.strip_prefix("Other unrecoverable error: ").unwrap_or(msg);
+    let msg = msg.strip_prefix("the server returned an error: ").unwrap_or(msg);
+    let rest = msg.strip_prefix('[')?;
+    let code: u16 = rest.get(..3)?.parse().ok()?;
+    rest.get(3..)?.starts_with(" / ").then_some(code)
+}
+
+fn server_refused(error: &matrix_sdk::Error) -> bool {
+    match error {
+        matrix_sdk::Error::SendQueueWedgeError(wedge) => match &**wedge {
+            matrix_sdk::QueueWedgeError::GenericApiError { msg } => {
+                matches!(server_refusal_status(msg), Some(400..=499))
+            }
+            _ => false,
+        },
+        _ => crate::roomaction::failure_reason(error).starts_with("http_"),
+    }
+}
+
+/// A send refused with 403 in a room the server no longer lists as joined is
+/// "room_gone"; only a recognizable 403 sets the probe.
 fn send_refused_with_403(error: &matrix_sdk::Error) -> bool {
     match error {
-        matrix_sdk::Error::SendQueueWedgeError(wedge) => matches!(
-            wedge.as_ref(),
-            matrix_sdk::QueueWedgeError::GenericApiError { msg }
-                if msg.strip_prefix("the server returned an error: ").unwrap_or(msg).starts_with("[403 /")
-        ),
+        matrix_sdk::Error::SendQueueWedgeError(wedge) => match &**wedge {
+            matrix_sdk::QueueWedgeError::GenericApiError { msg } => {
+                server_refusal_status(msg) == Some(403)
+            }
+            _ => false,
+        },
         _ => crate::roomaction::failure_reason(error).starts_with("http_403_"),
     }
+}
+
+struct SendFailure {
+    category: &'static str,
+    users: Vec<String>,
+}
+
+fn send_failure(error: &matrix_sdk::Error, is_recoverable: bool) -> SendFailure {
+    if let Some(refusal) = crate::rooms::send_policy_refusal(error) {
+        return SendFailure { category: refusal.category, users: refusal.users };
+    }
+    let category = if is_recoverable {
+        "network"
+    } else if server_refused(error) || matches!(error, matrix_sdk::Error::Http(_)) {
+        "rejected"
+    } else {
+        "unknown"
+    };
+    SendFailure { category, users: Vec::new() }
 }
 
 /// A send refused with 403 in a room the server no longer lists as joined is
@@ -5043,6 +5154,16 @@ type KeptHiddenReplies = (String, ThreadSummaryKey, Arc<HiddenReplies>, Option<s
 static HIDDEN_THREAD_REPLIES: Mutex<VecDeque<KeptHiddenReplies>> = Mutex::new(VecDeque::new());
 #[cfg(test)]
 pub(crate) static HIDDEN_THREAD_REPLY_READS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Removes only count-only answers; returns whether any were removed.
+fn forget_hidden_thread_replies(root: &str) -> bool {
+    let Ok(mut kept) = HIDDEN_THREAD_REPLIES.lock() else {
+        return false;
+    };
+    let before = kept.len();
+    kept.retain(|(id, _, _, until)| id != root || until.is_none());
+    kept.len() != before
+}
 
 const THREAD_LATEST_FIELDS: [&str; 6] = [
     "thread_latest_preview",
@@ -5707,8 +5828,11 @@ fn event_item_to_json(
             }
             EventSendState::SendingFailed { error, is_recoverable } => {
                 out["send_state"] = "failed".into();
-                out["send_error"] =
-                    if *is_recoverable { "network" } else { "rejected" }.into();
+                let failure = send_failure(error, *is_recoverable);
+                out["send_error"] = failure.category.into();
+                if !failure.users.is_empty() {
+                    out["send_error_users"] = json!(failure.users);
+                }
                 if !*is_recoverable && send_refused_with_403(error) {
                     out["send_forbidden"] = true.into();
                 }
@@ -5842,6 +5966,11 @@ fn event_item_to_json(
             match &msg_like.kind {
                 MsgLikeKind::Message(message) => {
                     out["edited"] = message.is_edited().into();
+                    if message.is_edited() {
+                        if let Some(replacement_id) = effective_replacement_id(event) {
+                            out["replacement_event_id"] = replacement_id.into();
+                        }
+                    }
                     if let Some(mentions) = message.mentions() {
                         if mentions.room {
                             out["mentions_room"] = true.into();
@@ -6224,6 +6353,16 @@ fn fill_spoiler(
             out["media_spoiler_reason"] = reason.into();
         }
     }
+}
+
+/// The SDK's latest edit event is the effective replacement of the original.
+fn effective_replacement_id(event: &EventTimelineItem) -> Option<String> {
+    let edit = event.latest_edit_json()?;
+    let value = edit.deserialize_as::<serde_json::Value>().ok()?;
+    value
+        .get("event_id")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
 }
 
 /// The bridge caches bytes per media key, so an edit that swaps the file needs
@@ -7853,9 +7992,8 @@ fn utd_category(encrypted: &EncryptedMessage) -> &'static str {
     match encrypted {
         EncryptedMessage::MegolmV1AesSha2 { cause, .. } => match cause {
             UtdCause::SentBeforeWeJoined => "membership",
-            UtdCause::VerificationViolation
-            | UtdCause::UnsignedDevice
-            | UtdCause::UnknownDevice => "device_trust",
+            UtdCause::VerificationViolation => "sender_identity_changed",
+            UtdCause::UnsignedDevice | UtdCause::UnknownDevice => "sender_unverified_device",
             UtdCause::WithheldForUnverifiedOrInsecureDevice | UtdCause::WithheldBySender => {
                 "withheld"
             }
@@ -7893,6 +8031,7 @@ mod tests {
         attachment_config, parse_reply_target, TimelineRegistry, MAX_BACKUP_ATTEMPTS,
         still_undecryptable, SDK_KEY_RECOVERY_GRACE,
         redaction_error_category, redaction_finished_payload,
+        send_failure,
     };
 
     use matrix_sdk::ruma::events::AnySyncTimelineEvent;
@@ -7911,6 +8050,125 @@ mod tests {
         assert!(!super::send_refused_with_403(&wedged(
             "the server returned an error: [500 / M_UNKNOWN] upstream said [403 / M_FORBIDDEN]"
         )));
+    }
+
+    fn olm_policy_failure(
+        cause: matrix_sdk_base::crypto::SessionRecipientCollectionError,
+    ) -> matrix_sdk::Error {
+        matrix_sdk::Error::OlmError(Box::new(
+            matrix_sdk_base::crypto::OlmError::SessionRecipientCollectionError(cause),
+        ))
+    }
+
+    fn queue_failure(kind: matrix_sdk::QueueWedgeError) -> matrix_sdk::Error {
+        matrix_sdk::Error::SendQueueWedgeError(Box::new(kind))
+    }
+
+    #[test]
+    fn send_refusal_timeline_carries_each_typed_category_and_users() {
+        use matrix_sdk_base::crypto::SessionRecipientCollectionError as Cause;
+        let alice = matrix_sdk::ruma::UserId::parse("@alice:example.org").unwrap();
+        let bob = matrix_sdk::ruma::UserId::parse("@bob:example.org").unwrap();
+
+        let failure = send_failure(&olm_policy_failure(Cause::CrossSigningNotSetup), false);
+        assert_eq!(failure.category, "cross_signing_missing");
+
+        let failure = send_failure(&olm_policy_failure(Cause::SendingFromUnverifiedDevice), false);
+        assert_eq!(failure.category, "own_session_unverified");
+
+        let changed = olm_policy_failure(Cause::VerifiedUserChangedIdentity(vec![
+            bob.clone(),
+            alice.clone(),
+        ]));
+        let failure = send_failure(&changed, false);
+        assert_eq!(failure.category, "verified_identity_changed");
+        assert_eq!(failure.users, vec![alice.to_string(), bob.to_string()]);
+
+        let failure = send_failure(
+            &queue_failure(matrix_sdk::QueueWedgeError::IdentityViolations {
+                users: vec![bob.clone()],
+            }),
+            false,
+        );
+        assert_eq!(failure.category, "verified_identity_changed");
+        assert_eq!(failure.users, vec![bob.to_string()]);
+
+        let failure = send_failure(
+            &queue_failure(matrix_sdk::QueueWedgeError::CrossVerificationRequired),
+            false,
+        );
+        assert_eq!(failure.category, "cross_verification_required");
+        assert!(failure.users.is_empty());
+    }
+
+    #[test]
+    fn send_refusal_timeline_falls_back_without_quoting_the_sdk_error() {
+        let sentinel = "SECRET-SENTINEL-https://matrix.example/token=abc";
+        let error = matrix_sdk::Error::UnknownError(Box::new(std::io::Error::other(
+            sentinel.to_owned(),
+        )));
+        let failure = send_failure(&error, false);
+        assert_eq!(failure.category, "unknown");
+        assert!(failure.users.is_empty());
+        assert!(!failure.category.contains("SECRET"));
+
+        let failure = send_failure(&matrix_sdk::Error::Timeout, true);
+        assert_eq!(failure.category, "network");
+    }
+
+    #[test]
+    fn send_refusal_server_refusal_fixture_survives_reconstruction() {
+        let wedge = |msg: &str| {
+            queue_failure(matrix_sdk::QueueWedgeError::GenericApiError {
+                msg: msg.to_owned(),
+            })
+        };
+        let before = wedge(
+            "the server returned an error: [404 / M_NOT_FOUND] that room is gone",
+        );
+        assert_eq!(send_failure(&before, false).category, "rejected");
+        let after = wedge(&before.to_string());
+        assert_eq!(send_failure(&after, false).category, "rejected");
+
+        let forbidden = wedge(
+            "the server returned an error: [403 / M_FORBIDDEN] not allowed",
+        );
+        assert_eq!(send_failure(&forbidden, false).category, "rejected");
+        assert!(super::send_refused_with_403(&forbidden));
+        let forbidden_after = wedge(&forbidden.to_string());
+        assert!(super::send_refused_with_403(&forbidden_after));
+
+        let local = wedge("SECRET-SENTINEL local failure");
+        assert_eq!(send_failure(&local, false).category, "unknown");
+        assert!(!super::send_refused_with_403(&local));
+
+        let ambiguous = queue_failure(matrix_sdk::QueueWedgeError::CrossVerificationRequired);
+        assert_eq!(
+            send_failure(&ambiguous, false).category,
+            "cross_verification_required"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn send_refusal_persisted_ambiguous_wedge_keeps_its_recorded_cause() {
+        use matrix_sdk::ruma::room_id;
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use serde_json::json;
+
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let room = server
+            .sync_joined_room(&client, room_id!("!refusal:localhost"))
+            .await;
+        let mut value = json!({
+            "op": "set",
+            "item": { "send_error": "cross_verification_required" },
+        });
+        // Recorded when the queue flattened the cause. A later trust-state
+        // change must not relabel the persisted row.
+        crate::timeline::annotate_room_gone(&room, &mut value).await;
+        assert_eq!(value["item"]["send_error"], "cross_verification_required");
+        assert!(value["item"].get("send_error_users").is_none());
     }
 
     #[test]
@@ -11198,5 +11456,42 @@ mod hidden_event_tests {
         let plain = row("$plain:hidden.example");
         assert_eq!(plain["redacted"], true);
         assert!(plain.get("is_thread_root").is_none(), "{plain}");
+    }
+
+    #[test]
+    fn every_sdk_utd_cause_keeps_its_actionable_category() {
+        use matrix_sdk_base::crypto::types::events::UtdCause;
+        use matrix_sdk_ui::timeline::EncryptedMessage;
+
+        #[allow(deprecated)]
+        fn megolm(cause: UtdCause) -> EncryptedMessage {
+            EncryptedMessage::MegolmV1AesSha2 {
+                sender_key: None,
+                device_id: None,
+                session_id: "session".to_owned(),
+                cause,
+            }
+        }
+
+        for (cause, expected) in [
+            (UtdCause::Unknown, "no_key"),
+            (UtdCause::SentBeforeWeJoined, "membership"),
+            (UtdCause::VerificationViolation, "sender_identity_changed"),
+            (UtdCause::UnsignedDevice, "sender_unverified_device"),
+            (UtdCause::UnknownDevice, "sender_unverified_device"),
+            (UtdCause::HistoricalMessageAndBackupIsDisabled, "no_key"),
+            (UtdCause::WithheldForUnverifiedOrInsecureDevice, "withheld"),
+            (UtdCause::WithheldBySender, "withheld"),
+            (UtdCause::HistoricalMessageAndDeviceIsUnverified, "no_key"),
+        ] {
+            assert_eq!(super::utd_category(&megolm(cause)), expected, "{cause:?}");
+        }
+        assert_eq!(
+            super::utd_category(&EncryptedMessage::OlmV1Curve25519AesSha2 {
+                sender_key: "sender-key".to_owned(),
+            }),
+            "no_key"
+        );
+        assert_eq!(super::utd_category(&EncryptedMessage::Unknown), "no_key");
     }
 }

@@ -79,6 +79,25 @@ GstPadProbeReturn dropAllProbe(GstPad *, GstPadProbeInfo *, gpointer)
     return GST_PAD_PROBE_DROP;
 }
 
+// Only the camera categories the SFU lane also uses may leave the engine.
+QString finiteCameraCategory(const QString &category)
+{
+    static const QSet<QString> categories = {
+        QStringLiteral("camera_unavailable"),
+        QStringLiteral("camera_list_unavailable"),
+        QStringLiteral("camera_failed"),
+        QStringLiteral("camera_not_allowed"),
+        QStringLiteral("camera_busy"),
+        QStringLiteral("camera_no_frames"),
+        QStringLiteral("camera_source_closed"),
+        QStringLiteral("camera_portal_unavailable"),
+        QStringLiteral("camera_portal_no_camera"),
+        QStringLiteral("camera_portal_no_picture"),
+    };
+    return categories.contains(category) ? category
+                                         : QStringLiteral("camera_failed");
+}
+
 void stopRemovedFrontAsync(GstBin *pipeline, GstElement *front)
 {
     gst_object_ref(front);
@@ -1337,7 +1356,8 @@ bool GstCallMediaBackend::startCameraLocked()
     }
     if (!plan.refusal.isEmpty()) {
         m_session.cameraWanted = false;
-        Q_EMIT cameraFailed(m_session.callId, plan.refusal);
+        Q_EMIT cameraFailed(m_session.callId,
+                            finiteCameraCategory(plan.refusal));
         return false;
     }
     GstElement *front = buildCameraFront(plan);
@@ -1405,7 +1425,7 @@ void GstCallMediaBackend::providePortalCamera(const QString &callId, int fd)
     }
     if (fd < 0) {
         m_session.cameraWanted = false;
-        Q_EMIT cameraFailed(callId, QStringLiteral("camera_unavailable"));
+        Q_EMIT cameraFailed(callId, QStringLiteral("camera_failed"));
         return;
     }
     closePortalFdLocked();
@@ -1640,7 +1660,7 @@ void GstCallMediaBackend::handleCameraLost(quintptr token,
         return;
     stopCameraLocked();
     m_session.cameraWanted = false;
-    Q_EMIT cameraFailed(m_session.callId, category);
+    Q_EMIT cameraFailed(m_session.callId, finiteCameraCategory(category));
 }
 
 void GstCallMediaBackend::addRemoteCandidate(const QString &callId,
@@ -1926,17 +1946,20 @@ void GstCallMediaBackend::noteMicrophoneFrontStarted(quint64 serial,
             fallback.microphoneFront.clear();
             fallback.microphoneBinding = {};
         }
-        swapMicrophoneLocked(fallback);
-        return;
+        if (swapMicrophoneLocked(fallback))
+            return;
     }
-    qCWarning(lcCallMedia) << "the microphone did not start; its capture "
-                              "reports why";
+    qCWarning(lcCallMedia) << "the microphone never started; ending the "
+                              "call rather than publishing silence";
+    handleFailure(reinterpret_cast<quintptr>(m_session.pipeline),
+                  QStringLiteral("audio_source_failed"));
 }
 
 void GstCallMediaBackend::swapSpeakersLocked(const AudioDevicePlan &plan)
 {
     if (!m_session.pipeline)
         return;
+    const quint64 generation = m_audioDeviceGeneration->fetch_add(1) + 1;
     const QByteArray description = receiveSinkDescription(plan).toUtf8();
     QList<GstElement *> volumes;
     GstIterator *it = gst_bin_iterate_recurse(GST_BIN(m_session.pipeline));
@@ -1984,8 +2007,17 @@ void GstCallMediaBackend::swapSpeakersLocked(const AudioDevicePlan &plan)
                 return buildReplacementSink(description, binding);
             };
             request.swaps = m_speakerSwaps;
-            request.warn = [](const char *why) {
-                qCWarning(lcCallMedia) << "speaker switch:" << why;
+            request.warn = [generation, newest = m_audioDeviceGeneration](
+                               const char *why) {
+                if (newest->load() != generation) {
+                    qCInfo(lcCallMedia)
+                        << "speaker switch: a replaced output failed late; "
+                           "ignored";
+                    return;
+                }
+                qCWarning(lcCallMedia)
+                    << "speaker switch: category=audio_output_failed"
+                    << "reason=" << why;
             };
             lightning::calls::sinkswap::request(GST_ELEMENT(bin), pad,
                                                 std::move(request));
@@ -2237,11 +2269,63 @@ void GstCallMediaBackend::handleStats(quintptr token, quint64 inboundAudio,
     }
 }
 
+namespace {
+bool transportHealthForState(int state,
+                             CallMediaBackend::TransportHealth *health)
+{
+    switch (static_cast<GstWebRTCPeerConnectionState>(state)) {
+    case GST_WEBRTC_PEER_CONNECTION_STATE_CONNECTED:
+        *health = CallMediaBackend::TransportHealth::Connected;
+        return true;
+    case GST_WEBRTC_PEER_CONNECTION_STATE_DISCONNECTED:
+    case GST_WEBRTC_PEER_CONNECTION_STATE_CLOSED:
+        *health = CallMediaBackend::TransportHealth::Disconnected;
+        return true;
+    case GST_WEBRTC_PEER_CONNECTION_STATE_FAILED:
+        *health = CallMediaBackend::TransportHealth::Failed;
+        return true;
+    default:
+        return false;
+    }
+}
+}
+
+void GstCallMediaBackend::reportTransportHealth(quintptr token, int state)
+{
+    if (!tokenMatchesLiveSession(token))
+        return;
+    TransportHealth health;
+    if (!transportHealthForState(state, &health))
+        return;
+    // A health slot may close or replace the session before the emit returns.
+    const QString callId = m_session.callId;
+    Q_EMIT transportHealthChanged(callId, health);
+}
+
+void GstCallMediaBackend::requestTransportHealth(const QString &callId)
+{
+    if (!m_sessionActive || m_session.callId != callId || !m_session.webrtc)
+        return;
+    // The caller's string can change while the health observers run.
+    const QString liveCallId = m_session.callId;
+    GstWebRTCPeerConnectionState state =
+        GST_WEBRTC_PEER_CONNECTION_STATE_NEW;
+    g_object_get(m_session.webrtc, "connection-state", &state, nullptr);
+    TransportHealth health;
+    if (!transportHealthForState(static_cast<int>(state), &health))
+        health = TransportHealth::Disconnected;
+    Q_EMIT transportHealthChanged(liveCallId, health);
+}
+
 void GstCallMediaBackend::handleConnectionState(quintptr token, int state)
 {
     if (!tokenMatchesLiveSession(token))
         return;
     qCInfo(lcCallMedia) << "call media connection state=" << state;
+    reportTransportHealth(token, state);
+    // Its observers may have closed or replaced this session.
+    if (!tokenMatchesLiveSession(token))
+        return;
     switch (static_cast<GstWebRTCPeerConnectionState>(state)) {
     case GST_WEBRTC_PEER_CONNECTION_STATE_CONNECTED:
         qCInfo(lcCallMedia) << "call media connected";

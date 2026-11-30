@@ -2,6 +2,7 @@
 
 #include "storage/AppDataPaths.h"
 
+#include <QByteArray>
 #include <QHash>
 #include <QMutex>
 #include <QObject>
@@ -308,6 +309,10 @@ class SettingsManager : public QObject
                    NOTIFY imageViewerBlackBackgroundChanged)
     Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion
                    NOTIFY reducedMotionChanged)
+    Q_PROPERTY(bool focusMode READ focusMode WRITE setFocusMode
+                   NOTIFY focusModeChanged)
+    Q_PROPERTY(bool lowVision READ lowVision WRITE setLowVision
+                   NOTIFY lowVisionChanged)
 
     Q_PROPERTY(bool highContrast READ highContrast WRITE setHighContrast
                    NOTIFY highContrastChanged)
@@ -648,6 +653,11 @@ public:
     QVariantMap roomDraft(const QString &draftKey) const;
     void setRoomDraft(const QString &draftKey, const QVariantMap &draft);
 
+    // The scratchpad's plain text, scoped to the active account like a room
+    // draft and refused (never stored) without one.
+    QString scratchpadText() const;
+    void setScratchpadText(const QString &text);
+
     Q_INVOKABLE QSize knownVideoDimensions(const QString &mediaKey) const;
     void setKnownVideoDimensions(const QString &mediaKey, int width,
                                  int height);
@@ -764,6 +774,10 @@ public:
     void setVerificationWarningDismissed(bool v);
     QStringList dismissedSpaceBanners() const;
     Q_INVOKABLE void dismissSpaceBanner(const QString &spaceId);
+    Q_INVOKABLE QString spaceColour(const QString &spaceId) const;
+    Q_INVOKABLE void setSpaceColour(const QString &spaceId,
+                                    const QString &colour);
+    Q_INVOKABLE void clearSpaceColour(const QString &spaceId);
     void setSharePresence(bool v);
     void setPresenceDisplay(int mode);
     void setBackgroundIndexing(bool v);
@@ -905,6 +919,11 @@ public:
     void setMicrophoneGain(int percent);
 
     void setReducedMotion(bool v);
+    bool focusMode() const;
+    void setFocusMode(bool v);
+    bool lowVision() const;
+    void setLowVision(bool on);
+    QVariantMap lowVisionPrior() const;
 
     static constexpr int kClockFormatSystem = 0;
     static constexpr int kClockFormat12Hour = 1;
@@ -991,6 +1010,17 @@ public:
     void setIndexAllOfferAnswer(const QString &userId, const QString &answer);
     QString lastOpenedRoom(const QString &userId) const;
     void setLastOpenedRoom(const QString &userId, const QString &roomId);
+    QByteArray workspacesJson(const QString &userId) const;
+    bool setWorkspacesJson(const QString &userId, const QByteArray &json);
+    // The room last opened while one Space selection (scope) was active, kept
+    // per account in the account's own record. An empty scope is Home/no
+    // Space. Left or gone rooms are not scrubbed here; the restore re-checks
+    // membership. An empty id forgets the scope's entry.
+    QString lastOpenedRoomInScope(const QString &userId,
+                                  const QString &scopeId) const;
+    void setLastOpenedRoomInScope(const QString &userId,
+                                  const QString &scopeId,
+                                  const QString &roomId);
     QString accessTokenFor(const QString &userId) const;
     // Presence only, remembered once a read found a token: UI refreshes call
     // this on every accountsChanged and each keyring read can be a hardware
@@ -1173,6 +1203,7 @@ Q_SIGNALS:
     void startInTrayChanged();
     void verificationWarningDismissedChanged();
     void dismissedSpaceBannersChanged();
+    void spaceColoursChanged();
     void gifAutoplayChanged();
     void gifSafeSearchChanged();
     void storeRecentGifsChanged();
@@ -1199,6 +1230,9 @@ Q_SIGNALS:
     void jumpToNewestOnSendChanged();
     void imageViewerBlackBackgroundChanged();
     void reducedMotionChanged();
+    void focusModeChanged();
+    void lowVisionChanged();
+    void lowVisionPriorChanged();
     void highContrastChanged();
     void underlineLinksChanged();
     void nameColorCorrectionChanged();
@@ -1271,6 +1305,7 @@ private:
     void noteKeyringBackend(const QString &userId) const;
     mutable QSet<QString> m_keyringBackendChangeLogged;
     void forgetTokenPresence() const;
+    void forgetTokenPresenceFor(const QString &userId) const;
     mutable QMutex m_tokenPresentMutex;
     mutable QSet<QString> m_tokenPresent;
     QString keyringBackendForStore(const QString &userId) const;
@@ -1281,6 +1316,8 @@ private:
     LegacyAdoption adoptLegacyKeyringSession(
         const QString &userId, QHash<QString, QString> *legacyOut) const;
     QString readAccountSecret(const QString &userId, const char *key) const;
+    QString readAccountSecretFromStore(const QString &userId,
+                                       const char *key) const;
     QVariant appearanceValue(const char *globalKey,
                              const QVariant &fallback) const;
     void setAppearanceValue(const char *globalKey, const QVariant &value);

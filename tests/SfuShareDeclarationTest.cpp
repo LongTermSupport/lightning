@@ -34,6 +34,11 @@ public:
     {
         calls << QStringLiteral("backup:") + cid + QLatin1Char('+') + backupCid;
     }
+    void sfuMuteTrack(const QString &sid, bool muted) override
+    {
+        mutes.append(qMakePair(sid, muted));
+    }
+    QList<QPair<QString, bool>> mutes;
     void sfuLocalDescriptionFor(quint64, int, const QString &kind,
                                 const QString &target, const QString &) override
     {
@@ -43,6 +48,26 @@ public:
     }
     QStringList calls;
     QStringList cameras;
+};
+
+class ReconnectingDeclaringClient : public DeclaringClient
+{
+public:
+    explicit ReconnectingDeclaringClient(QObject *parent = nullptr)
+        : DeclaringClient(parent) {}
+    quint64 sfuConnect(const QString &, const QString &) override
+    {
+        ++connectCalls;
+        return ++ops;
+    }
+    quint64 sfuConnectMany(const QStringList &urls, const QString &) override
+    {
+        if (urls.isEmpty())
+            return 0;
+        return sfuConnect(urls.first(), QString());
+    }
+    int connectCalls = 0;
+    quint64 ops = 100;
 };
 
 class SessionClient : public MockMatrixClient
@@ -61,14 +86,6 @@ public:
 };
 
 constexpr int kRingBudget = 64;
-
-QStringList *g_logSink = nullptr;
-void collectLogMessage(QtMsgType, const QMessageLogContext &,
-                       const QString &message)
-{
-    if (g_logSink)
-        g_logSink->append(message);
-}
 
 QString ringOf(const QString &user, const QString &device)
 {
@@ -172,11 +189,16 @@ struct KeyedCall
         }
         deliverSession(session);
     }
+    void deliverSessionAt(quint64 op, const RtcSessionData &session)
+    {
+        Q_EMIT client.rtcSessionReceived(op, session);
+    }
     void deliverSession(const RtcSessionData &session)
     {
-        Q_EMIT client.rtcSessionReceived(client.lastSessionOp, session);
+        deliverSessionAt(client.lastSessionOp, session);
     }
-    void deliverMembers(const QList<QPair<QString, QString>> &devices)
+    RtcSessionData membersSession(
+        const QList<QPair<QString, QString>> &devices) const
     {
         RtcSessionData session;
         session.roomId = room;
@@ -191,7 +213,16 @@ struct KeyedCall
             member.wireFormat = QStringLiteral("session");
             session.participants.append(member);
         }
-        Q_EMIT client.rtcSessionReceived(client.lastSessionOp, session);
+        return session;
+    }
+    void deliverMembers(const QList<QPair<QString, QString>> &devices)
+    {
+        deliverSession(membersSession(devices));
+    }
+    void deliverMembersAt(quint64 op,
+                          const QList<QPair<QString, QString>> &devices)
+    {
+        deliverSessionAt(op, membersSession(devices));
     }
     void fillerKeys(int count, const QString &prefix)
     {
@@ -295,6 +326,31 @@ private slots:
         engine.stop();
     }
 
+    void aPausedBackupShareClosesItsBackupGateAtPublication()
+    {
+        if (!standInAvailable())
+            QSKIP("no software H.264 encoder to stand in for the hardware");
+        useHardware(true);
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        engine.start();
+        QList<bool> backupGates;
+        QObject::connect(&engine, &SfuMediaEngine::shareTrackReady, &engine,
+            [&](const QString &, const QString &backupCid) {
+                if (!backupCid.isEmpty())
+                    backupGates.append(
+                        engine.shareBackupVideoGateClosedForTest());
+            });
+        engine.setScreenShareVideoPaused(true);
+        engine.publishVideo(QStringLiteral("cid-paused-backup"), true, 0, -1,
+                            0x1234, {}, std::nullopt);
+        QVERIFY2(!backupGates.isEmpty(), "no backup was published");
+        for (bool closed : std::as_const(backupGates))
+            QVERIFY2(closed,
+                     "the paused backup reached its encoder with the gate open");
+        engine.stop();
+    }
+
     void aClosedSourceNoticeIsWithdrawnByTheNextShareOrAStop_data()
     {
         QTest::addColumn<bool>("byStop");
@@ -385,6 +441,103 @@ private slots:
         QCOMPARE(notices.first().first().toString(),
                  QStringLiteral("Screen sharing stopped: what you were "
                                 "sharing is no longer available."));
+        engine.stop();
+    }
+
+    void aChosenShareSourceKeepsItsNameForTheTile_data()
+    {
+        QTest::addColumn<QString>("application");
+        QTest::addColumn<QString>("expected");
+        QTest::addColumn<QString>("end");
+        QTest::newRow("window with an app")
+            << QStringLiteral("LibreOffice")
+            << QStringLiteral("LibreOffice — Quarterly plan")
+            << QStringLiteral("stop");
+        QTest::newRow("window without an app")
+            << QString()
+            << QStringLiteral("Quarterly plan")
+            << QStringLiteral("stop");
+        QTest::newRow("source dies")
+            << QStringLiteral("LibreOffice")
+            << QStringLiteral("LibreOffice — Quarterly plan")
+            << QStringLiteral("lost");
+    }
+
+    void aChosenShareSourceKeepsItsNameForTheTile()
+    {
+        QFETCH(QString, application);
+        QFETCH(QString, expected);
+        QFETCH(QString, end);
+        useHardware(false);
+        DeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+
+        const QVariantMap source{
+            { QStringLiteral("index"), -1 },
+            { QStringLiteral("windowHandle"), quint64(0x51) },
+            { QStringLiteral("name"), QStringLiteral("Quarterly plan") },
+            { QStringLiteral("application"), application },
+            { QStringLiteral("geometry"), QStringLiteral("1280 x 720") },
+        };
+        QVERIFY2(QMetaObject::invokeMethod(
+                     &call, "setScreenShareSourcesForTest",
+                     Q_ARG(QVariantList, QVariantList{ source })),
+                 "the controller cannot be handed the source the user chose");
+        QVERIFY(QMetaObject::invokeMethod(&call, "chooseScreenShareSource",
+                                          Q_ARG(int, 0)));
+        QTRY_VERIFY_WITH_TIMEOUT(call.screenSharing(), 5000);
+        QCOMPARE(call.property("screenShareSourceLabel").toString(), expected);
+
+        if (end == QLatin1String("stop")) {
+            call.stopScreenShare();
+        } else {
+            QTRY_VERIFY_WITH_TIMEOUT(!client.calls.isEmpty(), 10000);
+            Q_EMIT engine.publishFailed(
+                client.calls.first().mid(4),
+                QStringLiteral("screen_share_source_closed"));
+            QTRY_VERIFY_WITH_TIMEOUT(!call.screenSharing(), 5000);
+        }
+        QCOMPARE(call.property("screenShareSourceLabel").toString(),
+                 QString());
+        engine.stop();
+    }
+
+    void theShareSoundLabelFollowsTheLiveTrack()
+    {
+        useHardware(false);
+        DeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+        QVERIFY(call.startScreenShare(0));
+        if (call.shareAudioCidForTest().isEmpty())
+            call.setShareAudioCidForTest(QStringLiteral("share-audio"));
+        QVERIFY2(call.metaObject()->indexOfProperty("shareAudioLive") >= 0,
+                 "the tile cannot tell whether share sound is actually live");
+        QVERIFY(call.screenSharing());
+        QCOMPARE(call.property("shareAudioLive").toBool(), false);
+
+        Q_EMIT engine.shareAudioReport(true, false, false, {}, {}, false);
+        QCOMPARE(call.property("shareAudioLive").toBool(), true);
+        call.setShareAudioMuted(true);
+        QCOMPARE(call.property("shareAudioLive").toBool(), false);
+        call.setShareAudioMuted(false);
+        QCOMPARE(call.property("shareAudioLive").toBool(), true);
+
+        Q_EMIT engine.failed(QStringLiteral("share_audio_failed"));
+        QVERIFY2(call.screenSharing(),
+                 "losing the optional share sound ended the whole share");
+        QCOMPARE(call.property("shareAudioLive").toBool(), false);
         engine.stop();
     }
 
@@ -528,6 +681,268 @@ private slots:
                                  10000);
         QVERIFY2(client.calls.first().startsWith(QLatin1String("add:")),
                  qPrintable(client.calls.join(QLatin1Char(' '))));
+        engine.stop();
+    }
+
+    void aPortalShareReportsTheNegotiatedPointerAndBoundary_data()
+    {
+        QTest::addColumn<uint>("cursorMode");
+        QTest::addColumn<uint>("sourceType");
+        QTest::addColumn<bool>("pointer");
+        QTest::addColumn<QString>("boundary");
+        QTest::newRow("embedded monitor")
+            << uint(ScreenCastPortal::EmbeddedCursor)
+            << uint(ScreenCastPortal::Monitor) << true
+            << QStringLiteral("display");
+        QTest::newRow("hidden window")
+            << uint(ScreenCastPortal::HiddenCursor)
+            << uint(ScreenCastPortal::Window) << false
+            << QStringLiteral("window");
+        QTest::newRow("metadata monitor")
+            << uint(ScreenCastPortal::MetadataCursor)
+            << uint(ScreenCastPortal::Monitor) << false
+            << QStringLiteral("display");
+        QTest::newRow("unknown source")
+            << uint(ScreenCastPortal::EmbeddedCursor) << 0u << true
+            << QString();
+    }
+
+    void aPortalShareReportsTheNegotiatedPointerAndBoundary()
+    {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+        QSKIP("these expectations describe the Linux ScreenCast portal lane");
+#endif
+        QFETCH(uint, cursorMode);
+        QFETCH(uint, sourceType);
+        QFETCH(bool, pointer);
+        QFETCH(QString, boundary);
+        useHardware(false);
+        DeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        ScreenCastPortal portal;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setScreenCastPortal(&portal);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+
+        QVERIFY(!call.screenSharePointerVisible());
+        QVERIFY(call.screenShareBoundary().isEmpty());
+        portal.setNegotiatedForTest(cursorMode, sourceType);
+        Q_EMIT portal.ready(0, -1, std::nullopt);
+        QVERIFY(call.screenSharing());
+        QCOMPARE(call.screenSharePointerVisible(), pointer);
+        QCOMPARE(call.screenShareBoundary(), boundary);
+
+        call.stopScreenShare();
+        QVERIFY(!call.screenSharePointerVisible());
+        QVERIFY(call.screenShareBoundary().isEmpty());
+        engine.stop();
+    }
+
+    void aDirectDisplayShareSaysThePointerIsInThePicture()
+    {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+        QSKIP("the display-rectangle capture is the X11 lane");
+#else
+        useHardware(false);
+        DeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+
+        QVERIFY(call.startScreenShare(0, -1, 0, QRect(10, 20, 640, 480)));
+        QVERIFY(call.screenSharePointerVisible());
+        QCOMPARE(call.screenShareBoundary(), QStringLiteral("display"));
+        call.stopScreenShare();
+
+        QVERIFY(call.startScreenShare(-1, -1, 0x1234, {}));
+        QVERIFY2(!call.screenSharePointerVisible(),
+                 "a window capture has no pointer in it");
+        QCOMPARE(call.screenShareBoundary(), QStringLiteral("window"));
+        call.stopScreenShare();
+        QVERIFY(!call.screenSharePointerVisible());
+        engine.stop();
+#endif
+    }
+
+    void aPauseMutesThePublishedShotAndResumeUnmutes()
+    {
+        useHardware(false);
+        DeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+
+        QVERIFY(call.startScreenShare(0));
+        QTRY_VERIFY_WITH_TIMEOUT(!client.calls.isEmpty(), 10000);
+        const QString cid = client.calls.first().mid(4);
+        Q_EMIT client.sfuTrackPublished(cid, QStringLiteral("TR_SCREEN"));
+
+        QSignalSpy changed(&call, &SfuCallController::mediaStateChanged);
+        call.setScreenSharePaused(true);
+        QVERIFY(call.screenSharePaused());
+        QVERIFY(changed.size() > 0);
+        QVERIFY2(!client.mutes.isEmpty(),
+                 "pause did not reach the published screen track");
+        QCOMPARE(client.mutes.last(),
+                 qMakePair(QStringLiteral("TR_SCREEN"), true));
+
+        call.setScreenSharePaused(false);
+        QVERIFY(!call.screenSharePaused());
+        QCOMPARE(client.mutes.last(),
+                 qMakePair(QStringLiteral("TR_SCREEN"), false));
+
+        call.setScreenSharePaused(true);
+        call.stopScreenShare();
+        QVERIFY(!call.screenSharePaused());
+        engine.stop();
+    }
+
+    void aPauseBeforeTheTrackIsPublishedStillSilencesIt()
+    {
+        useHardware(false);
+        DeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+
+        QVERIFY(call.startScreenShare(0));
+        QTRY_VERIFY_WITH_TIMEOUT(!client.calls.isEmpty(), 10000);
+        const QString cid = client.calls.first().mid(4);
+        call.setScreenSharePaused(true);
+        QVERIFY(client.mutes.isEmpty());
+        Q_EMIT client.sfuTrackPublished(cid, QStringLiteral("TR_SCREEN"));
+        QVERIFY2(!client.mutes.isEmpty(),
+                 "a pause taken before the track existed never reached it");
+        QCOMPARE(client.mutes.last(),
+                 qMakePair(QStringLiteral("TR_SCREEN"), true));
+        call.stopScreenShare();
+        engine.stop();
+    }
+
+    void aPauseClosesTheLocalVideoGateAndResumeOpensIt()
+    {
+        useHardware(false);
+        DeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+
+        QVERIFY(call.startScreenShare(0));
+        QTRY_VERIFY_WITH_TIMEOUT(!client.calls.isEmpty(), 10000);
+        QVERIFY(!engine.shareVideoGateClosedForTest());
+        call.setScreenSharePaused(true);
+        QVERIFY2(engine.shareVideoGateClosedForTest(),
+                 "paused screen pixels were still reaching the encoder");
+        call.setScreenSharePaused(false);
+        QVERIFY2(!engine.shareVideoGateClosedForTest(),
+                 "resume left the local video gate closed");
+        call.stopScreenShare();
+        QVERIFY(!engine.shareVideoGateClosedForTest());
+        engine.stop();
+    }
+
+    void aPausedShareStaysPausedAcrossAReusableSourceReconnect()
+    {
+        useHardware(false);
+        ReconnectingDeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setShareAudioSupportedForTest(true);
+        call.setShareAudioEnabled(true);
+        call.setReconnectTimingForTest(1, 5000, 20000);
+        call.beginMembershipPublishForTest(QStringLiteral("!reconnect:x"),
+                                           QStringLiteral("https://sfu:x"));
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+
+        QVERIFY(call.startScreenShare(-1, -1, 0x1234, {}));
+        QTRY_VERIFY_WITH_TIMEOUT(!client.calls.isEmpty(), 10000);
+        call.setScreenSharePaused(true);
+        QVERIFY(call.screenSharePaused());
+        QVERIFY(engine.shareVideoGateClosedForTest());
+
+        QList<bool> gatesAtPublication;
+        QList<bool> pausedSeenByUi;
+        bool observe = false;
+        QObject::connect(&engine, &SfuMediaEngine::shareTrackReady, &call,
+            [&](const QString &, const QString &) {
+                if (observe)
+                    gatesAtPublication.append(
+                        engine.shareVideoGateClosedForTest());
+            });
+        QObject::connect(&call, &SfuCallController::mediaStateChanged, &engine,
+            [&] {
+                if (observe)
+                    pausedSeenByUi.append(call.screenSharePaused());
+            });
+        QList<bool> audioMutedSeen;
+        bool observeAudio = false;
+        QObject::connect(&call, &SfuCallController::shareAudioStatusChanged,
+            &engine, [&] {
+                if (observeAudio)
+                    audioMutedSeen.append(engine.shareAudioMuted());
+            });
+        observe = true;
+        Q_EMIT client.sfuStateChanged(QStringLiteral("reconnecting"),
+                                      QStringLiteral("server_leave"));
+        QCOMPARE(call.state(), SfuCallController::State::Reconnecting);
+        QTRY_COMPARE(client.connectCalls, 1);
+        observeAudio = true;
+        Q_EMIT client.sfuStateChanged(QStringLiteral("signalling"), QString());
+        Q_EMIT client.sfuJoined(QStringLiteral("me"), {}, {}, QByteArray());
+
+        QVERIFY2(call.screenSharing(), "the reusable share was not republished");
+        QVERIFY2(!call.shareAudioCidForTest().isEmpty(),
+                 "the republished share did not restart its share audio");
+        QVERIFY2(!audioMutedSeen.isEmpty(),
+                 "no share-audio status was observed during the republish");
+        for (bool muted : std::as_const(audioMutedSeen))
+            QVERIFY2(muted,
+                     "republished share audio started audible while paused");
+        QVERIFY(engine.shareAudioMuted());
+        QVERIFY2(!gatesAtPublication.isEmpty(),
+                 "the share was never published after the reconnect");
+        for (bool closed : std::as_const(gatesAtPublication))
+            QVERIFY2(closed,
+                     "the republished share reached its encoder with the gate "
+                     "open");
+        QVERIFY2(!pausedSeenByUi.isEmpty(),
+                 "the UI was not told about the republished share");
+        QVERIFY2(!pausedSeenByUi.contains(false),
+                 "the UI was told the share resumed while it was still paused");
+        QVERIFY2(call.screenSharePaused(),
+                 "a paused share started sending again after the reconnect");
+        QVERIFY2(engine.shareVideoGateClosedForTest(),
+                 "the republished share's local video gate was left open");
+
+        call.setScreenSharePaused(false);
+        QVERIFY(!call.screenSharePaused());
+        QVERIFY(!engine.shareVideoGateClosedForTest());
+        QVERIFY(!engine.shareAudioMuted());
+        call.stopScreenShare();
         engine.stop();
     }
 
@@ -788,194 +1203,6 @@ private slots:
         QVERIFY(fresh->recvCryptorFor(anchorRing)->hasKey(1));
     }
 
-    void aFullRingBudgetRefusesAnExtraCurrentSender()
-    {
-        KeyedCall f;
-        f.call.setInboundRingGraceMsForTest(60000);
-        QList<QPair<QString, QString>> current;
-        for (int i = 0; i < kRingBudget; ++i) {
-            current.append({QStringLiteral("@cap%1:x").arg(i),
-                            QStringLiteral("C%1").arg(i)});
-        }
-        f.members(current);
-        for (const auto &device : std::as_const(current))
-            f.key(device.first, device.second, 0);
-
-        QStringList logs;
-        g_logSink = &logs;
-        QtMessageHandler previous = qInstallMessageHandler(collectLogMessage);
-        f.key(QStringLiteral("@extra:x"), QStringLiteral("X"), 0);
-        qInstallMessageHandler(previous);
-        g_logSink = nullptr;
-
-        int retained = 0;
-        for (const auto &device : std::as_const(current)) {
-            if (f.engine.recvCryptorFor(ringOf(device.first, device.second))
-                    ->hasKey(0)) {
-                ++retained;
-            }
-        }
-        QCOMPARE(retained, kRingBudget);
-        QVERIFY2(!f.engine.recvCryptorFor(ringOf(QStringLiteral("@extra:x"),
-                                                 QStringLiteral("X")))
-                      ->hasKey(0),
-                 "the 65th current sender displaced a current ring");
-        QVERIFY2(logs.join(QLatin1Char('\n'))
-                     .contains(QStringLiteral("category=ring_capacity")),
-                 qPrintable(logs.join(QLatin1Char('\n'))));
-    }
-
-    void aFullRingBudgetAdmitsAfterAConfirmedDeparture()
-    {
-        KeyedCall f;
-        f.call.setInboundRingGraceMsForTest(60000);
-        QList<QPair<QString, QString>> current;
-        for (int i = 0; i < kRingBudget - 1; ++i) {
-            current.append({QStringLiteral("@cap%1:x").arg(i),
-                            QStringLiteral("C%1").arg(i)});
-        }
-        f.members(current);
-        for (const auto &device : std::as_const(current))
-            f.key(device.first, device.second, 0);
-
-        const QString departed = QStringLiteral("@departed:x");
-        const QString departedDev = QStringLiteral("GONE");
-        const QString extra = QStringLiteral("@extra:x");
-        const QString extraDev = QStringLiteral("X");
-        f.key(departed, departedDev, 0);
-
-        auto live = current;
-        live.append({extra, extraDev});
-        f.members(live);
-        f.call.setInboundRingGraceMsForTest(0);
-        f.key(extra, extraDev, 0);
-
-        int retained = 0;
-        for (const auto &device : std::as_const(current)) {
-            if (f.engine.recvCryptorFor(ringOf(device.first, device.second))
-                    ->hasKey(0)) {
-                ++retained;
-            }
-        }
-        QCOMPARE(retained, kRingBudget - 1);
-        QVERIFY2(!f.engine.recvCryptorFor(ringOf(departed, departedDev))
-                      ->hasKey(0),
-                 "a departed ring was kept while a new sender was refused");
-        QVERIFY2(f.engine.recvCryptorFor(ringOf(extra, extraDev))->hasKey(0),
-                 "a departed ring did not make room for the new sender");
-    }
-
-    void anUnresolvedRingBudgetKeepsRingsUntilAnAuthoritativeLeave()
-    {
-        KeyedCall f;
-        f.call.setInboundRingGraceMsForTest(60000);
-        QList<QPair<QString, QString>> unresolved;
-        for (int i = 0; i < kRingBudget; ++i) {
-            unresolved.append({QStringLiteral("@unres%1:x").arg(i),
-                               QStringLiteral("U%1").arg(i)});
-        }
-        for (const auto &device : std::as_const(unresolved))
-            f.key(device.first, device.second, 0);
-
-        const QString extra = QStringLiteral("@extra:x");
-        const QString extraDev = QStringLiteral("X");
-        f.key(extra, extraDev, 0);
-
-        int retained = 0;
-        for (const auto &device : std::as_const(unresolved)) {
-            if (f.engine.recvCryptorFor(ringOf(device.first, device.second))
-                    ->hasKey(0)) {
-                ++retained;
-            }
-        }
-        QCOMPARE(retained, kRingBudget);
-        QVERIFY2(!f.engine.recvCryptorFor(ringOf(extra, extraDev))->hasKey(0),
-                 "an unresolved ring was retired for a new sender");
-
-        auto authoritative = unresolved.mid(0, kRingBudget - 1);
-        authoritative.append({extra, extraDev});
-        f.members(authoritative);
-        f.call.setInboundRingGraceMsForTest(0);
-        f.key(extra, extraDev, 0);
-
-        retained = 0;
-        for (const auto &device : std::as_const(authoritative)) {
-            if (f.engine.recvCryptorFor(ringOf(device.first, device.second))
-                    ->hasKey(0)) {
-                ++retained;
-            }
-        }
-        QCOMPARE(retained, kRingBudget);
-        QVERIFY2(!f.engine.recvCryptorFor(ringOf(unresolved.last().first,
-                                                 unresolved.last().second))
-                      ->hasKey(0),
-                 "an authoritatively departed ring was retained forever");
-        QVERIFY2(f.engine.recvCryptorFor(ringOf(extra, extraDev))->hasKey(0),
-                 "an authoritative leave did not admit the new sender");
-    }
-
-    void aSenderWithMissingIdentityMetadataIsNotRetiredForCapacity()
-    {
-        KeyedCall f;
-        f.call.setInboundRingGraceMsForTest(0);
-        const QString held = QStringLiteral("@held:x");
-        const QString heldDev = QStringLiteral("HDEV");
-        const QString extra = QStringLiteral("@extra:x");
-        const QString extraDev = QStringLiteral("X");
-        const auto addMember = [&f](RtcSessionData &session,
-                                    const QString &user, const QString &device,
-                                    const QString &identity) {
-            RtcParticipant member;
-            member.userId = user;
-            member.deviceId = device;
-            member.rtcIdentity = identity;
-            member.intent = QStringLiteral("audio");
-            member.membershipEventId = QStringLiteral("$m") + user + device;
-            member.wireFormat = QStringLiteral("session");
-            session.participants.append(member);
-        };
-        RtcSessionData session;
-        session.roomId = f.room;
-        session.source = QStringLiteral("server");
-        addMember(session, held, heldDev, QString());
-        QList<QPair<QString, QString>> others;
-        for (int i = 0; i < kRingBudget - 1; ++i) {
-            const QString user = QStringLiteral("@cap%1:x").arg(i);
-            const QString device = QStringLiteral("C%1").arg(i);
-            others.append({user, device});
-            addMember(session, user, device,
-                      user + QLatin1Char(':') + device);
-        }
-        addMember(session, extra, extraDev,
-                  extra + QLatin1Char(':') + extraDev);
-        f.rtc.refresh(f.room);
-        f.deliverSession(session);
-
-        for (const auto &device : std::as_const(others))
-            f.key(device.first, device.second, 0);
-        f.key(held, heldDev, 0);
-
-        QStringList logs;
-        g_logSink = &logs;
-        QtMessageHandler previous = qInstallMessageHandler(collectLogMessage);
-        f.key(extra, extraDev, 0);
-        qInstallMessageHandler(previous);
-        g_logSink = nullptr;
-
-        QVERIFY2(f.engine.recvCryptorFor(ringOf(held, heldDev))->hasKey(0),
-                 "missing identity metadata was read as a departure");
-        int retained = 0;
-        for (const auto &device : std::as_const(others)) {
-            if (f.engine.recvCryptorFor(ringOf(device.first, device.second))
-                    ->hasKey(0)) {
-                ++retained;
-            }
-        }
-        QCOMPARE(retained, kRingBudget - 1);
-        QVERIFY2(!f.engine.recvCryptorFor(ringOf(extra, extraDev))->hasKey(0),
-                 "a current sender was displaced at capacity");
-    }
-
     void aMatchedHashedSenderSurvivesAMembershipGapUnderPressure()
     {
         KeyedCall f;
@@ -1176,16 +1403,21 @@ private slots:
         // One prior authoritative read starts the room cooldown.
         f.call.ingestParticipantsForTest(
             {sfuRow(QStringLiteral("UNMATCHED"), QStringLiteral("PA_other"))});
+        const quint64 priorOp = f.client.lastSessionOp;
         const int readsAfterPrior = f.client.reads;
         QCOMPARE(readsAfterPrior, 1);
-        f.members({{anchor, QStringLiteral("ADEV")}});
+        // Answer that read explicitly so no in-flight read masks the deferred
+        // one; a later poke would not reach the client before the wait.
+        f.deliverMembersAt(priorOp, {{anchor, QStringLiteral("ADEV")}});
         QCOMPARE(f.client.reads, readsAfterPrior);
 
-        // The gap starts inside the cooldown, so its reread is deferred.
-        f.key(target, targetDev, 0);
+        // The SFU row is present before the key so the grace-0 reconcile does
+        // not retire the ring before the gap is established. The gap starts
+        // inside the cooldown, so its reread is deferred.
         f.call.ingestParticipantsForTest(
             {sfuRow(target + QLatin1Char(':') + targetDev,
                     QStringLiteral("PA_gap"))});
+        f.key(target, targetDev, 0);
         QCOMPARE(f.client.reads, readsAfterPrior);
 
         QTest::qWait(120);

@@ -884,6 +884,15 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
 - Backward pagination and retry, stable navigation, loaded-timeline search,
   message links/permalinks, message details, context menus, sender profiles
 - Link previews with encrypted-room privacy controls and security validation
+- **Issue and pull-request links get a context card without a request.** A
+  link on the public hosts `github.com`, `gitlab.com` or `codeberg.org` whose
+  path is an issue/PR is shown as a card naming the provider, repository and
+  number. The card comes from the URL the message already displays: no fetch
+  happens, no credential is used, and the card's URL drops any query or
+  fragment, so a token in the original link is never opened from the card.
+  A host outside that list — including every self-hosted/private forge — is an
+  ordinary link with the normal preview consent path. The card's Preview
+  button uses that same consent path when the user asks.
 - **A link that is itself an image or a video shows as that media** (setting
   "Show images and videos from links inline", `previews/inlineMedia`, ON; it
   is presentation and loads nothing itself, and has its own NOTIFY so a
@@ -1065,7 +1074,9 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
     and a hidden latest reply is replaced by the newest shown one
     (`skip_hidden_thread_replies`, from the event cache only). When no shown
     reply is cached the card shows the count alone, never a senderless
-    preview, and re-reads the cache at most every 5 s. Accepted
+    preview; an open thread panel that shows a reply refreshes that card at
+    once (one `set` for its row, never a reset), and otherwise the count-only
+    answer is re-read at most every 5 s. Accepted
     limits: a hidden reply the cache never saw is still counted; a UTD reply
     that decrypts to a hidden type stays counted until the summary next
     changes; `thread_unread` is the SDK's; a swapped-in latest reply shows its
@@ -1164,6 +1175,23 @@ state and a time, at most 500, written atomically, never any text. Nothing
 here sends a receipt or touches the server. A due date is an ordinary
 reminder on the same message.
 
+**Local automation rules.** A rule matches a received message's text
+(case-insensitively) and sets one local follow-up mark, "Needs reply" or
+"Waiting"; that is the complete action set. Only messages from another sender
+that are not on the user's ignore list and are not undecryptable placeholders
+are observed. A rule cannot send, redact, invite,
+add an account-data event or contact another service — such action names are
+refused at creation and on load. Rules are evaluated only for events sync
+already delivered, one pass per event, at most four actions per event, never
+from an action itself, so evaluation cannot loop. The same event and rule
+produce the same plan, and an event already carrying the rule's mark is not
+marked or logged again, so replay is deterministic. The Preview action runs the
+same matcher on a sample the user types and changes no mark, log or rule. Rules
+persist in `automation-rules.json` under the account's recorded root (name,
+looked-for text, optional room id, action, enabled); no message body, sender or
+event id is written there. The run log is memory-only, capped at 200, and the
+pause switch stops evaluation without affecting previews.
+
 Activity › All opens with a catch-up card while anything is unread
 (`ActivityModel::catchUp`): unread mentions and replies, threads with unread
 replies (grouped by real room and root), and polls received since sign-in in
@@ -1172,6 +1200,31 @@ out. It counts messages it cannot decrypt yet and names its coverage gaps:
 older activity not loaded, not available from the server, or past the
 activity limit. It is computed from loaded activity and stores nothing.
 Pinned-message changes are not included (the sync signal carries no event).
+
+### Private scratchpad
+
+An account-scoped note area owned by `ScratchpadController` and exposed to
+the shell as `app.scratchpad` (`qml/ScratchpadPanel.qml`, opened from the
+command palette). The note is the user's own plain text: it persists in the
+account's settings
+store like an unencrypted-room draft (`accounts/<slug>/scratchpad/text`),
+is refused without an active account, is never sent, never logged, and is
+not part of settings sync or export. It is NOT an encrypted note store, and
+the panel says so in those terms. The editor is deliberately not the message
+box: Enter makes a newline and nothing in it has a send path.
+`moveToRoomDraft(roomId)` writes the note as that room's draft (memory-only
+for encrypted rooms, per the draft contract) and then clears the note; it
+refuses, keeping the note, when the room is unknown or already holds a draft
+of its own (`moveRefusal` `target-has-draft`: an existing draft is never
+replaced), or when the room is open with a reply, an edit, a thread target or
+text in the message box, whose next draft save would clobber the moved note.
+A successful move reports `lastMoveDraftPersisted` from the draft contract's
+own rule, and the panel says so when the draft will not survive a restart.
+For the currently open room the note
+is staged straight into the composer (`MessageComposer::setText`), so the
+user reviews it there before sending; for other rooms it is restored the way
+any room draft is. Signing out clears only the in-memory copy, like a room
+draft; the stored note stays with the account.
 
 ### Saved messages (Q4)
 
@@ -1221,6 +1274,18 @@ does not receive them; the local metadata is kept when the server list changes
 clears both fields. A redacted or unavailable message keeps the user's own note
 and clears any resolved preview; nothing auto-copies message text into a note.
 A user-created collection filter only narrows the shown references.
+
+**Links shelf.** The hub's Links filter lists saved messages whose resolved
+body contains an https URL. The URL is read from the resolved event in memory;
+like the preview it is never written to account data and never fetched. Read
+state is local to this device in `reading-shelf.json` under the account's
+recorded root: room id, event id and nothing else (no URL, host or text). It
+is dropped when the message is redacted or when a later successful server read
+no longer lists it, and the file is removed when its last mark goes. Opening a
+link launches the same validated external URL path as any other link; the
+source room and event stay on the row, and no page is fetched in the
+background. There is no snapshot store, so there is nothing to retain or
+delete: the shelf shows only what the saved reference still resolves to.
 
 ### E2EE
 
@@ -1396,7 +1461,8 @@ These membership lifetimes control *which services are selected*, not the
 OpenID token's expiry.
 
 - **MatrixRTC group calls over LiveKit**, with audio, camera and screen share
-  working in both directions against Element (live-validated 2026-08-25).
+  working in both directions against Element (live-validated 2026-08-25 on
+  the legacy `org.matrix.msc3401.call.member` lane).
   Per-participant frame encryption, raised hands interoperating with Element,
   per-participant volume, a spotlight/grid stage, and a device picker.
 - **Legacy 1:1 `m.call.*` signalling** plus a GStreamer/webrtcbin media
@@ -1426,11 +1492,18 @@ OpenID token's expiry.
   refused membership from falling back to a legacy ring. The running format
   is named in the call bar and the stage header (Direct or MatrixRTC). The
   formats that exist: legacy `m.call.*` (1:1, peer to peer), MatrixRTC over
-  LiveKit, published as the `org.matrix.msc3401.call.member` state event, with
-  `multi_sfu` or `oldest_membership` focus selection (the sticky MSC4354
-  form is parsed but never sent: matrix-sdk 0.18 cannot send sticky events),
-  and a Jitsi widget, which is a room widget opened in the browser and not a
-  call this app places, so the menu does not list it.
+  LiveKit, published as the legacy `org.matrix.msc3401.call.member` state
+  event, with `multi_sfu` or `oldest_membership` focus selection, and a Jitsi
+  widget, which is a room widget opened in the browser and not a call this
+  app places, so the menu does not list it. The accepted MatrixRTC
+  specification (MSC4143, the MSC4196 `m.call` application, the MSC4195
+  `m.livekit` transport and MSC4354 sticky events) uses stable
+  `m.rtc.member`/`m.rtc.slot` identifiers and
+  `GET /_matrix/client/v1/rtc/transports`. Lightning neither publishes nor
+  observes those: only the unstable `org.matrix.msc4143.rtc.member` form is
+  parsed, and it is never sent, because matrix-sdk 0.18 cannot send sticky
+  events. Stable MatrixRTC support is therefore incomplete until the SDK
+  seam, writer and live compatibility gates land.
 - **Call preflight.** The call menu's "Check camera and microphone…" opens a
   pre-join panel: the room's call lane and an on-demand homeserver discovery
   read, the existing microphone level/loopback test and output test sound,
@@ -1514,10 +1587,11 @@ OpenID token's expiry.
 
 Live status, and do not inflate it: **audio, camera and screen share are
 live-confirmed** — against Element on Linux, and on a packaged Windows build
-(2026-08-27). An answered legacy 1:1 call is scripted-live PASS against Element
-Web (`docs/live-validation.md`, 2026-10-31). Group-call behaviour on macOS and
-most failure branches are **NOT TESTED**. The full inventory is at the end of
-§16.
+(2026-08-27). That evidence is for the legacy membership lane; stable
+MatrixRTC has no live evidence. An answered legacy 1:1 call is scripted-live
+PASS against Element Web (`docs/live-validation.md`, 2026-10-31). Group-call
+behaviour on macOS and most failure branches are **NOT TESTED**. The full
+inventory is at the end of §16.
 
 ### Notifications
 
@@ -1794,6 +1868,23 @@ most failure branches are **NOT TESTED**. The full inventory is at the end of
 
 ### Settings, usability, and accessibility
 
+- **Focus mode** (Settings › Appearance › Accessibility,
+  per-account `ui/focusMode`): one reversible low-distraction switch. While it is on,
+  message notifications are HELD (never dropped; one summary card titled
+  "Focus mode ended" on exit), the conversation list and Spaces rail hide
+  (their prior switches are restored on exit, so a temporary in-focus show
+  with Ctrl+B does not survive the mode), and motion is reduced (an
+  override: the user's own Reduce motion switch is never written). Calls and
+  generic notices — security prompts among them — never consult the hold
+  check, so critical state still comes through; unread counts are unchanged.
+- **Low vision preset** (Settings › Appearance › Accessibility,
+  per-account `ui/lowVision`): one switch applying the largest message text
+  (`kMaxTextScale`), Increase contrast and Always underline links. The three
+  values as they were are recorded at apply time and restored on exit; tweaks
+  made while the preset is on do not change what exit restores. Presence
+  states keep a lightness cue besides the hue (away is a half-weight disc,
+  offline a hollow ring), and the keyboard focus ring is wider under
+  Increase contrast (`AppTheme.focusRingWidth`).
 - **Media browser tiles fetch through the media registry** (2026-09-05).
   The history scanner registers every attachment's sources under its event
   id — the same `StoredMedia` record and key the timeline registers for its
@@ -2763,9 +2854,13 @@ contract (2026-10-25, `rust/src/stickers.rs`):
   record (`{}`) hides the key, so stale legacy images cannot resurrect; a
   legacy-only record is shown as legacy. Writes go back to the record's own
   dialect; nothing is moved between dialects without an explicit action.
-- **Usage:** stable packs are pack-wide (absent/empty = both; only-unknown values
-  = neither, flagged `usageUnsupported`); a per-image `usage` is a legacy field,
-  honoured only in legacy packs and never written into stable ones.
+- **Usage:** room packs are pack-wide in both dialects (`pack.usage`;
+  absent/empty = both; a stable pack whose only values are unknown = neither,
+  flagged `usageUnsupported`). The pre-stabilisation image-level `usage` some
+  older `im.ponies.*` clients still write into room state is ignored, as other
+  clients do, and is never written into stable packs. The account's own mixed
+  `im.ponies.user_emotes` pack, which is outside MSC2545, keeps its per-image
+  usage.
 - **Subscriptions:** a present `m.image_pack.rooms` is authoritative, EMPTY
   included (an intentional unsubscribe-all is not refilled from legacy data);
   references only `im.ponies.emote_rooms` holds are reported as legacy-only, not
@@ -3014,6 +3109,52 @@ active account; picking a room only stages the file in that room's composer
 through the normal attachment screen (MIME, size, the SVG rule). Nothing is
 sent until the user presses Send, and Cancel leaves nothing behind. Text from
 other apps is not accepted.
+
+### Privacy overview and activity pause
+
+`src/privacy/PrivacyOverview.*` lists what this client sends off the device,
+to which kind of recipient, and which control changes it. Destinations are
+fixed categories ("your Matrix homeserver", "the linked website", the chosen
+GIF provider), never a room id, user id or user-supplied URL. Matrix routing
+and external-service requests are separate rows: the synthetic audit in
+`tests/PrivacyOverviewTest.cpp` reads the settings independently and must agree
+with the shown policy. Local stores are listed but never counted as egress.
+
+`src/presence/ActivityPause.*` stops the selected presence, typing, game/music,
+public-receipt or custom-status activity for a bounded time and restores the
+saved values on expiry. A value the user changes during the pause wins, and a
+feature that was off before the pause is never switched on by its expiry. The
+pause is keyed to the wall clock, so it expires while the app is closed; a
+deadline that passed at load is restored at load (a custom status waits until
+the presence manager for its account is wired).
+
+Presence, typing, receipts and game/music are device settings, so their pause
+is one device-level record. A custom status is per account: its record lives
+under `accounts/<slug>/activityPause`, is cleared only for the account that
+started the pause, and is never written into another account. Switching away
+while it is active leaves the other account's status untouched; switching back
+after expiry restores the original account's status. Matrix presence is
+account-wide: the UI says so and never implies a per-room audience.
+
+### Trusted-device onboarding
+
+`src/crypto/TrustOnboarding.*` sequences the existing verification and
+recovery screens. Every state is derived from `CryptoHealthModel`; a saved step,
+a finished QR/SAS screen or an entered recovery key never marks the session
+verified or the backup restored. Progress is per Matrix user id, stored under
+`accounts/<slug>/trustOnboarding` and therefore removed with the account, and
+resumes after an interruption; unknown or failed encryption state makes no
+claim. Verification and backup readiness stay separate, and the card points at
+the existing SDK-backed flows instead of adding key handling.
+
+### Workspace labels
+
+`src/accounts/WorkspacePresets.*` stores a local name and one of six colours
+per Matrix user id under `accounts/<slug>/workspacePreset` and shows it in the
+account switcher. It is a label, not an account, a data boundary or a sandbox:
+it creates no account, isolates nothing, writes no session, secret or draft
+key, and is removed with the account. The account id remains the authority for
+which account opens links, composes and receives a switch.
 
 ### Forwarding a selection
 
@@ -3732,6 +3873,32 @@ homeserver URL, window geometry or dismissal flag, and the tests assert it.
   first seen (remembered), not as "now".
 - Not live-validated between two real sessions unless stated in the task note.
 
+### Device profiles, and what an import is allowed to change
+
+Named device profiles are local to one computer. A profile captures only
+export-only preferences that are not `Sync` fields and not privacy
+restrictions (`strictDeviceTrust`, `keepMediaOnDevice`,
+`loadPreviewsInEncryptedRooms`, notification previews), so applying one cannot
+change a sign-in, token, device id or a privacy allowance. A settings-file
+import leaves those privacy keys on the device and lists them as skipped.
+"Preview" shows the effective before → after value per setting, marks each row
+`this device only` (or `synced to your account` for a settings file), and says
+`takes effect after restart` for interface zoom. Conflicting shortcuts and
+unknown or unsafe file entries are listed with a reason, never silently
+dropped.
+
+### Support bundle review and capability evidence
+
+The troubleshooting export is built in a staging area of the three known
+files only (`README.txt`, `lightning-diagnostics.txt`, `lightning-log.txt`).
+"Review files…" lists every file with its purpose and size and shows the exact
+sanitized text that will be exported; export and sharing remain separate user
+actions. The diagnostics file carries a `[capabilities]` section. Each row
+states implementation, enablement, platform, server and verification
+evidence; a compiled-in feature is never called working from compilation alone,
+and a missing server version or advertised feature is `server-blocked` or
+`server-unchecked`, not a checkmark.
+
 ### Chat backgrounds and surface depth
 
 A picture behind a room's timeline, from one of four places, resolved per room
@@ -4194,6 +4361,11 @@ A portal screen share targets the granted remote and its 64-bit
 the share restarts once on the granted node ID (`screen share path=` logs which
 one won). Legacy grants use their node ID. A closed portal session ends
 the share and requires a fresh selection.
+
+The sharer's own tile names the source the picker handed over and says whether
+the share carries sound, next to the live preview; that label does not
+auto-hide. The portal owns its picker and reports no source name, so that lane
+keeps the generic label and relies on the preview.
 
 A pending desktop camera or screen request can be cancelled from its call
 control. A retry starts a fresh request. Only an explicit access-denied error

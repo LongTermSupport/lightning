@@ -132,6 +132,14 @@ TestCase {
         property var thread: QtObject {
             function openThread(r, t) {}
         }
+        property var focusedPane: QtObject {
+            property var timeline: QtObject {
+                property bool threadRepliesInline: false
+            }
+            property var pagination: QtObject {
+                function jumpToEvent(id) {}
+            }
+        }
     }
     property var app: appStub
 

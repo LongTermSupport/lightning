@@ -2220,9 +2220,7 @@ Rectangle {
                             enabled: widgetRow.openable
                             onClicked: {
                                 widgetSheet.returnFocusItem = this
-                                widgetSheet.openFor(
-                                    widgetRow.index,
-                                    app.widgets.rowAt(widgetRow.index))
+                                widgetSheet.openFor(widgetRow.index)
                             }
                         }
                     }

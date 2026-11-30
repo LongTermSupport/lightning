@@ -729,6 +729,9 @@ public:
     bool supportsRoomKeyExport() const override { return true; }
     quint64 exportRoomKeys(const QString &filePath,
                            const QString &passphrase) override;
+    quint64 exportSelectedRoomKeys(const QString &filePath,
+                                   const QString &passphrase,
+                                   const QStringList &roomIds) override;
     quint64 addRoomToSpace(const QString &spaceId, const QString &roomId) override;
     quint64 setSpaceChildOrder(const QString &spaceId, const QStringList &roomIds) override;
     quint64 setSpaceChildSuggested(const QString &spaceId,
@@ -872,8 +875,10 @@ Q_SIGNALS:
     void cryptoBootstrapEvent(const QString &kind, const QString &state,
                               quint64 count, quint64 inconclusive);
     // Entries carry deviceId, displayName, lastSeenTs, lastSeenIp, isCurrent,
-    // hasCryptoIdentity, verified, crossSigned, trusted. Trust labels read
-    // `trusted` only: `isCurrent ? crossSigned : verified`, decided in Rust.
+    // hasCryptoIdentity, verified, crossSigned, trusted, plus the separate
+    // verificationState/crossSigningState/policyInclusionState facts. Trust
+    // labels read `trusted` only: `isCurrent ? crossSigned : verified`,
+    // decided in Rust.
     void deviceListUpdated(bool ok, const QVariantList &devices);
     // `deviceCrossSigned` is `is_cross_signed_by_owner()` and is what the
     // current session's trust label uses. Do not use `Device::is_verified()`
@@ -1097,6 +1102,7 @@ private:
     friend class SyncMessageRowTest;
     friend class E2eeBridgeTest;
     friend class NotificationProducerTest;
+    friend class RedactionSignalTest;
     friend class RoomListDrainTest;
 
     void finishSignOut(const QString &serverResult, const QString &serverMessage);
@@ -1117,9 +1123,13 @@ private:
     void handleSpacesEvent(const QJsonArray &spaces);
     RoomInfo roomInfoFromJson(const QJsonObject &obj) const;
     void handleTimelineEvent(const QJsonObject &event);
-    void handleEventRedacted(const QJsonObject &event);
+    void handleEventRedacted(const QJsonObject &event, quint64 accountGeneration);
+    bool emitRedactionSignal(quint64 accountGeneration, const QString &roomId,
+                             const QString &eventId);
+    void clearRecentRedactions();
     void handleEventDecrypted(const QJsonObject &event);
-    void emitDiffNotificationFacts(const QString &roomId,
+    void emitDiffNotificationFacts(quint64 accountGeneration,
+                                   const QString &roomId,
                                    const QString &threadRootId,
                                    const matrix::rust_timeline::DiffOutcome &outcome);
     void noteNotifiedEvent(const QString &roomId, const TimelineEvent &event);
@@ -1129,13 +1139,13 @@ private:
     void handleUnreadFetchDone(const QString &roomId);
     void resetNotificationProducerState();
     void handleTimelineReset(const QJsonObject &event);
-    void handleTimelineDiff(const QJsonObject &event);
+    void handleTimelineDiff(const QJsonObject &event, quint64 accountGeneration);
     void reportStaleTimelineDiffs();
     void handleTimelinePagination(const QJsonObject &event);
     void flushTimelineInsertBatch();
     void clearTimelineInsertBatch();
     void handleThreadReset(const QJsonObject &event);
-    void handleThreadDiff(const QJsonObject &event);
+    void handleThreadDiff(const QJsonObject &event, quint64 accountGeneration);
     void handleThreadPagination(const QJsonObject &event);
     void handleThreadError(const QJsonObject &event);
     void handleThreadClosed(const QJsonObject &event);
@@ -1171,6 +1181,9 @@ private:
     quint64 m_sfuSessionGeneration = 0;
 
     quint64 nextOpId() { return ++m_opCounter; }
+    quint64 startRoomKeyExport(const QString &filePath,
+                               const QString &passphrase,
+                               const QByteArray *roomIdsJson);
     bool handleRoomCommandEvent(const QString &type, const QJsonObject &event);
     void handleMediaReady(const QJsonObject &event);
     void handleSendOk(const QJsonObject &event);
@@ -1275,6 +1288,10 @@ private:
     matrix::rust_timeline::TimelineGenerationTracker m_timelineTracker;
     quint64 m_staleDiffGeneration = 0;
     int m_staleDiffCount = 0;
+    static constexpr int kMaxRecentRedactions = 512;
+    quint64 m_redactionGeneration = 0;
+    QSet<QString> m_recentRedactions;
+    QList<QString> m_recentRedactionsOrder;
     matrix::rust_timeline::TimelineGenerationTracker m_threadTracker;
     matrix::rust_timeline::TimelineGenerationTracker m_contextTracker;
     matrix::RecoveryReopenBudget m_recoveryReopens;

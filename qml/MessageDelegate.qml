@@ -5,6 +5,7 @@ import MatrixClient
 
 Item {
     id: root
+    property ConversationPane pane: app.focusedPane
     // Not clipped: rows size to their content exactly, and a clip would cut off
     // the hover action bar on a row shorter than it.
     clip: false
@@ -13,6 +14,9 @@ Item {
     z: actionsVisible ? 2 : 1
     property var timelineView:
         TableView.view ? TableView.view : ListView.view
+    Accessible.role: root.presentableRow && layout.visible
+                     ? Accessible.ListItem : Accessible.NoRole
+    Accessible.name: root.rowA11ySummary
 
     Loader {
         objectName: "keyboardMessageSelectionLoader"
@@ -70,14 +74,14 @@ Item {
         && root.menuEventId !== ""
         && root.timelineModel.copyTextForEvent(root.menuEventId).length > 0
     readonly property bool canRedactOthers:
-        !!app.openRoomPermissions
-        && app.openRoomPermissions.roomId === app.currentRoomId
-        && app.openRoomPermissions.redactKnown === true
-            ? app.openRoomPermissions.canRedactOthers === true
-            : (!!app.roomInfo && app.roomInfo.roomId === app.currentRoomId
+        !!pane.openRoomPermissions
+        && pane.openRoomPermissions.roomId === pane.roomId
+        && pane.openRoomPermissions.redactKnown === true
+            ? pane.openRoomPermissions.canRedactOthers === true
+            : (!!app.roomInfo && app.roomInfo.roomId === pane.roomId
                && app.roomInfo.canRedactOthers === true)
     function postForbiddenFor(eventId) {
-        var perms = app.openRoomPermissions
+        var perms = pane.openRoomPermissions
         return !!perms && perms.canSendMessages === false
             && perms.roomId === root.timelineModel.realRoomIdForEvent(eventId || "")
     }
@@ -244,6 +248,61 @@ Item {
     readonly property bool isRoutineActivity: model.isRoutineActivity === true
     readonly property bool isCallEvent: model.isCallEvent === true
     readonly property bool isThreadKeyWait: model.threadReplyAwaitingKeys === true
+    // One predictable reading for a screen reader: author, time, content,
+    // status. It is the row's own accessible name; the interactive children
+    // (links, buttons) stay exposed beside it.
+    readonly property bool presentableRow:
+        !root.isVirtualRow && !root.isStateActivity && !root.isCallEvent
+        && !root.isThreadKeyWait
+    readonly property string rowA11ySummary: {
+        if (!root.presentableRow || !layout.visible)
+            return ""
+        var parts = [model.senderDisplayName || model.sender || "",
+                     Qt.formatDateTime(model.timestamp,
+                                       app.settings.clockTimeFormat)]
+        var content = model.body || ""
+        if (root.isGallery)
+            content = root.galleryCountLabel(root.galleryItems.length,
+                                             root.galleryAllImages())
+        else if (model.isImage === true || model.isSticker === true
+                 || model.isFile === true || model.isVideo === true
+                 || model.isAudio === true) {
+            var detail = root.mediaEmbedDetail()
+            content = root.mediaEmbedKind()
+                      + (detail.length > 0 ? " " + detail : "")
+        } else if (model.formattedBody !== undefined) {
+            // A covered spoiler must not be spoken, so ask the model for the
+            // readable text; reading formattedBody keeps this bound to the
+            // reveal state (toggleSpoilers emits that role).
+            var readable =
+                root.timelineModel.accessibleTextForEvent(model.eventId)
+            if (readable.length > 0)
+                content = readable
+        }
+        if (content.length > 0)
+            parts.push(content)
+        if (model.isOwn === true && model.status === 1)
+            parts.push(qsTr("sending…"))
+        else if (model.isOwn === true && model.status === 2)
+            parts.push(qsTr("not sent"))
+        if (model.edited === true)
+            parts.push(qsTr("(edited)"))
+        if ((model.threadRootId || "").length > 0 && !root.inThreadPanel)
+            parts.push(qsTr("in thread"))
+        var spoken = []
+        for (var i = 0; i < parts.length; ++i)
+            if (parts[i] && parts[i].length > 0)
+                spoken.push(parts[i])
+        return spoken.join(", ")
+    }
+    function announceRowSummary() {
+        if (!root.keyboardSelected || root.rowA11ySummary.length === 0)
+            return
+        // Accessible.announce needs Qt 6.8.
+        if (typeof root.Accessible.announce === "function")
+            root.Accessible.announce(root.rowA11ySummary)
+    }
+    onKeyboardSelectedChanged: root.announceRowSummary()
     readonly property bool roomActivityVisible: {
         if (isStateActivity)
             return model.stateGroupLeader !== true
@@ -258,7 +317,7 @@ Item {
     }
     readonly property var timelineModel:
         root.timelineView && root.timelineView.timelineModel
-        ? root.timelineView.timelineModel : app.timeline
+        ? root.timelineView.timelineModel : pane.timeline
     function canCancelSendAt(viewRow) {
         return root.timelineModel !== null
             && typeof root.timelineModel.canCancelSend === "function"
@@ -290,7 +349,7 @@ Item {
     }
     function showThread(rootId) {
         if (rootId && rootId.length > 0)
-            app.showThread(app.currentRoomId, rootId)
+            pane.thread.openThread(pane.roomId, rootId)
     }
     readonly property var stateActivityEntries: model.stateGroupEntries || []
     readonly property bool showsIdentity: model.showSenderIdentity === true
@@ -712,7 +771,7 @@ Item {
                 root.timelineView.scheduleHeightLayout()
         }
     }
-    readonly property string previewRoomId: app.currentRoomId || ""
+    readonly property string previewRoomId: pane.roomId || ""
     readonly property string previewOwnerKey:
         previewRoomId.length > 0 && actionKey.length > 0
         ? previewRoomId + "\u001f" + actionKey : ""
@@ -801,6 +860,8 @@ Item {
         }
         if (moreMenuItem && moreMenuItem.visible)
             moreMenuItem.close()
+        if (repliesPopupLoader.item)
+            repliesPopupLoader.item.close()
         refreshPreview()
     }
     ListView.onReused: resetForReuse()
@@ -905,11 +966,11 @@ Item {
         var details = root.timelineModel.messageDetails(eventId)
         if (!details.eventId) return
         if (root.inThreadPanel) {
-            app.thread.beginReply(eventId)
+            pane.thread.beginReply(eventId)
             return
         }
         var previewText = root.timelineModel.replyPreviewForEvent(eventId)
-        app.composer.beginReply(eventId, details.senderName || details.senderId,
+        pane.composer.beginReply(eventId, details.senderName || details.senderId,
                                 (previewText || "").substring(0, 320),
                                 root.timelineModel.mediaKeyForEvent(eventId),
                                 root.threadInline ? (details.threadRootId || "")
@@ -963,7 +1024,7 @@ Item {
         if (!root.replyEligible
                 || root.timelineModel.messagePermalink(id).length === 0)
             return false
-        var perms = app.openRoomPermissions
+        var perms = pane.openRoomPermissions
         if (perms && perms.canSendMessages === false
                 && perms.roomId === root.timelineModel.realRoomIdForEvent(id))
             return false
@@ -1039,7 +1100,9 @@ Item {
         if (model.undecryptable !== true || model.redacted)
             return false
         var kind = model.errorKind || ""
-        return kind !== "membership" && kind !== "device_trust"
+        return kind !== "membership"
+               && kind !== "sender_unverified_device"
+               && kind !== "sender_identity_changed"
                && kind !== "withheld"
     }
 
@@ -1138,6 +1201,29 @@ Item {
         root.timelineView
         && root.timelineView.navigationHighlightEventId !== undefined
         ? root.timelineView.navigationHighlightEventId : ""
+    readonly property int replyCount: model.repliesCount || 0
+    function openReplies(rows) {
+        var target = root.eventIdForActions()
+        if (target === "")
+            return
+        if (rows === undefined)
+            rows = root.timelineModel
+                ? root.timelineModel.repliesForEvent(target) : []
+        if (!rows || rows.length === 0)
+            return
+        repliesPopupLoader.active = true
+        repliesPopupLoader.item.targetEventId = target
+        repliesPopupLoader.item.rows = rows
+        repliesPopupLoader.item.open()
+    }
+    function navigateToReplyEvent(eventId) {
+        if (!eventId)
+            return
+        if (repliesPopupLoader.item)
+            repliesPopupLoader.item.close()
+        if (root.timelineView && root.timelineView.navigateToEvent)
+            root.timelineView.navigateToEvent(eventId)
+    }
     function navigateToReplyTarget() {
         var target = model.replyToEventId || ""
         if (target.length === 0)
@@ -1300,7 +1386,7 @@ Item {
         if (isVirtualRow || isStateActivity || isCallEvent || isThreadKeyWait
             || model.redacted || model.isImage || model.isFile
             || model.isPoll === true
-            || actionKey === "" || !app.linkPreviews.supported) {
+            || actionKey === "") {
             preview = ({ state: "none" })
             return
         }
@@ -2209,7 +2295,7 @@ Item {
                         Layout.maximumWidth: root.contentInnerCap
                         sourceComponent: Component {
                             RoomCard {
-                                roomId: app.currentRoomId
+                                roomId: pane.roomId
                                 eventId: model.eventId || ""
                                 kind: model.cardKind || ""
                                 readOnly: root.readOnlyView
@@ -2249,7 +2335,7 @@ Item {
                             var fb = model.formattedBody
                             var html = (fb && fb.length > 0)
                                 ? fb
-                                : app.timeline.markDateTimeChips(
+                                : pane.timeline.markDateTimeChips(
                                       app.linkPreviews.linkifiedBody(
                                           model.body || ""),
                                       app.settings.clockTimeFormat,
@@ -2568,8 +2654,10 @@ Item {
                                     var kind = model.errorKind || ""
                                     if (kind === "membership")
                                         return qsTr("Sent before you joined")
-                                    if (kind === "device_trust")
-                                        return qsTr("Sender requires a verified session")
+                                    if (kind === "sender_unverified_device")
+                                        return qsTr("Lightning's policy couldn't verify the sender's session")
+                                    if (kind === "sender_identity_changed")
+                                        return qsTr("Lightning's policy rejected the sender's changed identity")
                                     if (kind === "withheld")
                                         return qsTr("Key withheld by sender")
                                     return qsTr("Waiting for keys…")
@@ -2871,7 +2959,7 @@ Item {
                                     model.isThreadRoot === true
                                         ? root.eventIdForActions() : ""
                                 readonly property string roomId:
-                                    typeof app !== "undefined" ? app.currentRoomId : ""
+                                    typeof app !== "undefined" ? pane.roomId : ""
 
                                 function refreshParticipants() {
                                     participants = (rootId !== "" && roomId !== "")
@@ -3092,8 +3180,8 @@ Item {
                     IconButton {
                         id: threadStartButton
                         objectName: "messageThreadReplyButton"
-                        visible: !root.inThreadPanel && !!app.thread
-                                 && app.thread.supported && !root.postForbidden
+                        visible: !root.inThreadPanel && !!pane.thread
+                                 && pane.thread.supported && !root.postForbidden
                         implicitWidth: 28; implicitHeight: 28
                         radius: AppTheme.radiusControl
                         iconName: "forum"
@@ -3133,7 +3221,7 @@ Item {
                         }
                         onClicked: {
                             var id = root.eventIdForActions()
-                            app.composer.beginEdit(
+                            pane.composer.beginEdit(
                                 id,
                                 root.timelineModel.visibleTextForEvent(id),
                                 root.timelineModel.sanitizedHtmlForEvent(id),
@@ -3454,6 +3542,86 @@ Item {
                     Accessible.name: qsTr("Add reaction")
                     Accessible.onPressAction: reactionAddChip.activate()
                 }
+            }
+        }
+
+        Loader {
+            id: repliesChipLoader
+            objectName: "messageRepliesChipLoader"
+            readonly property bool followsOwnBubble:
+                root.bubbleMode && model.isOwn === true
+            active: root.replyCount > 0 && !model.redacted
+            visible: active
+            Layout.preferredWidth: item ? item.implicitWidth : 0
+            Layout.alignment: Qt.AlignLeft
+            Layout.leftMargin: repliesChipLoader.followsOwnBubble
+                ? Math.max(root.avatarGutterWidth, bubble.logicalX)
+                : root.avatarGutterWidth
+            Layout.topMargin: AppTheme.spacingXS
+            sourceComponent: Rectangle {
+                id: repliesChip
+                objectName: "messageRepliesChip"
+                readonly property color baseFill: AppTheme.reactionBackground
+                color: repliesChipHover.hovered
+                       ? (AppTheme.dark ? Qt.lighter(baseFill, 1.35)
+                                        : Qt.darker(baseFill, 1.07))
+                       : baseFill
+                Behavior on color { ColorAnimation { duration: 80 } }
+                radius: AppTheme.radiusPill
+                border.width: 1
+                border.color: repliesChipHover.hovered
+                              ? (AppTheme.dark ? AppTheme.borderStrong
+                                               : AppTheme.textMuted)
+                              : AppTheme.reactionBorder
+                implicitWidth: repliesChipRow.implicitWidth + 14
+                implicitHeight: Math.max(AppTheme.scaled(22),
+                                         repliesChipRow.implicitHeight + 4)
+                activeFocusOnTab: true
+                function activate() { root.openReplies() }
+                HoverHandler { id: repliesChipHover }
+                Keys.onReturnPressed: (event) => {
+                    repliesChip.activate(); event.accepted = true
+                }
+                Keys.onEnterPressed: (event) => {
+                    repliesChip.activate(); event.accepted = true
+                }
+                Keys.onSpacePressed: (event) => {
+                    repliesChip.activate(); event.accepted = true
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    visible: repliesChip.activeFocus
+                    color: "transparent"
+                    radius: repliesChip.radius
+                    border.width: 2
+                    border.color: AppTheme.focusRing
+                }
+                RowLayout {
+                    id: repliesChipRow
+                    anchors.centerIn: parent
+                    spacing: 4
+                    Icon {
+                        name: "forum"
+                        size: AppTheme.scaled(13)
+                        color: AppTheme.textMuted
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+                    Label {
+                        objectName: "messageRepliesChipLabel"
+                        text: qsTr("Replies (%1)").arg(root.replyCount)
+                        color: AppTheme.textSecondary
+                        font.pixelSize: AppTheme.textMeta
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+                }
+                TapHandler {
+                    enabled: root.rowActionsEnabled
+                    cursorShape: Qt.PointingHandCursor
+                    onTapped: repliesChip.activate()
+                }
+                Accessible.role: Accessible.Button
+                Accessible.name: qsTr("View replies")
+                Accessible.onPressAction: repliesChip.activate()
             }
         }
 
@@ -3970,7 +4138,7 @@ Item {
         } else {
             const details = root.timelineModel.messageDetails(root.menuEventId)
             const threadRootId = root.inThreadPanel
-                  ? app.thread.rootEventId : (details.threadRootId || "")
+                  ? pane.thread.rootEventId : (details.threadRootId || "")
             app.savedMessages.save(roomId, root.menuEventId, threadRootId)
         }
     }
@@ -3986,7 +4154,7 @@ Item {
             return true
         case "timeline.editMessage":
             if (root.timelineModel.canEditEvent(root.menuEventId))
-                app.composer.beginEdit(root.menuEventId,
+                pane.composer.beginEdit(root.menuEventId,
                     root.timelineModel.visibleTextForEvent(root.menuEventId),
                     root.timelineModel.sanitizedHtmlForEvent(root.menuEventId),
                     root.timelineModel.roomId)
@@ -3997,12 +4165,12 @@ Item {
                 openReactionPickerFor(root.menuEventId, bubbleRow, true)
             return true
         case "timeline.pinMessage":
-            if (!root.inThreadPanel && app.pinned) {
-                if (app.pinned.canTogglePin(root.menuEventId, false))
-                    app.pinned.unpin(root.menuEventId)
+            if (!root.inThreadPanel && pane.pinned) {
+                if (pane.pinned.canTogglePin(root.menuEventId, false))
+                    pane.pinned.unpin(root.menuEventId)
                 else if (model.redacted !== true
-                         && app.pinned.canTogglePin(root.menuEventId, true))
-                    app.pinned.pin(root.menuEventId)
+                         && pane.pinned.canTogglePin(root.menuEventId, true))
+                    pane.pinned.pin(root.menuEventId)
             }
             return true
         case "timeline.forwardMessage": beginForward(); return true
@@ -4288,11 +4456,20 @@ Item {
                 onTriggered: root.replyInThread(root.menuEventId)
             }
             AppMenuItem {
+                id: viewRepliesMenuItem
+                objectName: "viewRepliesMenuItem"
+                iconName: "forum"
+                text: qsTr("View replies")
+                visible: root.replyCount > 0 && model.redacted !== true
+                enabled: visible
+                onTriggered: root.openReplies()
+            }
+            AppMenuItem {
                 iconName: "arrow_forward"
                 text: qsTr("Open in room")
                 visible: root.inThreadPanel
                 enabled: root.menuEventId !== ""
-                onTriggered: app.pagination.jumpToEvent(
+                onTriggered: pane.pagination.jumpToEvent(
                     root.menuEventId)
             }
             AppMenuItem {
@@ -4303,7 +4480,7 @@ Item {
                 accel: moreMenu.menuKeys.edit
                 enabled: root.timelineModel.canEditEvent(root.menuEventId)
                 visible: enabled
-                onTriggered: app.composer.beginEdit(
+                onTriggered: pane.composer.beginEdit(
                     root.menuEventId,
                     root.timelineModel.visibleTextForEvent(root.menuEventId),
                     root.timelineModel.sanitizedHtmlForEvent(root.menuEventId),
@@ -4313,19 +4490,19 @@ Item {
             AppMenuItem {
                 iconName: "push_pin"
                 text: qsTr("Pin message")
-                visible: !root.inThreadPanel && app.pinned
+                visible: !root.inThreadPanel && pane.pinned
                          && model.redacted !== true
-                         && app.pinned.revision >= 0
-                         && app.pinned.canTogglePin(root.menuEventId, true)
-                onTriggered: app.pinned.pin(root.menuEventId)
+                         && pane.pinned.revision >= 0
+                         && pane.pinned.canTogglePin(root.menuEventId, true)
+                onTriggered: pane.pinned.pin(root.menuEventId)
             }
             AppMenuItem {
                 iconName: "close"
                 text: qsTr("Unpin message")
-                visible: !root.inThreadPanel && app.pinned
-                         && app.pinned.revision >= 0
-                         && app.pinned.canTogglePin(root.menuEventId, false)
-                onTriggered: app.pinned.unpin(root.menuEventId)
+                visible: !root.inThreadPanel && pane.pinned
+                         && pane.pinned.revision >= 0
+                         && pane.pinned.canTogglePin(root.menuEventId, false)
+                onTriggered: pane.pinned.unpin(root.menuEventId)
             }
             AppMenuItem {
                 id: saveMenuItem
@@ -4363,7 +4540,7 @@ Item {
                 function remindAt(preset) {
                     const details = root.timelineModel.messageDetails(root.menuEventId)
                     const threadRootId = root.inThreadPanel
-                          ? app.thread.rootEventId : (details.threadRootId || "")
+                          ? pane.thread.rootEventId : (details.threadRootId || "")
                     app.reminders.remind(targetRoom, root.menuEventId, threadRootId,
                                          app.reminders.presetTime(preset))
                 }
@@ -4401,7 +4578,7 @@ Item {
                 function markAs(state) {
                     const details = root.timelineModel.messageDetails(root.menuEventId)
                     const threadRootId = root.inThreadPanel
-                          ? app.thread.rootEventId : (details.threadRootId || "")
+                          ? pane.thread.rootEventId : (details.threadRootId || "")
                     app.followUps.setState(remindMenuItem.targetRoom, root.menuEventId,
                                            threadRootId, state)
                 }
@@ -4525,10 +4702,10 @@ Item {
                          && app.stickers.available
                          && (app.stickers.revision >= 0)
                          && app.stickers.canSaveToRoom(
-                                app.currentRoomId, model.mediaMxc || "")
+                                pane.roomId, model.mediaMxc || "")
                 enabled: visible
                 onTriggered: app.stickers.saveStickerToRoom(
-                    app.currentRoomId, model.mediaMxc || "",
+                    pane.roomId, model.mediaMxc || "",
                     model.body || "", model.mediaMimetype || "",
                     model.mediaWidth || 0, model.mediaHeight || 0,
                     model.mediaSize || 0)
@@ -4623,7 +4800,7 @@ Item {
                          && !root.roomEncrypted
                          && !!app.backdrops
                 enabled: visible && root.menuEventId !== ""
-                onTriggered: app.backdrops.useMessageImage(app.currentRoomId,
+                onTriggered: app.backdrops.useMessageImage(pane.roomId,
                                                            model.mediaKey || "")
             }
             AppMenuSeparator { }
@@ -4682,7 +4859,7 @@ Item {
                 text: qsTr("Remove edits")
                 enabled: model.edited === true
                          && root.timelineModel.canEditEvent(root.menuEventId)
-                         && app.composer.canRemoveEdits()
+                         && pane.composer.canRemoveEdits()
                 visible: enabled
                 onTriggered: {
                     var id = root.menuEventId
@@ -4692,7 +4869,7 @@ Item {
                              + "so the message returns to its original text. "
                              + "It cannot be undone."),
                         qsTr("Remove edits"),
-                        function() { app.composer.removeEdits(id) })
+                        function() { pane.composer.removeEdits(id) })
                 }
             }
             AppMenuItem {
@@ -4705,13 +4882,13 @@ Item {
                 onTriggered: {
                     var id = root.menuEventId
                     var rootId = root.inThreadPanel
-                                 ? (app.thread.rootEventId || "") : ""
+                                 ? (pane.thread.rootEventId || "") : ""
                     root.confirmDestructive(
                         qsTr("End poll?"),
                         qsTr("This closes voting and publishes the result. "
                              + "A poll cannot be reopened."),
                         qsTr("End poll"),
-                        function() { app.composer.endPoll(id, rootId) })
+                        function() { pane.composer.endPoll(id, rootId) })
                 }
             }
             AppMenuSeparator {
@@ -4888,8 +5065,8 @@ Item {
     }
 
     Connections {
-        target: app
-        function onCurrentRoomIdChanged() {
+        target: pane
+        function onTargetChanged() {
             if (root.moreMenuItem) root.moreMenuItem.close()
             if (root.detailsDialogItem) root.detailsDialogItem.close()
             root.menuEventId = ""
@@ -5111,6 +5288,11 @@ Item {
             Component.onCompleted: if (holdState) heldSt = liveSt
             readonly property string st: heldSt !== "" ? heldSt : liveSt
             readonly property bool dismissible: st === "loaded" || st === "failed"
+            readonly property string contextTitle:
+                (p.owner ? p.owner + "/" + p.repo : p.repo || "")
+                + " #" + (p.number || "")
+            readonly property string contextKind:
+                p.kind === "pull" ? qsTr("Pull request") : qsTr("Issue")
             readonly property string previewAnimation:
                 p.isGif === true && MotionPolicy.allowed
                 ? app.mediaBridge.previewAnimatedSource(p.imageSource || "",
@@ -5140,7 +5322,7 @@ Item {
             }
             readonly property real fullW:
                 Math.min(400, root.contentInnerCap)
-            implicitWidth: st === "requires_action"
+            implicitWidth: st === "requires_action" || st === "context"
                            ? Math.min(fullW,
                                       cardCol.implicitWidth
                                       + AppTheme.spacingM + AppTheme.spacingS)
@@ -5206,6 +5388,64 @@ Item {
                                      ? AppTheme.spacingS + 24
                                      : AppTheme.spacingS
                 spacing: 4
+
+                Loader {
+                    objectName: "issueContextLoader"
+                    active: card.st === "context"
+                    visible: active
+                    Layout.fillWidth: true
+                    sourceComponent: RowLayout {
+                        id: issueContextRow
+                        spacing: AppTheme.spacing6
+                        Icon {
+                            name: "link"
+                            size: 14
+                            color: AppTheme.textMuted
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 0
+                            Label {
+                                objectName: "issueContextTitle"
+                                text: card.contextKind + " · " + card.contextTitle
+                                color: AppTheme.stormText
+                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.weight: AppTheme.weightStrong
+                                elide: Label.ElideRight
+                                Layout.fillWidth: true
+                            }
+                            Label {
+                                objectName: "issueContextEgress"
+                                text: qsTr("No request was made. Opening it shows the site your IP address.")
+                                color: AppTheme.textMuted
+                                font.pixelSize: AppTheme.scaled(AppTheme.textMicro)
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
+                        }
+                        AppButton {
+                            objectName: "issueContextPreviewButton"
+                            visible: app.linkPreviews.supported
+                            text: qsTr("Preview")
+                            size: "sm"
+                            minWidth: 0
+                            Accessible.name: qsTr("Load a link preview from this site")
+                            Layout.alignment: Qt.AlignVCenter
+                            onClicked: app.linkPreviews.requestPreview(
+                                           root.previewOwnerKey)
+                        }
+                        AppButton {
+                            objectName: "issueContextOpenButton"
+                            text: qsTr("Open")
+                            size: "sm"
+                            minWidth: 0
+                            Accessible.name: qsTr("Open this issue or pull request in the browser")
+                            Layout.alignment: Qt.AlignVCenter
+                            onClicked: app.media.openWebUrl(card.p.url)
+                        }
+                    }
+                }
 
                 Loader {
                     active: card.st === "requires_action"
@@ -5518,8 +5758,28 @@ Item {
                     height: imageGrid.tile
                     radius: AppTheme.radiusSm
                     color: AppTheme.embedSurface
-                    border.color: highlighted ? AppTheme.accent : AppTheme.border
-                    border.width: highlighted ? 2 : 1
+                    border.color: activeFocus ? AppTheme.focusRing
+                                  : highlighted ? AppTheme.accent : AppTheme.border
+                    border.width: activeFocus || highlighted ? 2 : 1
+                    activeFocusOnTab: root.rowActionsEnabled && !hiddenNow
+                    Keys.onPressed: (event) => {
+                        const activates = event.key === Qt.Key_Return
+                            || event.key === Qt.Key_Enter
+                            || event.key === Qt.Key_Space
+                        const opensMenu = event.key === Qt.Key_Menu
+                            || (event.key === Qt.Key_F10
+                                && (event.modifiers & Qt.ShiftModifier))
+                        if (!activates && !opensMenu)
+                            return
+                        event.accepted = true
+                        if (!root.rowActionsEnabled)
+                            return
+                        if (activates)
+                            gridTile.activate()
+                        else
+                            gridTile.openMenu(gridTile.width / 2,
+                                              gridTile.height / 2)
+                    }
 
                     readonly property string eventId: modelData.eventId || ""
                     readonly property string stableId: modelData.stableId || ""
@@ -5589,6 +5849,8 @@ Item {
                     }
 
                     function activate() {
+                        if (!root.rowActionsEnabled || gridTile.hiddenNow)
+                            return
                         if (gridTile.failed && gridTile.usesBridge) {
                             app.mediaBridge.retry(gridTile.fetchKind + ":" + gridTile.key)
                             gridTile.failed = false
@@ -5604,6 +5866,8 @@ Item {
                     }
                     // The menu is the member's own row's, so it acts on that event.
                     function openMenu(x, y) {
+                        if (!root.rowActionsEnabled)
+                            return
                         var target = root.imageGridMemberDelegate(gridTile.stableId)
                         if (!target || !target.openContextMenu)
                             return
@@ -5612,8 +5876,11 @@ Item {
                     }
 
                     Accessible.role: Accessible.Button
-                    Accessible.name: (modelData.filename || "").length > 0
-                                     ? modelData.filename : qsTr("Image")
+                    Accessible.name: qsTranslate("ImageViewerOverlay",
+                                                 "Image %1 of %2")
+                                         .arg(index + 1)
+                                         .arg(imageGrid.items.length)
+                    Accessible.description: modelData.filename || ""
                     Accessible.onPressAction: gridTile.activate()
 
                     Image {
@@ -7090,7 +7357,7 @@ Item {
             inBubble: root.bubbleMode
             mediaKey: model.mediaKey || ""
             eventId: model.eventId || root.actionKey
-            roomId: typeof app !== "undefined" ? app.currentRoomId : ""
+            roomId: typeof app !== "undefined" ? pane.roomId : ""
             senderName: model.senderDisplayName || model.sender || ""
             senderId: model.sender || ""
             senderAvatarMxc: model.senderAvatarMxc || ""
@@ -7509,9 +7776,9 @@ Item {
                 Math.max(1, model.pollMaxSelections || 1)
             readonly property bool multiSelect: maxSelections > 1
             readonly property bool canVote:
-                !pollEnded && !root.readOnlyView && app.composer.pollsSupported()
+                !pollEnded && !root.readOnlyView && pane.composer.pollsSupported()
             readonly property string pollThreadRoot:
-                root.inThreadPanel ? (app.thread.rootEventId || "") : ""
+                root.inThreadPanel ? (pane.thread.rootEventId || "") : ""
             readonly property int totalVotes: {
                 var sum = 0
                 for (var i = 0; i < pollAnswers.length; ++i)
@@ -7573,7 +7840,7 @@ Item {
                 }
                 pendingSelection = selection
                 pendingExpiry.restart()
-                app.composer.votePoll(eventId, selection, pollThreadRoot)
+                pane.composer.votePoll(eventId, selection, pollThreadRoot)
             }
 
             implicitWidth: 420
@@ -7766,6 +8033,170 @@ Item {
         active: false
         sourceComponent: PrivateImageRepublishDialog {
             onClosed: Qt.callLater(function () { republishLoader.active = false })
+        }
+    }
+
+    Loader {
+        id: repliesPopupLoader
+        objectName: "messageRepliesPopupLoader"
+        active: false
+        sourceComponent: Popup {
+            id: repliesPopup
+            objectName: "messageRepliesPopup"
+            parent: Overlay.overlay
+            anchors.centerIn: parent
+            modal: true
+            focus: true
+            padding: AppTheme.spacing12
+            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+            width: Math.min(AppTheme.scaled(420),
+                            parent ? parent.width - 32 : AppTheme.scaled(420))
+            property var rows: []
+            property string targetEventId: ""
+            onClosed: Qt.callLater(function () { repliesPopupLoader.active = false })
+            function refreshRows() {
+                if (!opened || targetEventId === "")
+                    return
+                var model = root.timelineModel
+                if (!model) {
+                    close()
+                    return
+                }
+                var next = model.repliesForEvent(targetEventId)
+                if (!next || next.length === 0) {
+                    close()
+                    return
+                }
+                rows = next
+            }
+            Connections {
+                target: root.timelineModel
+                ignoreUnknownSignals: true
+                function onDataChanged() { repliesPopup.refreshRows() }
+                function onRowsInserted() { repliesPopup.refreshRows() }
+                function onRowsRemoved() { repliesPopup.refreshRows() }
+                function onModelReset() { repliesPopup.close() }
+                function onCountChanged() { repliesPopup.refreshRows() }
+            }
+            Connections {
+                target: root
+                function onTimelineModelChanged() {
+                    if (repliesPopup.opened)
+                        repliesPopup.close()
+                }
+            }
+            background: Rectangle {
+                color: AppTheme.surface
+                radius: AppTheme.radiusTile
+                border.color: AppTheme.borderStrong
+                border.width: 1
+            }
+            contentItem: ColumnLayout {
+                spacing: AppTheme.spacing8
+                Label {
+                    text: qsTr("Replies (%1)").arg(repliesPopup.rows.length)
+                    color: AppTheme.textPrimary
+                    font.pixelSize: AppTheme.textBody
+                    font.weight: AppTheme.weightStrong
+                    Layout.fillWidth: true
+                }
+                ListView {
+                    id: repliesPopupList
+                    objectName: "messageRepliesList"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight:
+                        Math.min(contentHeight, AppTheme.scaled(320))
+                    clip: true
+                    spacing: 2
+                    model: repliesPopup.rows
+                    delegate: Item {
+                        id: repliesPopupRow
+                        objectName: "messageRepliesRow"
+                        required property var modelData
+                        width: ListView.view ? ListView.view.width : 0
+                        implicitHeight: repliesPopupRowLayout.implicitHeight + 10
+                        activeFocusOnTab: true
+                        function activate() {
+                            root.navigateToReplyEvent(modelData.eventId)
+                        }
+                        Keys.onReturnPressed: (event) => {
+                            repliesPopupRow.activate(); event.accepted = true
+                        }
+                        Keys.onEnterPressed: (event) => {
+                            repliesPopupRow.activate(); event.accepted = true
+                        }
+                        Keys.onSpacePressed: (event) => {
+                            repliesPopupRow.activate(); event.accepted = true
+                        }
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: AppTheme.radiusSm
+                            color: repliesPopupRowHover.hovered
+                                   ? AppTheme.hover : "transparent"
+                        }
+                        Rectangle {
+                            anchors.fill: parent
+                            visible: repliesPopupRow.activeFocus
+                            color: "transparent"
+                            radius: AppTheme.radiusSm
+                            border.width: 2
+                            border.color: AppTheme.focusRing
+                        }
+                        RowLayout {
+                            id: repliesPopupRowLayout
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.margins: 5
+                            spacing: AppTheme.spacing8
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 1
+                                Label {
+                                    objectName: "messageRepliesRowSender"
+                                    Layout.fillWidth: true
+                                    text: modelData.senderDisplayName
+                                          || modelData.sender || ""
+                                    color: AppTheme.textPrimary
+                                    font.pixelSize: AppTheme.textMeta
+                                    font.weight: AppTheme.weightStrong
+                                    elide: Label.ElideRight
+                                    textFormat: Text.PlainText
+                                    maximumLineCount: 1
+                                }
+                                Label {
+                                    objectName: "messageRepliesRowPreview"
+                                    Layout.fillWidth: true
+                                    text: modelData.preview || ""
+                                    color: AppTheme.textSecondary
+                                    font.pixelSize: AppTheme.textMeta
+                                    elide: Label.ElideRight
+                                    textFormat: Text.PlainText
+                                    maximumLineCount: 1
+                                }
+                            }
+                            Label {
+                                text: Qt.formatDateTime(modelData.timestamp,
+                                                        app.settings.clockTimeFormat)
+                                color: AppTheme.textMuted
+                                font.pixelSize: AppTheme.textMicro
+                                Layout.alignment: Qt.AlignTop
+                            }
+                        }
+                        HoverHandler { id: repliesPopupRowHover }
+                        TapHandler {
+                            enabled: root.rowActionsEnabled
+                            cursorShape: Qt.PointingHandCursor
+                            onTapped: repliesPopupRow.activate()
+                        }
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("Go to message from %1")
+                            .arg(modelData.senderDisplayName
+                                 || modelData.sender || "")
+                        Accessible.onPressAction: repliesPopupRow.activate()
+                    }
+                }
+            }
         }
     }
 }

@@ -158,6 +158,10 @@ public:
     QString openEventContextTimelineId() const { return m_openContextTimelineId; }
     void setHoldEventContext(bool hold) { m_holdEventContext = hold; }
     void deliverHeldEventContext();
+
+    // Ordered log of the room-scoped requests a test made the app issue.
+    void clearClientRequestLogForTest() { m_clientRequestLog.clear(); }
+    QStringList clientRequestLogForTest() const { return m_clientRequestLog; }
     static constexpr int kContextRadius = 2;
     void setEventContextRadius(int radius) { m_contextRadius = radius; }
     void sendThreadReplyTo(const QString &roomId,
@@ -662,6 +666,10 @@ public:
     quint64 lastDeleteOp = 0;
     QStringList lastDeletedDevices;
     QStringList joinedTargets;
+
+    void recordClientRequest(const char *name)
+    { m_clientRequestLog.append(QString::fromLatin1(name)); }
+    QStringList m_clientRequestLog;
 
     QHash<QString, QString> mockDisplayNames;
     QHash<QString, QString> mockAvatarUrls;
