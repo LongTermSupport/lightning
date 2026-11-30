@@ -564,8 +564,10 @@ PreflightResult preflightParse(int argc, char *argv[])
                 "                       normal launch does and print a separate\n"
                 "                       verdict for the 1:1 (legacy) and group-call\n"
                 "                       (SFU) lanes, then exit. Exit 0 only when\n"
-                "                       both lanes can start media. Names a lane as\n"
-                "                       not built, unsupported or missing a plugin.\n"
+                "                       the group-call (SFU) lane is available; the\n"
+                "                       1:1 lane is reported separately. Names a\n"
+                "                       lane as not built, unsupported or missing a\n"
+                "                       plugin.\n"
                 "                       This is a status probe, not a call result.\n"
                 "                       No network, no GUI, no window.\n"
                 "  --call-queue-selftest\n"
@@ -1707,7 +1709,7 @@ static int printCallMediaStatus()
             << "\n"
             << "group call (SFU) engine: "
             << media_status::laneStatusText(failed) << "\n"
-            << "\nRESULT: " << media_status::verdict(failed, failed) << "\n";
+            << "\nRESULT: " << media_status::packageResult(failed) << "\n";
         return 1;
     }
     out << "gstreamer: initialised, " << lightning::gst::versionString()
@@ -1800,11 +1802,11 @@ static int printCallMediaStatus()
                lightning::shareaudio::systemExclusion())
         << "\n";
 
-    out << "\nRESULT: " << media_status::verdict(oneToOne, sfu) << "\n"
+    out << "\nRESULT: " << media_status::packageResult(sfu) << "\n"
         << "STATUS PROBE: no call was placed; this only reports whether each "
            "lane can start media. Runtime probes skipped: live capture, "
            "playback and call setup.\n";
-    return media_status::exitCode(oneToOne, sfu);
+    return media_status::exitCode(sfu);
 }
 #endif
 
@@ -1927,11 +1929,10 @@ int main(int argc, char *argv[])
             << "\n"
             << "group call (SFU) engine: "
             << media_status::laneStatusText(notBuilt) << "\n"
-            << "\nRESULT: " << media_status::verdict(notBuilt, notBuilt)
-            << "\n"
+            << "\nRESULT: " << media_status::packageResult(notBuilt) << "\n"
             << "STATUS PROBE: no call was placed; this build was configured "
                "without GStreamer.\n";
-        return 1;
+        return media_status::exitCode(notBuilt);
 #endif
     }
     if (pf.action == PreflightResult::RunCallQueueSelfTest) {

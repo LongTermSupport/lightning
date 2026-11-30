@@ -39,6 +39,21 @@ inline QString laneStatusText(const LaneStatus &lane)
     return {};
 }
 
+inline bool finiteElementName(const QString &name)
+{
+    if (name.isEmpty() || name.size() > 64)
+        return false;
+    for (const QChar c : name) {
+        const bool ok = (c >= QLatin1Char('a') && c <= QLatin1Char('z'))
+            || (c >= QLatin1Char('A') && c <= QLatin1Char('Z'))
+            || (c >= QLatin1Char('0') && c <= QLatin1Char('9'))
+            || c == QLatin1Char('_') || c == QLatin1Char('-');
+        if (!ok)
+            return false;
+    }
+    return true;
+}
+
 // Element names come from the engines' fixed probe lists, never from input.
 inline LaneStatus laneFromProbe(bool available, const QString &whyNot)
 {
@@ -50,39 +65,23 @@ inline LaneStatus laneFromProbe(bool available, const QString &whyNot)
         if (name.startsWith(QLatin1Char(':'))
             || name.startsWith(QLatin1Char('_')))
             name.remove(0, 1);
-        return {LaneState::MissingPlugin, name};
+        if (finiteElementName(name))
+            return {LaneState::MissingPlugin, name};
     }
     return {LaneState::RuntimeUnavailable, {}};
 }
 
-inline QString verdict(const LaneStatus &oneToOne, const LaneStatus &sfu)
+// Package scripts consume this SFU-based marker and exit code; migrate together.
+inline QString packageResult(const LaneStatus &sfu)
 {
-    const bool legacy = oneToOne.state == LaneState::Available;
-    const bool group = sfu.state == LaneState::Available;
-    if (legacy && group)
-        return QStringLiteral("calls can be placed and answered.");
-    if (legacy) {
-        return QStringLiteral(
-                   "1:1 calls can start media; group calls cannot (%1). No "
-                   "call was placed.")
-            .arg(laneStatusText(sfu));
-    }
-    if (group) {
-        return QStringLiteral(
-                   "group calls can start media; 1:1 calls cannot (%1). No "
-                   "call was placed.")
-            .arg(laneStatusText(oneToOne));
-    }
-    return QStringLiteral(
-        "neither call lane can start media; no call was placed.");
+    return sfu.state == LaneState::Available
+        ? QStringLiteral("calls can be placed and answered.")
+        : QStringLiteral("calls will be refused by this build.");
 }
 
-inline int exitCode(const LaneStatus &oneToOne, const LaneStatus &sfu)
+inline int exitCode(const LaneStatus &sfu)
 {
-    return oneToOne.state == LaneState::Available
-            && sfu.state == LaneState::Available
-        ? 0
-        : 1;
+    return sfu.state == LaneState::Available ? 0 : 1;
 }
 
 }

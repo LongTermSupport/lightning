@@ -95,7 +95,7 @@ private slots:
                            "lightning.rtc*.debug=true\n"));
     }
 
-    void aWorkingGroupLaneDoesNotMaskAFailedOneToOneLane()
+    void mixedStateReportsBothLanesAndKeepsThePackageContract()
     {
         namespace ms = lightning::calls::media_status;
         const ms::LaneStatus legacy{ms::LaneState::MissingPlugin,
@@ -105,18 +105,12 @@ private slots:
                  QStringLiteral("unavailable (missing GStreamer element "
                                 "webrtcbin)"));
         QCOMPARE(ms::laneStatusText(sfu), QStringLiteral("available"));
-        QVERIFY2(ms::verdict(legacy, sfu).contains(
-                     QStringLiteral("group calls can start media; 1:1 calls "
-                                    "cannot")),
-                 qUtf8Printable(ms::verdict(legacy, sfu)));
-        QVERIFY2(!ms::verdict(legacy, sfu).contains(
-                     QStringLiteral("calls can be placed and answered")),
-                 qUtf8Printable("the working group lane masked the failed 1:1 "
-                                "lane: " + ms::verdict(legacy, sfu)));
-        QCOMPARE(ms::exitCode(legacy, sfu), 1);
+        QCOMPARE(ms::packageResult(sfu),
+                 QStringLiteral("calls can be placed and answered."));
+        QCOMPARE(ms::exitCode(sfu), 0);
     }
 
-    void aWorkingOneToOneLaneDoesNotMaskAFailedGroupLane()
+    void mixedStateReportsBothLanesAndFailsThePackageContract()
     {
         namespace ms = lightning::calls::media_status;
         const ms::LaneStatus legacy{ms::LaneState::Available, {}};
@@ -126,15 +120,9 @@ private slots:
         QCOMPARE(ms::laneStatusText(sfu),
                  QStringLiteral("unavailable (missing GStreamer element "
                                 "vp8enc)"));
-        QVERIFY2(ms::verdict(legacy, sfu).contains(
-                     QStringLiteral("1:1 calls can start media; group calls "
-                                    "cannot")),
-                 qUtf8Printable(ms::verdict(legacy, sfu)));
-        QVERIFY2(!ms::verdict(legacy, sfu).contains(
-                     QStringLiteral("calls can be placed and answered")),
-                 qUtf8Printable("the working 1:1 lane masked the failed group "
-                                "lane: " + ms::verdict(legacy, sfu)));
-        QCOMPARE(ms::exitCode(legacy, sfu), 1);
+        QCOMPARE(ms::packageResult(sfu),
+                 QStringLiteral("calls will be refused by this build."));
+        QCOMPARE(ms::exitCode(sfu), 1);
     }
 
     void notBuiltUnsupportedAndMissingPluginReadDifferently()
@@ -151,19 +139,49 @@ private slots:
         QCOMPARE(ms::laneStatusText(missing),
                  QStringLiteral("unavailable (missing GStreamer element "
                                 "webrtcbin)"));
-        QVERIFY2(ms::verdict(notBuilt, unsupported).contains(
-                     QStringLiteral("neither call lane can start media")),
-                 qUtf8Printable(ms::verdict(notBuilt, unsupported)));
-        QCOMPARE(ms::exitCode(notBuilt, unsupported), 1);
+        QCOMPARE(ms::packageResult(unsupported),
+                 QStringLiteral("calls will be refused by this build."));
+        QCOMPARE(ms::exitCode(unsupported), 1);
     }
 
     void bothLanesAvailableExitZeroAndSayItIsOnlyAProbe()
     {
         namespace ms = lightning::calls::media_status;
         const ms::LaneStatus available{ms::LaneState::Available, {}};
-        QCOMPARE(ms::exitCode(available, available), 0);
-        QCOMPARE(ms::verdict(available, available),
+        QCOMPARE(ms::exitCode(available), 0);
+        QCOMPARE(ms::packageResult(available),
                  QStringLiteral("calls can be placed and answered."));
+    }
+
+    void productionLaneMappingKeepsReasonsFinite()
+    {
+        namespace ms = lightning::calls::media_status;
+        const ms::LaneStatus available =
+            ms::laneFromProbe(true, QString());
+        QVERIFY(available.state == ms::LaneState::Available);
+        QVERIFY(available.detail.isEmpty());
+
+        const ms::LaneStatus colon =
+            ms::laneFromProbe(false, QStringLiteral("missing_element:webrtcbin"));
+        QVERIFY(colon.state == ms::LaneState::MissingPlugin);
+        QCOMPARE(colon.detail, QStringLiteral("webrtcbin"));
+
+        const ms::LaneStatus underscore = ms::laneFromProbe(
+            false, QStringLiteral("missing_element_vp8enc"));
+        QVERIFY(underscore.state == ms::LaneState::MissingPlugin);
+        QCOMPARE(underscore.detail, QStringLiteral("vp8enc"));
+
+        const ms::LaneStatus init =
+            ms::laneFromProbe(false, QStringLiteral("gstreamer_init_failed"));
+        QVERIFY(init.state == ms::LaneState::RuntimeUnavailable);
+        QVERIFY(init.detail.isEmpty());
+
+        const ms::LaneStatus hostile = ms::laneFromProbe(
+            false, QStringLiteral("missing_element:/home/alice/secret"));
+        QVERIFY(hostile.state == ms::LaneState::RuntimeUnavailable);
+        QVERIFY(hostile.detail.isEmpty());
+        QVERIFY2(!ms::laneStatusText(hostile).contains(QStringLiteral("alice")),
+                 qUtf8Printable(ms::laneStatusText(hostile)));
     }
 
     void theRealProbeUsesTheProductionLaneFormat()
@@ -182,7 +200,11 @@ private slots:
                      QStringLiteral("group call \\(SFU\\) engine")))
                      .match(r.out).hasMatch(),
                  qUtf8Printable(r.out));
-        QVERIFY2(r.out.contains(QStringLiteral("RESULT: ")), qUtf8Printable(r.out));
+        QVERIFY2(r.out.contains(QStringLiteral(
+                     "RESULT: calls can be placed and answered."))
+                     || r.out.contains(QStringLiteral(
+                         "RESULT: calls will be refused by this build.")),
+                 qUtf8Printable(r.out));
         QVERIFY2(r.out.contains(QStringLiteral("STATUS PROBE: no call was placed")),
                  qUtf8Printable(r.out));
     }
