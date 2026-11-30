@@ -5348,6 +5348,8 @@ true));
         QCOMPARE(calls.state(), CallController::State::Ringing);
         QCOMPARE(started.size(), 1);
         QVERIFY(media.remoteCandidates.isEmpty());
+
+        client.deferMemberReplies = false;
         QVERIFY(calls.answer());
         QCOMPARE(media.answerRequests.size(), 1);
         QCOMPARE(media.remoteCandidates.size(), 3);
