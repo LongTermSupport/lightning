@@ -317,8 +317,22 @@ QString resolvedStorePath(const QString &path)
 {
     const QFileInfo info(path);
     const QString canonical = info.canonicalFilePath();
-    return canonical.isEmpty() ? QDir::cleanPath(info.absoluteFilePath())
-                               : canonical;
+    if (!canonical.isEmpty())
+        return canonical;
+    // An absent leaf still aliases another one when its existing ancestors do.
+    QDir directory(QDir::cleanPath(info.absoluteFilePath()));
+    QStringList missing;
+    while (!directory.exists()) {
+        missing.prepend(directory.dirName());
+        if (!directory.cdUp())
+            break;
+    }
+    QString base = QFileInfo(directory.absolutePath()).canonicalFilePath();
+    if (base.isEmpty())
+        base = directory.absolutePath();
+    for (const QString &part : missing)
+        base = QDir(base).filePath(part);
+    return QDir::cleanPath(base);
 }
 
 // A peer must not see another account's state or share a store with its peer.
@@ -636,6 +650,15 @@ QString remoteEndedMarker(const QString &directory)
 
 int runFakeChild(const QString &mode, const QString &directory)
 {
+    const QString store =
+        QString::fromLocal8Bit(qgetenv("LIGHTNING_LIVE_STORE"));
+    if (!store.isEmpty())
+        QDir().mkpath(store);
+    if (!directory.isEmpty()) {
+        QFile marker(directory + QStringLiteral("/launched"));
+        if (marker.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            marker.close();
+    }
     const bool silent = mode == QLatin1String("silent");
     const bool malformed = mode == QLatin1String("malformed");
     const bool refused = mode == QLatin1String("refused");
@@ -793,14 +816,15 @@ bool expect(const QString &name, const ScenarioOutcome &outcome,
         return true;
     }
     if (name == QLatin1String("store-alias")
+        || name == QLatin1String("store-parent-alias")
         || name == QLatin1String("store-nonempty")) {
         if (outcome.code != kHarnessSkip) {
             *why = QStringLiteral("expected skip");
             return false;
         }
-        const QString expected = name == QLatin1String("store-alias")
-            ? QStringLiteral("same path")
-            : QStringLiteral("not empty");
+        const QString expected = name == QLatin1String("store-nonempty")
+            ? QStringLiteral("not empty")
+            : QStringLiteral("same path");
         if (!outcome.error.contains(expected)) {
             *why = QStringLiteral("expected the store contract to be named");
             return false;
@@ -847,11 +871,11 @@ bool expect(const QString &name, const ScenarioOutcome &outcome,
 int runSelfTest(const QString &requested)
 {
     const QStringList names = {
-        QStringLiteral("missing-env"),      QStringLiteral("store-alias"),
-        QStringLiteral("store-nonempty"),   QStringLiteral("readiness-timeout"),
-        QStringLiteral("malformed-output"), QStringLiteral("failed-call"),
-        QStringLiteral("stuck-peer"),       QStringLiteral("unclean-exit"),
-        QStringLiteral("success"),
+        QStringLiteral("missing-env"),       QStringLiteral("store-alias"),
+        QStringLiteral("store-parent-alias"), QStringLiteral("store-nonempty"),
+        QStringLiteral("readiness-timeout"), QStringLiteral("malformed-output"),
+        QStringLiteral("failed-call"),       QStringLiteral("stuck-peer"),
+        QStringLiteral("unclean-exit"),      QStringLiteral("success"),
     };
     if (!requested.isEmpty() && !names.contains(requested)) {
         std::fprintf(stderr, "unknown case\n");
@@ -865,6 +889,9 @@ int runSelfTest(const QString &requested)
         timer.start();
         ScenarioOutcome outcome;
         QString preserved;
+        QString absentA;
+        QString absentB;
+        QString launchMarker;
         QTemporaryDir directory;
         if (name == QLatin1String("missing-env")) {
             ScenarioConfig unused;
@@ -893,6 +920,17 @@ int runSelfTest(const QString &requested)
                 config.storeB = directory.path() + QStringLiteral("/alias");
                 QFile::link(config.storeA, config.storeB);
                 preserved = config.storeA;
+            } else if (name == QLatin1String("store-parent-alias")) {
+                const QString real = directory.path() + QStringLiteral("/real");
+                QDir().mkpath(real);
+                const QString alias = directory.path() + QStringLiteral("/alias");
+                QFile::link(real, alias);
+                config.storeA = real + QStringLiteral("/store");
+                config.storeB = alias + QStringLiteral("/store");
+                preserved = real;
+                absentA = config.storeA;
+                absentB = config.storeB;
+                launchMarker = directory.path() + QStringLiteral("/launched");
             } else if (name == QLatin1String("store-nonempty")) {
                 config.storeA = directory.path() + QStringLiteral("/store");
                 QDir().mkpath(config.storeA);
@@ -908,6 +946,16 @@ int runSelfTest(const QString &requested)
         if (ok && !preserved.isEmpty() && !QFileInfo::exists(preserved)) {
             ok = false;
             why = QStringLiteral("a pre-existing store path was removed");
+        }
+        if (ok && !absentA.isEmpty()
+            && (QFileInfo::exists(absentA) || QFileInfo::exists(absentB))) {
+            ok = false;
+            why = QStringLiteral("a child created a store before validation");
+        }
+        if (ok && !launchMarker.isEmpty()
+            && QFileInfo::exists(launchMarker)) {
+            ok = false;
+            why = QStringLiteral("a child launched before validation");
         }
         if (ok) {
             std::printf("PASS %s (%lld ms)\n", qUtf8Printable(name),

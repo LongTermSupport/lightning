@@ -355,8 +355,9 @@ world-readable. Both accounts are needed:
 `LIGHTNING_LIVE_HOMESERVER`, `LIGHTNING_LIVE_ROOM`,
 `LIGHTNING_LIVE_USER`, `LIGHTNING_LIVE_PASSWORD`, `LIGHTNING_LIVE_STORE`,
 and the `_B` forms of the last three for the answering account. The two
-stores must be distinct after symlinks and `..` are resolved, must not be
-nested, and must be fresh: absent, or an existing empty directory. A path
+stores must be distinct after symlinks and `..` are resolved (including an
+absent leaf below a symlinked parent), must not be nested, and must be fresh:
+absent, or an existing empty directory. A path
 that holds another account's data, a non-empty directory or an alias of the
 other store is refused with the skip exit and is never deleted.
 `LIGHTNING_LIVE_USER_B` is the caller's invite target, so both user values
