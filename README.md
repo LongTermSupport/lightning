@@ -13,11 +13,13 @@ rooms and MatrixRTC group calls.
 [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/lightning-matrix/lightning?style=flat&logo=github)](https://github.com/lightning-matrix/lightning/stargazers)
 [![Matrix space](https://img.shields.io/badge/matrix-%23lightning--community%3Amatrix.smetonis.net-0dbd8b?logo=matrix)](https://matrix.to/#/%23lightning-community%3Amatrix.smetonis.net)
+[![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-support%20Lightning-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/lightningmatrix)
 
 **[Website](https://www.lightning-matrix.org)** ·
 **[Get it on Flathub](https://flathub.org/apps/org.lightning_matrix.Lightning)** ·
 **[All downloads](https://github.com/lightning-matrix/lightning/releases/latest)** ·
-**[Install guide](docs/install.md)**
+**[Install guide](docs/install.md)** ·
+**[Sponsor](https://ko-fi.com/lightningmatrix)**
 
 <a href="https://flathub.org/apps/org.lightning_matrix.Lightning"><img width="200" alt="Get it on Flathub" src="https://flathub.org/api/badge?locale=en"></a>
 
