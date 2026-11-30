@@ -8148,6 +8148,7 @@ Item {
                                             Label {
                                                 Layout.fillWidth: true
                                                 text: modelData.label
+                                                textFormat: Text.PlainText
                                                 color: AppTheme.stormText
                                                 font.pixelSize:
                                                     AppTheme.settingsOptionSize
@@ -8225,6 +8226,7 @@ Item {
                                     color: AppTheme.stormDanger
                                     font.pixelSize: AppTheme.settingsHintSize
                                     text: root.soundImportError
+                                    textFormat: Text.PlainText
                                 }
                             }
                         }

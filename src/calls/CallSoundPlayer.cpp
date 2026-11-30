@@ -118,7 +118,7 @@ public:
     {
         const QString path = sourcePath(sound);
         if (path.startsWith(QLatin1Char(':')))
-            return QUrl(QStringLiteral("qrc") + path.mid(1));
+            return QUrl(QStringLiteral("qrc") + path);
         return path.isEmpty() ? QUrl() : QUrl::fromLocalFile(path);
     }
 

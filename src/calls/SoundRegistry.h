@@ -43,7 +43,7 @@ public:
     QString sourcePath(const QString &event) const;
     QUrl sourceUrl(const QString &event) const;
     QString customFileName(const QString &event) const;
-    bool hasCustom(const QString &event) const;
+    Q_INVOKABLE bool hasCustom(const QString &event) const;
 
     ImportError importFile(const QString &event, const QUrl &source);
     static QString errorText(ImportError error);
