@@ -1,8 +1,10 @@
 #include <QtTest/QtTest>
 
+#include <QByteArray>
 #include <QClipboard>
 #include <QDateTime>
 #include <QGuiApplication>
+#include <QModelIndex>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QQmlApplicationEngine>
