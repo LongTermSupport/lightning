@@ -6977,10 +6977,18 @@ Item {
                  "a switching camera still read as on");
         QVERIFY(devices.noteCameraSwitchFailed(switching, generation,
                                                QStringLiteral("denied")));
+        app.callsStub()->setCameraOn(false);
+        app.groupCallStub()->setCameraOn(false);
         QVERIFY2(captureMatches(QStringLiteral("videocam_off"),
                                 QStringLiteral("neutral"),
                                 QStringLiteral("failed")),
                  "a failed switch did not read as off");
+        app.callsStub()->setCameraOn(true);
+        app.groupCallStub()->setCameraOn(true);
+        QVERIFY2(captureMatches(QStringLiteral("videocam"),
+                                QStringLiteral("active"),
+                                QStringLiteral("Turn off")),
+                 "a camera recovered after a failed switch still read as off");
 
         const quint64 applied = devices.noteCameraSwitchStarted(
             generation, QStringLiteral("camera-b"));

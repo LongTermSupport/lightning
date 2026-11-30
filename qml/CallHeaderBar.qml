@@ -62,21 +62,25 @@ Rectangle {
         !previewMode && !groupLive && legacyLive && app.calls.videoSupported
     readonly property string cameraSwitchPhase: app.callDevices.cameraSwitchPhase
     // The capture is gone between retiring the old camera and the new one
-    // producing frames, and it stays gone after a failed switch.
+    // producing frames.
     readonly property bool legacyCameraCapture: app.calls.cameraOn
-        && cameraSwitchPhase !== "switching" && cameraSwitchPhase !== "failed"
+        && cameraSwitchPhase !== "switching"
     readonly property bool groupCameraCapture: app.groupCall.cameraOn
-        && cameraSwitchPhase !== "switching" && cameraSwitchPhase !== "failed"
+        && cameraSwitchPhase !== "switching"
     readonly property string cameraSwitchTooltip:
-        cameraSwitchPhase === "switching" ? qsTr("Switching camera…")
-        : cameraSwitchPhase === "failed"
-          ? qsTr("Camera off: the switch failed. Choose a camera to try again.")
-          : ""
+        cameraSwitchPhase === "switching"
+          ? qsTr("Switching camera…") : ""
+    readonly property string cameraSwitchFailureTooltip:
+        qsTr("Camera off: the switch failed. Choose a camera to try again.")
     readonly property string legacyCameraTooltip:
         cameraSwitchTooltip.length > 0 ? cameraSwitchTooltip
+        : cameraSwitchPhase === "failed" && !app.calls.cameraOn
+          ? cameraSwitchFailureTooltip
         : app.calls.cameraOn ? qsTr("Turn off camera") : qsTr("Turn on camera")
     readonly property string groupCameraTooltip:
         cameraSwitchTooltip.length > 0 ? cameraSwitchTooltip
+        : cameraSwitchPhase === "failed" && !app.groupCall.cameraOn
+          ? cameraSwitchFailureTooltip
         : app.groupCall.cameraPermissionPending
           ? qsTr("Waiting for desktop camera permission. Click to cancel.")
         : app.groupCall.cameraOn ? qsTr("Turn off camera")
