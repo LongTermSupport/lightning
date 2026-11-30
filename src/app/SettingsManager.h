@@ -1008,6 +1008,15 @@ public:
     void setLastOpenedRoom(const QString &userId, const QString &roomId);
     QByteArray workspacesJson(const QString &userId) const;
     bool setWorkspacesJson(const QString &userId, const QByteArray &json);
+    // The room last opened while one Space selection (scope) was active, kept
+    // per account in the account's own record. An empty scope is Home/no
+    // Space. Left or gone rooms are not scrubbed here; the restore re-checks
+    // membership. An empty id forgets the scope's entry.
+    QString lastOpenedRoomInScope(const QString &userId,
+                                  const QString &scopeId) const;
+    void setLastOpenedRoomInScope(const QString &userId,
+                                  const QString &scopeId,
+                                  const QString &roomId);
     QString accessTokenFor(const QString &userId) const;
     // Presence only, remembered once a read found a token: UI refreshes call
     // this on every accountsChanged and each keyring read can be a hardware

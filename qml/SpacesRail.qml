@@ -643,12 +643,8 @@ Rectangle {
                             spaceItem.entryId, !spaceItem.collapsed)
                         return
                     }
-                    if (spaceItem.isRealSpace)
-                        app.openSpaceHome(spaceItem.spaceId)
-                    else if (spaceItem.isHome && spaceItem.isActive)
-                        app.openSpaceHome("")
-                    else if (app.spaces)
-                        app.spaces.activeSpaceId = spaceItem.spaceId
+                    if (app.spaces)
+                        app.openSpace(spaceItem.spaceId)
                 }
                 function openContextMenu(x, y) {
                     railMenu.entryId = spaceItem.entryId

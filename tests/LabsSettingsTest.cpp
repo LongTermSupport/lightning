@@ -363,6 +363,47 @@ private Q_SLOTS:
         QVERIFY(s.lastOpenedRoom(uidN(2)).isEmpty());
     }
 
+    void lastOpenedRoomsArePerScopeAndPerAccount()
+    {
+        CountingSecretStore store;
+        SettingsManager s;
+        s.setSecretStore(&store);
+        save(s, uidN(1));
+        save(s, uidN(2));
+        const QString home = QString();
+        const QString team = QStringLiteral("!team:x");
+        QVERIFY(s.lastOpenedRoomInScope(uidN(1), home).isEmpty());
+        s.setLastOpenedRoomInScope(uidN(1), home, QStringLiteral("!home:x"));
+        s.setLastOpenedRoomInScope(uidN(1), team, QStringLiteral("!in-team:x"));
+        s.setLastOpenedRoomInScope(uidN(2), team, QStringLiteral("!other:x"));
+        QCOMPARE(s.lastOpenedRoomInScope(uidN(1), home), QStringLiteral("!home:x"));
+        QCOMPARE(s.lastOpenedRoomInScope(uidN(1), team),
+                 QStringLiteral("!in-team:x"));
+        QCOMPARE(s.lastOpenedRoomInScope(uidN(2), team),
+                 QStringLiteral("!other:x"));
+        // A fresh store reads the same values: the map is persisted, not
+        // in-memory only.
+        SettingsManager again;
+        again.setSecretStore(&store);
+        QCOMPARE(again.lastOpenedRoomInScope(uidN(1), team),
+                 QStringLiteral("!in-team:x"));
+        s.setLastOpenedRoomInScope(uidN(1), team, QString());
+        QVERIFY(s.lastOpenedRoomInScope(uidN(1), team).isEmpty());
+        QCOMPARE(s.lastOpenedRoomInScope(uidN(1), home), QStringLiteral("!home:x"));
+        s.setLastOpenedRoomInScope(QStringLiteral("@nobody:one.example"),
+                                   team, QStringLiteral("!ghost:x"));
+        QVERIFY(s.lastOpenedRoomInScope(QStringLiteral("@nobody:one.example"),
+                                        team).isEmpty());
+        QVERIFY(!QSettings().contains(accountKeyOf(
+            QStringLiteral("@nobody:one.example"), "lastRoomByScope")));
+        QVERIFY(s.clearSessionForAccount(uidN(1)));
+        QVERIFY(s.lastOpenedRoomInScope(uidN(1), home).isEmpty());
+        QVERIFY(!QSettings().contains(accountKeyOf(uidN(1), "lastRoomByScope")));
+        QVERIFY(QSettings().contains(accountKeyOf(uidN(2), "lastRoomByScope")));
+        QCOMPARE(s.lastOpenedRoomInScope(uidN(2), team),
+                 QStringLiteral("!other:x"));
+    }
+
     void lastLiveAtReadsZeroUnlessSane()
     {
         CountingSecretStore store;

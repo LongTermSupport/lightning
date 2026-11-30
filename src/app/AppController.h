@@ -828,6 +828,10 @@ public Q_SLOTS:
     QString userIdFromMatrixLink(const QString &link) const;
 
     void openSpaceHome(const QString &spaceId);
+    // Switches the Space selection and returns to the room last opened inside
+    // that Space (an empty id is Home/no Space, its own scope), falling back
+    // to openSpaceHome's behaviour when nothing joinable is remembered.
+    Q_INVOKABLE void openSpace(const QString &spaceId);
     Q_INVOKABLE void openLobby();
     Q_INVOKABLE bool navigateBack();
     Q_INVOKABLE bool navigateRoomBack();
@@ -1239,6 +1243,7 @@ private:
     bool m_roomHistoryNavigating = false;
     QString m_restoreRoomId;
     int m_restoreWindowMs = 30000;
+    bool m_reopeningRestoredRoom = false;
     void armRestoreRoom(const QString &roomId);
     bool stepRoomHistory(bool forward);
     bool roomHistoryNavigationAllowed() const;
