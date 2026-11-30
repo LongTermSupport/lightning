@@ -2067,6 +2067,21 @@ void MediaBridge::promoteQueuedRequest(const QString &cacheKey, int priority,
             pump();
         return;
     }
+    for (auto it = m_inflight.begin(); it != m_inflight.end(); ++it) {
+        Pending &p = it.value();
+        if (p.cacheKey != cacheKey || p.saveRequest || p.starRequest)
+            continue;
+        const bool changed = priority < p.priority || p.speculative
+            || timeoutClass > p.timeoutClass;
+        if (priority < p.priority)
+            p.priority = priority;
+        p.speculative = false;
+        if (timeoutClass > p.timeoutClass)
+            p.timeoutClass = timeoutClass;
+        if (changed)
+            pump();
+        return;
+    }
 }
 
 QString MediaBridge::animatedExtensionFor(const QByteArray &bytes)

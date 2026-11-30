@@ -2499,6 +2499,25 @@ private Q_SLOTS:
         QCOMPARE(bridge.inflightCountForTest(), 5);
     }
 
+    void idleToCallKeepsADemandedPrefetch()
+    {
+        FakeClient client;
+        MediaBridge bridge;
+        bridge.setClient(&client);
+        constexpr qint64 mb = 1024 * 1024;
+        bridge.prefetchPlayable(QStringLiteral("$shared"), mb);
+        QCOMPARE(bridge.inflightCountForTest(), 1);
+        const quint64 opId = client.fetches.first().opId;
+
+        bridge.playableSource(QStringLiteral("$shared"));
+        QCOMPARE(bridge.inflightCountForTest(), 1);
+
+        bridge.setAdmissionLimits(1, 1, false);
+        QCOMPARE(client.cancels.size(), 0);
+        QVERIFY(!client.cancels.contains(opId));
+        QCOMPARE(bridge.inflightCountForTest(), 1);
+    }
+
     void idleToCallShedsHeavyPrefetchForVisibleMediaAndSave()
     {
         FakeClient client;
