@@ -4204,6 +4204,11 @@ the share restarts once on the granted node ID (`screen share path=` logs which
 one won). Legacy grants use their node ID. A closed portal session ends
 the share and requires a fresh selection.
 
+The sharer's own tile names the source the picker handed over and says whether
+the share carries sound, next to the live preview; that label does not
+auto-hide. The portal owns its picker and reports no source name, so that lane
+keeps the generic label and relies on the preview.
+
 A pending desktop camera or screen request can be cancelled from its call
 control. A retry starts a fresh request. Only an explicit access-denied error
 directs the user to privacy settings.

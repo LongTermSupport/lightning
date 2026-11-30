@@ -2575,6 +2575,42 @@ Item {
                  "one-share assumption in another spelling");
     }
 
+    void theLocalShareNamesItsSourceAndWhetherItCarriesSound()
+    {
+        const QString raw = read(QStringLiteral(QML_DIR "/CallShareTile.qml"));
+        QVERIFY2(!raw.isEmpty(), "CallShareTile.qml is missing");
+        const QString share = normalized(code(raw));
+
+        QVERIFY2(share.contains(QStringLiteral(
+                     "app.groupCall.screenShareSourceLabel")),
+                 "the local share tile never says which source is shared");
+        QVERIFY2(share.contains(QStringLiteral(
+                     "objectName: \"callShareSourceLabel\"")),
+                 "the shared source label has no stable name to test or "
+                 "announce");
+        QVERIFY2(share.contains(QStringLiteral("qsTr(\"Sound on\")"))
+                     && share.contains(QStringLiteral("qsTr(\"Sound off\")")),
+                 "the local share tile does not show whether share sound is "
+                 "on");
+        QVERIFY2(share.contains(QStringLiteral(
+                     "app.groupCall.shareAudioLive")),
+                 "the sound label follows the chosen settings instead of the "
+                 "audio track that is actually live");
+        QVERIFY2(!share.contains(QStringLiteral(
+                     "app.groupCall.shareAudioEnabled"))
+                     && !share.contains(QStringLiteral(
+                         "app.groupCall.shareAudioMuted")),
+                 "the sound label still derives from intent rather than the "
+                 "live track");
+        QVERIFY2(share.contains(QStringLiteral(
+                     "app.groupCall.shareAudioStatus")),
+                 "the sound label cannot explain what is actually sent");
+        QVERIFY2(share.contains(QStringLiteral(
+                     "plateAutoHides: root.width >= 480 && !root.local")),
+                 "your own share's source label still hides after a few "
+                 "seconds");
+    }
+
     void multipleSimultaneousSharesEachGetTheirOwnSurface()
     {
         const QString stage = read(QStringLiteral(QML_DIR "/CallStage.qml"));

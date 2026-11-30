@@ -380,6 +380,103 @@ private slots:
         engine.stop();
     }
 
+    void aChosenShareSourceKeepsItsNameForTheTile_data()
+    {
+        QTest::addColumn<QString>("application");
+        QTest::addColumn<QString>("expected");
+        QTest::addColumn<QString>("end");
+        QTest::newRow("window with an app")
+            << QStringLiteral("LibreOffice")
+            << QStringLiteral("LibreOffice — Quarterly plan")
+            << QStringLiteral("stop");
+        QTest::newRow("window without an app")
+            << QString()
+            << QStringLiteral("Quarterly plan")
+            << QStringLiteral("stop");
+        QTest::newRow("source dies")
+            << QStringLiteral("LibreOffice")
+            << QStringLiteral("LibreOffice — Quarterly plan")
+            << QStringLiteral("lost");
+    }
+
+    void aChosenShareSourceKeepsItsNameForTheTile()
+    {
+        QFETCH(QString, application);
+        QFETCH(QString, expected);
+        QFETCH(QString, end);
+        useHardware(false);
+        DeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+
+        const QVariantMap source{
+            { QStringLiteral("index"), -1 },
+            { QStringLiteral("windowHandle"), quint64(0x51) },
+            { QStringLiteral("name"), QStringLiteral("Quarterly plan") },
+            { QStringLiteral("application"), application },
+            { QStringLiteral("geometry"), QStringLiteral("1280 x 720") },
+        };
+        QVERIFY2(QMetaObject::invokeMethod(
+                     &call, "setScreenShareSourcesForTest",
+                     Q_ARG(QVariantList, QVariantList{ source })),
+                 "the controller cannot be handed the source the user chose");
+        QVERIFY(QMetaObject::invokeMethod(&call, "chooseScreenShareSource",
+                                          Q_ARG(int, 0)));
+        QTRY_VERIFY_WITH_TIMEOUT(call.screenSharing(), 5000);
+        QCOMPARE(call.property("screenShareSourceLabel").toString(), expected);
+
+        if (end == QLatin1String("stop")) {
+            call.stopScreenShare();
+        } else {
+            QTRY_VERIFY_WITH_TIMEOUT(!client.calls.isEmpty(), 10000);
+            Q_EMIT engine.publishFailed(
+                client.calls.first().mid(4),
+                QStringLiteral("screen_share_source_closed"));
+            QTRY_VERIFY_WITH_TIMEOUT(!call.screenSharing(), 5000);
+        }
+        QCOMPARE(call.property("screenShareSourceLabel").toString(),
+                 QString());
+        engine.stop();
+    }
+
+    void theShareSoundLabelFollowsTheLiveTrack()
+    {
+        useHardware(false);
+        DeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+        QVERIFY(call.startScreenShare(0));
+        if (call.shareAudioCidForTest().isEmpty())
+            call.setShareAudioCidForTest(QStringLiteral("share-audio"));
+        QVERIFY2(call.metaObject()->indexOfProperty("shareAudioLive") >= 0,
+                 "the tile cannot tell whether share sound is actually live");
+        QVERIFY(call.screenSharing());
+        QCOMPARE(call.property("shareAudioLive").toBool(), false);
+
+        Q_EMIT engine.shareAudioReport(true, false, false, {}, {}, false);
+        QCOMPARE(call.property("shareAudioLive").toBool(), true);
+        call.setShareAudioMuted(true);
+        QCOMPARE(call.property("shareAudioLive").toBool(), false);
+        call.setShareAudioMuted(false);
+        QCOMPARE(call.property("shareAudioLive").toBool(), true);
+
+        Q_EMIT engine.failed(QStringLiteral("share_audio_failed"));
+        QVERIFY2(call.screenSharing(),
+                 "losing the optional share sound ended the whole share");
+        QCOMPARE(call.property("shareAudioLive").toBool(), false);
+        engine.stop();
+    }
+
     void aCameraWhoseSourceDiesEndsWithANotice()
     {
         DeclaringClient client;

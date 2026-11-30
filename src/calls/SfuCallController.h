@@ -62,6 +62,8 @@ class SfuCallController : public QObject
     Q_PROPERTY(bool screenSharing READ screenSharing NOTIFY mediaStateChanged)
     Q_PROPERTY(bool screenShareStarting READ screenShareStarting
                    NOTIFY mediaStateChanged)
+    Q_PROPERTY(QString screenShareSourceLabel READ screenShareSourceLabel
+                   NOTIFY mediaStateChanged)
     Q_PROPERTY(bool shareAudioEnabled READ shareAudioEnabled
                    WRITE setShareAudioEnabled NOTIFY mediaStateChanged)
     Q_PROPERTY(bool shareAudioSupported READ shareAudioSupported
@@ -79,6 +81,8 @@ class SfuCallController : public QObject
                    READ shareAudioApplications
                    NOTIFY shareAudioApplicationsChanged)
     Q_PROPERTY(QString shareAudioStatus READ shareAudioStatus
+                   NOTIFY shareAudioStatusChanged)
+    Q_PROPERTY(bool shareAudioLive READ shareAudioLive
                    NOTIFY shareAudioStatusChanged)
     Q_PROPERTY(bool shareAudioHeard READ shareAudioHeard
                    NOTIFY shareAudioStatusChanged)
@@ -204,6 +208,7 @@ public:
     bool cameraOn() const { return m_cameraOn; }
     bool screenSharing() const { return m_screenSharing; }
     bool screenShareStarting() const;
+    QString screenShareSourceLabel() const { return m_screenShareSourceLabel; }
     bool shareAudioEnabled() const { return m_shareAudioMode != 0; }
     void setShareAudioEnabled(bool on);
     bool shareAudioSupported() const;
@@ -214,6 +219,7 @@ public:
     bool shareAudioCanChooseApps() const;
     QVariantList shareAudioApplications() const;
     QString shareAudioStatus() const;
+    bool shareAudioLive() const;
     bool shareAudioHeard() const { return m_shareAudioHeard; }
     bool shareAudioMuted() const { return m_shareAudioMuted; }
     void setShareAudioMuted(bool muted);
@@ -660,6 +666,7 @@ private Q_SLOTS:
     void reconcileKeyLane();
     void retryRetraction();
     void onHomeserverReachable();
+    void setScreenShareSourcesForTest(const QVariantList &rows);
 
 private:
     bool startScreenShareWithTarget(int nodeId, int pipewireFd, quint64 windowHandle,
@@ -669,6 +676,7 @@ private:
     windowShareRows(const QList<lightning::wincap::WindowInfo> &windows);
     void offerLinuxDisplayPicker(bool autoSelectSingle);
     static QRect physicalRectForScreenNamed(const QString &name);
+    static QString shareSourceLabel(const QVariantMap &source);
 
     void setState(State state, const QString &error = QString());
     void teardown(State finalState, const QString &error = QString());
@@ -896,6 +904,7 @@ private:
     bool m_micMutedBeforeDeafen = false;
     bool m_cameraOn = false;
     bool m_screenSharing = false;
+    QString m_screenShareSourceLabel;
     int m_shareAudioMode = 1;
     int m_shareAudioLastOnMode = 1;
     QStringList m_shareAudioApps;
