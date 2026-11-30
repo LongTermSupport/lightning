@@ -7,7 +7,7 @@
 
 #![allow(dead_code)]
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -602,6 +602,262 @@ impl Ledger {
     }
 }
 
+/// Bounded, coalesced progress storage. It never competes with terminal slots.
+pub(crate) const PROGRESS_CAP: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reservation {
+    Granted,
+    Busy,
+    Duplicate,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Route {
+    Final,
+    Duplicate,
+    Settled,
+    Legacy,
+}
+
+/// Fixed allow-listed diagnostic buckets for events the bridge cannot map.
+/// The caller's string is never stored, so arbitrary type names cannot grow
+/// the ledger.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UnknownEvent {
+    Malformed,
+    Unmapped,
+    ForeignBridge,
+    Other,
+}
+
+impl UnknownEvent {
+    pub(crate) const COUNT: usize = 4;
+
+    fn index(self) -> usize {
+        match self {
+            UnknownEvent::Malformed => 0,
+            UnknownEvent::Unmapped => 1,
+            UnknownEvent::ForeignBridge => 2,
+            UnknownEvent::Other => 3,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DeliveryDiagnostics {
+    pub(crate) delivered: u64,
+    pub(crate) duplicate_final: u64,
+    pub(crate) refused_busy: u64,
+    pub(crate) refused_duplicate: u64,
+    pub(crate) ignored_progress: u64,
+    pub(crate) dropped_when_full: u64,
+    pub(crate) detached: u64,
+    pub(crate) unknown: [u64; UnknownEvent::COUNT],
+}
+
+impl Default for DeliveryDiagnostics {
+    fn default() -> Self {
+        Self {
+            delivered: 0,
+            duplicate_final: 0,
+            refused_busy: 0,
+            refused_duplicate: 0,
+            ignored_progress: 0,
+            dropped_when_full: 0,
+            detached: 0,
+            unknown: [0; UnknownEvent::COUNT],
+        }
+    }
+}
+
+/// Reserved terminal capacity for one command lane.
+///
+/// `reserved + undelivered <= capacity` at all times. A reservation is taken
+/// before an operation has any side effect; a final event replaces it, and the
+/// slot is released only when that final record is consumed or retired.
+pub(crate) struct Delivery {
+    capacity: usize,
+    reserved: HashSet<u64>,
+    undelivered: HashSet<u64>,
+    settled: VecDeque<u64>,
+    settled_set: HashSet<u64>,
+    progress: HashMap<u64, u32>,
+    progress_order: VecDeque<u64>,
+    diagnostics: DeliveryDiagnostics,
+}
+
+impl Delivery {
+    pub(crate) fn new(capacity: usize) -> Self {
+        Self {
+            capacity,
+            reserved: HashSet::new(),
+            undelivered: HashSet::new(),
+            settled: VecDeque::new(),
+            settled_set: HashSet::new(),
+            progress: HashMap::new(),
+            progress_order: VecDeque::new(),
+            diagnostics: DeliveryDiagnostics::default(),
+        }
+    }
+
+    pub(crate) fn reserve(&mut self, op_id: u64) -> Reservation {
+        if self.reserved.contains(&op_id) || self.undelivered.contains(&op_id) {
+            self.diagnostics.refused_duplicate =
+                self.diagnostics.refused_duplicate.saturating_add(1);
+            return Reservation::Duplicate;
+        }
+        if self.reserved.len() + self.undelivered.len() >= self.capacity {
+            self.diagnostics.refused_busy = self.diagnostics.refused_busy.saturating_add(1);
+            return Reservation::Busy;
+        }
+        self.reserved.insert(op_id);
+        Reservation::Granted
+    }
+
+    /// Route an op-scoped command event. `Legacy` means the op holds no
+    /// reservation, so the caller keeps the old delivery behaviour.
+    pub(crate) fn route_final(&mut self, op_id: u64) -> Route {
+        if self.reserved.remove(&op_id) {
+            self.remove_progress(op_id);
+            self.undelivered.insert(op_id);
+            self.diagnostics.delivered = self.diagnostics.delivered.saturating_add(1);
+            return Route::Final;
+        }
+        if self.undelivered.contains(&op_id) {
+            self.diagnostics.duplicate_final = self.diagnostics.duplicate_final.saturating_add(1);
+            return Route::Duplicate;
+        }
+        if self.settled_set.contains(&op_id) {
+            self.diagnostics.duplicate_final = self.diagnostics.duplicate_final.saturating_add(1);
+            return Route::Settled;
+        }
+        Route::Legacy
+    }
+
+    pub(crate) fn is_undelivered(&self, op_id: u64) -> bool {
+        self.undelivered.contains(&op_id)
+    }
+
+    /// Release the slot once the final record has been polled. Returns false
+    /// for a repeated or foreign call.
+    pub(crate) fn consumed(&mut self, op_id: u64) -> bool {
+        if !self.undelivered.remove(&op_id) {
+            return false;
+        }
+        self.remember_settled(op_id);
+        true
+    }
+
+    /// A refused or abandoned operation gives its slot back.
+    pub(crate) fn abandon(&mut self, op_id: u64) {
+        let reserved = self.reserved.remove(&op_id);
+        let undelivered = self.undelivered.remove(&op_id);
+        self.remove_progress(op_id);
+        if reserved || undelivered {
+            self.diagnostics.detached = self.diagnostics.detached.saturating_add(1);
+            self.remember_settled(op_id);
+        }
+    }
+
+    pub(crate) fn note_progress(&mut self, op_id: u64) -> bool {
+        if !self.reserved.contains(&op_id) {
+            self.diagnostics.ignored_progress = self.diagnostics.ignored_progress.saturating_add(1);
+            return false;
+        }
+        if let Some(count) = self.progress.get_mut(&op_id) {
+            *count = count.saturating_add(1);
+            return true;
+        }
+        while self.progress.len() >= PROGRESS_CAP {
+            let Some(oldest) = self.progress_order.pop_front() else {
+                break;
+            };
+            self.progress.remove(&oldest);
+        }
+        if self.progress.len() >= PROGRESS_CAP {
+            return false;
+        }
+        self.progress.insert(op_id, 1);
+        self.progress_order.push_back(op_id);
+        true
+    }
+
+    pub(crate) fn progress_of(&self, op_id: u64) -> Option<u32> {
+        self.progress.get(&op_id).copied()
+    }
+
+    pub(crate) fn progress_len(&self) -> usize {
+        self.progress.len()
+    }
+
+    pub(crate) fn note_unknown_event(&mut self, kind: UnknownEvent) {
+        let count = &mut self.diagnostics.unknown[kind.index()];
+        *count = count.saturating_add(1);
+    }
+
+    /// Classify an arbitrary label into the fixed buckets without retaining it.
+    pub(crate) fn note_unknown_event_name(&mut self, name: &str) {
+        let kind = if name.is_empty() {
+            UnknownEvent::Malformed
+        } else if name.starts_with("op_") {
+            UnknownEvent::Unmapped
+        } else {
+            UnknownEvent::Other
+        };
+        self.note_unknown_event(kind);
+    }
+
+    pub(crate) fn note_dropped_when_full(&mut self) {
+        self.diagnostics.dropped_when_full = self.diagnostics.dropped_when_full.saturating_add(1);
+    }
+
+    /// Bridge retirement releases every reservation and resets the buckets.
+    pub(crate) fn retire(&mut self) {
+        self.reserved.clear();
+        self.undelivered.clear();
+        self.settled.clear();
+        self.settled_set.clear();
+        self.progress.clear();
+        self.progress_order.clear();
+        self.diagnostics = DeliveryDiagnostics::default();
+    }
+
+    pub(crate) fn reserved(&self) -> usize {
+        self.reserved.len()
+    }
+
+    pub(crate) fn undelivered(&self) -> usize {
+        self.undelivered.len()
+    }
+
+    pub(crate) fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    pub(crate) fn diagnostics(&self) -> &DeliveryDiagnostics {
+        &self.diagnostics
+    }
+
+    fn remove_progress(&mut self, op_id: u64) {
+        if self.progress.remove(&op_id).is_some() {
+            self.progress_order.retain(|queued| *queued != op_id);
+        }
+    }
+
+    fn remember_settled(&mut self, op_id: u64) {
+        while self.settled.len() >= self.capacity {
+            let Some(oldest) = self.settled.pop_front() else {
+                break;
+            };
+            self.settled_set.remove(&oldest);
+        }
+        if self.settled_set.insert(op_id) {
+            self.settled.push_back(op_id);
+        }
+    }
+}
+
 struct GuardInner {
     ledger: Ledger,
     key: OperationKey,
@@ -1006,5 +1262,139 @@ mod tests {
         assert_eq!(ledger.diagnostics().unknown_event, 2);
         assert_eq!(Family::from_label("unknown"), None);
         assert_eq!(Category::from_label("unknown"), Some(Category::Unknown));
+    }
+
+    fn shuffled(ids: &[u64]) -> Vec<u64> {
+        let mut order = ids.to_vec();
+        order.sort_by_key(|id| id.wrapping_mul(2_654_435_761) % 1_009);
+        order
+    }
+
+    #[test]
+    fn delivery_full_budget_survives_a_progress_flood_and_refuses_a_new_start() {
+        let capacity = DEFAULT_CAPACITY;
+        let mut delivery = Delivery::new(capacity);
+        let ids: Vec<u64> = (1..=capacity as u64).collect();
+        for id in &ids {
+            assert_eq!(delivery.reserve(*id), Reservation::Granted, "{id}");
+        }
+        assert_eq!(delivery.reserve(capacity as u64 + 1), Reservation::Busy);
+        assert_eq!(delivery.reserve(ids[0]), Reservation::Duplicate);
+        assert_eq!(delivery.diagnostics().refused_busy, 1);
+        assert_eq!(delivery.diagnostics().refused_duplicate, 1);
+        assert_eq!(delivery.reserved(), capacity);
+        assert_eq!(delivery.undelivered(), 0);
+
+        for _ in 0..1_000 {
+            for id in &ids {
+                assert!(delivery.note_progress(*id));
+            }
+        }
+        assert_eq!(
+            delivery.progress_len(),
+            PROGRESS_CAP,
+            "progress storage stays bounded and coalesced"
+        );
+        assert_eq!(delivery.progress_of(ids[capacity - 1]), Some(1_000));
+        assert_eq!(
+            delivery.progress_of(ids[0]),
+            None,
+            "oldest progress was evicted"
+        );
+        assert_eq!(
+            delivery.reserve(capacity as u64 + 1),
+            Reservation::Busy,
+            "progress never frees a terminal reservation"
+        );
+        assert_eq!(delivery.reserved() + delivery.undelivered(), capacity);
+
+        let order = shuffled(&ids);
+        for id in &order {
+            assert_eq!(delivery.route_final(*id), Route::Final);
+        }
+        assert_eq!(delivery.reserved(), 0);
+        assert_eq!(delivery.undelivered(), capacity);
+        assert_eq!(delivery.progress_len(), 0);
+        assert_eq!(
+            delivery.route_final(order[0]),
+            Route::Duplicate,
+            "a second final for an undelivered op is dropped"
+        );
+        assert_eq!(
+            delivery.reserve(capacity as u64 + 1),
+            Reservation::Busy,
+            "undelivered finals keep their slots until consumed"
+        );
+    }
+
+    #[test]
+    fn delivery_terminal_outcomes_are_pollable_once_and_re_admitted_after_consume() {
+        let capacity = DEFAULT_CAPACITY;
+        let mut delivery = Delivery::new(capacity);
+        let ids: Vec<u64> = (1..=capacity as u64).collect();
+        for id in &ids {
+            assert_eq!(delivery.reserve(*id), Reservation::Granted);
+        }
+        for id in shuffled(&ids) {
+            assert_eq!(delivery.route_final(id), Route::Final);
+        }
+        for id in shuffled(&ids) {
+            assert!(delivery.consumed(id), "{id} polled once");
+            assert!(!delivery.consumed(id), "{id} polled twice");
+            assert!(delivery.reserved() + delivery.undelivered() <= capacity);
+        }
+        assert_eq!(delivery.undelivered(), 0);
+        assert_eq!(delivery.route_final(ids[0]), Route::Settled);
+
+        for id in 1_000..1_000 + capacity as u64 {
+            assert_eq!(delivery.reserve(id), Reservation::Granted);
+        }
+        assert_eq!(
+            delivery.reserve(2_000),
+            Reservation::Busy,
+            "the budget is reusable only after a terminal is consumed"
+        );
+        assert_eq!(delivery.diagnostics().delivered, capacity as u64);
+        assert_eq!(delivery.diagnostics().duplicate_final, 1);
+        delivery.retire();
+        assert_eq!(delivery.reserved(), 0);
+        assert_eq!(delivery.undelivered(), 0);
+        assert_eq!(delivery.progress_len(), 0);
+        assert_eq!(delivery.diagnostics(), &DeliveryDiagnostics::default());
+    }
+
+    #[test]
+    fn delivery_unknown_event_diagnostics_have_fixed_cardinality() {
+        let mut delivery = Delivery::new(4);
+        for index in 0..10_000u32 {
+            delivery.note_unknown_event_name(&format!("attacker-type-{index}"));
+        }
+        assert_eq!(
+            delivery.diagnostics().unknown[UnknownEvent::Other.index()],
+            10_000
+        );
+        delivery.note_unknown_event_name("");
+        delivery.note_unknown_event_name("op_unmapped");
+        delivery.note_unknown_event(UnknownEvent::ForeignBridge);
+        assert_eq!(
+            delivery.diagnostics().unknown[UnknownEvent::Malformed.index()],
+            1
+        );
+        assert_eq!(
+            delivery.diagnostics().unknown[UnknownEvent::Unmapped.index()],
+            1
+        );
+        assert_eq!(
+            delivery.diagnostics().unknown[UnknownEvent::ForeignBridge.index()],
+            1
+        );
+        assert_eq!(delivery.diagnostics().unknown.len(), UnknownEvent::COUNT);
+        assert_eq!(
+            delivery.diagnostics().unknown.iter().sum::<u64>(),
+            10_003,
+            "labels are bucketed, never stored"
+        );
+        delivery.retire();
+        assert_eq!(delivery.diagnostics().unknown, [0; UnknownEvent::COUNT]);
     }
 }
