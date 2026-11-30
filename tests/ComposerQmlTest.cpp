@@ -976,6 +976,134 @@ private slots:
         m_controller->setCurrentRoomId(QString());
     }
 
+    void aShelfOpenNavigatesToRoomAndThreadDrafts()
+    {
+        m_controller->setCurrentRoomId(QStringLiteral("!devs:mock.local"));
+        auto *composer = m_controller->composer();
+        composer->clear();
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        if (!mock->isLoggedIn()) {
+            QSignalSpy spy(mock, &MatrixClient::loginSucceeded);
+            mock->login(QStringLiteral("https://mock.local"),
+                        QStringLiteral("alice"), QStringLiteral("x"));
+            QVERIFY(spy.wait(4000));
+            QTest::qWait(50);
+        }
+        auto *settings = m_controller->settings();
+        QVERIFY(settings);
+        settings->saveSession(QStringLiteral("https://mock.local"),
+                              QStringLiteral("@alice:mock.local"),
+                              QStringLiteral("DEVICE"),
+                              QStringLiteral("token-fixture"));
+        auto *drafts = qobject_cast<DraftStore *>(m_controller->drafts());
+        QVERIFY(drafts);
+        composer->setText(QStringLiteral("unsaved current"));
+
+        const QString room = QStringLiteral("!general:mock.local");
+        drafts->save(room, room, QVariantMap{
+            { QStringLiteral("text"), QStringLiteral("room draft") } });
+        const QString root = QStringLiteral("$thread-root");
+        const QString threadKey = MatrixClient::threadTimelineId(room, root);
+        drafts->save(threadKey, room, QVariantMap{
+            { QStringLiteral("text"), QStringLiteral("thread draft") } });
+
+        const QVariantList rows = drafts->shelf();
+        int roomIndex = -1;
+        int threadIndex = -1;
+        for (int i = 0; i < rows.size(); ++i) {
+            const QString key = rows.at(i).toMap()
+                .value(QStringLiteral("draftKey")).toString();
+            if (key == room)
+                roomIndex = i;
+            if (key == threadKey)
+                threadIndex = i;
+        }
+        QVERIFY(roomIndex >= 0);
+        QVERIFY(threadIndex >= 0);
+
+        QObject *dialog = m_root->findChild<QObject *>(
+            QStringLiteral("draftShelfDialog"));
+        QVERIFY(dialog);
+        auto openRow = [&](int index) {
+            QVERIFY(QMetaObject::invokeMethod(dialog, "openShelf"));
+            QTRY_VERIFY(dialog->property("visible").toBool());
+            auto *list = item("draftShelfList");
+            QVERIFY(list);
+            list->setProperty("currentIndex", index);
+            list->forceActiveFocus();
+            QTRY_VERIFY(list->hasActiveFocus());
+            QTest::keyClick(m_window, Qt::Key_Return);
+        };
+
+        openRow(roomIndex);
+        QTRY_COMPARE(m_controller->currentRoomId(), room);
+        QTRY_COMPARE(composer->text(), QStringLiteral("room draft"));
+        QCOMPARE(drafts->load(QStringLiteral("!devs:mock.local"))
+                     .value(QStringLiteral("text")).toString(),
+                 QStringLiteral("unsaved current"));
+
+        openRow(threadIndex);
+        auto *thread = m_controller->thread();
+        QVERIFY(thread);
+        QTRY_COMPARE(thread->roomId(), room);
+        QCOMPARE(thread->rootEventId(), root);
+        QTRY_COMPARE(thread->text(), QStringLiteral("thread draft"));
+        thread->close();
+        composer->clear();
+        m_controller->setCurrentRoomId(QString());
+    }
+
+    void aDraftRestoreIsRefusedDuringAnEdit()
+    {
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        auto *composer = m_controller->composer();
+        composer->clear();
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        if (!mock->isLoggedIn()) {
+            QSignalSpy spy(mock, &MatrixClient::loginSucceeded);
+            mock->login(QStringLiteral("https://mock.local"),
+                        QStringLiteral("alice"), QStringLiteral("x"));
+            QVERIFY(spy.wait(4000));
+            QTest::qWait(50);
+        }
+        auto *settings = m_controller->settings();
+        QVERIFY(settings);
+        settings->saveSession(QStringLiteral("https://mock.local"),
+                              QStringLiteral("@alice:mock.local"),
+                              QStringLiteral("DEVICE"),
+                              QStringLiteral("token-fixture"));
+        auto *drafts = qobject_cast<DraftStore *>(m_controller->drafts());
+        QVERIFY(drafts);
+        const QString room = QStringLiteral("!general:mock.local");
+        composer->setText(QStringLiteral("first"));
+        QTRY_COMPARE(drafts->load(room).value(QStringLiteral("text")).toString(),
+                     QStringLiteral("first"));
+        composer->setText(QStringLiteral("second"));
+        QTRY_COMPARE(drafts->load(room).value(QStringLiteral("text")).toString(),
+                     QStringLiteral("second"));
+        QTRY_VERIFY(drafts->versions(room).size() >= 1);
+
+        composer->beginEdit(QStringLiteral("$event"),
+                            QStringLiteral("old body"));
+        composer->setText(QStringLiteral("edited body"));
+        QVERIFY(composer->isEditing());
+        QVERIFY(!composer->restoreDraftVersion(room, 0));
+        QVERIFY(composer->isEditing());
+        QCOMPARE(composer->text(), QStringLiteral("edited body"));
+        for (const QVariant &value : drafts->versions(room))
+            QVERIFY(value.toMap().value(QStringLiteral("text")).toString()
+                    != QStringLiteral("edited body"));
+
+        composer->send();
+        QTRY_COMPARE(mock->lastSentBodyForTest(),
+                     QStringLiteral("edited body"));
+        QVERIFY(mock->lastSentBodyForTest() != QStringLiteral("first"));
+        composer->clear();
+        m_controller->setCurrentRoomId(QString());
+    }
+
     void restoringADraftVersionRefreshesOnlyItsComposer()
     {
         m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));

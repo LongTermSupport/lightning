@@ -230,6 +230,13 @@ void MessageComposer::setClient(MatrixClient *client)
             if (std::exchange(m_pendingPollOp, 0) != 0)
                 Q_EMIT pollCreateFinished(false);
         });
+        connect(m_client, &MatrixClient::roomsChanged, this, [this] {
+            if (!m_heldSend.valid || !m_heldSend.persistable)
+                return;
+            const RoomInfo info = m_client->roomInfo(m_heldSend.roomId);
+            if (!info.id.isEmpty() && info.encryptionKnown && info.encrypted)
+                m_heldSend.persistable = false;
+        });
         connect(m_client, &MatrixClient::messageEditsRemoved, this,
                 [this](const QString &roomId, const QString &eventId, bool ok,
                        int removed, int failed, bool truncated) {
@@ -508,6 +515,11 @@ void MessageComposer::returnHeldSendToDraft()
 {
     if (!m_heldSend.valid)
         return;
+    if (m_heldSend.persistable && m_client) {
+        const RoomInfo info = m_client->roomInfo(m_heldSend.roomId);
+        if (!info.id.isEmpty() && info.encryptionKnown && info.encrypted)
+            m_heldSend.persistable = false;
+    }
     if (m_drafts && !m_heldSend.draftKey.isEmpty())
         m_drafts->saveOnLogout(m_heldSend.draftKey, m_heldSend.roomId,
                                m_heldSend.draft, m_heldSend.accountId,
@@ -2152,6 +2164,14 @@ void MessageComposer::reloadDraft()
     restoreDraft();
 }
 
+void MessageComposer::preserveDraft()
+{
+    if (m_roomId.isEmpty() || !m_editingEventId.isEmpty())
+        return;
+    m_draftDebounce.stop();
+    saveDraftNow();
+}
+
 bool MessageComposer::restoreDraftVersion(const QString &draftKey,
                                           int versionIndex)
 {
@@ -2159,6 +2179,8 @@ bool MessageComposer::restoreDraftVersion(const QString &draftKey,
         return false;
     if (draftKey != this->draftKey())
         return m_drafts->restoreVersion(draftKey, versionIndex);
+    if (!m_editingEventId.isEmpty())
+        return false;
     m_draftDebounce.stop();
     if (!m_drafts->restoreVersionPreserving(draftKey, m_roomId,
                                             currentDraft(), versionIndex))

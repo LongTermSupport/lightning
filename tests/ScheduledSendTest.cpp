@@ -1529,18 +1529,62 @@ private Q_SLOTS:
         QCOMPARE(h.client.roomSends.size(), 1);
     }
 
-    void sendNowOnARepeatingEntryEndsTheSeries()
+    void sendNowOnARepeatingEntryKeepsFutureOccurrences()
     {
         Harness h;
-        QVariantMap m = message(kPlain, QStringLiteral("one last time"));
-        m.insert(QStringLiteral("repeat"), QStringLiteral("weekly"));
-        const QString id = h.scheduler.schedule(m, nowMs() + 120000);
+        QVariantMap m = message(kPlain, QStringLiteral("send now once"));
+        m.insert(QStringLiteral("repeat"), QStringLiteral("daily"));
+        const qint64 at = nowMs() + 120000;
+        const QString id = h.scheduler.schedule(m, at);
         QVERIFY(!id.isEmpty());
         h.scheduler.sendNow(id);
         QTRY_COMPARE_WITH_TIMEOUT(h.client.roomSends.size(), 1, 3000);
+        QCOMPARE(h.client.roomSends.first().body,
+                 QStringLiteral("send now once"));
         h.answerRoomSend(true);
-        QVERIFY(h.entry(id).isEmpty());
-        QVERIFY(h.settings.scheduledSends().isEmpty());
+        const QVariantMap e = h.entry(id);
+        QVERIFY(!e.isEmpty());
+        QCOMPARE(e.value(QStringLiteral("repeat")).toString(),
+                 QStringLiteral("daily"));
+        QVERIFY(e.value(QStringLiteral("sendAtMs")).toLongLong() > at);
+        QCOMPARE(h.settings.scheduledSends().size(), 1);
+        QCOMPARE(h.settings.scheduledSends().first().toMap()
+                     .value(QStringLiteral("repeat")).toString(),
+                 QStringLiteral("daily"));
+    }
+
+    void sendNowOnARepeatingEntryOfflineKeepsTransactionAndSeries()
+    {
+        Harness h;
+        QVariantMap m = message(kPlain, QStringLiteral("offline send now"));
+        m.insert(QStringLiteral("repeat"), QStringLiteral("weekly"));
+        const qint64 at = nowMs() + 120000;
+        const QString id = h.scheduler.schedule(m, at);
+        QVERIFY(!id.isEmpty());
+        const QString txn = h.settings.scheduledSends().first().toMap()
+                                .value(QStringLiteral("txnId")).toString();
+        QVERIFY(!txn.isEmpty());
+        goOffline(h.client);
+        h.scheduler.sendNow(id);
+        QTest::qWait(100);
+        QVERIFY(h.client.roomSends.isEmpty());
+        QCOMPARE(h.entry(id).value(QStringLiteral("status")).toString(),
+                 QStringLiteral("pending"));
+        QCOMPARE(h.settings.scheduledSends().first().toMap()
+                     .value(QStringLiteral("txnId")).toString(),
+                 txn);
+
+        goRunning(h.client);
+        QTRY_COMPARE_WITH_TIMEOUT(h.client.roomSends.size(), 1, 3000);
+        QCOMPARE(h.client.roomSends.first().txnId, txn);
+        h.answerRoomSend(true);
+        const QVariantMap e = h.entry(id);
+        QVERIFY(!e.isEmpty());
+        QCOMPARE(e.value(QStringLiteral("repeat")).toString(),
+                 QStringLiteral("weekly"));
+        QVERIFY(e.value(QStringLiteral("sendAtMs")).toLongLong() > at);
+        QVERIFY(h.settings.scheduledSends().first().toMap()
+                    .value(QStringLiteral("txnId")).toString() != txn);
     }
 
     void repeatingAttachmentsAreRefused()

@@ -23,6 +23,20 @@ Dialog {
         open()
     }
 
+    function openDraft(row) {
+        if (!row)
+            return
+        if (app.composer && app.composer.preserveDraft)
+            app.composer.preserveDraft()
+        if (row.roomId)
+            app.currentRoomId = row.roomId
+        if (row.threadRootId && app.thread)
+            app.thread.openThread(row.roomId, row.threadRootId)
+        else if (app.thread && app.thread.active)
+            app.thread.close()
+        close()
+    }
+
     function whenLabel(ms) {
         if (!ms || ms <= 0)
             return ""
@@ -71,7 +85,12 @@ Dialog {
             Layout.preferredHeight: Math.min(160, contentHeight)
             clip: true
             model: root.drafts
+            focus: true
             Accessible.name: qsTr("Draft shelf")
+            Keys.onReturnPressed: {
+                if (currentIndex >= 0 && currentIndex < count)
+                    root.openDraft(root.drafts[currentIndex])
+            }
             delegate: Rectangle {
                 required property var modelData
                 width: ListView.view ? ListView.view.width : 0
@@ -94,16 +113,32 @@ Dialog {
                         font.pixelSize: AppTheme.textBody
                         elide: Text.ElideRight
                     }
-                    Label {
-                        text: root.whenLabel(modelData.updatedAt)
-                        color: AppTheme.stormTextMuted
-                        font.pixelSize: AppTheme.textMeta
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label {
+                            Layout.fillWidth: true
+                            text: root.whenLabel(modelData.updatedAt)
+                            color: AppTheme.stormTextMuted
+                            font.pixelSize: AppTheme.textMeta
+                        }
+                        AppButton {
+                            objectName: "draftShelfOpen"
+                            storm: true
+                            kind: "ghost"
+                            size: "sm"
+                            text: qsTr("Open")
+                            Accessible.name: qsTr("Open")
+                            onClicked: root.openDraft(modelData)
+                        }
                     }
                 }
                 MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: root.selected = modelData
+                    onClicked: {
+                        shelfList.currentIndex = index
+                        root.selected = modelData
+                    }
                 }
             }
         }

@@ -429,6 +429,68 @@ private Q_SLOTS:
         QVERIFY(!settingsContainText(settings, QStringLiteral("secret current")));
     }
 
+    void legacyDraftsResolveByRouteAndWithholdEncryptedText()
+    {
+        DraftFakeSecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        activateAccount(settings, QStringLiteral("@alice:mock.local"));
+        ToggleEncryptionClient client;
+        QVERIFY(login(client));
+        DraftStore store;
+        store.setSettings(&settings);
+        store.setClient(&client);
+
+        settings.setRoomDraft(kPlainRoom,
+                              { { QStringLiteral("text"),
+                                  QStringLiteral("legacy room") } });
+        const QString root = QStringLiteral("$thread-root");
+        const QString threadKey =
+            MatrixClient::threadTimelineId(kPlainRoom, root);
+        Q_EMIT client.threadListUpdated(
+            kPlainRoom,
+            { QVariantMap{ { QStringLiteral("rootEventId"), root } } },
+            true, false);
+        settings.setRoomDraft(threadKey,
+                              { { QStringLiteral("text"),
+                                  QStringLiteral("legacy thread") } });
+
+        const QVariantList shelf = store.shelf();
+        bool roomSeen = false;
+        bool threadSeen = false;
+        for (const QVariant &value : shelf) {
+            const QVariantMap row = value.toMap();
+            if (row.value(QStringLiteral("draftKey")).toString() == kPlainRoom) {
+                roomSeen = true;
+                QCOMPARE(row.value(QStringLiteral("roomId")).toString(),
+                         kPlainRoom);
+            }
+            if (row.value(QStringLiteral("draftKey")).toString() == threadKey) {
+                threadSeen = true;
+                QCOMPARE(row.value(QStringLiteral("threadRootId")).toString(),
+                         root);
+            }
+        }
+        QVERIFY(roomSeen);
+        QVERIFY(threadSeen);
+        QCOMPARE(store.load(kPlainRoom)
+                     .value(QStringLiteral("text")).toString(),
+                 QStringLiteral("legacy room"));
+        QCOMPARE(store.load(threadKey)
+                     .value(QStringLiteral("text")).toString(),
+                 QStringLiteral("legacy thread"));
+
+        settings.setRoomDraft(kEncryptedRoom,
+                              { { QStringLiteral("text"),
+                                  QStringLiteral("legacy secret") } });
+        QVERIFY(store.load(kEncryptedRoom).isEmpty());
+        QVERIFY(settings.roomDraft(kEncryptedRoom).isEmpty());
+        QVERIFY(!settingsContainText(settings, QStringLiteral("legacy secret")));
+        for (const QVariant &value : store.shelf())
+            QVERIFY(value.toMap().value(QStringLiteral("draftKey")).toString()
+                    != kEncryptedRoom);
+    }
+
     void aKnownEncryptionTransitionPurgesPersistedDraftsWithoutAnEdit()
     {
         DraftFakeSecretStore secrets;

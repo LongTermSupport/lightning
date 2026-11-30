@@ -628,6 +628,10 @@ public:
     void setRoomDraft(const QString &draftKey, const QVariantMap &draft);
     // Saved room/thread drafts for the active account, in last-saved order.
     QVariantList roomDrafts() const;
+    // Hashed draft entries, so legacy drafts without key metadata can be matched
+    // against known room/thread routes.
+    QVariantList roomDraftEntries() const;
+    static QString draftKeyHash(const QString &draftKey);
     QVariantList localSnippets() const;
     void setLocalSnippets(const QVariantList &snippets);
 

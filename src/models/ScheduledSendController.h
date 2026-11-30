@@ -121,6 +121,7 @@ private:
         QString repeat;
         QString timeZone;
         int utcOffsetSeconds = 0;
+        bool sendNowRequested = false;
         qint64 nextSendAtMs = -1;
         bool hasNextText = false;
         QString nextBody;

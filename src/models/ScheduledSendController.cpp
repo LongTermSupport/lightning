@@ -177,6 +177,7 @@ void ScheduledSendController::setClient(MatrixClient *client)
                 continue;
             e.sendOp = 0;
             if (ok) {
+                e.sendNowRequested = false;
                 if (advanceRepeat(e))
                     armTimer();
                 else
@@ -279,7 +280,9 @@ QHash<QString, qint64> ScheduledSendController::roomHolds(qint64 now) const
 
 qint64 ScheduledSendController::dueAt(const Entry &e, const QHash<QString, qint64> &holds)
 {
-    return qMax(qMax(e.sendAtMs, e.retryAtMs), holds.value(e.roomId, 0));
+    const qint64 base = e.sendNowRequested
+        ? QDateTime::currentMSecsSinceEpoch() : e.sendAtMs;
+    return qMax(qMax(base, e.retryAtMs), holds.value(e.roomId, 0));
 }
 
 bool ScheduledSendController::connected() const
@@ -492,6 +495,7 @@ void ScheduledSendController::persist()
         m.insert(QStringLiteral("repeat"), e.repeat);
         m.insert(QStringLiteral("timeZone"), e.timeZone);
         m.insert(QStringLiteral("utcOffsetSeconds"), e.utcOffsetSeconds);
+        m.insert(QStringLiteral("sendNowRequested"), e.sendNowRequested);
         if (!e.content.isEmpty())
             m.insert(QStringLiteral("content"), e.content);
         rows.append(m);
@@ -530,6 +534,7 @@ void ScheduledSendController::load()
         e.repeat = m.value(QStringLiteral("repeat")).toString();
         e.timeZone = m.value(QStringLiteral("timeZone")).toString();
         e.utcOffsetSeconds = m.value(QStringLiteral("utcOffsetSeconds")).toInt();
+        e.sendNowRequested = m.value(QStringLiteral("sendNowRequested")).toBool();
         if (e.timeZone.isEmpty())
             e.timeZone = QString::fromUtf8(QTimeZone::systemTimeZoneId());
         if (!m.contains(QStringLiteral("utcOffsetSeconds")))
@@ -800,8 +805,8 @@ void ScheduledSendController::sendNow(const QString &id)
     }
     if (e->mode == QLatin1String("server"))
         becomeLocal(*e);
-    // Send now is this occurrence; it does not silently start a new series.
-    e->repeat.clear();
+    // Send now sends this occurrence; a repeat keeps its future schedule.
+    e->sendNowRequested = true;
     e->status = QStringLiteral("pending");
     e->error.clear();
     persist();
@@ -1007,6 +1012,8 @@ void ScheduledSendController::dispatchLocal(Entry &e)
         m_client->sendTextMessage(e.roomId, e.body, e.mentionIds, spec);
     const QString id = e.id;
     const int remaining = indexOf(id);
+    if (remaining >= 0)
+        m_entries[remaining].sendNowRequested = false;
     if (remaining >= 0 && !advanceRepeat(m_entries[remaining]))
         m_entries.removeAt(remaining);
     persist();

@@ -30,6 +30,7 @@ void DraftStore::setClient(MatrixClient *client)
     m_client = client;
     m_memory.clear();
     m_history.clear();
+    m_knownThreadKeys.clear();
     Q_EMIT changed();
     if (m_client) {
         connect(m_client, &MatrixClient::loggedOut, this, [this] {
@@ -39,6 +40,17 @@ void DraftStore::setClient(MatrixClient *client)
         });
         connect(m_client, &MatrixClient::roomsChanged, this,
                 &DraftStore::reconcileEncryption);
+        connect(m_client, &MatrixClient::threadListUpdated, this,
+                [this](const QString &roomId, const QVariantList &threads,
+                       bool, bool) {
+                    for (const QVariant &thread : threads) {
+                        const QString root = thread.toMap()
+                            .value(QStringLiteral("rootEventId")).toString();
+                        if (!root.isEmpty())
+                            m_knownThreadKeys.insert(
+                                MatrixClient::threadTimelineId(roomId, root));
+                    }
+                });
     }
     reconcileEncryption();
 }
@@ -92,6 +104,46 @@ QString DraftStore::historyKey(const QString &draftKey)
     return draftKey + kHistorySeparator + QStringLiteral("history");
 }
 
+QString DraftStore::roomIdForKey(const QString &draftKey,
+                                 const QVariantMap &stored)
+{
+    const QString storedRoom = stored.value(QStringLiteral("roomId")).toString();
+    if (!storedRoom.isEmpty())
+        return storedRoom;
+    if (MatrixClient::isContextTimelineId(draftKey))
+        return MatrixClient::threadTimelineRoomId(draftKey);
+    return draftKey;
+}
+
+QString DraftStore::threadRootForKey(const QString &draftKey)
+{
+    return MatrixClient::isContextTimelineId(draftKey)
+        ? MatrixClient::threadTimelineRootId(draftKey) : QString();
+}
+
+QString DraftStore::keyForHash(const QString &hash) const
+{
+    if (!m_client)
+        return {};
+    for (const RoomInfo &room : m_client->rooms())
+        if (SettingsManager::draftKeyHash(room.id) == hash)
+            return room.id;
+    for (const QString &key : m_knownThreadKeys)
+        if (SettingsManager::draftKeyHash(key) == hash)
+            return key;
+    return {};
+}
+
+void DraftStore::purgeKey(const QString &draftKey)
+{
+    m_memory.remove(draftKey);
+    m_history.remove(draftKey);
+    if (m_settings) {
+        m_settings->setRoomDraft(draftKey, {});
+        m_settings->setRoomDraft(historyKey(draftKey), {});
+    }
+}
+
 QVariantList DraftStore::loadHistoryRaw(const QString &draftKey) const
 {
     if (m_memory.contains(draftKey))
@@ -117,9 +169,11 @@ QVariantList DraftStore::loadHistory(const QString &draftKey) const
     if (!m_settings)
         return {};
     const QVariantMap stored = m_settings->roomDraft(historyKey(draftKey));
-    const QString storedRoom = stored.value(QStringLiteral("roomId")).toString();
-    if (roomKnownEncrypted(storedRoom))
+    const QString storedRoom = roomIdForKey(draftKey, stored);
+    if (roomKnownEncrypted(storedRoom)) {
+        purgeKey(draftKey);
         return {};
+    }
     return stored.value(QStringLiteral("versions")).toList();
 }
 
@@ -213,7 +267,7 @@ void DraftStore::saveInternal(const QString &draftKey,
     Q_EMIT changed();
 }
 
-QVariantMap DraftStore::load(const QString &draftKey) const
+QVariantMap DraftStore::load(const QString &draftKey)
 {
     if (draftKey.isEmpty())
         return {};
@@ -222,12 +276,22 @@ QVariantMap DraftStore::load(const QString &draftKey) const
         return it.value();
     if (!m_settings)
         return {};
-    const QVariantMap stored = m_settings->roomDraft(draftKey);
+    QVariantMap stored = m_settings->roomDraft(draftKey);
     if (stored.isEmpty())
         return {};
-    const QString storedRoom = stored.value(QStringLiteral("roomId")).toString();
-    if (roomKnownEncrypted(storedRoom))
+    const QString storedRoom = roomIdForKey(draftKey, stored);
+    if (roomKnownEncrypted(storedRoom)) {
+        purgeKey(draftKey);
         return {};
+    }
+    if (!stored.contains(QStringLiteral("draftKey"))
+        || stored.value(QStringLiteral("roomId")).toString() != storedRoom) {
+        stored.insert(QStringLiteral("draftKey"), draftKey);
+        if (!storedRoom.isEmpty())
+            stored.insert(QStringLiteral("roomId"), storedRoom);
+        if (persistAllowed(storedRoom))
+            m_settings->setRoomDraft(draftKey, stored);
+    }
     return stored;
 }
 
@@ -244,7 +308,7 @@ void DraftStore::clear(const QString &draftKey)
     Q_EMIT changed();
 }
 
-QVariantList DraftStore::versions(const QString &draftKey) const
+QVariantList DraftStore::versions(const QString &draftKey)
 {
     if (draftKey.isEmpty())
         return {};
@@ -281,7 +345,7 @@ bool DraftStore::restoreVersionPreserving(const QString &draftKey,
     }
     const QVariantMap old = load(draftKey);
     const QString roomId = realRoomId.isEmpty()
-        ? old.value(QStringLiteral("roomId")).toString() : realRoomId;
+        ? roomIdForKey(draftKey, old) : realRoomId;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     const auto keep = [&](const QVariantMap &draft, qint64 updatedAt) {
         if (draftIsEmpty(draft) || contentOf(draft) == contentOf(chosen))
@@ -323,22 +387,27 @@ void DraftStore::clearVersions(const QString &draftKey)
     Q_EMIT changed();
 }
 
-QVariantList DraftStore::shelf() const
+QVariantList DraftStore::shelf()
 {
     if (!m_settings && m_memory.isEmpty())
         return {};
     QVariantList rows;
     QSet<QString> seen;
-    const auto add = [&](const QVariantMap &draft) {
-        const QString key = draft.value(QStringLiteral("draftKey")).toString();
+    const auto add = [&](const QVariantMap &draft, const QString &key,
+                         const QString &roomId) {
         if (key.isEmpty() || seen.contains(key) || draftIsEmpty(draft))
             return;
+        if (roomKnownEncrypted(roomId)) {
+            purgeKey(key);
+            return;
+        }
         seen.insert(key);
         QString preview = draft.value(QStringLiteral("text")).toString();
         preview = preview.left(kShelfPreviewChars);
         rows.append(QVariantMap{
             { QStringLiteral("draftKey"), key },
-            { QStringLiteral("roomId"), draft.value(QStringLiteral("roomId")) },
+            { QStringLiteral("roomId"), roomId },
+            { QStringLiteral("threadRootId"), threadRootForKey(key) },
             { QStringLiteral("preview"), preview },
             { QStringLiteral("updatedAt"),
               draft.value(QStringLiteral("updatedAt")) },
@@ -346,19 +415,36 @@ QVariantList DraftStore::shelf() const
               !draft.value(QStringLiteral("replyToEventId")).toString().isEmpty() },
         });
     };
-    for (auto it = m_memory.constBegin(); it != m_memory.constEnd(); ++it)
-        add(it.value());
+    for (auto it = m_memory.constBegin(); it != m_memory.constEnd(); ++it) {
+        const QVariantMap draft = it.value();
+        const QString key = draft.value(QStringLiteral("draftKey")).toString();
+        add(draft, key, roomIdForKey(key, draft));
+    }
     if (m_settings) {
-        const QVariantList persisted = m_settings->roomDrafts();
+        const QVariantList persisted = m_settings->roomDraftEntries();
         for (const QVariant &value : persisted) {
-            const QVariantMap row = value.toMap();
-            if (!row.contains(QStringLiteral("text"))
-                && !row.contains(QStringLiteral("replyToEventId")))
+            const QVariantMap entry = value.toMap();
+            QVariantMap draft = entry.value(QStringLiteral("draft")).toMap();
+            if (!draft.contains(QStringLiteral("text"))
+                && !draft.contains(QStringLiteral("replyToEventId")))
                 continue;
-            const QString storedRoom = row.value(QStringLiteral("roomId")).toString();
-            if (roomKnownEncrypted(storedRoom))
+            QString key = draft.value(QStringLiteral("draftKey")).toString();
+            if (key.isEmpty())
+                key = keyForHash(entry.value(QStringLiteral("hash")).toString());
+            if (key.isEmpty())
                 continue;
-            add(row);
+            const QString roomId = roomIdForKey(key, draft);
+            if (roomKnownEncrypted(roomId)) {
+                purgeKey(key);
+                continue;
+            }
+            if (!draft.contains(QStringLiteral("draftKey"))
+                && persistAllowed(roomId)) {
+                draft.insert(QStringLiteral("draftKey"), key);
+                draft.insert(QStringLiteral("roomId"), roomId);
+                m_settings->setRoomDraft(key, draft);
+            }
+            add(draft, key, roomId);
         }
     }
     std::sort(rows.begin(), rows.end(), [](const QVariant &a, const QVariant &b) {
@@ -373,21 +459,22 @@ void DraftStore::reconcileEncryption()
     if (!m_settings)
         return;
     QSet<QString> victims;
-    for (const QVariant &value : m_settings->roomDrafts()) {
-        const QVariantMap row = value.toMap();
-        const QString key = row.value(QStringLiteral("draftKey")).toString();
-        const QString roomId = row.value(QStringLiteral("roomId")).toString();
-        if (!key.isEmpty() && roomKnownEncrypted(roomId))
+    for (const QVariant &value : m_settings->roomDraftEntries()) {
+        const QVariantMap entry = value.toMap();
+        const QVariantMap row = entry.value(QStringLiteral("draft")).toMap();
+        QString key = row.value(QStringLiteral("draftKey")).toString();
+        if (key.isEmpty())
+            key = keyForHash(entry.value(QStringLiteral("hash")).toString());
+        if (key.isEmpty())
+            continue;
+        const QString roomId = roomIdForKey(key, row);
+        if (roomKnownEncrypted(roomId))
             victims.insert(key);
     }
     if (victims.isEmpty())
         return;
-    for (const QString &key : std::as_const(victims)) {
-        m_memory.remove(key);
-        m_history.remove(key);
-        m_settings->setRoomDraft(key, {});
-        m_settings->setRoomDraft(historyKey(key), {});
-    }
+    for (const QString &key : std::as_const(victims))
+        purgeKey(key);
     Q_EMIT changed();
 }
 

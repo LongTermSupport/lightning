@@ -2,6 +2,7 @@
 
 #include <QHash>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QVariantList>
 #include <QVariantMap>
@@ -38,12 +39,12 @@ public:
     void saveOnLogout(const QString &draftKey, const QString &realRoomId,
                       const QVariantMap &draft, const QString &accountId,
                       bool persistable);
-    QVariantMap load(const QString &draftKey) const;
+    QVariantMap load(const QString &draftKey);
     void clear(const QString &draftKey);
 
     // Replaced bodies of this draft, newest first. Each has text, reply target
     // and updatedAt.
-    Q_INVOKABLE QVariantList versions(const QString &draftKey) const;
+    Q_INVOKABLE QVariantList versions(const QString &draftKey);
     Q_INVOKABLE bool restoreVersion(const QString &draftKey, int versionIndex);
     // Restores the selected revision and keeps the live composer text as a
     // version in the same atomic step, so insertion cannot move the target.
@@ -53,7 +54,7 @@ public:
                                   int versionIndex);
     Q_INVOKABLE void clearVersions(const QString &draftKey);
     // Room and thread drafts with a saved body, most recently edited first.
-    QVariantList shelf() const;
+    QVariantList shelf();
 
     void clearMemoryDrafts();
     // Drops persisted drafts whose room is now known encrypted or unknown.
@@ -71,8 +72,13 @@ private:
                       const QVariantMap &draft);
     bool persistAllowed(const QString &realRoomId) const;
     bool roomKnownEncrypted(const QString &realRoomId) const;
-    QVariantList loadHistory(const QString &draftKey) const;
+    QVariantList loadHistory(const QString &draftKey);
     QVariantList loadHistoryRaw(const QString &draftKey) const;
+    QString keyForHash(const QString &hash) const;
+    static QString roomIdForKey(const QString &draftKey,
+                                const QVariantMap &stored);
+    static QString threadRootForKey(const QString &draftKey);
+    void purgeKey(const QString &draftKey);
     void saveHistory(const QString &draftKey, const QString &realRoomId,
                      const QVariantList &history);
     static QVariantMap contentOf(const QVariantMap &draft);
@@ -83,4 +89,5 @@ private:
     MatrixClient *m_client = nullptr;
     QHash<QString, QVariantMap> m_memory;
     QHash<QString, QVariantList> m_history;
+    QSet<QString> m_knownThreadKeys;
 };

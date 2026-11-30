@@ -86,6 +86,12 @@ public:
     void stopSync() override {}
     ConnectionState connectionState() const override { return Syncing; }
     bool roomsVisible = true;
+    bool plainEncrypted = false;
+    void setPlainEncrypted(bool on)
+    {
+        plainEncrypted = on;
+        Q_EMIT roomsChanged();
+    }
     QList<RoomInfo> rooms() const override
     {
         if (!roomsVisible)
@@ -94,7 +100,7 @@ public:
         info.id = kRoom;
         info.name = QStringLiteral("Room");
         info.membership = RoomInfo::Joined;
-        info.encrypted = false;
+        info.encrypted = plainEncrypted;
         info.encryptionKnown = true;
         return { info };
     }
@@ -1117,6 +1123,43 @@ private Q_SLOTS:
                      .toString(),
                  QStringLiteral("held over a client swap"));
         QVERIFY(!m_composer->undoPending());
+        m_composer->setDraftStore(nullptr);
+    }
+
+    void anEncryptionTransitionBeforeSwitchForgetsTheHeldSend()
+    {
+        TestSecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        settings.saveSession(QStringLiteral("https://mock.local"), kAccount,
+                             QStringLiteral("DEVICE"),
+                             QStringLiteral("token-fixture"));
+        DraftStore drafts;
+        drafts.setSettings(&settings);
+        drafts.setClient(m_client);
+        m_composer->setClient(m_client);
+        m_composer->setDraftStore(&drafts);
+        m_composer->setUndoSendSeconds(5);
+        m_composer->setText(QStringLiteral("secret held send"));
+        m_composer->send();
+        QVERIFY(m_composer->undoPending());
+
+        m_client->setPlainEncrypted(true);
+        m_client->roomsVisible = false;
+        m_client->logout();
+        QCOMPARE(m_client->sends.size(), 0);
+        QVERIFY(settings.roomDraft(kRoom).isEmpty());
+        QVERIFY(drafts.versions(kRoom).isEmpty());
+        for (const QVariant &value : settings.roomDrafts()) {
+            const QVariantMap row = value.toMap();
+            QVERIFY(!row.value(QStringLiteral("text")).toString()
+                         .contains(QStringLiteral("secret held send")));
+            for (const QVariant &version
+                 : row.value(QStringLiteral("versions")).toList())
+                QVERIFY(!version.toMap().value(QStringLiteral("text"))
+                             .toString()
+                             .contains(QStringLiteral("secret held send")));
+        }
         m_composer->setDraftStore(nullptr);
     }
 

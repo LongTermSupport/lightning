@@ -3165,6 +3165,31 @@ void SettingsManager::setRoomDraft(const QString &draftKey,
     m_store->setValue(indexKey, index);
 }
 
+QString SettingsManager::draftKeyHash(const QString &draftKey)
+{
+    return videoDimsHash(draftKey);
+}
+
+QVariantList SettingsManager::roomDraftEntries() const
+{
+    const QString slug = activeAccountSlugCached();
+    if (slug.isEmpty())
+        return {};
+    const QString base = QLatin1String(kAccountsGroup) + QLatin1Char('/')
+        + slug + QLatin1String("/drafts/");
+    QVariantList out;
+    const QStringList index = m_store->value(base + QLatin1String("index"))
+                                  .toStringList();
+    for (const QString &hash : index) {
+        const QVariantMap draft = m_store->value(base + hash).toMap();
+        if (draft.isEmpty())
+            continue;
+        out.append(QVariantMap{ { QStringLiteral("hash"), hash },
+                                { QStringLiteral("draft"), draft } });
+    }
+    return out;
+}
+
 QVariantList SettingsManager::roomDrafts() const
 {
     const QString slug = activeAccountSlugCached();
