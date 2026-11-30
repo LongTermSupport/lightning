@@ -186,7 +186,8 @@ public:
         request.source.eventIds = { eventId };
         request.payload = QByteArrayLiteral("hello");
         request.params = QJsonObject::fromVariantMap(params);
-        done(request, ErrorCode::None);
+        if (done)
+            done(request, ErrorCode::None);
     }
 
     const lightning::ai::SourceScope &source() const { return m_source; }
