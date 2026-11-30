@@ -2426,6 +2426,7 @@ private Q_SLOTS:
                  "an obsolete holder let the fallback adopt a key no live "
                  "target holds");
 
+        c.call.setKeyTimingForTest(100, 60000, 150);
         c.client.refuseSends = false;
         QVERIFY(QMetaObject::invokeMethod(&c.call, "reconcileKeyLane"));
         QCOMPARE(c.client.keySends.size(), 3);
