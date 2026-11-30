@@ -780,6 +780,18 @@ private slots:
         auto *row = harness.find(QStringLiteral("recoveryCenterRow_setupIncomplete"));
         QVERIFY(row && row->isVisible());
 
+        Q_EMIT harness.client.backupActionFinished(
+            0, QStringLiteral("enable"), false, QString(),
+            QStringLiteral("setup_interrupted"));
+        QCoreApplication::processEvents();
+        QCOMPARE(harness.backup.errorCategory(),
+                 QStringLiteral("setup_interrupted"));
+        QVERIFY2(harness.backup.error().contains(QStringLiteral("interrupted")),
+                 qPrintable(harness.backup.error()));
+        QCOMPARE(harness.client.acknowledged, 1);
+        QCOMPARE(harness.client.backupActions, 0);
+        QCOMPARE(harness.client.crossSigningActions, 0);
+
         QSignalSpy navigated(harness.section,
                              SIGNAL(navigateRequested(QString, QString)));
         harness.click(QStringLiteral("recoveryCenterAction_setupIncomplete"));
@@ -787,12 +799,33 @@ private slots:
         QCOMPARE(navigated.at(0).at(1).toString(),
                  QStringLiteral("backupManagementCard"));
         QCoreApplication::processEvents();
-        auto *stillIncomplete = harness.find(
+        auto *afterNavigation = harness.find(
             QStringLiteral("recoveryCenterRow_setupIncomplete"));
-        QVERIFY(stillIncomplete);
-        QVERIFY(stillIncomplete->isVisible());
-        QCOMPARE(harness.client.acknowledged, 0);
-        QCOMPARE(harness.client.mutations(), 0);
+        QVERIFY(afterNavigation);
+        QVERIFY(afterNavigation->isVisible());
+        QCOMPARE(harness.client.acknowledged, 1);
+
+        harness.click(QStringLiteral("recoveryCenterRefresh"));
+        QCoreApplication::processEvents();
+        auto *afterRefresh = harness.find(
+            QStringLiteral("recoveryCenterRow_setupIncomplete"));
+        QVERIFY(afterRefresh);
+        QVERIFY(afterRefresh->isVisible());
+        QCOMPARE(harness.client.acknowledged, 1);
+        QCOMPARE(harness.client.backupActions, 0);
+        QCOMPARE(harness.client.crossSigningActions, 0);
+
+        Q_EMIT harness.client.loggedOut();
+        QCoreApplication::processEvents();
+        QVERIFY(harness.backup.error().isEmpty());
+        QVERIFY(harness.backup.notice().isEmpty());
+        auto *afterClear = harness.find(
+            QStringLiteral("recoveryCenterRow_setupIncomplete"));
+        QVERIFY(afterClear);
+        QVERIFY(afterClear->isVisible());
+        QCOMPARE(harness.client.acknowledged, 1);
+        QCOMPARE(harness.client.backupActions, 0);
+        QCOMPARE(harness.client.crossSigningActions, 0);
     }
 
     void settingsSearchAndOutlineReachTheSection()
