@@ -4,7 +4,7 @@ use std::io;
 use std::os::raw::c_char;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 
@@ -48,6 +48,43 @@ enum StagingPolicy {
     Strict,
     #[cfg(test)]
     Direct,
+}
+
+#[derive(Default)]
+struct CancelGate {
+    state: Mutex<CancelState>,
+}
+
+#[derive(Default)]
+struct CancelState {
+    cancelled: bool,
+    publishing: bool,
+}
+
+impl CancelGate {
+    fn cancel(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+        if !state.publishing {
+            state.cancelled = true;
+        }
+    }
+
+    fn claim_publish(&self) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+        if state.cancelled {
+            return false;
+        }
+        state.publishing = true;
+        true
+    }
+}
+
+struct CancelOnDrop(Arc<CancelGate>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
 }
 
 fn staging_path(target: &Path) -> Option<PathBuf> {
@@ -205,7 +242,7 @@ async fn export_with(
     policy: StagingPolicy,
 ) -> Result<usize, &'static str> {
     precheck(target, passphrase)?;
-    run_export(target, policy, create_private, keep, move |path| {
+    run_export(target, policy, create_private, keep, None, move |path| {
         write_with_sdk(client.clone(), path, passphrase, on_collected)
     })
     .await
@@ -216,6 +253,7 @@ async fn run_export<C, W, F>(
     policy: StagingPolicy,
     create: C,
     keep: impl Fn() -> bool,
+    cancel: Option<&CancelGate>,
     write: W,
 ) -> Result<usize, &'static str>
 where
@@ -241,7 +279,8 @@ where
     let wanted = keep();
     match (result, how) {
         (Ok(exported), WriteTarget::Staging(path)) => {
-            if !wanted {
+            let cancelled = !wanted || cancel.map_or(false, |gate| !gate.claim_publish());
+            if cancelled {
                 let _ = std::fs::remove_file(&path);
                 return Err("cancelled");
             }
@@ -285,6 +324,7 @@ fn spawn_strict<K, W, F>(
     runtime: &tokio::runtime::Handle,
     target: PathBuf,
     keep: K,
+    cancel: Arc<CancelGate>,
     write: W,
 ) -> tokio::task::JoinHandle<Result<usize, &'static str>>
 where
@@ -293,12 +333,20 @@ where
     F: std::future::Future<Output = Result<usize, &'static str>> + Send + 'static,
 {
     runtime.spawn(async move {
-        run_export(&target, StagingPolicy::Strict, create_private, keep, write).await
+        run_export(
+            &target,
+            StagingPolicy::Strict,
+            create_private,
+            keep,
+            Some(&cancel),
+            write,
+        )
+        .await
     })
 }
 
 /// The strict writer owns staging until the SDK writer has joined, even when the
-/// awaited caller is cancelled.
+/// awaited caller is cancelled; a dropped waiter also cancels publication.
 async fn export_strict_with<K, W, F>(
     target: PathBuf,
     keep: K,
@@ -309,9 +357,16 @@ where
     W: FnOnce(PathBuf) -> F + Send + 'static,
     F: std::future::Future<Output = Result<usize, &'static str>> + Send + 'static,
 {
-    spawn_strict(&tokio::runtime::Handle::current(), target, keep, write)
-        .await
-        .unwrap_or(Err("write_failed"))
+    let gate = Arc::new(CancelGate::default());
+    let task = spawn_strict(
+        &tokio::runtime::Handle::current(),
+        target,
+        keep,
+        Arc::clone(&gate),
+        write,
+    );
+    let _waiter = CancelOnDrop(gate);
+    task.await.unwrap_or(Err("write_failed"))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -703,6 +758,7 @@ mod tests {
             StagingPolicy::Strict,
             |_| Err(io::Error::from(io::ErrorKind::PermissionDenied)),
             || true,
+            None,
             move |_| {
                 writer_ran_in.store(true, Ordering::SeqCst);
                 async { Ok::<usize, &'static str>(1) }
@@ -731,6 +787,7 @@ mod tests {
             StagingPolicy::AllowDirectFallback,
             |_| Err(io::Error::from(io::ErrorKind::PermissionDenied)),
             || true,
+            None,
             |path| async move {
                 std::fs::write(&path, "fresh export").unwrap();
                 Ok::<usize, &'static str>(1)
@@ -824,9 +881,12 @@ mod tests {
         assert_eq!(digest(&target), before);
         assert_eq!(partial_files(&dir).len(), 1);
 
-        wanted.store(false, Ordering::SeqCst);
         waiter.abort();
         let _ = waiter.await;
+        assert!(
+            wanted.load(Ordering::SeqCst),
+            "the external lifecycle predicate is untouched"
+        );
         assert_eq!(
             partial_files(&dir).len(),
             1,
