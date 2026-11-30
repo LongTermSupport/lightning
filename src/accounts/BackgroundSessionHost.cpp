@@ -569,8 +569,10 @@ void BackgroundSessionHost::rememberPendingDecryption(const QString &eventId)
     while (m_pendingDecryptionOrder.size() > kMaxPendingDecryptionUtds) {
         const QString oldest = m_pendingDecryptionOrder.takeFirst();
         m_pendingDecryption.remove(oldest);
+        // The producer may already have taken this id and be awaiting its
+        // decryption: a culled mirror entry is not definitive expiry.
         if (m_deps.inbox)
-            m_deps.inbox->pendingDecryptionRetired(m_identity.userId, oldest);
+            m_deps.inbox->pendingDecryptionWindowEvicted(m_identity.userId, oldest);
     }
 }
 

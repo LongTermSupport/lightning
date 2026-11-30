@@ -150,6 +150,7 @@ private Q_SLOTS:
     void aRedactedAbsentUtdEditCannotApplyLater();
     void aCompletedDecryptionCannotDisplaceAStillPendingSuppression();
     void aDismissedExpiredUtDcannotDisplaceAStillPendingSuppression();
+    void aDismissedPlaceholderSurvivesProducerWindowEviction();
 
 private:
     std::unique_ptr<BackgroundSessionHost> makeHost(const QString &uid, const QString &label,
@@ -1389,6 +1390,44 @@ void BackgroundHostTest::aDismissedExpiredUtDcannotDisplaceAStillPendingSuppress
 
     m_fake->pushEvent(handleOf(*host),
                       decryptedEvent(otherRoom, QStringLiteral("$k"),
+                                     QStringLiteral("late decryption")));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 0);
+}
+
+void BackgroundHostTest::aDismissedPlaceholderSurvivesProducerWindowEviction()
+{
+    m_settings->setActiveAccountUserId(kBob);
+    m_activity->setActiveUserId(kBob);
+    auto host = makeHost(kAlice, QStringLiteral("Alice"));
+    m_activity->setLiveState(kAlice, AccountActivityModel::Running);
+    const QString room = QStringLiteral("!inflight-inbox:example.org");
+    const QString laterRoom = QStringLiteral("!inflight-later:example.org");
+
+    m_fake->pushEvent(handleOf(*host),
+                      undecryptableEvent(room, QStringLiteral("$k")));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+    m_fake->pushEvent(handleOf(*host),
+                      QJsonObject{{QStringLiteral("type"), QStringLiteral("event_redacted")},
+                                  {QStringLiteral("room_id"), room},
+                                  {QStringLiteral("redacts"), QStringLiteral("$k")}});
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 0);
+
+    for (int i = 0; i < 2048; ++i) {
+        const QString id = QStringLiteral("$later%1").arg(i);
+        m_fake->pushEvent(handleOf(*host), undecryptableEvent(laterRoom, id));
+        m_fake->pushEvent(handleOf(*host),
+                          QJsonObject{{QStringLiteral("type"), QStringLiteral("event_redacted")},
+                                      {QStringLiteral("room_id"), laterRoom},
+                                      {QStringLiteral("redacts"), id}});
+        host->drainOnce();
+    }
+    QCOMPARE(m_inbox->count(), 0);
+
+    m_fake->pushEvent(handleOf(*host),
+                      decryptedEvent(room, QStringLiteral("$k"),
                                      QStringLiteral("late decryption")));
     host->drainOnce();
     QCOMPARE(m_inbox->count(), 0);
