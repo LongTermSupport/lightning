@@ -4,7 +4,7 @@ use std::io;
 use std::os::raw::c_char;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 
@@ -82,6 +82,46 @@ enum StagingPolicy {
     Direct,
 }
 
+#[derive(Default)]
+struct CancelGate {
+    state: Mutex<CancelState>,
+}
+
+#[derive(Default)]
+struct CancelState {
+    cancelled: bool,
+    publishing: bool,
+}
+
+impl CancelGate {
+    fn cancel(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+        if !state.publishing {
+            state.cancelled = true;
+        }
+    }
+
+    fn claim_publish(&self) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+        if state.cancelled {
+            return false;
+        }
+        state.publishing = true;
+        true
+    }
+}
+
+struct StrictWaiter {
+    gate: Arc<CancelGate>,
+    task: tokio::task::JoinHandle<Result<usize, &'static str>>,
+}
+
+impl Drop for StrictWaiter {
+    fn drop(&mut self) {
+        self.gate.cancel();
+    }
+}
+
 fn staging_path(target: &Path) -> Option<PathBuf> {
     let parent = target.parent()?;
     let name = target.file_name()?;
@@ -153,6 +193,27 @@ fn sdk_category(err: &matrix_sdk::Error) -> &'static str {
     }
 }
 
+async fn write_with_sdk(
+    client: matrix_sdk::Client,
+    path: PathBuf,
+    passphrase: &str,
+    on_collected: impl Fn(usize) + Send + Sync,
+) -> Result<usize, &'static str> {
+    let collected = AtomicUsize::new(0);
+    client
+        .encryption()
+        .export_room_keys(path, passphrase, |_session| {
+            let n = collected.fetch_add(1, Ordering::Relaxed) + 1;
+            if n % PROGRESS_EVERY == 0 {
+                on_collected(n);
+            }
+            true
+        })
+        .await
+        .map(|()| collected.load(Ordering::Relaxed))
+        .map_err(|err| sdk_category(&err))
+}
+
 fn precheck(target: &Path, passphrase: &str) -> Result<(), &'static str> {
     if passphrase.is_empty() {
         return Err("empty_passphrase");
@@ -216,17 +277,15 @@ pub(crate) async fn export_strict_to(
     client: &matrix_sdk::Client,
     target: &Path,
     passphrase: &str,
-    on_collected: impl Fn(usize) + Send + Sync,
-    keep: impl Fn() -> bool,
+    on_collected: impl Fn(usize) + Send + Sync + 'static,
+    keep: impl Fn() -> bool + Send + Sync + 'static,
 ) -> Result<usize, &'static str> {
-    export_with(
-        client,
-        target,
-        passphrase,
-        on_collected,
-        keep,
-        StagingPolicy::Strict,
-    )
+    precheck(target, passphrase)?;
+    let client = client.clone();
+    let passphrase = Secret(passphrase.to_owned());
+    export_strict_with(target.to_path_buf(), keep, move |path| async move {
+        write_with_sdk(client, path, &passphrase.0, on_collected).await
+    })
     .await
 }
 
@@ -236,18 +295,30 @@ pub(crate) async fn export_selected_strict_to(
     target: &Path,
     passphrase: &str,
     scope: ExportScope,
-    on_collected: impl Fn(usize) + Send + Sync,
-    keep: impl Fn() -> bool,
+    on_collected: impl Fn(usize) + Send + Sync + 'static,
+    keep: impl Fn() -> bool + Send + Sync + 'static,
 ) -> Result<usize, &'static str> {
-    export_scoped_with(
-        client,
-        target,
-        passphrase,
-        &scope,
-        on_collected,
-        keep,
-        StagingPolicy::Strict,
-    )
+    precheck(target, passphrase)?;
+    let client = client.clone();
+    let passphrase = Secret(passphrase.to_owned());
+    export_strict_with(target.to_path_buf(), keep, move |path| async move {
+        let collected = AtomicUsize::new(0);
+        client
+            .encryption()
+            .export_room_keys(path, &passphrase.0, |session| {
+                if !scope.includes(session.room_id()) {
+                    return false;
+                }
+                let n = collected.fetch_add(1, Ordering::Relaxed) + 1;
+                if n % PROGRESS_EVERY == 0 {
+                    on_collected(n);
+                }
+                true
+            })
+            .await
+            .map(|()| collected.load(Ordering::Relaxed))
+            .map_err(|err| sdk_category(&err))
+    })
     .await
 }
 
@@ -288,6 +359,7 @@ async fn export_scoped_with(
         policy,
         create_private,
         keep,
+        None,
         move |path| async move {
             client
                 .encryption()
@@ -314,6 +386,7 @@ async fn run_export<C, W, F>(
     policy: StagingPolicy,
     create: C,
     keep: impl Fn() -> bool,
+    cancel: Option<&CancelGate>,
     write: W,
 ) -> Result<usize, &'static str>
 where
@@ -339,7 +412,8 @@ where
     let wanted = keep();
     match (result, how) {
         (Ok(exported), WriteTarget::Staging(path)) => {
-            if !wanted {
+            let cancelled = !wanted || cancel.map_or(false, |gate| !gate.claim_publish());
+            if cancelled {
                 let _ = std::fs::remove_file(&path);
                 return Err("cancelled");
             }
@@ -379,9 +453,63 @@ where
     }
 }
 
+fn spawn_strict<K, W, F>(
+    runtime: &tokio::runtime::Handle,
+    target: PathBuf,
+    keep: K,
+    cancel: Arc<CancelGate>,
+    write: W,
+) -> tokio::task::JoinHandle<Result<usize, &'static str>>
+where
+    K: Fn() -> bool + Send + Sync + 'static,
+    W: FnOnce(PathBuf) -> F + Send + 'static,
+    F: std::future::Future<Output = Result<usize, &'static str>> + Send + 'static,
+{
+    runtime.spawn(async move {
+        run_export(
+            &target,
+            StagingPolicy::Strict,
+            create_private,
+            keep,
+            Some(&cancel),
+            write,
+        )
+        .await
+    })
+}
+
+/// The strict writer owns staging until the SDK writer has joined, even when the
+/// awaited caller is cancelled; a dropped waiter also cancels publication.
+async fn export_strict_with<K, W, F>(
+    target: PathBuf,
+    keep: K,
+    write: W,
+) -> Result<usize, &'static str>
+where
+    K: Fn() -> bool + Send + Sync + 'static,
+    W: FnOnce(PathBuf) -> F + Send + 'static,
+    F: std::future::Future<Output = Result<usize, &'static str>> + Send + 'static,
+{
+    let gate = Arc::new(CancelGate::default());
+    let mut waiter = StrictWaiter {
+        gate: Arc::clone(&gate),
+        task: spawn_strict(
+            &tokio::runtime::Handle::current(),
+            target,
+            keep,
+            gate,
+            write,
+        ),
+    };
+    std::future::poll_fn(|cx| std::future::Future::poll(std::pin::Pin::new(&mut waiter.task), cx))
+        .await
+        .unwrap_or(Err("write_failed"))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn spawn_export<H, P, K, D>(
     runtime: &tokio::runtime::Handle,
+    policy: StagingPolicy,
     client: matrix_sdk::Client,
     target: PathBuf,
     passphrase: Secret,
@@ -398,8 +526,16 @@ where
     D: FnOnce(Result<usize, &'static str>) + Send + 'static,
 {
     runtime.spawn(async move {
-        let outcome =
-            export_selected_to(&client, &target, &passphrase.0, scope, on_collected, keep).await;
+        let outcome = match policy {
+            StagingPolicy::AllowDirectFallback => {
+                export_selected_to(&client, &target, &passphrase.0, scope,
+                                   on_collected, keep).await
+            }
+            _ => {
+                export_selected_strict_to(&client, &target, &passphrase.0, scope,
+                                          on_collected, keep).await
+            }
+        };
         drop(passphrase);
         drop(client);
         on_done(outcome);
@@ -441,7 +577,8 @@ fn start_export(
     passphrase: Secret,
     op_id: u64,
 ) -> Result<(), String> {
-    start_export_scoped(handle, target, passphrase, op_id, ExportScope::AllRooms)
+    start_export_scoped(handle, target, passphrase, op_id, ExportScope::AllRooms,
+                        StagingPolicy::AllowDirectFallback)
 }
 
 fn start_export_scoped(
@@ -450,6 +587,7 @@ fn start_export_scoped(
     passphrase: Secret,
     op_id: u64,
     scope: ExportScope,
+    policy: StagingPolicy,
 ) -> Result<(), String> {
     precheck(&target, &passphrase.0).map_err(str::to_owned)?;
     let client = require_client(handle).map_err(|_| "not_signed_in".to_owned())?;
@@ -461,6 +599,7 @@ fn start_export_scoped(
     let lifecycle = timelines.lifecycle();
     let export = spawn_export(
         handle.runtime.handle(),
+        policy,
         client,
         target,
         passphrase,
@@ -496,6 +635,43 @@ pub unsafe extern "C" fn mx_rust_export_room_keys(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn mx_rust_export_room_keys_strict(
+    ptr: *mut c_void,
+    file_path: *const c_char,
+    passphrase: *const c_char,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let passphrase = Secret(unsafe { cstr_arg(passphrase) }?);
+        let handle = unsafe { bridge(ptr)? };
+        let file_path = unsafe { cstr_arg(file_path) }?;
+        start_export_scoped(handle, PathBuf::from(file_path), passphrase, op_id,
+                            ExportScope::AllRooms, StagingPolicy::Strict)
+            .map(|_| String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_export_room_keys_scoped_strict(
+    ptr: *mut c_void,
+    file_path: *const c_char,
+    passphrase: *const c_char,
+    room_ids_json: *const c_char,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let passphrase = Secret(unsafe { cstr_arg(passphrase) }?);
+        let handle = unsafe { bridge(ptr)? };
+        let file_path = unsafe { cstr_arg(file_path) }?;
+        let room_ids = unsafe { cstr_arg(room_ids_json) }?;
+        let scope = ExportScope::selected(&room_ids)?;
+        start_export_scoped(handle, PathBuf::from(file_path), passphrase, op_id, scope,
+                            StagingPolicy::Strict)
+            .map(|_| String::new())
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn mx_rust_export_room_keys_scoped(
     ptr: *mut c_void,
     file_path: *const c_char,
@@ -509,7 +685,8 @@ pub unsafe extern "C" fn mx_rust_export_room_keys_scoped(
         let file_path = unsafe { cstr_arg(file_path) }?;
         let room_ids = unsafe { cstr_arg(room_ids_json) }?;
         let scope = ExportScope::selected(&room_ids)?;
-        start_export_scoped(handle, PathBuf::from(file_path), passphrase, op_id, scope)
+        start_export_scoped(handle, PathBuf::from(file_path), passphrase, op_id, scope,
+                            StagingPolicy::AllowDirectFallback)
             .map(|_| String::new())
     })
 }
@@ -793,6 +970,7 @@ mod tests {
             StagingPolicy::Strict,
             |_| Err(io::Error::from(io::ErrorKind::PermissionDenied)),
             || true,
+            None,
             move |_| {
                 writer_ran_in.store(true, Ordering::SeqCst);
                 async { Ok::<usize, &'static str>(1) }
@@ -821,6 +999,7 @@ mod tests {
             StagingPolicy::AllowDirectFallback,
             |_| Err(io::Error::from(io::ErrorKind::PermissionDenied)),
             || true,
+            None,
             |path| async move {
                 std::fs::write(&path, "fresh export").unwrap();
                 Ok::<usize, &'static str>(1)
@@ -833,6 +1012,24 @@ mod tests {
         assert!(partial_files(&scratch.0).is_empty());
     }
 
+    fn strict_owner(
+        target: PathBuf,
+        wanted: Arc<AtomicBool>,
+        started: tokio::sync::oneshot::Sender<()>,
+        release: tokio::sync::oneshot::Receiver<()>,
+    ) -> impl std::future::Future<Output = Result<usize, &'static str>> {
+        export_strict_with(
+            target,
+            move || wanted.load(Ordering::SeqCst),
+            |path| async move {
+                std::fs::write(&path, "staged export").unwrap();
+                let _ = started.send(());
+                let _ = release.await;
+                Ok::<usize, &'static str>(1)
+            },
+        )
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn cancellation_keeps_staging_until_the_writer_stops_then_removes_it() {
         let scratch = Scratch::new("slow-cancel");
@@ -840,39 +1037,88 @@ mod tests {
         std::fs::write(&target, "previous export").unwrap();
         let before = digest(&target);
         let dir = scratch.0.clone();
+        let wanted = Arc::new(AtomicBool::new(true));
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let (release_tx, release_rx) = tokio::sync::oneshot::channel();
 
-        let task = tokio::spawn(async move {
-            run_export(
-                &target,
-                StagingPolicy::Strict,
-                create_private,
-                || false,
-                |path| async move {
-                    std::fs::write(&path, "staged export").unwrap();
-                    let _ = started_tx.send(());
-                    let _ = release_rx.await;
-                    Ok::<usize, &'static str>(1)
-                },
-            )
-            .await
-        });
+        let waiter = tokio::spawn(strict_owner(
+            target.clone(),
+            Arc::clone(&wanted),
+            started_tx,
+            release_rx,
+        ));
 
         started_rx.await.expect("the writer has started");
-        assert_eq!(digest(&dir.join("keys.txt")), before);
+        assert!(wanted.load(Ordering::SeqCst), "wanted is true at the start");
+        assert_eq!(digest(&target), before);
         assert_eq!(
             partial_files(&dir).len(),
             1,
             "staging must persist while the writer owns it"
         );
 
+        wanted.store(false, Ordering::SeqCst);
+        assert_eq!(
+            partial_files(&dir).len(),
+            1,
+            "a cancelled waiter must not delete staging under the writer"
+        );
         release_tx.send(()).unwrap();
-        assert_eq!(task.await.unwrap(), Err("cancelled"));
-        assert_eq!(digest(&dir.join("keys.txt")), before);
+        assert_eq!(waiter.await.unwrap(), Err("cancelled"));
+        assert_eq!(digest(&target), before);
         assert!(
             partial_files(&dir).is_empty(),
             "staging is removed once the writer has returned"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_aborted_waiter_leaves_the_strict_writer_owner_to_clean_up() {
+        let scratch = Scratch::new("abort-strict");
+        let target = scratch.0.join("keys.txt");
+        std::fs::write(&target, "previous export").unwrap();
+        let before = digest(&target);
+        let dir = scratch.0.clone();
+        let wanted = Arc::new(AtomicBool::new(true));
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+
+        let waiter = tokio::spawn(strict_owner(
+            target.clone(),
+            Arc::clone(&wanted),
+            started_tx,
+            release_rx,
+        ));
+        started_rx.await.expect("the writer has started");
+        assert_eq!(digest(&target), before);
+        assert_eq!(partial_files(&dir).len(), 1);
+
+        waiter.abort();
+        let _ = waiter.await;
+        assert!(
+            wanted.load(Ordering::SeqCst),
+            "the external lifecycle predicate is untouched"
+        );
+        assert_eq!(
+            partial_files(&dir).len(),
+            1,
+            "the detached owner still holds staging after the waiter is aborted"
+        );
+        assert_eq!(digest(&target), before);
+
+        release_tx.send(()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !partial_files(&dir).is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the detached owner did not remove staging after the writer exited"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            digest(&target),
+            before,
+            "a cancelled export never publishes"
         );
     }
 
@@ -886,6 +1132,7 @@ mod tests {
         let (done_tx, done_rx) = tokio::sync::oneshot::channel();
         let export = spawn_export(
             &tokio::runtime::Handle::current(),
+            StagingPolicy::AllowDirectFallback,
             source.clone(),
             file.clone(),
             Secret("pass".to_owned()),
