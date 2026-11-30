@@ -1,0 +1,533 @@
+#include "storage/AppDataPaths.h"
+#include "storage/MessageExpiryStore.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTemporaryDir>
+#include <QtTest/QtTest>
+
+#include <utility>
+
+namespace {
+const QString kAccount = QStringLiteral("@me:example.org");
+constexpr qint64 kNow = 1'800'000'000'000;
+
+ExpiryJob makeJob(int n, qint64 due = kNow + 60'000)
+{
+    ExpiryJob job;
+    job.schemaVersion = MessageExpiryStore::kSchemaVersion;
+    job.jobId = QStringLiteral("job-%1").arg(n);
+    job.accountUserId = kAccount;
+    job.roomId = QStringLiteral("!room%1:example.org").arg(n);
+    job.eventId = QStringLiteral("$event%1:example.org").arg(n);
+    job.dueUtcMs = due;
+    return job;
+}
+
+QJsonObject jobJson(const ExpiryJob &job)
+{
+    return QJsonObject{
+        { QStringLiteral("schemaVersion"), job.schemaVersion },
+        { QStringLiteral("jobId"), job.jobId },
+        { QStringLiteral("accountUserId"), job.accountUserId },
+        { QStringLiteral("roomId"), job.roomId },
+        { QStringLiteral("eventId"), job.eventId },
+        { QStringLiteral("threadRootId"), job.threadRootId },
+        { QStringLiteral("dueUtcMs"), double(job.dueUtcMs) },
+        { QStringLiteral("state"), int(job.state) },
+        { QStringLiteral("nextRetryUtcMs"), double(job.nextRetryUtcMs) },
+        { QStringLiteral("attempts"), job.attempts },
+        { QStringLiteral("lastCategory"), job.lastCategory },
+        { QStringLiteral("requestOpId"), double(job.requestOpId) },
+    };
+}
+
+bool writeFile(const QString &path, const QByteArray &bytes)
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+}
+
+QByteArray readFile(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+}
+
+class MessageExpiryStoreTest : public QObject
+{
+    Q_OBJECT
+private Q_SLOTS:
+    void aJobRoundTripsAndSurvivesRestart()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        const QString path =
+            matrix::app_data::messageExpiryFile(root);
+        QCOMPARE(path, root + QStringLiteral("/message-expiry.json"));
+        QVERIFY(!path.isEmpty());
+
+        MessageExpiryStore store;
+        store.setAccountUserId(kAccount);
+        store.setAccountRoot(root);
+        QVERIFY(store.open(path));
+        QCOMPARE(store.openStatus(), ExpiryOpenStatus::NotFound);
+
+        ExpiryJob job = makeJob(1);
+        job.threadRootId = QStringLiteral("$root:example.org");
+        job.state = ExpiryJob::State::WaitingConnection;
+        job.nextRetryUtcMs = kNow + 90'000;
+        job.attempts = 2;
+        job.lastCategory = QStringLiteral("rate_limit");
+        job.requestOpId = 77;
+        QCOMPARE(store.schedule(job), ScheduleResult::Ok);
+        QCOMPARE(store.jobs().size(), 1);
+        QCOMPARE(store.jobs().first().jobId, job.jobId);
+        QCOMPARE(store.jobs().first().state, job.state);
+        store.close();
+
+        MessageExpiryStore restarted;
+        restarted.setAccountUserId(kAccount);
+        restarted.setAccountRoot(root);
+        QVERIFY(restarted.open(path));
+        QCOMPARE(restarted.openStatus(), ExpiryOpenStatus::Ok);
+        QCOMPARE(restarted.jobs().size(), 1);
+        const ExpiryJob stored = restarted.jobs().first();
+        QCOMPARE(stored.schemaVersion, job.schemaVersion);
+        QCOMPARE(stored.jobId, job.jobId);
+        QCOMPARE(stored.accountUserId, job.accountUserId);
+        QCOMPARE(stored.roomId, job.roomId);
+        QCOMPARE(stored.eventId, job.eventId);
+        QCOMPARE(stored.threadRootId, job.threadRootId);
+        QCOMPARE(stored.dueUtcMs, job.dueUtcMs);
+        QCOMPARE(stored.state, job.state);
+        QCOMPARE(stored.nextRetryUtcMs, job.nextRetryUtcMs);
+        QCOMPARE(stored.attempts, job.attempts);
+        QCOMPARE(stored.lastCategory, job.lastCategory);
+        QCOMPARE(stored.requestOpId, job.requestOpId);
+    }
+
+    void restartPreservesEveryPendingState()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        const QString path = matrix::app_data::messageExpiryFile(root);
+        const QVector<ExpiryJob::State> states{
+            ExpiryJob::State::Scheduled,
+            ExpiryJob::State::WaitingAccount,
+            ExpiryJob::State::WaitingConnection,
+            ExpiryJob::State::RetryWait,
+            ExpiryJob::State::Confirmed,
+            ExpiryJob::State::Failed,
+            ExpiryJob::State::Cancelled,
+            ExpiryJob::State::OutcomeUnknown,
+        };
+
+        MessageExpiryStore store;
+        store.setAccountUserId(kAccount);
+        store.setAccountRoot(root);
+        QVERIFY(store.open(path));
+        for (int i = 0; i < states.size(); ++i) {
+            ExpiryJob job = makeJob(i);
+            job.state = states.at(i);
+            QCOMPARE(store.schedule(job), ScheduleResult::Ok);
+        }
+        store.close();
+
+        MessageExpiryStore restarted;
+        restarted.setAccountUserId(kAccount);
+        restarted.setAccountRoot(root);
+        QVERIFY(restarted.open(path));
+        QCOMPARE(restarted.jobs().size(), states.size());
+        for (int i = 0; i < states.size(); ++i)
+            QCOMPARE(restarted.jobs().at(i).state, states.at(i));
+    }
+
+    void aDuplicateRoomEventIsRefused()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        const QString path = matrix::app_data::messageExpiryFile(root);
+        MessageExpiryStore store;
+        store.setAccountUserId(kAccount);
+        store.setAccountRoot(root);
+        QVERIFY(store.open(path));
+        QCOMPARE(store.schedule(makeJob(1)), ScheduleResult::Ok);
+
+        ExpiryJob duplicate = makeJob(1);
+        duplicate.jobId = QStringLiteral("another-job");
+        QCOMPARE(store.schedule(duplicate), ScheduleResult::Duplicate);
+        QCOMPARE(store.jobs().size(), 1);
+
+        store.close();
+        QVERIFY(store.open(path));
+        QCOMPARE(store.jobs().size(), 1);
+    }
+
+    void theThousandAndFirstJobIsRefusedWithoutDroppingAny()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        const QString path = matrix::app_data::messageExpiryFile(root);
+        MessageExpiryStore store;
+        store.setAccountUserId(kAccount);
+        store.setAccountRoot(root);
+        QVERIFY(store.open(path));
+        for (int i = 0; i < MessageExpiryStore::kMaxJobs; ++i)
+            QCOMPARE(store.schedule(makeJob(i)), ScheduleResult::Ok);
+        QCOMPARE(store.jobs().size(), MessageExpiryStore::kMaxJobs);
+
+        QCOMPARE(store.schedule(makeJob(MessageExpiryStore::kMaxJobs)),
+                 ScheduleResult::Full);
+        QCOMPARE(store.jobs().size(), MessageExpiryStore::kMaxJobs);
+        QCOMPARE(store.jobs().constLast().jobId,
+                 QStringLiteral("job-%1").arg(MessageExpiryStore::kMaxJobs - 1));
+    }
+
+    void invalidIdsTimesAndAccountsAreRefused()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        const QString path = matrix::app_data::messageExpiryFile(root);
+        MessageExpiryStore store;
+        store.setAccountUserId(kAccount);
+        store.setAccountRoot(root);
+        QVERIFY(store.open(path));
+
+        QVector<ExpiryJob> invalid;
+        ExpiryJob job = makeJob(1);
+        job.jobId.clear();
+        invalid.append(job);
+        job = makeJob(1);
+        job.roomId = QStringLiteral("room");
+        invalid.append(job);
+        job = makeJob(1);
+        job.eventId.clear();
+        invalid.append(job);
+        job = makeJob(1);
+        job.eventId = QStringLiteral("~local-echo");
+        invalid.append(job);
+        job = makeJob(1);
+        job.threadRootId = QStringLiteral("not-an-event");
+        invalid.append(job);
+        job = makeJob(1);
+        job.dueUtcMs = 0;
+        invalid.append(job);
+        job = makeJob(1);
+        job.dueUtcMs = -1;
+        invalid.append(job);
+        job = makeJob(1);
+        job.dueUtcMs = MessageExpiryStore::kMaxDueUtcMs + 1;
+        invalid.append(job);
+        job = makeJob(1);
+        job.accountUserId.clear();
+        invalid.append(job);
+        job = makeJob(1);
+        job.accountUserId = QStringLiteral("@other:example.org");
+        invalid.append(job);
+        job = makeJob(1);
+        job.state = static_cast<ExpiryJob::State>(99);
+        invalid.append(job);
+        job = makeJob(1);
+        job.attempts = -1;
+        invalid.append(job);
+        job = makeJob(1);
+        job.nextRetryUtcMs = -1;
+        invalid.append(job);
+
+        for (const ExpiryJob &candidate : std::as_const(invalid)) {
+            QCOMPARE(store.schedule(candidate), ScheduleResult::Invalid);
+            QCOMPARE(store.jobs().size(), 0);
+        }
+        QVERIFY(!QFile::exists(path));
+    }
+
+    void aFailedWriteLeavesTheOldFileAndMemoryUntouched()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        const QString path = matrix::app_data::messageExpiryFile(root);
+        MessageExpiryStore store;
+        store.setAccountUserId(kAccount);
+        store.setAccountRoot(root);
+        QVERIFY(store.open(path));
+        QCOMPARE(store.schedule(makeJob(1)), ScheduleResult::Ok);
+        const QByteArray oldBytes = readFile(path);
+        QVERIFY(!oldBytes.isEmpty());
+
+        store.setWriteFailureForTest(true);
+        QCOMPARE(store.schedule(makeJob(2)), ScheduleResult::PersistFailed);
+        QCOMPARE(store.jobs().size(), 1);
+        QCOMPARE(store.jobs().first().jobId, QStringLiteral("job-1"));
+        QCOMPARE(readFile(path), oldBytes);
+
+        ExpiryJob changed = store.jobs().first();
+        changed.state = ExpiryJob::State::Confirmed;
+        QVERIFY(!store.update(changed));
+        QCOMPARE(store.jobs().first().state, ExpiryJob::State::Scheduled);
+        QVERIFY(!store.remove(QStringLiteral("job-1")));
+        QCOMPARE(store.jobs().size(), 1);
+        QCOMPARE(readFile(path), oldBytes);
+    }
+
+    void aStorePathOccupiedByADirectoryIsRefused()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        const QString path = matrix::app_data::messageExpiryFile(root);
+        QVERIFY(QDir().mkpath(path));
+
+        MessageExpiryStore store;
+        store.setAccountUserId(kAccount);
+        store.setAccountRoot(root);
+        QVERIFY(!store.open(path));
+        QCOMPARE(store.openStatus(), ExpiryOpenStatus::Corrupt);
+        QCOMPARE(store.schedule(makeJob(1)), ScheduleResult::PersistFailed);
+        QVERIFY(store.jobs().isEmpty());
+        QVERIFY(QFileInfo(path).isDir());
+    }
+
+    void anUnsupportedSchemaIsLeftByteIdentical()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        const QString path = matrix::app_data::messageExpiryFile(root);
+        const QByteArray original =
+            QByteArrayLiteral("{\"version\":2,\"jobs\":[]}");
+        QVERIFY(writeFile(path, original));
+
+        MessageExpiryStore store;
+        store.setAccountUserId(kAccount);
+        store.setAccountRoot(root);
+        QVERIFY(!store.open(path));
+        QCOMPARE(store.openStatus(), ExpiryOpenStatus::UnsupportedVersion);
+        QVERIFY(store.jobs().isEmpty());
+        QCOMPARE(readFile(path), original);
+    }
+
+    void aCorruptFileIsLeftByteIdentical()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        const QString path = matrix::app_data::messageExpiryFile(root);
+        const QByteArray original = QByteArrayLiteral("{this is not json");
+        QVERIFY(writeFile(path, original));
+
+        MessageExpiryStore store;
+        store.setAccountUserId(kAccount);
+        store.setAccountRoot(root);
+        QVERIFY(!store.open(path));
+        QCOMPARE(store.openStatus(), ExpiryOpenStatus::Corrupt);
+        QVERIFY(store.jobs().isEmpty());
+        QCOMPARE(readFile(path), original);
+    }
+
+    void aLoadedRequestingJobBecomesOutcomeUnknown()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        const QString path = matrix::app_data::messageExpiryFile(root);
+        MessageExpiryStore store;
+        store.setAccountUserId(kAccount);
+        store.setAccountRoot(root);
+        QVERIFY(store.open(path));
+        ExpiryJob job = makeJob(1);
+        job.state = ExpiryJob::State::Requesting;
+        job.requestOpId = 9;
+        QCOMPARE(store.schedule(job), ScheduleResult::Ok);
+        store.close();
+
+        MessageExpiryStore restarted;
+        restarted.setAccountUserId(kAccount);
+        restarted.setAccountRoot(root);
+        QVERIFY(restarted.open(path));
+        QCOMPARE(restarted.jobs().size(), 1);
+        QCOMPARE(restarted.jobs().first().state,
+                 ExpiryJob::State::OutcomeUnknown);
+    }
+
+    void noMessageBodyIsPersisted()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        const QString path = matrix::app_data::messageExpiryFile(root);
+        const QByteArray body =
+            QByteArrayLiteral("PRIVATE-BODY-MUST-NOT-REACH-DISK");
+        MessageExpiryStore store;
+        store.setAccountUserId(kAccount);
+        store.setAccountRoot(root);
+        QVERIFY(store.open(path));
+        ExpiryJob job = makeJob(1);
+        job.lastCategory = QStringLiteral("unavailable");
+        QCOMPARE(store.schedule(job), ScheduleResult::Ok);
+        store.close();
+
+        const QByteArray bytes = readFile(path);
+        QVERIFY(!bytes.isEmpty());
+        QVERIFY(!bytes.contains(body));
+        const QJsonObject rootObject =
+            QJsonDocument::fromJson(bytes).object();
+        const QJsonObject stored =
+            rootObject.value(QStringLiteral("jobs")).toArray().at(0).toObject();
+        QStringList keys = stored.keys();
+        keys.sort();
+        QCOMPARE(keys,
+                 (QStringList{
+                     QStringLiteral("accountUserId"),
+                     QStringLiteral("attempts"),
+                     QStringLiteral("dueUtcMs"),
+                     QStringLiteral("eventId"),
+                     QStringLiteral("jobId"),
+                     QStringLiteral("lastCategory"),
+                     QStringLiteral("nextRetryUtcMs"),
+                     QStringLiteral("requestOpId"),
+                     QStringLiteral("roomId"),
+                     QStringLiteral("schemaVersion"),
+                     QStringLiteral("state"),
+                     QStringLiteral("threadRootId"),
+                 }));
+    }
+
+    void foreignAccountRecordsAreDropped()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        const QString path = matrix::app_data::messageExpiryFile(root);
+        ExpiryJob own = makeJob(1);
+        ExpiryJob foreign = makeJob(2);
+        foreign.accountUserId = QStringLiteral("@other:example.org");
+        const QJsonObject document{
+            { QStringLiteral("version"), MessageExpiryStore::kSchemaVersion },
+            { QStringLiteral("jobs"),
+              QJsonArray{ jobJson(own), jobJson(foreign) } },
+        };
+        QVERIFY(writeFile(path,
+                          QJsonDocument(document).toJson(QJsonDocument::Compact)));
+
+        MessageExpiryStore store;
+        store.setAccountUserId(kAccount);
+        store.setAccountRoot(root);
+        QVERIFY(store.open(path));
+        QCOMPARE(store.jobs().size(), 1);
+        QCOMPARE(store.jobs().first().jobId, own.jobId);
+        QCOMPARE(store.droppedRecords(), 1);
+    }
+
+    void malformedRecordsAreDroppedWithACounter()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        const QString path = matrix::app_data::messageExpiryFile(root);
+        ExpiryJob badRoom = makeJob(1);
+        badRoom.roomId = QStringLiteral("room");
+        ExpiryJob badEvent = makeJob(2);
+        badEvent.eventId = QStringLiteral("event");
+        ExpiryJob badTime = makeJob(3);
+        badTime.dueUtcMs = 0;
+        ExpiryJob badThread = makeJob(4);
+        badThread.threadRootId = QStringLiteral("root");
+        ExpiryJob good = makeJob(5);
+        const QJsonObject document{
+            { QStringLiteral("version"), MessageExpiryStore::kSchemaVersion },
+            { QStringLiteral("jobs"),
+              QJsonArray{ jobJson(badRoom), jobJson(badEvent), jobJson(badTime),
+                          jobJson(badThread), jobJson(good) } },
+        };
+        QVERIFY(writeFile(path,
+                          QJsonDocument(document).toJson(QJsonDocument::Compact)));
+
+        MessageExpiryStore store;
+        store.setAccountUserId(kAccount);
+        store.setAccountRoot(root);
+        QVERIFY(store.open(path));
+        QCOMPARE(store.jobs().size(), 1);
+        QCOMPARE(store.jobs().first().jobId, good.jobId);
+        QCOMPARE(store.droppedRecords(), 4);
+    }
+
+    void aPathOutsideTheRecordedRootIsRefused()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        const QString outside =
+            dir.filePath(QStringLiteral("outside/message-expiry.json"));
+        QCOMPARE(matrix::app_data::messageExpiryFile(root),
+                 root + QStringLiteral("/message-expiry.json"));
+        QVERIFY(matrix::app_data::messageExpiryFile(
+                    root + QStringLiteral("/../outside")).isEmpty());
+        QVERIFY(matrix::app_data::messageExpiryFile(QString()).isEmpty());
+
+        MessageExpiryStore store;
+        store.setAccountUserId(kAccount);
+        store.setAccountRoot(root);
+        QVERIFY(!store.open(outside));
+        QCOMPARE(store.openStatus(), ExpiryOpenStatus::PathRejected);
+        QVERIFY(store.jobs().isEmpty());
+        QVERIFY(!QFile::exists(outside));
+        QVERIFY(store.open(matrix::app_data::messageExpiryFile(root)));
+    }
+
+    void removeStoreDeletesOnlyThatFile()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        const QString path = matrix::app_data::messageExpiryFile(root);
+        const QString sibling = root + QStringLiteral("/other.json");
+        QVERIFY(writeFile(path, QByteArrayLiteral("{\"version\":1,\"jobs\":[]}")));
+        QVERIFY(writeFile(sibling, QByteArrayLiteral("keep")));
+        QVERIFY(MessageExpiryStore::removeStore(path));
+        QVERIFY(!QFile::exists(path));
+        QCOMPARE(readFile(sibling), QByteArrayLiteral("keep"));
+        QVERIFY(MessageExpiryStore::removeStore(path));
+        QCOMPARE(readFile(sibling), QByteArrayLiteral("keep"));
+    }
+
+    void updateAndRemoveReachTheFile()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        const QString path = matrix::app_data::messageExpiryFile(root);
+        MessageExpiryStore store;
+        store.setAccountUserId(kAccount);
+        store.setAccountRoot(root);
+        QVERIFY(store.open(path));
+        QCOMPARE(store.schedule(makeJob(1)), ScheduleResult::Ok);
+        QCOMPARE(store.schedule(makeJob(2)), ScheduleResult::Ok);
+
+        ExpiryJob changed = store.jobs().first();
+        changed.state = ExpiryJob::State::Confirmed;
+        QVERIFY(store.update(changed));
+        QVERIFY(store.remove(QStringLiteral("job-2")));
+        QVERIFY(!store.remove(QStringLiteral("missing")));
+        store.close();
+
+        QVERIFY(store.open(path));
+        QCOMPARE(store.jobs().size(), 1);
+        QCOMPARE(store.jobs().first().state, ExpiryJob::State::Confirmed);
+    }
+};
+
+QTEST_GUILESS_MAIN(MessageExpiryStoreTest)
+#include "MessageExpiryStoreTest.moc"

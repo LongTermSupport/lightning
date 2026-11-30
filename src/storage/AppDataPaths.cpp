@@ -337,6 +337,12 @@ QString remindersFile(const QString &accountRootDir)
     return accountRootDir + QLatin1String("/reminders.json");
 }
 
+QString messageExpiryFile(const QString &accountRootDir)
+{
+    Q_UNUSED(accountRootDir);
+    return {};
+}
+
 QString followUpsFile(const QString &accountRootDir)
 {
     if (accountRootDir.trimmed().isEmpty())

@@ -1,0 +1,89 @@
+#pragma once
+
+#include <QString>
+#include <QVector>
+#include <QtGlobal>
+
+class QJsonObject;
+
+struct ExpiryJob {
+    enum class State {
+        Scheduled,
+        WaitingAccount,
+        WaitingConnection,
+        Requesting,
+        RetryWait,
+        Confirmed,
+        Failed,
+        Cancelled,
+        OutcomeUnknown,
+    };
+
+    int schemaVersion = 1;
+    QString jobId;
+    QString accountUserId;
+    QString roomId;
+    QString eventId;
+    QString threadRootId;
+    qint64 dueUtcMs = 0;
+    State state = State::Scheduled;
+    qint64 nextRetryUtcMs = 0;
+    int attempts = 0;
+    QString lastCategory;
+    quint64 requestOpId = 0;
+};
+
+enum class ScheduleResult { Ok, Duplicate, Full, Invalid, PersistFailed };
+
+enum class ExpiryOpenStatus {
+    NotOpened,
+    Ok,
+    NotFound,
+    UnsupportedVersion,
+    Corrupt,
+    PathRejected,
+};
+
+class MessageExpiryStore
+{
+public:
+    static constexpr int kMaxJobs = 1000;
+    static constexpr int kSchemaVersion = 1;
+    static constexpr qint64 kMaxDueUtcMs = 253402300799999;
+
+    MessageExpiryStore() = default;
+
+    bool open(const QString &filePath);
+    void close();
+    QVector<ExpiryJob> jobs() const { return m_jobs; }
+
+    ScheduleResult schedule(const ExpiryJob &job);
+    bool update(const ExpiryJob &job);
+    bool remove(const QString &jobId);
+    static bool removeStore(const QString &filePath);
+
+    void setAccountUserId(const QString &userId) { m_accountUserId = userId; }
+    // Optional: when set, open() accepts only this recorded root's store file.
+    void setAccountRoot(const QString &accountRootDir);
+
+    ExpiryOpenStatus openStatus() const { return m_openStatus; }
+    int droppedRecords() const { return m_droppedRecords; }
+    QString filePath() const { return m_path; }
+
+    void setWriteFailureForTest(bool fail) { m_writeFailureForTest = fail; }
+
+private:
+    bool pathAllowed(const QString &cleanPath) const;
+    bool validateForSchedule(const ExpiryJob &job) const;
+    bool decodeJob(const QJsonObject &object, ExpiryJob *job) const;
+    bool write();
+
+    QVector<ExpiryJob> m_jobs;
+    QString m_path;
+    QString m_accountUserId;
+    QString m_accountRoot;
+    bool m_enforceAccountRoot = false;
+    bool m_writeFailureForTest = false;
+    ExpiryOpenStatus m_openStatus = ExpiryOpenStatus::NotOpened;
+    int m_droppedRecords = 0;
+};
