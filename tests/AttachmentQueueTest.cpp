@@ -3413,7 +3413,7 @@ private Q_SLOTS:
         QVERIFY(writeFile(dir, QStringLiteral("holiday.jpg"), rotatedJpeg(1))
                 == path);
         auto *queue = composer.attachments();
-        AttachmentQueueModel::Entry &entry = queue->entries().at(0);
+        AttachmentQueueModel::Entry &entry = queue->entries()[0];
         ImageSendPrep prep;
         QString preparedPath;
         QByteArray preparedData;
