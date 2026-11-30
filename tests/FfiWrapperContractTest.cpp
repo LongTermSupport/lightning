@@ -1,5 +1,6 @@
 #include <QFile>
 #include <QHash>
+#include <QList>
 #include <QRegularExpression>
 #include <QSet>
 #include <QString>
@@ -164,72 +165,230 @@ QStringList coverageIssues(const QSet<QString> &declared,
     return issues;
 }
 
-// Returns the FFI names whose string result is discarded by a statement.
-QStringList discardedStringCalls(const QString &source, const QSet<QString> &stringReturning)
+struct MethodRange
+{
+    QString name;
+    qsizetype start = 0;
+    qsizetype end = 0;
+};
+
+QList<MethodRange> wrapperRanges(const QString &code)
+{
+    QList<MethodRange> ranges;
+    static const QRegularExpression def(
+        QStringLiteral("\\bRustSdkMatrixClient::([A-Za-z_][A-Za-z0-9_]*)\\s*\\("));
+    auto it = def.globalMatch(code);
+    while (it.hasNext()) {
+        const auto match = it.next();
+        qsizetype i = match.capturedEnd() - 1;
+        int depth = 0;
+        for (; i < code.size(); ++i) {
+            if (code.at(i) == QLatin1Char('('))
+                ++depth;
+            else if (code.at(i) == QLatin1Char(')') && --depth == 0)
+                break;
+        }
+        const qsizetype body = code.indexOf(QLatin1Char('{'), i);
+        if (body < 0 || body - i > 400 || code.mid(i + 1, body - i - 1).contains(QLatin1Char(';')))
+            continue;
+        depth = 0;
+        qsizetype end = body;
+        for (; end < code.size(); ++end) {
+            if (code.at(end) == QLatin1Char('{'))
+                ++depth;
+            else if (code.at(end) == QLatin1Char('}') && --depth == 0)
+                break;
+        }
+        ranges.append(MethodRange{match.captured(1), body, end});
+    }
+    return ranges;
+}
+
+QString enclosingWrapper(const QList<MethodRange> &ranges, qsizetype pos)
+{
+    const MethodRange *best = nullptr;
+    for (const MethodRange &range : ranges) {
+        if (pos >= range.start && pos <= range.end
+            && (!best || range.end - range.start < best->end - best->start))
+            best = &range;
+    }
+    return best ? best->name : QStringLiteral("<free>");
+}
+
+bool isControlHeader(const QString &code, qsizetype closeParen)
+{
+    qsizetype depth = 0;
+    qsizetype open = closeParen;
+    for (; open >= 0; --open) {
+        if (code.at(open) == QLatin1Char(')'))
+            ++depth;
+        else if (code.at(open) == QLatin1Char('(') && --depth == 0)
+            break;
+    }
+    qsizetype k = open - 1;
+    while (k >= 0 && code.at(k).isSpace())
+        --k;
+    QString word;
+    while (k >= 0 && (code.at(k).isLetterOrNumber() || code.at(k) == QLatin1Char('_'))) {
+        word.prepend(code.at(k));
+        --k;
+    }
+    return word == QLatin1String("if") || word == QLatin1String("while")
+        || word == QLatin1String("for") || word == QLatin1String("switch")
+        || word == QLatin1String("else");
+}
+
+// A statement may follow a braced block, a semicolon, a label, or an unbraced
+// control header such as `if (ready)` or `else`.
+bool isStatementStart(const QString &code, qsizetype i)
+{
+    qsizetype k = i - 1;
+    while (k >= 0 && code.at(k).isSpace())
+        --k;
+    if (k < 0)
+        return true;
+    const QChar prev = code.at(k);
+    if (prev == QLatin1Char(';') || prev == QLatin1Char('{') || prev == QLatin1Char('}'))
+        return true;
+    if (prev == QLatin1Char(')'))
+        return isControlHeader(code, k);
+    if (prev == QLatin1Char(':'))
+        return true;
+    if (prev.isLetter() || prev == QLatin1Char('_')) {
+        qsizetype t = k;
+        QString word;
+        while (t >= 0 && (code.at(t).isLetterOrNumber() || code.at(t) == QLatin1Char('_'))) {
+            word.prepend(code.at(t));
+            --t;
+        }
+        return word == QLatin1String("else");
+    }
+    return false;
+}
+
+struct DiscardSite
+{
+    QString wrapper;
+    QString ffi;
+};
+
+QList<DiscardSite> discardedStringCalls(const QString &source,
+                                        const QSet<QString> &stringReturning)
 {
     const QString code = codeOnly(source);
-    QStringList found;
+    const QList<MethodRange> ranges = wrapperRanges(code);
+    QList<DiscardSite> found;
     const QRegularExpression ffi(QStringLiteral("\\b(mx_rust_[a-z0-9_]+)\\s*\\("));
+    const auto add = [&](qsizetype pos, const QString &name) {
+        found.append(DiscardSite{enclosingWrapper(ranges, pos), name});
+    };
     for (qsizetype i = code.indexOf(QLatin1String("takeRustString")); i >= 0;
          i = code.indexOf(QLatin1String("takeRustString"), i + 1)) {
-        qsizetype k = i - 1;
-        while (k >= 0 && code.at(k).isSpace())
-            --k;
-        const QChar prev = k >= 0 ? code.at(k) : QChar();
-        if (k >= 0 && prev != QLatin1Char(';') && prev != QLatin1Char('{')
-            && prev != QLatin1Char('}') && prev != QLatin1Char(':')
-            && prev != QLatin1Char(')'))
+        if (!isStatementStart(code, i))
             continue;
         const auto match = ffi.match(code, i);
         if (match.hasMatch())
-            found.append(match.captured(1));
+            add(i, match.captured(1));
     }
-    // A direct bare call is the same defect without the takeRustString wrapper.
+    // An explicit (void) cast discards the value just as a bare statement does.
+    static const QRegularExpression explicitCast(
+        QStringLiteral("\\(\\s*void\\s*\\)\\s*(takeRustString|mx_rust_[a-z0-9_]+)\\s*\\("));
+    auto castIt = explicitCast.globalMatch(code);
+    while (castIt.hasNext()) {
+        const auto match = castIt.next();
+        if (match.captured(1) == QLatin1String("takeRustString")) {
+            const auto inner = ffi.match(code, match.capturedStart(1));
+            if (inner.hasMatch())
+                add(match.capturedStart(), inner.captured(1));
+        } else {
+            add(match.capturedStart(), match.captured(1));
+        }
+    }
+    // A bare call after a braced or unbraced control header is the same defect.
     auto it = ffi.globalMatch(code);
     while (it.hasNext()) {
         const auto match = it.next();
         if (!stringReturning.contains(match.captured(1)))
             continue;
-        qsizetype k = match.capturedStart() - 1;
-        while (k >= 0 && code.at(k).isSpace())
-            --k;
-        if (k < 0 || (code.at(k) != QLatin1Char(';') && code.at(k) != QLatin1Char('{')
-                      && code.at(k) != QLatin1Char('}')))
+        if (!isStatementStart(code, match.capturedStart()))
             continue;
-        const qsizetype stmtStart = k + 1;
-        const QString before = code.mid(stmtStart, match.capturedStart() - stmtStart);
-        if (before.contains(QLatin1Char('=')) || before.contains(QLatin1Char('('))
-            || before.contains(QLatin1Char(',')))
+        const qsizetype stmtStart = match.capturedStart() - 1;
+        const QString before = code.mid(qMax<qsizetype>(0, stmtStart - 20),
+                                        match.capturedStart() - stmtStart + 20);
+        if (before.contains(QLatin1String("(void)")))
             continue;
-        found.append(match.captured(1));
+        add(match.capturedStart(), match.captured(1));
     }
     return found;
 }
 
-QStringList ignoredMultiplierIssues(const QStringList &sourceSites,
-                                    const QStringList &inventoryRows)
+struct IgnoredRow
+{
+    QString ffi;
+    QString wrapper;
+    QString category;
+    QString contract;
+};
+
+QList<IgnoredRow> ignoredRows(const QStringList &lines)
+{
+    QList<IgnoredRow> rows;
+    for (const QString &line : lines) {
+        const QStringList cells = line.split(QLatin1Char('\t'));
+        if (cells.size() >= 5)
+            rows.append(IgnoredRow{cells.at(1), cells.at(2), cells.at(3), cells.at(4)});
+    }
+    return rows;
+}
+
+QStringList ignoredIdentityIssues(const QList<DiscardSite> &sourceSites,
+                                  const QList<IgnoredRow> &documented,
+                                  const QHash<QString, InventoryRow> &inventory)
 {
     QHash<QString, int> sourceCounts;
-    for (const QString &name : sourceSites)
-        ++sourceCounts[name];
+    for (const DiscardSite &site : sourceSites)
+        ++sourceCounts[site.wrapper + QLatin1Char('|') + site.ffi];
     QHash<QString, int> documentedCounts;
-    for (const QString &line : inventoryRows) {
-        const QStringList cells = line.split(QLatin1Char('\t'));
-        if (cells.size() >= 2)
-            ++documentedCounts[cells.at(1)];
-    }
+    for (const IgnoredRow &row : documented)
+        ++documentedCounts[row.wrapper + QLatin1Char('|') + row.ffi];
     QStringList issues;
     for (auto it = sourceCounts.cbegin(); it != sourceCounts.cend(); ++it) {
-        if (!documentedCounts.contains(it.key()))
-            issues.append(QStringLiteral("undocumented ignored return: %1").arg(it.key()));
+        if (documentedCounts.value(it.key()) == 0)
+            issues.append(QStringLiteral("undocumented discarded result at wrapper: %1")
+                              .arg(QString(it.key()).replace(QLatin1Char('|'), QLatin1String(" -> "))));
         else if (documentedCounts.value(it.key()) != it.value())
-            issues.append(QStringLiteral("ignored-return count differs for %1: source %2, inventory %3")
-                              .arg(it.key(), QString::number(it.value()),
+            issues.append(QStringLiteral("discarded-result count differs for %1: source %2, inventory %3")
+                              .arg(QString(it.key()).replace(QLatin1Char('|'), QLatin1String(" -> ")),
+                                   QString::number(it.value()),
                                    QString::number(documentedCounts.value(it.key()))));
     }
     for (auto it = documentedCounts.cbegin(); it != documentedCounts.cend(); ++it) {
         if (!sourceCounts.contains(it.key()))
-            issues.append(QStringLiteral("inventory names an absent ignored return: %1").arg(it.key()));
+            issues.append(QStringLiteral("inventory names an absent discarded result at wrapper: %1")
+                              .arg(QString(it.key()).replace(QLatin1Char('|'), QLatin1String(" -> "))));
+    }
+    static const QSet<QString> categories = {QStringLiteral("legacy-contract"),
+                                             QStringLiteral("fire-and-forget")};
+    for (const IgnoredRow &row : documented) {
+        if (!categories.contains(row.category)) {
+            issues.append(QStringLiteral("ignored return has unknown category: %1").arg(row.ffi));
+            continue;
+        }
+        if (!inventory.contains(row.ffi)) {
+            issues.append(QStringLiteral("ignored return names no inventory row: %1").arg(row.ffi));
+            continue;
+        }
+        const InventoryRow &inv = inventory.value(row.ffi);
+        if (row.category == QLatin1String("legacy-contract")) {
+            if (row.contract.isEmpty() || !inv.terminal().contains(row.contract)) {
+                issues.append(QStringLiteral("%1 names outcome %2 but its terminal is %3")
+                                  .arg(row.ffi, row.contract, inv.terminal()));
+            }
+        } else if (!inv.terminal().startsWith(QLatin1String("n/a"))
+                   || !row.contract.startsWith(QLatin1String("none"))) {
+            issues.append(QStringLiteral("%1 is fire-and-forget but names a terminal outcome: %2 / %3")
+                              .arg(row.ffi, row.contract, inv.terminal()));
+        }
     }
     return issues;
 }
@@ -253,6 +412,7 @@ private Q_SLOTS:
     void everySyncOrControlRowHasAnExclusionReason();
     void ignoredReturnSitesMatchTheDocumentedList();
     void theIgnoredReturnDetectorRejectsNewDiscards();
+    void movingAnIgnoredReturnExceptionIsRejected();
     void theCoverageCheckerRejectsMissingAndOrphanRows();
     void theInventoryTotalsMatchTheInspection();
 };
@@ -270,12 +430,13 @@ void FfiWrapperContractTest::inventoryCoversEveryDeclaration()
     const QString doc = readSource(QStringLiteral("docs/ffi-operation-inventory.md"));
     if (doc.isEmpty()) {
         const QString source = readSource(QStringLiteral("src/matrix/RustSdkMatrixClient.cpp"));
-        const QStringList sites = discardedStringCalls(source, stringReturningFunctions(header));
+        const QList<DiscardSite> sites =
+            discardedStringCalls(source, stringReturningFunctions(header));
         QVERIFY2(sites.isEmpty(),
                  qPrintable(QStringLiteral("inventory missing; source already discards %1 string "
-                                           "results, first %2")
+                                           "results, first %2 in %3")
                                 .arg(sites.size())
-                                .arg(sites.value(0))));
+                                .arg(sites.first().ffi, sites.first().wrapper)));
         QFAIL("docs/ffi-operation-inventory.md is unreadable");
     }
     const QString block = blockBetween(doc, QStringLiteral("<!-- ffi-inventory:begin -->"),
@@ -355,13 +516,21 @@ void FfiWrapperContractTest::ignoredReturnSitesMatchTheDocumentedList()
     const QString header = readSource(QStringLiteral("rust/include/matrix_rust.h"));
     const QString source = readSource(QStringLiteral("src/matrix/RustSdkMatrixClient.cpp"));
     QVERIFY2(!header.isEmpty() && !source.isEmpty(), "header or wrapper source is unreadable");
-    const QStringList sites = discardedStringCalls(source, stringReturningFunctions(header));
+    const QList<DiscardSite> sites =
+        discardedStringCalls(source, stringReturningFunctions(header));
 
     const QString doc = readSource(QStringLiteral("docs/ffi-operation-inventory.md"));
-    const QStringList rows = tsvRows(blockBetween(
+    const QList<IgnoredRow> rows = ignoredRows(tsvRows(blockBetween(
         doc, QStringLiteral("<!-- ffi-ignored-returns:begin -->"),
-        QStringLiteral("<!-- ffi-ignored-returns:end -->")));
-    const QStringList issues = ignoredMultiplierIssues(sites, rows);
+        QStringLiteral("<!-- ffi-ignored-returns:end -->"))));
+    QHash<QString, InventoryRow> inventory;
+    for (const QString &line : tsvRows(blockBetween(
+             doc, QStringLiteral("<!-- ffi-inventory:begin -->"),
+             QStringLiteral("<!-- ffi-inventory:end -->")))) {
+        const InventoryRow row = rowFromCells(line.split(QLatin1Char('\t')));
+        inventory.insert(row.name(), row);
+    }
+    const QStringList issues = ignoredIdentityIssues(sites, rows, inventory);
     QVERIFY2(issues.isEmpty(), qPrintable(issues.join(QLatin1Char('\n'))));
     QVERIFY2(!sites.isEmpty(),
              "the detector found no discarded results: it would guard nothing");
@@ -370,30 +539,84 @@ void FfiWrapperContractTest::ignoredReturnSitesMatchTheDocumentedList()
 void FfiWrapperContractTest::theIgnoredReturnDetectorRejectsNewDiscards()
 {
     const QSet<QString> strings = {QStringLiteral("mx_rust_alpha")};
+    const auto names = [](const QList<DiscardSite> &sites) {
+        QStringList out;
+        for (const DiscardSite &site : sites)
+            out.append(site.ffi);
+        return out.join(QLatin1Char(','));
+    };
     const QString discarded = QStringLiteral(
-        "void f()\n{\n    takeRustString(mx_rust_alpha(h, a));\n}\n");
-    QCOMPARE(discardedStringCalls(discarded, strings).join(QLatin1Char(',')),
-             QStringLiteral("mx_rust_alpha"));
+        "void RustSdkMatrixClient::f()\n{\n    takeRustString(mx_rust_alpha(h, a));\n}\n");
+    QCOMPARE(names(discardedStringCalls(discarded, strings)), QStringLiteral("mx_rust_alpha"));
 
     const QString bare = QStringLiteral(
-        "void f()\n{\n    mx_rust_alpha(h, a);\n}\n");
-    QCOMPARE(discardedStringCalls(bare, strings).join(QLatin1Char(',')),
-             QStringLiteral("mx_rust_alpha"));
+        "void RustSdkMatrixClient::f()\n{\n    mx_rust_alpha(h, a);\n}\n");
+    QCOMPARE(names(discardedStringCalls(bare, strings)), QStringLiteral("mx_rust_alpha"));
+
+    const QString unbraced = QStringLiteral(
+        "void RustSdkMatrixClient::f()\n{\n    if (ready)\n"
+        "        takeRustString(mx_rust_alpha(h, a));\n}\n");
+    QCOMPARE(names(discardedStringCalls(unbraced, strings)), QStringLiteral("mx_rust_alpha"));
+
+    const QString unbracedBare = QStringLiteral(
+        "void RustSdkMatrixClient::f()\n{\n    if (ready)\n        mx_rust_alpha(h, a);\n}\n");
+    QCOMPARE(names(discardedStringCalls(unbracedBare, strings)), QStringLiteral("mx_rust_alpha"));
+
+    const QString explicitCast = QStringLiteral(
+        "void RustSdkMatrixClient::f()\n{\n    (void)takeRustString(mx_rust_alpha(h, a));\n}\n");
+    QCOMPARE(names(discardedStringCalls(explicitCast, strings)), QStringLiteral("mx_rust_alpha"));
 
     const QString consumed = QStringLiteral(
-        "void f()\n{\n    const QString r = takeRustString(mx_rust_alpha(h, a));\n"
+        "void RustSdkMatrixClient::f()\n{\n"
+        "    const QString r = takeRustString(mx_rust_alpha(h, a));\n"
         "    if (!r.isEmpty()) qCWarning(lc) << r;\n}\n");
     QVERIFY(discardedStringCalls(consumed, strings).isEmpty());
 
-    const QString inArgument = QStringLiteral(
-        "void f()\n{\n    const QString r = g(takeRustString(mx_rust_alpha(h, a)));\n}\n");
-    QVERIFY(discardedStringCalls(inArgument, strings).isEmpty());
+    const QString inCondition = QStringLiteral(
+        "void RustSdkMatrixClient::f()\n{\n"
+        "    if (!takeRustString(mx_rust_alpha(h, a)).isEmpty()) return;\n}\n");
+    QVERIFY(discardedStringCalls(inCondition, strings).isEmpty());
 
-    // A mutation that adds one undocumented site must be reported.
-    const QStringList doc = {QStringLiteral("f\tmx_rust_alpha\tw\tcat\tnone")};
-    const QStringList extra = {QStringLiteral("mx_rust_alpha"), QStringLiteral("mx_rust_beta")};
-    QVERIFY(!ignoredMultiplierIssues(extra, doc).isEmpty());
-    QVERIFY(!ignoredMultiplierIssues({QStringLiteral("mx_rust_alpha")}, {}).isEmpty());
+    const QString inReturn = QStringLiteral(
+        "QString RustSdkMatrixClient::f()\n{\n"
+        "    return takeRustString(mx_rust_alpha(h, a));\n}\n");
+    QVERIFY(discardedStringCalls(inReturn, strings).isEmpty());
+
+    const QString inArgument = QStringLiteral(
+        "void RustSdkMatrixClient::f()\n{\n"
+        "    const QString r = g(takeRustString(mx_rust_alpha(h, a)));\n}\n");
+    QVERIFY(discardedStringCalls(inArgument, strings).isEmpty());
+}
+
+void FfiWrapperContractTest::movingAnIgnoredReturnExceptionIsRejected()
+{
+    const QString source = QStringLiteral(
+        "void RustSdkMatrixClient::f()\n{\n    takeRustString(mx_rust_alpha(h, a));\n}\n");
+    const QList<DiscardSite> sites =
+        discardedStringCalls(source, {QStringLiteral("mx_rust_alpha")});
+    QCOMPARE(sites.size(), qsizetype(1));
+    QCOMPARE(sites.first().wrapper, QStringLiteral("f"));
+
+    QHash<QString, InventoryRow> inventory;
+    inventory.insert(QStringLiteral("mx_rust_alpha"),
+                     rowFromCells({QStringLiteral("mx_rust_alpha"), QStringLiteral("sync"),
+                                   QStringLiteral("f"), QStringLiteral("none"),
+                                   QStringLiteral("n/a"), QStringLiteral("n/a"),
+                                   QStringLiteral("none"), QStringLiteral("none"),
+                                   QStringLiteral("t"), QStringLiteral("synchronous")}));
+    const IgnoredRow correct{QStringLiteral("mx_rust_alpha"), QStringLiteral("f"),
+                             QStringLiteral("fire-and-forget"),
+                             QStringLiteral("none (no poll event; synchronous path)")};
+    QVERIFY(ignoredIdentityIssues(sites, {correct}, inventory).isEmpty());
+
+    IgnoredRow moved = correct;
+    moved.wrapper = QStringLiteral("g");
+    QVERIFY(!ignoredIdentityIssues(sites, {moved}, inventory).isEmpty());
+
+    IgnoredRow wrongOutcome = correct;
+    wrongOutcome.category = QStringLiteral("legacy-contract");
+    wrongOutcome.contract = QStringLiteral("missing_event");
+    QVERIFY(!ignoredIdentityIssues(sites, {wrongOutcome}, inventory).isEmpty());
 }
 
 void FfiWrapperContractTest::theCoverageCheckerRejectsMissingAndOrphanRows()
