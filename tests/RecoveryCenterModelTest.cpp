@@ -617,8 +617,8 @@ private Q_SLOTS:
             readinessOf(f.model).value(QStringLiteral("upload")).toMap();
         QCOMPARE(upload.value(QStringLiteral("state")).toString(),
                  QStringLiteral("nothing"));
-        QCOMPARE(upload.value(QStringLiteral("backedUp")).toLongLong(), 0);
-        QCOMPARE(upload.value(QStringLiteral("total")).toLongLong(), 0);
+        QCOMPARE(upload.value(QStringLiteral("backedUp")).toLongLong(), qint64(0));
+        QCOMPARE(upload.value(QStringLiteral("total")).toLongLong(), qint64(0));
     }
 
     void readinessReportsPendingUploadCounts()
@@ -633,8 +633,8 @@ private Q_SLOTS:
             readinessOf(f.model).value(QStringLiteral("upload")).toMap();
         QCOMPARE(upload.value(QStringLiteral("state")).toString(),
                  QStringLiteral("some"));
-        QCOMPARE(upload.value(QStringLiteral("backedUp")).toLongLong(), 3);
-        QCOMPARE(upload.value(QStringLiteral("total")).toLongLong(), 10);
+        QCOMPARE(upload.value(QStringLiteral("backedUp")).toLongLong(), qint64(3));
+        QCOMPARE(upload.value(QStringLiteral("total")).toLongLong(), qint64(10));
     }
 
     void readinessDeviceListIsUnknownUntilLoaded()
