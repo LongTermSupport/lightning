@@ -1447,14 +1447,55 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                     Q_EMIT errorReported(*report);
                 }
             });
+    connect(m_calls.get(), &CallController::sendFailed, this,
+            [this](const QString &category) {
+                if (m_calls->state() != CallController::State::Inviting)
+                    return;
+                m_pendingSendCategory = finiteCallCategory(category);
+                m_pendingSendRoom = m_calls->activeRoomId();
+            });
+    connect(m_calls.get(), &CallController::callEnded, this,
+            [this](quint64 accountGeneration, quint64 callGeneration,
+                   const QString &roomId, const QString &callId, int direction,
+                   int reason, bool wasActive) {
+                Q_UNUSED(callId);
+                if (static_cast<CallController::Direction>(direction)
+                    != CallController::Direction::Outbound) {
+                    return;
+                }
+                const auto endReason =
+                    static_cast<CallController::EndReason>(reason);
+                QString category;
+                if (endReason == CallController::EndReason::SendFailed
+                    && m_pendingSendRoom == roomId) {
+                    category = std::exchange(m_pendingSendCategory, QString{});
+                }
+                m_pendingSendCategory.clear();
+                m_pendingSendRoom.clear();
+                recordCallResult(accountGeneration, callGeneration, roomId,
+                                 endReason, wasActive, category);
+                const auto stored = m_callResults.constFind(roomId);
+                m_mediaFailureRoom =
+                    endReason == CallController::EndReason::MediaFailed
+                    && stored != m_callResults.constEnd()
+                    && stored->callGeneration == callGeneration
+                    ? roomId : QString{};
+            });
     connect(m_calls.get(), &CallController::mediaFailureEnded, this,
             [this](const QString &category, bool wasActive) {
-                if (const auto report = m_callNotice.failed(
-                        CallController::mediaFailureNotice(category,
-                                                           wasActive))) {
-                    m_callStatusNotice = *report;
-                    Q_EMIT errorReported(*report);
+                const QString roomId =
+                    std::exchange(m_mediaFailureRoom, QString{});
+                if (roomId.isEmpty())
+                    return;
+                auto it = m_callResults.find(roomId);
+                if (it == m_callResults.end()
+                    || it->reason != CallController::EndReason::MediaFailed) {
+                    return;
                 }
+                it->category = finiteCallCategory(category);
+                it->text = CallController::mediaFailureNotice(category,
+                                                              wasActive);
+                notifyCallResultChanged();
             });
     connect(m_calls.get(), &CallController::stateChanged, this, [this] {
         if (m_calls->state() == CallController::State::Active)
@@ -1484,8 +1525,11 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 const bool ok = m_calls->placeCall(
                     roomId, legacyCallPeer(roomId), withVideo);
                 qCInfo(lcApp) << "legacy call dispatched ok=" << ok;
-                if (ok)
+                if (ok) {
+                    m_lastOutboundVideo.insert(roomId, withVideo);
+                    clearCallResult(roomId);
                     withdrawCallFailure();
+                }
             });
     connect(this, &AppController::currentRoomIdChanged, this, [this] {
         m_legacyFallback.roomChanged();
@@ -4128,6 +4172,161 @@ void AppController::withdrawCallFailure()
         Q_EMIT errorReported(*report);
 }
 
+QString AppController::finiteCallCategory(const QString &category)
+{
+    static const QSet<QString> known = {
+        QStringLiteral("rate_limited"), QStringLiteral("forbidden"),
+        QStringLiteral("alias_taken"),  QStringLiteral("invalid"),
+        QStringLiteral("unrecognized"), QStringLiteral("not_found"),
+        QStringLiteral("network"),
+    };
+    return known.contains(category) ? category : QString();
+}
+
+QString AppController::callResultText(CallController::EndReason reason,
+                                      const QString &category,
+                                      bool wasActive) const
+{
+    switch (reason) {
+    case CallController::EndReason::InviteTimeout:
+        return tr("No answer.");
+    case CallController::EndReason::RemoteReject:
+        return tr("The call was declined.");
+    case CallController::EndReason::Busy:
+        return tr("They're busy right now.");
+    case CallController::EndReason::SendFailed:
+        if (category == QLatin1String("forbidden"))
+            return tr("You don't have permission to call in this room.");
+        if (category == QLatin1String("rate_limited"))
+            return tr("Too many call attempts. Wait a moment and try again.");
+        if (category == QLatin1String("network"))
+            return tr("The call couldn't be sent. Check your connection and try again.");
+        return tr("The call couldn't be sent.");
+    case CallController::EndReason::MediaFailed:
+        return CallController::mediaFailureNotice(category, wasActive);
+    case CallController::EndReason::AnsweredElsewhere:
+        return tr("The call was answered on another device.");
+    case CallController::EndReason::DeclinedElsewhere:
+        return tr("The call was declined on another device.");
+    case CallController::EndReason::GlareReplaced:
+        return tr("This call was replaced by another call.");
+    default:
+        return {};
+    }
+}
+
+void AppController::notifyCallResultChanged()
+{
+    ++m_callResultRevision;
+    Q_EMIT callResultRevisionChanged();
+}
+
+void AppController::clearCallResult(const QString &roomId)
+{
+    if (!m_callResults.contains(roomId))
+        return;
+    m_callResults.remove(roomId);
+    m_callResultOrder.removeAll(roomId);
+    notifyCallResultChanged();
+}
+
+void AppController::clearCallResults(bool clearAttemptVideo)
+{
+    const bool changed = !m_callResults.isEmpty();
+    m_callResults.clear();
+    m_callResultOrder.clear();
+    m_pendingSendCategory.clear();
+    m_pendingSendRoom.clear();
+    m_mediaFailureRoom.clear();
+    if (clearAttemptVideo)
+        m_lastOutboundVideo.clear();
+    if (changed)
+        notifyCallResultChanged();
+}
+
+void AppController::recordCallResult(quint64 accountGeneration,
+                                     quint64 callGeneration,
+                                     const QString &roomId,
+                                     CallController::EndReason reason,
+                                     bool wasActive,
+                                     const QString &category)
+{
+    if (roomId.isEmpty())
+        return;
+    if (accountGeneration < m_callResultAccountGeneration)
+        return;
+    if (accountGeneration > m_callResultAccountGeneration) {
+        clearCallResults(false);
+        m_callResultAccountGeneration = accountGeneration;
+    }
+    const auto existing = m_callResults.constFind(roomId);
+    if (existing != m_callResults.constEnd()
+        && existing->callGeneration > callGeneration) {
+        return;
+    }
+    const QString text = callResultText(reason, category, wasActive);
+    if (text.isEmpty())
+        return;
+    const bool hadEntry = existing != m_callResults.constEnd();
+    if (!hadEntry) {
+        while (m_callResults.size() >= kCallResultRoomCap
+               && !m_callResultOrder.isEmpty()) {
+            m_callResults.remove(m_callResultOrder.takeFirst());
+        }
+    } else {
+        m_callResultOrder.removeAll(roomId);
+    }
+    CallResult result;
+    result.accountGeneration = accountGeneration;
+    result.callGeneration = callGeneration;
+    result.reason = reason;
+    result.category = category;
+    result.text = text;
+    result.video = m_lastOutboundVideo.value(roomId, false);
+    m_callResults.insert(roomId, result);
+    m_callResultOrder.append(roomId);
+    notifyCallResultChanged();
+}
+
+QVariantMap AppController::callResultNotice(const QString &roomId) const
+{
+    const auto it = m_callResults.constFind(roomId);
+    if (it == m_callResults.constEnd())
+        return {};
+    QVariantMap out;
+    out.insert(QStringLiteral("text"), it->text);
+    out.insert(QStringLiteral("reason"), static_cast<int>(it->reason));
+    out.insert(QStringLiteral("category"), it->category);
+    out.insert(QStringLiteral("video"), it->video);
+    return out;
+}
+
+void AppController::dismissCallResultNotice(const QString &roomId)
+{
+    clearCallResult(roomId);
+}
+
+bool AppController::canRedialCall(const QString &roomId) const
+{
+    if (!m_callResults.contains(roomId) || !m_calls || !m_groupCall)
+        return false;
+    if (m_groupCall->active())
+        return false;
+    if (m_calls->state() != CallController::State::Idle
+        && m_calls->state() != CallController::State::Ended) {
+        return false;
+    }
+    return canStartCall(roomId);
+}
+
+bool AppController::redialCall(const QString &roomId)
+{
+    if (!canRedialCall(roomId))
+        return false;
+    const bool video = m_callResults.value(roomId).video;
+    return startCall(roomId, video);
+}
+
 bool AppController::canStartCall(const QString &roomId) const
 {
     return !preferredCallLane(roomId).isEmpty();
@@ -4163,6 +4362,10 @@ bool AppController::startCall(const QString &roomId, bool withVideo)
         const bool ok = m_groupCall->join(roomId, withVideo);
         qCInfo(lcApp) << "matrixrtc join dispatched ok=" << ok;
         m_legacyFallback.buttonJoinDispatched(roomId, withVideo, ok);
+        if (ok) {
+            m_lastOutboundVideo.insert(roomId, withVideo);
+            clearCallResult(roomId);
+        }
         return ok;
     }
     if (lane == QLatin1String("legacy")) {
@@ -4175,8 +4378,11 @@ bool AppController::startCall(const QString &roomId, bool withVideo)
         const bool ok =
             m_calls->placeCall(roomId, legacyCallPeer(roomId), withVideo);
         qCInfo(lcApp) << "legacy call dispatched ok=" << ok;
-        if (ok)
+        if (ok) {
+            m_lastOutboundVideo.insert(roomId, withVideo);
+            clearCallResult(roomId);
             withdrawCallFailure();
+        }
         return ok;
     }
 
@@ -7271,6 +7477,7 @@ void AppController::resetSessionNotificationState()
     m_ringLimiter.clear();
     m_joinedRoomIds.clear();
     m_callVideoIntent.clear();
+    clearCallResults(true);
     m_verificationNoticeKey.clear();
     m_verificationNotifiedFlow.clear();
     m_activitySeeded = false;

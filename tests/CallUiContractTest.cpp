@@ -160,6 +160,52 @@ public:
     void close(const QString &callId) override { Q_UNUSED(callId); }
 };
 
+class OutboundCallClient : public MockMatrixClient
+{
+public:
+    using MockMatrixClient::MockMatrixClient;
+
+    bool supportsCallSignaling() const override { return true; }
+
+    quint64 callInvite(const QString &roomId, const QString &callId,
+                       const QString &partyId, const QString &offerType,
+                       const QString &offerSdp, quint64 lifetimeMs,
+                       const QString &invitee,
+                       const QString &streamMetadataJson) override
+    {
+        Q_UNUSED(roomId);
+        Q_UNUSED(partyId);
+        Q_UNUSED(offerType);
+        Q_UNUSED(offerSdp);
+        Q_UNUSED(lifetimeMs);
+        Q_UNUSED(invitee);
+        Q_UNUSED(streamMetadataJson);
+        lastCallId = callId;
+        lastOp = ++opCounter;
+        ++invites;
+        return lastOp;
+    }
+    quint64 callHangup(const QString &roomId, const QString &callId,
+                       const QString &partyId,
+                       const QString &reason) override
+    {
+        Q_UNUSED(roomId);
+        Q_UNUSED(callId);
+        Q_UNUSED(partyId);
+        Q_UNUSED(reason);
+        return ++opCounter;
+    }
+    void finishLastSend(bool ok, const QString &category)
+    {
+        Q_EMIT callSendFinished(lastOp, ok, category, lastCallId, QString());
+    }
+
+    quint64 opCounter = 0;
+    quint64 lastOp = 0;
+    QString lastCallId;
+    int invites = 0;
+};
+
 static QQuickItem *findVisualChild(QObject *root, const QString &name)
 {
     auto *item = qobject_cast<QQuickItem *>(root);
@@ -206,6 +252,48 @@ private:
             QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
             QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         }
+    }
+
+    static bool logInMock(AppController &app)
+    {
+        QSignalSpy loginSpy(app.auth(), &AuthManager::loginSucceeded);
+        app.auth()->login(QStringLiteral("https://mock.local"),
+                          QStringLiteral("alice"),
+                          QStringLiteral("unused"));
+        return loginSpy.wait(3000);
+    }
+
+    // Invoked by name so the same tests build against the pre-change tree.
+    static QVariantMap callResultFor(AppController &app, const QString &room,
+                                     bool *called)
+    {
+        QVariantMap out;
+        const bool ok = QMetaObject::invokeMethod(
+            &app, "callResultNotice", Q_RETURN_ARG(QVariantMap, out),
+            Q_ARG(QString, room));
+        if (called)
+            *called = ok;
+        return out;
+    }
+
+    static bool invokeBool(AppController &app, const char *method,
+                           const QString &room, bool *value = nullptr)
+    {
+        bool out = false;
+        const bool ok = QMetaObject::invokeMethod(
+            &app, method, Q_RETURN_ARG(bool, out), Q_ARG(QString, room));
+        if (value)
+            *value = out;
+        return ok;
+    }
+
+    static void recordSendFailure(AppController &app, OutboundCallClient &client,
+                                  const QString &room,
+                                  const QString &category = QStringLiteral(
+                                      "network"))
+    {
+        QVERIFY(app.calls()->placeCallWithOffer(room, QStringLiteral("v=0 sdp")));
+        client.finishLastSend(false, category);
     }
 
     QQuickItem *buildBanner(QQmlEngine &engine, StubApp &stub,
@@ -6091,6 +6179,186 @@ Item {
                  "no item has focus after the volume popup closed");
         QVERIFY2(tile->hasActiveFocus() || button() != nullptr,
                  "the tile lost its keyboard focus when the popup closed");
+    }
+
+    void theCallResultNoticeSurvivesRoomChangesAndDismissesOneRoom()
+    {
+        OutboundCallClient client;
+        AppController app(AppController::MockBackend);
+        QVERIFY(logInMock(app));
+        app.calls()->setClient(&client);
+
+        const QString first = QStringLiteral("!call-first:example.org");
+        const QString second = QStringLiteral("!call-second:example.org");
+        recordSendFailure(app, client, first);
+        recordSendFailure(app, client, second);
+
+        app.openRoom(first);
+        bool called = false;
+        const QVariantMap firstResult = callResultFor(app, first, &called);
+        QVERIFY2(called, "AppController has no per-room call result notice");
+        QVERIFY(!firstResult.value(QStringLiteral("text")).toString().isEmpty());
+        app.openRoom(second);
+        QVERIFY(!callResultFor(app, second, &called)
+                     .value(QStringLiteral("text")).toString().isEmpty());
+
+        bool dismissed = QMetaObject::invokeMethod(
+            &app, "dismissCallResultNotice", Q_ARG(QString, first));
+        QVERIFY2(dismissed, "AppController has no call result dismiss action");
+        QVERIFY(callResultFor(app, first, &called)
+                    .value(QStringLiteral("text")).toString().isEmpty());
+        QVERIFY2(!callResultFor(app, second, &called)
+                      .value(QStringLiteral("text")).toString().isEmpty(),
+                 "dismissing one room's call result cleared another room's");
+    }
+
+    void aNewAttemptClearsOnlyItsRoomsCallResult()
+    {
+        StubMediaBackend media;
+        OutboundCallClient client;
+        AppController app(AppController::MockBackend);
+        QVERIFY(logInMock(app));
+        app.calls()->setMediaBackend(&media);
+        app.calls()->setClient(&client);
+        app.settings()->setCallFormat(QStringLiteral("legacy"));
+
+        const QString dm = QStringLiteral("!dm-bob:mock.local");
+        const QString other = QStringLiteral("!call-other:example.org");
+        recordSendFailure(app, client, other);
+        QVERIFY(app.startCall(dm, false));
+        client.finishLastSend(false, QStringLiteral("forbidden"));
+
+        bool called = false;
+        QVERIFY2(!callResultFor(app, dm, &called)
+                      .value(QStringLiteral("text")).toString().isEmpty(),
+                 "a failed outbound call produced no in-room result");
+        QCOMPARE(callResultFor(app, dm, &called)
+                     .value(QStringLiteral("category")).toString(),
+                 QStringLiteral("forbidden"));
+
+        QVERIFY(app.startCall(dm, false));
+        QVERIFY2(callResultFor(app, dm, &called)
+                     .value(QStringLiteral("text")).toString().isEmpty(),
+                 "a new attempt left the old result in the room");
+        QVERIFY2(!callResultFor(app, other, &called)
+                      .value(QStringLiteral("text")).toString().isEmpty(),
+                 "a new attempt in one room cleared another room's result");
+        app.calls()->hangup();
+        app.settings()->setCallFormat(QStringLiteral("auto"));
+    }
+
+    void anAccountRetirementClearsCallResults()
+    {
+        OutboundCallClient client;
+        AppController app(AppController::MockBackend);
+        QVERIFY(logInMock(app));
+        app.calls()->setClient(&client);
+        const QString room = QStringLiteral("!call-account:example.org");
+        recordSendFailure(app, client, room);
+
+        bool called = false;
+        QVERIFY(!callResultFor(app, room, &called)
+                     .value(QStringLiteral("text")).toString().isEmpty());
+
+        auto *mock = app.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        Q_EMIT mock->loggedOut();
+        QVERIFY2(callResultFor(app, room, &called)
+                     .value(QStringLiteral("text")).toString().isEmpty(),
+                 "an account retirement left another account's call result");
+    }
+
+    void theCallResultMapIsBoundedToSixtyFourRooms()
+    {
+        OutboundCallClient client;
+        AppController app(AppController::MockBackend);
+        QVERIFY(logInMock(app));
+        app.calls()->setClient(&client);
+
+        QStringList rooms;
+        for (int i = 0; i < 65; ++i) {
+            const QString room =
+                QStringLiteral("!call-%1:example.org").arg(i);
+            rooms.append(room);
+            recordSendFailure(app, client, room);
+        }
+        bool called = false;
+        int kept = 0;
+        for (const QString &room : std::as_const(rooms)) {
+            if (!callResultFor(app, room, &called)
+                     .value(QStringLiteral("text")).toString().isEmpty()) {
+                ++kept;
+            }
+        }
+        QCOMPARE(kept, 64);
+        QVERIFY2(callResultFor(app, rooms.first(), &called)
+                     .value(QStringLiteral("text")).toString().isEmpty(),
+                 "the oldest room was not evicted at the cap");
+        QVERIFY(!callResultFor(app, rooms.last(), &called)
+                     .value(QStringLiteral("text")).toString().isEmpty());
+    }
+
+    void redialObeysCurrentCallReadiness()
+    {
+        StubMediaBackend media;
+        OutboundCallClient client;
+        AppController app(AppController::MockBackend);
+        QVERIFY(logInMock(app));
+        app.calls()->setMediaBackend(&media);
+        app.calls()->setClient(&client);
+        app.settings()->setCallFormat(QStringLiteral("legacy"));
+
+        const QString dm = QStringLiteral("!dm-bob:mock.local");
+        QVERIFY(app.startCall(dm, false));
+        client.finishLastSend(false, QStringLiteral("network"));
+        QCOMPARE(client.invites, 1);
+
+        app.calls()->setMediaBackend(nullptr);
+        bool allowed = true;
+        QVERIFY2(invokeBool(app, "canRedialCall", dm, &allowed),
+                 "AppController has no call redial readiness check");
+        QVERIFY2(!allowed, "redial was offered with no call media backend");
+        bool redialed = true;
+        QVERIFY2(invokeBool(app, "redialCall", dm, &redialed),
+                 "AppController has no call redial action");
+        QVERIFY2(!redialed, "redial ran while calling was unavailable");
+        QCOMPARE(client.invites, 1);
+
+        app.calls()->setMediaBackend(&media);
+        QVERIFY(invokeBool(app, "canRedialCall", dm, &allowed));
+        QVERIFY(allowed);
+        QVERIFY(invokeBool(app, "redialCall", dm, &redialed));
+        QVERIFY(redialed);
+        QCOMPARE(client.invites, 2);
+        app.calls()->hangup();
+        app.settings()->setCallFormat(QStringLiteral("auto"));
+    }
+
+    void theTimelineRendersTheCallResultNotice()
+    {
+        const QString pane = normalized(
+            read(QStringLiteral(QML_DIR "/TimelinePane.qml")));
+        QVERIFY2(!pane.isEmpty(), "TimelinePane.qml is gone");
+        QVERIFY2(pane.contains(
+                     QStringLiteral("objectName: \"timelineCallResultNotice\"")),
+                 "TimelinePane has no in-room call result notice");
+        QVERIFY2(pane.contains(
+                     QStringLiteral("app.callResultNotice(app.currentRoomId)")),
+                 "the notice does not read the room's call result");
+        QVERIFY2(pane.contains(QStringLiteral("app.callResultRevision")),
+                 "the notice cannot re-evaluate when a result changes");
+        QVERIFY2(pane.contains(QStringLiteral(
+                     "app.dismissCallResultNotice(app.currentRoomId)")),
+                 "the notice has no Dismiss action");
+        QVERIFY2(pane.contains(
+                     QStringLiteral("app.redialCall(app.currentRoomId)")),
+                 "the notice has no Redial action");
+        QVERIFY2(pane.contains(QStringLiteral(
+                     "objectName: \"callResultNoticeDismiss\"")),
+                 "the Dismiss control has no object name");
+        QVERIFY2(pane.contains(QStringLiteral(
+                     "objectName: \"callResultNoticeRedial\"")),
+                 "the Redial control has no object name");
     }
 
 private:
