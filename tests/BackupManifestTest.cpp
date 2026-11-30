@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QRandomGenerator>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -431,6 +432,70 @@ private Q_SLOTS:
         const ParseResult result = parsed(root);
         QVERIFY(!result.ok);
         QCOMPARE(result.error, QStringLiteral("entry_size"));
+    }
+
+    void entrySizesAcceptTheExactLimit()
+    {
+        QJsonObject root = validObject();
+        QJsonObject entry = entryObject(root, QString::fromLatin1(kRoomKeysEntryName));
+        entry.insert(QStringLiteral("bytes"), double(kMaxKeyExportBytes));
+        setEntry(root, QString::fromLatin1(kRoomKeysEntryName), entry);
+        ParseResult result = parsed(root);
+        QVERIFY2(result.ok, qPrintable(result.error));
+        QCOMPARE(result.manifest.entries.first().bytes, kMaxKeyExportBytes);
+
+        root = validObject(true);
+        entry = entryObject(root, QString::fromLatin1(kSettingsEntryName));
+        entry.insert(QStringLiteral("bytes"), double(kMaxSettingsBytes));
+        setEntry(root, QString::fromLatin1(kSettingsEntryName), entry);
+        result = parsed(root);
+        QVERIFY2(result.ok, qPrintable(result.error));
+    }
+
+    void manifestSizeBoundaryIsExact()
+    {
+        QString error;
+        const QByteArray valid = buildManifest(validManifest(), &error);
+        QVERIFY2(!valid.isEmpty(), qPrintable(error));
+        QVERIFY(valid.size() <= kMaxManifestBytes);
+
+        QByteArray atLimit = valid;
+        atLimit.append(QByteArray(kMaxManifestBytes - valid.size(), ' '));
+        QCOMPARE(atLimit.size(), qsizetype(kMaxManifestBytes));
+        ParseResult result = parseManifest(atLimit);
+        QVERIFY2(result.ok, qPrintable(result.error));
+
+        QByteArray overLimit = atLimit;
+        overLimit.append(' ');
+        result = parseManifest(overLimit);
+        QVERIFY(!result.ok);
+        QCOMPARE(result.error, QStringLiteral("too_large"));
+    }
+
+    void manifestFuzzSmokeIsBounded()
+    {
+        QString error;
+        const QByteArray seed = buildManifest(validManifest(true), &error);
+        QVERIFY2(!seed.isEmpty(), qPrintable(error));
+
+        QRandomGenerator rng(0x5EED);
+        for (int i = 0; i < 256; ++i) {
+            QByteArray mutated = seed;
+            const int flips = 1 + int(rng.bounded(3));
+            for (int f = 0; f < flips; ++f)
+                mutated[int(rng.bounded(quint32(mutated.size())))] ^=
+                    char(1u << rng.bounded(8));
+            const ParseResult result = parseManifest(mutated);
+            if (!result.ok)
+                continue;
+            QVERIFY(result.manifest.entries.size() >= 1);
+            QVERIFY(result.manifest.entries.size() <= kMaxEntries);
+            QVERIFY(result.manifest.omissions.size() <= kMaxOmissions);
+            for (const Entry &entry : result.manifest.entries) {
+                QVERIFY(entry.bytes > 0);
+                QVERIFY(entry.bytes <= kMaxKeyExportBytes);
+            }
+        }
     }
 
     void entryDigestMustBeLowercaseHex()
