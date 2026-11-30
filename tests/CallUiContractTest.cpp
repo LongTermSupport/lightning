@@ -566,6 +566,25 @@ private:
             QStringLiteral("callCaptionsPanel"));
     }
 
+    static QQuickItem *captionRow(QObject *repeater, int index)
+    {
+        QQuickItem *row = nullptr;
+        if (!repeater
+            || !QMetaObject::invokeMethod(repeater, "itemAt",
+                                          Q_RETURN_ARG(QQuickItem *, row),
+                                          Q_ARG(int, index)))
+            return nullptr;
+        return row;
+    }
+
+    static QObject *captionRowText(QObject *repeater, int index)
+    {
+        QQuickItem *row = captionRow(repeater, index);
+        return row ? row->findChild<QObject *>(
+                         QStringLiteral("callCaptionSegmentText"))
+                   : nullptr;
+    }
+
     QObject *openSpeakerMenu(QQmlEngine &engine, AppController &app,
                              QQuickWindow &window,
                              std::unique_ptr<QObject> &owner)
@@ -7283,8 +7302,7 @@ Item {
             QStringLiteral("callCaptionsRows"));
         QVERIFY(rows != nullptr);
         QTRY_COMPARE(rows->property("count").toInt(), 1);
-        auto *first = panel->findChild<QObject *>(
-            QStringLiteral("callCaptionSegmentText0"));
+        auto *first = captionRowText(rows, 0);
         QVERIFY(first != nullptr);
         QCOMPARE(first->property("text").toString(), QStringLiteral("Hel"));
 
@@ -7305,8 +7323,7 @@ Item {
             captionSegment(id, 2, QStringLiteral("World"), true));
         settle(4);
         QTRY_COMPARE(rows->property("count").toInt(), 2);
-        auto *second = panel->findChild<QObject *>(
-            QStringLiteral("callCaptionSegmentText1"));
+        auto *second = captionRowText(rows, 1);
         QVERIFY(second != nullptr);
         QTRY_COMPARE(second->property("text").toString(),
                      QStringLiteral("World"));
@@ -7359,8 +7376,11 @@ Item {
             QStringLiteral("<b>x</b><img src=\"https://example.org/a.png\">");
         fake.emitSegment(captionSegment(id, 1, markup, true));
         settle(4);
-        auto *rich = panel->findChild<QObject *>(
-            QStringLiteral("callCaptionSegmentText0"));
+        auto *richRepeater = panel->findChild<QObject *>(
+            QStringLiteral("callCaptionsRows"));
+        QVERIFY(richRepeater != nullptr);
+        QTRY_COMPARE(richRepeater->property("count").toInt(), 1);
+        auto *rich = captionRowText(richRepeater, 0);
         QVERIFY(rich != nullptr);
         QTRY_COMPARE(rich->property("text").toString(), markup);
         QCOMPARE(rich->property("textFormat").toInt(),
@@ -7387,8 +7407,7 @@ Item {
         QCOMPARE(maxSegments, 3);
         QVERIFY2(viewport->height() <= maxSegments * rowHeight + 0.5,
                  "the caption strip grew past its bounded row window");
-        auto *last = panel->findChild<QObject *>(
-            QStringLiteral("callCaptionSegmentText199"));
+        auto *last = captionRowText(rows, CallCaptionModel::kMaxSegments - 1);
         QVERIFY(last != nullptr);
         QTRY_COMPARE(last->property("text").toString(),
                      QStringLiteral("line 206"));

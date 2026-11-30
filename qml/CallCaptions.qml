@@ -188,14 +188,14 @@ Rectangle {
                         required property string text
                         required property bool final
                         required property int index
-                        objectName: "callCaptionSegmentRow" + index
+                        objectName: "callCaptionSegmentRow"
                         width: rowColumn.width
                         height: segmentLabel.implicitHeight
                         Accessible.role: Accessible.StaticText
 
                         Text {
                             id: segmentLabel
-                            objectName: "callCaptionSegmentText" + index
+                            objectName: "callCaptionSegmentText"
                             width: parent.width
                             text: parent.text
                             textFormat: root.plainTextFormat
