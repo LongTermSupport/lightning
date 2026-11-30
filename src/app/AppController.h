@@ -313,6 +313,8 @@ class AppController : public QObject
                NOTIFY liveAccountsActiveChanged)
     Q_PROPERTY(int liveAccountCount READ liveAccountCount
                NOTIFY liveAccountCountChanged)
+    Q_PROPERTY(bool liveAccountsMemoryPressure READ liveAccountsMemoryPressure
+               NOTIFY liveAccountsMemoryPressureChanged)
     Q_PROPERTY(int maxLiveAccounts READ maxLiveAccounts CONSTANT)
     Q_PROPERTY(int maxPinnedAccounts READ maxPinnedAccounts CONSTANT)
     Q_PROPERTY(RoomListModel* roomList READ roomList CONSTANT)
@@ -592,6 +594,7 @@ public:
                                            const QString &eventId,
                                            const QString &threadRootId);
     int liveAccountCount() const { return m_liveAccountCount; }
+    bool liveAccountsMemoryPressure() const { return m_liveAccountsMemoryPressure; }
     int maxLiveAccounts() const;
     int maxPinnedAccounts() const;
     Q_INVOKABLE QString setAccountKeepRunning(const QString &userId, bool on);
@@ -1041,6 +1044,7 @@ Q_SIGNALS:
     void accountSwitchingChanged();
     void liveAccountsActiveChanged();
     void liveAccountCountChanged();
+    void liveAccountsMemoryPressureChanged();
     void keyringUnavailableChanged();
     void ownDisplayNameStateChanged();
     void ownAvatarStateChanged();
@@ -1336,6 +1340,7 @@ private:
     QElapsedTimer m_liveAccountsQuitTimer;
     int m_liveAccountsQuitBudgetMs = 15000;
     int m_liveAccountCount = 0;
+    bool m_liveAccountsMemoryPressure = false;
     QString m_liveAccountsForeground;
     quint64 m_liveSwitchTicket = 0;
     QString m_liveSwitchTarget;
