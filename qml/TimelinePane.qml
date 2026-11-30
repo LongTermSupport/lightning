@@ -8,6 +8,10 @@ Rectangle {
     id: root
     property ConversationPane pane: app.focusedPane
 
+    readonly property bool isFocusedPane: root.pane === app.focusedPane
+    readonly property bool focusedContextActive:
+        root.isFocusedPane && app.eventContext.active
+
     readonly property bool selectionCanRedactOthers:
         !!pane.openRoomPermissions
         && pane.openRoomPermissions.roomId === pane.roomId
@@ -109,7 +113,7 @@ Rectangle {
             return threadPanel.focusComposer()
         if (!root.composerFocusable)
             return false
-        if (app.eventContext.active)
+        if (root.focusedContextActive)
             app.eventContext.jumpToLatest()
         else if (pane.timeline && pane.timeline.count > 0)
             timeline.goToLatest()
@@ -202,7 +206,7 @@ Rectangle {
     readonly property bool timelineFocusable:
         app.currentScreen === 1 && app.loggedIn && !app.accountSwitching
         && currentRoom.membership === "joined" && currentRoom.isSpace !== true
-        && !app.eventContext.active && !pane.thread.active && !root.invitePreview
+        && !root.focusedContextActive && !pane.thread.active && !root.invitePreview
         && timeline.visible && timeline.enabled && pane.timeline.count > 0
 
     function focusTimeline() {
@@ -460,10 +464,14 @@ Rectangle {
     }
 
     function rememberMemberPanel() {
+        if (!root.isFocusedPane)
+            return
         app.settings.memberPanelOpen =
             root.infoOpen && infoPanel.section === "people"
     }
     function restoreMemberPanel() {
+        if (!root.isFocusedPane)
+            return
         if (!app.settings.memberPanelOpen || pane.roomId === ""
                 || !app.roomInfo.supported)
             return
@@ -475,7 +483,7 @@ Rectangle {
     }
 
     function toggleRoomInfo() {
-        if (pane.roomId === "" || !app.roomInfo.supported)
+        if (!root.isFocusedPane || pane.roomId === "" || !app.roomInfo.supported)
             return
         if (infoOpen) {
             infoOpen = false
@@ -488,7 +496,7 @@ Rectangle {
     }
 
     function openRoomOverview() {
-        if (pane.roomId === "" || !app.roomInfo.supported)
+        if (!root.isFocusedPane || pane.roomId === "" || !app.roomInfo.supported)
             return
         infoPanel.openForRoom(pane.roomId)
         infoPanel.section = "overview"
@@ -497,7 +505,7 @@ Rectangle {
     }
 
     function toggleSearchPanel() {
-        if (pane.roomId === "") return
+        if (!root.isFocusedPane || pane.roomId === "") return
         if (searchOpen) {
             searchOpen = false
             return
@@ -523,7 +531,7 @@ Rectangle {
     }
 
     function togglePinnedPanel() {
-        if (pane.roomId === "" || !app.roomInfo.supported)
+        if (!root.isFocusedPane || pane.roomId === "" || !app.roomInfo.supported)
             return
         if (infoOpen && infoPanel.section === "pinned") {
             infoOpen = false
@@ -536,7 +544,7 @@ Rectangle {
     }
 
     function toggleMemberPanel() {
-        if (pane.roomId === "" || !app.roomInfo.supported)
+        if (!root.isFocusedPane || pane.roomId === "" || !app.roomInfo.supported)
             return
         if (infoOpen && infoPanel.section === "people") {
             infoOpen = false
@@ -603,7 +611,7 @@ Rectangle {
         app.messageSearch.localAvailable || root.serverSearchAvailable
 
     function openFind() {
-        if (pane.roomId === "") return
+        if (!root.isFocusedPane || pane.roomId === "") return
         root.searchOpen = false
         root.findOpen = true
         root.findScrolledEventId = ""
@@ -632,7 +640,8 @@ Rectangle {
     function closeFind() {
         root.findOpen = false
         root.findHistoryMode = false
-        app.messageSearch.query = ""
+        if (root.isFocusedPane)
+            app.messageSearch.query = ""
         pane.timeline.endSearch()
         timeline.forceActiveFocus()
     }
@@ -721,7 +730,7 @@ Rectangle {
         enabled: app.currentScreen === 1
                  && !timeline.emojiPickerOpen && !middleClickScroller.active
                  && !app.forward.selecting
-                 && !app.eventContext.active
+                 && !root.focusedContextActive
                  && (root.findOpen || root.infoOpen || root.searchOpen
                      || root.threadSurfaceOpen
                      || timeline.pinnedActionsKey !== "")
@@ -1966,7 +1975,8 @@ Rectangle {
             }
             onSpaceIdChanged: joinError = ""
             function followRoom() {
-                if (pane.roomId !== "" && app.roomInfo.supported)
+                if (root.isFocusedPane && pane.roomId !== ""
+                        && app.roomInfo.supported)
                     app.roomInfo.roomId = pane.roomId
             }
             Component.onCompleted: followRoom()
@@ -2106,6 +2116,8 @@ Rectangle {
                     ]
                     current: root.findHistoryMode ? "history" : "loaded"
                     onActivated: (value) => {
+                        if (!root.isFocusedPane)
+                            return
                         var wantHistory = value === "history"
                         if (wantHistory === root.findHistoryMode)
                             return
@@ -2116,7 +2128,8 @@ Rectangle {
                                 app.messageSearch.localAvailable
                                 ? "local" : "server"
                             pane.timeline.endSearch()
-                            app.messageSearch.roomId = pane.roomId
+                            if (root.isFocusedPane)
+                                app.messageSearch.roomId = pane.roomId
                             app.messageSearch.filters = ({})
                             app.messageSearch.query = findField.text
                         } else {
@@ -2163,6 +2176,8 @@ Rectangle {
                         if (!root.findOpen)
                             return
                         if (root.findHistoryMode) {
+                            if (!root.isFocusedPane)
+                                return
                             app.messageSearch.roomId = pane.roomId
                             app.messageSearch.query = text
                         } else {
@@ -2172,6 +2187,8 @@ Rectangle {
                     }
                     Keys.onReturnPressed: (event) => {
                         if (root.findHistoryMode) {
+                            if (!root.isFocusedPane)
+                                return
                             app.messageSearch.roomId = pane.roomId
                             app.messageSearch.search()
                         } else {
@@ -2424,7 +2441,7 @@ Rectangle {
                 id: timeline
                 // Pointer handlers below an accepting item still get the event,
                 // so rows hidden under the context view would answer its clicks.
-                enabled: !root.invitePreview && !app.eventContext.active
+                enabled: !root.invitePreview && !root.focusedContextActive
                 property int mediaBandFirstRow: 0
                 property int mediaBandLastRow: 2147483647
                 property int mediaRetainFirstRow: 0
@@ -3538,7 +3555,7 @@ Rectangle {
                 property string roomJoinRule: root.currentRoom.joinRule || ""
                 property var expandedStateGroups: ({})
                 function saveRoomPosition() {
-                    if (pane.roomId === "" || app.eventContext.active)
+                    if (pane.roomId === "" || root.focusedContextActive)
                         return
                     if (stickToBottom) {
                         pane.pagination.saveFollowingLatest(pane.roomId)
@@ -3651,7 +3668,7 @@ Rectangle {
                     var details = timelineModel.messageDetails(eventId)
                     var rootId = (details.threadRootId || "").length > 0
                                  ? details.threadRootId : eventId
-                    app.showThread(pane.roomId, rootId)
+                    pane.thread.openThread(pane.roomId, rootId)
                 }
                 property string downloadSurface: "main"
                 property var saveMedia: function(mediaKey, filename, mime, ask) {
@@ -4657,7 +4674,7 @@ Rectangle {
                     property: "idleTrimBlocked"
                     value: timeline.transientInteractionOwner !== ""
                            || app.playback.audibleOwner !== ""
-                           || app.eventContext.active
+                           || root.focusedContextActive
                            || app.forward.selecting
                            || Object.keys(timeline.expandedStateGroups).some(
                                   function(k) {
@@ -4860,7 +4877,7 @@ Rectangle {
                         if (pane.composer.isReplying
                                 || !app.settings.jumpToNewestOnSend)
                             return
-                        if (app.eventContext.active)
+                        if (root.focusedContextActive)
                             app.eventContext.jumpToLatest()
                         else if (!timeline.stickToBottom)
                             timeline.goToLatest()
@@ -5743,7 +5760,7 @@ Rectangle {
             ContextView {
                 id: contextView
                 pane: root.pane
-                visible: app.eventContext.active && root.pane === app.focusedPane
+                visible: root.focusedContextActive
                 anchors.fill: parent
                 z: 100
                 currentRoom: root.currentRoom
@@ -5927,13 +5944,15 @@ Rectangle {
             objectName: "messageComposer"
             Layout.fillWidth: true
             visible: pane.roomId !== "" && !root.invitePreview
-            onTimelineKeyRequested: (actionId) => app.eventContext.active
+            onTimelineKeyRequested: (actionId) => root.focusedContextActive
                                     ? contextView.runKeyAction(actionId)
                                     : timeline.runKeyAction(actionId)
         }
         Connections {
             target: app.eventContext
             function onStateChanged() {
+                if (!root.isFocusedPane)
+                    return
                 if (!app.eventContext.active && pane.roomId !== "")
                     Qt.callLater(function() {
                         if (messageComposer)
@@ -5941,7 +5960,7 @@ Rectangle {
                     })
             }
             function onLatestRequested() {
-                if (pane.roomId !== "")
+                if (root.isFocusedPane && pane.roomId !== "")
                     contextLatestTimer.restart()
             }
         }
@@ -5950,7 +5969,8 @@ Rectangle {
             interval: 0
             repeat: false
             onTriggered: {
-                if (pane.roomId !== "" && !app.eventContext.active)
+                if (root.isFocusedPane && pane.roomId !== ""
+                        && !app.eventContext.active)
                     timeline.settleAtLatest()
             }
         }

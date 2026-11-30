@@ -326,6 +326,25 @@ private Q_SLOTS:
         teardown();
     }
 
+    void aRetargetedPollDoesNotSendIntoTheNewRoom()
+    {
+        setup();
+        app->setCurrentRoomId(QStringLiteral("!poll:mock.local"));
+        QMetaObject::invokeMethod(dialog, "openDialog");
+        settle();
+        fillValidPoll();
+        app->setCurrentRoomId(QStringLiteral("!other:mock.local"));
+        QSignalSpy finished(app->composer(), SIGNAL(pollCreateFinished(bool)));
+        QVERIFY(finished.isValid());
+        click(findVisual(content, QStringLiteral("createPollSubmitButton")));
+        settle();
+        QCOMPARE(finished.count(), 0);
+        QVERIFY2(dialog->property("opened").toBool(),
+                 "the retargeted poll was retired");
+        verifyPollKept();
+        teardown();
+    }
+
     void aPendingPollCannotBeDismissedUntilItIsAnswered()
     {
         setup();

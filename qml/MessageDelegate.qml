@@ -291,7 +291,7 @@ Item {
     }
     function showThread(rootId) {
         if (rootId && rootId.length > 0)
-            app.showThread(pane.roomId, rootId)
+            pane.thread.openThread(pane.roomId, rootId)
     }
     readonly property var stateActivityEntries: model.stateGroupEntries || []
     readonly property bool showsIdentity: model.showSenderIdentity === true

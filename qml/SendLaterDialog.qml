@@ -21,9 +21,19 @@ Dialog {
     property var message: ({})
     property string choice: "30m"
     property string editingId: ""
+    property ConversationPane openerPane: null
+    property var openerTarget: null
+    property string openedRoomId: ""
+    property string openedAccountId: ""
 
     function openFor(snapshot) {
-        message = snapshot || ({})
+        openerPane = pane
+        openerTarget = pane ? pane.composer : null
+        var snap = snapshot || ({})
+        message = snap
+        openedRoomId = snap.roomId ? snap.roomId
+                                   : (pane ? pane.roomId : "")
+        openedAccountId = app.accounts ? app.accounts.activeUserId : ""
         choice = "30m"
         editingId = ""
         // Date and time come from ONE instant (now + 1 h): taking the date
@@ -40,8 +50,16 @@ Dialog {
                                            || message.withAttachments === true)
     readonly property string roomId: hasMessage ? message.roomId : pane.roomId
 
+    function targetStillOpen() {
+        return !!root.openerPane && root.openerPane === pane
+            && !!root.openerTarget && root.openerTarget === pane.composer
+            && root.openedRoomId !== "" && root.openedRoomId === pane.roomId
+            && root.openedAccountId
+               === (app.accounts ? app.accounts.activeUserId : "")
+    }
+
     function submit() {
-        if (!root.hasMessage || root.customInvalid)
+        if (!root.hasMessage || root.customInvalid || !root.targetStillOpen())
             return
         var at = root.sendAtMs()
         if (at < 0)
@@ -49,10 +67,11 @@ Dialog {
         var message = root.message
         if (message.withAttachments === true) {
             // Checked before anything uploads: past this point nothing is refused.
-            if (!root.scheduler.hasRoomFor(pane.composer.attachments.rowCount() + 1))
+            if (!root.scheduler.hasRoomFor(
+                    root.openerPane.composer.attachments.rowCount() + 1))
                 return
             message = Object.assign({}, root.message)
-            var prepared = pane.composer.prepareAttachmentsForSchedule(
+            var prepared = root.openerPane.composer.prepareAttachmentsForSchedule(
                 message.roomId,
                 message.captionable === true ? message.body : "",
                 message.mentionIds || [],
@@ -64,7 +83,7 @@ Dialog {
         }
         var id = root.scheduler.schedule(message, at)
         if (id.length > 0) {
-            pane.composer.clear()
+            root.openerPane.composer.clear()
             root.close()
         }
     }

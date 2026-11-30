@@ -665,8 +665,8 @@ Rectangle {
                     readonly property bool rowUnread: modelData.unread === true
 
                     function open() {
-                        app.showThread(pane.roomId,
-                                       modelData.rootEventId || "")
+                        pane.thread.openThread(pane.roomId,
+                                               modelData.rootEventId || "")
                     }
 
                     activeFocusOnTab: true
