@@ -918,13 +918,15 @@ QVariantList RtcController::participantFaces(const QString &roomId,
 QVariantList RtcController::ownOtherDeviceCandidates(const QString &roomId) const
 {
     QVariantList out;
+    if (!m_client || roomId.isEmpty() || roomId != m_currentRoom)
+        return out;
     const auto session = m_sessions.constFind(roomId);
-    if (!m_client || session == m_sessions.cend() || session->slotClosed)
+    if (session == m_sessions.cend() || session->slotClosed)
         return out;
     const QString ownUser = m_client->currentUserId();
-    if (ownUser.isEmpty())
-        return out;
     const QString ownDevice = m_client->currentDeviceId();
+    if (ownUser.isEmpty() || ownDevice.isEmpty())
+        return out;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
 
     struct Candidate {
@@ -938,10 +940,9 @@ QVariantList RtcController::ownOtherDeviceCandidates(const QString &roomId) cons
     for (const RtcParticipant &participant : session->participants) {
         if (participant.userId != ownUser || participant.deviceId.isEmpty())
             continue;
-        if (participant.ownDevice
-            || (!ownDevice.isEmpty() && participant.deviceId == ownDevice))
+        if (participant.ownDevice || participant.deviceId == ownDevice)
             continue;
-        if (participant.expiresAtMs > 0 && participant.expiresAtMs <= now)
+        if (participant.expiresAtMs <= now)
             continue;
         const auto handle = membershipHandleFor(participant);
         if (!handle)
