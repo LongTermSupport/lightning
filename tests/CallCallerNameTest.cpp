@@ -54,7 +54,12 @@ public:
             MemberInfo self;
             self.userId = QStringLiteral("@me:x");
             room.members.insert(self.userId, self);
-            if (names.contains(roomId + QLatin1Char('|') + kCaller))
+            MemberInfo caller;
+            caller.userId = kCaller;
+            caller.displayName =
+                names.value(prefix + kCaller, kCaller);
+            room.members.insert(caller.userId, caller);
+            if (names.contains(prefix + kCaller))
                 room.joinedMemberCount = 2;
         }
         return room;
