@@ -89,8 +89,9 @@ identity must validate too.
 - Incomplete or old backups, filesystem snapshots and copy-on-write history,
   including copies made before migration.
 - Separately exported or downloaded files, the recovery bundle and archive
-  files (their own contracts), logs a user chooses to share, and plaintext
-  settings, drafts and account-root payloads listed in section 8.
+  files (their own contracts), logs a user chooses to share, plaintext
+  settings, drafts, account-root payloads and pre-send voice scratch listed in
+  section 8.
 - Directory and file names, sizes, timestamps and request timing, which remain
   visible.
 - Media kept as plaintext by design: `cache/lightning-media-files/` holds
@@ -122,8 +123,8 @@ not shipped translations.
 
 | Order | Computed state | UI label | Condition | Residual disclosure | Action |
 |---|---|---|---|---|---|
-| 1 | `NeedsInspection` | Storage needs inspection | Ownership classification is ambiguous or inconsistent: an unrecognized store set, both media locations without an authoritative marker, conflicting generation/mode records, a malformed marker beside data, multiple candidate roots, or a read-only probe that cannot decide. | Unknown. Nothing may be created, recreated, re-keyed, moved or cleaned until classified. | Preserve and inspect; restore the marker from a backup; no create, no cache clean, no key creation. |
-| 2 | `Locked` | Locked | Ownership is recognized and at least one protected store exists, but its keyring or vault is locked/unavailable so protected stores cannot be opened. Applies even when a plaintext residual is also present. | The protected stores are unreadable, not missing. Any plaintext residual remains readable. No bytes were changed. | Unlock, or Unlock with passphrase; recompute after unlock. |
+| 1 | `NeedsInspection` | Storage needs inspection | Ownership classification is ambiguous or inconsistent, or a protected database cannot be opened while its required-key custody is valid: an unrecognized store set, both media locations without an authoritative marker, conflicting generation/mode records, a malformed marker beside data, multiple candidate roots, a read-only probe that cannot decide, `Present` custody with a failed open or wrong key id, `Corrupt`, or `Unsupported`. | Unknown. Nothing may be created, recreated, re-keyed, moved or cleaned until classified. | Preserve and inspect; restore the marker or key from a backup; no create, no cache clean, no key creation. |
+| 2 | `Locked` | Locked | Ownership is recognized and at least one protected store exists, but its required key is unavailable: `Locked`, `Unreadable`, or `AbsentConfirmed` beside existing protected bytes. Applies even when a plaintext residual is also present. | The protected stores are unreadable, not missing. Any plaintext residual remains readable. No bytes were changed. A confirmed-absent key is not a missing account. | Unlock, or restore the key from a backup (Unlock with passphrase when a vault exists); never create a replacement key; recompute after. |
 | 3 | `Protecting` | Protecting… | A protection or migration operation is in progress and the destination is not active. | The old or plaintext generation is still authoritative until activation. | Cancel before activation; keep the account in use. |
 | 4 | `MigrationBlocked` | Protection cannot migrate this account | Ownership is recognized; at least one existing plaintext store needs migration, and the preflight, connection hook or provider is unavailable or failed; no protection operation is currently running. | Name every plaintext store that remains; all are unchanged. | Keep using the account; retry after an update; never sign in again. |
 | 5 | `Unprotected` | Not protected | Ownership is recognized; no store is protected, and a key held by the insecure QSettings fallback or the portable file does not count. Includes a recognized pre-feature account whose protection marker is absent. Migration is not currently blocked and no protection operation is running. | All of this account's stores are readable by anyone who copies the directory. | Protect storage. |
@@ -145,7 +146,7 @@ deletion.
 
 | Term | Meaning in the ordered procedure |
 |---|---|
-| Ambiguous ownership | The recognized account identity or store set cannot be reconciled read-only. This is rule 1, ahead of every key or state fact. |
+| Ambiguous ownership or unopenable protected data | The recognized account identity or store set cannot be reconciled read-only, or a protected store cannot be opened with valid, corrupt or unsupported custody. This is rule 1, ahead of every key or state fact. |
 | Locked custody | The protected stores exist but their keyring/vault is unavailable. This is rule 2, ahead of progress, migration and protection facts. |
 | Ongoing protection | A protection or migration operation is writing a not-yet-active destination. This is rule 3. |
 | Blocked migration | A recognized plaintext store needs migration and the reviewed route is unavailable or failed. This is rule 4, ahead of `Unprotected`. |
@@ -153,6 +154,20 @@ deletion.
 | Mixed protection | At least one store is protected and at least one residual is plaintext. This is rule 6. |
 | Retained rollback copy | Every selected store is protected, but an old plaintext sibling is retained. This is rule 7, immediately before full protection. |
 | Full protection | All five checks pass and none of the residuals above exists. This is rule 8. |
+
+**Custody resolutions for a required key.** A key is required when an existing
+protected store needs it. Only `AbsentConfirmed` on a genuinely fresh store
+permits creation; every other resolution is preserve-only, creates no key and
+never triggers a re-login.
+
+| Required-key custody | Meaning | First matching rule |
+|---|---|---|
+| `Present` | The key is available. If the protected database opens, continue with rules 3–8; if the open fails or the store's key id disagrees, rule 1 `NeedsInspection`. | 3–8 on success; 1 on a failed open |
+| `AbsentConfirmed` | The provider answered that no key exists. On a genuinely fresh store this is the only creation case; beside existing protected bytes it is rule 2, never a reason to mint a replacement. | Fresh: creation permitted; existing bytes: 2 `Locked` |
+| `Locked` | The keyring or vault is locked, so the key cannot be read. | 2 `Locked` |
+| `Unreadable` | The provider failed to answer or the key bytes could not be read. | 2 `Locked` |
+| `Corrupt` | The stored key bytes are malformed or fail their integrity check. | 1 `NeedsInspection` |
+| `Unsupported` | The key type, provider or mode is not supported by this build. | 1 `NeedsInspection` |
 
 ### 3.2 Worked outcomes
 
@@ -164,6 +179,9 @@ deletion.
 | Recognized all-plaintext layout, no protection marker | 5 | `Unprotected` — "Not protected" | "Protect storage" | Preserve the existing session, every store and queued work. No key is created until the user starts protection. This is not `NeedsInspection`; the migration route is offered. |
 | The same recognized all-plaintext layout after a failed preflight | 4 | `MigrationBlocked` — "Protection cannot migrate this account" | "Keep using the account; retry after an update. Never sign in again." | Preserve the existing session, every plaintext store and queued work. No key is created or recreated, and no cleanup, re-login, database recreation or key rotation runs. |
 | Locked protected layout with a plaintext residual (for example protected state/crypto/event-cache, a pinned legacy plaintext media DB and a plaintext search index) | 2 | `Locked` — "Locked" | "Unlock, or Unlock with passphrase" | Preserve every protected store and the plaintext residual. The protected stores are unreadable but untouched; the residual remains readable and is not cleaned or re-keyed while locked. No key creation or recreation. Recompute after unlock; if the residual remains, the result is rule 6. |
+| `AbsentConfirmed` key beside existing protected bytes | 2 | `Locked` — "Locked" | "Restore the key from a backup; do not create a new key; never sign in again." | Preserve the protected stores and any plaintext residual untouched. Do not mint a replacement key, recreate a database, clean a store or start a re-login. The account remains; it is not a missing account. Recompute only after a key restore or provider change. |
+| `Corrupt` key for a required protected store | 1 | `NeedsInspection` — "Storage needs inspection" | "Preserve and inspect; restore the key from a backup; no create, no cache clean, no key creation." | Preserve the protected stores and any plaintext residual. Do not create or recreate a key, re-key, recreate a database, clean a store or start a re-login. The store cannot be opened until the key is restored or reviewed. |
+| Protected database fails to open with valid `Present` custody | 1 | `NeedsInspection` — "Storage needs inspection" | "Preserve the store; retry read-only; restore from a backup; no create, no cache clean, no key creation." | Preserve the store and every sibling copy untouched. Do not recreate, delete, re-key or clean it, and do not start a re-login. A failed open is not evidence that the key or store is disposable. |
 | Retained old generation after activation | 7 | `ProtectedWithPlaintextRollbackCopy` — "Protected — old plaintext copy retained" | "Finish cleanup" | Keep the old generation read-only and never send from it. Clean up only after validation and one successful restart; report remaining plaintext on failure. No automatic rollback after new writes. |
 | All five checks pass with no residual | 8 | `Protected` — "Protected" | "Change passphrase; protection details" | No plaintext sibling, no active legacy media and no old search index. Unlocked process, OS, swap/crash, backups/snapshots, exported files and metadata remain the disclosed residuals. |
 
@@ -193,6 +211,20 @@ deletion.
 - Full protection returns `Protected` only when all five checks pass and no
   residual from rules 1–7 exists. Disabled search counts only with no old
   plaintext index.
+- All six custody resolutions map to exactly one rule: `Present` proceeds on a
+  successful open, `AbsentConfirmed` creates only on a genuinely fresh store,
+  `AbsentConfirmed` beside existing protected bytes plus `Locked`/`Unreadable`
+  return `Locked`, and `Corrupt`/`Unsupported` plus a failed open with `Present`
+  return `NeedsInspection`.
+- An `AbsentConfirmed` key beside existing protected bytes is preserve-only: the
+  test asserts no key write, no database recreation, no cleanup and no re-login,
+  and that the account remains listed.
+- A `Corrupt` or `Unsupported` key and a protected database that fails to open
+  with valid custody are preserve-only: no automatic provisioning, no key
+  creation or re-keying, no cleanup and no re-login.
+- Mutation cases must fail when a custody resolution is misrouted: treating an
+  absent key beside protected bytes as fresh must not create; treating a corrupt
+  key or failed open as `Unprotected` must not expose or delete the store.
 - Mutation cases must fail when the order changes: swapping rules 4 and 5 must
   break the failed-preflight case; moving rule 2 after rule 6 must break the
   locked-plus-residual case; and removing the preservation prerequisite must
@@ -216,6 +248,16 @@ encrypt a store nothing can open at the next start. Existing code already
 distinguishes absent, unreadable and a confirmed write in
 `src/matrix/MediaStoreKey.cpp:read/resolve`; those distinctions are preserved
 and extended, not collapsed.
+
+For a required key (an existing protected store needs it), the six resolutions
+feed the ordered procedure in section 3: `Present` continues to rules 3–8 when
+the store opens and is rule 1 on a failed open or key-id mismatch;
+`AbsentConfirmed` is creation only on a genuinely fresh store and rule 2
+`Locked` beside existing protected bytes; `Locked` and `Unreadable` are rule 2;
+`Corrupt` and `Unsupported` are rule 1. None of the non-fresh resolutions may
+mint, replace or re-key a key, recreate a database, clean a store or trigger a
+re-login. A failed open with valid custody is preserve-only inspection, never a
+reason to provision.
 
 ### 4.2 Providers
 
@@ -442,7 +484,9 @@ a permanent product deferral.
 Every row comes from the storage chain's ownership inventory (rel-1
 established it; `c48e2a34` is the snapshot above). "Only copy" means the data
 can exist nowhere else. All rows exist on every supported desktop lane (section
-9); the migration/SQLCipher pieces remain gated per platform.
+9); the migration/SQLCipher pieces remain gated per platform. Pre-send voice
+scratch is split out of the generic scratch row because it can be the only copy
+before the send queue takes it.
 
 | Store / path | Creator | Key owner | Mode now | Target mode | Cleanup route(s) | Only copy | Account removal | Source anchor |
 |---|---|---|---|---|---|---|---|---|
@@ -457,7 +501,8 @@ can exist nowhere else. All rows exist on every supported desktop lane (section
 | `lightning-index-all.json` | `indexall` | none | plain | plain | progress file, rewritten; account removal | no | yes | `rust/src/indexall.rs:PROGRESS_FILE` |
 | `lightning-homeserver-url`, `lightning-store-layout` | `lib.rs`, `cachelayout::write_atomically` | none | plain | plain | written atomically; `lightning-store-layout` is `durable-media-v2` after the media-store move, otherwise an older value or absent; account removal | no | yes | `rust/src/lib.rs:resolved_homeserver_path`, `rust/src/cachelayout.rs:write_atomically` |
 | `lightning-stripped-*/`, stripped image copies under the queued entry's original filename | `ImageSendPrep::nextSub` / `run` through `ScratchFile` | none | plain | plain | `ImageSendPrep::finished`/`discard`, destructor `releaseAll`, `portable::cleanStaleTempDirs` at next start, OS temp cleaner | **mixed**: the only copy of the stripped rendition, never the user's original; removal before dispatch loses that queued send | no: session scratch, not account-scoped | `src/media/ImageSendPrep.cpp:nextSub` |
-| `lightning-animated-*/` and the `lightning-*` scratch directories under `mediaScratchRoot()`: crop, voice, SVG raster/send, sticker republish | `MediaBridge`, `PlayableFileWriter`, `ImageCropper`, `VoiceRecorder`, `SvgRasterJob`, `StickerPackManager` | none | plain | plain | per-owner release, `portable::cleanStaleTempDirs` at next start, OS temp cleaner | no: decrypted previews and conversions of media fetched again | no | `src/storage/PortableMode.cpp:mediaScratchRoot` |
+| `lightning-animated-*/` and the `lightning-*` scratch directories under `mediaScratchRoot()`: crop, SVG raster/send, sticker republish | `MediaBridge`, `PlayableFileWriter`, `ImageCropper`, `SvgRasterJob`, `StickerPackManager` | none | plain | plain | per-owner release, `portable::cleanStaleTempDirs` at next start, OS temp cleaner | no: decrypted previews and conversions of media fetched again | no | `src/storage/PortableMode.cpp:mediaScratchRoot` |
+| `lightning-voice-XXXXXX/voice-N.ext` under `mediaScratchRoot()`, the pre-send recording | `VoiceRecorder::ensureRecorder`/`startNow`, held live through `portable::holdScratchDirLive` | none | plain | plain | `VoiceRecorder::~VoiceRecorder` releases the scratch dir; QML discard calls `AppController::discardPreparedVoice`; `portable::cleanStaleTempDirs` at next start; OS temp cleaner. A successful send does not delete it itself: the SDK send queue copies the bytes into the pinned media store before upload, after which that store is authoritative and the scratch file is redundant plaintext until cleanup | **mixed/yes**: between `ready`/`recovered` and the send-queue copy it can be the only copy of the take; after the copy it is redundant. Not re-fetchable media and not a durable draft: an exit or crash before send can lose the take | no: session scratch, not account-scoped | `src/media/VoiceRecorder.cpp:ensureRecorder`, `startNow`, `finishWithWaveform`; `src/app/AppController.cpp:discardPreparedVoice`; `rust/src/rooms.rs:send_voice_path`; `src/storage/PortableMode.cpp:mediaScratchRoot` |
 | Unprefixed `QTemporaryDir` in the system temp directory, `.gif` preview files | `GifPreviewCache::store` | none | plain | plain | deleted with the cache/process; not covered by `cleanStaleTempDirs` | no | no | `src/gif/GifPreviewCache.cpp:store` |
 
 ### 8.0 Cleanup by source SHA
@@ -490,6 +535,18 @@ it is `PartialProtection`, not `Protected`. Migration is not authorized until
 the preservation prerequisite (section 8.0 and step 1 of section 7) is in force.
 Media is admitted to the keyed store only under a key held by a secure provider
 (or the passphrase vault), never the insecure fallback or the portable file.
+
+**Pre-send voice scratch is not re-fetchable media.** A recorded take lives in
+`lightning-voice-XXXXXX/voice-N.ext` until the user sends or discards it. The
+recorder hands the path to QML on `ready`/`recovered`; QML holds it as the
+pending voice preview and either calls `discardPreparedVoice` or sends it. A
+send copies the bytes into the pinned media store before upload, after which the
+media store is the authoritative copy; the scratch file is then redundant
+plaintext until its directory is released or stale-cleaned. Before that copy it
+can be the only copy of the take. It is not a durable draft: a normal exit
+releases the scratch directory and `cleanStaleTempDirs` removes stale scratch at
+the next start, so a crash or exit before send can lose the take. It must not be
+classified as re-fetchable media or as a protected store.
 
 ### 8.1 Owners outside the rel-1 SDK-store inventory
 
