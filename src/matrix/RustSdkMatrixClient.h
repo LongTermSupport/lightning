@@ -657,7 +657,9 @@ public:
     quint64 rtcPublishMembership(const QString &roomId,
                                  const QString &focusUrl,
                                  const QString &intent,
-                                 bool multiSfu = true) override;
+                                 bool multiSfu = true,
+                                 bool freshSession = false,
+                                 const QString &protocol = QString()) override;
     quint64 rtcRestartDelayedLeave(const QString &delayId) override;
     quint64 rtcRetractMembership(const QString &roomId,
                                  const QString &delayId) override;
