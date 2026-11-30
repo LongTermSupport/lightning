@@ -980,6 +980,7 @@ private slots:
     {
         m_controller->setCurrentRoomId(QStringLiteral("!devs:mock.local"));
         auto *composer = m_controller->composer();
+        composer->setThreadTargetRootId(QString());
         composer->cancelReplyOrEdit();
         composer->clear();
         auto *mock = m_controller->findChild<MockMatrixClient *>();
@@ -1003,9 +1004,6 @@ private slots:
         composer->setText(QStringLiteral("unsaved current"));
         QCOMPARE(composer->text(), QStringLiteral("unsaved current"));
         composer->preserveDraft();
-        qDebug() << "shelf preserve" << composer->roomId() << composer->text()
-                 << composer->isEditing() << composer->isReplying()
-                 << drafts->load(QStringLiteral("!devs:mock.local"));
         QCOMPARE(drafts->load(QStringLiteral("!devs:mock.local"))
                      .value(QStringLiteral("text")).toString(),
                  QStringLiteral("unsaved current"));
