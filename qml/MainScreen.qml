@@ -325,7 +325,7 @@ Item {
             return [app.shortcuts.sequenceFor("pane.focusNext")]
         }
         enabled: app.loggedIn && app.panes.count > 1 && !quickSwitcher.visible
-        onActivated: app.panes.focusNextPane()
+        onActivated: timelinePane.focusNextPane()
     }
     Shortcut {
         sequences: {
@@ -333,7 +333,7 @@ Item {
             return [app.shortcuts.sequenceFor("pane.focusPrevious")]
         }
         enabled: app.loggedIn && app.panes.count > 1 && !quickSwitcher.visible
-        onActivated: app.panes.focusPreviousPane()
+        onActivated: timelinePane.focusPreviousPane()
     }
     Shortcut {
         sequences: {

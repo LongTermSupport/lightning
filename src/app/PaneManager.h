@@ -88,7 +88,7 @@ public:
     void setPaneTarget(const QString &paneId, const QString &room,
                        const QString &threadRoot);
     void setThreadPanel(const QString &paneId, const QString &root, bool open);
-    void setRenderedPanes(const QStringList &paneIds);
+    Q_INVOKABLE void setRenderedPanes(const QStringList &paneIds);
     void setMainScreenShown(bool shown);
     void setPaneAtLatest(const QString &paneId, bool atLatest);
 

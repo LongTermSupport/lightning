@@ -14,6 +14,9 @@ Item {
     signal discoverAddressRequested()
 
     readonly property int paneCount: app.panes ? app.panes.count : 0
+    readonly property int narrowPaneThreshold: AppTheme.scaled(360)
+    readonly property bool narrowPanes:
+        paneCount > 1 && width < paneCount * narrowPaneThreshold
     property int slotGeneration: 0
     readonly property Item focusedPaneItem: {
         const focusedId = app.panes.focusedPaneId
@@ -44,6 +47,24 @@ Item {
 
     function focusComposer() {
         return focusedPaneItem ? focusedPaneItem.focusComposer() : false
+    }
+    function focusPaneComposer(paneId) {
+        for (var i = 0; i < paneRepeater.count; ++i) {
+            var slot = paneRepeater.itemAt(i)
+            if (slot && slot.paneId === paneId)
+                return slot.timeline.focusComposer()
+        }
+        return false
+    }
+    function focusNextPane() {
+        if (!app.panes.focusNextPane())
+            return false
+        return focusPaneComposer(app.panes.focusedPaneId)
+    }
+    function focusPreviousPane() {
+        if (!app.panes.focusPreviousPane())
+            return false
+        return focusPaneComposer(app.panes.focusedPaneId)
     }
     function focusComposerShortcut() {
         return focusedPaneItem ? focusedPaneItem.focusComposerShortcut() : false
@@ -77,10 +98,34 @@ Item {
             paneSplit.moveItem(i, 0)
         mirrored = rtl
     }
-    Component.onCompleted: applyDirection()
+    Component.onCompleted: {
+        applyDirection()
+        updateRenderedPanes()
+    }
     Connections {
         target: app.localization
         function onLanguageChanged() { root.applyDirection() }
+    }
+    Connections {
+        target: app.panes
+        function onFocusedPaneChanged() { root.updateRenderedPanes() }
+        function onCountChanged() { root.updateRenderedPanes() }
+    }
+    onWidthChanged: updateRenderedPanes()
+    onPaneCountChanged: updateRenderedPanes()
+    onNarrowPanesChanged: updateRenderedPanes()
+
+    function updateRenderedPanes() {
+        if (!app.panes)
+            return
+        var ids = []
+        if (narrowPanes) {
+            ids.push(app.panes.focusedPaneId)
+        } else {
+            for (var i = 0; i < app.panes.count; ++i)
+                ids.push(app.panes.paneIdAt(i))
+        }
+        app.panes.setRenderedPanes(ids)
     }
 
     function savePaneSizes() {

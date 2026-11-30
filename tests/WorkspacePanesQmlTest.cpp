@@ -150,6 +150,14 @@ private:
             collectPaneSlots(child, out);
     }
 
+    static QRectF sceneRect(QQuickItem *item)
+    {
+        if (!item)
+            return {};
+        return item->mapRectToScene(
+            QRectF(0, 0, item->width(), item->height()));
+    }
+
     QList<QQuickItem *> paneSlots() const
     {
         QList<QQuickItem *> out;
@@ -293,15 +301,13 @@ private Q_SLOTS:
         auto *rooms = findItem(m_window->contentItem(),
                                QStringLiteral("roomsPanel"));
         QVERIFY(rail && rooms);
-        const QRectF railRect = rail->mapRectToScene(
-            QRectF(0, 0, rail->width(), rail->height()));
-        const QRectF roomsRect = rooms->mapRectToScene(
-            QRectF(0, 0, rooms->width(), rooms->height()));
-        const QRectF paneRect = pane->mapRectToScene(
-            QRectF(0, 0, pane->width(), pane->height()));
+        const QRectF railRect = sceneRect(rail);
+        const QRectF roomsRect = sceneRect(rooms);
+        const QRectF paneRect = sceneRect(pane);
         const qreal baseX = railRect.right() + 1 + roomsRect.width() + 1;
-        QCOMPARE(qRound(paneRect.x()), qRound(baseX));
-        QCOMPARE(qRound(paneRect.width()), qRound(m_window->width() - baseX));
+        QCOMPARE(qRound(baseX), 370);
+        QCOMPARE(qRound(paneRect.x()), 370);
+        QCOMPARE(qRound(paneRect.width()), 910);
         qInfo() << "one-pane timeline x/width" << paneRect.x() << paneRect.width();
 
         QList<QQuickItem *> rings;
@@ -460,6 +466,20 @@ private Q_SLOTS:
         m_controller->panes()->focusPane(p1->paneId());
         QTRY_COMPARE(m_controller->focusedPane(), p1);
 
+        QQuickItem *pane1 = timelineForPane(p1->paneId());
+        QQuickItem *pane2 = timelineForPane(QStringLiteral("p2"));
+        QVERIFY(pane1 && pane2);
+        const QRectF workspaceRect = sceneRect(findItem(
+            m_window->contentItem(), QStringLiteral("workspacePanes")));
+        QCOMPARE(qRound(workspaceRect.x()), 0);
+        QCOMPARE(qRound(workspaceRect.width()), 910);
+        const QRectF before1 = sceneRect(pane1);
+        const QRectF before2 = sceneRect(pane2);
+        QVERIFY2(before1.x() > before2.x(),
+                 "pane 1 is not on the right under RTL");
+        QCOMPARE(qRound(before2.x()), 0);
+        QCOMPARE(qRound(before1.right()), 910);
+
         QObject *menu = openPaneOverflowMenu(p1->paneId());
         QVERIFY(menu);
         QObject *left = menu->findChild<QObject *>(
@@ -472,6 +492,16 @@ private Q_SLOTS:
 
         QCOMPARE(m_controller->panes()->paneIdAt(0), QStringLiteral("p2"));
         QCOMPARE(m_controller->panes()->paneIdAt(1), QStringLiteral("p1"));
+
+        pane1 = timelineForPane(p1->paneId());
+        pane2 = timelineForPane(QStringLiteral("p2"));
+        QVERIFY(pane1 && pane2);
+        const QRectF after1 = sceneRect(pane1);
+        const QRectF after2 = sceneRect(pane2);
+        QVERIFY2(after1.x() < after2.x(),
+                 "the moved pane did not take the left visual slot under RTL");
+        QCOMPARE(qRound(after1.x()), 0);
+        QCOMPARE(qRound(after2.right()), 910);
     }
 
     void closePaneRemovesItAndFocusesTheNeighbour()
@@ -516,6 +546,107 @@ private Q_SLOTS:
         QTRY_COMPARE(m_controller->focusedPane(), p2);
     }
 
+    void typingGoesToThePaneSelectedByTheShortcut()
+    {
+        openTwoPanes();
+        ConversationPane *p1 = m_controller->panes()->paneForId(
+            QStringLiteral("p1"));
+        ConversationPane *p2 = m_controller->panes()->paneForId(
+            QStringLiteral("p2"));
+        QVERIFY(p1 && p2);
+
+        QQuickItem *pane1 = timelineForPane(p1->paneId());
+        QVERIFY(pane1);
+        QQuickItem *input1 = findItem(pane1, QStringLiteral("composerInput"));
+        QVERIFY(input1);
+        input1->forceActiveFocus(Qt::MouseFocusReason);
+        QTRY_COMPARE(m_controller->focusedPane(), p1);
+
+        QTest::keyClicks(m_window, QStringLiteral("a"));
+        QTRY_COMPARE(p1->composer()->text(), QStringLiteral("a"));
+
+        QQuickItem *pane2 = timelineForPane(p2->paneId());
+        QVERIFY(pane2);
+        QQuickItem *input2 = findItem(pane2, QStringLiteral("composerInput"));
+        QVERIFY(input2);
+
+        QTest::keyClick(m_window, Qt::Key_F6, Qt::ControlModifier);
+        QTRY_COMPARE(m_controller->focusedPane(), p2);
+        QTRY_VERIFY(input2->hasActiveFocus());
+        QTest::keyClicks(m_window, QStringLiteral("b"));
+        QTRY_COMPARE(p2->composer()->text(), QStringLiteral("b"));
+        QCOMPARE(p1->composer()->text(), QStringLiteral("a"));
+
+        QTest::keyClick(m_window, Qt::Key_F6,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(m_controller->focusedPane(), p1);
+        QTRY_VERIFY(input1->hasActiveFocus());
+        QTest::keyClicks(m_window, QStringLiteral("c"));
+        QTRY_COMPARE(p1->composer()->text(), QStringLiteral("ac"));
+        QCOMPARE(p2->composer()->text(), QStringLiteral("b"));
+    }
+
+    void narrowWidthRendersOnlyTheFocusedPaneAndRestoresOnWidening()
+    {
+        m_controller->workspaces()->openInNewPane(kDevs, QString());
+        QTRY_COMPARE(m_controller->panes()->rowCount(), 2);
+        QTest::qWait(150);
+        m_controller->workspaces()->openInNewPane(
+            QStringLiteral("!dm-bob:mock.local"), QString());
+        QTRY_COMPARE(m_controller->panes()->rowCount(), 3);
+        QTest::qWait(250);
+
+        QQuickItem *row = findItem(m_window->contentItem(),
+                                   QStringLiteral("workspacePanes"));
+        QVERIFY(row);
+        QVERIFY(row->property("narrowPanes").toBool());
+        QStringList visiblePaneIds;
+        for (QQuickItem *slot : paneSlots()) {
+            if (slot->isVisible())
+                visiblePaneIds.append(
+                    slot->property("paneId").toString());
+        }
+        QCOMPARE(visiblePaneIds,
+                 QStringList{m_controller->panes()->focusedPaneId()});
+        QCOMPARE(visiblePaneIds.size(), 1);
+
+        QVariant sizes;
+        QMetaObject::invokeMethod(row, "paneSizes",
+                                  Q_RETURN_ARG(QVariant, sizes));
+        const QList<QVariant> before = asList(sizes);
+        QCOMPARE(before.size(), 3);
+
+        m_window->resize(1600, 800);
+        QTest::qWait(300);
+        QVERIFY(!row->property("narrowPanes").toBool());
+        visiblePaneIds.clear();
+        QRectF unionRect;
+        for (QQuickItem *slot : paneSlots()) {
+            if (!slot->isVisible())
+                continue;
+            visiblePaneIds.append(slot->property("paneId").toString());
+            const QRectF r = sceneRect(slot);
+            unionRect = unionRect.isNull() ? r : unionRect.united(r);
+            QVERIFY(r.width() > 0);
+        }
+        QCOMPARE(visiblePaneIds.size(), 3);
+        QVERIFY2(qAbs(unionRect.width()
+                      - sceneRect(row).width()) < 2.0,
+                 "the three restored panes do not fill the pane area");
+
+        QMetaObject::invokeMethod(row, "paneSizes",
+                                  Q_RETURN_ARG(QVariant, sizes));
+        const QList<QVariant> after = asList(sizes);
+        QCOMPARE(after.size(), before.size());
+        for (int i = 0; i < after.size(); ++i)
+            QVERIFY(qAbs(after.at(i).toDouble() - before.at(i).toDouble())
+                    < 0.0001);
+
+        m_window->resize(1280, 800);
+        QTest::qWait(250);
+        QVERIFY(row->property("narrowPanes").toBool());
+    }
+
     void accountMenuListsWorkspacesAndSwitches()
     {
         QCOMPARE(int(m_controller->workspaces()->workspaces().size()), 1);
@@ -544,6 +675,72 @@ private Q_SLOTS:
                  QStringLiteral("w1"));
         QCOMPARE(m_controller->panes()->paneForId(QStringLiteral("p1"))->roomId(),
                  kGeneral);
+    }
+
+    void accountMenuKeepsTwelveWorkspacesReachableOnAShortWindow()
+    {
+        QString lastWorkspaceId;
+        while (int(m_controller->workspaces()->workspaces().size()) < 12) {
+            lastWorkspaceId =
+                m_controller->workspaces()->createWorkspace(
+                    QStringLiteral("Workspace"));
+            QVERIFY(!lastWorkspaceId.isEmpty());
+            QTest::qWait(20);
+        }
+        QCOMPARE(int(m_controller->workspaces()->workspaces().size()), 12);
+
+        m_window->resize(1280, 650);
+        QTest::qWait(200);
+        openAccountMenu();
+
+        QQuickItem *list = m_root->findChild<QQuickItem *>(
+            QStringLiteral("accountWorkspaceList"));
+        QVERIFY(list);
+        QCOMPARE(list->property("count").toInt(), 12);
+        QQuickItem *lastRow = m_root->findChild<QQuickItem *>(
+            QStringLiteral("accountWorkspaceRow_") + lastWorkspaceId);
+        QVERIFY(lastRow);
+        const int rowH = qRound(lastRow->height());
+        QVERIFY(rowH > 0);
+        QVERIFY2(list->height() <= 3 * rowH + 1,
+                 "the workspace list is not capped to its viewport");
+        QVERIFY2(list->height() < 12 * rowH,
+                 "twelve workspace rows all claim layout height");
+
+        QCOMPARE(list->property("currentIndex").toInt(), 11);
+        list->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(list->hasActiveFocus());
+        QTest::keyClick(m_window, Qt::Key_Home);
+        QTRY_COMPARE(list->property("currentIndex").toInt(), 0);
+        QTest::keyClick(m_window, Qt::Key_Down);
+        QTRY_COMPARE(list->property("currentIndex").toInt(), 1);
+        QTest::keyClick(m_window, Qt::Key_End);
+        QTRY_COMPARE(list->property("currentIndex").toInt(), 11);
+
+        QTRY_VERIFY(lastRow->isVisible());
+        const QRectF rowRect = lastRow->mapRectToItem(
+            list, QRectF(0, 0, lastRow->width(), lastRow->height()));
+        const QRectF listRect(0, 0, list->width(), list->height());
+        QVERIFY2(rowRect.top() >= -1 && rowRect.bottom() <= listRect.bottom() + 1,
+                 "the selected last workspace row is outside the viewport");
+
+        const QRectF windowRect(0, 0, m_window->width(), m_window->height());
+        for (const char *name : { "accountWorkspaceNew",
+                                  "accountWorkspaceRename",
+                                  "accountWorkspaceDuplicate",
+                                  "accountWorkspaceDelete",
+                                  "accountFooterAdd", "accountFooterSettings",
+                                  "accountFooterSignOut" }) {
+            QQuickItem *item = m_root->findChild<QQuickItem *>(
+                QLatin1String(name));
+            QVERIFY2(item, name);
+            QVERIFY2(item->isVisible(), name);
+            const QRectF r = sceneRect(item);
+            QVERIFY2(windowRect.adjusted(-1, -1, 1, 1).contains(r),
+                     qPrintable(QStringLiteral("%1 is outside the window at %2")
+                                    .arg(QLatin1String(name))
+                                    .arg(r.y())));
+        }
     }
 
     void renameDialogClampsTo64AndEscapeCancels()

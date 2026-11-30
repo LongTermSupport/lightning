@@ -97,6 +97,9 @@ Popup {
         // Rows set while closed are otherwise built a frame after opening.
         cardList.forceLayout()
         cardList.positionViewAtBeginning()
+        workspaceList.currentIndex = root.activeWorkspaceIndex()
+        workspaceList.positionViewAtIndex(workspaceList.currentIndex,
+                                          ListView.Contain)
     }
     onClosed: root.syncRowIds(true)
     Connections {
@@ -146,6 +149,26 @@ Popup {
         const it = cardList.itemAtIndex(i)
         if (it)
             it.forceActiveFocus(Qt.TabFocusReason)
+    }
+
+    function workspaceRows() {
+        return app.workspaces ? app.workspaces.workspaces : []
+    }
+    function activeWorkspaceIndex() {
+        const rows = root.workspaceRows()
+        const active = app.workspaces ? app.workspaces.activeWorkspaceId : ""
+        for (let i = 0; i < rows.length; ++i) {
+            if (rows[i].id === active)
+                return i
+        }
+        return 0
+    }
+    function activateWorkspace(index) {
+        const rows = root.workspaceRows()
+        if (index < 0 || index >= rows.length)
+            return
+        root.close()
+        app.workspaces.switchWorkspace(rows[index].id)
     }
 
     background: Item {
@@ -515,11 +538,47 @@ Popup {
                 Layout.fillWidth: true
                 text: qsTr("Workspaces")
             }
-            Repeater {
+            ListView {
+                id: workspaceList
+                objectName: "accountWorkspaceList"
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(
+                    workspaceList.count * AppTheme.menuItemHeight,
+                    3 * AppTheme.menuItemHeight)
+                height: Layout.preferredHeight
+                clip: true
                 model: app.workspaces ? app.workspaces.workspaces : []
+                activeFocusOnTab: true
+                currentIndex: 0
+                Keys.onPressed: (event) => {
+                    var to = -1
+                    if (event.key === Qt.Key_Down)
+                        to = Math.min(workspaceList.count - 1,
+                                      workspaceList.currentIndex + 1)
+                    else if (event.key === Qt.Key_Up)
+                        to = Math.max(0, workspaceList.currentIndex - 1)
+                    else if (event.key === Qt.Key_Home)
+                        to = 0
+                    else if (event.key === Qt.Key_End)
+                        to = workspaceList.count - 1
+                    if (to >= 0) {
+                        workspaceList.currentIndex = to
+                        workspaceList.positionViewAtIndex(to, ListView.Contain)
+                        event.accepted = true
+                    } else if (event.key === Qt.Key_Return
+                               || event.key === Qt.Key_Enter) {
+                        root.activateWorkspace(workspaceList.currentIndex)
+                        event.accepted = true
+                    }
+                }
+                ScrollBar.vertical: AppScrollBar { policy: ScrollBar.AsNeeded }
+
                 delegate: AppMenuItem {
+                    required property var modelData
+                    required property int index
                     objectName: "accountWorkspaceRow_" + modelData.id
-                    Layout.fillWidth: true
+                    width: workspaceList.width
+                    height: AppTheme.menuItemHeight
                     text: modelData.name
                     checkable: true
                     checked: modelData.active

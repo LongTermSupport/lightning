@@ -329,7 +329,12 @@ Popup {
                     iconName: "arrow_forward",
                     keywords: "pane focus next",
                     enabled: true,
-                    run: function() { app.panes.focusNextPane() }
+                    run: function() {
+                        if (app.panes.focusNextPane())
+                            Qt.callLater(function() {
+                                app.requestComposerFocus(app.currentRoomId)
+                            })
+                    }
                 })
                 actions.push({
                     kind: "action", id: "pane-focus-prev",
@@ -337,7 +342,12 @@ Popup {
                     iconName: "arrow_back",
                     keywords: "pane focus previous",
                     enabled: true,
-                    run: function() { app.panes.focusPreviousPane() }
+                    run: function() {
+                        if (app.panes.focusPreviousPane())
+                            Qt.callLater(function() {
+                                app.requestComposerFocus(app.currentRoomId)
+                            })
+                    }
                 })
             }
         }
