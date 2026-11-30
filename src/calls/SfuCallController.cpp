@@ -3665,9 +3665,8 @@ QString SfuCallController::streamIdForIdentity(const QString &identity) const
 }
 
 namespace {
-/// The authoritative membership instance behind one resolved participant:
-/// the stable member id when the row is stable, otherwise the legacy join
-/// time. A refresh keeps both, a rejoin replaces them.
+/// The membership instance behind a resolved participant: stable member id,
+/// else legacy join time. A refresh keeps both; a rejoin replaces them.
 QString membershipInstanceFor(const QVariantMap &person,
                               const QString &identity)
 {
@@ -3711,8 +3710,7 @@ QList<SfuCallController::KeyTarget> SfuCallController::mediaKeyTargets() const
         target.session = participant.value(QStringLiteral("sid")).toString();
         if (target.userId.isEmpty() || target.deviceId.isEmpty())
             continue;
-        // The SFU sid alone survives a rejoin; the per-participant membership
-        // instance does not.
+        // The SFU sid survives a rejoin; the membership instance does not.
         target.memberInstance = membershipInstanceFor(person, identity);
         const QString device = keyTargetDevice(target);
         if (seen.contains(device))
@@ -4063,9 +4061,8 @@ void SfuCallController::onMediaKeySent(quint64 op, bool ok,
         if (!t.userId.isEmpty() && !t.deviceId.isEmpty())
             missed.insert(keyTargetDevice(t));
     }
-    // A result is authoritative only for the membership the SFU lists for
-    // that device now. The recipient map keeps the last *dispatched* send, so
-    // a refused replacement would otherwise leave the old instance current.
+    // The recipient map holds the last dispatched send; a refused replacement
+    // leaves it on the old instance, so compare against the live one.
     QHash<QString, QString> liveInstances;
     if (thisCall) {
         for (const KeyTarget &t : mediaKeyTargets())
@@ -4099,8 +4096,7 @@ void SfuCallController::onMediaKeySent(quint64 op, bool ok,
         }
         if (delivered <= 0)
             return;
-        // A send with no per-device record has no instance to invalidate, so
-        // the backend's delivered count is the only evidence there is.
+        // No per-device record: the delivered count is the only evidence.
         bool currentDelivery = send.devices.isEmpty();
         bool reachesKeyInUse = false;
         for (const QString &device : send.devices) {
@@ -4164,12 +4160,19 @@ void SfuCallController::adoptNewestKey()
         || m_newestKey.serial == m_adoptedKeySerial) {
         return;
     }
-    // Never encrypt under a key that reached nobody while somebody present
-    // can still decrypt the one in use: every later frame would be
-    // unreadable while looking healthy here.
-    // Applies to the use-key delay and the fallback alike.
-    if (m_keyHolders.isEmpty()
-        && someonePresentHoldsAdoptedKey(mediaKeyTargets())) {
+    const QList<KeyTarget> targets = mediaKeyTargets();
+    bool liveHolder = false;
+    for (const KeyTarget &t : targets) {
+        const auto holder = m_keyHolders.constFind(keyTargetDevice(t));
+        if (holder != m_keyHolders.cend()
+            && holder.value() == keyTargetSession(t)) {
+            liveHolder = true;
+            break;
+        }
+    }
+    // Never adopt a key no live target holds while a peer still holds the
+    // adopted one: later frames would be unreadable while looking healthy.
+    if (!liveHolder && someonePresentHoldsAdoptedKey(targets)) {
         qCWarning(lcSfuCall)
             << "media key NOT adopted index=" << m_newestKey.index
             << "— it reached nobody; still encrypting under index="

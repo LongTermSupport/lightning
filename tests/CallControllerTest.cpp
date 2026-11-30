@@ -2210,8 +2210,7 @@ private Q_SLOTS:
         const int first = c.newest();
         const qsizetype before = c.client.keySends.size();
 
-        // Only ALICE1's membership was replaced, and the SFU sid did not
-        // change: the session observer alone must reach the key lane.
+        // Only ALICE1 was replaced; the SFU sid did not change.
         members[0] =
             KeyLaneCall::participant(alice, QStringLiteral("ALICE1"), 2000);
         c.answerMembership(members);
@@ -2268,9 +2267,8 @@ private Q_SLOTS:
         QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("ALICE1") });
         const qsizetype before = c.client.keySends.size();
 
-        // The participant is past RtcController's 64-row presentation cap, so
-        // only the authoritative per-participant lookup sees the join time.
-        // The SFU sid did not change; the session observer must resend.
+        // Past RtcController's 64-row presentation cap, only the
+        // per-participant lookup sees the join time.
         members[64] =
             KeyLaneCall::participant(alice, QStringLiteral("ALICE1"), 2000);
         c.answerMembership(members);
@@ -2306,8 +2304,7 @@ private Q_SLOTS:
         QVERIFY(QMetaObject::invokeMethod(&c.call, "reconcileKeyLane"));
         QCOMPARE(c.client.keySends.size(), 2);
 
-        // The older instance's miss arrives after the replacement was
-        // delivered; it must not remove the replacement's holder state.
+        // The older instance's miss must not clear the replacement's holder.
         c.client.answerKeySendPartial(oldSend, { QStringLiteral("PEER") });
         QVERIFY(QMetaObject::invokeMethod(&c.call, "reconcileKeyLane"));
         QVERIFY2(c.client.keySends.size() == 2,
@@ -2346,8 +2343,7 @@ private Q_SLOTS:
         QVERIFY(QMetaObject::invokeMethod(&c.call, "reconcileKeyLane"));
         QCOMPARE(c.client.keySends.size(), held);
 
-        // The older instance's success must not clear the replacement's
-        // backoff and force another send.
+        // Its success must not clear the replacement's backoff.
         c.client.answerKeySend(oldSend, true);
         QVERIFY(QMetaObject::invokeMethod(&c.call, "reconcileKeyLane"));
         QVERIFY2(c.client.keySends.size() == held,
@@ -2375,8 +2371,6 @@ private Q_SLOTS:
         c.answerMembership(replacement);
         QCOMPARE(c.client.keySends.size(), 2);
 
-        // The next replacement is older than the grace, so it rotates to a
-        // pending key that PEER has not acknowledged yet.
         c.call.setKeyTimingForTest(100, 0);
         replacement.joinedAtMs = 3000;
         c.answerMembership(replacement);
@@ -2392,6 +2386,54 @@ private Q_SLOTS:
                  "an obsolete instance's result disturbed the pending switch");
     }
 
+    void anObsoleteHolderCannotAdoptAPendingKeyWhileALivePeerHoldsTheAdoptedOne()
+    {
+        KeyLaneCall c({ QStringLiteral("ADEV"), QStringLiteral("BDEV") });
+        c.call.setKeyTimingForTest(100, 0, 150);
+        c.answerMembership({
+            KeyLaneCall::memberFor(QStringLiteral("ADEV"), 1000),
+            KeyLaneCall::memberFor(QStringLiteral("BDEV"), 1000),
+        });
+        c.sfuJoin(QStringLiteral("ADEV"), QStringLiteral("PA_A1"));
+        c.sfuJoin(QStringLiteral("BDEV"), QStringLiteral("PA_B1"));
+        c.call.startKeyLaneForTest();
+        const int adopted = c.adopted();
+        QCOMPARE(c.client.keySends.size(), 1);
+
+        c.answerMembership({
+            KeyLaneCall::memberFor(QStringLiteral("ADEV"), 2000),
+            KeyLaneCall::memberFor(QStringLiteral("BDEV"), 1000),
+        });
+        QCOMPARE(c.client.keySends.size(), 2);
+        const KeyRecordingClient::KeySend pending = c.lastSend();
+        QVERIFY(pending.index != adopted);
+        QVERIFY(c.call.pendingKeySwitchMsForTest() > 0);
+
+        c.client.refuseSends = true;
+        c.answerMembership({
+            KeyLaneCall::memberFor(QStringLiteral("ADEV"), 3000),
+            KeyLaneCall::memberFor(QStringLiteral("BDEV"), 1000),
+        });
+        QCOMPARE(c.client.keySends.size(), 2);
+
+        // B never gets the pending key, so the only holder left is A's
+        // replaced instance.
+        c.client.answerKeySendPartial(pending,
+                                      { QStringLiteral("BDEV") });
+        QCOMPARE(c.call.deliveredKeyIndexForTest(), -1);
+        QTest::qWait(400);
+        QVERIFY2(c.adopted() == adopted,
+                 "an obsolete holder let the fallback adopt a key no live "
+                 "target holds");
+
+        c.client.refuseSends = false;
+        QVERIFY(QMetaObject::invokeMethod(&c.call, "reconcileKeyLane"));
+        QCOMPARE(c.client.keySends.size(), 3);
+        QCOMPARE(c.lastSend().index, pending.index);
+        c.client.answerKeySend(c.lastSend(), true);
+        QTRY_COMPARE_WITH_TIMEOUT(c.adopted(), pending.index, 3000);
+    }
+
     void aRefusedReplacementResultCannotFeedThePendingKeySwitch()
     {
         KeyLaneCall c({ QStringLiteral("ADEV") });
@@ -2401,32 +2443,24 @@ private Q_SLOTS:
         const int first = c.newest();
         QCOMPARE(c.client.keySends.size(), 1);
 
-        // A join-time replacement on the same SFU sid rotates to a key whose
-        // send to the new instance stays pending.
         c.answerMembership(KeyLaneCall::memberFor(QStringLiteral("ADEV"), 2000));
         QCOMPARE(c.client.keySends.size(), 2);
         const KeyRecordingClient::KeySend oldSend = c.lastSend();
         QCOMPARE(oldSend.devices, QStringList{ QStringLiteral("ADEV") });
         QVERIFY(c.call.pendingKeySwitchMsForTest() > 0);
 
-        // The next instance's dispatch is refused, so the recipient map still
-        // remembers the previous instance.
         c.client.refuseSends = true;
         c.answerMembership(KeyLaneCall::memberFor(QStringLiteral("ADEV"), 3000));
         QCOMPARE(c.client.keySends.size(), 2);
         QCOMPARE(c.call.deliveredKeyIndexForTest(), -1);
 
-        // The refused-replacement instance's predecessor answers late; it is
-        // not the live instance and must not report delivery or start the
-        // pending switch.
+        // The replaced instance's result must not publish delivery.
         c.client.answerKeySend(oldSend, true);
         QCOMPARE(c.call.deliveredKeyIndexForTest(), -1);
         QVERIFY2(c.call.pendingKeySwitchMsForTest() > 1000,
                  "a refused replacement's stale result changed the switch");
         QCOMPARE(c.adopted(), first);
 
-        // Once the backend accepts again, the replacement is still retryable
-        // and gets exactly one send.
         c.client.refuseSends = false;
         QVERIFY(QMetaObject::invokeMethod(&c.call, "reconcileKeyLane"));
         QCOMPARE(c.client.keySends.size(), 3);
