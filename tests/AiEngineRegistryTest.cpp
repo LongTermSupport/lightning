@@ -434,7 +434,7 @@ void AiEngineRegistryTest::changedMtimeInvalidatesTheCachedHello()
     const QDateTime changed =
         QFileInfo(path).lastModified().addSecs(5);
     QFile changedFile(path);
-    QVERIFY(changedFile.setFileTime(changed));
+    QVERIFY(changedFile.setFileTime(changed, QFileDevice::FileModificationTime));
     factory.runtime.version = QStringLiteral("2.0.0");
 
     registry.ensureHello(QStringLiteral("foo"),
