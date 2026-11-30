@@ -340,12 +340,53 @@ Item {
     }
 
     QtObject {
+        id: fakeSettings
+        objectName: "fakeSettings"
+        property int microphoneGain: 100
+        property string noiseSuppressionMode: ""
+        property int shareMaxHeight: 1080
+        property int shareFps: 30
+        property int shareBitrateCapKbps: 0
+        property bool holdWritesWhileDragging: false
+        property int shareQualityDemandingAt: 0
+    }
+
+    QtObject {
+        id: fakeEmojiCatalog
+        objectName: "fakeEmojiCatalog"
+        property var categories: []
+        property string category: ""
+        property int count: 0
+        property string preferredTone: ""
+        property var recentEmoji: []
+        property string searchText: ""
+        function recordUse(emoji) {}
+        function variantsFor(baseEmoji) { return [] }
+    }
+
+    QtObject {
+        id: fakeStickers
+        objectName: "fakeStickers"
+        property bool available: false
+        property int revision: 0
+        function isFavourite(url) { return false }
+        function packEmoticons(packId) { return [] }
+        function reactionEmoticons() { return [] }
+        function recordCustomUse(row) {}
+        function refreshIfStale() {}
+        function toggleFavourite(url) {}
+    }
+
+    QtObject {
         id: app
         objectName: "fakeApp"
         property QtObject rtc: fakeRtc
         property QtObject calls: fakeCalls
         property QtObject callDevices: fakeCallDevices
         property QtObject groupCall: fakeGroupCall
+        property QtObject settings: fakeSettings
+        property QtObject emojiCatalog: fakeEmojiCatalog
+        property QtObject stickers: fakeStickers
         property string currentRoomId: "!r:mock.local"
         property string emojiFontFamily: "sans"
     }
