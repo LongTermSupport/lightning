@@ -142,7 +142,7 @@ void ResourcePolicy::setAiEnabled(bool enabled)
     m_aiEnabled = enabled;
     if (!enabled) {
         m_aiPreemptionActive = false;
-        m_aiRetryPending = false;
+        m_aiRetries.clear();
     }
 }
 
@@ -160,22 +160,53 @@ bool ResourcePolicy::sameAiRequest(const AiWorkRequest &a,
         && a.preparedBytes == b.preparedBytes;
 }
 
+int ResourcePolicy::findAiRetry(const AiWorkRequest &request) const
+{
+    for (int i = 0; i < m_aiRetries.size(); ++i) {
+        if (sameAiRequester(request, m_aiRetries.at(i).requester))
+            return i;
+    }
+    return -1;
+}
+
 void ResourcePolicy::requireAiRetry(const AiWorkRequest &requester,
                                     quint64 targetJobId)
 {
-    m_aiRetry.requester = requester;
-    m_aiRetry.targetJobId = targetJobId;
-    m_aiRetryPending = true;
+    const int index = findAiRetry(requester);
+    if (index >= 0) {
+        m_aiRetries[index].requester = requester;
+        m_aiRetries[index].targetJobId = targetJobId;
+        return;
+    }
+    AiRetry retry;
+    retry.requester = requester;
+    retry.targetJobId = targetJobId;
+    m_aiRetries.append(retry);
 }
 
-AiAdmission ResourcePolicy::takeAiRetry()
+void ResourcePolicy::clearAiRetryTarget(quint64 jobId)
 {
-    const quint64 target = m_aiRetry.targetJobId;
-    m_aiRetryPending = false;
+    if (jobId == 0)
+        return;
+    for (AiRetry &retry : m_aiRetries) {
+        if (retry.targetJobId == jobId)
+            retry.targetJobId = 0;
+    }
+}
+
+void ResourcePolicy::removeAiRetry(const AiWorkRequest &request)
+{
+    const int index = findAiRetry(request);
+    if (index >= 0)
+        m_aiRetries.removeAt(index);
+}
+
+AiAdmission ResourcePolicy::aiRetryDecision(const AiRetry &retry) const
+{
     AiAdmission decision = admission(
         AiAdmissionState::Busy, AiAdmissionReason::StopUnconfirmed, true);
-    decision.cancelJobId = target;
-    decision.terminateJobId = target;
+    decision.cancelJobId = retry.targetJobId;
+    decision.terminateJobId = retry.targetJobId;
     return decision;
 }
 
@@ -221,10 +252,11 @@ AiAdmission ResourcePolicy::requestAiWork(const AiWorkRequest &request,
         return admission(AiAdmissionState::Busy, AiAdmissionReason::CallActive);
     }
 
-    if (m_aiRetryPending && sameAiRequester(request, m_aiRetry.requester)) {
-        if (sameAiRequest(request, m_aiRetry.requester))
-            return takeAiRetry();
-        m_aiRetryPending = false;
+    const int retryIndex = findAiRetry(request);
+    if (retryIndex >= 0) {
+        if (!request.explicitRetry)
+            return aiRetryDecision(m_aiRetries.at(retryIndex));
+        m_aiRetries.removeAt(retryIndex);
     }
 
     const auto existing = m_aiGrants.constFind(request.jobId);
@@ -261,8 +293,17 @@ AiAdmission ResourcePolicy::requestAiWork(const AiWorkRequest &request,
                 const quint64 target = m_aiPreemption.targetJobId;
                 requireAiRetry(pending, target);
                 m_aiPreemptionActive = false;
-                if (sameRequester)
-                    return takeAiRetry();
+                if (sameRequester) {
+                    if (!request.explicitRetry) {
+                        const int index = findAiRetry(request);
+                        return index >= 0
+                            ? aiRetryDecision(m_aiRetries.at(index))
+                            : admission(AiAdmissionState::Busy,
+                                        AiAdmissionReason::StopUnconfirmed,
+                                        true);
+                    }
+                    removeAiRetry(request);
+                }
                 // Any observer expires the handoff; unrelated requests then
                 // proceed normally while the measured requester gets Retry.
             } else if (!sameRequester) {
@@ -360,12 +401,13 @@ bool ResourcePolicy::releaseAiWork(quint64 jobId, const QString &accountId,
         if (m_aiHeavyJobId == jobId)
             m_aiHeavyJobId = 0;
         m_aiGrants.erase(it);
+        clearAiRetryTarget(jobId);
 
         if (wasPreemptTarget) {
             const quint64 releasedAt =
                 monotonicMs >= startedMs ? monotonicMs : startedMs;
             if (releasedAt - startedMs >= kAiStopGraceMs) {
-                requireAiRetry(pending, jobId);
+                requireAiRetry(pending, 0);
                 m_aiPreemptionActive = false;
             } else {
                 m_aiPreemption.targetJobId = 0;
@@ -375,22 +417,23 @@ bool ResourcePolicy::releaseAiWork(quint64 jobId, const QString &accountId,
         return true;
     }
 
-    if (m_aiPreemptionActive
-        && m_aiPreemption.requester.jobId == jobId
-        && m_aiPreemption.requester.accountId == accountId
-        && m_aiPreemption.requester.sessionGeneration == sessionGeneration) {
-        m_aiPreemptionActive = false;
-        return true;
-    }
+    AiWorkRequest identity;
+    identity.jobId = jobId;
+    identity.accountId = accountId;
+    identity.sessionGeneration = sessionGeneration;
 
-    if (m_aiRetryPending
-        && m_aiRetry.requester.jobId == jobId
-        && m_aiRetry.requester.accountId == accountId
-        && m_aiRetry.requester.sessionGeneration == sessionGeneration) {
-        m_aiRetryPending = false;
-        return true;
+    bool handled = false;
+    if (m_aiPreemptionActive
+        && sameAiRequester(identity, m_aiPreemption.requester)) {
+        m_aiPreemptionActive = false;
+        handled = true;
     }
-    return false;
+    const int retryIndex = findAiRetry(identity);
+    if (retryIndex >= 0) {
+        m_aiRetries.removeAt(retryIndex);
+        handled = true;
+    }
+    return handled;
 }
 
 quint32 ResourcePolicy::holdBits() const

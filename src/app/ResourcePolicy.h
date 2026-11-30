@@ -41,6 +41,7 @@ struct AiWorkRequest {
     quint64 sessionGeneration = 0;
     quint64 jobId = 0;
     qint64 preparedBytes = 0;
+    bool explicitRetry = false;
 };
 
 struct AiAdmission {
@@ -162,8 +163,11 @@ private:
     static bool sameAiRequest(const AiWorkRequest &a,
                               const AiWorkRequest &b);
     AiAdmission grantAiWork(const AiWorkRequest &request);
-    AiAdmission takeAiRetry();
+    AiAdmission aiRetryDecision(const AiRetry &retry) const;
+    int findAiRetry(const AiWorkRequest &request) const;
     void requireAiRetry(const AiWorkRequest &requester, quint64 targetJobId);
+    void clearAiRetryTarget(quint64 jobId);
+    void removeAiRetry(const AiWorkRequest &request);
     quint32 holdBits() const;
     Limits compute() const;
     void refresh();
@@ -186,8 +190,7 @@ private:
     qint64 m_aiPreparedBytes = 0;
     AiPreemption m_aiPreemption;
     bool m_aiPreemptionActive = false;
-    AiRetry m_aiRetry;
-    bool m_aiRetryPending = false;
+    QList<AiRetry> m_aiRetries;
 };
 
 }
