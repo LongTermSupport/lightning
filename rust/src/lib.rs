@@ -5832,7 +5832,7 @@ pub unsafe extern "C" fn mx_rust_list_devices(ptr: *mut c_void) -> *mut c_char {
                         verified = crypto_device.is_verified();
                         cross_signed = crypto_device.is_cross_signed_by_owner();
                         cross_signing_trusted =
-                            crypto_device.is_cross_signing_trusted();
+                            crypto_device.is_verified_with_cross_signing();
                     }
                 }
                 let is_current = device.device_id == own_device_id;
@@ -22713,7 +22713,7 @@ mod utd_recovery_tests {
             true,
             signed.is_verified(),
             signed.is_cross_signed_by_owner(),
-            signed.is_cross_signing_trusted(),
+            signed.is_verified_with_cross_signing(),
             true,
         );
         assert_eq!(signed_facts.verification, "unverified");
@@ -22740,7 +22740,7 @@ mod utd_recovery_tests {
             true,
             sas_only.is_verified(),
             sas_only.is_cross_signed_by_owner(),
-            sas_only.is_cross_signing_trusted(),
+            sas_only.is_verified_with_cross_signing(),
             true,
         );
         assert_eq!(sas_facts.verification, "verified");
