@@ -220,6 +220,10 @@ public:
     // Re-reads the stored draft for the current target, after the draft shelf
     // restored a version behind the composer.
     Q_INVOKABLE void reloadDraft();
+    // Restores a stored revision; the open composer is refreshed only when the
+    // key is its own target.
+    Q_INVOKABLE bool restoreDraftVersion(const QString &draftKey,
+                                         int versionIndex);
     Q_INVOKABLE void beginReply(const QString &eventId,
                                 const QString &sender,
                                 const QString &preview,

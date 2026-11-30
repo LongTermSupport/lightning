@@ -171,7 +171,7 @@ Dialog {
                                 size: "sm"
                                 text: qsTr("Restore")
                                 Accessible.name: qsTr("Restore this draft version")
-                                onClicked: app.drafts.restoreVersion(
+                                onClicked: app.composer.restoreDraftVersion(
                                                root.selected.draftKey, index)
                             }
                         }

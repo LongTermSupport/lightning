@@ -11,6 +11,7 @@
 
 #include <QBuffer>
 #include <QFile>
+#include <QFont>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QTemporaryDir>
@@ -28,9 +29,12 @@
 #include <QQuickItem>
 #include <QQuickTextDocument>
 #include <QQuickWindow>
+#include <QTextCharFormat>
+#include <QTextCursor>
 #include <QTextDocument>
 
 #include "app/AppController.h"
+#include "app/DraftStore.h"
 #include "app/RoomInfoController.h"
 #include "app/SnippetStore.h"
 #include "app/SettingsManager.h"
@@ -858,6 +862,12 @@ private slots:
         QVERIFY(document);
         QVERIFY(document->textDocument());
         document->textDocument()->setPlainText(QStringLiteral("   "));
+        QTextCursor cursor(document->textDocument());
+        cursor.setPosition(0);
+        cursor.setPosition(3, QTextCursor::KeepAnchor);
+        QTextCharFormat bold;
+        bold.setFontWeight(QFont::Bold);
+        cursor.mergeCharFormat(bold);
         QTRY_VERIFY(rich->property("length").toInt() >= 3);
 
         QObject *picker = m_root->findChild<QObject *>(
@@ -875,7 +885,8 @@ private slots:
         rich->setProperty("cursorPosition", 3);
         QTRY_COMPARE(rich->property("cursorPosition").toInt(), 3);
         QVERIFY(QMetaObject::invokeMethod(picker, "insertSnippet"));
-        QTRY_VERIFY(composer->text().contains(QStringLiteral("//me waves")));
+        QTRY_VERIFY(composer->text().contains(QStringLiteral("/me waves")));
+        QVERIFY(!composer->text().contains(QStringLiteral("//me")));
 
         const int sends = mock->property("roomTextSends").toInt();
         QVERIFY(QMetaObject::invokeMethod(item("composerBar"),
@@ -884,6 +895,62 @@ private slots:
                      QStringLiteral("/me waves"));
         QCOMPARE(mock->property("roomTextSends").toInt(), sends + 1);
         QVERIFY(composer->commandError().isEmpty());
+        composer->clear();
+        m_controller->setCurrentRoomId(QString());
+    }
+
+    void restoringADraftVersionRefreshesOnlyItsComposer()
+    {
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        auto *composer = m_controller->composer();
+        composer->clear();
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        if (!mock->isLoggedIn()) {
+            QSignalSpy spy(mock, &MatrixClient::loginSucceeded);
+            mock->login(QStringLiteral("https://mock.local"),
+                        QStringLiteral("alice"), QStringLiteral("x"));
+            QVERIFY(spy.wait(4000));
+            QTest::qWait(50);
+        }
+        auto *settings = m_controller->settings();
+        QVERIFY(settings);
+        settings->saveSession(QStringLiteral("https://mock.local"),
+                              QStringLiteral("@alice:mock.local"),
+                              QStringLiteral("DEVICE"),
+                              QStringLiteral("token-fixture"));
+        auto *drafts = qobject_cast<DraftStore *>(m_controller->drafts());
+        QVERIFY(drafts);
+        const QString room = QStringLiteral("!general:mock.local");
+        composer->setText(QStringLiteral("first"));
+        QTRY_COMPARE(drafts->load(room).value(QStringLiteral("text")).toString(),
+                     QStringLiteral("first"));
+        composer->setText(QStringLiteral("second"));
+        QTRY_COMPARE(drafts->load(room).value(QStringLiteral("text")).toString(),
+                     QStringLiteral("second"));
+        QTRY_VERIFY(drafts->versions(room).size() >= 1);
+
+        composer->setText(QStringLiteral("third unsaved"));
+        QVERIFY(composer->restoreDraftVersion(room, 0));
+        QTRY_COMPARE(composer->text(), QStringLiteral("second"));
+        bool keptUnsaved = false;
+        for (const QVariant &value : drafts->versions(room))
+            if (value.toMap().value(QStringLiteral("text")).toString()
+                == QStringLiteral("third unsaved"))
+                keptUnsaved = true;
+        QVERIFY(keptUnsaved);
+
+        const QString other = QStringLiteral("!devs:mock.local");
+        drafts->save(other, other, QVariantMap{
+            { QStringLiteral("text"), QStringLiteral("other first") } });
+        drafts->save(other, other, QVariantMap{
+            { QStringLiteral("text"), QStringLiteral("other second") } });
+        QVERIFY(drafts->versions(other).size() >= 1);
+        const QString before = composer->text();
+        QVERIFY(composer->restoreDraftVersion(other, 0));
+        QCOMPARE(composer->text(), before);
+        QCOMPARE(drafts->load(other).value(QStringLiteral("text")).toString(),
+                 QStringLiteral("other first"));
         composer->clear();
         m_controller->setCurrentRoomId(QString());
     }

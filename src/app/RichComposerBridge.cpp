@@ -25,7 +25,8 @@ QTextDocument *RichComposerBridge::unwrap(QQuickTextDocument *document)
     return document ? document->textDocument() : nullptr;
 }
 
-void RichComposerBridge::sendDocument(QQuickTextDocument *document)
+void RichComposerBridge::sendDocument(QQuickTextDocument *document,
+                                      bool literal)
 {
     QTextDocument *doc = unwrap(document);
     if (!doc || !m_composer)
@@ -41,21 +42,24 @@ void RichComposerBridge::sendDocument(QQuickTextDocument *document)
     }
     // Commands are checked before formatting, so a formatted "/spoiler" or
     // "/kick" is never published as text. Formatting is dropped.
-    if (plain.startsWith(QLatin1Char('/')) && !plain.startsWith(QLatin1String("//"))) {
+    if (!literal && plain.startsWith(QLatin1Char('/'))
+        && !plain.startsWith(QLatin1String("//"))) {
         m_composer->setText(plain);
         m_composer->send();
         return;
     }
+    const QString verbatim = literal
+        ? plain
+        : (plain.startsWith(QLatin1String("//")) ? plain.mid(1) : plain);
     if (composed.html.isEmpty()) {
-        const QString verbatim = plain.startsWith(QLatin1String("//")) ? plain.mid(1)
-                                                                          : plain;
         m_composer->sendPrepared(verbatim, QString(), composed.mentionUserIds);
         return;
     }
-    m_composer->sendPrepared(plain, composed.html, composed.mentionUserIds);
+    m_composer->sendPrepared(verbatim, composed.html, composed.mentionUserIds);
 }
 
-void RichComposerBridge::sendDocumentToThread(QQuickTextDocument *document)
+void RichComposerBridge::sendDocumentToThread(QQuickTextDocument *document,
+                                              bool literal)
 {
     QTextDocument *doc = unwrap(document);
     if (!doc || !m_thread)
@@ -67,18 +71,20 @@ void RichComposerBridge::sendDocumentToThread(QQuickTextDocument *document)
             m_thread->sendText(QString());
         return;
     }
-    if (plain.startsWith(QLatin1Char('/')) && !plain.startsWith(QLatin1String("//"))) {
+    if (!literal && plain.startsWith(QLatin1Char('/'))
+        && !plain.startsWith(QLatin1String("//"))) {
         m_thread->setText(plain);
         m_thread->sendText(plain);
         return;
     }
+    const QString verbatim = literal
+        ? plain
+        : (plain.startsWith(QLatin1String("//")) ? plain.mid(1) : plain);
     if (composed.html.isEmpty()) {
-        const QString verbatim = plain.startsWith(QLatin1String("//")) ? plain.mid(1)
-                                                                          : plain;
         m_thread->sendPrepared(verbatim, QString(), composed.mentionUserIds);
         return;
     }
-    m_thread->sendPrepared(plain, composed.html, composed.mentionUserIds);
+    m_thread->sendPrepared(verbatim, composed.html, composed.mentionUserIds);
 }
 
 QVariantMap RichComposerBridge::composeDocument(QQuickTextDocument *document) const

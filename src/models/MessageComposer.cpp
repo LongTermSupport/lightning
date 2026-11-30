@@ -2152,6 +2152,23 @@ void MessageComposer::reloadDraft()
     restoreDraft();
 }
 
+bool MessageComposer::restoreDraftVersion(const QString &draftKey,
+                                          int versionIndex)
+{
+    if (!m_drafts)
+        return false;
+    if (draftKey != this->draftKey())
+        return m_drafts->restoreVersion(draftKey, versionIndex);
+    m_draftDebounce.stop();
+    if (!m_text.isEmpty() || !m_replyingToEventId.isEmpty()
+        || !m_threadRootId.isEmpty() || !m_replyThreadRootId.isEmpty())
+        saveDraftNow();
+    if (!m_drafts->restoreVersion(draftKey, versionIndex))
+        return false;
+    reloadDraft();
+    return true;
+}
+
 QVariantMap MessageComposer::mentionTokenAt(const QString &text,
                                             int cursorPos) const
 {

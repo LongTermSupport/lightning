@@ -740,7 +740,7 @@ void ShortcutRegistry::buildTables()
         { QStringLiteral("composer.attach"), composerCat,
           tr("Attach files"), QStringLiteral("Ctrl+Shift+O"), GlobalContext },
         { QStringLiteral("composer.snippets"), composerCat,
-          tr("Insert a saved snippet"), QStringLiteral("Ctrl+Alt+M"),
+          tr("Insert a saved snippet"), QStringLiteral("Ctrl+Shift+F10"),
           GlobalContext },
 
         { QStringLiteral("composer.focus"), composerCat,

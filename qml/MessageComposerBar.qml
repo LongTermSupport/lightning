@@ -261,13 +261,18 @@ Item {
                                      && app.settings.composerMode === "rich"
     property bool richSyncing: false
     property string richTextAtLeave: ""
+    property bool snippetLiteralPending: false
+    property bool snippetInsertGuard: false
     function activeInput() { return root.richMode ? richInput : input }
     function submitComposer() {
         root.flushRichMirror()
-        if (root.richMode)
-            app.richComposer.sendDocument(richInput.textDocument)
-        else
+        if (root.richMode) {
+            const literal = root.snippetLiteralPending
+            root.snippetLiteralPending = false
+            app.richComposer.sendDocument(richInput.textDocument, literal)
+        } else {
             app.composer.send()
+        }
     }
     readonly property int pendingScheduledCount: {
         if (!app.scheduledSends || app.currentRoomId === "")
@@ -512,14 +517,27 @@ Item {
         editor.forceActiveFocus()
         return true
     }
-    function insertSnippetText(text) {
+    function insertSnippetText(text, literal) {
         if (!root.focusForTyping())
             return false
         const editor = activeEditor()
         if (editor.selectionStart !== editor.selectionEnd)
             editor.remove(editor.selectionStart, editor.selectionEnd)
+        if (literal) {
+            root.snippetLiteralPending = true
+            root.snippetInsertGuard = true
+        }
         editor.insert(editor.cursorPosition, text)
+        if (literal)
+            Qt.callLater(function () { root.snippetInsertGuard = false })
         return true
+    }
+    Connections {
+        target: app.composer
+        function onTextChanged() {
+            if (!root.snippetInsertGuard)
+                root.snippetLiteralPending = false
+        }
     }
     function typeForward(text) {
         if (!root.focusForTyping())
