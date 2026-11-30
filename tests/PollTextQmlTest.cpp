@@ -609,6 +609,7 @@ private Q_SLOTS:
         }
 
         const int before = recorder.calls;
+        timer->setProperty("interval", 8000);
         QVERIFY(QMetaObject::invokeMethod(card, "retryVote"));
         QCOMPARE(recorder.calls, before + 1);
         QCOMPARE(recorder.lastAnswers, QStringList{QStringLiteral("a1")});
@@ -720,6 +721,7 @@ private Q_SLOTS:
         QCOMPARE(card->property("lastVoteAnnouncement").toString(),
                  QStringLiteral("Your vote may not have been sent."));
 
+        timer->setProperty("interval", 8000);
         QVERIFY(QMetaObject::invokeMethod(card, "retryVote"));
         QCOMPARE(recorder.calls, 3);
         QCOMPARE(recorder.lastAnswers, QStringList{});
@@ -752,14 +754,11 @@ private Q_SLOTS:
         QQuickItem *pendingNow = findVisual(root, QStringLiteral("pollVotePending"));
         QVERIFY(pendingNow && pendingNow->isVisible());
 
-        // The poll ends while the screen still shows the vote as sending.
-        model->insert(QStringLiteral("pollAnswers"),
-                      answersWith(model->value(QStringLiteral("pollAnswers")).toList(),
-                                  QStringLiteral("a1"), true, 3));
+        // The poll ends first, with the echo still showing no vote of mine:
+        // the pending presentation must retire to the model's confirmed state
+        // (nothing chosen yet), not keep presenting the request.
         model->insert(QStringLiteral("pollEnded"), true);
-        model->insert(QStringLiteral("pollTotalVoters"), 3);
         settle();
-
         QQuickItem *endedPending = findVisual(root, QStringLiteral("pollVotePending"));
         QVERIFY2(!endedPending || !endedPending->isVisible(),
                  "a vote still showed as sending after the poll ended");
@@ -770,11 +769,28 @@ private Q_SLOTS:
         QVariant own;
         QMetaObject::invokeMethod(card, "ownSelection",
                                   Q_RETURN_ARG(QVariant, own));
-        QCOMPARE(own.toStringList(), QStringList{QStringLiteral("a1")});
+        QVERIFY2(own.toStringList().isEmpty(),
+                 "the ended poll still reports the pending request as chosen");
         QList<QQuickItem *> answerRows;
         findAllVisual(root, QStringLiteral("pollAnswer"), answerRows);
         QVERIFY(!answerRows.isEmpty());
         for (QQuickItem *row : std::as_const(answerRows)) {
+            QQmlExpression checked(qmlContext(row), row,
+                                   QStringLiteral("Accessible.checked"));
+            QCOMPARE(checked.evaluate().toBool(), false);
+        }
+
+        // The confirmed tally then arrives; the Repeater rebuilds its rows, so
+        // the delegates are looked up again.
+        model->insert(QStringLiteral("pollAnswers"),
+                      answersWith(model->value(QStringLiteral("pollAnswers")).toList(),
+                                  QStringLiteral("a1"), true, 3));
+        model->insert(QStringLiteral("pollTotalVoters"), 3);
+        settle();
+        QList<QQuickItem *> confirmedRows;
+        findAllVisual(root, QStringLiteral("pollAnswer"), confirmedRows);
+        QCOMPARE(confirmedRows.size(), answerRows.size());
+        for (QQuickItem *row : std::as_const(confirmedRows)) {
             QQmlExpression checked(qmlContext(row), row,
                                    QStringLiteral("Accessible.checked"));
             QCOMPARE(checked.evaluate().toBool(),
