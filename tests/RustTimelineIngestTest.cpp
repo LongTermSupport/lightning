@@ -59,6 +59,7 @@ class RustTimelineIngestTest : public QObject
 
 private Q_SLOTS:
     void parsesEventItem();
+    void parsesEffectiveReplacementId();
     void aWhitespaceOnlyDisplayNameIsNoName();
     void parsesFormattedBody();
     void readsThePushVerdictOnlyFromARealBoolean();
@@ -162,6 +163,30 @@ QJsonObject threadRootItem(const QString &eventId, int replyCount,
     item.insert(QStringLiteral("thread_latest_sender"), sender);
     return item;
 }
+}
+
+void RustTimelineIngestTest::parsesEffectiveReplacementId()
+{
+    QJsonObject row = itemJson(QStringLiteral("uid-edit"),
+                               QStringLiteral("$same"), QStringLiteral("same"));
+    row.insert(QStringLiteral("msgtype"), QStringLiteral("audio"));
+    row.insert(QStringLiteral("edited"), true);
+    row.insert(QStringLiteral("media_filename"), QStringLiteral("track.ogg"));
+    row.insert(QStringLiteral("media_mimetype"), QStringLiteral("audio/ogg"));
+    row.insert(QStringLiteral("media_key"), QStringLiteral("$same"));
+    row.insert(QStringLiteral("media_source_available"), true);
+    row.insert(QStringLiteral("media_duration_ms"), 0.0);
+    row.insert(QStringLiteral("replacement_event_id"), QStringLiteral("$edit1"));
+    const TimelineEvent first = eventFromItemJson(row, kRoom);
+    QCOMPARE(first.replacementEventId, QStringLiteral("$edit1"));
+    QCOMPARE(first.mediaKey, QStringLiteral("$same"));
+
+    row.insert(QStringLiteral("replacement_event_id"), QStringLiteral("$edit2"));
+    const TimelineEvent second = eventFromItemJson(row, kRoom);
+    QCOMPARE(second.replacementEventId, QStringLiteral("$edit2"));
+    QCOMPARE(second.mediaKey, QStringLiteral("$same"));
+    QCOMPARE(second.mediaMimetype, first.mediaMimetype);
+    QVERIFY(first.replacementEventId != second.replacementEventId);
 }
 
 void RustTimelineIngestTest::aWhitespaceOnlyDisplayNameIsNoName()

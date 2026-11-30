@@ -259,6 +259,8 @@ TimelineEvent eventFromItemJson(const QJsonObject &item, const QString &roomId)
     e.cardKind = item.value(QStringLiteral("card_kind")).toString();
 
     e.edited = item.value(QStringLiteral("edited")).toBool(false);
+    e.replacementEventId =
+        item.value(QStringLiteral("replacement_event_id")).toString();
     e.redacted = item.value(QStringLiteral("redacted")).toBool(false);
     e.isEncrypted = item.value(QStringLiteral("is_encrypted")).toBool(false);
     e.isDecrypted = item.value(QStringLiteral("is_decrypted")).toBool(false);

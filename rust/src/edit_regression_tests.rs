@@ -1269,6 +1269,41 @@ async fn a_file_swap_edit_gives_the_row_a_media_key_naming_the_new_file() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn successive_edits_report_their_effective_replacement_id() {
+    let server = MatrixMockServer::new().await;
+    let client = server.client_builder().build().await;
+    client.event_cache().subscribe().unwrap();
+    let original = json!({"type":"m.room.message", "event_id":"$same", "sender":SENDER,
+        "origin_server_ts":1000, "content":{"msgtype":"m.image",
+        "body":"same.png", "url":"mxc://localhost/same"}});
+    let edit = |id: &str, ts: u64| {
+        json!({"type":"m.room.message", "event_id":id, "sender":SENDER,
+            "origin_server_ts":ts, "content":{"msgtype":"m.image",
+            "body":"* same.png", "url":"mxc://localhost/same",
+            "m.new_content":{"msgtype":"m.image", "body":"same.png",
+                "url":"mxc://localhost/same"},
+            "m.relates_to":{"rel_type":"m.replace", "event_id":"$same"}}})
+    };
+    sync(&client, vec![original], "1").await;
+    let timeline = build(&client).await;
+    let original_row = wait_body(&timeline, "$same", "same.png").await;
+    assert!(
+        original_row.get("replacement_event_id").is_none(),
+        "an unedited row has no replacement: {original_row}"
+    );
+
+    for (id, ts, pos) in [("$edit1", 1500, "2"), ("$edit2", 2000, "3")] {
+        sync(&client, vec![edit(id, ts)], pos).await;
+        let row = wait_body(&timeline, "$same", "same.png").await;
+        assert_eq!(row["media_key"], "$same", "media changed: {row}");
+        assert_eq!(
+            row["replacement_event_id"], id,
+            "the row names the newest effective replacement: {row}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_edit_uses_the_timeline_that_holds_the_event() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
