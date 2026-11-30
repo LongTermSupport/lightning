@@ -537,6 +537,7 @@ pub(crate) fn user_clients(
                             && own_device.as_ref().map(|id| id.as_str())
                                 == Some(d.device_id().as_str()),
                         "verified": d.is_verified(),
+                        "locally_trusted": d.is_locally_trusted(),
                         "cross_signed": d.is_cross_signed_by_owner(),
                         "verified_with_cross_signing":
                             d.is_verified_with_cross_signing(),
@@ -801,8 +802,38 @@ mod tests {
             .expect("the current device is listed");
         assert_eq!(current["known"], true);
         assert_eq!(current["verified"], true, "this device is locally trusted");
+        assert_eq!(current["locally_trusted"], true);
         assert_eq!(current["cross_signed"], false, "no cross-signing here");
         assert_eq!(current["verified_with_cross_signing"], false);
+    }
+
+    #[test]
+    fn local_trust_is_separate_from_cross_signing_and_overall_verification() {
+        let (bridge, server) = bridge_and_server();
+        let client = client_of(&bridge);
+        bridge.runtime.block_on(add_own_device(&client, true));
+        bridge
+            .runtime
+            .block_on(add_own_device_signed_by_an_unverified_identity(&client));
+        let own = client.user_id().expect("logged in").to_owned().to_string();
+        let event = request_clients(&bridge, &own);
+        drop(server);
+        drop(bridge);
+
+        let local = device(&event, "OTHERDEVICE");
+        let signed = device(&event, "SIGNEDDEVICE");
+        assert_eq!(local["is_current"], false);
+        assert_eq!(signed["is_current"], false);
+        // Same SDK cross-signing verdict; the local-trust fact is independent.
+        assert_eq!(local["verified_with_cross_signing"], false);
+        assert_eq!(signed["verified_with_cross_signing"], false);
+        assert_eq!(local["locally_trusted"], true);
+        assert_eq!(signed["locally_trusted"], false);
+        // Overall verification follows local trust; owner signing stays apart.
+        assert_eq!(local["verified"], true);
+        assert_eq!(signed["verified"], false);
+        assert_eq!(local["cross_signed"], false);
+        assert_eq!(signed["cross_signed"], true);
     }
 
     #[test]

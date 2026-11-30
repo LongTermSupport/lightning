@@ -13790,21 +13790,32 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
     }
 
     if (type == QLatin1String("user_clients")) {
+        // A trust key absent from the payload stays absent here too: an old
+        // or partial event must not read as "not trusted".
+        const auto putPresentBool = [](const QJsonObject &source,
+                                       const char *jsonKey, const char *mapKey,
+                                       QVariantMap &target) {
+            const QString key = QString::fromLatin1(jsonKey);
+            if (!source.contains(key))
+                return;
+            const QJsonValue value = source.value(key);
+            if (value.isBool())
+                target.insert(QString::fromLatin1(mapKey), value.toBool());
+        };
         QVariantList devices;
         for (const QJsonValue &v : event.value(QStringLiteral("devices")).toArray()) {
             const QJsonObject d = v.toObject();
-            devices.append(QVariantMap{
+            QVariantMap entry{
                 {QStringLiteral("deviceId"), d.value(QStringLiteral("device_id")).toString()},
-                {QStringLiteral("name"), d.value(QStringLiteral("name")).toString()},
-                {QStringLiteral("known"), d.value(QStringLiteral("known")).toBool(false)},
-                {QStringLiteral("isCurrent"),
-                 d.value(QStringLiteral("is_current")).toBool(false)},
-                {QStringLiteral("verified"),
-                 d.value(QStringLiteral("verified")).toBool(false)},
-                {QStringLiteral("crossSigned"),
-                 d.value(QStringLiteral("cross_signed")).toBool(false)},
-                {QStringLiteral("verifiedWithCrossSigning"),
-                 d.value(QStringLiteral("verified_with_cross_signing")).toBool(false)}});
+                {QStringLiteral("name"), d.value(QStringLiteral("name")).toString()}};
+            putPresentBool(d, "known", "known", entry);
+            putPresentBool(d, "is_current", "isCurrent", entry);
+            putPresentBool(d, "verified", "verified", entry);
+            putPresentBool(d, "locally_trusted", "locallyTrusted", entry);
+            putPresentBool(d, "cross_signed", "crossSigned", entry);
+            putPresentBool(d, "verified_with_cross_signing",
+                           "verifiedWithCrossSigning", entry);
+            devices.append(entry);
         }
         const QJsonObject identityJson =
             event.value(QStringLiteral("identity")).toObject();
@@ -13814,15 +13825,11 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
         // A missing identity stays unknown: the trust keys exist only when
         // the SDK actually returned one.
         if (identityKnown) {
-            identity.insert(QStringLiteral("verified"),
-                            identityJson.value(QStringLiteral("verified")).toBool(false));
-            identity.insert(
-                QStringLiteral("previouslyVerified"),
-                identityJson.value(QStringLiteral("previously_verified")).toBool(false));
-            identity.insert(
-                QStringLiteral("verificationViolation"),
-                identityJson.value(QStringLiteral("verification_violation"))
-                    .toBool(false));
+            putPresentBool(identityJson, "verified", "verified", identity);
+            putPresentBool(identityJson, "previously_verified",
+                           "previouslyVerified", identity);
+            putPresentBool(identityJson, "verification_violation",
+                           "verificationViolation", identity);
         }
         Q_EMIT userClientsListed(
             opId(), QVariantMap{

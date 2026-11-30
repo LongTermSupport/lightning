@@ -231,7 +231,26 @@ private Q_SLOTS:
                            { QStringLiteral("previouslyVerified"), false },
                            { QStringLiteral("verificationViolation"), false },
                        } },
-                     { QStringLiteral("devices"), QVariantList{} },
+                     { QStringLiteral("devices"), QVariantList{
+                           QVariantMap{
+                               { QStringLiteral("deviceId"), QStringLiteral("LOCALONLY") },
+                               { QStringLiteral("name"), QStringLiteral("Phone") },
+                               { QStringLiteral("verified"), true },
+                               { QStringLiteral("locallyTrusted"), true },
+                               { QStringLiteral("crossSigned"), false },
+                               { QStringLiteral("verifiedWithCrossSigning"), false },
+                               { QStringLiteral("isCurrent"), false },
+                           },
+                           QVariantMap{
+                               { QStringLiteral("deviceId"), QStringLiteral("SIGNEDONLY") },
+                               { QStringLiteral("name"), QStringLiteral("Laptop") },
+                               { QStringLiteral("verified"), false },
+                               { QStringLiteral("locallyTrusted"), false },
+                               { QStringLiteral("crossSigned"), true },
+                               { QStringLiteral("verifiedWithCrossSigning"), false },
+                               { QStringLiteral("isCurrent"), false },
+                           },
+                       } },
                  });
 
         const QVariantMap row = about.userClients(user);
@@ -248,6 +267,26 @@ private Q_SLOTS:
         QCOMPARE(identity.value(QStringLiteral("verified")).toBool(), true);
         QCOMPARE(identity.value(QStringLiteral("verificationViolation")).toBool(),
                  false);
+
+        const QVariantList devices =
+            row.value(QStringLiteral("devices")).toList();
+        QCOMPARE(devices.size(), 2);
+        QHash<QString, QVariantMap> byId;
+        for (const QVariant &v : devices)
+            byId.insert(v.toMap().value(QStringLiteral("deviceId")).toString(),
+                        v.toMap());
+        const QVariantMap localOnly = byId.value(QStringLiteral("LOCALONLY"));
+        const QVariantMap signedOnly = byId.value(QStringLiteral("SIGNEDONLY"));
+        QCOMPARE(localOnly.value(QStringLiteral("verifiedWithCrossSigning")).toBool(),
+                 false);
+        QCOMPARE(signedOnly.value(QStringLiteral("verifiedWithCrossSigning")).toBool(),
+                 false);
+        QCOMPARE(localOnly.value(QStringLiteral("locallyTrusted")).toBool(), true);
+        QCOMPARE(signedOnly.value(QStringLiteral("locallyTrusted")).toBool(), false);
+        QCOMPARE(localOnly.value(QStringLiteral("verified")).toBool(), true);
+        QCOMPARE(signedOnly.value(QStringLiteral("verified")).toBool(), false);
+        QCOMPARE(localOnly.value(QStringLiteral("crossSigned")).toBool(), false);
+        QCOMPARE(signedOnly.value(QStringLiteral("crossSigned")).toBool(), true);
     }
 
     void aFailedHomeserverAnswerSaysWhy()
