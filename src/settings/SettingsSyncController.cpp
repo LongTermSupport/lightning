@@ -265,6 +265,7 @@ void SettingsSyncController::resetForAccount()
     m_afterSwitch = AfterSwitch::None;
     m_removal = Removal::None;
     m_removalAttempts = 0;
+    m_recovery = Recovery::None;
     m_rereadWanted = false;
     m_started = false;
     m_enabled = false;
@@ -298,6 +299,8 @@ void SettingsSyncController::loadState()
     m_lastSyncedMs = m_store.value(base + QStringLiteral("lastSyncedMs"), 0).toLongLong();
     if (m_store.value(QStringLiteral("settingsSyncRemoval/") + m_userKey, false).toBool())
         m_removal = Removal::Pending;
+    if (m_store.value(QStringLiteral("settingsSyncStaleRecovery/") + m_userKey, false).toBool())
+        m_recovery = Recovery::StaleWrite;
 }
 
 QString SettingsSyncController::removal() const
@@ -323,6 +326,18 @@ void SettingsSyncController::setRemoval(Removal removal)
         m_store.remove(key);
 }
 
+void SettingsSyncController::setStaleRecovery(bool pending)
+{
+    m_recovery = pending ? Recovery::StaleWrite : Recovery::None;
+    if (m_userKey.isEmpty())
+        return;
+    const QString key = QStringLiteral("settingsSyncStaleRecovery/") + m_userKey;
+    if (pending)
+        m_store.setValue(key, true);
+    else
+        m_store.remove(key);
+}
+
 // Waits for the read or write already in flight, so a blob it carries cannot
 // land after the removal was confirmed.
 void SettingsSyncController::tryRemove()
@@ -331,6 +346,20 @@ void SettingsSyncController::tryRemove()
         return;
     ++m_removalAttempts;
     sendSwitch(false, AfterSwitch::Clear);
+}
+
+// Asks Rust to re-read the switch and empty the blob only while it is off.
+// It never writes the switch: consent belongs to the user, not this cleanup.
+void SettingsSyncController::requestStaleRecovery()
+{
+    if (!supported() || m_recovery == Recovery::None
+        || m_readOp != 0 || m_writeOp != 0 || m_switchOp != 0)
+        return;
+    m_afterSwitch = AfterSwitch::None;
+    m_switchGen = m_gen;
+    m_switchOp = ++m_nextOp;
+    Q_EMIT changed();
+    m_client->writeSyncedSettings(2, QStringLiteral("{}"), m_switchOp);
 }
 
 void SettingsSyncController::persistState()
@@ -371,7 +400,9 @@ void SettingsSyncController::startSync()
         return;
     m_started = true;
     m_absorbLocal = true;
-    if (m_removal == Removal::Pending)
+    if (m_recovery != Recovery::None)
+        requestStaleRecovery();
+    else if (m_removal == Removal::Pending)
         tryRemove();
     else
         requestRead();
@@ -405,6 +436,10 @@ void SettingsSyncController::retry()
 {
     m_error.clear();
     Q_EMIT changed();
+    if (m_recovery != Recovery::None) {
+        requestStaleRecovery();
+        return;
+    }
     if (m_removal == Removal::Pending) {
         tryRemove();
         return;
@@ -486,6 +521,8 @@ void SettingsSyncController::onRead(quint64 opId, bool ok, const QString &catego
         Q_EMIT changed();
         return;
     }
+    if (m_recovery != Recovery::None)
+        setStaleRecovery(false);
 
     ParsedBlob server;
     if (blobState == QLatin1String("absent")) {
@@ -638,8 +675,9 @@ void SettingsSyncController::onWritten(quint64 opId, int kind, bool ok, const QS
                 return;
             }
             if (category == QLatin1String("sync_disabled_after_write")) {
-                // The switch went off after our PUT and the clear could not be
-                // verified: report a removal so it is retried, never assumed.
+                // Our PUT may have landed after another device turned sync off.
+                // This is not a user removal: never write the switch, only ask
+                // Rust to verify it and clear the blob while it is off.
                 m_enabled = false;
                 m_switchKnown = true;
                 m_hasBaseline = false;
@@ -648,10 +686,9 @@ void SettingsSyncController::onWritten(quint64 opId, int kind, bool ok, const QS
                 m_conflicts.clear();
                 m_conflictDetails.clear();
                 persistState();
-                m_removalAttempts = 0;
-                setRemoval(Removal::Pending);
+                setStaleRecovery(true);
                 Q_EMIT changed();
-                tryRemove();
+                requestStaleRecovery();
                 return;
             }
             failWith(category);
@@ -673,6 +710,26 @@ void SettingsSyncController::onWritten(quint64 opId, int kind, bool ok, const QS
         return;
     if (!ok) {
         m_afterSwitch = AfterSwitch::None;
+        if (m_recovery != Recovery::None) {
+            if (category == QLatin1String("sync_on")) {
+                // Another device turned sync back on; the stale cleanup is no
+                // longer wanted and must not clear the account's new upload.
+                setStaleRecovery(false);
+                m_enabled = true;
+                m_switchKnown = true;
+                m_hasBaseline = false;
+                m_state = State();
+                m_conflicts.clear();
+                m_conflictDetails.clear();
+                m_error.clear();
+                persistState();
+                Q_EMIT changed();
+                requestRead();
+                return;
+            }
+            failWith(category);
+            return;
+        }
         if (m_removal == Removal::Pending && m_removalAttempts >= kMaxRemovalAttempts)
             setRemoval(Removal::Failed);
         failWith(category);
@@ -680,6 +737,12 @@ void SettingsSyncController::onWritten(quint64 opId, int kind, bool ok, const QS
     }
     if (kind == 2) {
         m_afterSwitch = AfterSwitch::None;
+        if (m_recovery != Recovery::None) {
+            setStaleRecovery(false);
+            m_error.clear();
+            Q_EMIT changed();
+            return;
+        }
         if (m_removal == Removal::Pending)
             setRemoval(Removal::Confirmed);
         m_error.clear();
@@ -724,6 +787,7 @@ void SettingsSyncController::setSyncEnabled(bool on)
     if (on == m_enabled)
         return;
     setRemoval(Removal::None);
+    setStaleRecovery(false);
     sendSwitch(on, AfterSwitch::Enable);
 }
 
@@ -731,6 +795,7 @@ void SettingsSyncController::removeFromServer()
 {
     if (!supported() || m_switchOp != 0 || m_removal == Removal::Pending)
         return;
+    setStaleRecovery(false);
     m_removalAttempts = 0;
     setRemoval(Removal::Pending);
     Q_EMIT changed();

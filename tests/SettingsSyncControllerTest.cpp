@@ -426,7 +426,7 @@ private Q_SLOTS:
         QCOMPARE(removalOf(r.sync), QString());
     }
 
-    void aStalePutAfterTurnOffIsClearedAndOnlyThenReportedRemoved()
+    void aStalePutAfterTurnOffIsClearedWithoutTouchingConsent()
     {
         Rig r;
         r.settleOn({ { "textScale", 130 } });
@@ -437,13 +437,46 @@ private Q_SLOTS:
 
         r.answerWrite(false, QStringLiteral("sync_disabled_after_write"));
         QVERIFY(!r.sync.enabled());
-        QCOMPARE(removalOf(r.sync), QStringLiteral("pending"));
-        QCOMPARE(r.client.writesOf(1).size(), 1);
-        r.answerWrite();
+        QVERIFY(r.sync.recovering());
+        QCOMPARE(removalOf(r.sync), QString());
+        QVERIFY(r.client.writesOf(1).isEmpty());
         QCOMPARE(r.client.writesOf(2).size(), 1);
-        QCOMPARE(removalOf(r.sync), QStringLiteral("pending"));
         r.answerWrite();
-        QCOMPARE(removalOf(r.sync), QStringLiteral("confirmed"));
+        QVERIFY(!r.sync.recovering());
+        QCOMPARE(removalOf(r.sync), QString());
+        QVERIFY(r.client.writesOf(1).isEmpty());
+    }
+
+    void aStaleCleanupAfterReEnableNeverClearsTheNewUpload()
+    {
+        Rig r;
+        r.settleOn({ { "textScale", 130 } });
+        r.settings.setReducedMotion(true);
+        QTRY_VERIFY(r.client.reads.size() >= 2);
+        r.answerRead("present", blobOf({ { "textScale", 130 } }, kT0 - 5000), 1);
+        QCOMPARE(r.client.writesOf(0).size(), 1);
+
+        r.answerWrite(false, QStringLiteral("sync_disabled_after_write"));
+        QVERIFY(r.sync.recovering());
+        QCOMPARE(r.client.writesOf(2).size(), 1);
+        QVERIFY(r.client.writesOf(1).isEmpty());
+        QCOMPARE(removalOf(r.sync), QString());
+
+        // Another device turns sync back on and uploads before the stale
+        // cleanup's verification answer lands. Rust answers without clearing.
+        r.answerWrite(false, QStringLiteral("sync_on"));
+        QVERIFY(!r.sync.recovering());
+        QVERIFY(r.sync.enabled());
+        QCOMPARE(r.client.writesOf(2).size(), 1);
+        QVERIFY(r.client.writesOf(1).isEmpty());
+        QCOMPARE(removalOf(r.sync), QString());
+
+        // Sync resumes from a read and still never issues a clear.
+        const int reads = r.client.reads.size();
+        QTRY_VERIFY(r.client.reads.size() > reads);
+        r.answerRead("present", blobOf({ { "textScale", 140 } }, kT0 + 10000), 1);
+        QCOMPARE(r.client.writesOf(2).size(), 1);
+        QCOMPARE(removalOf(r.sync), QString());
     }
 
     void disablingKeepsLocalSettingsAndRemovingClearsTheServer()

@@ -30,6 +30,9 @@ class SettingsSyncController : public QObject
     Q_PROPERTY(QVariantList conflictDetails READ conflictDetails NOTIFY changed)
     // "" until "Turn off and remove" is used, then "pending", "confirmed" or "failed".
     Q_PROPERTY(QString removal READ removal NOTIFY changed)
+    // A stale blob write is being verified and cleared; this never touches the
+    // account switch and is not an explicit removal.
+    Q_PROPERTY(bool recovering READ recovering NOTIFY changed)
 
 public:
     explicit SettingsSyncController(QObject *parent = nullptr);
@@ -49,6 +52,7 @@ public:
     QStringList conflicts() const { return m_conflicts; }
     QVariantList conflictDetails() const { return m_conflictDetails; }
     QString removal() const;
+    bool recovering() const { return m_recovery != Recovery::None; }
 
     Q_INVOKABLE void setSyncEnabled(bool on);
     Q_INVOKABLE void chooseAdoptServer();
@@ -86,6 +90,7 @@ private:
     enum class Force { None, Adopt, Upload };
     enum class AfterSwitch { None, Enable, Clear };
     enum class Removal { None, Pending, Confirmed, Failed };
+    enum class Recovery { None, StaleWrite };
 
     void connectSettings();
     void requestRead(Force force = Force::None);
@@ -94,6 +99,8 @@ private:
     void failWith(const QString &category);
     void tryRemove();
     void setRemoval(Removal removal);
+    void requestStaleRecovery();
+    void setStaleRecovery(bool pending);
     void resetForAccount();
     void loadState();
     void persistState();
@@ -138,6 +145,7 @@ private:
     bool m_switchTarget = false;
     Removal m_removal = Removal::None;
     int m_removalAttempts = 0;
+    Recovery m_recovery = Recovery::None;
     bool m_rereadWanted = false;
     settingsport::State m_afterWrite;
     bool m_afterWriteBaseline = false;
