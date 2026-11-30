@@ -1065,7 +1065,6 @@ private Q_SLOTS:
             widget(QStringLiteral("w1"),
                    QStringLiteral("https://element.example/widgets/jitsi.html"
                                   "#conferenceId=room"),
-                   QStringLiteral("Element call"),
                    QStringLiteral("jitsi_wrapper_unsupported")),
         };
         QVERIFY(reload(model, 1, QStringLiteral("w1")));
