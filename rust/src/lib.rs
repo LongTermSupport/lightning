@@ -5143,6 +5143,70 @@ pub unsafe extern "C" fn mx_rust_request_missing_secrets(
     })
 }
 
+// One import may own a bridge. A later request is refused without touching the
+// active import's start/terminal, staging or processwide permit.
+fn spawn_room_key_import<T, E, F, Fut, D>(
+    bridge: &RustClient,
+    file_path: PathBuf,
+    lifecycle: u64,
+    still_current: impl Fn() -> bool + Send + 'static,
+    consume: F,
+    on_done: D,
+) -> bool
+where
+    T: Send + 'static,
+    E: Send + 'static,
+    F: FnOnce(PathBuf) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = Result<T, E>> + Send,
+    D: FnOnce(Result<keyimport::ImportOutcome<T, E>, keyimport::ImportError>)
+        + Send
+        + 'static,
+{
+    let events = Arc::clone(&bridge.events);
+    if bridge
+        .import_active
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        enqueue(&events, json!({
+            "type": "room_key_import_refused",
+            "category": "already_running",
+            "message": "A room-key import is already in progress.",
+            "lifecycle": lifecycle,
+        }));
+        return false;
+    }
+    let Some(permit) = keyimport::try_acquire_import_permit() else {
+        bridge.import_active.store(false, Ordering::SeqCst);
+        enqueue(&events, json!({
+            "type": "room_key_import_refused",
+            "category": "already_running",
+            "message": "A room-key import is already in progress.",
+            "lifecycle": lifecycle,
+        }));
+        return false;
+    };
+    enqueue(&events, json!({
+        "type": "room_key_import_started",
+        "lifecycle": lifecycle,
+    }));
+    let import_flag = Arc::clone(&bridge.import_active);
+    let handle = keyimport::spawn_import_owner(
+        file_path,
+        permit,
+        still_current,
+        consume,
+        move |result| {
+            on_done(result);
+            import_flag.store(false, Ordering::SeqCst);
+        },
+    );
+    if let Ok(mut guard) = bridge.import_task.lock() {
+        *guard = Some(handle);
+    }
+    true
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn mx_rust_import_room_keys(
     ptr: *mut c_void,
@@ -5163,39 +5227,14 @@ pub unsafe extern "C" fn mx_rust_import_room_keys(
             return Ok("error: The selected file path is empty.".to_owned());
         }
 
-        if bridge
-            .import_active
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
-            let events = Arc::clone(&bridge.events);
-            enqueue(&events, json!({
-                "type": "room_key_import_failed",
-                "category": "already_running",
-                "message": "A room-key import is already in progress.",
-            }));
-            return Ok(String::new());
-        }
-
-        let Some(permit) = keyimport::try_acquire_import_permit() else {
-            bridge.import_active.store(false, Ordering::SeqCst);
-            let events = Arc::clone(&bridge.events);
-            enqueue(&events, json!({
-                "type": "room_key_import_failed",
-                "category": "already_running",
-                "message": "A room-key import is already in progress.",
-            }));
-            return Ok(String::new());
-        };
-
         let events = Arc::clone(&bridge.events);
-        let import_flag = Arc::clone(&bridge.import_active);
         let registry = Arc::clone(&bridge.timelines);
         let lifecycle = registry.lifecycle();
         let current_registry = Arc::clone(&registry);
-        let handle = keyimport::spawn_import_owner(
+        spawn_room_key_import(
+            bridge,
             PathBuf::from(file_path),
-            permit,
+            lifecycle,
             move || current_registry.lifecycle_current(lifecycle),
             move |snapshot| async move {
                 client
@@ -5267,12 +5306,8 @@ pub unsafe extern "C" fn mx_rust_import_room_keys(
                         }));
                     }
                 }
-                import_flag.store(false, Ordering::SeqCst);
             },
         );
-        if let Ok(mut guard) = bridge.import_task.lock() {
-            *guard = Some(handle);
-        }
         Ok(String::new())
     })
 }
@@ -23077,5 +23112,278 @@ mod keyimport_ffi_tests {
         if let Some(client) = client {
             bridge.runtime.block_on(async move { drop(client) });
         }
+    }
+
+    fn import_events(bridge: &RustClient) -> Vec<serde_json::Value> {
+        bridge
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+            .filter(|value: &serde_json::Value| {
+                value["type"]
+                    .as_str()
+                    .is_some_and(|kind| kind.starts_with("room_key_import_"))
+            })
+            .collect()
+    }
+
+    fn wait_for_terminal(bridge: &RustClient) -> Option<serde_json::Value> {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        bridge.runtime.block_on(async {
+            loop {
+                if let Some(value) = import_events(bridge).into_iter().find(|value| {
+                    value["type"] == "room_key_import_done"
+                        || value["type"] == "room_key_import_failed"
+                }) {
+                    return Some(value);
+                }
+                if Instant::now() >= deadline {
+                    return None;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+    }
+
+    fn dispatch_import(bridge: &RustClient, file: &Path) {
+        let path = CString::new(file.to_string_lossy().as_bytes()).unwrap();
+        let passphrase = CString::new("not the export passphrase").unwrap();
+        let ptr = bridge as *const RustClient as *mut c_void;
+        let returned = unsafe {
+            mx_rust_import_room_keys(ptr, path.as_ptr(), passphrase.as_ptr())
+        };
+        assert!(!returned.is_null(), "dispatch must return a string");
+        assert_eq!(
+            unsafe { CStr::from_ptr(returned) }.to_str().unwrap(),
+            "",
+            "dispatch must not fail synchronously"
+        );
+        unsafe { mx_rust_free_cstring(returned) };
+    }
+
+    fn drop_client(bridge: &RustClient) {
+        let client = bridge.client.lock().unwrap().take();
+        if let Some(client) = client {
+            bridge.runtime.block_on(async move { drop(client) });
+        }
+    }
+
+    #[test]
+    fn an_accepted_import_announces_start_before_its_only_terminal() {
+        let _lock = IMPORT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let scratch = Scratch::new("start");
+        let bridge = RustClient::new(scratch.0.join("bridge")).expect("bridge");
+        let client = bridge.runtime.block_on(client_on_store(
+            &scratch.0.join("store"),
+            "START",
+        ));
+        *bridge.client.lock().unwrap() = Some(client);
+        let file = scratch.0.join("keys.txt");
+        std::fs::write(&file, export_with_rounds(500_000)).unwrap();
+
+        dispatch_import(&bridge, &file);
+
+        let terminal = wait_for_terminal(&bridge).expect("an import must settle");
+        let events = import_events(&bridge);
+        let started: Vec<_> = events
+            .iter()
+            .filter(|value| value["type"] == "room_key_import_started")
+            .collect();
+        assert_eq!(
+            started.len(),
+            1,
+            "an accepted import must announce exactly one start: {events:?}"
+        );
+        assert_eq!(
+            events.first().unwrap()["type"],
+            "room_key_import_started",
+            "start must precede the terminal: {events:?}"
+        );
+        let terminals: Vec<_> = events
+            .iter()
+            .filter(|value| {
+                value["type"] == "room_key_import_done"
+                    || value["type"] == "room_key_import_failed"
+            })
+            .collect();
+        assert_eq!(terminals.len(), 1, "exactly one settlement: {events:?}");
+        assert_eq!(terminals[0]["type"], terminal["type"]);
+        assert_eq!(events.last().unwrap()["type"], terminal["type"]);
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while bridge.import_active.load(Ordering::SeqCst)
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let released = keyimport::try_acquire_import_permit()
+            .expect("a settled import must release the process permit");
+        released.release();
+        drop_client(&bridge);
+    }
+
+    #[test]
+    fn a_competing_request_is_refused_without_settling_the_active_import() {
+        let _lock = IMPORT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let scratch = Scratch::new("refused");
+        let bridge = RustClient::new(scratch.0.join("bridge")).expect("bridge");
+        let client = bridge.runtime.block_on(client_on_store(
+            &scratch.0.join("store"),
+            "REFUSED",
+        ));
+        *bridge.client.lock().unwrap() = Some(client);
+        let file = scratch.0.join("keys.txt");
+        std::fs::write(&file, export_with_rounds(500_000)).unwrap();
+
+        bridge.import_active.store(true, Ordering::SeqCst);
+        dispatch_import(&bridge, &file);
+        let events = import_events(&bridge);
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0]["type"], "room_key_import_refused", "{events:?}");
+        assert_eq!(events[0]["category"], "already_running");
+        assert!(
+            bridge.import_active.load(Ordering::SeqCst),
+            "refusing a competing request must not end the owning import"
+        );
+
+        bridge.import_active.store(false, Ordering::SeqCst);
+        let held = keyimport::try_acquire_import_permit().expect("permit");
+        dispatch_import(&bridge, &file);
+        let events = import_events(&bridge);
+        assert_eq!(events.len(), 2, "{events:?}");
+        assert_eq!(events[1]["type"], "room_key_import_refused", "{events:?}");
+        assert!(!bridge.import_active.load(Ordering::SeqCst));
+        assert!(
+            keyimport::try_acquire_import_permit().is_none(),
+            "a refusal must not free the permit owned by another import"
+        );
+        assert!(
+            !events.iter().any(|value| {
+                value["type"] == "room_key_import_started"
+                    || value["type"] == "room_key_import_failed"
+                    || value["type"] == "room_key_import_done"
+            }),
+            "a refusal is not a start or a terminal: {events:?}"
+        );
+        held.release();
+        drop_client(&bridge);
+    }
+
+    #[test]
+    fn a_held_worker_keeps_staging_and_permit_until_its_single_settlement() {
+        use std::sync::atomic::AtomicUsize;
+
+        let _lock = IMPORT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let scratch = Scratch::new("held");
+        let bridge = RustClient::new(scratch.0.join("bridge")).expect("bridge");
+        let file = scratch.0.join("keys.txt");
+        std::fs::write(&file, export_with_rounds(500_000)).unwrap();
+
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel::<PathBuf>();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let terminals = Arc::new(AtomicUsize::new(0));
+        let terminals_in = Arc::clone(&terminals);
+        let events_for_done = Arc::clone(&bridge.events);
+        let accepted = spawn_room_key_import(
+            &bridge,
+            file.clone(),
+            7,
+            || true,
+            move |snapshot| async move {
+                let staging = snapshot.parent().unwrap().to_path_buf();
+                let _ = started_tx.send(staging);
+                let _ = release_rx.await;
+                Ok::<(), ()>(())
+            },
+            move |outcome| {
+                assert!(matches!(
+                    outcome,
+                    Ok(keyimport::ImportOutcome::Settled(Ok(())))
+                ));
+                enqueue(&events_for_done, json!({
+                    "type": "room_key_import_done",
+                    "lifecycle": 7,
+                }));
+                terminals_in.fetch_add(1, Ordering::SeqCst);
+            },
+        );
+        assert!(accepted, "the first request must be admitted");
+
+        let staging = bridge
+            .runtime
+            .block_on(started_rx)
+            .expect("held worker started");
+        assert!(staging.exists());
+        let events = import_events(&bridge);
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0]["type"], "room_key_import_started");
+
+        let competing_terminals = Arc::new(AtomicUsize::new(0));
+        let competing_in = Arc::clone(&competing_terminals);
+        let refused = spawn_room_key_import(
+            &bridge,
+            file.clone(),
+            8,
+            || true,
+            move |_| async move { Ok::<(), ()>(()) },
+            move |_| {
+                competing_in.fetch_add(1, Ordering::SeqCst);
+            },
+        );
+        assert!(!refused, "a second request must be refused");
+        let events = import_events(&bridge);
+        assert_eq!(events.len(), 2, "{events:?}");
+        assert_eq!(events[1]["type"], "room_key_import_refused");
+        assert!(
+            staging.exists(),
+            "a refusal must not delete the owning import's staging"
+        );
+        assert!(
+            keyimport::try_acquire_import_permit().is_none(),
+            "a refusal must not free the owning import's permit"
+        );
+        assert_eq!(terminals.load(Ordering::SeqCst), 0);
+        assert_eq!(competing_terminals.load(Ordering::SeqCst), 0);
+
+        release_tx.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while (terminals.load(Ordering::SeqCst) == 0
+            || bridge.import_active.load(Ordering::SeqCst))
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            terminals.load(Ordering::SeqCst),
+            1,
+            "the held worker settles exactly once"
+        );
+        assert_eq!(
+            competing_terminals.load(Ordering::SeqCst),
+            0,
+            "the refused request has no terminal"
+        );
+        assert!(!staging.exists(), "cleanup follows the actual worker exit");
+        let released = keyimport::try_acquire_import_permit()
+            .expect("permit released after the worker exits");
+        released.release();
+        let events = import_events(&bridge);
+        assert_eq!(events.len(), 3, "{events:?}");
+        assert_eq!(events[2]["type"], "room_key_import_done");
+        assert_eq!(
+            events
+                .iter()
+                .filter(|value| value["type"] == "room_key_import_done")
+                .count(),
+            1
+        );
     }
 }

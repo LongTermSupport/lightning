@@ -5909,6 +5909,17 @@ if(BUILD_TESTING)
         set_tests_properties(e2ee-bridge PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+        # A refused room-key import is routed apart from the terminal of the
+        # import that already owns the bridge.
+        qt_add_executable(room-key-import-test
+            tests/RoomKeyImportTest.cpp
+        )
+        lightning_configure_qml_test(room-key-import-test)
+        target_include_directories(room-key-import-test PRIVATE src)
+        add_test(NAME room-key-import COMMAND room-key-import-test)
+        set_tests_properties(room-key-import PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
         qt_add_executable(offline-restore-state-test
             tests/OfflineRestoreStateTest.cpp
         )

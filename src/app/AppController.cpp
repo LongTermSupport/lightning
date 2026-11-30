@@ -3265,6 +3265,19 @@ true, ringSeconds, acceptOffered,
             Q_UNUSED(message);
             Q_EMIT roomKeyImportStateChanged();
         });
+        connect(rust, &RustSdkMatrixClient::roomKeyImportRefused,
+                this, [this](const QString &category, const QString &message) {
+            m_roomKeyImportMessage =
+                category == QLatin1String("already_running")
+                    ? tr("A room-key import is already in progress.")
+                    : message;
+            // A refusal is not the terminal of the import that holds the
+            // bridge or the processwide permit; keep that import's UI running.
+            if (!m_roomKeyImportRunning) {
+                m_roomKeyImportState = QStringLiteral("failed");
+            }
+            Q_EMIT roomKeyImportStateChanged();
+        });
 
         connect(rust, &RustSdkMatrixClient::localSessionResetRequired,
                 this, [this](const QString &reasonCode, const QString &userId,

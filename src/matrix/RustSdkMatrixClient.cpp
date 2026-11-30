@@ -7222,6 +7222,17 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
                 tr("Room-key import failed.")));
         return;
     }
+    if (type == QLatin1String("room_key_import_refused")) {
+        const QString category =
+            event.value(QStringLiteral("category")).toString(
+                QStringLiteral("already_running"));
+        qCInfo(lcRust) << "room key import refused category=" << category;
+        Q_EMIT roomKeyImportRefused(
+            category,
+            event.value(QStringLiteral("message")).toString(
+                tr("Room-key import failed.")));
+        return;
+    }
     if (type == QLatin1String("verification_sas_ready")) {
         QVariantList emojis;
         for (const auto &v : event.value(QStringLiteral("emojis")).toArray()) {

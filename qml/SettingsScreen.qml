@@ -10804,6 +10804,9 @@ Item {
                                             importPanel.running = true
                                             importPanel.statusText =
                                                 qsTr("Importing room keys…")
+                                            if (app.roomKeyImportLastMessage !== "")
+                                                importPanel.statusText += "\n"
+                                                    + app.roomKeyImportLastMessage
                                             importPanel.statusColor = AppTheme.stormTextMuted
                                         } else if (state === "done") {
                                             importPanel.running = false
