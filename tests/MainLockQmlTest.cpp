@@ -20,6 +20,7 @@
 #include "calls/CallMediaBackend.h"
 #include "matrix/CallSignal.h"
 #include "matrix/MockMatrixClient.h"
+#include "models/TimelineModel.h"
 #include "notifications/NotificationManager.h"
 #include "privacy/Handoff.h"
 
@@ -98,17 +99,6 @@ class MainLockQmlTest : public QObject
         for (QObject *child : m_window->findChildren<QObject *>()) {
             if (child->inherits("QQuickOverlay"))
                 return qobject_cast<QQuickItem *>(child);
-        }
-        return nullptr;
-    }
-    QQuickItem *visibleMessageText() const
-    {
-        for (QQuickItem *candidate : m_window->findChildren<QQuickItem *>()) {
-            const QString name = candidate->objectName();
-            if ((name == QLatin1String("messageBody")
-                 || name == QLatin1String("messageSegmentText"))
-                && candidate->isVisible() && candidate->width() > 0)
-                return candidate;
         }
         return nullptr;
     }
@@ -484,12 +474,67 @@ HandoffDialog { objectName: "lockHandoff" }
     {
         if (m_controller->appLock()->locked())
             unlockNow();
-        m_controller->openRoom(QStringLiteral("!general:mock.local"));
-        QTRY_COMPARE_WITH_TIMEOUT(m_controller->currentRoomId(),
-                                  QStringLiteral("!general:mock.local"), 3000);
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString room = QStringLiteral("!general:mock.local");
+        const QString eventId = QStringLiteral("$lock-message-copy");
+        m_controller->setCurrentRoomId(room);
+        TimelineEvent event;
+        event.eventId = eventId;
+        event.itemId = QStringLiteral("uid-lock-message-copy");
+        event.roomId = room;
+        event.sender = QStringLiteral("@alice:mock.local");
+        event.senderDisplayName = QStringLiteral("Alice");
+        event.body = QStringLiteral("private message for the lock copy test");
+        event.timestamp = QDateTime::currentDateTimeUtc().addSecs(-600);
+        event.type = TimelineEvent::TextMessage;
+        event.status = TimelineEvent::Sent;
+        mock->resetTimelineForTest(room, { event }, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !m_controller->timeline()->copyTextForEvent(eventId).isEmpty(),
+            3000);
+
+        auto *timeline = m_controller->timeline();
+        const auto roles = timeline->roleNames();
+        int eventRole = -1;
+        for (auto it = roles.cbegin(); it != roles.cend(); ++it) {
+            if (it.value() == QByteArrayLiteral("eventId"))
+                eventRole = it.key();
+        }
+        QVERIFY(eventRole >= 0);
+        QVariantMap row;
+        bool found = false;
+        for (int index = 0; index < timeline->rowCount() && !found; ++index) {
+            const QModelIndex modelIndex = timeline->index(index, 0);
+            if (timeline->data(modelIndex, eventRole).toString() != eventId)
+                continue;
+            for (auto it = roles.cbegin(); it != roles.cend(); ++it) {
+                row.insert(QString::fromUtf8(it.value()),
+                           timeline->data(modelIndex, it.key()));
+            }
+            found = true;
+        }
+        QVERIFY2(found, "the seeded event is not in the timeline model");
+
+        QQmlContext context(m_engine->rootContext());
+        context.setContextProperty(QStringLiteral("model"), row);
+        QQmlComponent component(m_engine);
+        component.setData(R"QML(
+import MatrixClient
+MessageDelegate {}
+)QML", QUrl());
+        QObject *delegate = component.create(&context);
+        QVERIFY2(delegate, qPrintable(component.errorString()));
+        auto *delegateItem = qobject_cast<QQuickItem *>(delegate);
+        QVERIFY(delegateItem);
+        delegateItem->setParentItem(overlay());
+        delegateItem->setWidth(600);
+        delegateItem->setHeight(200);
         QQuickItem *body = nullptr;
-        QTRY_VERIFY_WITH_TIMEOUT((body = visibleMessageText()) != nullptr,
-                                 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (body = delegate->findChild<QQuickItem *>(
+                 QStringLiteral("messageBody"))) != nullptr,
+            3000);
         QVERIFY(QMetaObject::invokeMethod(body, "forceActiveFocus"));
         QTRY_VERIFY_WITH_TIMEOUT(body->hasActiveFocus(), 3000);
         QVERIFY(QMetaObject::invokeMethod(body, "selectAll"));
@@ -506,17 +551,18 @@ HandoffDialog { objectName: "lockHandoff" }
         QVERIFY2(!clipboard->text().contains(messageText),
                  "a keyboard copy of a message was not cleared on lock");
         unlockNow();
+        delegate->deleteLater();
 
-        QQmlComponent component(m_engine);
-        component.setData(R"QML(
+        QQmlComponent cardComponent(m_engine);
+        cardComponent.setData(R"QML(
 import MatrixClient
 CrossSigningSetupCard {
     width: 520
     height: 640
 }
 )QML", QUrl());
-        QObject *card = component.create();
-        QVERIFY2(card, qPrintable(component.errorString()));
+        QObject *card = cardComponent.create();
+        QVERIFY2(card, qPrintable(cardComponent.errorString()));
         auto *cardItem = qobject_cast<QQuickItem *>(card);
         QVERIFY(cardItem);
         cardItem->setParentItem(overlay());
