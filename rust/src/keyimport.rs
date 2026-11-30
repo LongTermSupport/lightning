@@ -403,16 +403,19 @@ GYW19pdjg0qdXNk/eqZsQTsNWVo6A
         let path = scratch.0.join("big.txt");
         let file = std::fs::File::create(&path).unwrap();
         file.set_len(MAX_KEY_EXPORT_BYTES + 1).unwrap();
-        assert_eq!(
+        assert!(matches!(
             prepare_path(&path),
-            Err(ImportError::TooLarge(MAX_KEY_EXPORT_BYTES + 1))
-        );
+            Err(ImportError::TooLarge(size)) if size == MAX_KEY_EXPORT_BYTES + 1
+        ));
     }
 
     #[test]
     fn a_directory_is_not_a_readable_export() {
         let scratch = Scratch::new("dir");
-        assert_eq!(prepare_path(&scratch.0), Err(ImportError::NotRegularFile));
+        assert!(matches!(
+            prepare_path(&scratch.0),
+            Err(ImportError::NotRegularFile)
+        ));
     }
 
     #[cfg(unix)]
