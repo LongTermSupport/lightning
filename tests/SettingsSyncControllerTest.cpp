@@ -464,6 +464,7 @@ private Q_SLOTS:
 
         // Another device turns sync back on and uploads before the stale
         // cleanup's verification answer lands. Rust answers without clearing.
+        const int reads = r.client.reads.size();
         r.answerWrite(false, QStringLiteral("sync_on"));
         QVERIFY(!r.sync.property("recovering").toBool());
         QVERIFY(r.sync.enabled());
@@ -472,7 +473,6 @@ private Q_SLOTS:
         QCOMPARE(removalOf(r.sync), QString());
 
         // Sync resumes from a read and still never issues a clear.
-        const int reads = r.client.reads.size();
         QTRY_VERIFY(r.client.reads.size() > reads);
         r.answerRead("present", blobOf({ { "textScale", 140 } }, kT0 + 10000), 1);
         QCOMPARE(r.client.writesOf(2).size(), 1);
