@@ -437,12 +437,12 @@ private Q_SLOTS:
 
         r.answerWrite(false, QStringLiteral("sync_disabled_after_write"));
         QVERIFY(!r.sync.enabled());
-        QVERIFY(r.sync.recovering());
+        QVERIFY(r.sync.property("recovering").toBool());
         QCOMPARE(removalOf(r.sync), QString());
         QVERIFY(r.client.writesOf(1).isEmpty());
         QCOMPARE(r.client.writesOf(2).size(), 1);
         r.answerWrite();
-        QVERIFY(!r.sync.recovering());
+        QVERIFY(!r.sync.property("recovering").toBool());
         QCOMPARE(removalOf(r.sync), QString());
         QVERIFY(r.client.writesOf(1).isEmpty());
     }
@@ -457,7 +457,7 @@ private Q_SLOTS:
         QCOMPARE(r.client.writesOf(0).size(), 1);
 
         r.answerWrite(false, QStringLiteral("sync_disabled_after_write"));
-        QVERIFY(r.sync.recovering());
+        QVERIFY(r.sync.property("recovering").toBool());
         QCOMPARE(r.client.writesOf(2).size(), 1);
         QVERIFY(r.client.writesOf(1).isEmpty());
         QCOMPARE(removalOf(r.sync), QString());
@@ -465,7 +465,7 @@ private Q_SLOTS:
         // Another device turns sync back on and uploads before the stale
         // cleanup's verification answer lands. Rust answers without clearing.
         r.answerWrite(false, QStringLiteral("sync_on"));
-        QVERIFY(!r.sync.recovering());
+        QVERIFY(!r.sync.property("recovering").toBool());
         QVERIFY(r.sync.enabled());
         QCOMPARE(r.client.writesOf(2).size(), 1);
         QVERIFY(r.client.writesOf(1).isEmpty());
