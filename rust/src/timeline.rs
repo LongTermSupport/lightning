@@ -862,6 +862,22 @@ impl TimelineRegistry {
         guard.as_ref().map(|active| active.room_id.clone())
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_active_room_for_test(&self, room_id: &str) {
+        let mut guard = self
+            .active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = Some(ActiveTimeline {
+            room_id: room_id.to_owned(),
+            room_gen: 0,
+            timeline: None,
+            task: None,
+            pagination_busy: Arc::new(AtomicBool::new(false)),
+            reached_start: Arc::new(AtomicBool::new(false)),
+        });
+    }
+
     pub(crate) fn any_view_open(&self) -> bool {
         fn held<T>(slot: &Mutex<Option<T>>) -> bool {
             slot.lock().map_or(true, |guard| guard.is_some())

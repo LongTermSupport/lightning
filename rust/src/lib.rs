@@ -3505,6 +3505,31 @@ pub unsafe extern "C" fn mx_rust_probe_encrypted_send(
     })
 }
 
+/// The backend's verdict on a recovery attempt. Only a usable backup frees the
+/// account's exhausted attempt records.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum BackupRecoveryOutcome {
+    UsableBackup,
+    NoUsableBackup,
+    Failed,
+}
+
+/// A usable backup frees every exhausted room but fetches only the open one;
+/// every other outcome leaves the counters alone and downloads nothing.
+async fn apply_backup_recovery_outcome(
+    timelines: &Arc<timeline::TimelineRegistry>,
+    client: &Client,
+    outcome: BackupRecoveryOutcome,
+) {
+    if outcome != BackupRecoveryOutcome::UsableBackup {
+        return;
+    }
+    timelines.reset_backup_attempts();
+    if let Some(room_id) = timelines.active_room_id() {
+        timelines.download_backup_keys_for_room(client, &room_id).await;
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn mx_rust_recover_from_backup(
     ptr: *mut c_void,
@@ -3536,18 +3561,16 @@ pub unsafe extern "C" fn mx_rust_recover_from_backup(
                 Ok(_) => {
                     let backup_usable = encryption.backups().are_enabled().await;
                     let identity_held = own_session_cross_signed(&client).await;
-                    if backup_usable {
-                        // Every exhausted room may retry now, but only the open
-                        // one is fetched; the rest wait until they are opened.
-                        timelines.reset_backup_attempts();
-                        if let Some(room_id) = timelines.active_room_id() {
-                            timelines
-                                .download_backup_keys_for_room(
-                                    &client, &room_id,
-                                )
-                                .await;
-                        }
-                    }
+                    apply_backup_recovery_outcome(
+                        &timelines,
+                        &client,
+                        if backup_usable {
+                            BackupRecoveryOutcome::UsableBackup
+                        } else {
+                            BackupRecoveryOutcome::NoUsableBackup
+                        },
+                    )
+                    .await;
                     enqueue(
                         &events,
                         json!({
@@ -3561,6 +3584,10 @@ pub unsafe extern "C" fn mx_rust_recover_from_backup(
                 Err(err) => {
                     let category = recovery::classify_recover_error(&err);
                     let session_verified = own_session_cross_signed(&client).await;
+                    apply_backup_recovery_outcome(
+                        &timelines, &client, BackupRecoveryOutcome::Failed,
+                    )
+                    .await;
                     enqueue(
                         &events,
                         json!({
@@ -22196,7 +22223,9 @@ mod warm_room_expiry_tests {
 
 #[cfg(test)]
 mod utd_recovery_tests {
-    use super::encryption_settings;
+    use super::{
+        apply_backup_recovery_outcome, encryption_settings, BackupRecoveryOutcome,
+    };
     use crate::timeline::{BackupOutcome, TimelineRegistry};
     use matrix_sdk::encryption::BackupDownloadStrategy;
     use matrix_sdk::ruma::api::client::keys::get_keys;
@@ -22606,6 +22635,7 @@ mod utd_recovery_tests {
         let registry = std::sync::Arc::new(TimelineRegistry::new(events));
         let active = "!active:aaa.localhost";
         let other = "!other:bbb.localhost";
+        registry.set_active_room_for_test(active);
         let epoch = registry.backup_epoch();
         exhaust_backup_budget(&registry, epoch, active);
         exhaust_backup_budget(&registry, epoch, other);
@@ -22615,9 +22645,11 @@ mod utd_recovery_tests {
             "fixture: both rooms start exhausted"
         );
 
-        registry.reset_backup_attempts();
+        apply_backup_recovery_outcome(
+            &registry, &client, BackupRecoveryOutcome::UsableBackup,
+        )
+        .await;
 
-        registry.download_backup_keys_for_room(&client, active).await;
         assert_eq!(
             key_fetches_ending(&server, "aaa.localhost").await, 2,
             "the open room gets one whole-room request plus its one bounded retry"
@@ -22681,26 +22713,46 @@ mod utd_recovery_tests {
         );
     }
 
-    #[test]
-    fn a_failed_recovery_keeps_the_exhausted_budgets() {
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_failed_or_keyless_recovery_keeps_every_counter_and_downloads_nothing() {
+        let server = MatrixMockServer::new().await;
+        let client = client_as_built(&server).await;
+        enable_backup(&client).await;
+
         let events: crate::EventQueueRef =
             std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
-        let registry = TimelineRegistry::new(events);
+        let registry = std::sync::Arc::new(TimelineRegistry::new(events));
         let active = "!active:aaa.localhost";
         let other = "!other:bbb.localhost";
+        registry.set_active_room_for_test(active);
         let epoch = registry.backup_epoch();
         exhaust_backup_budget(&registry, epoch, active);
         exhaust_backup_budget(&registry, epoch, other);
-
         let later = Instant::now() + Duration::from_secs(86_400);
-        assert!(
-            !registry.mark_backup_attempt_in(epoch, active, later),
-            "a failed recovery must not reset the open room"
-        );
-        assert!(
-            !registry.mark_backup_attempt_in(epoch, other, later),
-            "a failed recovery must not reset any other room"
-        );
+
+        for outcome in [
+            BackupRecoveryOutcome::Failed,
+            BackupRecoveryOutcome::NoUsableBackup,
+        ] {
+            apply_backup_recovery_outcome(&registry, &client, outcome).await;
+            let current = registry.backup_epoch();
+            assert!(
+                !registry.mark_backup_attempt_in(current, active, later),
+                "{outcome:?}: the open room's exhausted budget must survive"
+            );
+            assert!(
+                !registry.mark_backup_attempt_in(current, other, later),
+                "{outcome:?}: another room's exhausted budget must survive"
+            );
+            assert_eq!(
+                key_fetches_ending(&server, "aaa.localhost").await, 0,
+                "{outcome:?}: an unusable recovery must not download the open room"
+            );
+            assert_eq!(
+                key_fetches_ending(&server, "bbb.localhost").await, 0,
+                "{outcome:?}: an unusable recovery must not download other rooms"
+            );
+        }
     }
 }
 
