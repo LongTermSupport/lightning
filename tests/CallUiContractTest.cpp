@@ -249,6 +249,17 @@ public:
     }
 };
 
+class ImmediateFailureMediaBackend : public StubMediaBackend
+{
+public:
+    using StubMediaBackend::StubMediaBackend;
+    void createOffer(const QString &callId) override
+    {
+        Q_EMIT failed(callId, QStringLiteral("media_init"));
+    }
+    bool supportsVideo() const override { return true; }
+};
+
 static QQuickItem *findVisualChild(QObject *root, const QString &name)
 {
     auto *item = qobject_cast<QQuickItem *>(root);
@@ -6370,6 +6381,19 @@ Item {
         app.calls()->setMediaBackend(&media);
         QVERIFY(invokeBool(app, "canRedialCall", dm, &allowed));
         QVERIFY(allowed);
+
+        auto *mock = app.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        mock->setProperty("simulatedNetworkRoute", true);
+        QVERIFY(invokeBool(app, "canRedialCall", dm, &allowed));
+        QVERIFY2(!allowed, "redial was offered while the account uses a route");
+        QVERIFY(invokeBool(app, "redialCall", dm, &redialed));
+        QVERIFY2(!redialed, "redial ran while the account uses a route");
+        QCOMPARE(client.invites, 1);
+        mock->setProperty("simulatedNetworkRoute", false);
+
+        QVERIFY(invokeBool(app, "canRedialCall", dm, &allowed));
+        QVERIFY(allowed);
         QVERIFY(invokeBool(app, "redialCall", dm, &redialed));
         QVERIFY(redialed);
         QCOMPARE(client.invites, 2);
@@ -6470,6 +6494,137 @@ Item {
                               &called)
                     .isEmpty());
         QVERIFY(called);
+        app.settings()->setCallFormat(QStringLiteral("auto"));
+    }
+
+    void anImmediateMediaFailureKeepsTheNewAttemptsResult()
+    {
+        ImmediateFailureMediaBackend media;
+        OutboundCallClient client;
+        AppController app(AppController::MockBackend);
+        QVERIFY(logInMock(app));
+        app.calls()->setMediaBackend(&media);
+        app.calls()->setClient(&client);
+        app.settings()->setCallFormat(QStringLiteral("legacy"));
+
+        const QString dm = QStringLiteral("!dm-bob:mock.local");
+        QSignalSpy reported(&app, &AppController::errorReported);
+        QVERIFY(app.startCall(dm, true));
+        QCOMPARE(app.calls()->endReason(),
+                 CallController::EndReason::MediaFailed);
+        QCOMPARE(reported.count(), 0);
+        bool called = false;
+        const QVariantMap result = callResultFor(app, dm, &called);
+        QVERIFY2(called, "AppController has no per-room call result notice");
+        QCOMPARE(result.value(QStringLiteral("reason")).toInt(),
+                 int(CallController::EndReason::MediaFailed));
+        QCOMPARE(result.value(QStringLiteral("video")).toBool(), true);
+        QVERIFY(!result.value(QStringLiteral("text")).toString().isEmpty());
+        app.settings()->setCallFormat(QStringLiteral("auto"));
+    }
+
+    void theHostedCallResultNoticeFollowsTheRoomAndRedial()
+    {
+        OfferMediaBackend media;
+        StubMediaBackend audioOnly;
+        OutboundCallClient client;
+        AppController app(AppController::MockBackend);
+        QVERIFY(logInMock(app));
+        app.calls()->setMediaBackend(&media);
+        app.calls()->setClient(&client);
+        app.settings()->setCallFormat(QStringLiteral("legacy"));
+
+        const QString dm = QStringLiteral("!dm-bob:mock.local");
+        const QString otherRoom = QStringLiteral("!call-elsewhere:mock.local");
+        app.openRoom(dm);
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("app"), &app);
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(R"(
+import QtQuick
+import MatrixClient
+Item {
+    width: 900
+    height: 620
+    property alias pane: paneItem
+    TimelinePane { id: paneItem; anchors.fill: parent }
+}
+)"), QUrl(QStringLiteral("qrc:/callresultnoticehosttest.qml")));
+        QVERIFY2(component.errors().isEmpty(),
+                 qPrintable(component.errorString()));
+        std::unique_ptr<QObject> owner(component.create());
+        QVERIFY(owner != nullptr);
+        auto *outer = qobject_cast<QQuickItem *>(owner.get());
+        QVERIFY(outer != nullptr);
+        QQuickWindow window;
+        window.resize(900, 620);
+        outer->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        settle(6);
+
+        auto *pane = owner->property("pane").value<QObject *>();
+        QVERIFY(pane != nullptr);
+        const auto notice = [pane] {
+            return pane->findChild<QQuickItem *>(
+                QStringLiteral("timelineCallResultNotice"));
+        };
+        QVERIFY(notice() != nullptr);
+        QVERIFY2(!notice()->isVisible(),
+                 "a result notice is visible before any call failed");
+
+        QVERIFY(app.startCall(dm, false));
+        media.fail(client.lastCallId, QStringLiteral("media_connection"));
+        QTRY_VERIFY_WITH_TIMEOUT(notice()->isVisible(), 3000);
+
+        app.openRoom(otherRoom);
+        QTRY_VERIFY_WITH_TIMEOUT(!notice()->isVisible(), 3000);
+        app.openRoom(dm);
+        QTRY_VERIFY_WITH_TIMEOUT(notice()->isVisible(), 3000);
+
+        auto *dismiss = pane->findChild<QQuickItem *>(
+            QStringLiteral("callResultNoticeDismiss"));
+        QVERIFY(dismiss != nullptr);
+        clickCentre(&window, dismiss);
+        settle(4);
+        QVERIFY2(!notice()->isVisible(),
+                 "Dismiss left the current room's result in place");
+        bool called = false;
+        QVERIFY(callResultFor(app, dm, &called).isEmpty());
+        QVERIFY(called);
+
+        QVERIFY(app.startCall(dm, false));
+        media.fail(client.lastCallId, QStringLiteral("media_connection"));
+        QTRY_VERIFY_WITH_TIMEOUT(notice()->isVisible(), 3000);
+        auto *redial = pane->findChild<QQuickItem *>(
+            QStringLiteral("callResultNoticeRedial"));
+        QVERIFY(redial != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(redial->isVisible(), 3000);
+        const int before = client.invites;
+        clickCentre(&window, redial);
+        settle(4);
+        QCOMPARE(client.invites, before + 1);
+        QVERIFY(!notice()->isVisible());
+        app.calls()->hangup();
+        settle(2);
+
+        QVERIFY(app.startCall(dm, true));
+        client.finishLastSend(false, QStringLiteral("network"));
+        QTRY_VERIFY_WITH_TIMEOUT(notice()->isVisible(), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(redial->isVisible(), 3000);
+
+        app.calls()->setMediaBackend(&audioOnly);
+        QTRY_VERIFY_WITH_TIMEOUT(!redial->isVisible(), 3000);
+        const int videoBefore = client.invites;
+        bool redialed = true;
+        QVERIFY(invokeBool(app, "redialCall", dm, &redialed));
+        QVERIFY2(!redialed,
+                 "redial started a saved video mode without a video backend");
+        QCOMPARE(client.invites, videoBefore);
+
+        app.calls()->setMediaBackend(&media);
+        QTRY_VERIFY_WITH_TIMEOUT(redial->isVisible(), 3000);
         app.settings()->setCallFormat(QStringLiteral("auto"));
     }
 

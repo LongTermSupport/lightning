@@ -1904,6 +1904,9 @@ Rectangle {
                 var _gate = app.callGateRevision
                 var _state = app.calls.state
                 var _group = app.groupCall.active
+                var _media = app.calls.mediaBackendAvailable
+                var _video = app.calls.videoSupported
+                var _route = app.networkRoute ? app.networkRoute.route : null
                 return shown && app.canRedialCall(app.currentRoomId)
             }
 

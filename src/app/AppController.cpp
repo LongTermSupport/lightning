@@ -1541,13 +1541,16 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 }
                 qCInfo(lcApp) << "matrixrtc membership refused; placing the "
                                  "call on the legacy 1:1 lane instead";
+                m_pendingOutboundRoom = roomId;
+                m_pendingOutboundVideo = withVideo;
+                clearCallResult(roomId);
                 const bool ok = m_calls->placeCall(
                     roomId, legacyCallPeer(roomId), withVideo);
                 qCInfo(lcApp) << "legacy call dispatched ok=" << ok;
-                if (ok) {
-                    m_pendingOutboundRoom = roomId;
-                    m_pendingOutboundVideo = withVideo;
-                    clearCallResult(roomId);
+                if (!ok) {
+                    m_pendingOutboundRoom.clear();
+                    m_pendingOutboundVideo = false;
+                } else {
                     withdrawCallFailure();
                 }
             });
@@ -4337,7 +4340,17 @@ bool AppController::canRedialCall(const QString &roomId) const
         && m_calls->state() != CallController::State::Ended) {
         return false;
     }
-    return canStartCall(roomId);
+    if (m_client && m_client->networkRouteActive())
+        return false;
+    const QString lane = preferredCallLane(roomId);
+    if (lane.isEmpty())
+        return false;
+    const bool video = m_callResults.value(roomId).video;
+    if (video && lane == QLatin1String("legacy")
+        && !m_calls->videoSupported()) {
+        return false;
+    }
+    return true;
 }
 
 bool AppController::redialCall(const QString &roomId)
@@ -4394,13 +4407,19 @@ bool AppController::startCall(const QString &roomId, bool withVideo)
                    "available here yet."));
             return false;
         }
+        // The backend may report a terminal failure from inside placeCall's
+        // createOffer(); the attempt's identity and the old result must be
+        // settled before that can happen.
+        m_pendingOutboundRoom = roomId;
+        m_pendingOutboundVideo = withVideo;
+        clearCallResult(roomId);
         const bool ok =
             m_calls->placeCall(roomId, legacyCallPeer(roomId), withVideo);
         qCInfo(lcApp) << "legacy call dispatched ok=" << ok;
-        if (ok) {
-            m_pendingOutboundRoom = roomId;
-            m_pendingOutboundVideo = withVideo;
-            clearCallResult(roomId);
+        if (!ok) {
+            m_pendingOutboundRoom.clear();
+            m_pendingOutboundVideo = false;
+        } else {
             withdrawCallFailure();
         }
         return ok;
