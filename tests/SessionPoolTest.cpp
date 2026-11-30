@@ -1669,6 +1669,8 @@ void SessionPoolTest::aPinnedOutgoingForegroundAccountRestartsInTheBackground()
     saveAccount(b);
     m_settings->setKeepRunningFor(a, true);
     m_settings->setKeepRunningFor(b, true);
+    m_settings->setNotificationPreview(2);
+    m_settings->setNotificationPreviewEncrypted(2);
     NotificationManager notifications;
     notifications.setBalloonWithdrawableForTest(false);
     notifications.setTrayShowsForTest(true);
