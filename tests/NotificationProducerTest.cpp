@@ -21,6 +21,7 @@ class NotificationProducerTest : public QObject
 #ifdef ENABLE_RUST_SDK_BACKEND
 private:
     static inline const QString kRoom = QStringLiteral("!r:example.org");
+    static inline quint64 g_generation = 0;
     static constexpr int HighlightGapWaitMs = 3000;
 
     struct Sink {
@@ -190,11 +191,13 @@ private:
 
     static void openRoom(RustSdkMatrixClient &client, const QJsonArray &items)
     {
+        const quint64 generation = ++g_generation;
         client.m_timelineTrackers[kRoom].request(kRoom);
         QJsonObject reset;
         reset.insert(QStringLiteral("type"), QStringLiteral("timeline_reset"));
         reset.insert(QStringLiteral("room_id"), kRoom);
-        reset.insert(QStringLiteral("room_generation"), 1);
+        reset.insert(QStringLiteral("room_generation"),
+                     static_cast<double>(generation));
         reset.insert(QStringLiteral("items"), items);
         client.handleRustEventForTest(reset);
         QCOMPARE(client.m_timelineTrackers.value(kRoom).activeRoom(), kRoom);
@@ -205,7 +208,8 @@ private:
         QJsonObject d;
         d.insert(QStringLiteral("type"), QStringLiteral("timeline_diff"));
         d.insert(QStringLiteral("room_id"), kRoom);
-        d.insert(QStringLiteral("room_generation"), 1);
+        d.insert(QStringLiteral("room_generation"),
+                 static_cast<double>(g_generation));
         d.insert(QStringLiteral("op"), op);
         if (index >= 0)
             d.insert(QStringLiteral("index"), index);

@@ -5369,15 +5369,15 @@ pub unsafe extern "C" fn mx_rust_timeline_view_open(
         let Some(client) = bridge.client.lock().ok().and_then(|g| g.clone()) else {
             return Err("Rust SDK session is not logged in.".to_owned());
         };
+        bridge
+            .timelines
+            .open_room_view(&bridge.runtime, client, room_id.clone())?;
         if let Ok(parsed) = OwnedRoomId::try_from(room_id.as_str()) {
             if let Ok(mut guard) = bridge.active_room_subscription.lock() {
                 guard.open(parsed);
             }
             apply_room_subscription(bridge);
         }
-        bridge
-            .timelines
-            .open_room_view(&bridge.runtime, client, room_id)?;
         Ok(String::new())
     })
 }
@@ -8298,7 +8298,7 @@ pub unsafe extern "C" fn mx_rust_media_history_page(
                                 .and_then(mediahistory::stored_media_from_content),
                             found.entries.first().map(|e| e.media_key.clone()),
                         ) {
-                            timelines.remember_media(key.clone(), media);
+                            timelines.remember_media(&room_id, key.clone(), media);
                             if private_room {
                                 timelines.mark_media_from_encrypted_room(&key);
                             }

@@ -1099,6 +1099,7 @@ private:
     friend class SyncMessageRowTest;
     friend class E2eeBridgeTest;
     friend class NotificationProducerTest;
+    friend class MultiViewClientTest;
     friend class RoomListDrainTest;
 
     void finishSignOut(const QString &serverResult, const QString &serverMessage);
@@ -1147,6 +1148,8 @@ private:
     void handleContextError(const QJsonObject &event);
     void handleContextClosed(const QJsonObject &event);
     void clearContextTimelineState();
+    void reopenRoomView(const QString &roomId);
+    void reopenThreadView(const QString &timelineId);
     bool threadTimelineActiveFor(const QString &timelineId) const;
     void clearThreadTimelineState();
     void retireRoomTimelineMirror(const QString &roomId);
@@ -1164,6 +1167,9 @@ private:
                                const QList<TimelineEvent> &newestFirstCandidates);
     bool timelineActiveFor(const QString &roomId) const;
     bool timelineReadyForPagination(const QString &roomId) const;
+    bool roomViewEventCurrent(const QString &roomId, quint64 generation) const;
+    bool threadViewEventCurrent(const QString &timelineId,
+                                quint64 generation) const;
     quint64 moderateUser(const QString &roomId, const QString &userId,
                          const QString &reason, int op);
 

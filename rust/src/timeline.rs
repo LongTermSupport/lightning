@@ -321,11 +321,21 @@ const EXPORT_MEDIA_CAP: usize = 50_000;
 
 #[derive(Default)]
 struct EncryptedRoomMedia {
-    keys: std::collections::HashSet<String>,
+    /// Media key -> room that supplied it, until that room's view is retired.
+    pending: HashMap<String, String>,
+    private: HashSet<String>,
+    public: HashSet<String>,
     overflowed: bool,
-    // Registered since the active room last changed, so not yet judged.
-    unpinned: std::collections::HashSet<String>,
-    unpinned_lost: bool,
+    lost: bool,
+}
+
+pub(crate) enum MediaPrivacy {
+    Private,
+    Public,
+    /// Remembered for this room but not retired yet; the caller checks it.
+    UnknownRoom(String),
+    /// No provenance, or provenance was evicted: treat as private.
+    Unknown,
 }
 
 struct MediaRegistry {
@@ -677,6 +687,29 @@ impl TimelineRegistry {
         guard.insert(room_id.to_owned(), cover).flatten()
     }
 
+    /// Writes the cover only while this exact view still exists, so a slow
+    /// receipt read cannot land on a reopened view.
+    fn set_unthreaded_read_cover_current(
+        &self,
+        room_id: &str,
+        room_gen: u64,
+        lifecycle: u64,
+        cover: Option<u64>,
+    ) -> Option<Option<u64>> {
+        if !self.lifecycle_current(lifecycle) {
+            return None;
+        }
+        let Ok(views) = self.views.lock() else { return None };
+        if !views
+            .get(room_id)
+            .is_some_and(|view| view.room_gen == room_gen)
+        {
+            return None;
+        }
+        let Ok(mut covers) = self.unthreaded_read_cover.lock() else { return None };
+        Some(covers.insert(room_id.to_owned(), cover).flatten())
+    }
+
     fn mark_backup_attempt(&self, key: &str) -> bool {
         self.mark_backup_attempt_at(key, std::time::Instant::now())
     }
@@ -816,7 +849,12 @@ impl TimelineRegistry {
         self.lifecycle_gen.load(Ordering::SeqCst) == lifecycle
     }
 
-    pub(crate) fn remember_media(&self, key: String, media: StoredMedia) {
+    pub(crate) fn remember_media(
+        &self,
+        room_id: &str,
+        key: String,
+        media: StoredMedia,
+    ) {
         if key.is_empty() {
             return;
         }
@@ -824,11 +862,16 @@ impl TimelineRegistry {
             guard.insert(key.clone(), media);
         }
         if let Ok(mut marks) = self.encrypted_room_media.lock() {
-            if marks.unpinned.len() >= MEDIA_SOURCE_CAP {
-                marks.unpinned_lost = true;
-            } else {
-                marks.unpinned.insert(key);
+            if marks.overflowed {
+                return;
             }
+            if marks.pending.len() >= MEDIA_SOURCE_CAP
+                && !marks.pending.contains_key(&key)
+            {
+                marks.lost = true;
+                return;
+            }
+            marks.pending.insert(key, room_id.to_owned());
         }
     }
 
@@ -917,39 +960,99 @@ impl TimelineRegistry {
         else {
             return;
         };
-        if marks.overflowed || marks.unpinned_lost {
+        if marks.overflowed || marks.lost {
             sources.clear();
             *marks = EncryptedRoomMedia::default();
             return;
         }
-        let unpinned = std::mem::take(&mut marks.unpinned);
-        if private {
-            marks.keys.extend(unpinned);
+        let keys: Vec<String> = marks
+            .pending
+            .iter()
+            .filter(|(_, pending_room)| pending_room.as_str() == room_id)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in keys {
+            marks.pending.remove(&key);
+            if private {
+                if marks.private.len() >= MEDIA_SOURCE_CAP
+                    && !marks.private.contains(&key)
+                {
+                    marks.overflowed = true;
+                    break;
+                }
+                marks.public.remove(&key);
+                marks.private.insert(key);
+            } else if !marks.private.contains(&key) {
+                if marks.public.len() >= MEDIA_SOURCE_CAP
+                    && !marks.public.contains(&key)
+                {
+                    marks.overflowed = true;
+                    break;
+                }
+                marks.public.insert(key);
+            }
         }
-        marks.keys.retain(|key| sources.entries.contains_key(key));
+        marks.private.retain(|key| sources.entries.contains_key(key));
+        marks.public.retain(|key| sources.entries.contains_key(key));
+        if marks.overflowed {
+            sources.clear();
+            *marks = EncryptedRoomMedia::default();
+        }
     }
 
     pub(crate) fn mark_media_from_encrypted_room(&self, key: &str) {
         if let Ok(mut guard) = self.encrypted_room_media.lock() {
-            if guard.keys.len() >= MEDIA_SOURCE_CAP {
-                guard.overflowed = true;
-            } else {
-                guard.keys.insert(key.to_owned());
+            if guard.overflowed {
+                return;
             }
+            if guard.private.len() >= MEDIA_SOURCE_CAP
+                && !guard.private.contains(key)
+            {
+                guard.overflowed = true;
+                return;
+            }
+            guard.pending.remove(key);
+            guard.public.remove(key);
+            guard.private.insert(key.to_owned());
+        }
+    }
+
+    pub(crate) fn media_privacy(&self, key: &str) -> MediaPrivacy {
+        if key.starts_with(crate::roomexport::EXPORT_KEY_PREFIX) {
+            return match self.export_media.lock() {
+                Ok(guard) => match guard.get(key) {
+                    Some((_, true)) => MediaPrivacy::Private,
+                    Some((_, false)) => MediaPrivacy::Public,
+                    None => MediaPrivacy::Unknown,
+                },
+                Err(_) => MediaPrivacy::Unknown,
+            };
+        }
+        let Ok(guard) = self.encrypted_room_media.lock() else {
+            return MediaPrivacy::Unknown;
+        };
+        if guard.overflowed || guard.lost {
+            return MediaPrivacy::Unknown;
+        }
+        if guard.private.contains(key) {
+            return MediaPrivacy::Private;
+        }
+        if guard.public.contains(key) {
+            return MediaPrivacy::Public;
+        }
+        match guard.pending.get(key) {
+            Some(room) => MediaPrivacy::UnknownRoom(room.clone()),
+            None => MediaPrivacy::Unknown,
         }
     }
 
     /// Whether `key` was marked, or might have been. True when unsure.
     pub(crate) fn media_from_encrypted_room(&self, key: &str) -> bool {
-        if key.starts_with(crate::roomexport::EXPORT_KEY_PREFIX) {
-            return self
-                .export_media
-                .lock()
-                .map_or(true, |guard| guard.get(key).map_or(true, |(_, private)| *private));
+        match self.media_privacy(key) {
+            MediaPrivacy::Private => true,
+            MediaPrivacy::Public => false,
+            MediaPrivacy::UnknownRoom(_) | MediaPrivacy::Unknown => true,
         }
-        self.encrypted_room_media
-            .lock()
-            .map_or(true, |guard| guard.overflowed || guard.keys.contains(key))
     }
 
     fn take_room_view(
@@ -1013,13 +1116,16 @@ impl TimelineRegistry {
                 covers.remove(closed_room);
             }
         }
-        for (_, closed_room, _) in &closed {
+        let lifecycle = self.lifecycle_gen.load(Ordering::SeqCst);
+        for (_, closed_room, closed_gen) in &closed {
             self.retire_media_for(&client, closed_room);
             enqueue(
                 &self.events,
                 json!({
                     "type": "timeline_closed",
                     "room_id": closed_room,
+                    "room_generation": closed_gen,
+                    "lifecycle": lifecycle,
                 }),
             );
         }
@@ -1036,7 +1142,43 @@ impl TimelineRegistry {
         } else {
             None
         };
-        self.spawn_room_view(runtime, client, room_id, previous_task);
+        let Ok(Some((room_gen, lifecycle))) = self.reserve_room_view(&room_id) else {
+            return;
+        };
+        self.spawn_room_view_task(
+            runtime, client, room_id, room_gen, lifecycle, previous_task,
+        );
+    }
+
+    /// Reserves a room view slot and its generation before anything can fail.
+    fn reserve_room_view(
+        &self,
+        room_id: &str,
+    ) -> Result<Option<(u64, u64)>, String> {
+        let lifecycle = self.lifecycle_gen.load(Ordering::SeqCst);
+        let mut guard = self
+            .views
+            .lock()
+            .map_err(|_| "timeline registry lock poisoned".to_owned())?;
+        if guard.contains_key(room_id) {
+            return Ok(None);
+        }
+        if guard.len() >= MAX_ROOM_VIEWS {
+            return Err("view_limit".to_owned());
+        }
+        let room_gen = self.room_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        guard.insert(
+            room_id.to_owned(),
+            ActiveTimeline {
+                room_id: room_id.to_owned(),
+                room_gen,
+                timeline: None,
+                task: None,
+                pagination_busy: Arc::new(AtomicBool::new(false)),
+                reached_start: Arc::new(AtomicBool::new(false)),
+            },
+        );
+        Ok(Some((room_gen, lifecycle)))
     }
 
     /// Opens one more room view without disturbing the others.
@@ -1046,47 +1188,24 @@ impl TimelineRegistry {
         client: Client,
         room_id: String,
     ) -> Result<(), String> {
-        {
-            let guard = self
-                .views
-                .lock()
-                .map_err(|_| "timeline registry lock poisoned".to_owned())?;
-            if guard.contains_key(&room_id) {
-                return Ok(());
-            }
-            if guard.len() >= MAX_ROOM_VIEWS {
-                return Err("view_limit".to_owned());
-            }
-        }
-        self.spawn_room_view(runtime, client, room_id, None);
+        let Some((room_gen, lifecycle)) = self.reserve_room_view(&room_id)? else {
+            return Ok(());
+        };
+        self.spawn_room_view_task(
+            runtime, client, room_id, room_gen, lifecycle, None,
+        );
         Ok(())
     }
 
-    fn spawn_room_view(
+    fn spawn_room_view_task(
         self: &Arc<Self>,
         runtime: &tokio::runtime::Runtime,
         client: Client,
         room_id: String,
+        room_gen: u64,
+        lifecycle: u64,
         previous_task: Option<tokio::task::JoinHandle<()>>,
     ) {
-        let room_gen = self.room_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        let lifecycle = self.lifecycle_gen.load(Ordering::SeqCst);
-        let pagination_busy = Arc::new(AtomicBool::new(false));
-        let reached_start = Arc::new(AtomicBool::new(false));
-        let Ok(mut guard) = self.views.lock() else { return };
-        guard.insert(
-            room_id.clone(),
-            ActiveTimeline {
-                room_id: room_id.clone(),
-                room_gen,
-                timeline: None,
-                task: None,
-                pagination_busy: Arc::clone(&pagination_busy),
-                reached_start: Arc::clone(&reached_start),
-            },
-        );
-        drop(guard);
-
         let registry = Arc::clone(self);
         let events = Arc::clone(&self.events);
         let shrinking = previous_task.is_some();
@@ -1111,10 +1230,33 @@ impl TimelineRegistry {
         }
     }
 
+    fn reclaim_room_view(&self, room_id: &str, room_gen: u64, lifecycle: u64) {
+        if !self.lifecycle_current(lifecycle) {
+            return;
+        }
+        let removed = match self.views.lock() {
+            Ok(mut guard) => {
+                let matches = guard
+                    .get(room_id)
+                    .is_some_and(|view| view.room_gen == room_gen);
+                if matches {
+                    guard.remove(room_id);
+                }
+                matches
+            }
+            Err(_) => false,
+        };
+        if removed {
+            if let Ok(mut covers) = self.unthreaded_read_cover.lock() {
+                covers.remove(room_id);
+            }
+        }
+    }
+
     /// Closes one room view, its threads, and the context/thread list if they
     /// belong to that room.
     pub fn close_room_view(&self, client: Option<&Client>, room_id: &str) {
-        if let Some((_task, closed_room, _)) = self.take_room_view(room_id) {
+        if let Some((_task, closed_room, closed_gen)) = self.take_room_view(room_id) {
             if let Some(client) = client {
                 self.retire_media_for(client, &closed_room);
             }
@@ -1123,6 +1265,8 @@ impl TimelineRegistry {
                 json!({
                     "type": "timeline_closed",
                     "room_id": closed_room,
+                    "room_generation": closed_gen,
+                    "lifecycle": self.lifecycle_gen.load(Ordering::SeqCst),
                 }),
             );
         }
@@ -1159,12 +1303,14 @@ impl TimelineRegistry {
                 covers.remove(room);
             }
         }
-        for (_, room, _) in closed {
+        for (_, room, generation) in closed {
             enqueue(
                 &self.events,
                 json!({
                     "type": "timeline_closed",
                     "room_id": room,
+                    "room_generation": generation,
+                    "lifecycle": self.lifecycle_gen.load(Ordering::SeqCst),
                 }),
             );
         }
@@ -1199,13 +1345,15 @@ impl TimelineRegistry {
             .collect()
     }
 
-    fn emit_thread_closed(&self, room_id: &str, root_event_id: &str) {
+    fn emit_thread_closed(&self, room_id: &str, root_event_id: &str, generation: u64) {
         enqueue(
             &self.events,
             json!({
                 "type": "thread_closed",
                 "room_id": room_id,
                 "thread_root_id": root_event_id,
+                "thread_generation": generation,
+                "lifecycle": self.lifecycle_gen.load(Ordering::SeqCst),
             }),
         );
     }
@@ -1225,8 +1373,8 @@ impl TimelineRegistry {
     }
 
     fn close_thread_views(&self) {
-        for (_, room, root, _) in self.take_all_thread_views() {
-            self.emit_thread_closed(&room, &root);
+        for (_, room, root, generation) in self.take_all_thread_views() {
+            self.emit_thread_closed(&room, &root, generation);
         }
     }
 
@@ -1242,6 +1390,41 @@ impl TimelineRegistry {
     }
 
     /// Opens one more thread view without disturbing the others.
+    fn reserve_thread_view(
+        &self,
+        room_id: &str,
+        root_event_id: &str,
+    ) -> Result<Option<(u64, u64)>, String> {
+        let lifecycle = self.lifecycle_gen.load(Ordering::SeqCst);
+        let key = (room_id.to_owned(), root_event_id.to_owned());
+        let mut guard = self
+            .thread_views
+            .lock()
+            .map_err(|_| "thread registry lock poisoned".to_owned())?;
+        if guard.contains_key(&key) {
+            return Ok(None);
+        }
+        if guard.len() >= MAX_THREAD_VIEWS {
+            return Err("view_limit".to_owned());
+        }
+        let thread_gen = self.thread_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        guard.insert(
+            key,
+            ActiveThread {
+                room_id: room_id.to_owned(),
+                root_event_id: root_event_id.to_owned(),
+                thread_gen,
+                timeline: None,
+                task: None,
+                pagination_busy: Arc::new(AtomicBool::new(false)),
+                reached_start: Arc::new(AtomicBool::new(false)),
+                clear_epoch: Arc::new(AtomicU64::new(0)),
+            },
+        );
+        Ok(Some((thread_gen, lifecycle)))
+    }
+
+    /// Opens one more thread view without disturbing the others.
     pub fn open_thread_view(
         self: &Arc<Self>,
         runtime: &tokio::runtime::Runtime,
@@ -1249,49 +1432,26 @@ impl TimelineRegistry {
         room_id: String,
         root_event_id: String,
     ) -> Result<(), String> {
-        {
-            let guard = self
-                .thread_views
-                .lock()
-                .map_err(|_| "thread registry lock poisoned".to_owned())?;
-            if guard.contains_key(&(room_id.clone(), root_event_id.clone())) {
-                return Ok(());
-            }
-            if guard.len() >= MAX_THREAD_VIEWS {
-                return Err("view_limit".to_owned());
-            }
-        }
-        self.spawn_thread_view(runtime, client, room_id, root_event_id);
+        let Some((thread_gen, lifecycle)) =
+            self.reserve_thread_view(&room_id, &root_event_id)?
+        else {
+            return Ok(());
+        };
+        self.spawn_thread_view_task(
+            runtime, client, room_id, root_event_id, thread_gen, lifecycle,
+        );
         Ok(())
     }
 
-    fn spawn_thread_view(
+    fn spawn_thread_view_task(
         self: &Arc<Self>,
         runtime: &tokio::runtime::Runtime,
         client: Client,
         room_id: String,
         root_event_id: String,
+        thread_gen: u64,
+        lifecycle: u64,
     ) {
-        let thread_gen = self.thread_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        let lifecycle = self.lifecycle_gen.load(Ordering::SeqCst);
-        let pagination_busy = Arc::new(AtomicBool::new(false));
-        let reached_start = Arc::new(AtomicBool::new(false));
-        let Ok(mut guard) = self.thread_views.lock() else { return };
-        guard.insert(
-            (room_id.clone(), root_event_id.clone()),
-            ActiveThread {
-                room_id: room_id.clone(),
-                root_event_id: root_event_id.clone(),
-                thread_gen,
-                timeline: None,
-                task: None,
-                pagination_busy: Arc::clone(&pagination_busy),
-                reached_start: Arc::clone(&reached_start),
-                clear_epoch: Arc::new(AtomicU64::new(0)),
-            },
-        );
-        drop(guard);
-
         let registry = Arc::clone(self);
         let events = Arc::clone(&self.events);
         let handle = runtime.spawn(open_thread_task(
@@ -1316,11 +1476,32 @@ impl TimelineRegistry {
         }
     }
 
+    fn reclaim_thread_view(
+        &self,
+        room_id: &str,
+        root_event_id: &str,
+        thread_gen: u64,
+        lifecycle: u64,
+    ) {
+        if !self.lifecycle_current(lifecycle) {
+            return;
+        }
+        let key = (room_id.to_owned(), root_event_id.to_owned());
+        if let Ok(mut guard) = self.thread_views.lock() {
+            if guard
+                .get(&key)
+                .is_some_and(|view| view.thread_gen == thread_gen)
+            {
+                guard.remove(&key);
+            }
+        }
+    }
+
     pub fn close_thread_view(&self, room_id: &str, root_event_id: &str) {
-        if let Some((_task, room, root, _)) =
+        if let Some((_task, room, root, generation)) =
             self.take_thread_view(room_id, root_event_id)
         {
-            self.emit_thread_closed(&room, &root);
+            self.emit_thread_closed(&room, &root, generation);
         }
     }
 
@@ -3402,14 +3583,18 @@ async fn open_room_task(
     let opened = crate::syncnotify::now();
     let own_user = client.user_id().map(|u| u.to_string()).unwrap_or_default();
     let fallback_verdicts = crate::push_verdict::SyncVerdicts::default();
+    let fail = |category: &str| {
+        emit_timeline_error(&events, &room_id, room_gen, lifecycle, category);
+        registry.reclaim_room_view(&room_id, room_gen, lifecycle);
+    };
 
     let Ok(room_ref) = RoomId::parse(&room_id) else {
-        emit_timeline_error(&events, &room_id, room_gen, lifecycle, "invalid_room_id");
+        fail("invalid_room_id");
         return;
     };
 
     let Some(room) = client.get_room(&room_ref) else {
-        emit_timeline_error(&events, &room_id, room_gen, lifecycle, "unknown_room");
+        fail("unknown_room");
         return;
     };
 
@@ -3428,7 +3613,7 @@ async fn open_room_task(
     {
         Ok(timeline) => Arc::new(timeline),
         Err(_err) => {
-            emit_timeline_error(&events, &room_id, room_gen, lifecycle, "build_failed");
+            fail("build_failed");
             return;
         }
     };
@@ -3438,7 +3623,9 @@ async fn open_room_task(
     let mut own_receipts_open = true;
     if let Some(own) = client.user_id() {
         let cover = load_unthreaded_read_cover(&room, own).await;
-        registry.set_unthreaded_read_cover(&room_id, cover);
+        registry.set_unthreaded_read_cover_current(
+            &room_id, room_gen, lifecycle, cover,
+        );
     }
 
     let (items, mut stream) = timeline.subscribe().await;
@@ -3599,7 +3786,11 @@ send queue owes nothing for them: {in_flight:?}"
                 }
                 let Some(own) = client.user_id() else { continue };
                 let cover = load_unthreaded_read_cover(&room, own).await;
-                let previous = registry.set_unthreaded_read_cover(&room_id, cover);
+                let Some(previous) = registry.set_unthreaded_read_cover_current(
+                    &room_id, room_gen, lifecycle, cover,
+                ) else {
+                    continue;
+                };
                 if previous == cover {
                     continue;
                 }
@@ -3783,17 +3974,23 @@ async fn open_thread_task(
             }),
         );
     };
+    let fail = |category: &str| {
+        emit_error(category);
+        registry.reclaim_thread_view(
+            &room_id, &root_event_id, thread_gen, lifecycle,
+        );
+    };
 
     let Ok(room_ref) = RoomId::parse(&room_id) else {
-        emit_error("invalid_room_id");
+        fail("invalid_room_id");
         return;
     };
     let Some(room) = client.get_room(&room_ref) else {
-        emit_error("unknown_room");
+        fail("unknown_room");
         return;
     };
     let Ok(root_ref) = EventId::parse(&root_event_id) else {
-        emit_error("invalid_root_id");
+        fail("invalid_root_id");
         return;
     };
 
@@ -3805,7 +4002,7 @@ async fn open_thread_task(
     {
         Ok(timeline) => Arc::new(timeline),
         Err(_err) => {
-            emit_error("build_failed");
+            fail("build_failed");
             return;
         }
     };
@@ -5978,7 +6175,7 @@ fn event_item_to_json(
                                     if scratch["msgtype"] == "image" {
                                         out["reply_to_media_key"] =
                                             key.clone().into();
-                                        registry.remember_media(key, media);
+                                        registry.remember_media(room_id, key, media);
                                     }
                                 }
                             }
@@ -6074,7 +6271,7 @@ fn event_item_to_json(
                     }
                     let primary_source = sources.first().map(|(_, m)| m.source.clone());
                     for (media_key, media) in sources {
-                        registry.remember_media(media_key, media);
+                        registry.remember_media(room_id, media_key, media);
                     }
                     restore_raw_formatted_body(&mut out, event, message.is_edited());
                     if matches!(
@@ -6168,7 +6365,7 @@ fn event_item_to_json(
                     out["media_source_available"] = true.into();
                     out["media_thumb_available"] =
                         media.thumbnail.is_some().into();
-                    registry.remember_media(key, media);
+                    registry.remember_media(room_id, key, media);
                 }
                 MsgLikeKind::Poll(state) => {
                     fill_poll_content(
@@ -10375,12 +10572,16 @@ mod gallery_tests {
         let galleries = MEDIA_SOURCE_CAP / GALLERY_ITEM_CAP + 8;
         for g in 0..galleries {
             let row = format!("$gallery{g}");
-            registry.remember_media(row.clone(), stored(&row));
+            registry.remember_media("!media:localhost", row.clone(), stored(&row));
             for i in 1..GALLERY_ITEM_CAP {
-                registry.remember_media(gallery_item_key(&row, i), stored(&row));
+                registry.remember_media(
+                    "!media:localhost",
+                    gallery_item_key(&row, i),
+                    stored(&row),
+                );
             }
         }
-        registry.remember_media("$new".to_owned(), stored("new"));
+        registry.remember_media("!media:localhost", "$new".to_owned(), stored("new"));
         assert!(registry.media_source("$new", false).is_some());
         let last = format!("$gallery{}", galleries - 1);
         assert!(registry.media_source(&last, false).is_some());

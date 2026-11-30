@@ -146,7 +146,9 @@ private Q_SLOTS:
 
         client.m_recoveryReopens.clear();
         exhaust();
-        client.m_timelineTrackers[QStringLiteral("!other:example.org")].request(QStringLiteral("!other:example.org"));
+        client.m_timelineTrackers.remove(room);
+        client.m_timelineTrackers[QStringLiteral("!other:example.org")].request(
+            QStringLiteral("!other:example.org"));
         QTRY_COMPARE_WITH_TIMEOUT(asked, 2, 2000);
         QTest::qWait(120);
         QCOMPARE(reopened, 1);

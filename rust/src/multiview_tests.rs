@@ -28,6 +28,22 @@ fn insert_view(registry: &TimelineRegistry, room: &str, generation: u64) {
         .insert(room.to_owned(), room_view(room, generation));
 }
 
+fn insert_thread(registry: &TimelineRegistry, room: &str, root: &str, generation: u64) {
+    registry.thread_views.lock().unwrap().insert(
+        (room.to_owned(), root.to_owned()),
+        ActiveThread {
+            room_id: room.to_owned(),
+            root_event_id: root.to_owned(),
+            thread_gen: generation,
+            timeline: None,
+            task: None,
+            pagination_busy: Arc::new(AtomicBool::new(false)),
+            reached_start: Arc::new(AtomicBool::new(false)),
+            clear_epoch: Arc::new(AtomicU64::new(0)),
+        },
+    );
+}
+
 #[test]
 fn opening_a_second_view_keeps_the_first_open_and_current() {
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -111,38 +127,34 @@ fn fifth_view_is_refused_with_view_limit() {
     });
     let registry = registry();
     for index in 0..MAX_ROOM_VIEWS {
-        registry
-            .open_room_view(&runtime, client.clone(), format!("!r{index}:localhost"))
-            .expect("below the cap");
+        insert_view(&registry, &format!("!r{index}:x"), index as u64 + 1);
     }
     assert_eq!(
         registry
-            .open_room_view(&runtime, client.clone(), "!overflow:localhost".to_owned())
+            .open_room_view(&runtime, client.clone(), "!overflow:x".to_owned())
             .unwrap_err(),
         "view_limit"
     );
+    assert_eq!(registry.open_room_ids().len(), MAX_ROOM_VIEWS);
+
     for index in 0..MAX_THREAD_VIEWS {
-        registry
-            .open_thread_view(
-                &runtime,
-                client.clone(),
-                "!r0:localhost".to_owned(),
-                format!("$root{index}"),
-            )
-            .expect("below the thread cap");
+        insert_thread(
+            &registry,
+            "!r0:x",
+            &format!("$root{index}"),
+            index as u64 + 1,
+        );
     }
     assert_eq!(
         registry
-            .open_thread_view(
-                &runtime,
-                client,
-                "!r0:localhost".to_owned(),
-                "$overflow".to_owned(),
-            )
+            .open_thread_view(&runtime, client, "!r0:x".to_owned(), "$overflow".to_owned(),)
             .unwrap_err(),
         "view_limit"
     );
-    registry.shutdown(&runtime);
+    assert_eq!(
+        registry.thread_views.lock().unwrap().len(),
+        MAX_THREAD_VIEWS
+    );
 }
 
 #[test]
@@ -185,15 +197,16 @@ fn retire_media_on_close_keeps_other_views_media() {
     let client = runtime.block_on(async {
         let server = MatrixMockServer::new().await;
         let client = server.client_builder().build().await;
-        server
-            .sync_joined_room(&client, room_id!("!a:localhost"))
+        let public = server
+            .sync_joined_room(&client, room_id!("!public:localhost"))
             .await;
         server.mock_room_state_encryption().plain().mount().await;
+        public.latest_encryption_state().await.unwrap();
         client
     });
     let registry = registry();
-    insert_view(&registry, "!a:localhost", 1);
-    insert_view(&registry, "!b:localhost", 2);
+    insert_view(&registry, "!public:localhost", 1);
+    insert_view(&registry, "!private:localhost", 2);
     let media = |name: &str| StoredMedia {
         source: MediaSource::Plain(matrix_sdk::ruma::OwnedMxcUri::from(
             format!("mxc://example.org/{name}").as_str(),
@@ -203,14 +216,72 @@ fn retire_media_on_close_keeps_other_views_media() {
         mimetype: None,
         declared_size: None,
     };
-    registry.remember_media("!a:localhost/media".to_owned(), media("a"));
-    registry.remember_media("!b:localhost/media".to_owned(), media("b"));
+    registry.remember_media("!public:localhost", "$public".to_owned(), media("public"));
+    registry.remember_media(
+        "!private:localhost",
+        "$private".to_owned(),
+        media("private"),
+    );
 
-    registry.close_room_view(Some(&client), "!a:localhost");
-
+    registry.close_room_view(Some(&client), "!public:localhost");
     assert!(
-        registry.media_source("!b:localhost/media", false).is_some(),
-        "closing one view must not retire another view's media"
+        registry.media_source("$private", false).is_some(),
+        "closing the public view must keep the other view's source"
+    );
+    assert!(
+        !registry.media_from_encrypted_room("$public"),
+        "a retired public source must stay public"
+    );
+
+    registry.close_room_view(Some(&client), "!private:localhost");
+    assert!(registry.media_source("$public", false).is_some());
+    assert!(registry.media_source("$private", false).is_some());
+    assert!(!registry.media_from_encrypted_room("$public"));
+    assert!(registry.media_from_encrypted_room("$private"));
+    assert!(!crate::rooms::media_may_be_from_encrypted_room(
+        &client, &registry, "$public"
+    ));
+    assert!(
+        crate::rooms::media_may_be_from_encrypted_room(&client, &registry, "$private"),
+        "the private key must stay on the encrypted side of the kept-file policy"
+    );
+}
+
+#[test]
+fn media_provenance_overflow_is_fail_closed_and_evicts_sources() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let client = runtime.block_on(async {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let public = server
+            .sync_joined_room(&client, room_id!("!public:localhost"))
+            .await;
+        server.mock_room_state_encryption().plain().mount().await;
+        public.latest_encryption_state().await.unwrap();
+        client
+    });
+    let registry = registry();
+    insert_view(&registry, "!public:localhost", 1);
+    let media = StoredMedia {
+        source: MediaSource::Plain(matrix_sdk::ruma::OwnedMxcUri::from(
+            "mxc://example.org/overflow",
+        )),
+        thumbnail: None,
+        filename: "overflow".to_owned(),
+        mimetype: None,
+        declared_size: None,
+    };
+    registry.remember_media("!public:localhost", "$kept".to_owned(), media);
+    registry.encrypted_room_media.lock().unwrap().lost = true;
+    assert!(registry.media_from_encrypted_room("$unseen"));
+    registry.close_room_view(Some(&client), "!public:localhost");
+    assert!(
+        registry.media_source("$kept", false).is_none(),
+        "eviction must clear sources rather than guess their privacy"
     );
 }
 
@@ -299,4 +370,93 @@ fn view_ffi_rejects_null_and_invalid_arguments() {
         ))
         .starts_with("error"));
     }
+}
+
+#[test]
+fn a_read_cover_completion_from_a_closed_view_is_dropped() {
+    let registry = registry();
+    insert_view(&registry, "!a:x", 1);
+    let lifecycle = registry.lifecycle();
+    assert_eq!(
+        registry.set_unthreaded_read_cover_current("!a:x", 1, lifecycle, Some(5),),
+        Some(None)
+    );
+    registry.close_room_view(None, "!a:x");
+    insert_view(&registry, "!a:x", 2);
+    assert_eq!(
+        registry.set_unthreaded_read_cover_current("!a:x", 1, lifecycle, Some(6),),
+        None,
+        "the closed view's slow read must not land on the reopened view"
+    );
+    assert_eq!(registry.unthreaded_read_cover_ms("!a:x"), None);
+    assert_eq!(
+        registry.set_unthreaded_read_cover_current("!a:x", 2, lifecycle, Some(7),),
+        Some(None)
+    );
+    assert_eq!(registry.unthreaded_read_cover_ms("!a:x"), Some(7));
+}
+
+#[test]
+fn a_failed_pending_view_is_reclaimed_and_reuses_its_slot() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let client = runtime.block_on(async {
+        let server = MatrixMockServer::new().await;
+        server.client_builder().build().await
+    });
+    let registry = registry();
+    registry
+        .open_room_view(&runtime, client.clone(), "!missing:x".to_owned())
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while registry.views.lock().unwrap().contains_key("!missing:x") {
+        assert!(
+            Instant::now() < deadline,
+            "the failed view was not reclaimed"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    registry
+        .open_room_view(&runtime, client.clone(), "!reused:x".to_owned())
+        .expect("the reclaimed slot must be reusable");
+    assert!(registry.views.lock().unwrap().contains_key("!reused:x"));
+    registry.shutdown(&runtime);
+}
+
+#[test]
+fn a_refused_fifth_view_leaves_subscriptions_unchanged() {
+    use crate::warm_rooms::SubscriptionSet;
+    use matrix_sdk::ruma::OwnedRoomId;
+
+    let registry = registry();
+    let mut subscriptions = SubscriptionSet::default();
+    for index in 0..MAX_ROOM_VIEWS {
+        let room = format!("!r{index}:x");
+        insert_view(&registry, &room, index as u64 + 1);
+        subscriptions.open(OwnedRoomId::try_from(room.as_str()).unwrap());
+    }
+    let before = subscriptions.desired();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let client = runtime.block_on(async {
+        let server = MatrixMockServer::new().await;
+        server.client_builder().build().await
+    });
+    assert_eq!(
+        registry
+            .open_room_view(&runtime, client, "!fifth:x".to_owned())
+            .unwrap_err(),
+        "view_limit"
+    );
+    assert_eq!(
+        subscriptions.desired(),
+        before,
+        "a refused view must not touch the warm subscription set"
+    );
 }
