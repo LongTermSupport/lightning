@@ -2488,7 +2488,15 @@ async fn read_own_membership_state(room: &Room, state_key: &str)
 async fn fetch_event_origin_ts_ms(room: &Room, event_id: &str) -> Option<u64> {
     let event_id = EventId::parse(event_id).ok()?;
     match tokio::time::timeout(DISCOVERY_TIMEOUT, room.event(&event_id, None)).await {
-        Ok(Ok(event)) => event.timestamp.map(|ts| u64::from(ts.get())),
+        // Raw JSON, not TimelineEvent::timestamp: the SDK caps a malicious or
+        // skewed origin_server_ts to the local clock, which is not the identity
+        // the server assigned.
+        Ok(Ok(event)) => event
+            .raw()
+            .get_field::<MilliSecondsSinceUnixEpoch>("origin_server_ts")
+            .ok()
+            .flatten()
+            .map(|ts| u64::from(ts.get())),
         _ => None,
     }
 }
@@ -4153,8 +4161,9 @@ mod tests {
     #[test]
     fn a_server_assigned_identity_survives_stale_echo_fallback_and_skew() {
         let key = "room\u{1f}device";
-        let server_identity = 7_000_u64;
+        let server_identity = 190_000_u64;
         let local_now = 90_000_u64;
+        assert!(server_identity > local_now, "the server clock is ahead");
         let old_echo = Some(111_u64);
         let mut operations = MembershipOperations::default();
         assert!(operations.accept(key, 81, MembershipWrite::Fresh));
