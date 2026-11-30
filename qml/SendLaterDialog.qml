@@ -66,6 +66,7 @@ Dialog {
         if (root.repeatChoice !== "none"
             && message.withAttachments !== true)
             message.repeat = root.repeatChoice
+        message.timeZone = root.scheduler.localTimeZone()
         var id = root.scheduler.schedule(message, at)
         if (id.length > 0) {
             app.composer.clear()
@@ -106,6 +107,12 @@ Dialog {
         return -1
     }
     readonly property bool customInvalid: root.choice === "custom" && root.sendAtMs() < 0
+    readonly property qint64 repeatNextMs: {
+        if (!scheduler || root.repeatChoice === "none" || root.sendAtMs() < 0)
+            return -1
+        return scheduler.nextOccurrenceFor(root.sendAtMs(), root.repeatChoice,
+                                           scheduler.localTimeZone())
+    }
     readonly property bool serverMode: {
         if (!scheduler || !hasMessage)
             return false
@@ -232,7 +239,10 @@ Dialog {
             Label {
                 Layout.fillWidth: true
                 visible: !root.customInvalid
-                text: qsTr("Sends %1 (your local time).").arg(root.whenLabel(root.sendAtMs()))
+                text: qsTr("Sends %1 (%2).").arg(root.whenLabel(root.sendAtMs()))
+                                          .arg(root.scheduler
+                                               ? root.scheduler.localTimeZone()
+                                               : "")
                 color: AppTheme.stormTextMuted
                 font.pixelSize: AppTheme.textMeta
             }
@@ -277,6 +287,16 @@ Dialog {
                 font.pixelSize: AppTheme.textMeta
                 text: qsTr("Repeats in Lightning's own queue at the same local "
                            + "time; a missed occurrence is skipped, not sent late.")
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: root.repeatNextMs >= 0
+                wrapMode: Text.WordWrap
+                color: AppTheme.stormTextMuted
+                font.pixelSize: AppTheme.textMeta
+                text: qsTr("Next occurrence: %1 (%2).")
+                      .arg(root.whenLabel(root.repeatNextMs))
+                      .arg(root.scheduler ? root.scheduler.localTimeZone() : "")
             }
             Label {
                 objectName: "sendLaterModeLine"
@@ -390,6 +410,16 @@ Dialog {
                             label: modelData.repeat === "weekly"
                                    ? qsTr("Weekly") : qsTr("Daily")
                             tone: "neutral"
+                        }
+                        Label {
+                            visible: (modelData.timeZone || "").length > 0
+                                     && (modelData.repeat === "daily"
+                                         || modelData.repeat === "weekly")
+                            text: qsTr("Next in %1").arg(modelData.timeZone || "")
+                            color: AppTheme.stormTextMuted
+                            font.pixelSize: AppTheme.textMeta
+                            elide: Text.ElideRight
+                            Layout.maximumWidth: 220
                         }
                         Item { Layout.fillWidth: true }
                     }

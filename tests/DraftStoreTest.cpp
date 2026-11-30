@@ -59,6 +59,42 @@ private:
     QHash<QString, QString> m_values;
 };
 
+class ToggleEncryptionClient final : public MockMatrixClient
+{
+public:
+    using MockMatrixClient::MockMatrixClient;
+
+    bool plainEncrypted = false;
+
+    QList<RoomInfo> rooms() const override
+    {
+        QList<RoomInfo> all = MockMatrixClient::rooms();
+        if (plainEncrypted) {
+            for (RoomInfo &info : all) {
+                if (info.id == kPlainRoom) {
+                    info.encrypted = true;
+                    info.encryptionKnown = true;
+                }
+            }
+        }
+        return all;
+    }
+};
+
+bool settingsContainText(SettingsManager &settings, const QString &needle)
+{
+    for (const QVariant &value : settings.roomDrafts()) {
+        const QVariantMap row = value.toMap();
+        if (row.value(QStringLiteral("text")).toString().contains(needle))
+            return true;
+        for (const QVariant &version : row.value(QStringLiteral("versions")).toList())
+            if (version.toMap().value(QStringLiteral("text")).toString()
+                    .contains(needle))
+                return true;
+    }
+    return false;
+}
+
 QVariantMap textDraft(const QString &text)
 {
     QVariantMap draft;
@@ -337,6 +373,54 @@ private Q_SLOTS:
         composer.setRoomId(QString());
         composer.setRoomId(kPlainRoom);
         QVERIFY(composer.text() != QStringLiteral("old message body"));
+    }
+
+    void aDraftThatBecomesEncryptedTakesItsHistoryOffDisk()
+    {
+        DraftFakeSecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        activateAccount(settings, QStringLiteral("@alice:mock.local"));
+        ToggleEncryptionClient client;
+        QVERIFY(login(client));
+        DraftStore store;
+        store.setSettings(&settings);
+        store.setClient(&client);
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setDraftStore(&store);
+
+        composer.setRoomId(kPlainRoom);
+        composer.setText(QStringLiteral("plain current"));
+        QTRY_COMPARE(settings.roomDraft(kPlainRoom)
+                         .value(QStringLiteral("text")).toString(),
+                     QStringLiteral("plain current"));
+        composer.setText(QStringLiteral("plain revised"));
+        QTRY_COMPARE(settings.roomDraft(kPlainRoom)
+                         .value(QStringLiteral("text")).toString(),
+                     QStringLiteral("plain revised"));
+        QVERIFY(store.versions(kPlainRoom).size() >= 1);
+        QVERIFY(settingsContainText(settings, QStringLiteral("plain current")));
+
+        client.plainEncrypted = true;
+        composer.setText(QStringLiteral("secret current"));
+        QTRY_COMPARE(store.load(kPlainRoom)
+                         .value(QStringLiteral("text")).toString(),
+                     QStringLiteral("secret current"));
+        QVERIFY(settings.roomDraft(kPlainRoom).isEmpty());
+        QVERIFY(!settingsContainText(settings, QStringLiteral("plain current")));
+        QVERIFY(!settingsContainText(settings, QStringLiteral("plain revised")));
+        QVERIFY(!settingsContainText(settings, QStringLiteral("secret current")));
+        QVERIFY(store.versions(kPlainRoom).size() >= 1);
+
+        DraftStore reopened;
+        reopened.setSettings(&settings);
+        reopened.setClient(&client);
+        QVERIFY(reopened.load(kPlainRoom).isEmpty());
+        QVERIFY(reopened.versions(kPlainRoom).isEmpty());
+        QVERIFY(!settingsContainText(settings, QStringLiteral("plain current")));
+        QVERIFY(!settingsContainText(settings, QStringLiteral("plain revised")));
+        QVERIFY(!settingsContainText(settings, QStringLiteral("secret current")));
     }
 
     void aThreadReplyRestoresItsExplicitThreadRoute()

@@ -512,6 +512,15 @@ Item {
         editor.forceActiveFocus()
         return true
     }
+    function insertSnippetText(text) {
+        if (!root.focusForTyping())
+            return false
+        const editor = activeEditor()
+        if (editor.selectionStart !== editor.selectionEnd)
+            editor.remove(editor.selectionStart, editor.selectionEnd)
+        editor.insert(editor.cursorPosition, text)
+        return true
+    }
     function typeForward(text) {
         if (!root.focusForTyping())
             return false

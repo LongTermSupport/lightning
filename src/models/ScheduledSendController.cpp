@@ -5,6 +5,7 @@
 #include "models/MentionTokenizer.h"
 
 #include <QDateTime>
+#include <QTimeZone>
 #include <QUuid>
 
 #include <algorithm>
@@ -319,14 +320,31 @@ bool ScheduledSendController::busy(const Entry &e) const
         || e.status == QLatin1String("sending");
 }
 
+QString ScheduledSendController::localTimeZone() const
+{
+    return QString::fromUtf8(QTimeZone::systemTimeZoneId());
+}
+
+qint64 ScheduledSendController::nextOccurrenceFor(qint64 sendAtMs,
+                                                  const QString &repeat,
+                                                  const QString &timeZone) const
+{
+    return nextOccurrence(sendAtMs, repeat,
+                          QDateTime::currentMSecsSinceEpoch(), timeZone);
+}
+
 qint64 ScheduledSendController::nextOccurrence(qint64 sendAtMs,
                                                const QString &repeat,
-                                               qint64 nowMs)
+                                               qint64 nowMs,
+                                               const QString &timeZone)
 {
     if (repeat != QLatin1String("daily")
         && repeat != QLatin1String("weekly"))
         return sendAtMs;
-    QDateTime at = QDateTime::fromMSecsSinceEpoch(sendAtMs);
+    QTimeZone zone(timeZone.toUtf8());
+    if (!zone.isValid())
+        zone = QTimeZone::systemTimeZone();
+    QDateTime at = QDateTime::fromMSecsSinceEpoch(sendAtMs, zone);
     const int days = repeat == QLatin1String("weekly") ? 7 : 1;
     do {
         at = at.addDays(days);
@@ -340,7 +358,8 @@ bool ScheduledSendController::advanceRepeat(Entry &e)
         && e.repeat != QLatin1String("weekly"))
         return false;
     e.sendAtMs = nextOccurrence(e.sendAtMs, e.repeat,
-                                QDateTime::currentMSecsSinceEpoch());
+                                QDateTime::currentMSecsSinceEpoch(),
+                                e.timeZone);
     e.status = QStringLiteral("pending");
     e.error.clear();
     e.txnId = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -364,6 +383,7 @@ QVariantMap ScheduledSendController::toMap(const Entry &e) const
         { QStringLiteral("sendAtMs"), e.sendAtMs },
         { QStringLiteral("mode"), e.mode },
         { QStringLiteral("repeat"), e.repeat },
+        { QStringLiteral("timeZone"), e.timeZone },
         { QStringLiteral("status"), e.status },
         { QStringLiteral("busy"), busy(e) },
         { QStringLiteral("error"), e.error },
@@ -444,6 +464,7 @@ void ScheduledSendController::persist()
         m.insert(QStringLiteral("retryAtMs"), e.retryAtMs);
         m.insert(QStringLiteral("transientFailures"), e.transientFailures);
         m.insert(QStringLiteral("repeat"), e.repeat);
+        m.insert(QStringLiteral("timeZone"), e.timeZone);
         if (!e.content.isEmpty())
             m.insert(QStringLiteral("content"), e.content);
         rows.append(m);
@@ -480,6 +501,9 @@ void ScheduledSendController::load()
         e.retryAtMs = m.value(QStringLiteral("retryAtMs")).toLongLong();
         e.transientFailures = m.value(QStringLiteral("transientFailures")).toInt();
         e.repeat = m.value(QStringLiteral("repeat")).toString();
+        e.timeZone = m.value(QStringLiteral("timeZone")).toString();
+        if (e.timeZone.isEmpty() || !QTimeZone(e.timeZone.toUtf8()).isValid())
+            e.timeZone = QString::fromUtf8(QTimeZone::systemTimeZoneId());
         if (e.repeat != QLatin1String("daily")
             && e.repeat != QLatin1String("weekly"))
             e.repeat.clear();
@@ -533,6 +557,7 @@ ScheduledSendController::Entry ScheduledSendController::newEntry(
     e.threadRootId = threadRootId;
     e.replyToEventId = replyToEventId;
     e.sendAtMs = sendAtMs;
+    e.timeZone = QString::fromUtf8(QTimeZone::systemTimeZoneId());
     e.isVolatile = roomIsEncrypted(roomId);
     e.status = QStringLiteral("pending");
     e.mode = wouldUseServer(roomId, threadRootId, replyToEventId)
@@ -553,6 +578,9 @@ QString ScheduledSendController::schedule(const QVariantMap &message,
     QString repeat = message.value(QStringLiteral("repeat")).toString();
     if (repeat != QLatin1String("daily") && repeat != QLatin1String("weekly"))
         repeat.clear();
+    QString timeZone = message.value(QStringLiteral("timeZone")).toString();
+    if (timeZone.isEmpty() || !QTimeZone(timeZone.toUtf8()).isValid())
+        timeZone = QString::fromUtf8(QTimeZone::systemTimeZoneId());
     // A repeating attachment would re-send the same file on every occurrence;
     // only text has a reviewable repeated schedule.
     if (!repeat.isEmpty() && !media.isEmpty())
@@ -577,6 +605,7 @@ QString ScheduledSendController::schedule(const QVariantMap &message,
         e.mediaName = m.value(QStringLiteral("fileName")).toString();
         e.body = m.value(QStringLiteral("caption")).toString();
         e.repeat = repeat;
+        e.timeZone = timeZone;
         if (!repeat.isEmpty()) {
             e.mode = QStringLiteral("local");
             e.isVolatile = roomIsEncrypted(roomId);
@@ -598,6 +627,7 @@ QString ScheduledSendController::schedule(const QVariantMap &message,
         e.html = message.value(QStringLiteral("html")).toString();
         e.mentionIds = message.value(QStringLiteral("mentionIds")).toStringList();
         e.repeat = repeat;
+        e.timeZone = timeZone;
         if (!repeat.isEmpty()) {
             // The server holds one delayed event with no handle after delivery,
             // so it cannot carry the next occurrence.

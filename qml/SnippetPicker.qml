@@ -84,14 +84,22 @@ Dialog {
             if (editor) {
                 var pos = editor.selectionStart !== editor.selectionEnd
                           ? editor.selectionStart : editor.cursorPosition
-                atStart = editor.text.substring(0, pos).trim().length === 0
+                var before = editor.getText
+                             ? editor.getText(0, pos)
+                             : editor.text.substring(0, pos)
+                // Rich text sends the document literally, with no command parse.
+                atStart = !root.composer.richMode
+                          && String(before).trim().length === 0
             }
         }
         var text = app.snippets.insertableText(selected.body,
                                                placeholderValues, atStart)
         if (text.length === 0 || !root.composer)
             return
-        root.composer.typeForward(text)
+        if (root.composer.insertSnippetText)
+            root.composer.insertSnippetText(text)
+        else
+            root.composer.typeForward(text)
         close()
     }
 

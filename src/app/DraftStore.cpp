@@ -78,6 +78,9 @@ QString DraftStore::historyKey(const QString &draftKey)
 
 QVariantList DraftStore::loadHistory(const QString &draftKey) const
 {
+    // A memory-only draft's revisions stay memory-only with it.
+    if (m_memory.contains(draftKey))
+        return m_history.value(draftKey);
     const auto it = m_history.constFind(draftKey);
     if (it != m_history.constEnd())
         return it.value();
@@ -93,7 +96,7 @@ void DraftStore::saveHistory(const QString &draftKey, const QString &realRoomId,
 {
     if (history.isEmpty()) {
         m_history.remove(draftKey);
-        if (m_settings && persistAllowed(realRoomId))
+        if (m_settings)
             m_settings->setRoomDraft(historyKey(draftKey), {});
         return;
     }
@@ -104,6 +107,8 @@ void DraftStore::saveHistory(const QString &draftKey, const QString &realRoomId,
             QVariantMap{ { QStringLiteral("versions"), history } });
     } else {
         m_history.insert(draftKey, history);
+        if (m_settings)
+            m_settings->setRoomDraft(historyKey(draftKey), {});
     }
 }
 

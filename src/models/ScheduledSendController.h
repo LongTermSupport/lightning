@@ -83,7 +83,11 @@ public:
     // Next wall-clock occurrence at or after nowMs. addDays keeps the local
     // time across a DST change; missed occurrences are skipped, never replayed.
     static qint64 nextOccurrence(qint64 sendAtMs, const QString &repeat,
-                                 qint64 nowMs);
+                                 qint64 nowMs, const QString &timeZone);
+    Q_INVOKABLE QString localTimeZone() const;
+    Q_INVOKABLE qint64 nextOccurrenceFor(qint64 sendAtMs,
+                                         const QString &repeat,
+                                         const QString &timeZone) const;
     void setRetryPolicy(qint64 delayMs, int maxTransientFailures)
     {
         m_retryDelayMs = delayMs;
@@ -114,6 +118,7 @@ private:
         bool cancelRequested = false;
         bool resubmitAfterCancel = false;
         QString repeat;
+        QString timeZone;
         qint64 nextSendAtMs = -1;
         bool hasNextText = false;
         QString nextBody;

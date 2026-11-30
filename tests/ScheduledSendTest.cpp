@@ -33,6 +33,7 @@
 #include "storage/SecretStore.h"
 
 #include <QDateTime>
+#include <QTimeZone>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
@@ -1536,28 +1537,83 @@ private Q_SLOTS:
         QVERIFY(h.settings.scheduledSends().isEmpty());
     }
 
-    void nextOccurrenceKeepsTheLocalWallClockAndSkipsMissedDays()
+    void nextOccurrenceKeepsTheZonesWallClockAcrossDST()
     {
-        const QDateTime base = QDateTime(QDate(2026, 3, 28), QTime(9, 30));
+        const QTimeZone zone("Europe/Vilnius");
+        QVERIFY(zone.isValid());
+        const QDateTime base(QDate(2026, 3, 28), QTime(9, 30), zone);
         const qint64 baseMs = base.toMSecsSinceEpoch();
         const QDateTime daily = QDateTime::fromMSecsSinceEpoch(
             ScheduledSendController::nextOccurrence(
-                baseMs, QStringLiteral("daily"), baseMs + 1000));
+                baseMs, QStringLiteral("daily"), baseMs + 1000,
+                QStringLiteral("Europe/Vilnius")),
+            zone);
         QCOMPARE(daily.date(), QDate(2026, 3, 29));
         QCOMPARE(daily.time(), QTime(9, 30));
+        QVERIFY(zone.offsetFromUtc(base) != zone.offsetFromUtc(daily));
 
         const QDateTime weekly = QDateTime::fromMSecsSinceEpoch(
             ScheduledSendController::nextOccurrence(
-                baseMs, QStringLiteral("weekly"), baseMs + 1000));
+                baseMs, QStringLiteral("weekly"), baseMs + 1000,
+                QStringLiteral("Europe/Vilnius")),
+            zone);
         QCOMPARE(weekly.date(), QDate(2026, 4, 4));
         QCOMPARE(weekly.time(), QTime(9, 30));
 
         const qint64 threeDaysLater = base.addDays(3).toMSecsSinceEpoch();
         const QDateTime caughtUp = QDateTime::fromMSecsSinceEpoch(
             ScheduledSendController::nextOccurrence(
-                baseMs, QStringLiteral("daily"), threeDaysLater));
+                baseMs, QStringLiteral("daily"), threeDaysLater,
+                QStringLiteral("Europe/Vilnius")),
+            zone);
         QCOMPARE(caughtUp.date(), QDate(2026, 4, 1));
         QCOMPARE(caughtUp.time(), QTime(9, 30));
+    }
+
+    void recurrenceFollowsTheEntriesZoneNotTheHost()
+    {
+        const QTimeZone zone(QStringLiteral("America/New_York"));
+        QVERIFY(zone.isValid());
+        const QDateTime base(QDate(2026, 3, 7), QTime(9, 30), zone);
+        const qint64 next = ScheduledSendController::nextOccurrence(
+            base.toMSecsSinceEpoch(), QStringLiteral("daily"),
+            base.toMSecsSinceEpoch() + 1000,
+            QStringLiteral("America/New_York"));
+        const QDateTime occurrence =
+            QDateTime::fromMSecsSinceEpoch(next, zone);
+        QCOMPARE(occurrence.date(), QDate(2026, 3, 8));
+        QCOMPARE(occurrence.time(), QTime(9, 30));
+        QVERIFY(zone.offsetFromUtc(base)
+                != zone.offsetFromUtc(occurrence));
+    }
+
+    void aRepeatingEntryCarriesItsZoneThroughAcceptance()
+    {
+        Harness h;
+        QVariantMap m = message(kPlain, QStringLiteral("zoned note"));
+        m.insert(QStringLiteral("repeat"), QStringLiteral("daily"));
+        m.insert(QStringLiteral("timeZone"), QStringLiteral("Europe/Vilnius"));
+        const qint64 at = nowMs() + 60;
+        const QString id = h.scheduler.schedule(m, at);
+        QVERIFY(!id.isEmpty());
+        QCOMPARE(h.entry(id).value(QStringLiteral("timeZone")).toString(),
+                 QStringLiteral("Europe/Vilnius"));
+        QTRY_COMPARE_WITH_TIMEOUT(h.client.roomSends.size(), 1, 3000);
+        h.answerRoomSend(true);
+
+        const QVariantMap e = h.entry(id);
+        QCOMPARE(e.value(QStringLiteral("timeZone")).toString(),
+                 QStringLiteral("Europe/Vilnius"));
+        QCOMPARE(e.value(QStringLiteral("repeat")).toString(),
+                 QStringLiteral("daily"));
+        const QTimeZone zone(QStringLiteral("Europe/Vilnius"));
+        const qint64 next = e.value(QStringLiteral("sendAtMs")).toLongLong();
+        QVERIFY(next > at);
+        QCOMPARE(QDateTime::fromMSecsSinceEpoch(next, zone).time(),
+                 QDateTime::fromMSecsSinceEpoch(at, zone).time());
+        QCOMPARE(h.settings.scheduledSends().first().toMap()
+                     .value(QStringLiteral("timeZone")).toString(),
+                 QStringLiteral("Europe/Vilnius"));
     }
 
 };
