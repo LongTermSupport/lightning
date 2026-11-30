@@ -773,7 +773,7 @@ impl RustClient {
         let op_id = value.get("op_id").and_then(|op| op.as_u64());
         let lifecycle = value.get("lifecycle").and_then(|generation| generation.as_u64());
         if let (Some(op_id), Some(lifecycle)) = (op_id, lifecycle) {
-            self.completions.take_terminal(&opoutcome::OperationKey::new(
+            let _ = self.completions.take_terminal(&opoutcome::OperationKey::new(
                 self.bridge_id,
                 lifecycle,
                 op_id,
