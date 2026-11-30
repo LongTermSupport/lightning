@@ -106,6 +106,7 @@ ColumnLayout {
                 }
                 AppButton {
                     objectName: "recoveryCenterRefresh"
+                    Layout.minimumWidth: implicitWidth
                     storm: true
                     size: "sm"
                     text: root.center && root.center.refreshing
@@ -170,6 +171,7 @@ ColumnLayout {
                         }
                         StatusChip {
                             objectName: "recoveryCenterIndicator_" + issueRow.issueId
+                            Layout.minimumWidth: implicitWidth
                             storm: true
                             label: root.knowledgeText(issueRow.knowledge)
                             iconName: root.severityIcon(issueRow.severity)
@@ -208,6 +210,7 @@ ColumnLayout {
                         }
                         AppButton {
                             objectName: "recoveryCenterAction_" + issueRow.issueId
+                            Layout.minimumWidth: implicitWidth
                             storm: true
                             size: "sm"
                             visible: issueRow.actionId.length > 0
