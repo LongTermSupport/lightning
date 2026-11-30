@@ -226,8 +226,8 @@ private slots:
         QFile player(QStringLiteral(SRC_DIR "/calls/CallSoundPlayer.cpp"));
         QVERIFY(player.open(QIODevice::ReadOnly));
         const QString source = QString::fromUtf8(player.readAll());
-        QVERIFY(source.contains(QStringLiteral("m_registry->sourceUrl")));
-        QVERIFY(source.contains(QStringLiteral("m_registry->sourcePath")));
+        QVERIFY(source.contains(QStringLiteral("m_sourceProvider")));
+        QVERIFY(source.contains(QStringLiteral("setSourceProvider")));
 
         QFile settings(QStringLiteral(SRC_DIR "/app/SettingsManager.h"));
         QVERIFY(settings.open(QIODevice::ReadOnly));

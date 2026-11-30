@@ -2,7 +2,6 @@
 
 #include "app/AsyncLogSink.h"
 #include "calls/SoundEvents.h"
-#include "calls/SoundRegistry.h"
 #include "calls/CallSoundMixer.h"
 #include "calls/CallSoundRebuild.h"
 #include "calls/PulseServerProbe.h"
@@ -110,19 +109,23 @@ public:
     virtual void sourcesChanged() = 0;
     virtual void stopAll() = 0;
 
-    void setRegistry(SoundRegistry *registry) { m_registry = registry; }
+    void setSourceProvider(std::function<QString(const QString &)> provider)
+    {
+        m_sourceProvider = std::move(provider);
+    }
 
     QUrl sourceUrl(const QString &sound) const
     {
-        if (m_registry)
-            return m_registry->sourceUrl(sound);
-        return QUrl(QStringLiteral("qrc:/sounds/%1.wav").arg(sound));
+        const QString path = sourcePath(sound);
+        if (path.startsWith(QLatin1Char(':')))
+            return QUrl(QStringLiteral("qrc") + path.mid(1));
+        return path.isEmpty() ? QUrl() : QUrl::fromLocalFile(path);
     }
 
     QString sourcePath(const QString &sound) const
     {
-        if (m_registry)
-            return m_registry->sourcePath(sound);
+        if (m_sourceProvider)
+            return m_sourceProvider(sound);
         return QStringLiteral(":/sounds/%1.wav").arg(sound);
     }
 
@@ -145,7 +148,7 @@ protected:
     static void setReady(const std::shared_ptr<CallSoundReadiness> &readiness,
                          const QString &sound, bool ready);
 
-    SoundRegistry *m_registry = nullptr;
+    std::function<QString(const QString &)> m_sourceProvider;
 };
 
 class QSoundEffectCues final : public CallSoundEffects
@@ -550,18 +553,14 @@ void CallSoundPlayer::setExitStatus(int status)
     g_exitStatus.store(status);
 }
 
-CallSoundPlayer::CallSoundPlayer(std::function<QString()> callSpeakerId,
-                                 QObject *parent,
-                                 SoundRegistry *soundRegistry)
+CallSoundPlayer::CallSoundPlayer(
+    std::function<QString()> callSpeakerId, QObject *parent,
+    std::function<QString(const QString &)> sourcePath)
     : QObject(parent)
     , m_callSpeakerId(std::move(callSpeakerId))
     , m_readiness(std::make_shared<CallSoundReadiness>())
-    , m_soundRegistry(soundRegistry)
+    , m_sourcePath(std::move(sourcePath))
 {
-    if (m_soundRegistry) {
-        connect(m_soundRegistry, &SoundRegistry::changed, this,
-                &CallSoundPlayer::soundsChanged);
-    }
     startEffects(kEffectsOffTheGuiThread);
     m_anyOutput = [] { return !QMediaDevices::audioOutputs().isEmpty(); };
     m_devices = new QMediaDevices(this);
@@ -619,7 +618,7 @@ void CallSoundPlayer::startEffects(bool offTheGuiThread)
         m_effects = new MixerCues(m_readiness);
     else
         m_effects = new QSoundEffectCues(m_readiness);
-    m_effects->setRegistry(m_soundRegistry);
+    m_effects->setSourceProvider(m_sourcePath);
     if (offTheGuiThread) {
         m_thread = new QThread();
         m_thread->setObjectName(QStringLiteral("call-sounds"));

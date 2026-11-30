@@ -4243,7 +4243,11 @@ void AppController::enableCallSounds()
     QPointer<SettingsManager> settings = m_settings.get();
     auto player = std::make_unique<CallSoundPlayer>([settings] {
         return settings ? settings->preferredSpeakerId() : QString();
-    }, this, m_soundRegistry.get());
+    }, this, [registry = m_soundRegistry.get()](const QString &sound) {
+        return registry ? registry->sourcePath(sound) : QString();
+    });
+    connect(m_soundRegistry.get(), &SoundRegistry::changed, player.get(),
+            &CallSoundPlayer::soundsChanged);
     CallDeviceController *devices = m_callDevices.get();
     devices->hasSpeaker();
     player->followOutputChanges(devices,
