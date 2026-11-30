@@ -1636,6 +1636,7 @@ impl TimelineRegistry {
                 let room = RoomId::parse(&room_id).ok().and_then(|id| client.get_room(&id));
                 registry.report_acked_send(
                     room, room_id, queued, ack_updates, op_id, lifecycle,
+                    true, std::time::Duration::from_secs(THREAD_SEND_WATCH_SECS),
                 );
                 return;
             }
@@ -1702,7 +1703,8 @@ impl TimelineRegistry {
                         .and_then(|id| client.get_room(&id));
                     let Some(room) = room else {
                         registry.report_acked_send(
-                            None, room_id, None, None, op_id, lifecycle,
+                            None, room_id, None, None, op_id, lifecycle, false,
+                            std::time::Duration::from_secs(POLL_VOTE_WATCH_SECS),
                         );
                         return;
                     };
@@ -1713,6 +1715,7 @@ impl TimelineRegistry {
                     }
                     registry.report_acked_send(
                         Some(room), room_id, handle.map(Some), updates, op_id, lifecycle,
+                        false, std::time::Duration::from_secs(POLL_VOTE_WATCH_SECS),
                     );
                     return;
                 }
@@ -1783,6 +1786,7 @@ impl TimelineRegistry {
                         .and_then(|id| client.get_room(&id));
                     registry.report_acked_send(
                         room, room_id, queued, ack_updates, op_id, lifecycle,
+                        false, std::time::Duration::from_secs(POLL_VOTE_WATCH_SECS),
                     );
                 } else {
                     registry.report_queued(
@@ -2669,6 +2673,7 @@ impl TimelineRegistry {
             let (updates, handle) = crate::sendrecovery::enqueue_watched(&room, content).await;
             registry.report_acked_send(
                 Some(room), room_id, handle.map(Some), updates, op_id, lifecycle,
+                true, std::time::Duration::from_secs(THREAD_SEND_WATCH_SECS),
             );
         });
     }
@@ -2711,6 +2716,9 @@ impl TimelineRegistry {
 
     /// `acked_send_result {op_id, room_id, ok, category}`; category `pending`
     /// means the request may still go out, so it must not be offered again.
+    /// `withdraw_unanswered` keeps the text-send contract (withdraw or redact an
+    /// unanswered request); the vote path observes and reports it uncertain.
+    #[allow(clippy::too_many_arguments)]
     fn report_acked_send(
         self: &Arc<Self>,
         room: Option<matrix_sdk::Room>,
@@ -2719,19 +2727,35 @@ impl TimelineRegistry {
         updates: Option<tokio::sync::broadcast::Receiver<RoomSendQueueUpdate>>,
         op_id: u64,
         lifecycle: u64,
+        withdraw_unanswered: bool,
+        wait: std::time::Duration,
     ) {
         use crate::sendrecovery::Acked;
         let registry = Arc::clone(self);
         let events = Arc::clone(&self.events);
         let task = tokio::spawn(async move {
-            let wait = std::time::Duration::from_secs(THREAD_SEND_WATCH_SECS);
             let outcome = match (queued, updates, room) {
                 (None, _, _) => Acked::Failed("rejected".to_owned()),
                 (Some(Some(handle)), Some(updates), Some(room)) => {
-                    crate::sendrecovery::settle_acked(&room.send_queue(), updates, handle, wait)
+                    if withdraw_unanswered {
+                        crate::sendrecovery::settle_acked(
+                            &room.send_queue(), updates, handle, wait,
+                        )
                         .await
+                    } else {
+                        crate::sendrecovery::observe_acked(
+                            &room.send_queue(), updates, handle, wait,
+                        )
+                        .await
+                    }
                 }
-                (Some(Some(handle)), _, _) => crate::sendrecovery::abort_or_pending(handle).await,
+                (Some(Some(handle)), _, _) => {
+                    if withdraw_unanswered {
+                        crate::sendrecovery::abort_or_pending(handle).await
+                    } else {
+                        Acked::Pending
+                    }
+                }
                 (Some(None), _, _) => Acked::Pending,
             };
             if !registry.lifecycle_current(lifecycle) {
@@ -4657,6 +4681,12 @@ async fn watch_thread_send(
 }
 
 const THREAD_SEND_WATCH_SECS: u64 = 600;
+// The vote path keeps an unanswered request instead of withdrawing it; tests
+// take a short watch so the uncertain result is reachable.
+#[cfg(test)]
+const POLL_VOTE_WATCH_SECS: u64 = 1;
+#[cfg(not(test))]
+const POLL_VOTE_WATCH_SECS: u64 = THREAD_SEND_WATCH_SECS;
 
 async fn wait_for_thread_send(
     mut updates: tokio::sync::broadcast::Receiver<RoomSendQueueUpdate>,
@@ -10970,6 +11000,73 @@ mod poll_queue_tests {
         assert_eq!(acked[1]["ok"], true);
         assert_eq!(acked[1]["category"], "");
         assert_eq!(acked[1]["room_id"], ROOM);
+        registry.shutdown(&runtime);
+    }
+
+    #[test]
+    fn an_unanswered_vote_stays_uncertain_and_is_not_redacted() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let (_server, client, room, timeline) = runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            client.event_cache().subscribe().unwrap();
+            let room = server.sync_joined_room(&client, room_id!("!poll:localhost")).await;
+            server.mock_room_state_encryption().plain().mount().await;
+            room.latest_encryption_state().await.unwrap();
+            server
+                .mock_room_send()
+                .ok_with_delay(event_id!("$late"), Duration::from_secs(3))
+                .mount()
+                .await;
+            let timeline = TimelineBuilder::new(&room).build().await.expect("timeline");
+            (server, client, room, Arc::new(timeline))
+        });
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+        *registry.active.lock().unwrap() = Some(ActiveTimeline {
+            room_id: ROOM.to_owned(),
+            room_gen: 0,
+            timeline: Some(timeline),
+            task: None,
+            pagination_busy: Arc::new(AtomicBool::new(false)),
+            reached_start: Arc::new(AtomicBool::new(false)),
+        });
+        registry
+            .send_poll_response(
+                &runtime, client.clone(), ROOM.to_owned(), String::new(),
+                "$pollstart:localhost".to_owned(), vec!["blue".to_owned()], 11,
+            )
+            .expect("a live timeline takes the vote");
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            let acked = of_type(&events, "acked_send_result");
+            if acked.iter().any(|e| e["category"] == "pending") {
+                break;
+            }
+            assert!(Instant::now() < deadline, "the unanswered vote was not reported uncertain");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let acked = of_type(&events, "acked_send_result");
+        let uncertain = acked
+            .iter()
+            .find(|e| e["category"] == "pending")
+            .expect("no uncertain outcome");
+        assert_eq!(uncertain["op_id"], 11);
+        assert_eq!(uncertain["ok"], false);
+        // The vote was observed, not withdrawn: its echo stays queued and no
+        // redaction dependent is created.
+        let echoes = room.send_queue().subscribe().await.unwrap().0;
+        assert!(!echoes.is_empty(), "the uncertain vote was withdrawn from the queue");
+        let deps = client
+            .state_store()
+            .load_dependent_queued_requests(room.room_id())
+            .await
+            .expect("state store");
+        assert!(deps.is_empty(), "the uncertain vote queued a redaction");
         registry.shutdown(&runtime);
     }
 }

@@ -7,7 +7,7 @@
 // One fold for every "type a few letters, find the name" surface, so the room
 // list filter, the quick switcher and the local message search (whose index
 // removes diacritics) agree: "cafe" finds "Café Zürich" and "CAFE" does too.
-// NFD, drop the optional marks, case-fold, and keep Indic vowel signs and
+// NFD, drop the optional marks outside U+0900–U+0DFF, case-fold, and keep
 // supplementary-plane letters. Applied to the query AND the candidate;
 // folding only one side is the defect this exists to prevent.
 namespace textfold {
@@ -64,7 +64,8 @@ inline QString fold(const QString &text)
     QString out;
     out.reserve(decomposed.size());
     for (const uint codePoint : decomposed) {
-        // Keep only combining marks in U+0900–U+0DFF; the rest are optional.
+        // A scalar-range test, not a script property: combining marks in
+        // U+0900–U+0DFF stay; every other mark is dropped for matching.
         if (isMark(codePoint) && !isIndicScalar(codePoint))
             continue;
         appendScalar(out, codePoint);

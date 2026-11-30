@@ -106,17 +106,19 @@ ID or a message body, and the saved-messages room filter compares room IDs
 exactly. What each surface applies to the query AND the candidate:
 
 - `textfold::fold` (C++, `src/models/TextFold.h`): NFD, case-fold, and drop
-  every combining mark outside U+0900–U+0DFF (Devanagari through Sinhala) —
-  Latin accents, Arabic harakat and other scripts' optional marks. Combining
-  marks inside that range are kept because they change the word (काम and कम
-  are different queries). It works on Unicode scalar values, so letters and
-  numbers outside the BMP survive.
+  every combining mark whose scalar is outside U+0900–U+0DFF. This is a
+  scalar-range test, not the Indic script property: it keeps the vowel signs
+  and viramas of Devanagari through Sinhala, and drops optional marks in every
+  other script too (Latin accents, Arabic harakat, Thai, Hebrew). Marks inside
+  the range are kept because they change the word (काम and कम are different
+  queries). It works on Unicode scalar values, so letters and numbers outside
+  the BMP survive.
   Used by the room list filter and the quick switcher's room and people
   model. Punctuation is kept, so an identifier typed as displayed still
   matches.
 - `textfold::foldForSearch` / `searchTokens`, reached from QML as
   `app.foldForSearch(text)` (`AppController`): the same name fold, with
-  anything that is not a letter, digit or meaningful Indic mark collapsed to
+  anything that is not a letter, digit or mark in U+0900–U+0DFF collapsed to
   one space, so a reader never has to type punctuation and tokens match in any
   order. The quick switcher's action search, Settings search and the
   saved-messages search all use it; no surface reimplements the fold.

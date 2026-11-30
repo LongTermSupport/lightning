@@ -581,8 +581,13 @@ private Q_SLOTS:
         QCOMPARE(recorder.lastAnswers, QStringList{QStringLiteral("a1")});
     }
 
-    void aTimedOutVoteKeepsTheRequestedChoiceAndOffersARetry()
+    void aDelayedVoteStaysUnretryableThroughLateAdmissionAndPending()
     {
+        s_announcements.clear();
+        const auto previous = QAccessible::installUpdateHandler(captureAnnouncement);
+        const auto remove = qScopeGuard([previous] {
+            QAccessible::installUpdateHandler(previous);
+        });
         AppController app(AppController::MockBackend);
         ClientGuard guard{app};
         Q_UNUSED(guard);
@@ -597,6 +602,7 @@ private Q_SLOTS:
         QQuickItem *card = findVisual(root, QStringLiteral("pollCard"));
         QVERIFY(QMetaObject::invokeMethod(
             card, "toggleAnswer", Q_ARG(QVariant, QStringLiteral("a1"))));
+        const quint64 first = recorder.lastOp;
 
         auto *timer = card->findChild<QObject *>(
             QStringLiteral("pollPendingExpiryTimer"));
@@ -605,35 +611,76 @@ private Q_SLOTS:
         QVERIFY(QMetaObject::invokeMethod(timer, "restart"));
         settle();
 
-        QQuickItem *failed = findVisual(root, QStringLiteral("pollVoteFailed"));
-        QVERIFY2(failed && failed->isVisible(),
-                 "a timed-out vote became indistinguishable from an "
-                 "unselected one");
-        QQuickItem *retry = findVisual(root, QStringLiteral("pollVoteRetry"));
-        QVERIFY2(retry && retry->isVisible(), "a timed-out vote offered no retry");
-
-        // The requested choice stays the reported state, not an empty one.
-        QList<QQuickItem *> answerRows;
-        findAllVisual(root, QStringLiteral("pollAnswer"), answerRows);
-        for (QQuickItem *row : std::as_const(answerRows)) {
-            const QVariantMap md = row->property("modelData").toMap();
-            QQmlExpression ex(qmlContext(row), row,
-                              QStringLiteral("Accessible.checked"));
-            QCOMPARE(ex.evaluate().toBool(),
-                     md.value(QStringLiteral("id")).toString()
-                         == QLatin1String("a1"));
-        }
-
-        const int before = recorder.calls;
-        timer->setProperty("interval", 8000);
-        QVERIFY(QMetaObject::invokeMethod(card, "retryVote"));
-        QCOMPARE(recorder.calls, before + 1);
-        QCOMPARE(recorder.lastAnswers, QStringList{QStringLiteral("a1")});
+        // A delay, not a refusal: the request is still outstanding.
+        QCOMPARE(card->property("lastVoteAnnouncement").toString(),
+                 QStringLiteral("Your vote is still being sent."));
+        QVERIFY2(s_announcements.contains(
+                     QStringLiteral("Your vote is still being sent.")),
+                 "the delay was not announced");
+        QVERIFY2(!s_announcements.contains(
+                     QStringLiteral("Your vote may not have been sent.")),
+                 "a delay was announced as a refusal");
+        QCOMPARE(card->property("pendingSelection").toStringList(),
+                 QStringList{QStringLiteral("a1")});
         QQuickItem *pending = findVisual(root, QStringLiteral("pollVotePending"));
         QVERIFY2(pending && pending->isVisible(),
-                 "a retried vote did not go back to the submitting state");
+                 "a delayed vote lost its submitting state");
+        QCOMPARE(pending->property("text").toString(),
+                 QStringLiteral("Your vote is still being sent."));
+        QQuickItem *failed = findVisual(root, QStringLiteral("pollVoteFailed"));
+        QVERIFY(!failed || !failed->isVisible());
+        QQuickItem *retry = findVisual(root, QStringLiteral("pollVoteRetry"));
+        QVERIFY2(!retry || !retry->isVisible(),
+                 "a delayed outstanding vote offered a duplicate retry");
+
+        // A late admission still cannot be retried.
+        recorder.admit(first);
+        settle();
+        QQuickItem *noRetry = findVisual(root, QStringLiteral("pollVoteRetry"));
+        QVERIFY(!noRetry || !noRetry->isVisible());
         QQuickItem *noFail = findVisual(root, QStringLiteral("pollVoteFailed"));
         QVERIFY(!noFail || !noFail->isVisible());
+        QCOMPARE(card->property("pendingSelection").toStringList(),
+                 QStringList{QStringLiteral("a1")});
+        QCOMPARE(card->property("lastVoteAnnouncement").toString(),
+                 QStringLiteral("Your vote is still being sent."));
+
+        // An uncertain pending outcome is non-retryable too.
+        recorder.finish(first, false, QStringLiteral("pending"));
+        settle();
+        QQuickItem *stillNoRetry = findVisual(root, QStringLiteral("pollVoteRetry"));
+        QVERIFY2(!stillNoRetry || !stillNoRetry->isVisible(),
+                 "an uncertain outcome offered a duplicate retry");
+        QVERIFY2(!s_announcements.contains(
+                     QStringLiteral("Your vote may not have been sent.")),
+                 "an uncertain outcome was announced as a refusal");
+        QCOMPARE(card->property("pendingSelection").toStringList(),
+                 QStringList{QStringLiteral("a1")});
+
+        // Only a genuine rejection of the latest intent exposes Retry.
+        timer->setProperty("interval", 8000);
+        QVERIFY(QMetaObject::invokeMethod(
+            card, "toggleAnswer", Q_ARG(QVariant, QStringLiteral("a2"))));
+        const quint64 second = recorder.lastOp;
+        QVERIFY(second != first);
+        QCOMPARE(recorder.lastAnswers, QStringList{QStringLiteral("a2")});
+        recorder.finish(second, false, QStringLiteral("rejected"));
+        settle();
+        QCOMPARE(s_announcements.count(
+                     QStringLiteral("Your vote may not have been sent.")),
+                 1);
+        QQuickItem *failedNow = findVisual(root, QStringLiteral("pollVoteFailed"));
+        QVERIFY2(failedNow && failedNow->isVisible(),
+                 "a refused vote offered no failure state");
+        retry = findVisual(root, QStringLiteral("pollVoteRetry"));
+        QVERIFY2(retry && retry->isVisible(), "a refused vote offered no retry");
+        QCOMPARE(card->property("pendingSelection").toStringList(),
+                 QStringList{QStringLiteral("a2")});
+
+        const int before = recorder.calls;
+        QVERIFY(QMetaObject::invokeMethod(card, "retryVote"));
+        QCOMPARE(recorder.calls, before + 1);
+        QCOMPARE(recorder.lastAnswers, QStringList{QStringLiteral("a2")});
     }
 
     void aConfirmedSendKeepsTheIntentUntilTheTallyCatchesUp()
@@ -820,11 +867,16 @@ private Q_SLOTS:
         QCOMPARE(recorder.calls, 2);
         QCOMPARE(recorder.lastAnswers, QStringList{});
 
+        // A delayed request stays non-retryable; a genuine refusal is retryable.
         auto *timer = card->findChild<QObject *>(
             QStringLiteral("pollPendingExpiryTimer"));
         QVERIFY2(timer, "no pollPendingExpiryTimer");
         timer->setProperty("interval", 0);
         QVERIFY(QMetaObject::invokeMethod(timer, "restart"));
+        settle();
+        QQuickItem *noRetry = findVisual(root, QStringLiteral("pollVoteRetry"));
+        QVERIFY(!noRetry || !noRetry->isVisible());
+        recorder.finish(recorder.lastOp, false, QStringLiteral("rejected"));
         settle();
         QQuickItem *noPending = findVisual(root, QStringLiteral("pollVotePending"));
         QVERIFY(!noPending || !noPending->isVisible());
@@ -906,7 +958,7 @@ private Q_SLOTS:
                  QStringLiteral("Your vote was recorded."));
     }
 
-    void aLateEarlierResultDoesNotConfirmTheRetry()
+    void aStaleEarlierResultDoesNotConfirmTheLatestIntent()
     {
         AppController app(AppController::MockBackend);
         ClientGuard guard{app};
@@ -921,51 +973,46 @@ private Q_SLOTS:
             return;
 
         QQuickItem *card = findVisual(root, QStringLiteral("pollCard"));
-        QVERIFY(QMetaObject::invokeMethod(
-            card, "toggleAnswer", Q_ARG(QVariant, QStringLiteral("a1"))));
+        auto toggle = [&](const char *id) {
+            return QMetaObject::invokeMethod(
+                card, "toggleAnswer",
+                Q_ARG(QVariant, QString::fromLatin1(id)));
+        };
+        // A first intent, then a newer one while the first is still in flight.
+        QVERIFY(toggle("a1"));
         const quint64 first = recorder.lastOp;
-
-        // The first attempt times out and is retried as a new request.
-        auto *timer = card->findChild<QObject *>(
-            QStringLiteral("pollPendingExpiryTimer"));
-        QVERIFY2(timer, "no pollPendingExpiryTimer");
-        timer->setProperty("interval", 0);
-        QVERIFY(QMetaObject::invokeMethod(timer, "restart"));
-        settle();
-        QQuickItem *failed = findVisual(root, QStringLiteral("pollVoteFailed"));
-        QVERIFY2(failed && failed->isVisible(),
-                 "the timed-out attempt showed no failure");
-        timer->setProperty("interval", 8000);
-        QVERIFY(QMetaObject::invokeMethod(card, "retryVote"));
-        QCOMPARE(recorder.calls, 2);
-        QCOMPARE(recorder.lastAnswers, QStringList{QStringLiteral("a1")});
+        QVERIFY(toggle("a2"));
+        const quint64 second = recorder.lastOp;
+        QVERIFY(second != first);
+        QCOMPARE(recorder.lastAnswers, QStringList{QStringLiteral("a2")});
         QVERIFY(recorder.lastThreadRoot.isEmpty());
-        QVERIFY(recorder.lastOp != first);
-        const quint64 retried = recorder.lastOp;
+        QCOMPARE(card->property("pendingSelection").toStringList(),
+                 QStringList{QStringLiteral("a2")});
 
-        // The first A settles only now, after the retry began. It answers the
-        // earlier attempt, so the retry stays pending.
+        // The older result answers the first attempt only.
         recorder.finish(first);
         settle();
-        QCOMPARE(card->property("pendingSelection").toList().size(), 1);
+        QCOMPARE(card->property("pendingSelection").toStringList(),
+                 QStringList{QStringLiteral("a2")});
         QQuickItem *pending = findVisual(root, QStringLiteral("pollVotePending"));
         QVERIFY2(pending && pending->isVisible(),
-                 "the earlier attempt's result confirmed the retry");
-        QQuickItem *noFail = findVisual(root, QStringLiteral("pollVoteFailed"));
-        QVERIFY(!noFail || !noFail->isVisible());
+                 "the stale result confirmed the newer intent");
         QCOMPARE(card->property("lastVoteAnnouncement").toString(),
                  QStringLiteral("Recording your vote…"));
+        QQuickItem *noRetry = findVisual(root, QStringLiteral("pollVoteRetry"));
+        QVERIFY(!noRetry || !noRetry->isVisible());
 
-        // The retry's own result confirms it; the intended selection stays
-        // until the served tally catches up.
-        recorder.finish(retried);
+        // The newer result confirms it; the intended selection stays until the
+        // served tally catches up.
+        recorder.finish(second);
         settle();
         QCOMPARE(card->property("lastVoteAnnouncement").toString(),
                  QStringLiteral("Your vote was recorded."));
-        QCOMPARE(card->property("pendingSelection").toList().size(), 1);
+        QCOMPARE(card->property("pendingSelection").toStringList(),
+                 QStringList{QStringLiteral("a2")});
         model->insert(QStringLiteral("pollAnswers"),
                       answersWith(model->value(QStringLiteral("pollAnswers")).toList(),
-                                  QStringLiteral("a1"), true, 1));
+                                  QStringLiteral("a2"), true, 1));
         settle();
         QQuickItem *settled = findVisual(root, QStringLiteral("pollVotePending"));
         QVERIFY2(!settled || !settled->isVisible(),

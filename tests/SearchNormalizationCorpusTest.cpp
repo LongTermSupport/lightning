@@ -7,8 +7,6 @@
 #include "models/TextFold.h"
 
 namespace {
-// QStringLiteral concatenates a narrow literal after u"", so a \U escape
-// would be mangled; build supplementary characters from their scalar.
 QString ucs4(uint codePoint)
 {
     return QString::fromUcs4(&codePoint, 1);

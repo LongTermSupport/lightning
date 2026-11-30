@@ -7466,6 +7466,8 @@ Item {
             property bool voteConfirmed: false
             // The SDK could not withdraw it: it may still go out, so no retry.
             property bool voteMayStillSend: false
+            // The UI timer elapsed with no outcome; the send may still land.
+            property bool voteDelayed: false
             // The op id of the latest request; an older result never settles it.
             property var voteOp: 0
             property bool capHintShown: false
@@ -7502,6 +7504,7 @@ Item {
                 votePendingFailed = false
                 voteConfirmed = false
                 voteMayStillSend = false
+                voteDelayed = false
             }
             // The sent intent retires only when the served tally agrees; until
             // then the intended selection still drives the checked state.
@@ -7515,6 +7518,7 @@ Item {
                 votePendingFailed = false
                 voteConfirmed = false
                 voteMayStillSend = false
+                voteDelayed = false
                 voteOp = Number(app.composer.votePoll(
                                   eventId, selection.slice(), pollThreadRoot)) || 0
                 pendingExpiry.restart()
@@ -7536,6 +7540,7 @@ Item {
                     if (Number(opId) !== Number(pollCard.voteOp)) return
                     if (pollEventId !== root.eventIdForActions()) return
                     if (category === "queued") {
+                        pollCard.voteDelayed = false
                         pendingExpiry.stop()
                         return
                     }
@@ -7543,6 +7548,7 @@ Item {
                         pollCard.voteConfirmed = true
                         pollCard.votePendingFailed = false
                         pollCard.voteMayStillSend = false
+                        pollCard.voteDelayed = false
                         pendingExpiry.stop()
                         pollCard.announceVote(qsTr("Your vote was recorded."))
                         pollCard.retirePendingIfTallyCaughtUp()
@@ -7552,12 +7558,14 @@ Item {
                         // Still possibly on its way: keep it, but never offer a
                         // duplicate vote for it.
                         pollCard.voteMayStillSend = true
+                        pollCard.voteDelayed = false
                         pendingExpiry.stop()
                         return
                     }
                     pollCard.votePendingFailed = true
                     pollCard.voteConfirmed = false
                     pollCard.voteMayStillSend = false
+                    pollCard.voteDelayed = false
                     pendingExpiry.stop()
                     pollCard.announceVote(
                         qsTr("Your vote may not have been sent."))
@@ -7579,12 +7587,15 @@ Item {
                 id: pendingExpiry
                 objectName: "pollPendingExpiryTimer"
                 interval: 8000
-                onTriggered: if (pollCard.pendingSelection !== null) {
-                    pollCard.votePendingFailed = true
-                    pollCard.voteConfirmed = false
-                    pollCard.voteMayStillSend = false
+                onTriggered: if (pollCard.pendingSelection !== null
+                                 && !pollCard.votePendingFailed
+                                 && !pollCard.voteConfirmed
+                                 && !pollCard.voteMayStillSend) {
+                    // A delay, not a refusal: the request is still outstanding
+                    // and must not be offered again.
+                    pollCard.voteDelayed = true
                     pollCard.announceVote(
-                        qsTr("Your vote may not have been sent."))
+                        qsTr("Your vote is still being sent."))
                 }
             }
             Timer {
@@ -7619,6 +7630,8 @@ Item {
             // result may settle the pending state.
             function retryVote() {
                 if (!canVote || pendingSelection === null) return
+                // Only a definite refusal or withdrawal may be retried.
+                if (!votePendingFailed) return
                 var eventId = root.eventIdForActions()
                 if (!eventId || eventId === "") return
                 requestVote(eventId, pendingSelection.slice())
@@ -7787,7 +7800,9 @@ Item {
                              && !pollCard.votePendingFailed && !pollCard.pollEnded
                     text: pollCard.voteConfirmed
                           ? qsTr("Your vote was recorded.")
-                          : qsTr("Recording your vote…")
+                          : pollCard.voteDelayed
+                            ? qsTr("Your vote is still being sent.")
+                            : qsTr("Recording your vote…")
                     color: AppTheme.textMuted
                     font.pixelSize: AppTheme.scaled(11)
                     Layout.fillWidth: true
