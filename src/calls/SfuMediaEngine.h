@@ -933,11 +933,22 @@ private:
     QString m_shareEncoderCid;
     std::shared_ptr<calls::noise::EchoReference> echoReference() const;
     std::shared_ptr<calls::noise::EchoReference> m_echoReference;
+    struct CaptionTapCounters {
+        std::atomic<quint64> samples{0};
+        std::atomic<quint64> late{0};
+    };
     struct CaptionTapState {
+        // The callback owns everything it touches through this state, so a
+        // sample in flight across teardown never dereferences the engine.
         std::atomic<bool> live{true};
+        std::atomic<bool> muted{false};
         quint64 generation = 0;
         QString trackKey;
         qint64 nextArrivalUs = -1;
+        std::shared_ptr<CaptionAudioMixer> mixer;
+        std::shared_ptr<CaptionTapCounters> counters;
+        std::atomic<bool> holdForTest{false};
+        std::atomic<bool> heldForTest{false};
         // Shared by the callback and detach, so no sample outlives its track.
         QMutex mutex;
     };
