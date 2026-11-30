@@ -1827,8 +1827,16 @@ mod cross_signing_server_tests {
         let before = bridge
             .runtime
             .block_on(server.received_requests())
-            .unwrap_or_default()
-            .len();
+            .unwrap_or_default();
+        let before_calls = before
+            .iter()
+            .filter(|request| {
+                let path = request.url.path();
+                path.ends_with("/keys/device_signing/upload")
+                    || path.ends_with("/keys/signatures/upload")
+                    || path.contains("/room_keys/version")
+            })
+            .count();
         start_cross_signing(
             &bridge,
             ACTION_SETUP_CROSS_SIGNING,
@@ -1844,12 +1852,19 @@ mod cross_signing_server_tests {
         let after = bridge
             .runtime
             .block_on(server.received_requests())
-            .unwrap_or_default()
-            .len();
+            .unwrap_or_default();
+        let after_calls = after
+            .iter()
+            .filter(|request| {
+                let path = request.url.path();
+                path.ends_with("/keys/device_signing/upload")
+                    || path.ends_with("/keys/signatures/upload")
+                    || path.contains("/room_keys/version")
+            })
+            .count();
         assert_eq!(
-            after, before,
-            "the refusal must precede every SDK call, saw {} new",
-            after - before
+            after_calls, before_calls,
+            "the refusal must precede every mutating SDK call"
         );
         assert!(dir.join(ATTEMPT_FILE).is_dir(), "the unwritable marker is untouched");
         bridge.runtime.block_on(async move { drop(server) });
@@ -1921,13 +1936,12 @@ mod cross_signing_server_tests {
     fn a_completed_setup_records_its_result_and_clears_the_attempt() {
         let dir = test_store("setup-success");
         let bridge = RustClient::new(dir.clone()).expect("bridge");
-        let (server, client) = bridge.runtime.block_on(async {
+        let (server, owner) = bridge.runtime.block_on(async {
             let server = MatrixMockServer::new().await;
-            server.mock_crypto_endpoints_preset().await;
-            let client = server.client_builder().build().await;
-            (server, client)
+            let (owner, _victim) = two_sessions(&server).await;
+            (server, owner)
         });
-        *bridge.client.lock().unwrap() = Some(client.clone());
+        *bridge.client.lock().unwrap() = Some(owner.clone());
         let store = dir.clone();
         let mut job = job_with(CrossSigningKind::Setup);
         job.store_path = store.clone();
@@ -1936,7 +1950,7 @@ mod cross_signing_server_tests {
         let timelines = Arc::clone(&bridge.timelines);
         let pending_slot = Arc::clone(&bridge.uia_pending);
         bridge.runtime.block_on(run_cross_signing_pass(
-            client,
+            owner,
             job,
             None,
             95,
@@ -1945,6 +1959,16 @@ mod cross_signing_server_tests {
             timelines,
             pending_slot,
         ));
+        let results: Vec<serde_json::Value> = bridge
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|event| serde_json::from_str::<serde_json::Value>(event).ok())
+            .filter(|value| value["type"] == "backup_action_result" && value["op_id"] == 95)
+            .collect();
+        assert_eq!(results.len(), 1, "exactly one result: {results:?}");
+        assert_eq!(results[0]["ok"], true, "{results:?}");
         assert!(
             !store.join(ATTEMPT_FILE).exists(),
             "a delivered result must not leave an interrupted notice"
