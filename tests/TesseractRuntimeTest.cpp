@@ -3,6 +3,7 @@
 #include "ai/runtime/AiFrame.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -39,6 +40,8 @@ namespace {
 const QString kRuntime = QString::fromUtf8(AI_TESSERACT_RUNTIME);
 const QString kCatalog = QString::fromUtf8(LIGHTNING_AI_TEST_TESSERACT_CATALOG);
 const QString kCommit = QStringLiteral("65727574dfcd264acbb0c3e07860e4e9e9b22185");
+const QString kEngSha256 =
+    QStringLiteral("7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2");
 const QString kPinnedUrl =
     QStringLiteral("https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/")
     + kCommit + QLatin1Char('/');
@@ -114,29 +117,38 @@ QJsonObject readResultFrame(QProcess &process, int timeoutMs = 30000)
     return {};
 }
 
+QString fileSha256(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!hash.addData(&file))
+        return {};
+    return QString::fromLatin1(hash.result().toHex());
+}
+
 QString findEngModel()
 {
     const QString fromEnvironment = qEnvironmentVariable("LIGHTNING_AI_TEST_TESSDATA");
     if (!fromEnvironment.isEmpty() && QFileInfo(fromEnvironment).isFile())
         return QFileInfo(fromEnvironment).absoluteFilePath();
 
+    QStringList candidates;
     const QString executable = QStandardPaths::findExecutable(QStringLiteral("tesseract"));
     if (!executable.isEmpty()) {
         const QDir bin = QFileInfo(executable).absoluteDir();
-        const QString candidate =
-            QDir::cleanPath(bin.filePath(QStringLiteral("../share/tessdata/eng.traineddata")));
-        if (QFileInfo(candidate).isFile())
-            return candidate;
+        candidates.append(
+            QDir::cleanPath(bin.filePath(QStringLiteral("../share/tessdata/eng.traineddata"))));
     }
-
-    const QStringList candidates{
+    candidates.append({
         QStringLiteral("/usr/share/tesseract-ocr/5/tessdata/eng.traineddata"),
         QStringLiteral("/usr/share/tesseract-ocr/4.00/tessdata/eng.traineddata"),
         QStringLiteral("/usr/share/tessdata/eng.traineddata"),
         QStringLiteral("/usr/local/share/tessdata/eng.traineddata"),
-    };
+    });
     for (const QString &candidate : candidates) {
-        if (QFileInfo(candidate).isFile())
+        if (QFileInfo(candidate).isFile() && fileSha256(candidate) == kEngSha256)
             return candidate;
     }
     return {};
@@ -148,7 +160,7 @@ QImage textImage(const QString &text)
     canvas.fill(Qt::white);
     QPainter painter(&canvas);
     painter.setRenderHint(QPainter::TextAntialiasing, false);
-    QFont font(QStringLiteral("DejaVu Sans"));
+    QFont font;
     font.setPixelSize(120);
     font.setWeight(QFont::Bold);
     painter.setFont(font);
@@ -615,5 +627,5 @@ void TesseractRuntimeTest::catalogPinsVerifiedTessdata()
     QVERIFY(sawEnglish);
 }
 
-QTEST_GUILESS_MAIN(TesseractRuntimeTest)
+QTEST_MAIN(TesseractRuntimeTest)
 #include "TesseractRuntimeTest.moc"
