@@ -69,7 +69,7 @@ if(_root_index EQUAL -1)
         "GUI link-library snapshot is not the resolved link closure:\n${_snapshot}")
 endif()
 
-set(_entries ${_seen} ${_leaves})
+set(_entries "${_seen};${_leaves}")
 list(REMOVE_DUPLICATES _entries)
 foreach(_entry IN LISTS _entries)
     string(TOLOWER "${_entry}" _lower)

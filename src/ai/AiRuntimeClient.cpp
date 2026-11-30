@@ -551,6 +551,10 @@ void AiRuntimeClient::onStandardError()
 
 void AiRuntimeClient::onReadyRead()
 {
+    if (m_process.state() != QProcess::Running) {
+        m_process.readAllStandardOutput();
+        return;
+    }
     readFrames(m_generation);
 }
 
