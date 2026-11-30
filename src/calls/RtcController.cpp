@@ -507,6 +507,7 @@ void RtcController::onSessionReceived(quint64 opId,
                                && a.focusServiceUrl == b.focusServiceUrl
                                && a.focusSelection == b.focusSelection
                                && a.intent == b.intent
+                               && a.joinedAtMs == b.joinedAtMs
                                && a.displayName == b.displayName
                                && a.avatarMxc == b.avatarMxc;
                        });

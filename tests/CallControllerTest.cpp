@@ -2210,12 +2210,11 @@ private Q_SLOTS:
         const int first = c.newest();
         const qsizetype before = c.client.keySends.size();
 
-        // Only ALICE1's membership was replaced; ALICE2 keeps its instance.
+        // Only ALICE1's membership was replaced, and the SFU sid did not
+        // change: the session observer alone must reach the key lane.
         members[0] =
             KeyLaneCall::participant(alice, QStringLiteral("ALICE1"), 2000);
         c.answerMembership(members);
-        c.deliver({ sfuParticipant(members.at(0).rtcIdentity,
-                                   QStringLiteral("PA_A1"), {}) });
         QVERIFY2(c.client.keySends.size() == before + 1,
                  "a replaced legacy membership on the same SFU sid never got "
                  "the key");
@@ -2227,11 +2226,14 @@ private Q_SLOTS:
                                    QStringLiteral("PA_A1"), {}) });
         QCOMPARE(c.client.keySends.size(), before + 1);
 
+        members[0].displayName = QStringLiteral("Renamed");
+        members[0].avatarMxc = QStringLiteral("mxc://example.org/avatar");
+        c.answerMembership(members);
+        QCOMPARE(c.client.keySends.size(), before + 1);
+
         members[1] =
             KeyLaneCall::participant(alice, QStringLiteral("ALICE2"), 3000);
         c.answerMembership(members);
-        c.deliver({ sfuParticipant(members.at(1).rtcIdentity,
-                                   QStringLiteral("PA_A2"), {}) });
         QCOMPARE(c.client.keySends.size(), before + 2);
         QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("ALICE2") });
         QCOMPARE(c.lastSend().index, first);
@@ -2268,11 +2270,10 @@ private Q_SLOTS:
 
         // The participant is past RtcController's 64-row presentation cap, so
         // only the authoritative per-participant lookup sees the join time.
+        // The SFU sid did not change; the session observer must resend.
         members[64] =
             KeyLaneCall::participant(alice, QStringLiteral("ALICE1"), 2000);
         c.answerMembership(members);
-        c.deliver({ sfuParticipant(members.at(64).rtcIdentity,
-                                   QStringLiteral("PA_A1"), {}) });
         QVERIFY2(c.client.keySends.size() == before + 1,
                  "a membership instance beyond the presentation cap was not "
                  "authoritative");
@@ -2340,6 +2341,7 @@ private Q_SLOTS:
         RtcParticipant peerARejoined = peerA;
         peerARejoined.joinedAtMs = 2000;
         c.answerMembership(peerARejoined);
+        QCOMPARE(c.client.keySends.size(), before + 1);
         c.deliver({ sfuParticipant(peerA.rtcIdentity,
                                    QStringLiteral("PA_A"), {}) });
         QCOMPARE(c.client.keySends.size(), before + 1);
