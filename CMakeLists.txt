@@ -8278,6 +8278,8 @@ if(BUILD_TESTING)
         src/storage/SecretStore.h
         src/storage/AppDataPaths.cpp
         src/storage/PortableMode.cpp
+        src/update/Version.h
+        src/update/Version.cpp
     )
     target_include_directories(backup-manifest-test PRIVATE src)
     target_link_libraries(backup-manifest-test PRIVATE
@@ -8300,6 +8302,8 @@ if(BUILD_TESTING)
         src/storage/SecretStore.h
         src/storage/AppDataPaths.cpp
         src/storage/PortableMode.cpp
+        src/update/Version.h
+        src/update/Version.cpp
         src/app/LogExport.h
         src/app/LogExport.cpp
         src/app/AsyncLogSink.h

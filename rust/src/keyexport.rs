@@ -332,12 +332,16 @@ async fn write_with_sdk(
     client: matrix_sdk::Client,
     path: PathBuf,
     passphrase: &str,
+    scope: ExportScope,
     on_collected: impl Fn(usize) + Send + Sync,
 ) -> Result<usize, &'static str> {
     let collected = AtomicUsize::new(0);
     client
         .encryption()
-        .export_room_keys(path, passphrase, |_session| {
+        .export_room_keys(path, passphrase, |session| {
+            if !scope.includes(session.room_id()) {
+                return false;
+            }
             let n = collected.fetch_add(1, Ordering::Relaxed) + 1;
             if n % PROGRESS_EVERY == 0 {
                 on_collected(n);
@@ -375,11 +379,10 @@ pub(crate) async fn export_to(
     on_collected: impl Fn(usize) + Send + Sync,
     keep: impl Fn() -> bool,
 ) -> Result<usize, &'static str> {
-    export_scoped_with(
+    export_with(
         client,
         target,
         passphrase,
-        &ExportScope::AllRooms,
         on_collected,
         keep,
         Staging::Fallback,
@@ -428,7 +431,9 @@ pub(crate) async fn export_strict_to(
         create_private,
         sync_file_checked,
         keep,
-        move |path| async move { write_with_sdk(client, path, &passphrase.0, on_collected).await },
+        move |path| async move {
+            write_with_sdk(client, path, &passphrase.0, ExportScope::AllRooms, on_collected).await
+        },
     )
     .await
 }
@@ -454,22 +459,7 @@ pub(crate) async fn export_selected_strict_to(
         sync_file_checked,
         keep,
         move |path| async move {
-            let collected = AtomicUsize::new(0);
-            client
-                .encryption()
-                .export_room_keys(path, &passphrase.0, |session| {
-                    if !scope.includes(session.room_id()) {
-                        return false;
-                    }
-                    let n = collected.fetch_add(1, Ordering::Relaxed) + 1;
-                    if n % PROGRESS_EVERY == 0 {
-                        on_collected(n);
-                    }
-                    true
-                })
-                .await
-                .map(|()| collected.load(Ordering::Relaxed))
-                .map_err(|err| sdk_category(&err))
+            write_with_sdk(client, path, &passphrase.0, scope, on_collected).await
         },
     )
     .await
@@ -483,18 +473,14 @@ async fn export_with(
     keep: impl Fn() -> bool,
     staging: Staging,
 ) -> Result<usize, &'static str> {
-    precheck(target, passphrase)?;
-    run_export(
+    export_scoped_with(
+        client,
         target,
-        staging,
-        create_private,
+        passphrase,
+        &ExportScope::AllRooms,
+        on_collected,
         keep,
-        None,
-        |path| {
-            sync_file(path);
-            Ok::<(), &'static str>(())
-        },
-        move |path| write_with_sdk(client.clone(), path, passphrase, on_collected),
+        staging,
     )
     .await
 }
@@ -509,7 +495,7 @@ async fn export_scoped_with(
     staging: Staging,
 ) -> Result<usize, &'static str> {
     precheck(target, passphrase)?;
-    let collected = AtomicUsize::new(0);
+    let scope = scope.clone();
     run_export(
         target,
         staging,
@@ -520,23 +506,7 @@ async fn export_scoped_with(
             sync_file(path);
             Ok::<(), &'static str>(())
         },
-        move |path| async move {
-            client
-                .encryption()
-                .export_room_keys(path, passphrase, |session| {
-                    if !scope.includes(session.room_id()) {
-                        return false;
-                    }
-                    let n = collected.fetch_add(1, Ordering::Relaxed) + 1;
-                    if n % PROGRESS_EVERY == 0 {
-                        on_collected(n);
-                    }
-                    true
-                })
-                .await
-                .map(|()| collected.load(Ordering::Relaxed))
-                .map_err(|err| sdk_category(&err))
-        },
+        move |path| write_with_sdk(client.clone(), path, passphrase, scope, on_collected),
     )
     .await
 }

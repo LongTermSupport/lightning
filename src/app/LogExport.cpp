@@ -15,8 +15,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <limits>
 #include <utility>
+#include <vector>
 
 namespace lightning::logexport {
 
@@ -908,6 +910,8 @@ bool inflateRaw(const QByteArray &data, QByteArray *result, qsizetype maxOut,
             return false;
         }
     } while (!last);
+    if (s.inPos != s.inLen)
+        return false;
     *result = std::move(s.out);
     return !s.err;
 }
@@ -1065,11 +1069,19 @@ QList<ZipEntry> readZip(const QByteArray &zip, const ZipLimits &limits,
     if (totalEntries > quint32(limits.maxEntries))
         return fail();
 
+    struct PendingEntry {
+        QString name;
+        quint32 method = 0;
+        quint32 crc = 0;
+        qint64 csize = 0;
+        qint64 usize = 0;
+        qint64 dataAt = 0;
+    };
     const qsizetype cdEnd = qsizetype(cdOffset + cdSize);
     qsizetype at = qsizetype(cdOffset);
     qint64 total = 0;
-    qint64 inflated = 0;
-    QList<ZipEntry> result;
+    QList<PendingEntry> pending;
+    std::vector<std::pair<qint64, qint64>> spans;
     QSet<QString> names;
     for (quint32 n = 0; n < totalEntries; ++n) {
         if (at + 46 > cdEnd || get32(zip, at) != 0x02014b50)
@@ -1082,6 +1094,7 @@ QList<ZipEntry> readZip(const QByteArray &zip, const ZipLimits &limits,
         const qsizetype nameLen = qsizetype(get16(zip, at + 28));
         const qsizetype extraLen = qsizetype(get16(zip, at + 30));
         const qsizetype entryCommentLen = qsizetype(get16(zip, at + 32));
+        const quint32 diskStart = get16(zip, at + 34);
         const quint32 external = get32(zip, at + 38);
         const qint64 local = qint64(get32(zip, at + 42));
         const qsizetype next = at + 46 + nameLen + extraLen + entryCommentLen;
@@ -1090,6 +1103,8 @@ QList<ZipEntry> readZip(const QByteArray &zip, const ZipLimits &limits,
         if ((flags & ~quint32(0x0800 | 0x0006)) != 0)
             return fail();
         if (method != 0 && method != 8)
+            return fail();
+        if (diskStart != 0)
             return fail();
         if (((external >> 16) & 0xF000) == 0xA000)
             return fail();
@@ -1131,34 +1146,10 @@ QList<ZipEntry> readZip(const QByteArray &zip, const ZipLimits &limits,
         if (method == 0 && csize != usize)
             return fail();
 
-        QByteArray data;
-        if (method == 0) {
-            data = zip.mid(qsizetype(dataAt), qsizetype(csize));
-            if (data.size() != usize)
-                return fail();
-            inflated += data.size();
-        } else {
-            const QByteArray packed =
-                zip.mid(qsizetype(dataAt), qsizetype(csize));
-            qint64 produced = 0;
-            if (!inflateRaw(packed, &data, qsizetype(usize), &produced)) {
-                if (stats)
-                    stats->inflatedBytes = inflated + produced;
-                return fail();
-            }
-            if (produced != usize)
-                return fail();
-            inflated += produced;
-        }
-        if (crc32Of(data) != crc)
-            return fail();
         total += usize;
         names.insert(name);
-        result.append({name, data});
-        if (stats) {
-            stats->inflatedBytes = inflated;
-            stats->entries = result.size();
-        }
+        pending.append(PendingEntry{name, method, crc, csize, usize, dataAt});
+        spans.emplace_back(local, dataAt + csize);
         at = next;
     }
     if (at != cdEnd)
@@ -1166,6 +1157,48 @@ QList<ZipEntry> readZip(const QByteArray &zip, const ZipLimits &limits,
     for (const QString &required : limits.requiredNames) {
         if (!names.contains(required))
             return fail();
+    }
+    std::sort(spans.begin(), spans.end());
+    for (std::size_t i = 1; i < spans.size(); ++i) {
+        if (spans[i].first < spans[i - 1].second)
+            return fail();
+    }
+
+    qint64 inflated = 0;
+    QList<ZipEntry> result;
+    for (const PendingEntry &e : pending) {
+        QByteArray data;
+        if (e.method == 0) {
+            data = zip.mid(qsizetype(e.dataAt), qsizetype(e.csize));
+            if (data.size() != e.usize)
+                return fail();
+            inflated += data.size();
+        } else {
+            const QByteArray packed =
+                zip.mid(qsizetype(e.dataAt), qsizetype(e.csize));
+            qint64 produced = 0;
+            if (!inflateRaw(packed, &data, qsizetype(e.usize), &produced)) {
+                if (stats)
+                    stats->inflatedBytes = inflated + produced;
+                return fail();
+            }
+            if (produced != e.usize) {
+                if (stats)
+                    stats->inflatedBytes = inflated + produced;
+                return fail();
+            }
+            inflated += produced;
+        }
+        if (crc32Of(data) != e.crc) {
+            if (stats)
+                stats->inflatedBytes = inflated;
+            return fail();
+        }
+        result.append({e.name, std::move(data)});
+        if (stats) {
+            stats->inflatedBytes = inflated;
+            stats->entries = result.size();
+        }
     }
     if (ok)
         *ok = true;

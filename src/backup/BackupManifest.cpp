@@ -1,6 +1,7 @@
 #include "backup/BackupManifest.h"
 
 #include "app/SettingsManager.h"
+#include "update/Version.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -47,6 +48,11 @@ bool validIsoTime(const QString &s)
     if (QDateTime::fromString(s, Qt::ISODateWithMs).isValid())
         return true;
     return QDateTime::fromString(s, Qt::ISODate).isValid();
+}
+
+bool validAppVersion(const QString &s)
+{
+    return validText(s, 64) && lightning::update::Version::parse(s).has_value();
 }
 
 bool isLowerSha256(const QString &s)
@@ -96,6 +102,173 @@ bool unsafeEntryName(const QString &name)
     }
     return false;
 }
+
+enum class JsonScan { Ok, Duplicate, Invalid };
+
+// QJsonDocument keeps the last duplicate member silently, so a manifest could
+// carry one allow-listed value and one different value to another reader.
+class KeyScanner
+{
+public:
+    explicit KeyScanner(const QByteArray &bytes)
+        : m_bytes(bytes)
+    {
+    }
+
+    JsonScan scan()
+    {
+        qsizetype at = 0;
+        skipSpace(at);
+        const bool valid = scanValue(at, 0);
+        skipSpace(at);
+        if (m_duplicate)
+            return JsonScan::Duplicate;
+        if (!valid || at != m_bytes.size())
+            return JsonScan::Invalid;
+        return JsonScan::Ok;
+    }
+
+private:
+    bool scanValue(qsizetype &at, int depth)
+    {
+        if (depth > 64)
+            return false;
+        skipSpace(at);
+        if (at >= m_bytes.size())
+            return false;
+        const char c = m_bytes.at(at);
+        if (c == '{')
+            return scanObject(at, depth + 1);
+        if (c == '[')
+            return scanArray(at, depth + 1);
+        if (c == '"')
+            return scanString(at);
+        return scanScalar(at);
+    }
+
+    bool scanObject(qsizetype &at, int depth)
+    {
+        ++at;
+        QSet<QString> keys;
+        skipSpace(at);
+        if (at < m_bytes.size() && m_bytes.at(at) == '}') {
+            ++at;
+            return true;
+        }
+        while (true) {
+            skipSpace(at);
+            if (at >= m_bytes.size() || m_bytes.at(at) != '"')
+                return false;
+            const qsizetype begin = at;
+            if (!scanString(at))
+                return false;
+            QString key;
+            if (!decodeKey(m_bytes.mid(begin, at - begin), &key))
+                return false;
+            if (keys.contains(key)) {
+                m_duplicate = true;
+                return false;
+            }
+            keys.insert(key);
+            skipSpace(at);
+            if (at >= m_bytes.size() || m_bytes.at(at) != ':')
+                return false;
+            ++at;
+            if (!scanValue(at, depth))
+                return false;
+            skipSpace(at);
+            if (at >= m_bytes.size())
+                return false;
+            if (m_bytes.at(at) == '}') {
+                ++at;
+                return true;
+            }
+            if (m_bytes.at(at) != ',')
+                return false;
+            ++at;
+        }
+    }
+
+    bool scanArray(qsizetype &at, int depth)
+    {
+        ++at;
+        skipSpace(at);
+        if (at < m_bytes.size() && m_bytes.at(at) == ']') {
+            ++at;
+            return true;
+        }
+        while (true) {
+            if (!scanValue(at, depth))
+                return false;
+            skipSpace(at);
+            if (at >= m_bytes.size())
+                return false;
+            if (m_bytes.at(at) == ']') {
+                ++at;
+                return true;
+            }
+            if (m_bytes.at(at) != ',')
+                return false;
+            ++at;
+        }
+    }
+
+    bool scanString(qsizetype &at)
+    {
+        ++at;
+        while (at < m_bytes.size()) {
+            const char c = m_bytes.at(at);
+            if (c == '"') {
+                ++at;
+                return true;
+            }
+            if (c == '\\') {
+                at += 2;
+                continue;
+            }
+            ++at;
+        }
+        return false;
+    }
+
+    bool scanScalar(qsizetype &at)
+    {
+        const qsizetype begin = at;
+        while (at < m_bytes.size()) {
+            const char c = m_bytes.at(at);
+            if (c == ',' || c == '}' || c == ']' || c == ' ' || c == '\t' || c == '\n'
+                || c == '\r')
+                break;
+            ++at;
+        }
+        return at > begin;
+    }
+
+    void skipSpace(qsizetype &at)
+    {
+        while (at < m_bytes.size()) {
+            const char c = m_bytes.at(at);
+            if (c != ' ' && c != '\t' && c != '\n' && c != '\r')
+                break;
+            ++at;
+        }
+    }
+
+    static bool decodeKey(const QByteArray &literal, QString *key)
+    {
+        const QJsonDocument document = QJsonDocument::fromJson("[" + literal + "]");
+        if (!document.isArray())
+            return false;
+        const QJsonArray array = document.array();
+        if (array.size() != 1 || !array.at(0).isString())
+            return false;
+        *key = array.at(0).toString();
+        return true;
+    }
+
+    const QByteArray &m_bytes;
+    bool m_duplicate = false;
+};
 
 ParseResult fail(const QString &error)
 {
@@ -200,6 +373,12 @@ bool entryMatches(const Entry &entry, const QByteArray &data, QString *error)
 
 QByteArray buildManifest(const Manifest &manifest, QString *error)
 {
+    if (!validIsoTime(manifest.createdAt) || !validAppVersion(manifest.appVersion)) {
+        if (error)
+            *error = validIsoTime(manifest.createdAt) ? QStringLiteral("app_version")
+                                                      : QStringLiteral("created_at");
+        return {};
+    }
     QJsonObject root;
     root.insert(QStringLiteral("format"), QString::fromLatin1(kFormat));
     root.insert(QStringLiteral("version"), kVersion);
@@ -251,6 +430,8 @@ ParseResult parseManifest(const QByteArray &bytes)
         return fail(QStringLiteral("too_large"));
     if (bytes.trimmed().isEmpty())
         return fail(QStringLiteral("empty"));
+    if (KeyScanner(bytes).scan() == JsonScan::Duplicate)
+        return fail(QStringLiteral("duplicate_key"));
 
     QJsonParseError parseError;
     const QJsonDocument parsed = QJsonDocument::fromJson(bytes, &parseError);
@@ -287,7 +468,7 @@ ParseResult parseManifest(const QByteArray &bytes)
         return fail(QStringLiteral("created_at"));
 
     manifest.appVersion = root.value(QStringLiteral("app_version")).toString();
-    if (!validText(manifest.appVersion, 64))
+    if (!validAppVersion(manifest.appVersion))
         return fail(QStringLiteral("app_version"));
 
     if (!scopeFromName(root.value(QStringLiteral("scope")).toString(), &manifest.scope))
@@ -414,6 +595,16 @@ QByteArray settingsForBackup(const SettingsManager *settings, const QString &app
     if (!settings) {
         if (error)
             *error = QStringLiteral("no_settings");
+        return {};
+    }
+    if (!validAppVersion(appVersion)) {
+        if (error)
+            *error = QStringLiteral("app_version");
+        return {};
+    }
+    if (!validIsoTime(exportedAtIso)) {
+        if (error)
+            *error = QStringLiteral("exported_at");
         return {};
     }
     settingsport::Document doc;
