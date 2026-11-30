@@ -31,7 +31,10 @@ pub(crate) const EV_NOTIFICATION_UNSTABLE: &str =
 
 const APPLICATION_CALL: &str = "m.call";
 
-const SLOT_ID_ROOM: &str = "ROOM";
+pub(crate) const SLOT_ID_ROOM: &str = "ROOM";
+/// The deployed MatrixRTC slot; the CS token request must name the same slot
+/// as the membership this client published.
+pub(crate) const LEGACY_SLOT_ID: &str = "m.call#ROOM";
 const SLOT_ID_STABLE_ROOM: &str = "m.call#room";
 
 const DEFAULT_EXPIRE_MS: u64 = 4 * 60 * 60 * 1000;
@@ -101,46 +104,167 @@ fn sane_https_url(value: &str) -> Option<String> {
     if parsed.query().is_some() || parsed.fragment().is_some() {
         return None;
     }
-    let host = parsed.host()?;
-    // Foci come from remote participants, so refuse the obvious SSRF shapes
-    // here; a DNS-resolution check happens at connection time. Uses the same
-    // `public_ip` policy as link previews (which unmaps `::ffff:a.b.c.d` and
-    // refuses CGNAT, multicast and the rest).
+    if !public_url_host(parsed.host()?) {
+        return None;
+    }
+    // Keep the validated spelling: Element Call keys transports by this
+    // literal string, including whether a bare origin has a trailing slash.
+    Some(trimmed.to_owned())
+}
+
+/// Foci come from remote participants, so refuse the obvious SSRF shapes
+/// here; a DNS-resolution check happens at connection time. Uses the same
+/// `public_ip` policy as link previews (which unmaps `::ffff:a.b.c.d` and
+/// refuses CGNAT, multicast and the rest).
+fn public_url_host(host: url::Host<&str>) -> bool {
     match host {
         url::Host::Ipv4(addr) => {
             #[cfg(feature = "test-loopback-foci")]
             if !public_ip(std::net::IpAddr::V4(addr)) && !addr.is_loopback() {
-                return None;
+                return false;
             }
             #[cfg(not(feature = "test-loopback-foci"))]
             if !public_ip(std::net::IpAddr::V4(addr)) {
-                return None;
+                return false;
             }
         }
         url::Host::Ipv6(addr) => {
             #[cfg(feature = "test-loopback-foci")]
             if !public_ip(std::net::IpAddr::V6(addr)) && !addr.is_loopback() {
-                return None;
+                return false;
             }
             #[cfg(not(feature = "test-loopback-foci"))]
             if !public_ip(std::net::IpAddr::V6(addr)) {
-                return None;
+                return false;
             }
         }
         url::Host::Domain(name) => {
             #[cfg(feature = "test-loopback-foci")]
             if !public_hostname(name) && !loopback_hostname(name) {
-                return None;
+                return false;
             }
             #[cfg(not(feature = "test-loopback-foci"))]
             if !public_hostname(name) {
-                return None;
+                return false;
             }
         }
     }
-    // Keep the validated spelling: Element Call keys transports by this
-    // literal string, including whether a bare origin has a trailing slash.
-    Some(trimmed.to_owned())
+    true
+}
+
+/// An MSC4195 transport `url` is the LiveKit WebSocket URL. `https` is
+/// normalised because implementations still publish that spelling.
+pub(crate) fn normalize_cs_livekit_url(value: &str) -> Option<String> {
+    let trimmed = sane(value, MAX_URL_LEN)?;
+    if trimmed.trim() != trimmed {
+        return None;
+    }
+    let parsed = url::Url::parse(trimmed).ok()?;
+    let normalized = match parsed.scheme() {
+        "wss" => trimmed.to_owned(),
+        "https" => {
+            let mut url = parsed.clone();
+            url.set_scheme("wss").ok()?;
+            url.to_string()
+        }
+        _ => return None,
+    };
+    let parsed = url::Url::parse(&normalized).ok()?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return None;
+    }
+    if !public_url_host(parsed.host()?) {
+        return None;
+    }
+    Some(normalized)
+}
+
+pub(crate) fn sane_server_name(value: &str) -> Option<String> {
+    let name = sane(value, MAX_WIRE_LEN)?;
+    if name.contains('/')
+        || name.contains('\\')
+        || name.contains('@')
+        || name.contains('?')
+        || name.contains('#')
+        || name.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return None;
+    }
+    Some(name.to_owned())
+}
+
+fn parse_server_name(value: Option<&serde_json::Value>) -> Option<Option<String>> {
+    match value {
+        None | Some(serde_json::Value::Null) => Some(None),
+        Some(value) => sane_server_name(value.as_str()?).map(Some),
+    }
+}
+
+fn token_base_allowed(base: &url::Url) -> bool {
+    if !base.username().is_empty()
+        || base.password().is_some()
+        || base.query().is_some()
+        || base.fragment().is_some()
+    {
+        return false;
+    }
+    if base.scheme() == "https" {
+        return true;
+    }
+    #[cfg(test)]
+    if base.scheme() == "http" && base.host_str() == Some("127.0.0.1") {
+        return true;
+    }
+    false
+}
+
+/// The token endpoint is built from the authenticated homeserver base, never
+/// from a transport URL chosen by another participant.
+pub(crate) fn token_endpoint(
+    base: &url::Url,
+    segments: &[&str],
+) -> Result<url::Url, String> {
+    if !token_base_allowed(base) {
+        return Err("untrusted homeserver".to_owned());
+    }
+    if segments.is_empty()
+        || segments.iter().any(|segment| {
+            segment.is_empty()
+                || segment.contains('/')
+                || segment.chars().any(char::is_control)
+        })
+    {
+        return Err("invalid endpoint".to_owned());
+    }
+    let mut url = base.clone();
+    url.path_segments_mut()
+        .map_err(|_| "invalid endpoint".to_owned())?
+        .pop_if_empty()
+        .extend(segments);
+    Ok(url)
+}
+
+/// The token request carries the access token, so it refuses redirects and
+/// plaintext while honouring the account's proxy route.
+pub(crate) fn token_http_client(
+    store_path: &std::path::Path,
+) -> Result<reqwest::Client, String> {
+    let builder = match crate::route::client_for_builder(store_path)
+        .map_err(str::to_owned)?
+    {
+        Some(builder) => builder,
+        None => reqwest::Client::builder()
+            .user_agent(crate::USER_AGENT)
+            .min_tls_version(reqwest::tls::Version::TLS_1_2),
+    };
+    builder
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| "invalid_request".to_owned())
 }
 
 fn same_focus_url(left: &str, right: &str) -> bool {
@@ -266,10 +390,89 @@ pub(crate) async fn resolve_public_host(
         .and_then(|addresses| addresses.into_iter().next())
 }
 
+/// How the token service is reached. A legacy focus is a separate service
+/// authorized with an OpenID token; an MSC4195 transport is authorized by the
+/// user's own homeserver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TransportKind {
+    LegacyService,
+    CsLivekit,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LivekitTransport {
     pub service_url: String,
     pub alias: Option<String>,
+    /// Present only on the MSC4195 shape; absent means the local homeserver.
+    pub server_name: Option<String>,
+    pub kind: TransportKind,
+}
+
+impl LivekitTransport {
+    pub(crate) fn legacy(service_url: String) -> Self {
+        Self {
+            service_url,
+            alias: None,
+            server_name: None,
+            kind: TransportKind::LegacyService,
+        }
+    }
+}
+
+/// MSC4195 `url` values are WebSocket URLs; the legacy focus service URL is
+/// https. The scheme is therefore the wire-visible distinction.
+pub(crate) fn is_cs_livekit_url(service_url: &str) -> bool {
+    url::Url::parse(service_url)
+        .ok()
+        .is_some_and(|url| url.scheme() == "wss")
+}
+
+const MAX_TRANSPORT_HINTS: usize = 64;
+static TRANSPORT_HINTS: Mutex<BTreeMap<String, (TransportKind, Option<String>)>> =
+    Mutex::new(BTreeMap::new());
+
+/// The token client later receives only the service URL, so remember the
+/// discovered metadata by that URL. Server names are routing metadata, not
+/// credentials; the set is bounded.
+fn remember_transport_hint(transport: &LivekitTransport) {
+    if transport.kind != TransportKind::CsLivekit {
+        return;
+    }
+    if let Ok(mut hints) = TRANSPORT_HINTS.lock() {
+        if !hints.contains_key(&transport.service_url)
+            && hints.len() >= MAX_TRANSPORT_HINTS
+        {
+            if let Some(oldest) = hints.keys().next().cloned() {
+                hints.remove(&oldest);
+            }
+        }
+        hints.insert(
+            transport.service_url.clone(),
+            (transport.kind, transport.server_name.clone()),
+        );
+    }
+}
+
+pub(crate) fn transport_hint(service_url: &str)
+    -> Option<(TransportKind, Option<String>)>
+{
+    TRANSPORT_HINTS.lock().ok()?.get(service_url).cloned()
+}
+
+pub(crate) fn transport_kind(service_url: &str) -> TransportKind {
+    transport_hint(service_url)
+        .map(|(kind, _)| kind)
+        .unwrap_or_else(|| {
+            if is_cs_livekit_url(service_url) {
+                TransportKind::CsLivekit
+            } else {
+                TransportKind::LegacyService
+            }
+        })
+}
+
+pub(crate) fn transport_server_name(service_url: &str) -> Option<String> {
+    transport_hint(service_url).and_then(|(_, name)| name)
 }
 
 /// Legacy members publish on the oldest member's focus. Compatibility
@@ -377,22 +580,49 @@ impl LivekitTransport {
         if let Some(alias) = &self.alias {
             value["livekit_alias"] = json!(alias);
         }
+        if self.kind == TransportKind::CsLivekit {
+            value["url"] = json!(self.service_url);
+            if let Some(server_name) = &self.server_name {
+                value["server_name"] = json!(server_name);
+            }
+        }
         value
     }
 }
 
 pub(crate) fn parse_transport(value: &serde_json::Value) -> Option<LivekitTransport> {
     let object = value.as_object()?;
-    if object.get("type")?.as_str()? != "livekit" {
+    let transport_type = object.get("type")?.as_str()?;
+    if transport_type != "livekit" && transport_type != "m.livekit" {
         return None;
     }
-    let service_url = sane_https_url(object.get("livekit_service_url")?.as_str()?)?;
     let alias = object
         .get("livekit_alias")
         .and_then(|value| value.as_str())
         .and_then(|value| sane(value, MAX_WIRE_LEN))
         .map(ToOwned::to_owned);
-    Some(LivekitTransport { service_url, alias })
+    if let Some(url) = object.get("url").and_then(|value| value.as_str()) {
+        let service_url = normalize_cs_livekit_url(url)?;
+        let server_name = parse_server_name(object.get("server_name"))?;
+        let transport = LivekitTransport {
+            service_url,
+            alias,
+            server_name,
+            kind: TransportKind::CsLivekit,
+        };
+        remember_transport_hint(&transport);
+        return Some(transport);
+    }
+    if transport_type == "m.livekit" {
+        return None;
+    }
+    let service_url = sane_https_url(object.get("livekit_service_url")?.as_str()?)?;
+    Some(LivekitTransport {
+        service_url,
+        alias,
+        server_name: None,
+        kind: TransportKind::LegacyService,
+    })
 }
 
 fn parse_transport_list(value: Option<&serde_json::Value>) -> Vec<LivekitTransport> {
@@ -663,7 +893,7 @@ fn stable_transports(value: Option<&serde_json::Value>) -> Option<Vec<LivekitTra
         }
         for entry in array {
             let kind = sane_string(entry.get("type"), MAX_WIRE_LEN)?;
-            if kind != "livekit" {
+            if kind != "livekit" && kind != "m.livekit" {
                 continue;
             }
             let transport = parse_transport(entry)?;
@@ -2317,11 +2547,16 @@ pub(crate) fn publish_membership(
     };
     let focus = if focus_url.trim().is_empty() {
         None
+    } else if is_cs_livekit_url(&focus_url) {
+        normalize_cs_livekit_url(&focus_url)
+            .map(|service_url| LivekitTransport {
+                service_url,
+                alias: None,
+                server_name: None,
+                kind: TransportKind::CsLivekit,
+            })
     } else {
-        sane_https_url(&focus_url).map(|service_url| LivekitTransport {
-            service_url,
-            alias: None,
-        })
+        sane_https_url(&focus_url).map(LivekitTransport::legacy)
     };
 
     let delays = Arc::clone(&bridge.rtc_membership_delays);
@@ -2385,6 +2620,8 @@ pub(crate) fn publish_membership(
                 .alias
                 .clone()
                 .or_else(|| Some(room.room_id().to_string())),
+            server_name: transport.server_name.clone(),
+            kind: transport.kind,
         });
 
         let assumed_no_delayed = reusable_delay.is_empty()
@@ -4520,6 +4757,130 @@ mod tests {
         assert_eq!(transport.alias.as_deref(), Some("!room:x"));
     }
 
+    #[test]
+    fn cs_livekit_transport_is_parsed_from_the_stable_shape() {
+        let transport = parse_transport(&json!({
+            "type": "m.livekit",
+            "url": "wss://cs-transport.example.org",
+            "server_name": "example.org",
+            "livekit_alias": "!room:x"
+        }))
+        .expect("stable transport");
+        assert_eq!(transport.service_url, "wss://cs-transport.example.org");
+        assert_eq!(transport.kind, TransportKind::CsLivekit);
+        assert_eq!(transport.server_name.as_deref(), Some("example.org"));
+        assert_eq!(transport.alias.as_deref(), Some("!room:x"));
+        let wire = transport.to_json();
+        assert_eq!(wire["livekit_service_url"], "wss://cs-transport.example.org");
+        assert_eq!(wire["url"], "wss://cs-transport.example.org");
+        assert_eq!(wire["server_name"], "example.org");
+        assert_eq!(transport_kind("wss://cs-transport.example.org"),
+                   TransportKind::CsLivekit);
+        assert_eq!(transport_server_name("wss://cs-transport.example.org")
+                       .as_deref(), Some("example.org"));
+
+        let https = parse_transport(&json!({
+            "type": "livekit",
+            "url": "https://cs-https.example.org"
+        }))
+        .expect("https spelling");
+        assert_eq!(https.service_url, "wss://cs-https.example.org/");
+        assert_eq!(https.kind, TransportKind::CsLivekit);
+    }
+
+    #[test]
+    fn cs_livekit_the_legacy_transport_shape_is_unchanged() {
+        let transport = parse_transport(&json!({
+            "type": "livekit",
+            "livekit_service_url": "https://sfu.example.org",
+        }))
+        .expect("legacy transport");
+        assert_eq!(transport.kind, TransportKind::LegacyService);
+        assert!(transport.server_name.is_none());
+        let wire = transport.to_json();
+        assert!(wire.get("url").is_none());
+        assert!(wire.get("server_name").is_none());
+        assert_eq!(transport_kind("https://sfu.example.org"),
+                   TransportKind::LegacyService);
+        assert!(parse_transport(&json!({
+            "type": "m.livekit",
+            "livekit_service_url": "https://sfu.example.org",
+        }))
+        .is_none());
+    }
+
+    #[test]
+    fn cs_livekit_rejects_invalid_urls_and_server_names() {
+        for bad in [
+            "http://sfu.example.org",
+            "wss://sfu.example.org/?token=x",
+            "wss://sfu.example.org/#fragment",
+            "wss://user@sfu.example.org",
+            "wss://",
+            "not a url",
+        ] {
+            assert!(parse_transport(&json!({
+                "type": "m.livekit", "url": bad
+            }))
+            .is_none(), "{bad}");
+        }
+        for bad in ["bad name", "bad/server", "bad@example.org"] {
+            assert!(parse_transport(&json!({
+                "type": "m.livekit",
+                "url": "wss://sfu.example.org",
+                "server_name": bad
+            }))
+            .is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn cs_livekit_token_endpoint_is_built_from_the_homeserver_only() {
+        let base = url::Url::parse("https://matrix.example.org/base/").unwrap();
+        let endpoint = token_endpoint(&base, &["_matrix", "client", "v1"])
+            .expect("endpoint");
+        assert_eq!(endpoint.as_str(),
+                   "https://matrix.example.org/base/_matrix/client/v1");
+
+        for bad in [
+            "http://matrix.example.org/",
+            "https://user@matrix.example.org/",
+            "https://matrix.example.org/?x=1",
+            "https://matrix.example.org/#fragment",
+        ] {
+            let base = url::Url::parse(bad).unwrap();
+            assert!(token_endpoint(&base, &["_matrix"]).is_err(), "{bad}");
+        }
+        assert!(token_endpoint(&base, &[]).is_err());
+        assert!(token_endpoint(&base, &["bad/segment"]).is_err());
+    }
+
+    #[test]
+    fn cs_livekit_identity_hash_matches_the_pinned_official_vector() {
+        assert_eq!(rtc_identity_hash("@alice:example.com", "memberABC"),
+                   "M3VnsLXrkbxIDINXO64u8PZzFyD9ZYFiQULR2dshWYs");
+        assert_ne!(rtc_identity_hash("@mallory:example.com", "memberABC"),
+                   rtc_identity_hash("@alice:example.com", "memberABC"));
+    }
+
+    #[test]
+    fn cs_livekit_stable_membership_transport_is_parsed() {
+        let mut content = stable_membership_content();
+        content["transports"]["published"] = json!([{
+            "type": "m.livekit",
+            "url": "wss://cs-membership.example.org",
+            "server_name": "example.org",
+        }]);
+        let member = parse_stable_call_membership(&content, "@a:x", None)
+            .expect("membership");
+        assert_eq!(member.transports.len(), 1);
+        assert_eq!(member.transports[0].service_url,
+                   "wss://cs-membership.example.org");
+        assert_eq!(member.transports[0].kind, TransportKind::CsLivekit);
+        assert_eq!(member.transports[0].server_name.as_deref(),
+                   Some("example.org"));
+    }
+
     fn member_at(user: &str, device: &str, created: u64, expires: u64) -> RtcMember {
         RtcMember {
             user_id: user.to_owned(),
@@ -4910,9 +5271,7 @@ mod tests {
 
     #[test]
     fn expired_or_different_call_membership_cannot_select_remote_focus() {
-        let focus = |host: &str| LivekitTransport {
-            service_url: format!("https://{host}/"), alias: None,
-        };
+        let focus = |host: &str| LivekitTransport::legacy(format!("https://{host}/"));
         let mut expired = member_at("@expired:x", "D1", 10, 100);
         expired.focus_selection = FocusSelection::MultiSfu;
         expired.foci = vec![focus("expired.example")];
@@ -4956,15 +5315,11 @@ mod tests {
     #[test]
     fn focus_comes_from_the_oldest_membership() {
         let mut newer = member_at("@b:x", "D2", 100, 9_000);
-        newer.foci = vec![LivekitTransport {
-            service_url: "https://newer.example.org/".to_owned(),
-            alias: None,
-        }];
+        newer.foci = vec![LivekitTransport::legacy(
+            "https://newer.example.org/".to_owned())];
         let mut older = member_at("@a:x", "D1", 10, 9_000);
-        older.foci = vec![LivekitTransport {
-            service_url: "https://older.example.org/".to_owned(),
-            alias: None,
-        }];
+        older.foci = vec![LivekitTransport::legacy(
+            "https://older.example.org/".to_owned())];
 
         let ordered = aggregate_session(vec![newer, older], 1_000);
         let focus = select_focus(&ordered).expect("a focus");
@@ -4973,9 +5328,7 @@ mod tests {
 
     #[test]
     fn report_shaped_multi_sfu_plan_publishes_locally_and_reuses_subscribers() {
-        let focus = |host: &str| LivekitTransport {
-            service_url: format!("https://{host}/"), alias: None,
-        };
+        let focus = |host: &str| LivekitTransport::legacy(format!("https://{host}/"));
         let mut c = member_at("@c:server-c", "C", 10, 9_000);
         c.focus_selection = FocusSelection::MultiSfu;
         c.foci = vec![focus("c.example")];
@@ -4995,9 +5348,7 @@ mod tests {
 
     #[test]
     fn no_own_focus_uses_oldest_publisher_and_subscribes_to_each_peer() {
-        let focus = |host: &str| LivekitTransport {
-            service_url: format!("https://{host}/"), alias: None,
-        };
+        let focus = |host: &str| LivekitTransport::legacy(format!("https://{host}/"));
         let mut older = member_at("@a:x", "A", 10, 9_000);
         older.focus_selection = FocusSelection::MultiSfu;
         older.foci = vec![focus("old.example")];
@@ -5017,9 +5368,7 @@ mod tests {
 
     #[test]
     fn mixed_focus_modes_keep_oldest_publisher_and_subscribe_to_both() {
-        let focus = |host: &str| LivekitTransport {
-            service_url: format!("https://{host}/"), alias: None,
-        };
+        let focus = |host: &str| LivekitTransport::legacy(format!("https://{host}/"));
         let mut oldest = member_at("@c:server-c", "C", 10, 9_000);
         oldest.foci = vec![focus("c.example")];
         let mut modern = member_at("@b:server-a", "B", 20, 9_000);
@@ -5034,9 +5383,7 @@ mod tests {
 
     #[test]
     fn first_member_advertises_multi_sfu_on_own_focus() {
-        let own = LivekitTransport {
-            service_url: "https://own.example/".to_owned(), alias: None,
-        };
+        let own = LivekitTransport::legacy("https://own.example/".to_owned());
         let plan = plan_foci(&[], "@me:x:DEV", Some(own.clone()));
         assert_eq!(plan.mode, FocusSelection::MultiSfu);
         assert_eq!(plan.publisher, Some(own.clone()));
@@ -5052,14 +5399,11 @@ mod tests {
             let mut member = member_at("@peer:x", &format!("D{n}"),
                                        n + 1, 9_000);
             member.focus_selection = FocusSelection::MultiSfu;
-            member.foci = vec![LivekitTransport {
-                service_url: format!("https://focus{n}.example/"), alias: None,
-            }];
+            member.foci = vec![LivekitTransport::legacy(
+                format!("https://focus{n}.example/"))];
             member
         }).collect();
-        let own = LivekitTransport {
-            service_url: "https://own.example/".to_owned(), alias: None,
-        };
+        let own = LivekitTransport::legacy("https://own.example/".to_owned());
         let plan = plan_foci(&members, "@me:x:DEV", Some(own));
         assert!(plan.subscribers.len() <= 7);
     }
@@ -5082,9 +5426,7 @@ mod tests {
 
     #[test]
     fn remote_tracks_route_by_membership_across_two_connections() {
-        let focus = |host: &str| LivekitTransport {
-            service_url: format!("https://{host}/"), alias: None,
-        };
+        let focus = |host: &str| LivekitTransport::legacy(format!("https://{host}/"));
         let mut b = member_at("@b:server-a", "B", 20, 9_000);
         b.focus_selection = FocusSelection::MultiSfu;
         b.foci = vec![focus("a.example")];
@@ -5102,10 +5444,8 @@ mod tests {
     fn focus_does_not_walk_past_a_silent_oldest_member() {
         let silent = member_at("@a:x", "D1", 10, 9_000);
         let mut advertiser = member_at("@b:x", "D2", 20, 9_000);
-        advertiser.foci = vec![LivekitTransport {
-            service_url: "https://sfu.example.org/".to_owned(),
-            alias: None,
-        }];
+        advertiser.foci = vec![LivekitTransport::legacy(
+            "https://sfu.example.org/".to_owned())];
         let ordered = aggregate_session(vec![silent, advertiser], 1_000);
         assert!(
             select_focus(&ordered).is_none(),
@@ -5522,10 +5862,8 @@ mod tests {
 
     #[test]
     fn published_membership_round_trips_through_our_own_parser() {
-        let focus = LivekitTransport {
-            service_url: "https://sfu.example.org/".to_owned(),
-            alias: None,
-        };
+        let focus = LivekitTransport::legacy(
+            "https://sfu.example.org/".to_owned());
         let content = own_membership_content(
             "DEVICE", "@a:x", Some(&focus), "video", None,
             MEMBERSHIP_EXPIRY_MS);

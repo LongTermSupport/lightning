@@ -76,8 +76,10 @@ use crate::rooms::{classify_room_error, require_client};
 #[cfg(not(feature = "test-loopback-foci"))]
 use crate::rooms::public_ip;
 use crate::rtc::{
-    focus_is_advertised, own_homeserver_transports, public_hostname,
-    resolve_focus_hosts, HostRefusal, LivekitTransport,
+    focus_is_advertised, normalize_cs_livekit_url, own_homeserver_transports,
+    public_hostname, resolve_focus_hosts, sane_server_name, token_endpoint,
+    token_http_client, transport_kind, transport_server_name, HostRefusal,
+    LivekitTransport, TransportKind, LEGACY_SLOT_ID,
 };
 #[cfg(feature = "test-loopback-foci")]
 use crate::rtc::{loopback_hostname, test_focus_ip};
@@ -582,6 +584,266 @@ where
 
     let can_publish = jwt_can_publish(&jwt);
     Ok(SfuCredentials { url: url_ok, jwt, can_publish, own_infrastructure })
+}
+
+const CS_TOKEN_STABLE: &[&str] =
+    &["_matrix", "client", "v1", "rtc", "livekit", "get_token"];
+const CS_TOKEN_UNSTABLE: &[&str] = &[
+    "_matrix", "client", "unstable", "io.element.msc4195", "rtc", "livekit",
+    "get_token",
+];
+const MSC4195_STABLE_FEATURE: &str = "org.matrix.msc4195.stable";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CsTokenPath {
+    Stable,
+    Unstable,
+}
+
+impl CsTokenPath {
+    /// Unknown capability is not an authorization answer; the unstable alias
+    /// is the recognised spelling before the stable one is advertised.
+    fn initial(stable: Option<bool>) -> Self {
+        if stable == Some(true) { Self::Stable } else { Self::Unstable }
+    }
+
+    fn segments(self) -> &'static [&'static str] {
+        match self {
+            Self::Stable => CS_TOKEN_STABLE,
+            Self::Unstable => CS_TOKEN_UNSTABLE,
+        }
+    }
+
+    /// Only an unsupported stable endpoint may use the alias. A refusal,
+    /// bad request or rate limit is an answer about this request, not a hint
+    /// to retry somewhere else.
+    fn fallback(self) -> Option<Self> {
+        (self == Self::Stable).then_some(Self::Unstable)
+    }
+}
+
+struct CsTokenReply {
+    status: u16,
+    jwt: Option<String>,
+    errcode: Option<String>,
+    invalid: bool,
+    oversized: bool,
+}
+
+impl CsTokenReply {
+    fn succeeded(&self) -> bool {
+        (200..300).contains(&self.status) && !self.invalid && !self.oversized
+    }
+
+    fn is_absent(&self) -> bool {
+        matches!(self.status, 404 | 405)
+            || (self.status == 400
+                && self.errcode.as_deref() == Some("M_UNRECOGNIZED"))
+    }
+
+    fn failure(&self) -> FocusFailure {
+        let category = if (200..300).contains(&self.status)
+            && (self.invalid || self.oversized)
+        {
+            "invalid"
+        } else {
+            match self.status {
+                300..=399 | 400 => "invalid",
+                401 | 403 => "forbidden",
+                404 | 405 => "unsupported",
+                429 => "rate_limited",
+                500..=599 => "server_error",
+                _ => "unknown",
+            }
+        };
+        FocusFailure::from(category.to_owned())
+    }
+}
+
+async fn post_cs_token(
+    http: &reqwest::Client,
+    endpoint: &url::Url,
+    bearer: Option<&str>,
+    body: &serde_json::Value,
+    timeout: Duration,
+) -> Result<CsTokenReply, FocusFailure> {
+    let payload = serde_json::to_vec(body)
+        .map_err(|_| FocusFailure::from("invalid_request".to_owned()))?;
+    let mut request = http
+        .post(endpoint.clone())
+        .timeout(timeout)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(payload);
+    if let Some(token) = bearer {
+        request = request.header(
+            reqwest::header::AUTHORIZATION,
+            format!("Bearer {token}"),
+        );
+    }
+    let response = request.send().await.map_err(|err| {
+        let category = if err.is_timeout() { "timeout" } else { "network" };
+        FocusFailure::from(category.to_owned())
+    })?;
+    let status = response.status().as_u16();
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_SFU_RESPONSE as u64)
+    {
+        return Ok(CsTokenReply {
+            status,
+            jwt: None,
+            errcode: None,
+            invalid: false,
+            oversized: true,
+        });
+    }
+    let mut bytes = Vec::with_capacity(1024);
+    let mut stream = response;
+    while let Some(chunk) = stream
+        .chunk()
+        .await
+        .map_err(|_| FocusFailure::from("network".to_owned()))?
+    {
+        if bytes.len() + chunk.len() > MAX_SFU_RESPONSE {
+            return Ok(CsTokenReply {
+                status,
+                jwt: None,
+                errcode: None,
+                invalid: false,
+                oversized: true,
+            });
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return Ok(CsTokenReply {
+            status,
+            jwt: None,
+            errcode: None,
+            invalid: true,
+            oversized: false,
+        });
+    };
+    let object = value.as_object();
+    let errcode = object
+        .and_then(|object| object.get("errcode"))
+        .and_then(|value| value.as_str())
+        .filter(|value| value.len() <= 128 && !value.chars().any(char::is_control))
+        .map(ToOwned::to_owned);
+    let jwt = object
+        .and_then(|object| object.get("jwt"))
+        .and_then(|value| value.as_str())
+        .and_then(|value| sane(value, 8192))
+        .map(ToOwned::to_owned);
+    let invalid = (200..300).contains(&status) && jwt.is_none();
+    Ok(CsTokenReply { status, jwt, errcode, invalid, oversized: false })
+}
+
+async fn fetch_cs_livekit_jwt(
+    http: &reqwest::Client,
+    base: &url::Url,
+    initial: CsTokenPath,
+    bearer: Option<&str>,
+    body: &serde_json::Value,
+    timeout: Duration,
+) -> Result<String, FocusFailure> {
+    let mut path = Some(initial);
+    while let Some(current) = path {
+        let endpoint = token_endpoint(base, current.segments())
+            .map_err(FocusFailure::from)?;
+        let reply = post_cs_token(http, &endpoint, bearer, body, timeout).await?;
+        if reply.succeeded() {
+            return reply
+                .jwt
+                .ok_or_else(|| FocusFailure::from("invalid".to_owned()));
+        }
+        if reply.is_absent() {
+            path = current.fallback();
+            continue;
+        }
+        return Err(reply.failure());
+    }
+    Err(FocusFailure::from("unsupported".to_owned()))
+}
+
+fn cs_livekit_request_body(
+    service_url: &str,
+    room_id: &str,
+    slot_id: &str,
+    member_id: &str,
+    server_name: Option<&str>,
+) -> Result<serde_json::Value, FocusFailure> {
+    let url = normalize_cs_livekit_url(service_url)
+        .ok_or_else(|| FocusFailure::from("invalid_transport".to_owned()))?;
+    let room_id = sane(room_id, 512)
+        .ok_or_else(|| FocusFailure::from("invalid_request".to_owned()))?;
+    let slot_id = sane(slot_id, 255)
+        .ok_or_else(|| FocusFailure::from("invalid_request".to_owned()))?;
+    let member_id = sane(member_id, 255)
+        .ok_or_else(|| FocusFailure::from("invalid_request".to_owned()))?;
+    let server_name = match server_name {
+        Some(name) => Some(
+            sane_server_name(name)
+                .ok_or_else(|| FocusFailure::from("invalid_request".to_owned()))?,
+        ),
+        None => None,
+    };
+    let mut body = json!({
+        "url": url,
+        "room_id": room_id,
+        "slot_id": slot_id,
+        "member_id": member_id,
+    });
+    if let Some(server_name) = server_name {
+        body["server_name"] = json!(server_name);
+    }
+    Ok(body)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn fetch_cs_livekit_credentials<F, Fut>(
+    client: &matrix_sdk::Client,
+    store_path: &std::path::Path,
+    service_url: &str,
+    room_id: &str,
+    slot_id: &str,
+    member_id: &str,
+    server_name: Option<&str>,
+    own_transports: F,
+) -> Result<SfuCredentials, FocusFailure>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Option<Vec<LivekitTransport>>>,
+{
+    let body =
+        cs_livekit_request_body(service_url, room_id, slot_id, member_id, server_name)?;
+    let stable = match client.unstable_features().await {
+        Ok(features) => Some(features.contains(
+            &matrix_sdk::ruma::api::FeatureFlag::from(MSC4195_STABLE_FEATURE))),
+        Err(_) => None,
+    };
+    let http = token_http_client(store_path).map_err(FocusFailure::from)?;
+    let jwt = fetch_cs_livekit_jwt(
+        &http,
+        &client.homeserver(),
+        CsTokenPath::initial(stable),
+        client.access_token().as_deref(),
+        &body,
+        SFU_TIMEOUT,
+    )
+    .await?;
+    let url = normalize_cs_livekit_url(service_url)
+        .ok_or_else(|| FocusFailure::from("invalid_transport".to_owned()))?;
+    let own_infrastructure = match own_transports().await {
+        Some(own) => focus_is_advertised(&url, &own),
+        None => false,
+    };
+    Ok(SfuCredentials {
+        url,
+        can_publish: jwt_can_publish(&jwt),
+        jwt,
+        own_infrastructure,
+    })
 }
 
 const LEAVE_FLUSH_MARGIN_MS: u64 = 250;
@@ -1546,7 +1808,8 @@ pub(crate) fn connect_many(
     for (id, service_url) in &connections {
         let url = url::Url::parse(service_url)
             .map_err(|_| "invalid transport".to_owned())?;
-        if *id >= MAX_FOCUS_CONNECTIONS as u32 || url.scheme() != "https"
+        let scheme_ok = url.scheme() == "https" || url.scheme() == "wss";
+        if *id >= MAX_FOCUS_CONNECTIONS as u32 || !scheme_ok
             || !public_ws_host(&url) || !ids.insert(*id)
             || !urls.insert(service_url.clone())
         {
@@ -1560,8 +1823,11 @@ pub(crate) fn connect_many(
     if crate::route::routed(&bridge.store_path) {
         return Err(crate::route::BLOCKED_BY_ROUTE.to_owned());
     }
+    let user_id = client.user_id()
+        .ok_or_else(|| "no session".to_owned())?.to_string();
     let device_id = client.device_id()
         .ok_or_else(|| "no session".to_owned())?.to_string();
+    let member_id = format!("{user_id}:{device_id}");
 
     disconnect(bridge);
     let generation = bridge.sfu.generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1585,16 +1851,26 @@ pub(crate) fn connect_many(
         let client = client.clone();
         let openid = Arc::clone(&openid);
         let device_id = device_id.clone();
+        let member_id = member_id.clone();
         let store_path = bridge.store_path.clone();
         let room_id = room_id.clone();
+        let transport = transport_kind(&service_url);
+        let server_name = transport_server_name(&service_url);
         let (tx, rx) = tokio::sync::mpsc::channel(COMMAND_QUEUE_CAPACITY);
         let (leave_tx, leave_rx) = tokio::sync::oneshot::channel();
         let task = bridge.runtime.spawn(async move {
-            let result = match openid.get_or_try_init(|| fetch_openid_token(&client)).await {
-                Ok(token) => fetch_sfu_credentials(
-                    &service_url, &room_id, &device_id, token,
-                    || own_homeserver_transports(&client, &store_path)).await,
-                Err(category) => Err(FocusFailure::from(category.clone())),
+            let result = if transport == TransportKind::CsLivekit {
+                fetch_cs_livekit_credentials(
+                    &client, &store_path, &service_url, &room_id,
+                    LEGACY_SLOT_ID, &member_id, server_name.as_deref(),
+                    || own_homeserver_transports(&client, &store_path)).await
+            } else {
+                match openid.get_or_try_init(|| fetch_openid_token(&client)).await {
+                    Ok(token) => fetch_sfu_credentials(
+                        &service_url, &room_id, &device_id, token,
+                        || own_homeserver_transports(&client, &store_path)).await,
+                    Err(category) => Err(FocusFailure::from(category.clone())),
+                }
             };
             match result {
                 Ok(credentials) => {
@@ -2194,8 +2470,314 @@ mod tests {
 
     fn own(urls: &[&str]) -> Option<Vec<LivekitTransport>> {
         Some(urls.iter()
-            .map(|url| LivekitTransport { service_url: (*url).to_owned(), alias: None })
+            .map(|url| LivekitTransport::legacy((*url).to_owned()))
             .collect())
+    }
+
+    const CS_STABLE_PATH: &str = "/_matrix/client/v1/rtc/livekit/get_token";
+    const CS_UNSTABLE_PATH: &str =
+        "/_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token";
+
+    #[derive(Clone)]
+    struct TokenReply {
+        status: u16,
+        body: String,
+        delay_ms: u64,
+    }
+
+    impl TokenReply {
+        fn ok(jwt: &str) -> Self {
+            Self { status: 200, body: json!({ "jwt": jwt }).to_string(), delay_ms: 0 }
+        }
+
+        fn status(status: u16, body: &str) -> Self {
+            Self { status, body: body.to_owned(), delay_ms: 0 }
+        }
+
+        fn delayed(status: u16, body: &str, delay_ms: u64) -> Self {
+            Self { status, body: body.to_owned(), delay_ms }
+        }
+    }
+
+    #[derive(Clone)]
+    struct SeenTokenRequest {
+        method: String,
+        path: String,
+        headers: Vec<(String, String)>,
+        body: Vec<u8>,
+    }
+
+    impl SeenTokenRequest {
+        fn header(&self, name: &str) -> Option<&str> {
+            self.headers.iter()
+                .find(|(header, _)| header == name)
+                .map(|(_, value)| value.as_str())
+        }
+    }
+
+    struct TokenServer {
+        base: String,
+        seen: Arc<Mutex<Vec<SeenTokenRequest>>>,
+    }
+
+    fn token_server(routes: Vec<(&str, TokenReply)>) -> TokenServer {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")
+            .expect("bind loopback");
+        let addr = listener.local_addr().expect("addr");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&seen);
+        let routes: Vec<(String, TokenReply)> = routes
+            .into_iter()
+            .map(|(path, reply)| (path.to_owned(), reply))
+            .collect();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let routes = routes.clone();
+                let recorded = Arc::clone(&recorded);
+                std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    while !buf.windows(4).any(|window| window == b"\r\n\r\n") {
+                        match stream.read(&mut chunk) {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+                    let head_end = buf.windows(4)
+                        .position(|window| window == b"\r\n\r\n")
+                        .map(|index| index + 4)
+                        .unwrap_or(buf.len());
+                    let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+                    let content_length = head.lines().find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())
+                            .flatten()
+                    }).unwrap_or(0);
+                    while buf.len() < head_end + content_length {
+                        match stream.read(&mut chunk) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+                    let body = buf[head_end..].to_vec();
+                    let mut lines = head.lines();
+                    let request_line = lines.next().unwrap_or("");
+                    let mut parts = request_line.split_whitespace();
+                    let method = parts.next().unwrap_or("").to_owned();
+                    let path = parts.next().unwrap_or("").to_owned();
+                    let headers = lines.filter_map(|line| {
+                        line.split_once(':').map(|(name, value)| {
+                            (name.trim().to_ascii_lowercase(),
+                             value.trim().to_owned())
+                        })
+                    }).collect();
+                    recorded.lock().unwrap().push(SeenTokenRequest {
+                        method, path: path.clone(), headers, body,
+                    });
+                    let reply = routes.iter()
+                        .find(|(route, _)| route == &path)
+                        .map(|(_, reply)| reply.clone())
+                        .unwrap_or_else(|| TokenReply::status(
+                            404, r#"{"errcode":"M_UNRECOGNIZED"}"#));
+                    if reply.delay_ms > 0 {
+                        std::thread::sleep(
+                            std::time::Duration::from_millis(reply.delay_ms));
+                    }
+                    let response = format!(
+                        "HTTP/1.1 {} X\r\nContent-Type: application/json\r\n\
+                         Connection: close\r\nContent-Length: {}\r\n\r\n{}",
+                        reply.status, reply.body.len(), reply.body);
+                    let _ = stream.write_all(response.as_bytes());
+                    let _ = stream.flush();
+                });
+            }
+        });
+        TokenServer { base: format!("http://{addr}"), seen }
+    }
+
+    fn token_http() -> reqwest::Client {
+        reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("client")
+    }
+
+    fn seen_paths(server: &TokenServer) -> Vec<String> {
+        server.seen.lock().unwrap().iter()
+            .map(|request| request.path.clone()).collect()
+    }
+
+    fn body_for() -> serde_json::Value {
+        cs_livekit_request_body(
+            "wss://sfu.example.org", "!room:example.org", "m.call#ROOM",
+            "@a:example.org:DEVICE", None).expect("body")
+    }
+
+    #[tokio::test]
+    async fn cs_livekit_token_request_uses_the_stable_endpoint_and_exact_body() {
+        let server = token_server(vec![(CS_STABLE_PATH, TokenReply::ok("jwt.value"))]);
+        let base = url::Url::parse(&server.base).unwrap();
+        let jwt = fetch_cs_livekit_jwt(
+            &token_http(), &base, CsTokenPath::Stable, Some("test-token"),
+            &body_for(), Duration::from_secs(2)).await.expect("token");
+        assert_eq!(jwt, "jwt.value");
+        let seen = server.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].method, "POST");
+        assert_eq!(seen[0].path, CS_STABLE_PATH);
+        assert_eq!(seen[0].header("authorization"), Some("Bearer test-token"));
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&seen[0].body).unwrap(),
+            json!({
+                "url": "wss://sfu.example.org",
+                "room_id": "!room:example.org",
+                "slot_id": "m.call#ROOM",
+                "member_id": "@a:example.org:DEVICE",
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn cs_livekit_unstable_and_unknown_capabilities_use_the_alias() {
+        assert_eq!(CsTokenPath::initial(Some(true)), CsTokenPath::Stable);
+        assert_eq!(CsTokenPath::initial(Some(false)), CsTokenPath::Unstable);
+        assert_eq!(CsTokenPath::initial(None), CsTokenPath::Unstable);
+
+        let server = token_server(vec![(CS_UNSTABLE_PATH, TokenReply::ok("alias.jwt"))]);
+        let base = url::Url::parse(&server.base).unwrap();
+        for initial in [CsTokenPath::Unstable, CsTokenPath::initial(None)] {
+            let jwt = fetch_cs_livekit_jwt(
+                &token_http(), &base, initial, Some("test-token"),
+                &body_for(), Duration::from_secs(2)).await.expect("token");
+            assert_eq!(jwt, "alias.jwt");
+        }
+        assert!(seen_paths(&server).iter().all(|path| path.as_str() == CS_UNSTABLE_PATH));
+    }
+
+    #[tokio::test]
+    async fn cs_livekit_unsupported_stable_endpoint_falls_back_to_the_alias() {
+        let server = token_server(vec![
+            (CS_STABLE_PATH, TokenReply::status(
+                404, r#"{"errcode":"M_UNRECOGNIZED"}"#)),
+            (CS_UNSTABLE_PATH, TokenReply::ok("alias.jwt")),
+        ]);
+        let base = url::Url::parse(&server.base).unwrap();
+        let jwt = fetch_cs_livekit_jwt(
+            &token_http(), &base, CsTokenPath::Stable, Some("test-token"),
+            &body_for(), Duration::from_secs(2)).await.expect("token");
+        assert_eq!(jwt, "alias.jwt");
+        assert_eq!(seen_paths(&server),
+                   vec![CS_STABLE_PATH.to_owned(), CS_UNSTABLE_PATH.to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn cs_livekit_refusals_do_not_downgrade_to_the_alias() {
+        for reply in [
+            TokenReply::status(403, r#"{"errcode":"M_FORBIDDEN"}"#),
+            TokenReply::status(429, r#"{"errcode":"M_LIMIT_EXCEEDED"}"#),
+            TokenReply::status(400, r#"{"errcode":"M_INVALID_PARAM"}"#),
+        ] {
+            let server = token_server(vec![
+                (CS_STABLE_PATH, reply),
+                (CS_UNSTABLE_PATH, TokenReply::ok("must.not.be.used")),
+            ]);
+            let base = url::Url::parse(&server.base).unwrap();
+            let failure = fetch_cs_livekit_jwt(
+                &token_http(), &base, CsTokenPath::Stable, Some("test-token"),
+                &body_for(), Duration::from_secs(2)).await
+                .expect_err("a refusal is final");
+            assert!(matches!(
+                failure.category.as_str(),
+                "forbidden" | "rate_limited" | "invalid"
+            ));
+            assert_eq!(seen_paths(&server), vec![CS_STABLE_PATH.to_owned()]);
+        }
+    }
+
+    #[tokio::test]
+    async fn cs_livekit_invalid_urls_are_refused_before_any_request() {
+        for bad in ["ws://sfu.example.org", "wss://sfu.example.org/?token=x",
+                    "wss://", "http://sfu.example.org", "not a url"] {
+            let error = cs_livekit_request_body(
+                bad, "!room:example.org", "m.call#ROOM", "@a:x:D", None)
+                .expect_err(bad);
+            assert_eq!(error.category, "invalid_transport", "{bad}");
+        }
+        let error = cs_livekit_request_body(
+            "wss://sfu.example.org", "!room:example.org", "m.call#ROOM",
+            "@a:x:D", Some("bad name")).expect_err("bad server name");
+        assert_eq!(error.category, "invalid_request");
+
+        let server = token_server(vec![(CS_STABLE_PATH, TokenReply::ok("unused"))]);
+        let error = cs_livekit_request_body(
+            "ws://sfu.example.org", "!room:example.org", "m.call#ROOM",
+            "@a:x:D", None).expect_err("refused");
+        assert_eq!(error.category, "invalid_transport");
+        assert!(server.seen.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn cs_livekit_remote_server_name_goes_only_to_the_homeserver() {
+        let local = token_server(vec![(CS_STABLE_PATH, TokenReply::ok("remote.jwt"))]);
+        let peer = token_server(vec![]);
+        let base = url::Url::parse(&local.base).unwrap();
+        let body = cs_livekit_request_body(
+            "wss://livekit.remote.example.org", "!room:example.org",
+            "m.call#room", "member-1", Some("remote.example.org"))
+            .expect("body");
+        let jwt = fetch_cs_livekit_jwt(
+            &token_http(), &base, CsTokenPath::Stable, Some("test-token"),
+            &body, Duration::from_secs(2)).await.expect("token");
+        assert_eq!(jwt, "remote.jwt");
+        let seen = local.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].header("authorization"), Some("Bearer test-token"));
+        let value = serde_json::from_slice::<serde_json::Value>(&seen[0].body)
+            .unwrap();
+        assert_eq!(value["server_name"], "remote.example.org");
+        assert_eq!(value["url"], "wss://livekit.remote.example.org");
+        assert!(peer.seen.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn cs_livekit_invalid_or_oversized_replies_are_refused() {
+        for reply in [
+            TokenReply::status(200, "{}"),
+            TokenReply::status(200, "not json"),
+            TokenReply::status(200, &format!(
+                r#"{{"jwt":"{}"}}"#, "x".repeat(MAX_SFU_RESPONSE))),
+        ] {
+            let server = token_server(vec![
+                (CS_STABLE_PATH, reply),
+                (CS_UNSTABLE_PATH, TokenReply::ok("must.not.be.used")),
+            ]);
+            let base = url::Url::parse(&server.base).unwrap();
+            let failure = fetch_cs_livekit_jwt(
+                &token_http(), &base, CsTokenPath::Stable, Some("test-token"),
+                &body_for(), Duration::from_secs(2)).await
+                .expect_err("an unusable answer is not authorization");
+            assert_eq!(failure.category, "invalid");
+            assert_eq!(seen_paths(&server), vec![CS_STABLE_PATH.to_owned()]);
+        }
+    }
+
+    #[tokio::test]
+    async fn cs_livekit_token_request_times_out() {
+        let server = token_server(vec![(
+            CS_STABLE_PATH,
+            TokenReply::delayed(200, r#"{"jwt":"late"}"#, 500),
+        )]);
+        let base = url::Url::parse(&server.base).unwrap();
+        let failure = fetch_cs_livekit_jwt(
+            &token_http(), &base, CsTokenPath::Stable, Some("test-token"),
+            &body_for(), Duration::from_millis(50)).await
+            .expect_err("a stalled homeserver is a finite failure");
+        assert_eq!(failure.category, "timeout");
+        assert_eq!(seen_paths(&server), vec![CS_STABLE_PATH.to_owned()]);
     }
 
     async fn credentials_for(service_url: &str, advertised: &[&str])
