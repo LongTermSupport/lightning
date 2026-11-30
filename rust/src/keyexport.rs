@@ -51,15 +51,6 @@ enum Staging {
     Direct,
 }
 
-struct PrivateStage {
-    dir: PathBuf,
-    file: PathBuf,
-    #[cfg(unix)]
-    dir_id: (u64, u64),
-    #[cfg(unix)]
-    file_id: (u64, u64),
-}
-
 #[derive(Default)]
 struct CancelGate {
     state: Mutex<CancelState>,
@@ -145,7 +136,7 @@ fn fd_path(file: &std::fs::File) -> PathBuf {
 
 #[cfg(target_os = "linux")]
 fn verify_ancestors(dir: &Path) -> Result<(), &'static str> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::os::unix::fs::PermissionsExt;
     let mut current = dir.parent();
     while let Some(path) = current {
         if path.as_os_str().is_empty() {
@@ -1234,6 +1225,7 @@ mod tests {
         let stage_dir = private_staging_dir(&scratch);
         let stage_file = Arc::new(Mutex::new(None::<PathBuf>));
         let stage_file_in = Arc::clone(&stage_file);
+        let stage_file_writer = Arc::clone(&stage_file);
 
         let outcome = export_strict_with(
             target.clone(),
@@ -1245,7 +1237,11 @@ mod tests {
             |_| Ok::<(), &'static str>(()),
             || true,
             move |write_path| {
-                let stage = stage_file.lock().unwrap().clone().expect("stage path");
+                let stage = stage_file_writer
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .expect("stage path");
                 std::fs::remove_file(&stage).unwrap();
                 std::fs::write(&stage, "replacement entry").unwrap();
                 std::fs::write(&write_path, "key output").unwrap();
