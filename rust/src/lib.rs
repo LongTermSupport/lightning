@@ -11335,7 +11335,7 @@ async fn restore_client(
     restore_client_with_session(homeserver, store_path, session, events, token_sink).await
 }
 
-const RESTORE_BUILD_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
+const RESTORE_BUILD_BUDGET: std::time::Duration = std::time::Duration::from_secs(60);
 
 async fn build_client_for_restore(
     homeserver: &str,
