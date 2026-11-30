@@ -4415,8 +4415,14 @@ QString AppController::aiFingerprintForModel(QObject *timelineModel,
         const QModelIndex index = model->index(row, 0);
         if (index.data(TimelineModel::EventIdRole).toString() != eventId)
             continue;
-        return index.data(TimelineModel::BodyRole).toString() + QChar(0x1e)
-            + index.data(TimelineModel::FormattedBodyRole).toString();
+        QStringList parts{
+            index.data(TimelineModel::BodyRole).toString(),
+            index.data(TimelineModel::FormattedBodyRole).toString(),
+            index.data(TimelineModel::MediaKeyRole).toString(),
+            index.data(TimelineModel::MediaMimetypeRole).toString(),
+            index.data(TimelineModel::MediaFilenameRole).toString(),
+        };
+        return parts.join(QChar(0x1e));
     }
     return {};
 }
@@ -4580,8 +4586,10 @@ QObject *AppController::ai()
                         const QString key = aiSourceKey(roomId, event.eventId);
                         const auto known = m_aiSourceContent.constFind(key);
                         if (known != m_aiSourceContent.constEnd()) {
-                            const QString content = event.body + QChar(0x1e)
-                                + event.formattedBody;
+                            const QStringList parts{
+                                event.body, event.formattedBody,
+                                event.mediaKey, event.mimetype, event.filename };
+                            const QString content = parts.join(QChar(0x1e));
                             if (content == known.value())
                                 return;
                             m_aiSourceContent.erase(known);
