@@ -180,7 +180,7 @@ bool PortableBackupController::loadBundle(const QString &path, QString *category
 
 bool PortableBackupController::preview(const QUrl &fileUrl)
 {
-    if (busy())
+    if (busy() || !m_keySettled)
         return false;
     m_timeout.stop();
     resetState();
@@ -254,6 +254,11 @@ bool PortableBackupController::confirm(const QString &passphrase, bool importKey
     }
     if (busy())
         return false;
+    if (!m_keySettled) {
+        m_message = tr("A room-key import is already in progress.");
+        Q_EMIT changed();
+        return false;
+    }
     if (!importKeys && !applySettings) {
         m_message = tr("Choose whether to restore room keys, portable settings, "
                        "or both.");
@@ -382,9 +387,14 @@ bool PortableBackupController::applySettingsNow()
     if (!failed.isEmpty()) {
         m_settingsState = QStringLiteral("failed");
         m_settingsMessage = tr("Could not apply %1.").arg(failed.first());
-        m_state = QStringLiteral("partial");
-        m_message = tr("Room keys were imported, but the portable settings "
-                       "could not be fully restored.");
+        if (m_keyState == QLatin1String("success")) {
+            m_state = QStringLiteral("partial");
+            m_message = tr("Room keys were imported, but the portable settings "
+                           "could not be fully restored.");
+        } else {
+            m_state = QStringLiteral("failed");
+            m_message = m_settingsMessage;
+        }
         return false;
     }
 
