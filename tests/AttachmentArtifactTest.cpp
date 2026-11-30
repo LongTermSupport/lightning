@@ -172,6 +172,65 @@ private Q_SLOTS:
         QCOMPARE(store.ownedFileCountForTest(), 0);
     }
 
+    void cancelKeepsAdmissionReservedUntilWorkerRetires()
+    {
+        QTemporaryDir root;
+        QTemporaryDir source;
+        QVERIFY(root.isValid() && source.isValid());
+        useScratchRoot(root);
+        const auto restore = qScopeGuard(
+            [] { lightning::portable::setMediaScratchRootOverrideForTest({}); });
+
+        QSemaphore entered;
+        QSemaphore release;
+        AttachmentArtifactStore store;
+        QSignalSpy ready(&store, &AttachmentArtifactStore::ready);
+        QSignalSpy failed(&store, &AttachmentArtifactStore::failed);
+        store.setChunkHookForTest([&](qint64) {
+            entered.release();
+            release.acquire();
+        });
+        const QByteArray firstBytes =
+            patternBytes(AttachmentArtifactStore::kChunkBytes, 10);
+        const QString path = writeFile(source.path(), QStringLiteral("source.bin"),
+                                       firstBytes);
+        QVERIFY(!path.isEmpty());
+
+        QStringList ids;
+        ids << store.beginFromFile(path, QStringLiteral("application/octet-stream"));
+        QVERIFY(!ids.last().isEmpty());
+        QVERIFY(entered.tryAcquire(1, 5000));
+        for (int i = 1; i < AttachmentArtifactStore::kMaxPendingCopies; ++i) {
+            const QString id = store.beginFromBytes(
+                patternBytes(16 + i, i), QStringLiteral("image/png"));
+            QVERIFY(!id.isEmpty());
+            ids << id;
+        }
+        QCOMPARE(ids.size(), qsizetype(AttachmentArtifactStore::kMaxPendingCopies));
+        QVERIFY(store.beginFromBytes(QByteArrayLiteral("over"), QStringLiteral("text/plain"))
+                    .isEmpty());
+
+        for (const QString &id : std::as_const(ids))
+            store.cancel(id);
+        QVERIFY(store.beginFromBytes(QByteArrayLiteral("still full"),
+                                     QStringLiteral("text/plain"))
+                    .isEmpty());
+
+        store.setChunkHookForTest({});
+        release.release();
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            const QString id = store.beginFromBytes(QByteArrayLiteral("accepted"),
+                                                    QStringLiteral("text/plain"));
+            if (id.isEmpty())
+                return false;
+            store.release(id);
+            return true;
+        })(), 5000);
+        QCOMPARE(ready.size(), 0);
+        QCOMPARE(failed.size(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(store.ownedFileCountForTest(), 0, 5000);
+    }
+
     void anotherStoreCannotResolveTheId()
     {
         QTemporaryDir root;
