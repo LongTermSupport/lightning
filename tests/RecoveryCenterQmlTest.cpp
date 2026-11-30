@@ -1458,6 +1458,7 @@ private slots:
         QCOMPARE(other->property("text").toString(),
                  QStringLiteral("Unknown"));
 
+        harness.click(QStringLiteral("recoveryCenterRefresh"));
         harness.deliverProgress(QStringLiteral("enabled"),
                                 QStringLiteral("done"), 0, 0);
         QCoreApplication::processEvents();
