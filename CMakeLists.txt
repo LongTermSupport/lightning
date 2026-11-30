@@ -649,6 +649,8 @@ set(APP_SOURCES
     src/app/MeetingNotesController.cpp
     src/app/RoomKnowledgeController.h
     src/app/RoomKnowledgeController.cpp
+    src/app/AutomationRules.h
+    src/app/AutomationRules.cpp
     src/app/ForwardController.h
     src/app/ForwardController.cpp
     src/app/BulkRedactionController.h
@@ -863,6 +865,8 @@ set(APP_SOURCES
     src/models/LinkPreview.cpp
     src/models/LinkPreviewController.h
     src/models/LinkPreviewController.cpp
+    src/models/IssueContext.h
+    src/models/IssueContext.cpp
     src/gif/GifResponseParser.h
     src/gif/GifResponseParser.cpp
     src/gif/GifProvider.h
@@ -1320,6 +1324,7 @@ set(APP_QML_FILES
     qml/ActivityCenterPanel.qml
     qml/SavedMessagesPanel.qml
     qml/MessageBacklinksDialog.qml
+    qml/AutomationPanel.qml
     qml/AnchoredPopup.qml
     qml/PopupResizeGrip.qml
     qml/EmojiPicker.qml
@@ -4063,11 +4068,15 @@ if(BUILD_TESTING)
         tests/SavedMessagesControllerTest.cpp
         src/app/SavedMessagesController.h
         src/app/SavedMessagesController.cpp
+        src/app/UrlLauncher.h
+        src/app/UrlLauncher.cpp
+        src/models/LinkPreview.h
+        src/models/LinkPreview.cpp
         src/matrix/MatrixClient.h
         src/matrix/MatrixClient.cpp
     )
     target_include_directories(saved-messages-test PRIVATE src)
-    target_link_libraries(saved-messages-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(saved-messages-test PRIVATE Qt6::Core Qt6::Gui Qt6::Test)
     add_test(NAME saved-messages COMMAND saved-messages-test)
 
     qt_add_executable(reminders-controller-test
@@ -4111,6 +4120,20 @@ if(BUILD_TESTING)
     target_include_directories(meeting-notes-controller-test PRIVATE src)
     target_link_libraries(meeting-notes-controller-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME meeting-notes-controller COMMAND meeting-notes-controller-test)
+
+    # Local automation rules: preview mutates nothing, only local follow-up
+    # marks are allowed, pause/room/enabled gates, deterministic no-replay,
+    # bounded rules and log, and no message text on disk.
+    qt_add_executable(automation-rules-test
+        tests/AutomationRulesTest.cpp
+        src/app/AutomationRules.h
+        src/app/AutomationRules.cpp
+        src/app/FollowUpController.h
+        src/app/FollowUpController.cpp
+    )
+    target_include_directories(automation-rules-test PRIVATE src)
+    target_link_libraries(automation-rules-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME automation-rules COMMAND automation-rules-test)
 
     qt_add_executable(quiet-hours-test
         tests/QuietHoursTest.cpp
@@ -6405,6 +6428,8 @@ if(BUILD_TESTING)
         src/models/LinkPreview.cpp
         src/models/LinkPreviewController.h
         src/models/LinkPreviewController.cpp
+        src/models/IssueContext.h
+        src/models/IssueContext.cpp
         # LinkPreviewController::linkifiedBody() is also the timeline body
         # renderer for plain messages and sizes emoji through
         # MessageHtml::markEmoji like sanitize() does. Qt6::Core only.
@@ -6422,6 +6447,17 @@ if(BUILD_TESTING)
     target_link_libraries(link-preview-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME link-preview COMMAND link-preview-test)
 
+    # Issue/PR links: public forge hosts only, no credentials, clean URL, and
+    # an unrecognised host left as an ordinary link.
+    qt_add_executable(issue-context-test
+        tests/IssueContextTest.cpp
+        src/models/IssueContext.h
+        src/models/IssueContext.cpp
+    )
+    target_include_directories(issue-context-test PRIVATE src)
+    target_link_libraries(issue-context-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME issue-context COMMAND issue-context-test)
+
     # A link's own media: the resolver gate (only a LOADED preview, only with
     # inline media on), MediaBridge's "link:" keys, the held-bytes budget and
     # the setting's default.
@@ -6431,6 +6467,8 @@ if(BUILD_TESTING)
         src/models/LinkPreview.cpp
         src/models/LinkPreviewController.h
         src/models/LinkPreviewController.cpp
+        src/models/IssueContext.h
+        src/models/IssueContext.cpp
         src/models/MessageHtml.h
         src/models/MessageHtml.cpp
         src/app/SettingsManager.h
@@ -8717,6 +8755,8 @@ if(BUILD_TESTING)
         src/models/LinkPreview.cpp
         src/models/LinkPreviewController.h
         src/models/LinkPreviewController.cpp
+        src/models/IssueContext.h
+        src/models/IssueContext.cpp
         # linkifiedBody() pulls in MessageHtml (Qt6::Core only).
         src/models/MessageHtml.h
         src/models/MessageHtml.cpp

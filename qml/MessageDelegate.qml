@@ -1303,7 +1303,7 @@ Item {
         if (isVirtualRow || isStateActivity || isCallEvent || isThreadKeyWait
             || model.redacted || model.isImage || model.isFile
             || model.isPoll === true
-            || actionKey === "" || !app.linkPreviews.supported) {
+            || actionKey === "") {
             preview = ({ state: "none" })
             return
         }
@@ -5116,6 +5116,11 @@ Item {
             Component.onCompleted: if (holdState) heldSt = liveSt
             readonly property string st: heldSt !== "" ? heldSt : liveSt
             readonly property bool dismissible: st === "loaded" || st === "failed"
+            readonly property string contextTitle:
+                (p.owner ? p.owner + "/" + p.repo : p.repo || "")
+                + " #" + (p.number || "")
+            readonly property string contextKind:
+                p.kind === "pull" ? qsTr("Pull request") : qsTr("Issue")
             readonly property string previewAnimation:
                 p.isGif === true && MotionPolicy.allowed
                 ? app.mediaBridge.previewAnimatedSource(p.imageSource || "",
@@ -5145,7 +5150,7 @@ Item {
             }
             readonly property real fullW:
                 Math.min(400, root.contentInnerCap)
-            implicitWidth: st === "requires_action"
+            implicitWidth: st === "requires_action" || st === "context"
                            ? Math.min(fullW,
                                       cardCol.implicitWidth
                                       + AppTheme.spacingM + AppTheme.spacingS)
@@ -5211,6 +5216,64 @@ Item {
                                      ? AppTheme.spacingS + 24
                                      : AppTheme.spacingS
                 spacing: 4
+
+                Loader {
+                    objectName: "issueContextLoader"
+                    active: card.st === "context"
+                    visible: active
+                    Layout.fillWidth: true
+                    sourceComponent: RowLayout {
+                        id: issueContextRow
+                        spacing: AppTheme.spacing6
+                        Icon {
+                            name: "link"
+                            size: 14
+                            color: AppTheme.textMuted
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 0
+                            Label {
+                                objectName: "issueContextTitle"
+                                text: card.contextKind + " · " + card.contextTitle
+                                color: AppTheme.stormText
+                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.weight: AppTheme.weightStrong
+                                elide: Label.ElideRight
+                                Layout.fillWidth: true
+                            }
+                            Label {
+                                objectName: "issueContextEgress"
+                                text: qsTr("No request was made. Opening it shows the site your IP address.")
+                                color: AppTheme.textMuted
+                                font.pixelSize: AppTheme.scaled(AppTheme.textMicro)
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
+                        }
+                        AppButton {
+                            objectName: "issueContextPreviewButton"
+                            visible: app.linkPreviews.supported
+                            text: qsTr("Preview")
+                            size: "sm"
+                            minWidth: 0
+                            Accessible.name: qsTr("Load a link preview from this site")
+                            Layout.alignment: Qt.AlignVCenter
+                            onClicked: app.linkPreviews.requestPreview(
+                                           root.previewOwnerKey)
+                        }
+                        AppButton {
+                            objectName: "issueContextOpenButton"
+                            text: qsTr("Open")
+                            size: "sm"
+                            minWidth: 0
+                            Accessible.name: qsTr("Open this issue or pull request in the browser")
+                            Layout.alignment: Qt.AlignVCenter
+                            onClicked: app.media.openWebUrl(card.p.url)
+                        }
+                    }
+                }
 
                 Loader {
                     active: card.st === "requires_action"

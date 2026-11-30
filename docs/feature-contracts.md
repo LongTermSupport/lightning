@@ -884,6 +884,15 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
 - Backward pagination and retry, stable navigation, loaded-timeline search,
   message links/permalinks, message details, context menus, sender profiles
 - Link previews with encrypted-room privacy controls and security validation
+- **Issue and pull-request links get a context card without a request.** A
+  link on the public hosts `github.com`, `gitlab.com` or `codeberg.org` whose
+  path is an issue/PR is shown as a card naming the provider, repository and
+  number. The card comes from the URL the message already displays: no fetch
+  happens, no credential is used, and the card's URL drops any query or
+  fragment, so a token in the original link is never opened from the card.
+  A host outside that list — including every self-hosted/private forge — is an
+  ordinary link with the normal preview consent path. The card's Preview
+  button uses that same consent path when the user asks.
 - **A link that is itself an image or a video shows as that media** (setting
   "Show images and videos from links inline", `previews/inlineMedia`, ON; it
   is presentation and loads nothing itself, and has its own NOTIFY so a
@@ -1164,6 +1173,23 @@ state and a time, at most 500, written atomically, never any text. Nothing
 here sends a receipt or touches the server. A due date is an ordinary
 reminder on the same message.
 
+**Local automation rules.** A rule matches a received message's text
+(case-insensitively) and sets one local follow-up mark, "Needs reply" or
+"Waiting"; that is the complete action set. Only messages from another sender
+that are not on the user's ignore list and are not undecryptable placeholders
+are observed. A rule cannot send, redact, invite,
+add an account-data event or contact another service — such action names are
+refused at creation and on load. Rules are evaluated only for events sync
+already delivered, one pass per event, at most four actions per event, never
+from an action itself, so evaluation cannot loop. The same event and rule
+produce the same plan, and an event already carrying the rule's mark is not
+marked or logged again, so replay is deterministic. The Preview action runs the
+same matcher on a sample the user types and changes no mark, log or rule. Rules
+persist in `automation-rules.json` under the account's recorded root (name,
+looked-for text, optional room id, action, enabled); no message body, sender or
+event id is written there. The run log is memory-only, capped at 200, and the
+pause switch stops evaluation without affecting previews.
+
 Activity › All opens with a catch-up card while anything is unread
 (`ActivityModel::catchUp`): unread mentions and replies, threads with unread
 replies (grouped by real room and root), and polls received since sign-in in
@@ -1221,6 +1247,18 @@ does not receive them; the local metadata is kept when the server list changes
 clears both fields. A redacted or unavailable message keeps the user's own note
 and clears any resolved preview; nothing auto-copies message text into a note.
 A user-created collection filter only narrows the shown references.
+
+**Links shelf.** The hub's Links filter lists saved messages whose resolved
+body contains an https URL. The URL is read from the resolved event in memory;
+like the preview it is never written to account data and never fetched. Read
+state is local to this device in `reading-shelf.json` under the account's
+recorded root: room id, event id and nothing else (no URL, host or text). It
+is dropped when the message is redacted or when a later successful server read
+no longer lists it, and the file is removed when its last mark goes. Opening a
+link launches the same validated external URL path as any other link; the
+source room and event stay on the row, and no page is fetched in the
+background. There is no snapshot store, so there is nothing to retain or
+delete: the shelf shows only what the saved reference still resolves to.
 
 ### E2EE
 

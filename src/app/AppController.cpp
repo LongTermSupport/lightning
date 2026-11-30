@@ -755,6 +755,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
         const QString name = m_userProfiles->profile(uid).displayName;
         return name.isEmpty() ? uid : name;
     });
+    m_automation = std::make_unique<AutomationRulesController>(this);
+    m_automation->setFollowUps(m_followUps.get());
     m_activity->setPersonalThreadSource([this] {
         QHash<QString, ActivityModel::PersonalThread> byRoot;
         const auto at = [&byRoot](const QString &room, const QString &root,
@@ -1263,6 +1265,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 m_meetingNotes->close();
                 m_roomKnowledge->close();
                 m_playback->closeMediaBookmarks();
+                m_automation->close();
+                m_savedMessages->setReadStatePath({});
                 m_notifications->clearPendingFor(QString());
                 m_inviteNotices.clear();
                 m_inviteNoticeTimer.stop();
@@ -5134,6 +5138,17 @@ void AppController::handleLiveEvent(const QString &composedRoomId,
     if (m_sessionPool)
         context.accountLabel =
             liveAccountLabel(m_settings->activeAccountUserId());
+    if (m_automation && event.sender != m_client->currentUserId()
+        && !context.senderIsIgnored && !event.undecryptable
+        && !event.redacted
+        && (event.type == TimelineEvent::TextMessage
+            || event.type == TimelineEvent::Emote
+            || event.type == TimelineEvent::Notice)) {
+        const QString rootId = event.threadRootId.isEmpty() && fromThread
+            ? MatrixClient::threadTimelineRootId(composedRoomId)
+            : event.threadRootId;
+        m_automation->observe(roomId, event.eventId, rootId, event.body);
+    }
     const auto bare = [&event](const QString &name) {
         return name.isEmpty() || name == event.sender;
     };
@@ -6980,6 +6995,10 @@ void AppController::onLoginSucceeded()
         matrix::app_data::roomKnowledgeFile(m_sessionAccountRoot));
     m_playback->openMediaBookmarksFor(
         matrix::app_data::mediaBookmarksFile(m_sessionAccountRoot));
+    m_automation->openFor(
+        matrix::app_data::automationRulesFile(m_sessionAccountRoot));
+    m_savedMessages->setReadStatePath(
+        matrix::app_data::readingShelfFile(m_sessionAccountRoot));
     if (m_roomList) {
         const auto remembered = m_bridgeLabels.positiveLabels();
         for (auto it = remembered.constBegin(); it != remembered.constEnd();
@@ -7918,6 +7937,8 @@ constexpr AccountFileFn kAccountFiles[] = {
     &matrix::app_data::meetingNotesFile,
     &matrix::app_data::mediaBookmarksFile,
     &matrix::app_data::roomKnowledgeFile,
+    &matrix::app_data::readingShelfFile,
+    &matrix::app_data::automationRulesFile,
 };
 }
 
@@ -7948,6 +7969,8 @@ void AppController::removeSignedOutAccountFiles(const QString &userId)
     m_meetingNotes->close();
     m_roomKnowledge->close();
     m_playback->closeMediaBookmarks();
+    m_automation->close();
+    m_savedMessages->setReadStatePath({});
     const QString recorded = accountRootFor(userId);
     int deleted = 0;
     int failed = 0;

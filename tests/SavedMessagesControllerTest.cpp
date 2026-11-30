@@ -1,7 +1,9 @@
 #include "app/SavedMessagesController.h"
+#include "app/UrlLauncher.h"
 #include "matrix/MatrixClient.h"
 #include "matrix/TimelineEvent.h"
 
+#include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
@@ -919,6 +921,116 @@ private Q_SLOTS:
         QCOMPARE(client.requested.size(), 30);
         QCOMPARE(saved.property("unsearchedCount").toInt(), 0);
         QVERIFY(!saved.property("searchLoading").toBool());
+    }
+
+    void linkShelfListsResolvedLinksAndPersistsOnlyReadState()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("reading-shelf.json"));
+        SavedFakeClient client;
+        client.useOps = true;
+        SavedMessagesController saved;
+        saved.setReadStatePath(path);
+        saved.setClient(&client);
+        Q_EMIT client.accountPrefRead(client.lastType, true,
+            savedList({savedRef(QStringLiteral("!room:example.org"),
+                                QStringLiteral("$link"), 42),
+                       savedRef(QStringLiteral("!room:example.org"),
+                                QStringLiteral("$plain"), 41)}));
+        QCOMPARE(saved.links().size(), 0);
+        saved.setTypeFilter(QStringLiteral("links"));
+        saved.resolveVisible();
+        QCOMPARE(client.requested.size(), 2);
+        client.answer(QStringLiteral("$link"), client.opFor.value(QStringLiteral("$link")),
+                      QStringLiteral("Read https://github.com/octo/repo/issues/7 now"));
+        client.answer(QStringLiteral("$plain"), client.opFor.value(QStringLiteral("$plain")),
+                      QStringLiteral("ordinary words"));
+        QCOMPARE(saved.links().size(), 1);
+        const QVariantMap link = saved.links().first().toMap();
+        QCOMPARE(link.value(QStringLiteral("roomId")).toString(),
+                 QStringLiteral("!room:example.org"));
+        QCOMPARE(link.value(QStringLiteral("eventId")).toString(), QStringLiteral("$link"));
+        QCOMPARE(link.value(QStringLiteral("url")).toString(),
+                 QStringLiteral("https://github.com/octo/repo/issues/7"));
+        QCOMPARE(link.value(QStringLiteral("read")).toBool(), false);
+        QVERIFY(lightning::urls::isOpenableExternally(
+            QUrl(link.value(QStringLiteral("url")).toString())));
+        QVERIFY(!saved.linkRead(QStringLiteral("!room:example.org"),
+                                QStringLiteral("$link")));
+        saved.setLinkRead(QStringLiteral("!room:example.org"),
+                          QStringLiteral("$link"), true);
+        QVERIFY(saved.linkRead(QStringLiteral("!room:example.org"),
+                               QStringLiteral("$link")));
+        QCOMPARE(saved.links().first().toMap().value(QStringLiteral("read")).toBool(),
+                 true);
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray stored = file.readAll();
+        QVERIFY(!stored.contains("github"));
+        QVERIFY(!stored.contains("Read "));
+        QVERIFY(stored.contains("$link"));
+        file.close();
+
+        SavedFakeClient restartedClient;
+        SavedMessagesController restarted;
+        restarted.setReadStatePath(path);
+        restarted.setClient(&restartedClient);
+        Q_EMIT restartedClient.accountPrefRead(restartedClient.lastType, true,
+            savedList({savedRef(QStringLiteral("!room:example.org"),
+                                QStringLiteral("$link"), 42)}));
+        QVERIFY(restarted.linkRead(QStringLiteral("!room:example.org"),
+                                   QStringLiteral("$link")));
+        restarted.setLinkRead(QStringLiteral("!room:example.org"),
+                              QStringLiteral("$link"), false);
+        QVERIFY(!QFile::exists(path));
+    }
+
+    void aRedactedLinkLeavesTheShelfAndItsReadState()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("reading-shelf.json"));
+        SavedFakeClient client;
+        client.useOps = true;
+        SavedMessagesController saved;
+        saved.setReadStatePath(path);
+        saved.setClient(&client);
+        Q_EMIT client.accountPrefRead(client.lastType, true,
+            savedList({savedRef(QStringLiteral("!room:example.org"),
+                                QStringLiteral("$link"), 42)}));
+        saved.resolveVisible();
+        client.answer(QStringLiteral("$link"), client.opFor.value(QStringLiteral("$link")),
+                      QStringLiteral("https://github.com/octo/repo/pull/9"));
+        QCOMPARE(saved.links().size(), 1);
+        saved.setLinkRead(QStringLiteral("!room:example.org"),
+                          QStringLiteral("$link"), true);
+        QVERIFY(QFile::exists(path));
+        Q_EMIT client.eventRedacted(QStringLiteral("!room:example.org"),
+                                    QStringLiteral("$link"));
+        QVERIFY(saved.links().isEmpty());
+        QVERIFY(!saved.linkRead(QStringLiteral("!room:example.org"),
+                                QStringLiteral("$link")));
+        QVERIFY(!QFile::exists(path));
+    }
+
+    void aLinkTheReaderCannotOpenStaysANormalReference()
+    {
+        SavedFakeClient client;
+        client.useOps = true;
+        SavedMessagesController saved;
+        saved.setClient(&client);
+        Q_EMIT client.accountPrefRead(client.lastType, true,
+            savedList({savedRef(QStringLiteral("!room:example.org"),
+                                QStringLiteral("$private"), 42)}));
+        saved.resolveVisible();
+        client.answer(QStringLiteral("$private"),
+                      client.opFor.value(QStringLiteral("$private")),
+                      QStringLiteral("https://user:secret@github.com/o/r/issues/1"));
+        QVERIFY(saved.links().isEmpty());
+        QVERIFY(!saved.openLink(QStringLiteral("!room:example.org"),
+                                QStringLiteral("$private")));
+        QCOMPARE(saved.count(), 1);
     }
 
     void unavailableReferencesAreEachAskedOnce()

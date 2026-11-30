@@ -153,6 +153,7 @@ constexpr const char *kComponents[] = {
     "CatchUpCard",
     "FollowUpsList",
     "CallAgendaPanel",
+    "AutomationPanel",
 };
 
 struct Excluded { const char *name; const char *why; };

@@ -56,6 +56,9 @@ viewer with click-to-zoom, wheel-pan and wrapping navigation, and long media
 or link embeds can collapse to a single line. Link previews are
 off by default; Lightning asks your homeserver first and, if it has no
 preview, fetches the page itself, which shows your IP address to that site.
+Issue and pull-request links on GitHub, GitLab and Codeberg show a small
+provider/repository card built from the URL alone, with no request until you
+ask for a preview or open it.
 
 **Moderation and safety.** Mjolnir-style policy lists: read a room's published
 ban rules, publish your own where permitted, and follow lists others maintain.
@@ -68,8 +71,9 @@ languages, switchable without a restart, including right-to-left Arabic.
 Native notifications with per-room modes written to your account's server push
 rules, with reply and mark-as-read from the notification where supported.
 Floating always-on-top call window, close-to-tray, quick switcher (Ctrl-K),
-rebindable shortcuts, spell checking, imported fonts, and keyboard navigation
-throughout. Read receipts can be private or off; typing notices can be off.
+rebindable shortcuts, spell checking, imported fonts, keyboard navigation
+throughout, and bounded local automation rules that only add your own "Needs
+reply"/"Waiting" marks, with a preview, a run log and a pause switch. Read receipts can be private or off; typing notices can be off.
 
 **Updates.** Settings, Updates checks for a new release and installs it where
 the package format allows. An Ed25519-signed manifest fixes the filename, size
