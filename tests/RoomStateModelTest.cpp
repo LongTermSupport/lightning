@@ -134,6 +134,7 @@ private Q_SLOTS:
     void searchFiltersNameAndAliasAndFindsInvites();
     void filterModeSplitsPeopleRoomsUnreads();
     void openRoomHiddenReasonFollowsUnreadState();
+    void clearingTheViewAlsoDropsADebouncedSearch();
     void openRoomHiddenReasonFollowsTheOpenRoom();
     void favouritesFilterListsOnlyFavourites();
     void archivedRoomsListOnlyUnderArchived();
@@ -737,6 +738,25 @@ void RoomStateModelTest::openRoomHiddenReasonFollowsUnreadState()
     QCOMPARE(model.property("openRoomHiddenReason").toString(),
              QStringLiteral("It has no unread messages."));
     QVERIFY(spy.count() >= 2);
+}
+
+void RoomStateModelTest::clearingTheViewAlsoDropsADebouncedSearch()
+{
+    FakeClient client;
+    RoomListModel model;
+    client.mirror = { room(QStringLiteral("!a:example.org")),
+                      room(QStringLiteral("!b:example.org")) };
+    model.setClient(&client);
+    QSignalSpy spy(&model, &RoomListModel::searchQueryChanged);
+    QVERIFY(spy.isValid());
+
+    model.setSearchQuery(QStringLiteral("a"));
+    QVERIFY(model.searchQuery().isEmpty());
+    model.clearViewFilters();
+    QCOMPARE(spy.count(), 1);
+    QTest::qWait(300);
+    QCOMPARE(model.searchQuery(), QString());
+    QCOMPARE(model.rowCount(), 2);
 }
 
 void RoomStateModelTest::filterModeSplitsPeopleRoomsUnreads()

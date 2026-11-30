@@ -618,9 +618,13 @@ void RoomListModel::clearViewFilters()
         setFilterMode(0);
     if (m_searchQuery.isEmpty() && m_pendingSearchQuery.isEmpty())
         return;
+    const bool hadPending = !m_pendingSearchQuery.isEmpty();
     m_searchDebounce.stop();
     m_pendingSearchQuery.clear();
     if (m_searchQuery.isEmpty()) {
+        if (!hadPending)
+            return;
+        Q_EMIT searchQueryChanged();
         Q_EMIT filterScopeChanged();
         return;
     }

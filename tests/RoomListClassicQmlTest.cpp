@@ -1522,6 +1522,65 @@ ApplicationWindow {
         QTRY_VERIFY_WITH_TIMEOUT(model->rowCount() >= 3, kTimeoutMs);
         QTRY_VERIFY_WITH_TIMEOUT(!hint->isVisible(), kTimeoutMs);
     }
+    void resetAndRevealApplyTheVisibleFilterStateAndKeepTheSavedDefault()
+    {
+        Fixture f;
+        QVERIFY(load(f, R"QML(
+import QtQuick
+import MatrixClient
+RoomsPanel { width: 380; height: 700 }
+)QML", 380, 700));
+        RoomListModel *rooms = f.controller->roomList();
+        auto *settings = f.controller->settings();
+        const QString general = QStringLiteral("!general:mock.local");
+        const QString devs = QStringLiteral("!devs:mock.local");
+        const int saved = settings->roomFilterMode();
+        const auto restore = qScopeGuard([&] {
+            settings->setRoomFilterMode(saved);
+            rooms->setRoomFavourite(general, false);
+        });
+        rooms->setRoomFavourite(general, true);
+        auto *chips = byName(f.item.get(), QStringLiteral("roomFilterChips"));
+        auto *field = byName(f.item.get(), QStringLiteral("roomSearchField"));
+        auto *reset = byName(f.item.get(), QStringLiteral("roomListResetView"));
+        QVERIFY(chips && field && reset);
+
+        settings->setRoomFilterMode(4);
+        QTRY_COMPARE(rooms->filterMode(), 4);
+        QTRY_COMPARE(chips->property("current").toInt(), 4);
+        QTRY_COMPARE(rooms->rowCount(), 1);
+
+        field->setProperty("text", QStringLiteral("General"));
+        QTRY_COMPARE(rooms->searchQuery(), QStringLiteral("General"));
+        QTRY_VERIFY(reset->isVisible());
+
+        QVERIFY(QMetaObject::invokeMethod(reset, "clicked"));
+        QTRY_COMPARE(rooms->filterMode(), 0);
+        QTRY_VERIFY(rooms->searchQuery().isEmpty());
+        QTRY_VERIFY(field->property("text").toString().isEmpty());
+        QTRY_COMPARE(chips->property("current").toInt(), 0);
+        QTRY_COMPARE(rooms->rowCount(), 3);
+        QVERIFY2(settings->roomFilterMode() == 4,
+                 "Reset rewrote the saved Favourites default");
+
+        f.controller->openRoom(devs);
+        QTRY_COMPARE(f.controller->currentRoomId(), devs);
+        rooms->setFilterMode(4);
+        QTRY_COMPARE(chips->property("current").toInt(), 4);
+        auto *hint = byName(f.item.get(), QStringLiteral("roomListHiddenRoomHint"));
+        auto *reveal = byName(f.item.get(), QStringLiteral("roomListRevealHiddenRoom"));
+        QVERIFY(hint && reveal);
+        QTRY_VERIFY(hint->isVisible());
+        QTRY_VERIFY(reveal->isVisible());
+
+        QVERIFY(QMetaObject::invokeMethod(reveal, "clicked"));
+        QTRY_COMPARE(rooms->filterMode(), 0);
+        QTRY_COMPARE(chips->property("current").toInt(), 0);
+        QTRY_VERIFY(!hint->isVisible());
+        QTRY_COMPARE(rooms->rowCount(), 3);
+        QVERIFY2(settings->roomFilterMode() == 4,
+                 "Show it rewrote the saved Favourites default");
+    }
 };
 
 QTEST_MAIN(RoomListClassicQmlTest)
