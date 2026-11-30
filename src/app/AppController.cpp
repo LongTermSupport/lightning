@@ -210,7 +210,6 @@ private:
     quint64 m_op = 0;
 };
 #endif
-}
 quiethours::Schedule quietScheduleOf(const SettingsManager &settings)
 {
     quiethours::Schedule s;
