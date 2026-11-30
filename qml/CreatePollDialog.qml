@@ -72,9 +72,7 @@ Dialog {
         closeRevision = 0
         sending = false
         sendFailed = false
-        pendingCloseAtMs = 0
-        pendingQuestion = ""
-        pendingThreadRoot = ""
+        pendingCloseToken = ""
     }
     function answerTexts() {
         var texts = []
@@ -181,11 +179,17 @@ Dialog {
     // The draft is retired only once the send queue holds the poll.
     property bool sending: false
     property bool sendFailed: false
-    property real pendingCloseAtMs: 0
-    property string pendingQuestion: ""
-    property string pendingThreadRoot: ""
+    property string pendingCloseToken: ""
     function submit() {
         if (!formValid || sending) return
+        const pollQuestion = submittedQuestion()
+        const pollCloseAt = closeSwitch.checked ? closeMs() : 0
+        const pollRoom = root.target ? (root.target.roomId || "") : ""
+        const pollThread = (root.target && root.target.rootEventId !== undefined)
+            ? (root.target.rootEventId || "") : ""
+        pendingCloseToken = (pollCloseAt > 0 && pollRoom.length > 0)
+            ? app.pollClose.beginPending(pollRoom, pollThread, pollQuestion, pollCloseAt)
+            : ""
         if (dateMode) {
             var options = dateOptions()
             var texts = [], ids = []
@@ -194,21 +198,20 @@ Dialog {
                 ids.push(options[i].id)
             }
             sendFailed = !root.target.createPollWithIds(
-                submittedQuestion(), texts, ids,
+                pollQuestion, texts, ids,
                 undisclosedSwitch.checked, texts.length)
         } else {
             var answers = answerTexts()
             sendFailed = !root.target.createPoll(
-                submittedQuestion(), answers,
+                pollQuestion, answers,
                 undisclosedSwitch.checked,
                 multipleSwitch.checked ? answers.length : 1)
         }
-        sending = !sendFailed
-        if (!sendFailed) {
-            pendingCloseAtMs = closeSwitch.checked ? closeMs() : 0
-            pendingQuestion = submittedQuestion()
-            pendingThreadRoot = root.target.rootEventId || ""
+        if (sendFailed && pendingCloseToken.length > 0) {
+            app.pollClose.cancelPending(pendingCloseToken)
+            pendingCloseToken = ""
         }
+        sending = !sendFailed
     }
     Connections {
         target: root.target
@@ -216,14 +219,12 @@ Dialog {
             if (!root.sending) return
             root.sending = false
             if (ok) {
-                if (root.pendingCloseAtMs > 0 && root.target
-                        && root.target.roomId)
-                    app.pollClose.schedulePending(root.target.roomId,
-                                                  root.pendingThreadRoot,
-                                                  root.pendingQuestion,
-                                                  root.pendingCloseAtMs)
                 root.close()
             } else {
+                if (root.pendingCloseToken.length > 0) {
+                    app.pollClose.cancelPending(root.pendingCloseToken)
+                    root.pendingCloseToken = ""
+                }
                 root.sendFailed = true
             }
         }

@@ -101,17 +101,20 @@ class CreatePollDialogKeysTest : public QObject
                      "QtObject {\n"
                      "  signal pollCreateFinished(bool ok)\n"
                      "  property int dateCalls: 0\n"
+                     "  property string roomId: \"!poll:test.local\"\n"
+                     "  property string rootEventId: \"\"\n"
                      "  property string lastQuestion: \"\"\n"
                      "  property var lastAnswers: []\n"
                      "  property var lastIds: []\n"
                      "  property int lastMax: 0\n"
+                     "  property bool acceptPoll: false\n"
                      "  function createPollWithIds(q, answers, ids, undisclosed, maxSelections) {\n"
                      "    dateCalls = dateCalls + 1; lastQuestion = q;\n"
                      "    lastAnswers = answers; lastIds = ids;\n"
-                     "    lastMax = maxSelections; return false\n"
+                     "    lastMax = maxSelections; return acceptPoll\n"
                      "  }\n"
                      "  function createPoll(q, answers, undisclosed, maxSelections) {\n"
-                     "    lastQuestion = q; lastAnswers = answers; return false\n"
+                     "    lastQuestion = q; lastAnswers = answers; return acceptPoll\n"
                      "  }\n"
                      "}", QUrl());
         QObject *object = comp.create();
@@ -477,6 +480,37 @@ private Q_SLOTS:
         QVERIFY2(!vote->property("text").toString().contains(
                      QStringLiteral("anonymous"), Qt::CaseInsensitive),
                  "an undisclosed poll claimed anonymous votes");
+        teardown();
+    }
+
+    void submittingAPollStartsAndCancelsOnePendingClose()
+    {
+        setup();
+        fakeTarget.reset(makeRecordingTarget());
+        QVERIFY(fakeTarget);
+        dialog->setProperty("target", QVariant::fromValue(fakeTarget.get()));
+        eval(QStringLiteral("target.acceptPoll = true"));
+        const QVariant ready = eval(QStringLiteral(
+            "questionField.text = 'Lunch?';"
+            "answerModel.setProperty(0,'answerText','red');"
+            "answerModel.setProperty(1,'answerText','blue');"
+            "var c = new Date(Date.now() + 86400000);"
+            "closeSwitch.checked = true;"
+            "closeDateField.text = Qt.formatDate(c, 'yyyy-MM-dd');"
+            "closeTimeField.text = '12:00';"
+            "closeRevision = closeRevision + 1;"
+            "bumpAnswerRevision(); formValid"));
+        QVERIFY2(ready.toBool(), "fixture: the poll form must be valid");
+        eval(QStringLiteral("submit()"));
+        QCOMPARE(eval(QStringLiteral("app.pollClose.pendingCount()")).toInt(), 1);
+        QMetaObject::invokeMethod(fakeTarget.get(), "pollCreateFinished",
+                                  Q_ARG(bool, false));
+        settle();
+        QCOMPARE(eval(QStringLiteral("app.pollClose.pendingCount()")).toInt(), 0);
+
+        eval(QStringLiteral("target.acceptPoll = false; sendFailed = false;"
+                            "questionField.forceActiveFocus(); submit()"));
+        QCOMPARE(eval(QStringLiteral("app.pollClose.pendingCount()")).toInt(), 0);
         teardown();
     }
 

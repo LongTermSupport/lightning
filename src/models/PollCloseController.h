@@ -27,7 +27,13 @@ public:
     int revision() const { return m_revision; }
 
     Q_INVOKABLE void schedule(const QString &roomId, const QString &threadRootId,
-                              const QString &eventId, qint64 closeAtMs);
+                              const QString &eventId, qint64 closeAtMs,
+                              const QString &token = QString());
+    Q_INVOKABLE QString beginPending(const QString &roomId,
+                                     const QString &threadRootId,
+                                     const QString &question, qint64 closeAtMs);
+    Q_INVOKABLE void cancelPending(const QString &token);
+    Q_INVOKABLE int pendingCount() const { return m_pending.size(); }
     Q_INVOKABLE void remove(const QString &roomId, const QString &eventId);
     // Resolved to the local echo whose question matches, after the send queue
     // accepts the poll. Memory only; nothing is persisted without an event id.
@@ -50,6 +56,7 @@ private:
         QString eventId;
         qint64 closeAtMs = 0;
         QString dispatchId;
+        QString token;
     };
     void arm();
     void checkDue();
@@ -70,6 +77,7 @@ private:
         qint64 closeAtMs = 0;
         QString userId;
         QString transactionId;
+        QString token;
         bool sawEcho = false;
     };
     QList<Pending> m_pending;

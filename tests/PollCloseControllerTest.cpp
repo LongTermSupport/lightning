@@ -285,6 +285,88 @@ private Q_SLOTS:
         teardown();
     }
 
+    void anEchoBeforeTheCreateAckUsesTheStartedSubmission()
+    {
+        setup();
+        m_client->setCurrentUserIdForTest(kUser);
+        const QString token = m_close->beginPending(
+            kRoom, QString(), QStringLiteral("When?"), m_now + 1000);
+        QVERIFY(!token.isEmpty());
+        QCOMPARE(m_close->pendingCount(), 1);
+        TimelineEvent echo = pollEvent();
+        echo.eventId.clear();
+        echo.status = TimelineEvent::Sending;
+        echo.transactionId = QStringLiteral("early");
+        m_client->resetTimelineForTest(kRoom, {}, 0);
+        m_client->appendEventPreservingIdForTest(kRoom, echo);
+        TimelineEvent changed = pollEvent();
+        changed.transactionId = QStringLiteral("early");
+        m_client->changeEventAtForTest(kRoom, 0, changed);
+        QCOMPARE(m_close->closeAt(kRoom, kEvent), m_now + 1000);
+        QCOMPARE(m_close->pendingCount(), 0);
+        teardown();
+    }
+
+    void aCancelledSubmissionDiscardsItsEchoAndEntry()
+    {
+        setup();
+        m_client->setCurrentUserIdForTest(kUser);
+        const QString token = m_close->beginPending(
+            kRoom, QString(), QStringLiteral("When?"), m_now + 1000);
+        m_close->cancelPending(token);
+        QCOMPARE(m_close->pendingCount(), 0);
+        TimelineEvent echo = pollEvent();
+        echo.eventId.clear();
+        echo.status = TimelineEvent::Sending;
+        echo.transactionId = QStringLiteral("late");
+        m_client->resetTimelineForTest(kRoom, {}, 0);
+        m_client->appendEventPreservingIdForTest(kRoom, echo);
+        TimelineEvent changed = pollEvent();
+        changed.transactionId = QStringLiteral("late");
+        m_client->changeEventAtForTest(kRoom, 0, changed);
+        QVERIFY(m_close->entries().isEmpty());
+        QCOMPARE(m_close->closeAt(kRoom, kEvent), qint64(0));
+        teardown();
+    }
+
+    void anotherThreadOrPollDoesNotTakeThePendingClose()
+    {
+        setup();
+        m_client->setCurrentUserIdForTest(kUser);
+        const QString root = QStringLiteral("$thread:test.local");
+        const QString otherRoot = QStringLiteral("$other:test.local");
+        const QString token = m_close->beginPending(
+            kRoom, root, QStringLiteral("When?"), m_now + 1000);
+        QVERIFY(!token.isEmpty());
+        TimelineEvent wrongThread = pollEvent();
+        wrongThread.eventId.clear();
+        wrongThread.threadRootId = otherRoot;
+        wrongThread.status = TimelineEvent::Sending;
+        wrongThread.transactionId = QStringLiteral("wrong");
+        m_client->resetTimelineForTest(kRoom, {}, 0);
+        m_client->appendEventPreservingIdForTest(kRoom, wrongThread);
+        TimelineEvent wrongChanged = pollEvent();
+        wrongChanged.threadRootId = otherRoot;
+        wrongChanged.eventId = QStringLiteral("$wrong:test.local");
+        wrongChanged.transactionId = QStringLiteral("wrong");
+        m_client->changeEventAtForTest(kRoom, 0, wrongChanged);
+        QCOMPARE(m_close->closeAt(kRoom, wrongChanged.eventId), qint64(0));
+        TimelineEvent echo = pollEvent();
+        echo.eventId.clear();
+        echo.threadRootId = root;
+        echo.status = TimelineEvent::Sending;
+        echo.transactionId = QStringLiteral("right");
+        m_client->appendEventPreservingIdForTest(kRoom, echo);
+        TimelineEvent changed = pollEvent();
+        changed.threadRootId = root;
+        changed.eventId = QStringLiteral("$right:test.local");
+        changed.transactionId = QStringLiteral("right");
+        m_client->changeEventAtForTest(kRoom, 1, changed);
+        QCOMPARE(m_close->closeAt(kRoom, changed.eventId), m_now + 1000);
+        QCOMPARE(m_close->closeAt(kRoom, wrongChanged.eventId), qint64(0));
+        teardown();
+    }
+
     void aPreviouslySentIdenticalPollDoesNotTakeThePendingClose()
     {
         setup();
