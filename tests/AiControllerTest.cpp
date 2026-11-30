@@ -41,7 +41,7 @@ public:
             capabilities.append(QString::fromLatin1(id));
         QJsonObject helloValue{
             { QStringLiteral("protocol"), 1 },
-            { QStringLiteral("engine"), engine },
+            { QStringLiteral("engine"), QStringLiteral("mock") },
             { QStringLiteral("engineVersion"), QStringLiteral("1.0.0") },
             { QStringLiteral("capabilities"), capabilities },
             { QStringLiteral("modelFormats"), QJsonArray{ QStringLiteral("mock") } },
