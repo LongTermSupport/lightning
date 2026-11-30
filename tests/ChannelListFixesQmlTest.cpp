@@ -52,10 +52,8 @@ QtObject {
     }
     property QtObject accounts: QtObject {
         property string activeUserId: "alice"
-        signal activeUserIdChanged()
         function switchTo(userId) {
             activeUserId = userId
-            activeUserIdChanged()
         }
     }
     property QtObject spaces: QtObject {
