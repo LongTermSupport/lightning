@@ -402,11 +402,10 @@ public:
     QList<QPair<QString, QString>> sfuConnects;
     void emitCandidates(const QString &roomId, const QString &callId,
                         bool own, const QVariantList &candidates,
-                        const QString &sender = QStringLiteral("@peer:x"))
+                        const QString &sender = QStringLiteral("@peer:x"),
+                        const QString &party = QStringLiteral("peer-party"))
     {
-        Q_EMIT callCandidatesReceived(roomId, callId,
-                                      QStringLiteral("peer-party"),
-                                      sender, own,
+        Q_EMIT callCandidatesReceived(roomId, callId, party, sender, own,
                                       candidates);
     }
     void emitTurnServers(quint64 opId, bool ok, const QStringList &uris)
@@ -4794,9 +4793,13 @@ true));
 
         FakeMediaBackend media;
         calls.setMediaBackend(&media);
+        client.deferMemberReplies = true;
+        const int requests = client.memberRequests;
         QVERIFY(!calls.answer());
         QCOMPARE(calls.lastRefusal(), QStringLiteral("no_remote_offer"));
+        QCOMPARE(client.memberRequests, requests);
         QCOMPARE(calls.state(), CallController::State::Ringing);
+        QVERIFY(media.answerRequests.isEmpty());
         QVERIFY(client.sent.isEmpty());
     }
 
@@ -5306,6 +5309,48 @@ true));
         QVERIFY(calls.placeCall(QStringLiteral("!r:x")));
         QCOMPARE(client.lastTurnOp, fetchOp);
         QCOMPARE(media.iceServerApplications.size(), 2);
+    }
+
+    void pendingInviteCandidatesWaitForAdmission()
+    {
+        RecordingCallClient client;
+        FakeMediaBackend media;
+        CallController calls;
+        calls.setClient(&client);
+        calls.setMediaBackend(&media);
+        client.deferMemberReplies = true;
+        CallSignal invite = freshInvite(QStringLiteral("call-early"));
+        client.storedDescriptions.insert(invite.eventId,
+                                         QStringLiteral("v=0 offer"));
+        QSignalSpy started(&calls, &CallController::incomingCallStarted);
+        client.emitSignal(invite);
+        QCOMPARE(calls.state(), CallController::State::Idle);
+        QCOMPARE(client.memberRequests, 1);
+
+        QVariantList batch;
+        for (int i = 0; i < 3; ++i) {
+            QVariantMap entry;
+            entry.insert(QStringLiteral("candidate"),
+                         QStringLiteral("candidate:%1 1 UDP x").arg(i));
+            batch.append(entry);
+        }
+        client.emitCandidates(invite.roomId, invite.callId, false, batch);
+        client.emitCandidates(invite.roomId, invite.callId, false, batch,
+                              QStringLiteral("@other:x"));
+        client.emitCandidates(invite.roomId, invite.callId, false, batch,
+                              QStringLiteral("@peer:x"),
+                              QStringLiteral("wrong-party"));
+        client.emitCandidates(QStringLiteral("!other:x"), invite.callId, false,
+                              batch);
+        QVERIFY(media.remoteCandidates.isEmpty());
+
+        client.flushRoomMembers();
+        QCOMPARE(calls.state(), CallController::State::Ringing);
+        QCOMPARE(started.size(), 1);
+        QVERIFY(media.remoteCandidates.isEmpty());
+        QVERIFY(calls.answer());
+        QCOMPARE(media.answerRequests.size(), 1);
+        QCOMPARE(media.remoteCandidates.size(), 3);
     }
 
     void preAnswerCandidatesAreBufferedThenDrained()

@@ -81,7 +81,8 @@ void CallController::setClient(MatrixClient *client)
     if (m_client == client)
         return;
     m_pendingInvite.active = false;
-    m_pendingAnswer.active = false;
+    m_pendingInvite.earlyCandidates.clear();
+    m_pendingAnswer = PendingAnswer();
     m_membershipTimer.stop();
     m_membershipRoom.clear();
     m_membershipOp = 0;
@@ -405,7 +406,23 @@ void CallController::onRemoteCandidates(const QString &roomId,
 {
     if (own)
         return;
-    if (!m_mediaBackend || !sessionLive() || m_session.rtc
+    if (!sessionLive()) {
+        if (!m_pendingInvite.active || !m_mediaBackend)
+            return;
+        const CallSignal &pending = m_pendingInvite.signal;
+        if (roomId != pending.roomId || callId != pending.callId
+            || sender.isEmpty() || sender != pending.sender
+            || (!pending.partyId.isEmpty()
+                && partyId != pending.partyId))
+            return;
+        for (const QVariant &value : candidates) {
+            if (m_pendingInvite.earlyCandidates.size() >= 64)
+                break;
+            m_pendingInvite.earlyCandidates.append(value);
+        }
+        return;
+    }
+    if (!m_mediaBackend || m_session.rtc
         || roomId != m_session.roomId || callId != m_session.callId)
         return;
     // Call and party IDs are room-visible. Only the bound peer may direct
@@ -668,14 +685,22 @@ bool CallController::answer(bool camera)
         m_lastRefusal = QStringLiteral("unsupported_backend");
         return false;
     }
+    const QString offer =
+        m_client->takeCallSessionDescription(m_session.inviteEventId);
+    if (offer.trimmed().isEmpty()) {
+        m_lastRefusal = QStringLiteral("no_remote_offer");
+        return false;
+    }
+    m_pendingAnswer = PendingAnswer();
     m_pendingAnswer.active = true;
     m_pendingAnswer.camera = camera;
+    m_pendingAnswer.offer = offer;
     m_answerRoom = m_session.roomId;
     m_answerCallId = m_session.callId;
     m_answerOp = 0;
     const quint64 op = m_client->requestRoomMembers(m_answerRoom);
     if (op == 0) {
-        m_pendingAnswer.active = false;
+        m_pendingAnswer = PendingAnswer();
         m_answerRoom.clear();
         m_answerCallId.clear();
         m_lastRefusal = QStringLiteral("membership_unverified");
@@ -687,12 +712,10 @@ bool CallController::answer(bool camera)
     return true;
 }
 
-void CallController::beginAnswer(bool camera)
+void CallController::beginAnswer(bool camera, const QString &remoteOffer)
 {
     if (!sessionLive() || m_state != State::Ringing || !m_client)
         return;
-    const QString remoteOffer =
-        m_client->takeCallSessionDescription(m_session.inviteEventId);
     if (remoteOffer.trimmed().isEmpty()) {
         m_lastRefusal = QStringLiteral("no_remote_offer");
         return;
@@ -947,7 +970,8 @@ void CallController::onCallSendFinished(quint64 opId, bool ok,
 void CallController::onLoggedOut()
 {
     m_pendingInvite.active = false;
-    m_pendingAnswer.active = false;
+    m_pendingInvite.earlyCandidates.clear();
+    m_pendingAnswer = PendingAnswer();
     m_membershipTimer.stop();
     m_membershipRoom.clear();
     m_membershipOp = 0;
@@ -1045,6 +1069,7 @@ void CallController::requestIncomingMembership(const CallSignal &signal,
     m_pendingInvite.signal = signal;
     m_pendingInvite.deadlineMs =
         QDateTime::currentMSecsSinceEpoch() + remainingMs;
+    m_pendingInvite.earlyCandidates.clear();
     m_membershipRoom = signal.roomId;
     m_membershipOp = 0;
     m_membership = MembershipSnapshot();
@@ -1052,8 +1077,7 @@ void CallController::requestIncomingMembership(const CallSignal &signal,
         qBound<qint64>(1, remainingMs, kMaxLifetimeMs)));
     const quint64 op = m_client->requestRoomMembers(signal.roomId);
     if (op == 0) {
-        m_pendingInvite.active = false;
-        m_membershipTimer.stop();
+        cancelPendingInvite();
         return;
     }
     m_membershipOp = op;
@@ -1062,6 +1086,7 @@ void CallController::requestIncomingMembership(const CallSignal &signal,
 void CallController::onMembershipRefreshTimeout()
 {
     m_pendingInvite.active = false;
+    m_pendingInvite.earlyCandidates.clear();
 }
 
 void CallController::onRoomMembersReceived(quint64 opId, const QString &roomId,
@@ -1076,7 +1101,8 @@ void CallController::onRoomMembersReceived(quint64 opId, const QString &roomId,
             return;
         const QString answerCallId = m_answerCallId;
         const bool camera = m_pendingAnswer.camera;
-        m_pendingAnswer.active = false;
+        const QString offer = m_pendingAnswer.offer;
+        m_pendingAnswer = PendingAnswer();
         m_answerRoom.clear();
         m_answerCallId.clear();
         m_answerOp = 0;
@@ -1101,7 +1127,7 @@ void CallController::onRoomMembersReceived(quint64 opId, const QString &roomId,
                                       : EndReason::SessionLost);
             return;
         }
-        beginAnswer(camera);
+        beginAnswer(camera, offer);
         return;
     }
     if (rosterRoom != m_membershipRoom)
@@ -1207,6 +1233,7 @@ bool CallController::pendingInviteTerminal(const CallSignal &signal) const
 void CallController::cancelPendingInvite()
 {
     m_pendingInvite.active = false;
+    m_pendingInvite.earlyCandidates.clear();
     m_membershipTimer.stop();
 }
 
@@ -1266,7 +1293,9 @@ void CallController::acceptIncomingInvite(const CallSignal &signal,
     session.video = signal.hasVideo && videoSupported();
     session.remoteAudioMuted = signal.remoteAudioMuted;
     session.remoteVideoMuted = signal.remoteVideoMuted;
-    m_pendingAnswer.active = false;
+    session.earlyRemoteCandidates =
+        std::exchange(m_pendingInvite.earlyCandidates, {});
+    m_pendingAnswer = PendingAnswer();
     m_answerRoom.clear();
     m_answerCallId.clear();
     m_answerOp = 0;
@@ -1680,7 +1709,7 @@ void CallController::endSession(EndReason reason)
         return;
     m_lifetimeTimer.stop();
     m_turnWaitTimer.stop();
-    m_pendingAnswer.active = false;
+    m_pendingAnswer = PendingAnswer();
     m_answerRoom.clear();
     m_answerCallId.clear();
     m_answerOp = 0;

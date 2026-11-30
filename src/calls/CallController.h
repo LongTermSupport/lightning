@@ -237,7 +237,7 @@ private:
     bool rosterIsExactlyTwo(const QString &sender) const;
     bool pendingInviteTerminal(const CallSignal &signal) const;
     void cancelPendingInvite();
-    void beginAnswer(bool camera);
+    void beginAnswer(bool camera, const QString &offer);
     void handleAnswer(const CallSignal &signal);
     void handleHangup(const CallSignal &signal);
     void handleReject(const CallSignal &signal);
@@ -300,10 +300,12 @@ private:
         bool active = false;
         CallSignal signal;
         qint64 deadlineMs = 0;
+        QVariantList earlyCandidates;
     };
     struct PendingAnswer {
         bool active = false;
         bool camera = false;
+        QString offer;
     };
     PendingInvite m_pendingInvite;
     PendingAnswer m_pendingAnswer;
