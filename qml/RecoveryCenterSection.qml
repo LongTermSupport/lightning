@@ -167,14 +167,18 @@ ColumnLayout {
             width: parent.width
             spacing: AppTheme.spacing8
 
-            RowLayout {
+            GridLayout {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                spacing: AppTheme.spacing8
+                columns: root.width < 480 ? 1 : 2
+                columnSpacing: AppTheme.spacing8
+                rowSpacing: AppTheme.spacing4
                 Label {
+                    objectName: "recoveryCenterHeading"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     Layout.preferredWidth: 0
+                    wrapMode: Text.WordWrap
                     text: qsTr("Recovery center")
                     color: AppTheme.stormTextSecondary
                     font.pixelSize: AppTheme.settingsOptionSize
@@ -185,10 +189,13 @@ ColumnLayout {
                 AppButton {
                     id: refreshButton
                     objectName: "recoveryCenterRefresh"
-                    Layout.minimumWidth: Math.max(
-                        AppTheme.buttonMinWidth,
-                        Math.ceil(refreshMetrics.advanceWidth) + 1
-                            + 2 * AppTheme.buttonPaddingHSm)
+                    Layout.minimumWidth: Math.min(
+                        Math.max(AppTheme.buttonMinWidth,
+                                 Math.ceil(refreshMetrics.advanceWidth) + 1
+                                     + 2 * AppTheme.buttonPaddingHSm),
+                        parent ? parent.width : 1e9)
+                    Layout.maximumWidth: parent ? parent.width : 1e9
+                    Layout.alignment: Qt.AlignRight
                     storm: true
                     size: "sm"
                     visible: root.recoverySupported
@@ -241,10 +248,12 @@ ColumnLayout {
                     Accessible.role: Accessible.Grouping
                     Accessible.name: issueRow.label
 
-                    RowLayout {
+                    GridLayout {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        spacing: AppTheme.spacing8
+                        columns: root.width < 480 ? 1 : 2
+                        columnSpacing: AppTheme.spacing8
+                        rowSpacing: AppTheme.spacing4
                         Label {
                             objectName: "recoveryCenterLabel_" + issueRow.issueId
                             Layout.fillWidth: true
@@ -263,13 +272,16 @@ ColumnLayout {
                         }
                         StatusChip {
                             objectName: "recoveryCenterIndicator_" + issueRow.issueId
-                            Layout.minimumWidth: Math.max(
-                                AppTheme.chipHeight,
-                                Math.ceil(chipMetrics.advanceWidth) + 1
-                                    + (root.severityIcon(issueRow.severity).length > 0
-                                       ? AppTheme.textMicro + 1
-                                           + AppTheme.spacing2 : 0)
-                                    + 2 * AppTheme.chipPaddingH)
+                            Layout.minimumWidth: Math.min(
+                                Math.max(AppTheme.chipHeight,
+                                         Math.ceil(chipMetrics.advanceWidth) + 1
+                                             + (root.severityIcon(issueRow.severity).length > 0
+                                                ? AppTheme.textMicro + 1
+                                                    + AppTheme.spacing2 : 0)
+                                             + 2 * AppTheme.chipPaddingH),
+                                parent ? parent.width : 1e9)
+                            Layout.maximumWidth: parent ? parent.width : 1e9
+                            Layout.alignment: Qt.AlignRight
                             storm: true
                             label: root.knowledgeText(issueRow.knowledge)
                             iconName: root.severityIcon(issueRow.severity)
@@ -297,10 +309,12 @@ ColumnLayout {
                         Accessible.role: Accessible.StaticText
                         Accessible.name: text
                     }
-                    RowLayout {
+                    GridLayout {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        spacing: AppTheme.spacing8
+                        columns: root.width < 480 ? 1 : 2
+                        columnSpacing: AppTheme.spacing8
+                        rowSpacing: AppTheme.spacing4
                         Label {
                             objectName: "recoveryCenterChecked_" + issueRow.issueId
                             visible: text.length > 0
@@ -316,10 +330,13 @@ ColumnLayout {
                         }
                         AppButton {
                             objectName: "recoveryCenterAction_" + issueRow.issueId
-                            Layout.minimumWidth: Math.max(
-                                AppTheme.buttonMinWidth,
-                                Math.ceil(actionMetrics.advanceWidth) + 1
-                                    + 2 * AppTheme.buttonPaddingHSm)
+                            Layout.minimumWidth: Math.min(
+                                Math.max(AppTheme.buttonMinWidth,
+                                         Math.ceil(actionMetrics.advanceWidth) + 1
+                                             + 2 * AppTheme.buttonPaddingHSm),
+                                parent ? parent.width : 1e9)
+                            Layout.maximumWidth: parent ? parent.width : 1e9
+                            Layout.alignment: Qt.AlignRight
                             storm: true
                             size: "sm"
                             visible: issueRow.actionId.length > 0
