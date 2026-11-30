@@ -1307,16 +1307,20 @@ observe: device verification, whether a key backup exists and whether this
 session can use it, upload progress, interrupted setup and credential
 availability. Each row keeps `unknown` and `checking` distinct from a definite
 "absent", and a verified session never implies that every older message is
-recoverable. Opening or refreshing the section performs observational checks
-only; every row action navigates to the existing verification, recovery-key,
-setup or progress control and never enables backup, rotates keys, resets
-identity or runs recovery. Recipient-side recovery reconciliation,
-encrypted-history migration and portable key backups remain parked.
+recoverable. Opening the section performs observational checks only. Its
+refresh row action re-runs those checks; every other row action navigates to
+the existing verification, recovery-key, setup or progress control. No row
+action enables backup, rotates keys, resets identity or runs recovery.
+Recipient-side recovery reconciliation, encrypted-history migration and
+portable key backups remain parked.
 
 The readiness group inside that section reports only what this installation
-observes: session verification, backup existence and usability, local-key
-upload counts, a known other verified session and a recovery-key reminder, each
-with its observation time. Its `readinessResultType` is always
+observes: session verification, backup existence and usability (separate
+values), local-key upload counts, a known other verified session and a
+recovery-key reminder, each with the time of its accepted observation. The
+backup progress reply carries the bridge's explicit count-observed fact: a
+genuine idle/done `0/0` reads "Nothing to back up", while a failed or
+unanswered count read stays `Unknown`. Its `readinessResultType` is always
 `readinessObserved`; `savedKeyChecked` (not implemented) and
 `freshDeviceRestoreExercised` (the parked fresh-device harness) are separate
 result types, and no string or property may present readiness as a restore.

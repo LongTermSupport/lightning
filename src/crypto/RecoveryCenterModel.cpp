@@ -96,8 +96,6 @@ QVariantMap RecoveryCenterModel::buildReadiness() const
                      QStringLiteral("readinessObserved"));
     readiness.insert(QStringLiteral("observed"), true);
     const QDateTime healthObservedAt = m_health->lastRefreshed();
-    const QDateTime progressObservedAt =
-        m_refreshStartedAt.isValid() ? m_refreshStartedAt : healthObservedAt;
 
     auto triStateName = [](CryptoHealthModel::TriState state) {
         switch (state) {
@@ -130,23 +128,23 @@ QVariantMap RecoveryCenterModel::buildReadiness() const
                      entry(backupUsable, healthObservedAt));
 
     QVariantMap upload;
-    upload.insert(QStringLiteral("observedAt"), progressObservedAt);
-    if (!m_backup || !m_backup->progressAnswered()
-        || !m_refreshStartedAt.isValid()) {
+    upload.insert(QStringLiteral("observedAt"),
+                  m_uploadAccepted ? m_progressObservedAt : QDateTime{});
+    if (!m_uploadAccepted || !m_uploadCountsObserved) {
         upload.insert(QStringLiteral("state"), QStringLiteral("unknown"));
         upload.insert(QStringLiteral("backedUp"), 0);
         upload.insert(QStringLiteral("total"), 0);
-    } else if (m_backup->backedUp() == 0 && m_backup->total() == 0) {
+    } else if (m_uploadBackedUp == 0 && m_uploadTotal == 0) {
         upload.insert(QStringLiteral("state"), QStringLiteral("nothing"));
         upload.insert(QStringLiteral("backedUp"), 0);
         upload.insert(QStringLiteral("total"), 0);
     } else {
         upload.insert(QStringLiteral("state"),
-                      m_backup->backedUp() < m_backup->total()
+                      m_uploadBackedUp < m_uploadTotal
                           ? QStringLiteral("some")
                           : QStringLiteral("complete"));
-        upload.insert(QStringLiteral("backedUp"), m_backup->backedUp());
-        upload.insert(QStringLiteral("total"), m_backup->total());
+        upload.insert(QStringLiteral("backedUp"), m_uploadBackedUp);
+        upload.insert(QStringLiteral("total"), m_uploadTotal);
     }
     readiness.insert(QStringLiteral("upload"), upload);
 
@@ -255,6 +253,9 @@ void RecoveryCenterModel::abortRefresh()
 {
     m_refreshTimer.stop();
     m_refreshStartedAt = QDateTime{};
+    m_uploadAccepted = false;
+    m_uploadCountsObserved = false;
+    m_progressObservedAt = QDateTime{};
     m_readiness = emptyReadiness();
     const bool wasRefreshing = m_refreshing;
     m_refreshing = false;
@@ -284,8 +285,24 @@ void RecoveryCenterModel::onHealthChanged()
 
 void RecoveryCenterModel::onProgressChanged()
 {
-    if (!m_refreshing)
+    bool captured = false;
+    if (m_backup && m_backup->progressAnswered()
+        && m_refreshStartedAt.isValid()) {
+        m_uploadAccepted = true;
+        m_uploadBackedUp = m_backup->backedUp();
+        m_uploadTotal = m_backup->total();
+        m_uploadCountsObserved = m_backup->progressCountsObserved();
+        m_progressObservedAt = now();
+        captured = true;
+    }
+    if (!m_refreshing) {
+        // A request made directly through BackupController still refreshes
+        // the cached upload snapshot; only the center's own refresh has to
+        // settle its account/generation.
+        if (captured)
+            rebuild();
         return;
+    }
     if (m_accountUserId != m_pendingAccountUserId
         || (m_health && m_health->generation() != m_pendingGeneration)) {
         abortRefresh();

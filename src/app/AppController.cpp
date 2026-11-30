@@ -460,13 +460,6 @@ AppController::AppController(Backend backend, bool screenshotDemo,
             [this] {
         m_recoveryCenter->setCredentialsUnavailable(m_keyringUnavailable);
     });
-    connect(this, &AppController::sessionDevicesChanged, m_recoveryCenter.get(),
-            [this] {
-        m_recoveryCenter->setSessionDevices(
-            !m_sessionDevicesLoading && !m_sessionDevicesFailed
-                && !m_sessionDevices.isEmpty(),
-            m_sessionDevices);
-    });
     m_spaces       = std::make_unique<SpaceManager>(this);
     m_threads      = std::make_unique<ThreadManager>(this);
     m_presence     = std::make_unique<PresenceManager>(this);
@@ -2969,6 +2962,10 @@ true, ringSeconds, acceptOffered,
             m_sessionDevices = sorted;
             m_sessionDevicesLoading = false;
             m_sessionDevicesFailed = !ok;
+            if (m_recoveryCenter) {
+                m_recoveryCenter->setSessionDevices(
+                    ok && !sorted.isEmpty(), sorted);
+            }
             Q_EMIT sessionDevicesChanged();
         });
         connect(rust, &MatrixClient::deviceRenamed, this,
