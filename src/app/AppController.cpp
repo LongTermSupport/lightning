@@ -4504,7 +4504,12 @@ QObject *AppController::ai()
                 if (!pane || pane->roomId() != roomId)
                     return scope;
                 ThreadController *thread = pane->thread();
-                if (viewRootId.isEmpty()) {
+                if (paneId.isEmpty()) {
+                    const bool inThread = thread && thread->active()
+                        && !thread->model()->messageDetails(eventId).isEmpty();
+                    scope.threadRootId = inThread ? thread->rootEventId()
+                                                  : ref.threadRootId;
+                } else if (viewRootId.isEmpty()) {
                     if (pane->timeline()->messageDetails(eventId).isEmpty())
                         return scope;
                     scope.threadRootId.clear();
