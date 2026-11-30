@@ -5,24 +5,32 @@
 # using only a vendored source directory and a fresh CARGO_HOME, runs the three
 # smoke cases, then proves Cargo itself refuses a missing source or checksum.
 # It also records the shipping feature trees, the active flate2 backend in each
-# shipping configuration, and a production staticlib/package baseline-versus-
-# final comparison.
+# shipping configuration, the configured build's staticlib versus an equivalent
+# baseline, and a like-for-like release comparison using the real package lane.
 #
 # Requires: cargo, bash and a CARGO_HOME whose cache was populated by
-# `cargo fetch --locked` for rust/Cargo.lock (the CI test jobs do that), plus a
-# Rust test build tree with libmatrix_client_rust.a.
+# `cargo fetch --locked` for rust/Cargo.lock (the CI test jobs do that). The
+# configured-build comparison additionally needs the CMake-supplied artifact
+# path, profile and features; without them that section is reported as
+# unavailable and the rest of the proof still runs.
 set -Eeuo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd -- "$here/../../.." && pwd)
 main_lock="$repo/rust/Cargo.lock"
 main_home=${CARGO_HOME:-$HOME/.cargo}
+cargo_bin=${LIGHTNING_CONTRACT_CARGO:-cargo}
+rustc_bin=${LIGHTNING_CONTRACT_RUSTC:-rustc}
 work=$(mktemp -d "${TMPDIR:-/tmp}/lightning-offline.XXXXXX")
-out_dir=${CI_PROJECT_DIR:-$work}
+out_dir=${LIGHTNING_CONTRACT_REPORT_DIR:-${CI_PROJECT_DIR:-$work}/out}
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$out_dir"
 report="$work/report.txt"
 : >"$report"
+
+if [ -n "${LIGHTNING_CONTRACT_RUSTC:-}" ]; then
+    export RUSTC="$LIGHTNING_CONTRACT_RUSTC"
+fi
 
 say() { printf '%s\n' "$*" | tee -a "$report"; }
 fail() {
@@ -47,6 +55,32 @@ triples() {
         /^checksum = "/ { c = $0; sub(/^checksum = "/, "", c); sub(/"$/, "", c) }
         END { emit() }
     ' "$1" | sort
+}
+
+# The real package lane without the Automerge dependency: same crate sources,
+# the current lock is pruned offline, and the result must be reproducible.
+make_baseline() {
+    base="$work/production-baseline"
+    mkdir -p "$base"
+    cp -a "$repo/rust/src" "$base/src"
+    cp "$repo/rust/Cargo.toml" "$base/Cargo.toml"
+    cp "$repo/rust/Cargo.lock" "$base/Cargo.lock"
+    ln -s "$repo/rust/patched" "$base/patched"
+    ln -s "$repo/third_party" "$work/third_party"
+    sed -i '/^# Collaborative documents (D19):/,/^automerge = /d' "$base/Cargo.toml"
+    sed -i '/^\[dev-dependencies\]$/,/^$/d' "$base/Cargo.toml"
+    sed -i "s#path = \"patched/#path = \"$repo/rust/patched/#g; s#path = \"../third_party/#path = \"$repo/third_party/#g" "$base/Cargo.toml"
+    if grep -q '^automerge' "$base/Cargo.toml"; then
+        fail "could not remove the Automerge dependency from the baseline manifest"
+    fi
+    CARGO_HOME="$main_home" "$cargo_bin" metadata --offline \
+        --manifest-path "$base/Cargo.toml" --format-version 1 \
+        >"$work/baseline-lock.log" 2>&1 ||
+        fail "offline baseline lock update"
+    CARGO_HOME="$main_home" "$cargo_bin" metadata --offline --locked \
+        --manifest-path "$base/Cargo.toml" --format-version 1 \
+        >>"$work/baseline-lock.log" 2>&1 ||
+        fail "baseline lock is not reproducible"
 }
 
 # 1. The committed fixture lock must mirror rust/Cargo.lock exactly, so the
@@ -75,7 +109,7 @@ say "rust/Cargo.lock pins automerge 0.12.0; fixture uses the same checksum"
 # 2. Vendor the fixture from the real cache, then run it with a fresh Cargo
 #    home that can only see the vendored directory.
 mkdir -p "$work/vendor"
-CARGO_HOME="$main_home" cargo vendor --offline --locked \
+CARGO_HOME="$main_home" "$cargo_bin" vendor --offline --locked \
     --manifest-path "$work/crate/Cargo.toml" "$work/vendor" \
     >"$work/vendor-config.toml" 2>"$work/vendor.log" ||
     fail "cargo vendor --offline --locked"
@@ -94,7 +128,7 @@ run_vendored() { # vendor home target log
     sed "s#^directory = .*#directory = \"$vendor\"#" \
         "$work/vendor-config.toml" >"$home/config.toml"
     CARGO_HOME="$home" CARGO_TARGET_DIR="$target" CARGO_NET_OFFLINE=true \
-        cargo test --offline --locked --manifest-path "$work/crate/Cargo.toml" \
+        "$cargo_bin" test --offline --locked --manifest-path "$work/crate/Cargo.toml" \
         --test automerge_contract -- --test-threads=1 >"$log" 2>&1
 }
 
@@ -142,7 +176,7 @@ for cfg in default no-default-features; do
     flags=()
     [ "$cfg" = no-default-features ] && flags=(--no-default-features)
     tree="$work/flate2-$cfg.txt"
-    CARGO_HOME="$main_home" cargo tree --offline --locked \
+    CARGO_HOME="$main_home" "$cargo_bin" tree --offline --locked \
         --edges normal,build,features -i flate2 "${flags[@]}" \
         --manifest-path "$repo/rust/Cargo.toml" >"$tree" 2>"$tree.err" ||
         fail "cargo tree -i flate2 for $cfg"
@@ -169,53 +203,79 @@ for cfg in default no-default-features; do
     say "shipping $cfg: $features"
 done
 
-# 5. Production artifact and package: the real debug staticlib built with the
-#    shipping default features, final versus the same manifest without the
-#    Automerge dependency (generated baseline lock). Same profile both sides.
-final_staticlib=""
-for dir in "$repo/build-test/rust/debug" "$repo/build-remote/rust/debug" "$repo/build-rust/rust/debug"; do
-    [ -f "$dir/libmatrix_client_rust.a" ] && final_staticlib="$dir/libmatrix_client_rust.a" && break
-done
-[ -n "$final_staticlib" ] ||
-    final_staticlib=$(find "$repo" -maxdepth 6 -path '*/rust/debug/libmatrix_client_rust.a' -print -quit)
-[ -n "$final_staticlib" ] ||
-    fail "no production staticlib found; build the Rust backend before this test"
-final_bytes=$(size_of "$final_staticlib")
+cargo_version=$("$cargo_bin" --version 2>/dev/null || echo unknown)
+rustc_version=$("$rustc_bin" --version 2>/dev/null || echo unknown)
+say "toolchain: $cargo_version; $rustc_version"
 
-base="$work/production-baseline"
-mkdir -p "$base"
-cp -a "$repo/rust/src" "$base/src"
-cp "$repo/rust/Cargo.toml" "$base/Cargo.toml"
-cp "$repo/rust/Cargo.lock" "$base/Cargo.lock"
-ln -s "$repo/rust/patched" "$base/patched"
-ln -s "$repo/third_party" "$work/third_party"
-sed -i '/^# Collaborative documents (D19):/,/^automerge = /d' "$base/Cargo.toml"
-sed -i '/^\[dev-dependencies\]$/,/^$/d' "$base/Cargo.toml"
-if grep -q '^automerge' "$base/Cargo.toml"; then
-    fail "could not remove the Automerge dependency from the baseline manifest"
+make_baseline
+
+# 5. The configured build's real staticlib versus the same package minus
+#    Automerge, using the CMake-supplied path, profile, features and compiler.
+#    If the configured build cannot support the comparison, say so and keep
+#    this evidence separate from the release lane below.
+final_staticlib=${LIGHTNING_CONTRACT_FINAL_STATICLIB:-}
+profile=${LIGHTNING_CONTRACT_PROFILE:-}
+feature_string=${LIGHTNING_CONTRACT_FEATURES:-}
+build_dir=${LIGHTNING_CONTRACT_BUILD_DIR:-}
+source_dir=${LIGHTNING_CONTRACT_SOURCE_DIR:-$repo}
+configured_reason=""
+if [ -z "$final_staticlib" ]; then
+    configured_reason="CMake did not supply the staticlib path"
+elif [ ! -f "$final_staticlib" ]; then
+    fail "configured staticlib is missing: $final_staticlib"
+elif [ -z "$profile" ] || { [ "$profile" != debug ] && [ "$profile" != release ]; }; then
+    configured_reason="unknown cargo profile '$profile'"
+elif [ -z "$build_dir" ] || [ "$build_dir" = "$source_dir" ]; then
+    configured_reason="in-source or unknown build directory"
+elif [ "${final_staticlib#"$build_dir"/}" = "$final_staticlib" ]; then
+    configured_reason="staticlib is outside the build directory"
 fi
-CARGO_HOME="$main_home" cargo metadata --offline \
-    --manifest-path "$base/Cargo.toml" --format-version 1 \
-    >"$work/baseline-lock.log" 2>&1 ||
-    fail "offline baseline lock update"
-CARGO_HOME="$main_home" cargo metadata --offline --locked \
-    --manifest-path "$base/Cargo.toml" --format-version 1 \
-    >>"$work/baseline-lock.log" 2>&1 ||
-    fail "baseline lock is not reproducible"
-CARGO_HOME="$main_home" CARGO_TARGET_DIR="$work/production-baseline-target" \
-    cargo build --offline --locked --lib --manifest-path "$base/Cargo.toml" \
-    >"$work/production-baseline-build.log" 2>&1 ||
-    fail "production baseline build"
-baseline_bytes=$(size_of "$work/production-baseline-target/debug/libmatrix_client_rust.a")
-delta=$((final_bytes - baseline_bytes))
-rustc_version=$(rustc --version)
-say "production staticlib: profile=debug features=default (deepfilternet) rustc=\"$rustc_version\""
-say "production staticlib: baseline=$baseline_bytes bytes final=$final_bytes bytes delta=$delta bytes"
-say "production staticlib paths: baseline=$work/production-baseline-target/debug/libmatrix_client_rust.a final=$final_staticlib"
+if [ -n "$configured_reason" ]; then
+    say "configured comparison unavailable: $configured_reason"
+else
+    profile_flag=()
+    [ "$profile" = release ] && profile_flag=(--release)
+    feature_args=()
+    if [ -n "$feature_string" ]; then
+        read -r -a feature_args <<<"$feature_string"
+    fi
+    CARGO_HOME="$main_home" CARGO_TARGET_DIR="$work/configured-baseline-target" \
+        "$cargo_bin" build --offline --locked "${profile_flag[@]}" \
+        "${feature_args[@]}" --lib --manifest-path "$base/Cargo.toml" \
+        >"$work/configured-baseline-build.log" 2>&1 ||
+        fail "configured baseline build"
+    baseline_staticlib="$work/configured-baseline-target/$profile/libmatrix_client_rust.a"
+    [ -f "$baseline_staticlib" ] || fail "configured baseline staticlib was not produced"
+    baseline_bytes=$(size_of "$baseline_staticlib")
+    final_bytes=$(size_of "$final_staticlib")
+    say "configured staticlib: profile=$profile features='$feature_string' build_dir=$build_dir out_of_tree=yes"
+    say "configured staticlib: baseline=$baseline_bytes bytes final=$final_bytes bytes delta=$((final_bytes - baseline_bytes)) bytes"
+    say "configured staticlib paths: baseline=$baseline_staticlib final=$final_staticlib"
+fi
+
+# 6. Like-for-like release measurement using the real package lane: the release
+#    archive that the package links, baseline versus final, with the shipping
+#    release profile. Source-vendor footprint is reported separately.
+release_env=(CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16)
+release_target="$work/release-target"
+env "${release_env[@]}" CARGO_HOME="$main_home" CARGO_TARGET_DIR="$release_target" \
+    "$cargo_bin" build --release --offline --locked --lib \
+    --manifest-path "$repo/rust/Cargo.toml" >"$work/release-final-build.log" 2>&1 ||
+    fail "release final build"
+cp "$release_target/release/libmatrix_client_rust.a" "$work/release-final.a"
+env "${release_env[@]}" CARGO_HOME="$main_home" CARGO_TARGET_DIR="$release_target" \
+    "$cargo_bin" build --release --offline --locked --lib \
+    --manifest-path "$base/Cargo.toml" >"$work/release-baseline-build.log" 2>&1 ||
+    fail "release baseline build"
+cp "$release_target/release/libmatrix_client_rust.a" "$work/release-baseline.a"
+release_baseline=$(size_of "$work/release-baseline.a")
+release_final=$(size_of "$work/release-final.a")
+say "release artifact: profile=release lto=thin codegen_units=16 features=default (deepfilternet)"
+say "release artifact: baseline=$release_baseline bytes final=$release_final bytes delta=$((release_final - release_baseline)) bytes"
 
 final_packages=$(grep -c '^source = "registry' "$main_lock")
 baseline_packages=$(grep -c '^source = "registry' "$base/Cargo.lock")
-say "production package: registry crates baseline=$baseline_packages final=$final_packages"
+say "package set: registry crates baseline=$baseline_packages final=$final_packages"
 
 added_bytes=0
 for name in automerge hex hexane itertools leb128 sha2 digest block-buffer \
@@ -224,7 +284,7 @@ for name in automerge hex hexane itertools leb128 sha2 digest block-buffer \
     [ -d "$dir" ] || fail "vendored Automerge lane is missing $name"
     added_bytes=$((added_bytes + $(du -sb "$dir" | cut -f1)))
 done
-say "production package lane: 14 vendored crates, $added_bytes bytes"
+say "source-vendor footprint (not an artifact/package size): 14 crates, $added_bytes bytes"
 
 test_binary=$(find "$work/target/debug/deps" -maxdepth 1 -name 'automerge_contract-*' -type f \
     -exec stat -c '%s %n' {} + | sort -nr | head -1 | cut -d' ' -f1)
