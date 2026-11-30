@@ -23287,6 +23287,28 @@ mod utd_recovery_tests {
         let session_id =
             raw_value(&sentinel.content)["session_id"].as_str().expect("session id").to_owned();
         let shared_index = if before_session_id == session_id { 1 } else { 0 };
+        let outbound = alice
+            .store
+            .get_outbound_group_session(&room)
+            .await
+            .expect("store")
+            .expect("outbound session");
+        assert_eq!(
+            outbound.message_index().await,
+            shared_index,
+            "fixture: the outbound session advanced before the share"
+        );
+        let shared_inbound = alice
+            .store
+            .get_inbound_group_session(&room, &session_id)
+            .await
+            .expect("store")
+            .expect("shared session");
+        assert_eq!(
+            shared_inbound.first_known_index(),
+            shared_index,
+            "fixture: the key was shared at the expected index"
+        );
 
         assert!(matches!(
             decrypt(&bob, &sentinel_event, &room).await,
