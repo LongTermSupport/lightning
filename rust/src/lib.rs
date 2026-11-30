@@ -23277,6 +23277,13 @@ mod utd_recovery_tests {
             .expect("encrypt");
         let before_session_id =
             raw_value(&before.content)["session_id"].as_str().expect("session id").to_owned();
+        let outbound = alice
+            .store
+            .get_outbound_group_session(&room)
+            .await
+            .expect("store")
+            .expect("outbound session");
+        assert_eq!(outbound.message_index().await, 1, "fixture: the first message advanced the session");
         share_key(&alice, &room, &[bob_user]).await;
         let sentinel = alice
             .machine
@@ -23287,17 +23294,6 @@ mod utd_recovery_tests {
         let session_id =
             raw_value(&sentinel.content)["session_id"].as_str().expect("session id").to_owned();
         let shared_index = if before_session_id == session_id { 1 } else { 0 };
-        let outbound = alice
-            .store
-            .get_outbound_group_session(&room)
-            .await
-            .expect("store")
-            .expect("outbound session");
-        assert_eq!(
-            outbound.message_index().await,
-            shared_index,
-            "fixture: the outbound session advanced before the share"
-        );
         let shared_inbound = alice
             .store
             .get_inbound_group_session(&room, &session_id)
