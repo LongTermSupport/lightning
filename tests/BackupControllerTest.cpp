@@ -695,7 +695,7 @@ private Q_SLOTS:
         BackupController c;
         c.setClient(&client);
         c.runAction(QStringLiteral("enable"));
-        QVERIFY(showRecoveryKeyWithId(&client, client.lastOp,
+        QVERIFY(showRecoveryKeyWithId(client, client.lastOp,
                                       QStringLiteral("enable"),
                                       QStringLiteral("EsTx saved key"),
                                       QStringLiteral("public-key-a")));
