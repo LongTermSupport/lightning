@@ -225,6 +225,32 @@ void ResourcePolicy::noteAiInterruption(const AiWorkRequest &interrupted)
     m_aiInterruptions.append(interrupted);
 }
 
+void ResourcePolicy::retireAiSession(const QString &accountId,
+                                     quint64 sessionGeneration)
+{
+    for (int i = m_aiInterruptions.size() - 1; i >= 0; --i) {
+        const AiWorkRequest &interrupted = m_aiInterruptions.at(i);
+        if (interrupted.accountId == accountId
+            && interrupted.sessionGeneration == sessionGeneration) {
+            m_aiInterruptions.removeAt(i);
+        }
+    }
+}
+
+bool ResourcePolicy::retireAiWork(quint64 jobId, const QString &accountId,
+                                  quint64 sessionGeneration)
+{
+    AiWorkRequest identity;
+    identity.jobId = jobId;
+    identity.accountId = accountId;
+    identity.sessionGeneration = sessionGeneration;
+    const int index = findAiInterruption(identity);
+    if (index < 0)
+        return false;
+    m_aiInterruptions.removeAt(index);
+    return true;
+}
+
 AiAdmission ResourcePolicy::aiInterruptionDecision() const
 {
     return admission(AiAdmissionState::Busy, AiAdmissionReason::Interrupted,
@@ -384,26 +410,40 @@ AiAdmission ResourcePolicy::requestAiWork(const AiWorkRequest &request,
                              AiAdmissionReason::LowResource);
     }
 
-    if (request.preparedBytes > kAiPreparedByteBudget
-        || m_aiPreparedBytes + request.preparedBytes > kAiPreparedByteBudget) {
+    const bool usesHeavySlot = ai::workOriginUsesHeavySlot(request.origin);
+    const bool heavyHeld = m_aiHeavyJobId != 0;
+    AiGrant holder;
+    bool canPreemptHolder = false;
+    if (heavyHeld) {
+        holder = m_aiGrants.value(m_aiHeavyJobId);
+        canPreemptHolder = interactive
+            && ai::workOriginCanPreempt(request.origin, holder.origin);
+    }
+
+    const bool overBudget = request.preparedBytes > kAiPreparedByteBudget
+        || m_aiPreparedBytes + request.preparedBytes > kAiPreparedByteBudget;
+    // The holder's release frees its bytes, so a caption over budget only now
+    // may still justify cancelling that holder.
+    const bool fitsAfterRelease = usesHeavySlot && canPreemptHolder
+        && request.preparedBytes <= kAiPreparedByteBudget
+        && m_aiPreparedBytes - holder.preparedBytes + request.preparedBytes
+            <= kAiPreparedByteBudget;
+    if (overBudget && !fitsAfterRelease) {
         return admission(AiAdmissionState::Hold,
                          AiAdmissionReason::PreparedByteBudget);
     }
 
-    if (request.origin == ai::WorkOrigin::ModelDownload
-        && m_aiHeavyJobId != 0
-        && ai::workOriginIsInteractive(
-            m_aiGrants.value(m_aiHeavyJobId).origin)) {
+    if (request.origin == ai::WorkOrigin::ModelDownload && heavyHeld
+        && ai::workOriginIsInteractive(holder.origin)) {
         return admission(AiAdmissionState::Hold,
                          AiAdmissionReason::InteractiveActive);
     }
 
-    if (ai::workOriginUsesHeavySlot(request.origin) && m_aiHeavyJobId != 0) {
-        const AiGrant holder = m_aiGrants.value(m_aiHeavyJobId);
+    if (usesHeavySlot && heavyHeld) {
         if (!interactive)
             return admission(AiAdmissionState::Hold,
                              AiAdmissionReason::SlotBusy);
-        if (!ai::workOriginCanPreempt(request.origin, holder.origin)) {
+        if (!canPreemptHolder) {
             return admission(AiAdmissionState::Busy,
                              AiAdmissionReason::SlotBusy, true);
         }

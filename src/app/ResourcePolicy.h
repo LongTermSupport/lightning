@@ -109,6 +109,11 @@ public:
     AiAdmission requestAiWork(const AiWorkRequest &request, quint64 monotonicMs);
     bool releaseAiWork(quint64 jobId, const QString &accountId,
                        quint64 sessionGeneration, quint64 monotonicMs);
+    // Explicit retirement for abandoned jobs; releaseAiWork keeps the
+    // interruption outcome so a still-running job may retry.
+    bool retireAiWork(quint64 jobId, const QString &accountId,
+                      quint64 sessionGeneration);
+    void retireAiSession(const QString &accountId, quint64 sessionGeneration);
     quint64 aiHeavyJobId() const { return m_aiHeavyJobId; }
     bool aiHeavySlotBusy() const { return m_aiHeavyJobId != 0; }
     qint64 aiPreparedBytesUsed() const { return m_aiPreparedBytes; }
