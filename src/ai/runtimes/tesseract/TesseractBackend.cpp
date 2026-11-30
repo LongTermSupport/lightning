@@ -108,22 +108,22 @@ bool linkModel(const QString &source, const QString &stem, const QString &direct
     return true;
 }
 
-bool initApi(tesseract::TessBaseAPI *api, const QString &directory,
+bool initApi(::tesseract::TessBaseAPI *api, const QString &directory,
              const QStringList &stems)
 {
     const QByteArray dataPath = (directory + QLatin1Char('/')).toUtf8();
     const QByteArray language = stems.join(QLatin1Char('+')).toUtf8();
     api->SetVariable("debug_file", devNullPath().toUtf8().constData());
     const int rc =
-        api->Init(dataPath.constData(), language.constData(), tesseract::OEM_LSTM_ONLY);
+        api->Init(dataPath.constData(), language.constData(), ::tesseract::OEM_LSTM_ONLY);
     if (rc != 0)
         return false;
     api->SetVariable("debug_file", devNullPath().toUtf8().constData());
-    api->SetPageSegMode(tesseract::PSM_AUTO);
+    api->SetPageSegMode(::tesseract::PSM_AUTO);
     return true;
 }
 
-struct Monitor : tesseract::ETEXT_DESC
+struct Monitor : ::tesseract::ETEXT_DESC
 {
     const runtime::RunContext *context = nullptr;
 };
@@ -133,7 +133,7 @@ bool cancelCallback(void *data, int)
     return data && static_cast<std::atomic_bool *>(data)->load();
 }
 
-bool progressCallback(tesseract::ETEXT_DESC *description, int, int, int, int)
+bool progressCallback(::tesseract::ETEXT_DESC *description, int, int, int, int)
 {
     auto *monitor = static_cast<Monitor *>(description);
     if (!monitor->context)
@@ -249,7 +249,7 @@ struct TesseractBackend::Impl
             api->End();
             api.reset();
         }
-        const auto fresh = createPrivateDirectory();
+        auto fresh = createPrivateDirectory();
         if (!fresh) {
             *errorId = errorIdString(ErrorCode::EngineFailed);
             return false;
@@ -261,7 +261,7 @@ struct TesseractBackend::Impl
                 return false;
             }
         }
-        auto freshApi = std::make_unique<tesseract::TessBaseAPI>();
+        auto freshApi = std::make_unique<::tesseract::TessBaseAPI>();
         if (!initApi(freshApi.get(), directory->path(), stems)) {
             *errorId = errorIdString(ErrorCode::ModelIncompatible);
             return false;
@@ -271,7 +271,7 @@ struct TesseractBackend::Impl
     }
 
     mutable std::mutex mutex;
-    std::unique_ptr<tesseract::TessBaseAPI> api;
+    std::unique_ptr<::tesseract::TessBaseAPI> api;
     std::unique_ptr<QTemporaryDir> directory;
     QStringList paths;
     QStringList stems;
@@ -294,7 +294,7 @@ QJsonObject TesseractBackend::hello() const
     return {{QStringLiteral("protocol"), 1},
             {QStringLiteral("engine"), QStringLiteral("tesseract")},
             {QStringLiteral("engineVersion"),
-             QString::fromLatin1(tesseract::TessBaseAPI::Version())},
+             QString::fromLatin1(::tesseract::TessBaseAPI::Version())},
             {QStringLiteral("capabilities"),
              QJsonArray{QStringLiteral("ocr")}},
             {QStringLiteral("modelFormats"),
@@ -323,7 +323,7 @@ QJsonObject TesseractBackend::probe(const QString &modelPath, Capability capabil
         return {{QStringLiteral("ok"), false},
                 {QStringLiteral("error"), error}};
     }
-    tesseract::TessBaseAPI api;
+    ::tesseract::TessBaseAPI api;
     if (!initApi(&api, directory->path(), {stem})) {
         api.End();
         return {{QStringLiteral("ok"), false},
@@ -397,7 +397,7 @@ JobResult TesseractBackend::run(Capability capability, const QJsonObject &params
     JobResult result;
     result.capability = capability;
     result.engineId = QStringLiteral("tesseract");
-    result.engineVersion = QString::fromLatin1(tesseract::TessBaseAPI::Version());
+    result.engineVersion = QString::fromLatin1(::tesseract::TessBaseAPI::Version());
     if (capability != Capability::Ocr) {
         result.error = ErrorCode::UnsupportedFormat;
         return result;
@@ -418,9 +418,9 @@ JobResult TesseractBackend::run(Capability capability, const QJsonObject &params
         return result;
     }
 
-    tesseract::TessBaseAPI *api = m_impl->api.get();
+    ::tesseract::TessBaseAPI *api = m_impl->api.get();
     api->SetVariable("debug_file", devNullPath().toUtf8().constData());
-    api->SetPageSegMode(tesseract::PSM_AUTO);
+    api->SetPageSegMode(::tesseract::PSM_AUTO);
     api->SetSourceResolution(300);
     api->SetImage(reinterpret_cast<const unsigned char *>(payload.constData()),
                   geometry->width, geometry->height, 1, geometry->stride);
@@ -447,7 +447,7 @@ JobResult TesseractBackend::run(Capability capability, const QJsonObject &params
         delete[] recognizedText;
     }
 
-    std::unique_ptr<tesseract::ResultIterator> iterator(api->GetIterator());
+    std::unique_ptr<::tesseract::ResultIterator> iterator(api->GetIterator());
     if (iterator) {
         double confidenceSum = 0;
         int confidenceCount = 0;
@@ -457,7 +457,7 @@ JobResult TesseractBackend::run(Capability capability, const QJsonObject &params
                 break;
             }
             std::unique_ptr<char[]> line(
-                iterator->GetUTF8Text(tesseract::RIL_TEXTLINE));
+                iterator->GetUTF8Text(::tesseract::RIL_TEXTLINE));
             if (!line)
                 continue;
             const QString text = QString::fromUtf8(line.get()).trimmed();
@@ -466,11 +466,11 @@ JobResult TesseractBackend::run(Capability capability, const QJsonObject &params
             Segment segment;
             segment.text = truncateUtf8(text, kMaxSegmentBytes);
             segment.confidence =
-                double(iterator->Confidence(tesseract::RIL_TEXTLINE)) / 100.0;
+                double(iterator->Confidence(::tesseract::RIL_TEXTLINE)) / 100.0;
             result.segments.append(segment);
             confidenceSum += segment.confidence;
             ++confidenceCount;
-        } while (iterator->Next(tesseract::RIL_TEXTLINE));
+        } while (iterator->Next(::tesseract::RIL_TEXTLINE));
         if (confidenceCount > 0)
             result.confidence = confidenceSum / confidenceCount;
     }
