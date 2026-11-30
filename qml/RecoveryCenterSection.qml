@@ -147,7 +147,7 @@ ColumnLayout {
             GridLayout {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                columns: root.width < 480 ? 1 : 2
+                columns: root.width < 640 ? 1 : 2
                 columnSpacing: AppTheme.spacing8
                 rowSpacing: AppTheme.spacing4
                 Label {
@@ -228,7 +228,7 @@ ColumnLayout {
                     GridLayout {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        columns: root.width < 480 ? 1 : 2
+                        columns: root.width < 640 ? 1 : 2
                         columnSpacing: AppTheme.spacing8
                         rowSpacing: AppTheme.spacing4
                         Label {
@@ -289,7 +289,7 @@ ColumnLayout {
                     GridLayout {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        columns: root.width < 480 ? 1 : 2
+                        columns: root.width < 640 ? 1 : 2
                         columnSpacing: AppTheme.spacing8
                         rowSpacing: AppTheme.spacing4
                         Label {

@@ -131,6 +131,12 @@ AbstractButton {
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
                 elide: Label.ElideRight
+                width: Math.max(0, Math.min(implicitWidth,
+                    contentBox.width - (root.busy
+                        ? (root.size === "sm" ? 13 : 15) + AppTheme.buttonIconGap
+                        : (root.iconName.length > 0
+                           ? (root.size === "sm" ? 15 : 17)
+                               + AppTheme.buttonIconGap : 0))))
                 anchors.verticalCenter: parent.verticalCenter
             }
         }

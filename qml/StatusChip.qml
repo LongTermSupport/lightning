@@ -99,6 +99,11 @@ Rectangle {
             font.pixelSize: root.textSize
             font.weight: AppTheme.weightBold
             color: root._ink
+            elide: Text.ElideRight
+            width: Math.max(0, Math.min(implicitWidth,
+                root.width - 2 * AppTheme.chipPaddingH
+                - (root.iconName.length > 0
+                   ? root.textSize + 1 + AppTheme.spacing2 : 0)))
             anchors.verticalCenter: parent.verticalCenter
         }
     }

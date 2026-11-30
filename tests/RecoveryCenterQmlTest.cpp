@@ -211,19 +211,24 @@ public:
     {
         const QString text = QString::fromUtf8(source);
         if (text == QLatin1String("Recovery center"))
-            return QStringLiteral("Recovery center for encrypted history");
+            return QStringLiteral("Recovery center for encrypted history and "
+                                  "key backup status");
         if (text == QLatin1String("Check again"))
-            return QStringLiteral("Check the recovery state again");
+            return QStringLiteral("Check the recovery state once more for "
+                                  "this session");
         if (text == QLatin1String("Checking…"))
-            return QStringLiteral("Checking the recovery state");
+            return QStringLiteral("Checking the recovery state for this session");
         if (text == QLatin1String("Verify this session"))
-            return QStringLiteral("Verify this session elsewhere");
+            return QStringLiteral("Verify this session with another verified "
+                                  "device");
         if (text == QLatin1String("Known"))
-            return QStringLiteral("Known from this session");
+            return QStringLiteral("Known from this session and its key backup "
+                                  "history");
         if (text == QLatin1String("Unknown"))
-            return QStringLiteral("Not yet known from this session");
+            return QStringLiteral("Not yet known from this session and its key "
+                                  "backup");
         if (text == QLatin1String("Unavailable"))
-            return QStringLiteral("Not available in this build");
+            return QStringLiteral("Not available in this build for this account");
         return text;
     }
 };
@@ -1793,6 +1798,13 @@ private slots:
 
     void longControlAndTitleTranslationsStayInsideTheCard()
     {
+        const QString refreshText = QStringLiteral(
+            "Check the recovery state once more for this session");
+        const QString actionText = QStringLiteral(
+            "Verify this session with another verified device");
+        const QString chipText = QStringLiteral(
+            "Known from this session and its key backup history");
+
         LongControlTranslator translator;
         QCoreApplication::installTranslator(&translator);
         const auto removeTranslator = qScopeGuard(
@@ -1823,14 +1835,12 @@ private slots:
 
         QVERIFY(heading->property("text").toString().contains(
             QStringLiteral("encrypted")));
-        QVERIFY(refresh->property("text").toString().contains(
-            QStringLiteral("recovery state")));
-        QVERIFY(rowLabel->property("text").toString().contains(
-            QStringLiteral("verification")));
-        QCOMPARE(chip->property("label").toString(),
-                 QStringLiteral("Known from this session"));
-        QCOMPARE(action->property("text").toString(),
-                 QStringLiteral("Verify this session elsewhere"));
+        QCOMPARE(refresh->property("text").toString(), refreshText);
+        QCOMPARE(rowLabel->property("text").toString(),
+                 QStringLiteral("This session still needs verification from "
+                                "another device"));
+        QCOMPARE(chip->property("label").toString(), chipText);
+        QCOMPARE(action->property("text").toString(), actionText);
 
         QTRY_VERIFY_WITH_TIMEOUT(
             recoveryCardContainmentError(harness, QStringLiteral("longText"))
@@ -1843,6 +1853,17 @@ private slots:
         auto *actionLabel = action->findChild<QQuickItem *>(
             QStringLiteral("buttonLabel"));
         QVERIFY(chipLabel && refreshLabel && actionLabel);
+
+        QVERIFY(refreshLabel->implicitWidth() > refresh->width());
+        QVERIFY(actionLabel->implicitWidth() > action->width());
+        QVERIFY(chipLabel->implicitWidth() > chip->width());
+        QVERIFY(refreshLabel->property("truncated").toBool());
+        QVERIFY(actionLabel->property("truncated").toBool());
+        QVERIFY(chipLabel->property("truncated").toBool());
+
+        QCOMPARE(accessibleName(action), actionText);
+        QCOMPARE(accessibleName(chip), chipText);
+        QVERIFY(!accessibleName(refresh).isEmpty());
 
         QVERIFY(textFits(heading));
         QVERIFY(textFits(rowLabel));
@@ -1862,6 +1883,30 @@ private slots:
                  "the status chip did not stack below the row title");
         QVERIFY2(sceneRect(action).top() >= sceneRect(checked).bottom() - 1,
                  "the action did not stack below the checked time");
+
+        harness.window->resize(660, 1400);
+        QCoreApplication::processEvents();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            recoveryCardContainmentError(harness, QStringLiteral("longText"))
+                .isEmpty(),
+            2000);
+        QVERIFY2(sceneCenterX(refresh) > sceneCenterX(heading),
+                 "the heading and refresh button did not use two columns");
+        QVERIFY2(sceneCenterX(chip) > sceneCenterX(rowLabel),
+                 "the row title and chip did not use two columns");
+        QVERIFY2(sceneCenterX(action) > sceneCenterX(checked),
+                 "the checked time and action did not use two columns");
+        QVERIFY(heading->width() > 0);
+        QVERIFY(rowLabel->width() > 0);
+        QVERIFY(checked->width() > 0);
+        QVERIFY(sceneRect(refresh).width() < harness.section->width());
+        QVERIFY(sceneRect(chip).width() < harness.section->width());
+        QVERIFY(sceneRect(action).width() < harness.section->width());
+        QVERIFY(textFits(heading));
+        QVERIFY(textFits(rowLabel));
+        QVERIFY(textFits(chipLabel));
+        QVERIFY(textFits(refreshLabel));
+        QVERIFY(textFits(actionLabel));
     }
 
     void settingsKeepsOneRecoveryKeyEntryAndTheCenterAddsNone()
