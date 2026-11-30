@@ -41,6 +41,17 @@ bool writeFrame(const OutputPtr &output, const QJsonObject &header,
     return true;
 }
 
+bool requestIdValue(const QJsonValue &value, qint64 *id)
+{
+    if (!value.isDouble())
+        return false;
+    const double number = value.toDouble();
+    if (number < 1.0 || number != double(qint64(number)))
+        return false;
+    *id = qint64(number);
+    return true;
+}
+
 QJsonObject resultHeader(const JobResult &result, qint64 job)
 {
     QJsonObject header;
@@ -91,6 +102,7 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
     auto cancelled = std::make_shared<std::atomic_bool>(false);
     auto currentJob = std::make_shared<std::atomic<qint64>>(0);
     FrameReader reader;
+    qint64 lastRequestId = 0;
     char buffer[64 * 1024];
 
     while (true) {
@@ -115,6 +127,21 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                     object.insert(QStringLiteral("re"), requestId);
                 writeFrame(output, object, payload);
             };
+
+            if (!requestId.isUndefined()) {
+                qint64 id = 0;
+                if (!requestIdValue(requestId, &id)) {
+                    reply(QJsonObject{{QStringLiteral("ok"), false},
+                           {QStringLiteral("error"), QStringLiteral("invalid_request")}});
+                    continue;
+                }
+                if (id <= lastRequestId) {
+                    reply(QJsonObject{{QStringLiteral("ok"), false},
+                           {QStringLiteral("error"), QStringLiteral("duplicate_request")}});
+                    continue;
+                }
+                lastRequestId = id;
+            }
 
             if (op == QLatin1String("hello")) {
                 reply(backendPtr->hello());

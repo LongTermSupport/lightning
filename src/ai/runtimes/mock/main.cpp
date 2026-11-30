@@ -117,6 +117,10 @@ public:
             if (context.cancelled.load())
                 return cancelledResult(capability);
         }
+        if (mode == QLatin1String("flood")) {
+            for (int step = 0; step < 2000; ++step)
+                context.progress(0.5);
+        }
 
         JobResult result;
         result.capability = capability;

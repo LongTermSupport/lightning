@@ -2000,6 +2000,17 @@ if(BUILD_TESTING)
         set_tests_properties(ai-runtime-client PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+        qt_add_executable(ai-runtime-clock-test tests/AiRuntimeClockTest.cpp)
+        target_include_directories(ai-runtime-clock-test PRIVATE src)
+        target_compile_definitions(ai-runtime-clock-test PRIVATE
+            AI_MOCK_RUNTIME="$<TARGET_FILE:lightning-ai-mock>")
+        target_link_libraries(ai-runtime-clock-test
+            PRIVATE lightning-app-testlib Qt6::Test)
+        add_dependencies(ai-runtime-clock-test lightning-ai-mock)
+        add_test(NAME ai-runtime-clock COMMAND ai-runtime-clock-test)
+        set_tests_properties(ai-runtime-clock PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
         qt_add_executable(ai-job-manager-test tests/AiJobManagerTest.cpp)
         target_include_directories(ai-job-manager-test PRIVATE src)
         target_compile_definitions(ai-job-manager-test PRIVATE
@@ -8871,4 +8882,32 @@ if(BUILD_TESTING)
     target_include_directories(community-tools-test PRIVATE src)
     target_link_libraries(community-tools-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME community-tools COMMAND community-tools-test)
+endif()
+
+# Local AI foundation contract checks. The OFF proof configures a second tree,
+# so it does not depend on this build's LIGHTNING_ENABLE_LOCAL_AI value.
+if(BUILD_TESTING)
+    add_test(NAME ai-local-ai-off
+        COMMAND "${CMAKE_COMMAND}"
+            "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+            "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}/ai-off-build"
+            "-DGENERATOR=${CMAKE_GENERATOR}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/AiLocalAiOffTest.cmake")
+    set_tests_properties(ai-local-ai-off PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
+if(BUILD_TESTING AND LIGHTNING_ENABLE_LOCAL_AI)
+    get_target_property(_lai_gui_links lightning-matrix LINK_LIBRARIES)
+    string(REPLACE ";" "\n" _lai_gui_links_text "${_lai_gui_links}")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ai-gui-link-libraries.txt"
+        "${_lai_gui_links_text}\n")
+    add_test(NAME ai-gui-link-inputs
+        COMMAND "${CMAKE_COMMAND}"
+            "-DLINK_FILE=${CMAKE_CURRENT_BINARY_DIR}/ai-gui-link-libraries.txt"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/AiGuiLinkInputsTest.cmake")
+    add_test(NAME ai-runtime-install
+        COMMAND "${CMAKE_COMMAND}"
+            "-DINSTALL_SCRIPT=${CMAKE_CURRENT_BINARY_DIR}/cmake_install.cmake"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/AiRuntimeInstallTest.cmake")
 endif()

@@ -103,7 +103,6 @@ void AiEngineRegistry::refresh()
                 info = cached.answer;
                 info.id = id;
                 info.path = file.absoluteFilePath();
-                info.installed = true;
             }
             found.insert(id, info);
         }
@@ -219,8 +218,17 @@ void AiEngineRegistry::finishHello(const QString &engineId, quint64 serial, bool
     }
 
     m_inFlight.remove(engineId);
-    if (ok)
+    const bool accepted = ok
+        && hello.value(QStringLiteral("protocol")).toInt() == 1
+        && hello.value(QStringLiteral("engine")).toString() == engineId;
+    if (accepted) {
         applyHelloFields(*it, hello);
+    } else {
+        it->installed = false;
+        it->version.clear();
+        it->capabilities.clear();
+        it->modelFormats.clear();
+    }
 
     CacheEntry cache;
     cache.path = it->path;

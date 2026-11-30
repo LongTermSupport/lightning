@@ -28,8 +28,7 @@ AiRuntimeClient::AiRuntimeClient(QString executablePath, QObject *parent)
     : AiRuntime(parent)
     , m_executablePath(std::move(executablePath))
 {
-    m_idleTimer.setSingleShot(true);
-    connect(&m_idleTimer, &QTimer::timeout, this, &AiRuntimeClient::onIdleTimeout);
+    m_clock.start();
     connect(&m_process, &QProcess::started, this, &AiRuntimeClient::flushOutbox);
     connect(&m_process, &QProcess::readyReadStandardOutput, this,
             &AiRuntimeClient::onReadyRead);
@@ -46,7 +45,7 @@ AiRuntimeClient::AiRuntimeClient(QString executablePath, QObject *parent)
 
 AiRuntimeClient::~AiRuntimeClient()
 {
-    m_idleTimer.stop();
+    m_deadlines.clear();
     disconnect(&m_process, nullptr, this, nullptr);
     if (m_process.state() != QProcess::NotRunning) {
         m_process.kill();
@@ -67,6 +66,30 @@ void AiRuntimeClient::setWatchdogTimeoutForTest(int milliseconds)
 void AiRuntimeClient::setExtraEnvironment(const QHash<QString, QString> &values)
 {
     m_extraEnvironment = values;
+}
+
+void AiRuntimeClient::setClockForTest(std::function<qint64()> clock)
+{
+    m_testClock = std::move(clock);
+}
+
+void AiRuntimeClient::runDueTimersForTest()
+{
+    for (;;) {
+        const qint64 now = clockNow();
+        int due = -1;
+        for (int i = 0; i < m_deadlines.size(); ++i) {
+            if (m_deadlines.at(i).at <= now) {
+                due = i;
+                break;
+            }
+        }
+        if (due < 0)
+            return;
+        std::function<void()> action = std::move(m_deadlines[due].action);
+        m_deadlines.removeAt(due);
+        action();
+    }
 }
 
 int AiRuntimeClient::spawnCount() const
@@ -91,6 +114,55 @@ int AiRuntimeClient::watchdogMs(Capability capability) const
         return 5 * 60 * 1000;
     }
     return 60 * 1000;
+}
+
+qint64 AiRuntimeClient::clockNow() const
+{
+    return m_testClock ? m_testClock() : m_clock.elapsed();
+}
+
+int AiRuntimeClient::scheduleDeadline(int milliseconds, std::function<void()> action)
+{
+    const int id = ++m_nextDeadlineId;
+    const int delay = qMax(0, milliseconds);
+    Deadline deadline;
+    deadline.id = id;
+    deadline.at = clockNow() + delay;
+    deadline.action = std::move(action);
+    m_deadlines.append(std::move(deadline));
+    if (!m_testClock)
+        QTimer::singleShot(delay, this, [this, id] { fireDeadline(id); });
+    return id;
+}
+
+void AiRuntimeClient::cancelDeadline(int id)
+{
+    if (id == 0)
+        return;
+    for (int i = 0; i < m_deadlines.size(); ++i) {
+        if (m_deadlines.at(i).id == id) {
+            m_deadlines.removeAt(i);
+            return;
+        }
+    }
+}
+
+void AiRuntimeClient::fireDeadline(int id)
+{
+    for (int i = 0; i < m_deadlines.size(); ++i) {
+        if (m_deadlines.at(i).id != id)
+            continue;
+        const qint64 remaining = m_deadlines.at(i).at - clockNow();
+        if (remaining > 0) {
+            if (!m_testClock)
+                QTimer::singleShot(int(remaining), this, [this, id] { fireDeadline(id); });
+            return;
+        }
+        std::function<void()> action = std::move(m_deadlines[i].action);
+        m_deadlines.removeAt(i);
+        action();
+        return;
+    }
 }
 
 QProcessEnvironment AiRuntimeClient::minimalEnvironment() const
@@ -142,8 +214,7 @@ void AiRuntimeClient::startIfNeeded()
 #endif
     ++m_spawnCount;
     m_process.start();
-    if (m_idleMs > 0)
-        m_idleTimer.start(m_idleMs);
+    armIdle();
 }
 
 bool AiRuntimeClient::shouldDefer() const
@@ -166,7 +237,7 @@ void AiRuntimeClient::queueFrame(const QByteArray &frame, quint64 runJobId,
         flushOutbox();
     if (runJobId != 0) {
         startWatchdog(runJobId, m_generation);
-        m_idleTimer.stop();
+        stopIdle();
     }
     if (loadWatchId != 0)
         startLoadWatchdog(loadWatchId, m_generation);
@@ -189,7 +260,7 @@ void AiRuntimeClient::dispatchDeferred()
         m_outbox.append(deferred.bytes);
         if (deferred.runJobId != 0) {
             startWatchdog(deferred.runJobId, m_generation);
-            m_idleTimer.stop();
+            stopIdle();
         }
         if (deferred.loadWatchId != 0)
             startLoadWatchdog(deferred.loadWatchId, m_generation);
@@ -328,7 +399,7 @@ void AiRuntimeClient::run(quint64 jobId, const JobRequest &request)
         return;
     }
     queueFrame(frame, jobId);
-    m_idleTimer.stop();
+    stopIdle();
 }
 
 void AiRuntimeClient::startWatchdog(quint64 jobId, int generation)
@@ -337,7 +408,7 @@ void AiRuntimeClient::startWatchdog(quint64 jobId, int generation)
     if (it == m_jobs.end())
         return;
     const int timeout = watchdogMs(it->request.capability);
-    QTimer::singleShot(timeout, this, [this, jobId, generation] {
+    scheduleDeadline(timeout, [this, jobId, generation] {
         auto current = m_jobs.find(jobId);
         if (current == m_jobs.end() || current->killReason != ErrorCode::None
             || current->generation != generation || m_generation != generation)
@@ -353,7 +424,7 @@ void AiRuntimeClient::startLoadWatchdog(quint64 requestId, int generation)
     if (it == m_requests.end() || it->kind != RequestKind::Load)
         return;
     const int timeout = watchdogMs(it->capability);
-    QTimer::singleShot(timeout, this, [this, requestId, generation] {
+    scheduleDeadline(timeout, [this, requestId, generation] {
         auto current = m_requests.find(requestId);
         if (current == m_requests.end() || current->kind != RequestKind::Load
             || current->generation != generation || m_generation != generation)
@@ -426,16 +497,29 @@ void AiRuntimeClient::shutdownNow()
     });
 }
 
-void AiRuntimeClient::touchIdle()
+void AiRuntimeClient::stopIdle()
 {
+    cancelDeadline(m_idleDeadline);
+    m_idleDeadline = 0;
+}
+
+void AiRuntimeClient::armIdle()
+{
+    stopIdle();
     if (m_shuttingDown)
         return;
     if (m_idleMs > 0 && m_process.state() != QProcess::NotRunning)
-        m_idleTimer.start(m_idleMs);
+        m_idleDeadline = scheduleDeadline(m_idleMs, [this] { onIdleTimeout(); });
+}
+
+void AiRuntimeClient::touchIdle()
+{
+    armIdle();
 }
 
 void AiRuntimeClient::onIdleTimeout()
 {
+    m_idleDeadline = 0;
     if (!m_jobs.isEmpty() || !m_requests.isEmpty())
         return;
     if (m_process.state() == QProcess::NotRunning)
@@ -580,7 +664,7 @@ void AiRuntimeClient::onProcessStopped()
 
     const int stoppedGeneration = m_generation;
     m_shuttingDown = false;
-    m_idleTimer.stop();
+    stopIdle();
     m_reader = runtime::FrameReader();
     m_outbox.clear();
     m_helloValid = false;

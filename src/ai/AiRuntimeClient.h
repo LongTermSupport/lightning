@@ -3,6 +3,7 @@
 #include "ai/AiTypes.h"
 #include "ai/runtime/AiFrame.h"
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
@@ -11,6 +12,7 @@
 #include <QSet>
 #include <QTimer>
 
+#include <functional>
 #include <memory>
 
 namespace lightning::ai {
@@ -81,6 +83,8 @@ public:
     void setIdleTimeoutForTest(int milliseconds);
     void setWatchdogTimeoutForTest(int milliseconds);
     void setExtraEnvironment(const QHash<QString, QString> &values);
+    void setClockForTest(std::function<qint64()> clock);
+    void runDueTimersForTest();
 
 private:
     enum class RequestKind { Hello, Probe, Load };
@@ -119,7 +123,13 @@ private:
     void startWatchdog(quint64 jobId, int generation);
     void startLoadWatchdog(quint64 requestId, int generation);
     void touchIdle();
+    void stopIdle();
+    void armIdle();
     void onIdleTimeout();
+    int scheduleDeadline(int milliseconds, std::function<void()> action);
+    void cancelDeadline(int id);
+    void fireDeadline(int id);
+    qint64 clockNow() const;
     int watchdogMs(Capability capability) const;
     QProcessEnvironment minimalEnvironment() const;
 
@@ -127,7 +137,16 @@ private:
     QProcess m_process;
     runtime::FrameReader m_reader;
     QByteArray m_outbox;
-    QTimer m_idleTimer;
+    struct Deadline {
+        int id = 0;
+        qint64 at = 0;
+        std::function<void()> action;
+    };
+    QList<Deadline> m_deadlines;
+    std::function<qint64()> m_testClock;
+    QElapsedTimer m_clock;
+    int m_nextDeadlineId = 0;
+    int m_idleDeadline = 0;
 
     QHash<quint64, RequestState> m_requests;
     QHash<quint64, QString> m_loadModels;
