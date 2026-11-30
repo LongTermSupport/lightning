@@ -592,6 +592,8 @@ set(APP_SOURCES
     src/models/AccountListModel.cpp
     src/app/ConversationController.h
     src/app/ConversationController.cpp
+    src/app/ConversationPane.h
+    src/app/ConversationPane.cpp
     src/app/CustomAppIcon.h
     src/app/CustomAppIcon.cpp
     src/app/CustomThemeStore.h
@@ -837,6 +839,8 @@ set(APP_SOURCES
     src/models/UserLookup.cpp
     src/models/PaginationController.h
     src/models/PaginationController.cpp
+    src/models/ScrollAnchorStore.h
+    src/models/ScrollAnchorStore.cpp
     src/models/RoomExport.cpp
     src/models/RoomExportHtml.h
     src/models/RoomExportHtml.cpp
@@ -1622,7 +1626,7 @@ function(_lightning_configure_qml_module target _scope)
     endif()
     # qmltyperegistrar probes each QML_ELEMENT header as <HeaderName.h>, so
     # every directory holding a registered type must be on the include path.
-    target_include_directories(${target} ${_scope} src/models src/threads src/crypto src/gif src/update src/calls src/theme src/stickers src/privacy src/i18n)
+    target_include_directories(${target} ${_scope} src/app src/models src/threads src/crypto src/gif src/update src/calls src/theme src/stickers src/privacy src/i18n)
     # Build-only GIF key header (may be keyless); include path only, no values.
     target_include_directories(${target} ${_scope} "${LIGHTNING_GENERATED_DIR}")
 
@@ -3408,6 +3412,7 @@ if(BUILD_TESTING)
     # merge base.
     foreach(_t removal-order:RemovalOrderTest revocation:RevocationTest
                quit-parallel:QuitParallelTest cross-account-open:CrossAccountOpenTest
+               conversation-pane:ConversationPaneTest
                flag-off-parity:FlagOffParityTest)
         string(REPLACE ":" ";" _p "${_t}")
         list(GET _p 0 _name)
@@ -5520,6 +5525,8 @@ if(BUILD_TESTING)
         src/models/ContextController.cpp
         src/models/PaginationController.h
         src/models/PaginationController.cpp
+        src/models/ScrollAnchorStore.h
+        src/models/ScrollAnchorStore.cpp
         src/models/SlashCommands.h
         src/models/SlashCommands.cpp
         src/threads/ThreadManager.h
@@ -6414,6 +6421,8 @@ if(BUILD_TESTING)
         tests/PaginationControllerTest.cpp
         src/models/PaginationController.h
         src/models/PaginationController.cpp
+        src/models/ScrollAnchorStore.h
+        src/models/ScrollAnchorStore.cpp
         src/models/TimelineModel.h
         src/models/TimelineModel.cpp
         src/profile/UserProfileResolver.h
