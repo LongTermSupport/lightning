@@ -23540,6 +23540,7 @@ mod verification_failure_categories {
         // The start used the only mocked send. A dead listener makes the cancel
         // fail at the transport layer, not as an API refusal.
         drop(server);
+        std::thread::sleep(Duration::from_millis(750));
 
         let reply = unsafe {
             let id = std::ffi::CString::new(flow_id.as_str()).unwrap();
