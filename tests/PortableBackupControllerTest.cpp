@@ -31,6 +31,10 @@ public:
     }
 
     void emitStarted() { Q_EMIT started(lastOp); }
+    void emitProgress(int imported, int total)
+    {
+        Q_EMIT progress(lastOp, imported, total);
+    }
     void emitFinished(int imported, int total, int affected = 0,
                       const QStringList &roomIds = {})
     {
