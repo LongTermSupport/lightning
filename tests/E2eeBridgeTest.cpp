@@ -2,6 +2,7 @@
 #include "matrix/RustSdkMatrixClient.h"
 #include "app/SettingsManager.h"
 #include "crypto/BackupController.h"
+#include "crypto/CryptoManager.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -41,6 +42,20 @@ class E2eeBridgeTest : public QObject
         d.insert(QStringLiteral("policy_inclusion_state"),
                  policyInclusionState);
         return d;
+    }
+
+    static QVariantMap trustRow(const QString &id, bool current,
+                                bool hasIdentity, bool verified,
+                                bool crossSigned, bool trusted)
+    {
+        return QVariantMap{
+            { QStringLiteral("deviceId"), id },
+            { QStringLiteral("isCurrent"), current },
+            { QStringLiteral("hasCryptoIdentity"), hasIdentity },
+            { QStringLiteral("verified"), verified },
+            { QStringLiteral("crossSigned"), crossSigned },
+            { QStringLiteral("trusted"), trusted },
+        };
     }
 
 private Q_SLOTS:
@@ -147,6 +162,164 @@ private Q_SLOTS:
                  QStringLiteral("unknown"));
         QCOMPARE(fact("NOIDENTITY", "policyInclusionState"),
                  QStringLiteral("unknown"));
+    }
+
+    void onlyOwnerCrossSignedDevicesAreHandoffEligible()
+    {
+        CryptoManager crypto;
+        crypto.noteOwnDeviceTrustListRequest();
+        crypto.applyOwnDeviceTrustList(true, QVariantList{
+            trustRow(QStringLiteral("CROSS"), false, true, false, true, false),
+            trustRow(QStringLiteral("CROSSVERIFIED"), false, true, true, true,
+                     true),
+            trustRow(QStringLiteral("SASONLY"), false, true, true, false, true),
+            trustRow(QStringLiteral("LOCALTRUST"), false, true, false, false,
+                     true),
+            trustRow(QStringLiteral("NOIDENTITY"), false, false, false, true,
+                     false),
+            trustRow(QStringLiteral("CURRENT"), true, true, true, true, true),
+            trustRow(QString(), false, true, true, true, true),
+        });
+        QVERIFY2(crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")),
+                 "owner cross-signing must be enough without the SAS flag");
+        QVERIFY(crypto.isOwnDeviceHandoffEligible(
+            QStringLiteral("CROSSVERIFIED")));
+        QVERIFY(crypto.isOwnDeviceHandoffEligible(QStringLiteral("CURRENT")));
+        QVERIFY2(!crypto.isOwnDeviceHandoffEligible(QStringLiteral("SASONLY")),
+                 "a verified/trusted row without owner cross-signing is not "
+                 "handoff authorization");
+        QVERIFY(!crypto.isOwnDeviceHandoffEligible(
+            QStringLiteral("LOCALTRUST")));
+        QVERIFY(!crypto.isOwnDeviceHandoffEligible(
+            QStringLiteral("NOIDENTITY")));
+        QVERIFY(!crypto.isOwnDeviceHandoffEligible(QString()));
+    }
+
+    void aFailedTrustRefreshRevokesEveryEligibleDevice()
+    {
+        CryptoManager crypto;
+        crypto.noteOwnDeviceTrustListRequest();
+        crypto.applyOwnDeviceTrustList(true, QVariantList{
+            trustRow(QStringLiteral("CROSS"), false, true, false, true, false),
+            trustRow(QStringLiteral("OTHER"), false, true, false, true, false),
+        });
+        QVERIFY(crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")));
+        QVERIFY(crypto.isOwnDeviceHandoffEligible(QStringLiteral("OTHER")));
+
+        crypto.noteOwnDeviceTrustListRequest();
+        crypto.applyOwnDeviceTrustList(false, QVariantList{});
+        QVERIFY2(!crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")),
+                 "a failed list must not leave an affirmative eligibility");
+        QVERIFY(!crypto.isOwnDeviceHandoffEligible(QStringLiteral("OTHER")));
+
+        crypto.noteOwnDeviceTrustListRequest();
+        crypto.applyOwnDeviceTrustList(true, QVariantList{
+            trustRow(QStringLiteral("CROSS"), false, true, false, true, false),
+        });
+        QVERIFY(crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")));
+        QVERIFY2(!crypto.isOwnDeviceHandoffEligible(QStringLiteral("OTHER")),
+                 "a device missing from the new list is revoked");
+    }
+
+    void aRetiredAccountGenerationCannotBeRevivedByALateList()
+    {
+        CryptoManager crypto;
+        crypto.noteOwnDeviceTrustListRequest();
+        crypto.applyOwnDeviceTrustList(true, QVariantList{
+            trustRow(QStringLiteral("CROSS"), false, true, false, true, false),
+        });
+        QVERIFY(crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")));
+
+        crypto.retireOwnDeviceTrust();
+        QVERIFY(!crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")));
+        crypto.applyOwnDeviceTrustList(true, QVariantList{
+            trustRow(QStringLiteral("CROSS"), false, true, false, true, false),
+        });
+        QVERIFY2(!crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")),
+                 "an answer from the retired generation must be ignored");
+
+        crypto.noteOwnDeviceTrustListRequest();
+        crypto.applyOwnDeviceTrustList(true, QVariantList{
+            trustRow(QStringLiteral("CROSS"), false, true, false, true, false),
+        });
+        QVERIFY(crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")));
+    }
+
+    void aLateAnswerCannotSettleAReplacementRequest()
+    {
+        CryptoManager crypto;
+        QVERIFY2(crypto.noteOwnDeviceTrustListRequest(),
+                 "request A must be issued");
+        crypto.clearOwnDeviceTrust();
+        QVERIFY2(!crypto.noteOwnDeviceTrustListRequest(),
+                 "request B must wait until the retired A answer drains");
+        QVERIFY2(crypto.applyOwnDeviceTrustList(true, QVariantList{
+                     trustRow(QStringLiteral("CROSS"), false, true, false, true,
+                              false),
+                 }),
+                 "draining A must release the queued B");
+        QVERIFY2(!crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")),
+                 "a late affirmative A must not grant eligibility");
+        QVERIFY(!crypto.applyOwnDeviceTrustList(false, QVariantList{}));
+        QVERIFY(!crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")));
+        QVERIFY2(crypto.noteOwnDeviceTrustListRequest(),
+                 "B's failure must settle the current request");
+    }
+
+    void anUnrequestedListGrantsNothing()
+    {
+        CryptoManager crypto;
+        QVERIFY(!crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")));
+        crypto.applyOwnDeviceTrustList(true, QVariantList{
+            trustRow(QStringLiteral("CROSS"), false, true, false, true, false),
+        });
+        QVERIFY2(!crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")),
+                 "a list that was never requested is not current trust state");
+
+        crypto.noteOwnDeviceTrustListRequest();
+        crypto.applyOwnDeviceTrustList(true, QVariantList{
+            trustRow(QStringLiteral("CROSS"), false, true, false, true, false),
+        });
+        QVERIFY(crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")));
+        crypto.applyOwnDeviceTrustList(true, QVariantList{
+            trustRow(QStringLiteral("OTHER"), false, true, false, true, false),
+        });
+        QVERIFY(crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")));
+        QVERIFY(!crypto.isOwnDeviceHandoffEligible(QStringLiteral("OTHER")));
+    }
+
+    void theBridgeFeedsOnlyCrossSignedRowsIntoHandoffTrust()
+    {
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy lists(&client, &RustSdkMatrixClient::deviceListUpdated);
+        client.handleRustEventForTest(QJsonObject{
+            { QStringLiteral("type"), QStringLiteral("device_list") },
+            { QStringLiteral("ok"), true },
+            { QStringLiteral("devices"), QJsonArray{
+                device(QStringLiteral("CROSS"), false, false, true, false),
+                device(QStringLiteral("SASONLY"), false, true, false, true),
+            } },
+        });
+        QCOMPARE(lists.count(), 1);
+        CryptoManager crypto;
+        crypto.noteOwnDeviceTrustListRequest();
+        crypto.applyOwnDeviceTrustList(lists.first().at(0).toBool(),
+                                       lists.first().at(1).toList());
+        QVERIFY(crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")));
+        QVERIFY2(!crypto.isOwnDeviceHandoffEligible(QStringLiteral("SASONLY")),
+                 "the display trusted flag is not handoff authorization");
+
+        client.handleRustEventForTest(QJsonObject{
+            { QStringLiteral("type"), QStringLiteral("device_list") },
+            { QStringLiteral("ok"), false },
+            { QStringLiteral("devices"), QJsonArray{} },
+        });
+        QCOMPARE(lists.count(), 2);
+        crypto.noteOwnDeviceTrustListRequest();
+        crypto.applyOwnDeviceTrustList(lists.last().at(0).toBool(),
+                                       lists.last().at(1).toList());
+        QVERIFY(!crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")));
     }
 
     void aWrongRecoveryKeyIsReportedInOurWordsNotTheSdks()
