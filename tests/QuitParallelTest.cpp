@@ -44,7 +44,7 @@ public:
         if (order)
             order->append(QStringLiteral("hangup"));
         hangupOps.append(++opCounter);
-        return opCounter;
+        return refuseHangupDispatch ? 0 : opCounter;
     }
     quint64 callSelectAnswer(const QString &roomId, const QString &callId,
                              const QString &partyId,
@@ -62,6 +62,7 @@ public:
 
     QStringList *order = nullptr;
     int invites = 0;
+    bool refuseHangupDispatch = false;
     QList<quint64> hangupOps;
     quint64 opCounter = 100;
 };
@@ -81,6 +82,7 @@ public:
     void close(const QString &callId) override
     {
         closed.append(callId);
+        stepsAtClose = app ? app->liveAccountsStepsForTest() : QStringList();
         if (order)
             order->append(QStringLiteral("close"));
     }
@@ -90,9 +92,11 @@ public:
     }
     void deliverConnected(const QString &callId) { Q_EMIT connected(callId); }
 
+    AppController *app = nullptr;
     QStringList *order = nullptr;
     QStringList offerRequests;
     QStringList closed;
+    QStringList stepsAtClose;
 };
 
 } // namespace
@@ -129,6 +133,7 @@ private Q_SLOTS:
         AppController app(AppController::MockBackend, false, inMemoryKeyring());
         saveAccountsAndSignInAlice(app);
         client.order = &order;
+        media.app = &app;
         media.order = &order;
         app.calls()->setClient(&client);
         app.calls()->setMediaBackend(&media);
@@ -170,6 +175,20 @@ private Q_SLOTS:
         QCOMPARE(terminal.count(), 1);
         QCOMPARE(sendFailed.count(), 0);
 
+        const int drained =
+            app.liveAccountsStepsForTest().indexOf(
+                QStringLiteral("quit:actions-drained"));
+        const int stopped =
+            app.liveAccountsStepsForTest().indexOf(
+                QStringLiteral("quit:foreground-stopped"));
+        QVERIFY2(drained >= 0,
+                 "the queued call send was not drained before sync stopped");
+        QVERIFY2(stopped > drained,
+                 "sync stopped before the queued call send was drained");
+        QVERIFY2(!media.stepsAtClose.contains(
+                     QStringLiteral("quit:actions-drained")),
+                 "local media closed after the send drain, not immediately");
+
         app.prepareForShutdown();
         QCOMPARE(client.hangupOps.size(), 1);
 
@@ -191,6 +210,7 @@ private Q_SLOTS:
         AppController app(AppController::MockBackend, false, inMemoryKeyring());
         saveAccountsAndSignInAlice(app);
         client.order = &order;
+        media.app = &app;
         media.order = &order;
         app.calls()->setClient(&client);
         app.calls()->setMediaBackend(&media);
@@ -200,6 +220,48 @@ private Q_SLOTS:
         QVERIFY(client.hangupOps.isEmpty());
         QVERIFY(media.closed.isEmpty());
         QVERIFY(order.isEmpty());
+        QVERIFY(!app.liveAccountsStepsForTest().contains(
+            QStringLiteral("quit:actions-drained")));
+    }
+
+    void aRefusedLegacyHangupDispatchStillClosesLocalMediaAtQuit()
+    {
+        QuitHangupClient client;
+        QuitHangupMedia media;
+        QStringList order;
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        saveAccountsAndSignInAlice(app);
+        client.order = &order;
+        client.refuseHangupDispatch = true;
+        media.app = &app;
+        media.order = &order;
+        app.calls()->setClient(&client);
+        app.calls()->setMediaBackend(&media);
+
+        QVERIFY(app.calls()->placeCallWithOffer(QStringLiteral("!r:x"),
+                                                QStringLiteral("v=0 sdp")));
+        const QString callId = app.calls()->activeCallId();
+        media.deliverOffer(callId, QStringLiteral("v=0 sdp"));
+        CallSignal answer;
+        answer.kind = CallSignal::Kind::Answer;
+        answer.roomId = QStringLiteral("!r:x");
+        answer.callId = callId;
+        answer.partyId = QStringLiteral("peer-party");
+        answer.sender = QStringLiteral("@peer:x");
+        answer.eventId = QStringLiteral("$answer");
+        client.emitSignal(answer);
+        media.deliverConnected(callId);
+        QCOMPARE(app.calls()->state(), CallController::State::Active);
+
+        app.prepareForShutdown();
+
+        QCOMPARE(client.hangupOps.size(), 1);
+        QCOMPARE(order, QStringList({QStringLiteral("hangup"),
+                                     QStringLiteral("close")}));
+        QCOMPARE(media.closed.count(callId), 1);
+        QCOMPARE(app.calls()->state(), CallController::State::Ended);
+        QVERIFY(app.liveAccountsStepsForTest().contains(
+            QStringLiteral("quit:actions-drained")));
     }
 
     void backgroundAccountsRetireInParallelWithinOneBudget()
@@ -335,12 +397,16 @@ private Q_SLOTS:
         QVERIFY(!body.isEmpty());
         const qsizetype leave = body.indexOf(QStringLiteral("m_groupCall->leave()"));
         const qsizetype hangup = body.indexOf(QStringLiteral("m_calls->hangup()"));
+        const qsizetype drain =
+            body.indexOf(QStringLiteral("drainShutdownActions()"));
         const qsizetype stop = body.indexOf(QStringLiteral("m_client->stopSync()"));
         QVERIFY(leave >= 0);
         QVERIFY2(hangup > leave,
                  "the legacy hangup is not requested after the group-call leave");
-        QVERIFY2(stop > hangup,
-                 "a live legacy call is not hung up before sync teardown");
+        QVERIFY2(drain > hangup,
+                 "the queued call send is not drained after the hangup");
+        QVERIFY2(stop > drain,
+                 "sync stops before the queued call send is drained");
     }
 
     // The foreground's own store close starts BEFORE the background
