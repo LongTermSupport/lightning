@@ -99,8 +99,10 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
 
     const auto output = std::make_shared<Output>();
     auto backendPtr = std::shared_ptr<EngineBackend>(std::move(backend));
+    auto backendMutex = std::make_shared<std::mutex>();
     auto cancelled = std::make_shared<std::atomic_bool>(false);
     auto currentJob = std::make_shared<std::atomic<qint64>>(0);
+    auto runActive = std::make_shared<std::atomic_bool>(false);
     FrameReader reader;
     qint64 lastRequestId = 0;
     char buffer[64 * 1024];
@@ -155,8 +157,19 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                            {QStringLiteral("error"), QStringLiteral("unsupported_format")}});
                     continue;
                 }
-                reply(backendPtr->probe(
-                    header.value(QStringLiteral("modelPath")).toString(), *capability));
+                const QString modelPath =
+                    header.value(QStringLiteral("modelPath")).toString();
+                std::thread([backendPtr, backendMutex, output, requestId, modelPath,
+                             capability = *capability] {
+                    QJsonObject object;
+                    {
+                        std::lock_guard<std::mutex> lock(*backendMutex);
+                        object = backendPtr->probe(modelPath, capability);
+                    }
+                    if (!requestId.isUndefined())
+                        object.insert(QStringLiteral("re"), requestId);
+                    writeFrame(output, object);
+                }).detach();
                 continue;
             }
             if (op == QLatin1String("load")) {
@@ -169,31 +182,49 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                 }
                 const int threads = header.value(QStringLiteral("threads")).toInt(0);
                 const QJsonArray models = header.value(QStringLiteral("models")).toArray();
-                QString error;
-                bool ok = true;
-                if (!models.isEmpty()) {
-                    for (const QJsonValue &model : models) {
-                        if (!backendPtr->load(model.toString(), *capability, threads, &error)) {
-                            ok = false;
-                            break;
+                const QString modelPath =
+                    header.value(QStringLiteral("modelPath")).toString();
+                std::thread([backendPtr, backendMutex, output, requestId, capability =
+                                 *capability, threads, models, modelPath] {
+                    QString error;
+                    bool ok = true;
+                    {
+                        std::lock_guard<std::mutex> lock(*backendMutex);
+                        if (!models.isEmpty()) {
+                            for (const QJsonValue &model : models) {
+                                if (!backendPtr->load(model.toString(), capability, threads,
+                                                      &error)) {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                        } else {
+                            ok = backendPtr->load(modelPath, capability, threads, &error);
                         }
                     }
-                } else {
-                    ok = backendPtr->load(
-                        header.value(QStringLiteral("modelPath")).toString(), *capability,
-                        threads, &error);
-                }
-                QJsonObject object{{QStringLiteral("ok"), ok}};
-                if (!ok) {
-                    object.insert(QStringLiteral("error"),
-                                  error.isEmpty() ? QStringLiteral("engine_failed") : error);
-                }
-                reply(object);
+                    QJsonObject object{{QStringLiteral("ok"), ok}};
+                    if (!ok) {
+                        object.insert(QStringLiteral("error"),
+                                      error.isEmpty() ? QStringLiteral("engine_failed")
+                                                      : error);
+                    }
+                    if (!requestId.isUndefined())
+                        object.insert(QStringLiteral("re"), requestId);
+                    writeFrame(output, object);
+                }).detach();
                 continue;
             }
             if (op == QLatin1String("unload")) {
-                backendPtr->unload();
-                reply(QJsonObject{{QStringLiteral("ok"), true}});
+                std::thread([backendPtr, backendMutex, output, requestId] {
+                    {
+                        std::lock_guard<std::mutex> lock(*backendMutex);
+                        backendPtr->unload();
+                    }
+                    QJsonObject object{{QStringLiteral("ok"), true}};
+                    if (!requestId.isUndefined())
+                        object.insert(QStringLiteral("re"), requestId);
+                    writeFrame(output, object);
+                }).detach();
                 continue;
             }
             if (op == QLatin1String("cancel")) {
@@ -217,6 +248,13 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                     continue;
                 }
                 const qint64 job = header.value(QStringLiteral("job")).toInteger();
+                if (runActive->exchange(true)) {
+                    reply(QJsonObject{
+                        {QStringLiteral("job"), QJsonValue(double(job))},
+                        {QStringLiteral("ok"), false},
+                        {QStringLiteral("error"), errorId(ErrorCode::Busy)}});
+                    continue;
+                }
                 const QJsonObject params =
                     header.value(QStringLiteral("params")).toObject();
                 const QJsonObject payloadInfo =
@@ -230,8 +268,7 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                     - std::chrono::milliseconds(1000));
                 auto progress = [output, job, lastProgress](double fraction) {
                     const auto now = std::chrono::steady_clock::now();
-                    if (fraction < 1.0
-                        && now - *lastProgress < std::chrono::milliseconds(100))
+                    if (now - *lastProgress < std::chrono::milliseconds(100))
                         return;
                     *lastProgress = now;
                     writeFrame(output,
@@ -243,12 +280,29 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                                QJsonObject{{QStringLiteral("job"), QJsonValue(double(job))},
                                 {QStringLiteral("text"), text}});
                 };
-                RunContext context{*cancelled, std::move(progress), std::move(partial)};
-                std::thread([backendPtr, capability = *capability, params, payloadInfo,
-                             payload = std::move(payload), context, output, job]() {
-                    const JobResult result = backendPtr->run(
-                        capability, params, payloadInfo, payload, context);
-                    writeFrame(output, resultHeader(result, job));
+                std::thread([backendPtr, backendMutex, capability = *capability, params,
+                             payloadInfo, payload = std::move(payload), cancelled,
+                             progress = std::move(progress),
+                             partial = std::move(partial), output, job, currentJob,
+                             runActive]() {
+                    RunContext context{*cancelled, std::move(progress),
+                                       std::move(partial)};
+                    JobResult result;
+                    {
+                        std::lock_guard<std::mutex> lock(*backendMutex);
+                        result = backendPtr->run(capability, params, payloadInfo, payload,
+                                                 context);
+                    }
+                    // Clear the active job before publishing so a run accepted
+                    // from the next read batch cannot be overwritten.
+                    currentJob->store(0);
+                    runActive->store(false);
+                    if (!writeFrame(output, resultHeader(result, job))) {
+                        JobResult fallback;
+                        fallback.capability = capability;
+                        fallback.error = ErrorCode::InputTooLarge;
+                        writeFrame(output, resultHeader(fallback, job));
+                    }
                 }).detach();
                 continue;
             }

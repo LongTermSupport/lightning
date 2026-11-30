@@ -1989,13 +1989,19 @@ if(BUILD_TESTING)
         set_tests_properties(ai-frame PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+        qt_add_executable(ai-scripted-runtime tests/AiScriptedRuntime.cpp
+            src/ai/runtime/AiFrame.cpp)
+        target_include_directories(ai-scripted-runtime PRIVATE src)
+        target_link_libraries(ai-scripted-runtime PRIVATE Qt6::Core)
+
         qt_add_executable(ai-runtime-client-test tests/AiRuntimeClientTest.cpp)
         target_include_directories(ai-runtime-client-test PRIVATE src)
         target_compile_definitions(ai-runtime-client-test PRIVATE
-            AI_MOCK_RUNTIME="$<TARGET_FILE:lightning-ai-mock>")
+            AI_MOCK_RUNTIME="$<TARGET_FILE:lightning-ai-mock>"
+            AI_SCRIPTED_RUNTIME="$<TARGET_FILE:ai-scripted-runtime>")
         target_link_libraries(ai-runtime-client-test
             PRIVATE lightning-app-testlib Qt6::Test)
-        add_dependencies(ai-runtime-client-test lightning-ai-mock)
+        add_dependencies(ai-runtime-client-test lightning-ai-mock ai-scripted-runtime)
         add_test(NAME ai-runtime-client COMMAND ai-runtime-client-test)
         set_tests_properties(ai-runtime-client PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -8896,42 +8902,42 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING AND LIGHTNING_ENABLE_LOCAL_AI)
-    # Resolve the whole link closure, not just the target's direct entries: an
-    # engine library can arrive through a helper target.
-    set(_lai_link_queue lightning-matrix)
-    set(_lai_link_seen "")
-    set(_lai_gui_links "")
-    while(_lai_link_queue)
-        list(POP_FRONT _lai_link_queue _lai_link_entry)
-        list(FIND _lai_link_seen "${_lai_link_entry}" _lai_link_seen_index)
-        if(NOT _lai_link_seen_index EQUAL -1)
+    # Generated per target so the link inputs are the ones the selected
+    # configuration actually uses; a generator expression can hide a helper.
+    get_property(_lai_targets DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        PROPERTY BUILDSYSTEM_TARGETS)
+    set(_lai_snapshot "")
+    foreach(_lai_target IN LISTS _lai_targets)
+        if(NOT TARGET "${_lai_target}")
             continue()
         endif()
-        list(APPEND _lai_link_seen "${_lai_link_entry}")
-        if(TARGET "${_lai_link_entry}")
-            list(APPEND _lai_gui_links "${_lai_link_entry}")
-            get_target_property(_lai_link_direct "${_lai_link_entry}" LINK_LIBRARIES)
-            get_target_property(_lai_link_iface "${_lai_link_entry}" INTERFACE_LINK_LIBRARIES)
-            foreach(_lai_link_dep IN LISTS _lai_link_direct _lai_link_iface)
-                if(_lai_link_dep)
-                    list(APPEND _lai_link_queue "${_lai_link_dep}")
-                endif()
-            endforeach()
-        else()
-            list(APPEND _lai_gui_links "${_lai_link_entry}")
+        get_target_property(_lai_target_type "${_lai_target}" TYPE)
+        if(_lai_target_type STREQUAL "UTILITY"
+            OR _lai_target_type STREQUAL "GLOBAL_TARGET")
+            continue()
         endif()
-    endwhile()
-    if(NOT _lai_gui_links)
+        string(APPEND _lai_snapshot "TARGET ${_lai_target}\n")
+        string(APPEND _lai_snapshot
+            "LINK $<TARGET_GENEX_EVAL:${_lai_target},$<TARGET_PROPERTY:${_lai_target},LINK_LIBRARIES>>\n")
+        string(APPEND _lai_snapshot
+            "IFACE $<TARGET_GENEX_EVAL:${_lai_target},$<TARGET_PROPERTY:${_lai_target},INTERFACE_LINK_LIBRARIES>>\n")
+    endforeach()
+    if(NOT _lai_snapshot)
         message(FATAL_ERROR "could not resolve the GUI target's link inputs")
     endif()
-    list(REMOVE_DUPLICATES _lai_gui_links)
-    string(REPLACE ";" "\n" _lai_gui_links_text "${_lai_gui_links}")
-    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ai-gui-link-libraries.txt"
-        "${_lai_gui_links_text}\n")
+    file(GENERATE OUTPUT
+        "${CMAKE_CURRENT_BINARY_DIR}/ai-gui-link-inputs-$<CONFIG>.txt"
+        CONTENT "${_lai_snapshot}")
     add_test(NAME ai-gui-link-inputs
         COMMAND "${CMAKE_COMMAND}"
-            "-DLINK_FILE=${CMAKE_CURRENT_BINARY_DIR}/ai-gui-link-libraries.txt"
+            "-DLINK_FILE=${CMAKE_CURRENT_BINARY_DIR}/ai-gui-link-inputs-$<CONFIG>.txt"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/AiGuiLinkInputsTest.cmake")
+    add_test(NAME ai-gui-link-inputs-fixture
+        COMMAND "${CMAKE_COMMAND}"
+            "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/ai-gui-link-inputs"
+            "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}/ai-gui-link-fixture"
+            "-DGENERATOR=${CMAKE_GENERATOR}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/AiGuiLinkInputsFixtureTest.cmake")
     add_test(NAME ai-runtime-install
         COMMAND "${CMAKE_COMMAND}"
             "-DINSTALL_SCRIPT=${CMAKE_CURRENT_BINARY_DIR}/cmake_install.cmake"

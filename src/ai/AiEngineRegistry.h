@@ -8,7 +8,6 @@
 #include <QJsonObject>
 #include <QMap>
 #include <QObject>
-#include <QSet>
 #include <QStringList>
 
 #include <functional>
@@ -40,6 +39,7 @@ public:
     int spawnCountForTest() const { return m_spawnCount; }
 
     void setSearchDirectoriesForTest(const QStringList &directories);
+    void setHelloTimeoutForTest(int milliseconds);
 
 signals:
     void enginesChanged();
@@ -55,27 +55,33 @@ private:
 
     struct InFlightHello {
         quint64 serial = 0;
+        quint64 request = 0;
         QString path;
         qint64 size = 0;
         QDateTime modified;
+        bool retried = false;
     };
 
     QStringList searchDirectories() const;
-    void startHello(const QString &engineId);
-    void finishHello(const QString &engineId, quint64 serial, bool ok,
+    void startHello(const QString &engineId, bool retried = false);
+    void finishHello(const QString &engineId, quint64 serial, quint64 request, bool ok,
                      const QJsonObject &hello);
+    void runtimeDestroyed(const QString &engineId, quint64 serial);
+    void settlePending(const QString &engineId);
+    void clearHelloConnections(const QString &engineId);
 
     AiRuntimeFactory *m_factory = nullptr;
     QMap<QString, EngineInfo> m_engines;
     QHash<QString, CacheEntry> m_cache;
-    QHash<AiRuntime *, quint64> m_runtimeSerial;
-    QSet<AiRuntime *> m_connections;
+    QHash<QString, QMetaObject::Connection> m_helloConnections;
+    QHash<QString, QMetaObject::Connection> m_runtimeConnections;
     QHash<QString, InFlightHello> m_inFlight;
     QHash<QString, QList<std::function<void(const EngineInfo &)>>> m_pending;
     quint64 m_helloSerial = 0;
     QStringList m_searchOverride;
     bool m_searchOverrideSet = false;
     int m_spawnCount = 0;
+    int m_helloTimeoutMs = 5000;
 };
 
 } // namespace lightning::ai

@@ -118,8 +118,10 @@ public:
                 return cancelledResult(capability);
         }
         if (mode == QLatin1String("flood")) {
-            for (int step = 0; step < 2000; ++step)
-                context.progress(0.5);
+            for (int step = 0; step < 140; ++step) {
+                context.progress(step % 2 == 0 ? 0.5 : 1.0);
+                std::this_thread::sleep_for(std::chrono::milliseconds(8));
+            }
         }
 
         JobResult result;
@@ -163,6 +165,9 @@ public:
             break;
         }
         }
+
+        if (mode == QLatin1String("big"))
+            result.text = QString(100 * 1024, QLatin1Char('x'));
 
         result.extra.insert(QStringLiteral("loaded"), loadedModels(params));
         if (mode == QLatin1String("env")) {

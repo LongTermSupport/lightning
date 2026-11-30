@@ -28,7 +28,7 @@ public:
     }
     ~AiRuntime() override = default;
 
-    virtual void hello() = 0;
+    virtual quint64 hello() = 0;
     virtual quint64 probe(const QString &modelPath, Capability capability) = 0;
     virtual quint64 load(const QString &modelPath, Capability capability, int threads) = 0;
     virtual void run(quint64 jobId, const JobRequest &request) = 0;
@@ -40,7 +40,7 @@ public:
     virtual void restart() {}
 
 signals:
-    void helloFinished(bool ok, const QJsonObject &hello);
+    void helloFinished(quint64 requestId, bool ok, const QJsonObject &hello);
     void probeFinished(quint64 requestId, bool ok, const QJsonObject &result);
     void loadFinished(quint64 requestId, bool ok, const QString &errorId);
     void jobProgress(quint64 jobId, double fraction);
@@ -65,7 +65,7 @@ public:
     explicit AiRuntimeClient(QString executablePath, QObject *parent = nullptr);
     ~AiRuntimeClient() override;
 
-    void hello() override;
+    quint64 hello() override;
     quint64 probe(const QString &modelPath, Capability capability) override;
     quint64 load(const QString &modelPath, Capability capability, int threads) override;
     void run(quint64 jobId, const JobRequest &request) override;
@@ -117,7 +117,8 @@ private:
     void flushOutbox();
     void onReadyRead();
     void onStandardError();
-    void handleFrame(const runtime::Frame &frame);
+    void readFrames(int generation);
+    void handleFrame(const runtime::Frame &frame, int generation);
     void onProcessStopped();
     void finishJob(quint64 jobId, JobResult result);
     void startWatchdog(quint64 jobId, int generation);

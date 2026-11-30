@@ -28,7 +28,12 @@ class AiFakeRuntime : public AiRuntime
 public:
     using AiRuntime::AiRuntime;
 
-    void hello() override { emit helloFinished(true, QJsonObject{{QStringLiteral("protocol"), 1}}); }
+    quint64 hello() override
+    {
+        const quint64 request = ++m_nextHelloRequest;
+        emit helloFinished(request, true, QJsonObject{{QStringLiteral("protocol"), 1}});
+        return request;
+    }
     quint64 probe(const QString &, Capability) override { return 0; }
     quint64 load(const QString &modelPath, Capability, int) override
     {
@@ -104,6 +109,7 @@ public:
 private:
     QString m_loadedModel;
     quint64 m_nextLoadId = 0;
+    quint64 m_nextHelloRequest = 0;
     QList<QPair<quint64, QString>> pendingLoads;
 };
 
@@ -117,6 +123,21 @@ public:
     }
 
     AiFakeRuntime runtime;
+    int calls = 0;
+};
+
+class AiOwnedFakeFactory : public AiRuntimeFactory
+{
+public:
+    ~AiOwnedFakeFactory() override { delete runtime; }
+
+    AiRuntime *runtimeFor(const QString &, const QString &) override
+    {
+        ++calls;
+        return runtime;
+    }
+
+    AiFakeRuntime *runtime = new AiFakeRuntime;
     int calls = 0;
 };
 
@@ -203,6 +224,7 @@ private Q_SLOTS:
     void queuedWorkSurvivesRuntimeReplacement();
     void queuedWorkSurvivesAFactoryReplacement();
     void lateTerminalFromAReplacedRuntimeIsDropped();
+    void destroyedRuntimeFailsItsJobs();
 };
 
 void AiJobManagerTest::initTestCase()
@@ -625,6 +647,39 @@ void AiJobManagerTest::lateTerminalFromAReplacedRuntimeIsDropped()
     QVERIFY(result.error == ErrorCode::None);
 
     firstRuntime.finish(first);
+}
+
+void AiJobManagerTest::destroyedRuntimeFailsItsJobs()
+{
+    AiOwnedFakeFactory factory;
+    AiJobManager manager(&factory, resolved);
+    manager.setCapabilityEnabled(Capability::Transcription, true);
+    QSignalSpy finished(&manager, &AiJobManager::jobFinished);
+
+    const quint64 running = manager.submit(makeRequest(
+        Capability::Transcription, QStringLiteral("!r:example.org"),
+        {QStringLiteral("$one")}));
+    const quint64 queued = manager.submit(makeRequest(
+        Capability::Transcription, QStringLiteral("!r:example.org"),
+        {QStringLiteral("$two")}));
+
+    QVERIFY(manager.isRunning(running));
+    QCOMPARE(manager.queuedCount(Capability::Transcription), 1);
+
+    delete factory.runtime;
+    factory.runtime = nullptr;
+
+    QCOMPARE(finished.count(), 2);
+    QSet<quint64> ids;
+    for (int i = 0; i < finished.count(); ++i) {
+        const JobResult result = finished.at(i).at(0).value<JobResult>();
+        QVERIFY(result.error == ErrorCode::RuntimeCrashed);
+        ids.insert(result.jobId);
+    }
+    QVERIFY(ids.contains(running));
+    QVERIFY(ids.contains(queued));
+    QCOMPARE(manager.queuedCount(Capability::Transcription), 0);
+    QVERIFY(!manager.isRunning(running));
 }
 
 QTEST_GUILESS_MAIN(AiJobManagerTest)

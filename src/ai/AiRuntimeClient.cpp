@@ -279,22 +279,22 @@ void AiRuntimeClient::flushOutbox()
     m_outbox.clear();
 }
 
-void AiRuntimeClient::hello()
+quint64 AiRuntimeClient::hello()
 {
+    const quint64 id = m_nextRequestId++;
     if (m_executablePath.isEmpty()) {
-        emit helloFinished(false, {});
-        return;
+        emit helloFinished(id, false, {});
+        return id;
     }
     if (m_helloValid) {
-        emit helloFinished(true, m_hello);
+        emit helloFinished(id, true, m_hello);
         touchIdle();
-        return;
+        return id;
     }
 
     const bool defer = shouldDefer();
     if (!defer)
         startIfNeeded();
-    const quint64 id = m_nextRequestId++;
     m_requests.insert(id, {RequestKind::Hello, Capability::Transcription,
                            defer ? m_generation + 1 : m_generation});
     QJsonObject header;
@@ -302,6 +302,7 @@ void AiRuntimeClient::hello()
     header.insert(QStringLiteral("protocol"), 1);
     header.insert(QStringLiteral("re"), QJsonValue(double(id)));
     sendFrame(header);
+    return id;
 }
 
 quint64 AiRuntimeClient::probe(const QString &modelPath, Capability capability)
@@ -357,6 +358,15 @@ void AiRuntimeClient::run(quint64 jobId, const JobRequest &request)
 {
     if (m_jobs.contains(jobId))
         return;
+    if (!m_jobs.isEmpty()) {
+        JobResult result;
+        result.jobId = jobId;
+        result.error = ErrorCode::Busy;
+        result.capability = request.capability;
+        result.source = request.source;
+        emit jobFinished(result);
+        return;
+    }
 
     if (m_executablePath.isEmpty()) {
         JobResult result;
@@ -541,23 +551,28 @@ void AiRuntimeClient::onStandardError()
 
 void AiRuntimeClient::onReadyRead()
 {
+    readFrames(m_generation);
+}
+
+void AiRuntimeClient::readFrames(int generation)
+{
     m_reader.feed(m_process.readAllStandardOutput());
     if (m_reader.failed()) {
         m_process.kill();
         return;
     }
     while (auto frame = m_reader.next())
-        handleFrame(*frame);
+        handleFrame(*frame, generation);
 }
 
-void AiRuntimeClient::handleFrame(const runtime::Frame &frame)
+void AiRuntimeClient::handleFrame(const runtime::Frame &frame, int generation)
 {
     const QJsonObject header = frame.header;
 
     if (header.contains(QStringLiteral("re"))) {
         const quint64 id = quint64(header.value(QStringLiteral("re")).toInteger());
         auto request = m_requests.find(id);
-        if (request == m_requests.end())
+        if (request == m_requests.end() || request->generation != generation)
             return;
         const RequestState state = request.value();
         m_requests.erase(request);
@@ -568,7 +583,7 @@ void AiRuntimeClient::handleFrame(const runtime::Frame &frame)
                 m_hello = header;
                 m_helloValid = true;
             }
-            emit helloFinished(ok, header);
+            emit helloFinished(id, ok, header);
         } else if (state.kind == RequestKind::Probe) {
             emit probeFinished(id, header.value(QStringLiteral("ok")).toBool(), header);
         } else {
@@ -589,7 +604,7 @@ void AiRuntimeClient::handleFrame(const runtime::Frame &frame)
 
     const quint64 jobId = quint64(header.value(QStringLiteral("job")).toInteger());
     auto it = m_jobs.find(jobId);
-    if (it == m_jobs.end())
+    if (it == m_jobs.end() || it->generation != generation)
         return;
 
     if (header.contains(QStringLiteral("fraction"))) {
@@ -665,6 +680,7 @@ void AiRuntimeClient::onProcessStopped()
     const int stoppedGeneration = m_generation;
     m_shuttingDown = false;
     stopIdle();
+    readFrames(stoppedGeneration);
     m_reader = runtime::FrameReader();
     m_outbox.clear();
     m_helloValid = false;
@@ -678,7 +694,7 @@ void AiRuntimeClient::onProcessStopped()
         const RequestState state = it.value();
         m_requests.erase(it);
         if (state.kind == RequestKind::Hello) {
-            emit helloFinished(false, {});
+            emit helloFinished(id, false, {});
         } else if (state.kind == RequestKind::Probe) {
             emit probeFinished(id, false, {});
         } else {
