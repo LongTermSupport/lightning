@@ -409,6 +409,44 @@ private Q_SLOTS:
         QTRY_VERIFY(repliesPopup(d) == nullptr);
     }
 
+    void keyboardActivatesARepliesRow()
+    {
+        AppController controller(AppController::MockBackend);
+        QVariantMap fixture = baseFixture(controller);
+        fixture.insert(QStringLiteral("repliesCount"), 1);
+        Delegate d;
+        QVERIFY(createDelegate(controller, fixture, d));
+        QVERIFY(settle());
+        QObject *stub = installTimelineStub(d);
+        QVERIFY(stub);
+        QQuickItem *chip = find(d, "messageRepliesChip");
+        QVERIFY(chip);
+        d.window->requestActivate();
+        chip->forceActiveFocus();
+        QVERIFY(QTest::qWaitFor([chip] { return chip->hasActiveFocus(); }, 2000));
+        QTest::keyClick(d.window.get(), Qt::Key_Return);
+        QTRY_VERIFY(repliesPopup(d) != nullptr);
+        QObject *popup = repliesPopup(d);
+        QTRY_VERIFY(popup->property("opened").toBool());
+
+        QQuickItem *row = nullptr;
+        for (int tries = 0; tries < 8 && !row; ++tries) {
+            if (auto *focus = qobject_cast<QQuickItem *>(
+                    d.window->activeFocusItem());
+                focus
+                && focus->objectName() == QStringLiteral("messageRepliesRow")) {
+                row = focus;
+                break;
+            }
+            QTest::keyClick(d.window.get(), Qt::Key_Tab);
+        }
+        QVERIFY2(row, "keyboard focus did not reach a replies row");
+        QTest::keyClick(d.window.get(), Qt::Key_Return);
+        QTRY_COMPARE(stub->property("navigatedEventId").toString(),
+                     QStringLiteral("$r1"));
+        QTRY_VERIFY(repliesPopup(d) == nullptr);
+    }
+
     void reusingARowClosesTheRepliesPopup()
     {
         AppController controller(AppController::MockBackend);

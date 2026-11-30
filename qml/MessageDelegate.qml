@@ -7938,14 +7938,32 @@ Item {
                         required property var modelData
                         width: ListView.view ? ListView.view.width : 0
                         implicitHeight: repliesPopupRowLayout.implicitHeight + 10
+                        activeFocusOnTab: true
                         function activate() {
                             root.navigateToReplyEvent(modelData.eventId)
+                        }
+                        Keys.onReturnPressed: (event) => {
+                            repliesPopupRow.activate(); event.accepted = true
+                        }
+                        Keys.onEnterPressed: (event) => {
+                            repliesPopupRow.activate(); event.accepted = true
+                        }
+                        Keys.onSpacePressed: (event) => {
+                            repliesPopupRow.activate(); event.accepted = true
                         }
                         Rectangle {
                             anchors.fill: parent
                             radius: AppTheme.radiusSm
                             color: repliesPopupRowHover.hovered
                                    ? AppTheme.hover : "transparent"
+                        }
+                        Rectangle {
+                            anchors.fill: parent
+                            visible: repliesPopupRow.activeFocus
+                            color: "transparent"
+                            radius: AppTheme.radiusSm
+                            border.width: 2
+                            border.color: AppTheme.focusRing
                         }
                         RowLayout {
                             id: repliesPopupRowLayout
