@@ -908,6 +908,40 @@ private Q_SLOTS:
         QVERIFY(!QFileInfo::exists(path));
     }
 
+    void unrelatedTerminalDoesNotSettleTheBundle()
+    {
+        FakeExportClient client;
+        client.hold = true;
+        RecoveryBundleExportController controller;
+        controller.setClient(&client);
+        controller.setAccountId(QStringLiteral("@alice:example.org"));
+
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        controller.setStagingRoot(root.path());
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("bundle.zip"));
+        const QString pass = QStringLiteral("correct horse battery staple");
+        QVERIFY(controller.start(QUrl::fromLocalFile(path), pass, pass,
+                                 QStringLiteral("selected"),
+                                 { QStringLiteral("!a:example.org") },
+                                 false, false));
+        QCOMPARE(stagingEntries(root.path()).size(), 1);
+        const quint64 mine = client.heldOp;
+        QVERIFY(mine != 0);
+        Q_EMIT client.roomKeyExportFinished(mine + 100, true, 3, QString());
+        QTest::qWait(20);
+        QCOMPARE(controller.state(), QStringLiteral("exporting"));
+        QCOMPARE(stagingEntries(root.path()).size(), 1);
+        QVERIFY(!QFileInfo::exists(path));
+
+        client.finishHeld(false, QStringLiteral("cancelled"));
+        QTRY_VERIFY(stagingEntries(root.path()).isEmpty());
+        QVERIFY(!QFileInfo::exists(path));
+    }
+
     void heldWriterPublishesOnlyAfterItsTerminal()
     {
         FakeExportClient client;
