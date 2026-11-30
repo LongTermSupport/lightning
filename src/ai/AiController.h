@@ -31,6 +31,8 @@ class SourcePreparer
 public:
     virtual ~SourcePreparer() = default;
     virtual bool accepts(const QString &roomId, const QString &eventId) const = 0;
+    // Pane-scoped requests only run preparers that consume the captured source.
+    virtual bool acceptsCapturedSource() const { return false; }
     virtual void prepare(const QString &roomId, const QString &eventId,
                          const QVariantMap &params,
                          std::function<void(std::optional<JobRequest>, ErrorCode)> done) = 0;
@@ -82,6 +84,10 @@ public:
     Q_INVOKABLE quint64 runForEventInPane(
         const QString &paneId, const QString &capability, const QString &roomId,
         const QString &eventId, const QVariantMap &params = {});
+    Q_INVOKABLE quint64 runForEventInView(
+        const QString &paneId, const QString &viewRootId,
+        const QString &capability, const QString &roomId,
+        const QString &eventId, const QVariantMap &params = {});
     Q_INVOKABLE QVariantMap result(const QString &eventId,
                                    const QString &capability) const;
     Q_INVOKABLE void cancel(quint64 jobId);
@@ -99,7 +105,8 @@ public:
                           std::unique_ptr<SourcePreparer> preparer);
 
     using SourceCapture = std::function<SourceScope(
-        const QString &paneId, const QString &roomId, const QString &eventId)>;
+        const QString &paneId, const QString &viewRootId,
+        const QString &roomId, const QString &eventId)>;
     using SourceIsCurrent = std::function<bool(const SourceScope &)>;
     void setSourceResolver(SourceCapture capture, SourceIsCurrent isCurrent);
     // Cancels requests whose originating pane is no longer the captured one.
@@ -147,9 +154,9 @@ private:
     std::optional<std::pair<EngineInfo, QString>> resolveSelection(Capability capability) const;
     bool hasEngineFor(Capability capability) const;
     QList<ModelInfo> installedFor(Capability capability) const;
-    quint64 startForEvent(const QString &paneId, const QString &capability,
-                          const QString &roomId, const QString &eventId,
-                          const QVariantMap &params,
+    quint64 startForEvent(const QString &paneId, const QString &viewRootId,
+                          const QString &capability, const QString &roomId,
+                          const QString &eventId, const QVariantMap &params,
                           const SourceScope *preset = nullptr);
     bool pendingMatches(const QString &key, quint64 pendingId) const;
     bool pendingQueued(const QString &key, quint64 pendingId) const;

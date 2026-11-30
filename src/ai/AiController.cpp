@@ -480,7 +480,8 @@ QString AiController::resultKey(const QString &eventId, const QString &capabilit
 quint64 AiController::runForEvent(const QString &capability, const QString &roomId,
                                   const QString &eventId, const QVariantMap &params)
 {
-    return startForEvent(QString(), capability, roomId, eventId, params);
+    return startForEvent(QString(), QString(), capability, roomId, eventId,
+                         params);
 }
 
 quint64 AiController::runForEventInPane(
@@ -489,10 +490,21 @@ quint64 AiController::runForEventInPane(
 {
     if (paneId.isEmpty())
         return 0;
-    return startForEvent(paneId, capability, roomId, eventId, params);
+    return startForEvent(paneId, QString(), capability, roomId, eventId, params);
+}
+
+quint64 AiController::runForEventInView(
+    const QString &paneId, const QString &viewRootId, const QString &capability,
+    const QString &roomId, const QString &eventId, const QVariantMap &params)
+{
+    if (paneId.isEmpty())
+        return 0;
+    return startForEvent(paneId, viewRootId, capability, roomId, eventId,
+                         params);
 }
 
 quint64 AiController::startForEvent(const QString &paneId,
+                                    const QString &viewRootId,
                                     const QString &capability,
                                     const QString &roomId,
                                     const QString &eventId,
@@ -506,6 +518,8 @@ quint64 AiController::startForEvent(const QString &paneId,
     if (preparer == m_preparers.constEnd() || !preparer.value()
         || !preparer.value()->accepts(roomId, eventId))
         return 0;
+    if (!paneId.isEmpty() && !preparer.value()->acceptsCapturedSource())
+        return 0;
 
     m_jobRequested = true;
     refreshRegistry();
@@ -514,8 +528,9 @@ quint64 AiController::startForEvent(const QString &paneId,
 
     const SourceScope scope = preset
         ? *preset
-        : (m_captureSource ? m_captureSource(paneId, roomId, eventId)
-                           : SourceScope{});
+        : (m_captureSource
+               ? m_captureSource(paneId, viewRootId, roomId, eventId)
+               : SourceScope{});
     if (!paneId.isEmpty() && !scope.isValid())
         return 0;
     const QString key = resultKey(eventId, capability);
@@ -813,7 +828,7 @@ void AiController::retry(const QString &eventId, const QString &capability)
         bump();
         return;
     }
-    startForEvent(scope.paneId, cap, room, eventId, params,
+    startForEvent(scope.paneId, scope.threadRootId, cap, room, eventId, params,
                   scope.isValid() ? &scope : nullptr);
 }
 

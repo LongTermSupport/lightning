@@ -1256,8 +1256,12 @@ private:
     void wireAiPane(ConversationPane *pane);
     ConversationPane *paneForAiEvent(const QString &roomId,
                                      const QString &eventId) const;
+    QString aiSourceKey(const QString &roomId, const QString &eventId) const;
+    QString aiFingerprintForModel(QObject *timelineModel,
+                                  const QString &eventId) const;
     bool masterMuteIsOn() const;
     void resetSessionNotificationState();
+    QHash<QString, QString> m_aiSourceContent;
     QSet<QString> m_memberHydratedRooms;
     QHash<QString, bool> m_bridgeReadRooms;
     BridgeLabelStore m_bridgeLabels;
