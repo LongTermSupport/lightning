@@ -375,6 +375,13 @@ impl RustClient {
         }))
     }
 
+    /// Call media keys are to-device events, so they use the captured policy
+    /// directly instead of a live setting the built client cannot follow.
+    pub(crate) fn call_key_recipient_strategy(&self)
+        -> matrix_sdk_base::crypto::CollectStrategy {
+        self.trust.room_key_recipient_strategy()
+    }
+
     fn op_thread_name(&self) -> Option<String> {
         self.bg.as_ref().map(|bg| labs::thread_name("op", &bg.profile.slot))
     }
@@ -11248,7 +11255,8 @@ async fn build_client_full(
     // `is_from_verified_device_or_allowed_type`) does not include
     // `io.element.call.encryption_keys`. With this on, call media keys from
     // non-cross-signed devices are refused while their room keys are accepted,
-    // making such calls one-way silent. That is correct (we never promote
+    // and `rtc::send_media_key` withholds our own call key from those devices
+    // too, making such calls one-way silent. That is correct (we never promote
     // trust), but any user-facing copy for this setting must say so. The
     // `m.room.encrypted` to-device counter in install_event_handlers is what
     // makes it observable.
