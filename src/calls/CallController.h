@@ -182,6 +182,12 @@ Q_SIGNALS:
 private:
     enum class Direction { None, Outbound, Inbound };
 
+    struct MembershipSnapshot {
+        bool valid = false;
+        int joinedCount = 0;
+        QSet<QString> joined;
+    };
+
     struct Session {
         QString roomId;
         QString callId;
@@ -290,11 +296,6 @@ private:
     QTimer m_lifetimeTimer;
     QTimer m_turnWaitTimer;
     QTimer m_membershipTimer;
-    struct MembershipSnapshot {
-        bool valid = false;
-        int joinedCount = 0;
-        QSet<QString> joined;
-    };
     struct PendingInvite {
         bool active = false;
         CallSignal signal;
