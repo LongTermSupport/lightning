@@ -1141,7 +1141,6 @@ pub unsafe extern "C" fn mx_rust_login(
         let token_task = Arc::clone(&bridge.token_task);
         let token_sink = bridge.token_sink();
         let events = Arc::clone(&bridge.events);
-        let timelines = Arc::clone(&bridge.timelines);
         let active_request = Arc::clone(&bridge.active_request);
         let active_sas = Arc::clone(&bridge.active_sas);
         let active_qr = Arc::clone(&bridge.active_qr);
@@ -1159,7 +1158,6 @@ pub unsafe extern "C" fn mx_rust_login(
                         install_event_handlers(
                             &client,
                             Arc::clone(&events),
-                            Arc::clone(&timelines),
                             Arc::clone(&active_request),
                             Arc::clone(&active_sas),
                             Arc::clone(&active_qr),
@@ -1277,7 +1275,6 @@ pub unsafe extern "C" fn mx_rust_restore_from_file(
         let store_path = bridge.store_path.clone();
         let client_slot = Arc::clone(&bridge.client);
         let events = Arc::clone(&bridge.events);
-        let timelines = Arc::clone(&bridge.timelines);
         let active_request = Arc::clone(&bridge.active_request);
         let active_sas = Arc::clone(&bridge.active_sas);
         let sync_notify = Arc::clone(&bridge.sync_notify);
@@ -1335,7 +1332,6 @@ pub unsafe extern "C" fn mx_rust_restore_from_file(
                         install_event_handlers(
                             &client,
                             Arc::clone(&events),
-                            Arc::clone(&timelines),
                             Arc::clone(&active_request),
                             Arc::clone(&active_sas),
                             Arc::clone(&active_qr),
@@ -1408,7 +1404,6 @@ pub unsafe extern "C" fn mx_rust_restore(
         let store_path = bridge.store_path.clone();
         let client_slot = Arc::clone(&bridge.client);
         let events = Arc::clone(&bridge.events);
-        let timelines = Arc::clone(&bridge.timelines);
         let active_request = Arc::clone(&bridge.active_request);
         let sync_notify = Arc::clone(&bridge.sync_notify);
         let active_sas = Arc::clone(&bridge.active_sas);
@@ -1445,7 +1440,6 @@ pub unsafe extern "C" fn mx_rust_restore(
                         install_event_handlers(
                             &client,
                             Arc::clone(&events),
-                            Arc::clone(&timelines),
                             Arc::clone(&active_request),
                             Arc::clone(&active_sas),
                             Arc::clone(&active_qr),
@@ -3661,6 +3655,33 @@ fn classify_verification_error(err: &matrix_sdk::Error) -> VerificationFailureCa
     }
 }
 
+fn classify_identity_lookup_error(
+    err: &matrix_sdk::encryption::CryptoStoreError,
+) -> VerificationFailureCategory {
+    match err {
+        matrix_sdk::encryption::CryptoStoreError::AccountUnset => {
+            VerificationFailureCategory::OwnIdentityMissing
+        }
+        matrix_sdk::encryption::CryptoStoreError::UnsupportedDatabaseVersion(..) => {
+            VerificationFailureCategory::Unsupported
+        }
+        _ => VerificationFailureCategory::Unknown,
+    }
+}
+
+fn classify_verification_request_error(
+    err: &matrix_sdk::encryption::identities::RequestVerificationError,
+) -> VerificationFailureCategory {
+    match err {
+        matrix_sdk::encryption::identities::RequestVerificationError::Sdk(inner) => {
+            classify_verification_error(inner)
+        }
+        matrix_sdk::encryption::identities::RequestVerificationError::RoomCreation(_) => {
+            VerificationFailureCategory::Unknown
+        }
+    }
+}
+
 fn classify_verification_cancel(
     cancelled_by_us: bool,
     code: &CancelCode,
@@ -4141,7 +4162,6 @@ async fn watch_pending_request(
     slot: Arc<Mutex<Option<VerificationRequest>>>,
     events: Arc<Mutex<VecDeque<String>>>,
     flow_id: String,
-    lifecycle: u64,
 ) {
     let poll = std::time::Duration::from_millis(VERIFICATION_POLL_MS);
     let deadline =
@@ -4150,9 +4170,11 @@ async fn watch_pending_request(
         tokio::time::sleep(poll).await;
         let (keep_watching, cancelled) = pending_request_step(&slot, &flow_id);
         if let Some(category) = cancelled {
-            enqueue(&events, verification_cancelled_event(
-                &flow_id, lifecycle, category,
-            ));
+            enqueue(&events, json!({
+                "type": "verification_cancelled",
+                "flow_id": flow_id,
+                "category": category.as_str(),
+            }));
         }
         if !keep_watching {
             return;
@@ -4704,7 +4726,7 @@ pub unsafe extern "C" fn mx_rust_start_own_verification(
                     }
                 },
                 Err(err) => {
-                    fail(classify_verification_error(&err));
+                    fail(classify_identity_lookup_error(&err));
                     return;
                 }
             };
@@ -4719,7 +4741,7 @@ pub unsafe extern "C" fn mx_rust_start_own_verification(
             {
                 Ok(r) => r,
                 Err(err) => {
-                    fail(classify_verification_error(&err));
+                    fail(classify_verification_request_error(&err));
                     return;
                 }
             };
@@ -12111,7 +12133,6 @@ fn install_ui_event_handlers(client: &Client, events: Arc<Mutex<VecDeque<String>
 fn install_event_handlers(
     client: &Client,
     events: Arc<Mutex<VecDeque<String>>>,
-    timelines: Arc<timeline::TimelineRegistry>,
     active_request: Arc<Mutex<Option<VerificationRequest>>>,
     active_sas: KeyedFlowSlot<SasVerification>,
     active_qr: KeyedFlowSlot<QrVerification>,
@@ -12163,7 +12184,6 @@ fn install_event_handlers(
     });
 
     let verif_events = Arc::clone(&events);
-    let verif_timelines = Arc::clone(&timelines);
     let verif_slot = Arc::clone(&active_request);
     let verif_sas_slot = Arc::clone(&active_sas);
     let verif_qr_slot = Arc::clone(&active_qr);
@@ -12175,12 +12195,10 @@ fn install_event_handlers(
     client.add_event_handler(
         move |ev: ToDeviceKeyVerificationRequestEvent, client: Client| {
             let events = Arc::clone(&verif_events);
-            let timelines = Arc::clone(&verif_timelines);
             let slot = Arc::clone(&verif_slot);
             let sas_slot = Arc::clone(&verif_sas_slot);
             let qr_slot = Arc::clone(&verif_qr_slot);
             async move {
-                let life = timelines.lifecycle();
                 let flow_id = ev.content.transaction_id.to_string();
                 let Some(request) = client
                     .encryption()
@@ -12198,7 +12216,6 @@ fn install_event_handlers(
                         json!({
                             "type": "verification_request_received",
                             "flow_id": request.flow_id().to_string(),
-                            "lifecycle": life,
                             "other_user_id": request.other_user_id().to_string(),
                             "other_device_id": other_device_id,
                             "other_device_name": other_device_name,
@@ -12219,7 +12236,6 @@ fn install_event_handlers(
                     json!({
                         "type": "verification_request_received",
                         "flow_id": request.flow_id().to_string(),
-                        "lifecycle": life,
                         "other_user_id": request.other_user_id().to_string(),
                         "other_device_id": other_device_id,
                         "other_device_name": other_device_name,
@@ -12232,7 +12248,7 @@ fn install_event_handlers(
                     *g = Some(request);
                 }
                 tokio::spawn(watch_pending_request(
-                    Arc::clone(&slot), Arc::clone(&events), watched_flow, life,
+                    Arc::clone(&slot), Arc::clone(&events), watched_flow,
                 ));
             }
         },
@@ -12240,27 +12256,24 @@ fn install_event_handlers(
 
     if background {
         let cancel_events = Arc::clone(&events);
-        let cancel_timelines = Arc::clone(&timelines);
         client.add_event_handler(
             move |ev: matrix_sdk::ruma::events::key::verification::cancel::ToDeviceKeyVerificationCancelEvent| {
                 let events = Arc::clone(&cancel_events);
-                let timelines = Arc::clone(&cancel_timelines);
                 async move {
                     if bgsession::for_queue(&events).is_none() {
                         return;
                     }
-                    let mut event = verification_cancelled_event(
-                        &ev.content.transaction_id.to_string(),
-                        timelines.lifecycle(),
-                        classify_verification_cancel(false, &ev.content.code),
+                    enqueue(
+                        &events,
+                        json!({
+                            "type": "verification_cancelled",
+                            "flow_id": ev.content.transaction_id.to_string(),
+                            "other_user_id": ev.sender.to_string(),
+                            "category": classify_verification_cancel(
+                                false, &ev.content.code,
+                            ).as_str(),
+                        }),
                     );
-                    if let Some(object) = event.as_object_mut() {
-                        object.insert(
-                            "other_user_id".to_owned(),
-                            json!(ev.sender.to_string()),
-                        );
-                    }
-                    enqueue(&events, event);
                 }
             },
         );
