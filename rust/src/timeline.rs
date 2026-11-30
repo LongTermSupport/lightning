@@ -301,6 +301,8 @@ fn send_lane_key(room_id: &str, thread_root_id: &str) -> String {
     format!("{room_id}\u{1f}{thread_root_id}")
 }
 
+const UNSTABLE_POLL_START_TYPE: &str = "org.matrix.msc3381.poll.start";
+
 /// Media sources captured while serializing timeline items, for the media
 /// bridge. `MediaSource::Encrypted` embeds content keys, so these stay in
 /// this Rust-side map and never cross the FFI. Keyed by event id (or SDK
@@ -1692,7 +1694,11 @@ impl TimelineRegistry {
             let registry = Arc::clone(self);
             let events = Arc::clone(&self.events);
             let lane = send_lane_key(&room_id, "");
-            let event_type = content.event_type().to_string();
+            let event_type = if report_transaction {
+                UNSTABLE_POLL_START_TYPE.to_owned()
+            } else {
+                String::new()
+            };
             let wants_transaction = report_transaction && op_id != 0;
             self.spawn_ordered(runtime, lane, async move {
                 let watcher = if wants_transaction {
@@ -1734,13 +1740,21 @@ impl TimelineRegistry {
         let registry = Arc::clone(self);
         let open_thread = self.thread_timeline_for(&room_id, &thread_root_id);
         let lane = send_lane_key(&room_id, &thread_root_id);
-        let event_type = content.event_type().to_string();
+        let event_type = if report_transaction {
+            UNSTABLE_POLL_START_TYPE.to_owned()
+        } else {
+            String::new()
+        };
         let wants_transaction = report_transaction && op_id != 0;
         self.spawn_ordered(runtime, lane, async move {
             let watcher = bounded(watch_thread_send(&client, &room_id))
                 .await
                 .flatten();
-            let txn_watcher = watcher.clone();
+            let txn_watcher = if wants_transaction {
+                bounded(watch_thread_send(&client, &room_id)).await.flatten()
+            } else {
+                None
+            };
             let sent = if let Some((timeline, _gen, _lc)) = open_thread {
                 unwedge_send_queue(&timeline);
                 timeline.send(content).await.is_ok()
@@ -10134,7 +10148,7 @@ mod gallery_tests {
         AnySyncTimelineEvent,
     };
     use matrix_sdk::ruma::room_version_rules::RoomVersionRules;
-    use serde_json::{json, Value};
+    use serde_json::Value;
 
     const MXC_A: &str = "mxc://sable.example/aaaaaaaaaaaaaaaaaaaa";
     const MXC_B: &str = "mxc://sable.example/bbbbbbbbbbbbbbbbbbbb";
@@ -10650,7 +10664,7 @@ mod thread_utd_tests {
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use matrix_sdk_base::RequestedRequiredStates;
     use matrix_sdk_ui::timeline::{TimelineBuilder, TimelineFocus};
-    use serde_json::{json, Value};
+    use serde_json::Value;
     use std::collections::{HashMap, VecDeque};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -11173,7 +11187,7 @@ mod poll_queue_tests {
     use matrix_sdk::ruma::serde::Raw;
     use matrix_sdk::test_utils::mocks::{MatrixMockServer, RoomRelationsResponseTemplate};
     use matrix_sdk_ui::timeline::TimelineBuilder;
-    use serde_json::Value;
+    use serde_json::{json, Value};
     use std::collections::{HashMap, VecDeque};
     use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex};
@@ -11433,7 +11447,7 @@ mod hidden_event_tests {
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use matrix_sdk_base::RequestedRequiredStates;
     use matrix_sdk_ui::timeline::{Timeline, TimelineBuilder, TimelineFocus};
-    use serde_json::{json, Value};
+    use serde_json::Value;
     use std::collections::{HashMap, VecDeque};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
