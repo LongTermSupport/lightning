@@ -6,6 +6,7 @@
 
 #include <QElapsedTimer>
 #include <QHash>
+#include <QList>
 #include <QJsonObject>
 #include <QObject>
 #include <QSet>
@@ -25,6 +26,9 @@ class BackgroundSessionHost : public QObject
     Q_OBJECT
 public:
     static constexpr int kMaxEventsPerPass = 64;
+    // Mirrors Rust's MAX_PENDING_UTDS: beyond this many newer pending UTDs,
+    // the oldest can no longer be re-emitted for decryption.
+    static constexpr int kMaxPendingDecryptionUtds = 2048;
 
     struct Deps {
         RustBridgeApi *api = nullptr;
@@ -104,6 +108,9 @@ private:
     void handleQueued(const QString &raw);
     void handleTimelineEvent(const QJsonObject &event, bool decrypted);
     void rememberForwardedUtd(const QString &eventId);
+    void rememberPendingDecryption(const QString &eventId);
+    void forgetPendingDecryption(const QString &eventId);
+    bool isPendingDecryption(const QString &eventId) const;
     void feedInbox(const TimelineEvent &event, const NotificationManager::Context &context,
                    bool isDecryption);
     NotificationManager::Context contextFor(const QString &roomId, const QJsonObject &bg,
@@ -155,6 +162,8 @@ private:
     int m_notifyEvents = 0;
     int m_lateDecryptedEvents = 0;
     QHash<QString, qint64> m_forwardedUtds;
+    QSet<QString> m_pendingDecryption;
+    QList<QString> m_pendingDecryptionOrder;
     QSet<QString> m_verificationCards;
 };
 

@@ -106,15 +106,22 @@ bool UnifiedInboxModel::add(quint64 epoch, const Entry &entry, const QString &re
     if (entry.roomId.isEmpty() || entry.eventId.isEmpty()
         || !accepts(entry.accountUserId, epoch))
         return false;
-    // A redacted or already-dropped event cannot come back as a decryption,
-    // even after the host's bounded UTD cache has forgotten it.
-    if (isDecryption
-        && (wasInvalidated(entry.accountUserId, entry.eventId)
+    // A redacted or already-dropped event cannot come back as a decryption.
+    // A pending placeholder suppression survives unrelated redaction churn
+    // until this decryption consumes it.
+    if (isDecryption) {
+        const bool blocked =
+            wasPending(entry.accountUserId, entry.eventId)
+            || wasInvalidated(entry.accountUserId, entry.eventId)
             || wasEvicted(entry.accountUserId, entry.eventId)
             || (!replaces.isEmpty()
-                && (wasInvalidated(entry.accountUserId, replaces)
-                    || wasEvicted(entry.accountUserId, replaces)))))
-        return false;
+                && (wasPending(entry.accountUserId, replaces)
+                    || wasInvalidated(entry.accountUserId, replaces)
+                    || wasEvicted(entry.accountUserId, replaces)));
+        forgetPending(entry.accountUserId, entry.eventId);
+        if (blocked)
+            return false;
+    }
     for (int i = 0; !replaces.isEmpty() && i < m_entries.size(); ++i) {
         Entry &old = m_entries[i];
         if (old.accountUserId != entry.accountUserId || old.eventId != replaces)
@@ -152,8 +159,10 @@ bool UnifiedInboxModel::add(quint64 epoch, const Entry &entry, const QString &re
     if (m_entries.size() > kMaxEntries) {
         const int last = int(m_entries.size()) - 1;
         const Entry evicted = m_entries.at(last);
-        rememberEvicted(evicted.accountUserId, evicted.eventId);
-        rememberEvicted(evicted.accountUserId, evicted.editId);
+        if (evicted.undecryptable)
+            rememberPending(evicted.accountUserId, evicted.eventId);
+        else
+            rememberEvicted(evicted.accountUserId, evicted.eventId);
         beginRemoveRows(QModelIndex(), last, last);
         m_entries.removeLast();
         endRemoveRows();
@@ -206,6 +215,7 @@ void UnifiedInboxModel::dropAccount(const QString &uid)
     // A re-admitted account starts a new host epoch with no invalidation memory.
     m_invalidated.remove(uid);
     m_evicted.remove(uid);
+    m_pending.remove(uid);
 }
 
 void UnifiedInboxModel::dropRoom(const QString &uid, const QString &roomId)
@@ -213,8 +223,10 @@ void UnifiedInboxModel::dropRoom(const QString &uid, const QString &roomId)
     dropWhere(
         [&](const Entry &e) { return e.accountUserId == uid && e.roomId == roomId; },
         [this, &uid](const Entry &e) {
-            rememberInvalidated(uid, e.eventId);
-            rememberInvalidated(uid, e.editId);
+            if (e.undecryptable)
+                rememberPending(uid, e.eventId);
+            else
+                rememberInvalidated(uid, e.eventId);
         });
 }
 
@@ -227,19 +239,21 @@ void UnifiedInboxModel::dropRoomPlaceholder(const QString &uid, const QString &r
 }
 
 void UnifiedInboxModel::dropEvent(const QString &uid, const QString &eventId,
-                                  bool invalidateEvenIfAbsent)
+                                  bool invalidateEvenIfAbsent, bool pendingDecryption)
 {
-    if (invalidateEvenIfAbsent)
+    if (pendingDecryption)
+        rememberPending(uid, eventId);
+    else if (invalidateEvenIfAbsent)
         rememberInvalidated(uid, eventId);
     dropWhere(
         [&](const Entry &e) {
             return e.accountUserId == uid && (e.eventId == eventId || e.editId == eventId);
         },
-        [this, &uid, invalidateEvenIfAbsent](const Entry &e) {
-            if (invalidateEvenIfAbsent)
-                return;
-            rememberInvalidated(uid, e.eventId);
-            rememberInvalidated(uid, e.editId);
+        [this, &uid](const Entry &e) {
+            if (e.undecryptable)
+                rememberPending(uid, e.eventId);
+            else
+                rememberInvalidated(uid, e.eventId);
         });
 }
 
@@ -250,8 +264,10 @@ void UnifiedInboxModel::dropBacklogOutside(const QString &uid, const QSet<QStrin
             return e.backlog && e.accountUserId == uid && !unreadRooms.contains(e.roomId);
         },
         [this, &uid](const Entry &e) {
-            rememberInvalidated(uid, e.eventId);
-            rememberInvalidated(uid, e.editId);
+            if (e.undecryptable)
+                rememberPending(uid, e.eventId);
+            else
+                rememberInvalidated(uid, e.eventId);
         });
 }
 
