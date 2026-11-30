@@ -2,6 +2,7 @@
 
 #include "ai/AiController.h"
 #include "ai/AiEngineRegistry.h"
+#include "ai/AiPreparers.h"
 #include "ai/AiRuntimeClient.h"
 #include "ai/AiSettings.h"
 #include "ai/AiTypes.h"
@@ -30,6 +31,7 @@
 
 #include <memory>
 #include <optional>
+#include <utility>
 
 using namespace labstest;
 using lightning::ai::AiController;
@@ -149,6 +151,45 @@ public:
 private:
     QList<Pending> m_pending;
 };
+
+#ifdef LIGHTNING_AI_SOURCE_SCOPED_PREPARERS
+class SourceCapturingPreparer final : public SourcePreparer
+{
+public:
+    explicit SourceCapturingPreparer(lightning::ai::PreparerContext context)
+        : m_context(std::move(context))
+    {
+    }
+
+    bool accepts(const QString &roomId, const QString &eventId) const override
+    {
+        return !roomId.isEmpty() && !eventId.isEmpty();
+    }
+
+    void prepare(const QString &, const QString &, const QVariantMap &,
+                 std::function<void(std::optional<JobRequest>, ErrorCode)>) override
+    {
+    }
+
+    void prepareForSource(
+        const lightning::ai::SourceScope &source, const QString &,
+        const QString &eventId, const QVariantMap &,
+        std::function<void(std::optional<JobRequest>, ErrorCode)>) override
+    {
+        m_source = source;
+        m_model = m_context.modelForSource
+            ? m_context.modelForSource(source, eventId) : nullptr;
+    }
+
+    const lightning::ai::SourceScope &source() const { return m_source; }
+    TimelineModel *resolvedModel() const { return m_model; }
+
+private:
+    lightning::ai::PreparerContext m_context;
+    lightning::ai::SourceScope m_source;
+    TimelineModel *m_model = nullptr;
+};
+#endif
 
 class ImmediatePreparer final : public SourcePreparer
 {
@@ -635,6 +676,181 @@ private Q_SLOTS:
             Q_ARG(QVariantMap, params)));
         QTest::qWait(100);
         QCOMPARE(aiState(ai, eventId), QStringLiteral("none"));
+    }
+
+    void retryKeepsTheCapturedPaneAcrossFocusChanges()
+    {
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        app.setCurrentRoomId(kRoomA);
+        ConversationPane *first = app.focusedPane();
+        QVERIFY(first);
+        app.workspaces()->openInNewPane(kRoomB);
+        QTRY_COMPARE_WITH_TIMEOUT(app.panes()->rowCount(), 2, 3000);
+        ConversationPane *second = app.focusedPane();
+        QVERIFY(second && second != first);
+        QCOMPARE(second->roomId(), kRoomB);
+        app.panes()->focusPane(first->paneId());
+        QCOMPARE(app.focusedPane(), first);
+
+        auto *ai = aiForApp(app);
+        QVERIFY(ai);
+        ai->registerPreparer(Capability::Transcription,
+                             std::make_unique<ImmediatePreparer>());
+        QTRY_COMPARE_WITH_TIMEOUT(ai->availability(QStringLiteral("transcription")),
+                                  QStringLiteral("ready"), 10000);
+
+        const QString eventId = QStringLiteral("$retry-pane");
+        ai->runForEvent(QStringLiteral("transcription"), kRoomA, eventId,
+                        { { QStringLiteral("mock"), QStringLiteral("slow") } });
+        QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("done"),
+                                  15000);
+
+        app.panes()->focusPane(second->paneId());
+        QCOMPARE(app.focusedPane(), second);
+        ai->retry(eventId, QStringLiteral("transcription"));
+        QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("running"),
+                                  15000);
+
+        app.panes()->setPaneTarget(second->paneId(), kRoomC, QString());
+        QTest::qWait(300);
+        QCOMPARE(aiState(ai, eventId), QStringLiteral("running"));
+
+        app.panes()->setPaneTarget(first->paneId(), kRoomB, QString());
+        QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("none"),
+                                  3000);
+        QTest::qWait(1500);
+        QCOMPARE(aiState(ai, eventId), QStringLiteral("none"));
+        QVERIFY(!aiResult(ai, eventId).contains(QStringLiteral("text")));
+    }
+
+    void replacementInvalidatesTheOldEventAndLateCompletion()
+    {
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        app.setCurrentRoomId(kRoomA);
+        auto *ai = aiForApp(app);
+        QVERIFY(ai);
+        ai->registerPreparer(Capability::Transcription,
+                             std::make_unique<ImmediatePreparer>());
+        QTRY_COMPARE_WITH_TIMEOUT(ai->availability(QStringLiteral("transcription")),
+                                  QStringLiteral("ready"), 10000);
+        auto *mock = app.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+
+        const QString eventId = QStringLiteral("$replaced-old");
+        ai->runForEvent(QStringLiteral("transcription"), kRoomA, eventId,
+                        { { QStringLiteral("mock"), QStringLiteral("slow") } });
+        QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("running"),
+                                  15000);
+
+        TimelineEvent replacement;
+        replacement.roomId = kRoomA;
+        replacement.eventId = QStringLiteral("$replaced-new");
+        Q_EMIT mock->eventReplaced(kRoomA, eventId, replacement);
+        QCOMPARE(aiState(ai, eventId), QStringLiteral("none"));
+
+        QTest::qWait(1500);
+        QCOMPARE(aiState(ai, eventId), QStringLiteral("none"));
+        QVERIFY(!aiResult(ai, eventId).contains(QStringLiteral("text")));
+    }
+
+    void paneScopedActionKeepsTheCapturedModelWhenFocusIsElsewhere()
+    {
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        app.setCurrentRoomId(kRoomA);
+        auto *mock = app.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QStringList roots = threadRoots(mock, kRoomA);
+        QVERIFY(!roots.isEmpty());
+
+        ConversationPane *first = app.focusedPane();
+        QVERIFY(first);
+        app.workspaces()->openInNewPane(kRoomA, roots.first());
+        QTRY_COMPARE_WITH_TIMEOUT(app.panes()->rowCount(), 2, 3000);
+        ConversationPane *second = app.focusedPane();
+        QVERIFY(second && second != first);
+        QCOMPARE(second->roomId(), kRoomA);
+
+        auto *ai = aiForApp(app);
+        QVERIFY(ai);
+        ai->registerPreparer(Capability::Transcription,
+                             std::make_unique<ImmediatePreparer>());
+        QTRY_COMPARE_WITH_TIMEOUT(ai->availability(QStringLiteral("transcription")),
+                                  QStringLiteral("ready"), 10000);
+
+        const QString eventId = QStringLiteral("$captured-model");
+        const QVariantMap params{ { QStringLiteral("mock"), QStringLiteral("slow") } };
+        QVERIFY(QMetaObject::invokeMethod(
+            &app, "runLocalAiForModel",
+            Q_ARG(QString, QStringLiteral("transcription")),
+            Q_ARG(QObject *, first->timeline()),
+            Q_ARG(QString, eventId), Q_ARG(QVariantMap, params)));
+        QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("running"),
+                                  15000);
+
+        app.panes()->setPaneTarget(second->paneId(), kRoomB, QString());
+        QTest::qWait(300);
+        QCOMPARE(aiState(ai, eventId), QStringLiteral("running"));
+
+        app.panes()->setPaneTarget(first->paneId(), kRoomC, QString());
+        QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("none"),
+                                  3000);
+        QTest::qWait(1500);
+        QCOMPARE(aiState(ai, eventId), QStringLiteral("none"));
+        QVERIFY(!aiResult(ai, eventId).contains(QStringLiteral("text")));
+    }
+
+    void preparerResolvesTheCapturedModelWhileFocusIsElsewhere()
+    {
+#ifdef LIGHTNING_AI_SOURCE_SCOPED_PREPARERS
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        app.setCurrentRoomId(kRoomA);
+        auto *mock = app.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QStringList roots = threadRoots(mock, kRoomA);
+        QVERIFY(!roots.isEmpty());
+
+        ConversationPane *first = app.focusedPane();
+        QVERIFY(first);
+        app.workspaces()->openInNewPane(kRoomA, roots.first());
+        QTRY_COMPARE_WITH_TIMEOUT(app.panes()->rowCount(), 2, 3000);
+        ConversationPane *second = app.focusedPane();
+        QVERIFY(second && second != first);
+        QCOMPARE(second->roomId(), kRoomA);
+
+        QString eventId;
+        for (int row = 0; row < first->timeline()->rowCount() && eventId.isEmpty();
+             ++row) {
+            eventId = first->timeline()
+                          ->index(row, 0)
+                          .data(TimelineModel::EventIdRole)
+                          .toString();
+        }
+        QVERIFY(!eventId.isEmpty());
+
+        const PaneSourceRef ref = app.panes()->captureSource(first->paneId());
+        lightning::ai::SourceScope scope;
+        scope.accountId = ref.accountUserId;
+        scope.accountGeneration = ref.generation;
+        scope.paneId = ref.paneId;
+        scope.roomId = ref.roomId;
+        scope.threadRootId = ref.threadRootId;
+        scope.composerGeneration = ref.composerGeneration;
+
+        lightning::ai::PreparerContext context;
+        context.modelForSource =
+            [&app](const lightning::ai::SourceScope &source,
+                   const QString &id) { return app.aiModelForSource(source, id); };
+        SourceCapturingPreparer preparer(context);
+        preparer.prepareForSource(scope, kRoomA, eventId, {}, {});
+        QCOMPARE(preparer.resolvedModel(), first->timeline());
+        QCOMPARE(app.focusedPane(), second);
+#else
+        QSKIP("captured-source preparer API is not on this tree");
+#endif
     }
 
     void retargetingThePaneDuringPreparationDropsTheRequest()

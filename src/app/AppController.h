@@ -148,6 +148,7 @@ class MatrixClient;
 
 namespace lightning::ai {
 class AiController;
+struct SourceScope;
 }
 class MprisServer;
 class NotificationManager;
@@ -755,6 +756,8 @@ public:
         return m_voiceRecorder.get();
     }
     QObject *ai();
+    TimelineModel *aiModelForSource(const lightning::ai::SourceScope &source,
+                                    const QString &eventId) const;
     QString voiceOwner() const { return m_voiceOwner; }
     Q_INVOKABLE bool startVoiceRecording(const QString &owner);
     Q_INVOKABLE bool voiceRecordingBusy() const;

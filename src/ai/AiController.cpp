@@ -496,7 +496,8 @@ quint64 AiController::startForEvent(const QString &paneId,
                                     const QString &capability,
                                     const QString &roomId,
                                     const QString &eventId,
-                                    const QVariantMap &params)
+                                    const QVariantMap &params,
+                                    const SourceScope *preset)
 {
     const auto cap = capabilityFromId(capability);
     if (!cap || roomId.isEmpty() || eventId.isEmpty())
@@ -511,8 +512,10 @@ quint64 AiController::startForEvent(const QString &paneId,
     if (availabilityFor(*cap) != QLatin1String("ready"))
         return 0;
 
-    const SourceScope scope = m_captureSource
-        ? m_captureSource(paneId, roomId, eventId) : SourceScope{};
+    const SourceScope scope = preset
+        ? *preset
+        : (m_captureSource ? m_captureSource(paneId, roomId, eventId)
+                           : SourceScope{});
     if (!paneId.isEmpty() && !scope.isValid())
         return 0;
     const QString key = resultKey(eventId, capability);
@@ -799,8 +802,19 @@ void AiController::retry(const QString &eventId, const QString &capability)
     const QString room = it->roomId;
     const QString cap = it->capability;
     const QVariantMap params = it->params;
-    m_pending.remove(key);
-    runForEvent(cap, room, eventId, params);
+    const SourceScope scope = it->scope;
+    const quint64 previousJob = it->jobId;
+    if (previousJob != 0)
+        m_jobSlots.remove(previousJob);
+    m_pending.erase(it);
+    if (previousJob != 0)
+        m_jobs->cancel(previousJob);
+    if (scope.isValid() && sourceStale(scope)) {
+        bump();
+        return;
+    }
+    startForEvent(scope.paneId, cap, room, eventId, params,
+                  scope.isValid() ? &scope : nullptr);
 }
 
 quint64 AiController::submit(JobRequest request)

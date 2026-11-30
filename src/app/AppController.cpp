@@ -4375,6 +4375,24 @@ SpaceChannelModel *AppController::spaceChannels() const
 { return m_spaceChannels.get(); }
 QuickSwitcherModel *AppController::quickSwitcher() const
 { return m_quickSwitcher.get(); }
+TimelineModel *AppController::aiModelForSource(
+    const lightning::ai::SourceScope &source, const QString &eventId) const
+{
+    if (!m_panes)
+        return nullptr;
+    ConversationPane *pane = m_panes->paneForId(source.paneId);
+    if (!pane || pane->roomId() != source.roomId)
+        return nullptr;
+    ThreadController *thread = pane->thread();
+    if (!source.threadRootId.isEmpty() && thread && thread->active()
+        && thread->rootEventId() == source.threadRootId
+        && !thread->model()->messageDetails(eventId).isEmpty())
+        return thread->model();
+    if (!pane->timeline()->messageDetails(eventId).isEmpty())
+        return pane->timeline();
+    return nullptr;
+}
+
 void AppController::runLocalAiForModel(const QString &capability,
                                         QObject *timelineModel,
                                         const QString &eventId,
@@ -4434,19 +4452,7 @@ QObject *AppController::ai()
         context.modelForSource = [this](const lightning::ai::SourceScope &scope,
                                         const QString &eventId)
             -> TimelineModel * {
-            if (!m_panes)
-                return nullptr;
-            ConversationPane *pane = m_panes->paneForId(scope.paneId);
-            if (!pane || pane->roomId() != scope.roomId)
-                return nullptr;
-            ThreadController *thread = pane->thread();
-            if (!scope.threadRootId.isEmpty() && thread && thread->active()
-                && thread->rootEventId() == scope.threadRootId
-                && !thread->model()->messageDetails(eventId).isEmpty())
-                return thread->model();
-            if (!pane->timeline()->messageDetails(eventId).isEmpty())
-                return pane->timeline();
-            return nullptr;
+            return aiModelForSource(scope, eventId);
         };
         lightning::ai::registerAvailablePreparers(*m_ai, context);
 
@@ -4512,10 +4518,10 @@ QObject *AppController::ai()
                             m_ai->invalidateSource(roomId, eventId, false);
                     });
             connect(m_client.get(), &MatrixClient::eventReplaced, m_ai.get(),
-                    [this](const QString &roomId, const QString &,
-                           const TimelineEvent &newEvent) {
+                    [this](const QString &roomId, const QString &oldEventId,
+                           const TimelineEvent &) {
                         if (m_ai)
-                            m_ai->invalidateSource(roomId, newEvent.eventId, false);
+                            m_ai->invalidateSource(roomId, oldEventId, false);
                     });
         }
         if (m_roomInfo) {

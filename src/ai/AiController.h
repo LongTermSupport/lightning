@@ -24,6 +24,8 @@ class AiRuntimeFactory;
 class AiSettings;
 class ProcessRuntimeFactory;
 
+#define LIGHTNING_AI_SOURCE_SCOPED_PREPARERS 1
+
 class SourcePreparer
 {
 public:
@@ -147,7 +149,8 @@ private:
     QList<ModelInfo> installedFor(Capability capability) const;
     quint64 startForEvent(const QString &paneId, const QString &capability,
                           const QString &roomId, const QString &eventId,
-                          const QVariantMap &params);
+                          const QVariantMap &params,
+                          const SourceScope *preset = nullptr);
     bool pendingMatches(const QString &key, quint64 pendingId) const;
     bool pendingQueued(const QString &key, quint64 pendingId) const;
     void submitRequest(const QString &key, quint64 pendingId, JobRequest request);
