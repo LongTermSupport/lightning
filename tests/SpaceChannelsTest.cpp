@@ -182,12 +182,6 @@ QString spaceColourVia(SettingsManager &settings, const QString &spaceId,
     return colour;
 }
 
-bool clearSpaceColourVia(SettingsManager &settings, const QString &spaceId)
-{
-    return QMetaObject::invokeMethod(&settings, "clearSpaceColour",
-                                     Q_ARG(QString, spaceId));
-}
-
 bool setSpaceColourAction(SpaceChannelModel &model, const QString &accountId,
                           const QString &spaceId, const QString &key)
 {
@@ -1168,15 +1162,23 @@ private Q_SLOTS:
                  QStringLiteral("accent"));
 
         f.settings.setActiveAccountUserId(QString());
-        QVERIFY(!setSpaceColourAction(f.model, account, QStringLiteral("!work:x"),
-                                      QStringLiteral("success")));
-        QVERIFY(!setSpaceColourAction(f.model, QString(), QStringLiteral("!work:x"),
-                                      QStringLiteral("success")));
-        f.settings.setSpaceColour(QStringLiteral("!work:x"),
-                                  QStringLiteral("success"));
+        QVERIFY(setSpaceColourVia(f.settings, QStringLiteral("!seed:x"),
+                                  QStringLiteral("success")));
+        QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!seed:x")),
+                 QString());
+        const QString newAccount = QStringLiteral("@new:example.org");
+        QVERIFY(f.settings.saveSession(QStringLiteral("https://example.org"),
+                                       newAccount, QStringLiteral("New"),
+                                       QStringLiteral("test-token-new")));
+        QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!seed:x")),
+                 QString());
+        QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!work:x")),
+                 QString());
         f.settings.setActiveAccountUserId(account);
         QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!work:x")),
                  QStringLiteral("accent"));
+        QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!seed:x")),
+                 QString());
 
         QVERIFY2(clearSpaceColourAction(f.model, account,
                                         QStringLiteral("!work:x")),
@@ -1199,11 +1201,22 @@ private Q_SLOTS:
                                QStringLiteral("test-token-b"));
         f.settings.setActiveAccountUserId(alice);
         f.client.currentUser = alice;
-        f.build(workspace());
+        const QList<RoomInfo> aliceRooms = workspace();
+        f.build(aliceRooms);
         f.selectSpace(QStringLiteral("!work:x"));
 
+        const QList<RoomInfo> bobRooms = {
+            space(QStringLiteral("!bob-space:x"), QStringLiteral("Bob Space"),
+                  { QStringLiteral("!bob-room:x") }),
+            room(QStringLiteral("!bob-room:x"), QStringLiteral("bob room")),
+        };
+
+        // Chooser opened under Alice, account switches to Bob before submit.
         f.settings.setActiveAccountUserId(bob);
         f.client.currentUser = bob;
+        f.client.roomList = bobRooms;
+        f.client.announce();
+        QCoreApplication::processEvents();
         QVERIFY(!setSpaceColourAction(f.model, alice,
                                       QStringLiteral("!work:x"),
                                       QStringLiteral("accent")));
@@ -1214,25 +1227,43 @@ private Q_SLOTS:
         QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!work:x")),
                  QString());
 
-        QVERIFY(setSpaceColourAction(f.model, bob, QStringLiteral("!work:x"),
+        // Bob cannot write a Space that exists only in Alice's workspace.
+        QVERIFY(!setSpaceColourAction(f.model, bob, QStringLiteral("!work:x"),
+                                      QStringLiteral("accent")));
+        QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!work:x")),
+                 QString());
+        QVERIFY(setSpaceColourAction(f.model, bob,
+                                     QStringLiteral("!bob-space:x"),
                                      QStringLiteral("success")));
+        QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!bob-space:x")),
+                 QStringLiteral("success"));
+
+        // Chooser opened under Bob, account switches to Alice before submit.
         f.settings.setActiveAccountUserId(alice);
         f.client.currentUser = alice;
-        QVERIFY(!setSpaceColourAction(f.model, bob, QStringLiteral("!work:x"),
+        f.client.roomList = aliceRooms;
+        f.client.announce();
+        QCoreApplication::processEvents();
+        QVERIFY(!setSpaceColourAction(f.model, bob,
+                                      QStringLiteral("!bob-space:x"),
                                       QStringLiteral("danger")));
         QVERIFY(!clearSpaceColourAction(f.model, bob,
-                                        QStringLiteral("!work:x")));
+                                        QStringLiteral("!bob-space:x")));
         f.settings.setActiveAccountUserId(bob);
-        QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!work:x")),
+        QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!bob-space:x")),
                  QStringLiteral("success"));
         f.settings.setActiveAccountUserId(alice);
-        QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!work:x")),
+        QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!bob-space:x")),
                  QString());
 
         f.settings.setActiveAccountUserId(bob);
         f.client.currentUser = bob;
-        QVERIFY(clearSpaceColourAction(f.model, bob, QStringLiteral("!work:x")));
-        QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!work:x")),
+        f.client.roomList = bobRooms;
+        f.client.announce();
+        QCoreApplication::processEvents();
+        QVERIFY(clearSpaceColourAction(f.model, bob,
+                                       QStringLiteral("!bob-space:x")));
+        QCOMPARE(spaceColourVia(f.settings, QStringLiteral("!bob-space:x")),
                  QString());
     }
 

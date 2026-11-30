@@ -595,11 +595,13 @@ void SpaceChannelModel::toggleCollapsed(const QString &headerId)
 bool SpaceChannelModel::spaceColourTargetIsCurrent(const QString &accountId,
                                                     const QString &spaceId) const
 {
-    return m_settings && m_client && m_spaces && !accountId.isEmpty()
-        && m_client->isLoggedIn() && m_client->currentUserId() == accountId
-        && m_settings->activeAccountUserId() == accountId
-        && SpaceManager::isRealSpaceId(spaceId)
-        && !m_spaces->spaceInfo(spaceId).isEmpty();
+    if (!m_settings || !m_client || !m_spaces || accountId.isEmpty()
+        || !m_client->isLoggedIn() || m_client->currentUserId() != accountId
+        || m_settings->activeAccountUserId() != accountId
+        || !SpaceManager::isRealSpaceId(spaceId))
+        return false;
+    const RoomInfo info = m_client->roomInfo(spaceId);
+    return info.isSpace && info.membership == RoomInfo::Joined;
 }
 
 bool SpaceChannelModel::setSpaceColour(const QString &accountId,
