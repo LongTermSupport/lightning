@@ -472,6 +472,22 @@ void RtcController::refreshFromServer(const QString &roomId)
     refresh(roomId);
 }
 
+qint64 RtcController::serverReadCooldownRemainingMs(
+    const QString &roomId) const
+{
+    const auto last = m_lastServerReadMs.constFind(roomId);
+    if (last == m_lastServerReadMs.cend())
+        return 0;
+    const int streak = m_serverReadStreak.value(roomId);
+    qint64 cooldown = m_serverReadCooldownMs;
+    for (int i = 0; i < streak && cooldown < m_serverReadCooldownMaxMs; ++i)
+        cooldown *= 2;
+    cooldown = qMin<qint64>(cooldown, m_serverReadCooldownMaxMs);
+    const qint64 elapsed =
+        QDateTime::currentMSecsSinceEpoch() - *last;
+    return elapsed < cooldown ? cooldown - elapsed : 0;
+}
+
 void RtcController::discover(const QString &roomId)
 {
     if (!supported())
