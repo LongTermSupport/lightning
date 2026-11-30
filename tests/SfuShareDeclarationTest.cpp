@@ -1176,8 +1176,8 @@ private slots:
 
         // The unresolved gap must not queue another reread.
         f.rtc.setServerReadCooldownMsForTest(0);
-        f.call.ingestParticipantsForTest(
-            {sfuRow(targetIdentity, QStringLiteral("PB_sub2"))});
+        f.call.ingestSubscriberParticipantsForTest(
+            1, {sfuRow(targetIdentity, QStringLiteral("PB_sub2"))});
         QCOMPARE(f.client.reads, readsBeforeAnswer + 1);
         QVERIFY2(subscriber->recvCryptorFor(QStringLiteral("PB_sub2"))
                      ->hasKey(0),
