@@ -6435,8 +6435,8 @@ Item {
         QCOMPARE(result.value(QStringLiteral("text")).toString(),
                  CallController::mediaFailureNotice(
                      QStringLiteral("media_connection"), false));
-        QCOMPARE(result.value(QStringLiteral("category")).toString(),
-                 QStringLiteral("media_connection"));
+        QCOMPARE(result.value(QStringLiteral("reason")).toInt(),
+                 int(CallController::EndReason::MediaFailed));
         app.settings()->setCallFormat(QStringLiteral("auto"));
     }
 

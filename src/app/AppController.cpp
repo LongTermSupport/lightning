@@ -1512,7 +1512,6 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                     || it->reason != CallController::EndReason::MediaFailed) {
                     return;
                 }
-                it->category = finiteCallCategory(category);
                 it->text = CallController::mediaFailureNotice(category,
                                                               wasActive);
                 notifyCallResultChanged();
