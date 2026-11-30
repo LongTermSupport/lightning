@@ -190,6 +190,211 @@ private Q_SLOTS:
                         "|| app.callDevices.preferredMicrophoneUnusable")));
     }
 
+    void onlyTheNewestCameraSwitchCanFinish()
+    {
+        CallDeviceController devices;
+        QSignalSpy changed(&devices,
+                           &CallDeviceController::cameraSwitchChanged);
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("idle"));
+
+        const quint64 gen = 41;
+        const quint64 a = devices.noteCameraSwitchStarted(
+            gen, QStringLiteral("camera-a"));
+        QVERIFY(a != 0);
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("switching"));
+        QVERIFY(devices.appliedCameraId().isEmpty());
+
+        QVERIFY(devices.noteCameraSwitchApplied(
+            a, gen, QStringLiteral("camera-a")));
+        QCOMPARE(changed.count(), 2);
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("active"));
+        QCOMPARE(devices.appliedCameraId(), QStringLiteral("camera-a"));
+
+        const quint64 b = devices.noteCameraSwitchStarted(
+            gen, QStringLiteral("camera-b"));
+        const quint64 c = devices.noteCameraSwitchStarted(
+            gen, QStringLiteral("camera-c"));
+        QVERIFY(b > a);
+        QVERIFY(c > b);
+        QCOMPARE(changed.count(), 4);
+
+        QVERIFY(!devices.noteCameraSwitchFailed(
+            c, gen + 1, QStringLiteral("busy")));
+        QVERIFY(!devices.noteCameraSwitchApplied(
+            b, gen, QStringLiteral("camera-b")));
+        QCOMPARE(changed.count(), 4);
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("switching"));
+        QVERIFY(devices.appliedCameraId().isEmpty());
+
+        QVERIFY(devices.noteCameraSwitchApplied(
+            c, gen, QStringLiteral("camera-c")));
+        QCOMPARE(changed.count(), 5);
+        QCOMPARE(devices.appliedCameraId(), QStringLiteral("camera-c"));
+
+        QVERIFY(!devices.noteCameraSwitchApplied(
+            a, gen, QStringLiteral("camera-a")));
+        QCOMPARE(changed.count(), 5);
+        QCOMPARE(devices.appliedCameraId(), QStringLiteral("camera-c"));
+    }
+
+    void aDeniedCameraSwitchSaysTheCameraIsOff()
+    {
+        CallDeviceController devices;
+        QSignalSpy changed(&devices,
+                           &CallDeviceController::cameraSwitchChanged);
+        const quint64 gen = 3;
+        const quint64 serial = devices.noteCameraSwitchStarted(
+            gen, QStringLiteral("camera-b"));
+        QVERIFY(devices.noteCameraSwitchFailed(
+            serial, gen, QStringLiteral("denied")));
+        QCOMPARE(changed.count(), 2);
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("failed"));
+        QCOMPARE(devices.cameraSwitchFailure(), QStringLiteral("denied"));
+        QVERIFY(devices.appliedCameraId().isEmpty());
+        const QString text = devices.cameraSwitchFailureText();
+        QVERIFY2(text.contains(QStringLiteral("denied"), Qt::CaseInsensitive),
+                 qPrintable(text));
+        QVERIFY2(text.contains(QStringLiteral("off"), Qt::CaseInsensitive),
+                 qPrintable(text));
+
+        QVERIFY(!devices.noteCameraSwitchFailed(
+            serial, gen, QStringLiteral("busy")));
+        QCOMPARE(devices.cameraSwitchFailure(), QStringLiteral("denied"));
+        QCOMPARE(changed.count(), 2);
+    }
+
+    void aCameraFailureCategoryIsKept_data()
+    {
+        QTest::addColumn<QString>("category");
+        QTest::newRow("denied") << QStringLiteral("denied");
+        QTest::newRow("busy") << QStringLiteral("busy");
+        QTest::newRow("timeout") << QStringLiteral("timeout");
+        QTest::newRow("start_failed") << QStringLiteral("start_failed");
+    }
+    void aCameraFailureCategoryIsKept()
+    {
+        QFETCH(QString, category);
+        CallDeviceController devices;
+        const quint64 gen = 8;
+        const quint64 serial = devices.noteCameraSwitchStarted(
+            gen, QStringLiteral("camera-b"));
+        QVERIFY(devices.noteCameraSwitchFailed(serial, gen, category));
+        QCOMPARE(devices.cameraSwitchFailure(), category);
+        QVERIFY(!devices.cameraSwitchFailureText().isEmpty());
+    }
+
+    void anUnpluggedCameraIsNotReplacedByAnother()
+    {
+        CallDeviceController devices;
+        const quint64 gen = 9;
+        const quint64 b = devices.noteCameraSwitchStarted(
+            gen, QStringLiteral("/dev/video-b"));
+        QVERIFY(devices.noteCameraSwitchFailed(
+            b, gen, QStringLiteral("unplugged")));
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("failed"));
+        QCOMPARE(devices.cameraSwitchFailure(),
+                 QStringLiteral("unplugged"));
+        QVERIFY(devices.appliedCameraId().isEmpty());
+        const QString text = devices.cameraSwitchFailureText();
+        QVERIFY2(text.contains(QStringLiteral("no longer connected")),
+                 qPrintable(text));
+
+        QVERIFY2(!devices.noteCameraSwitchApplied(
+                     b, gen, QStringLiteral("/dev/video-default")),
+                 "a failed pick was completed with another camera");
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("failed"));
+        QVERIFY(devices.appliedCameraId().isEmpty());
+
+        const quint64 systemDefault =
+            devices.noteCameraSwitchStarted(gen, QString());
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("switching"));
+        QVERIFY(devices.noteCameraSwitchApplied(systemDefault, gen,
+                                                QString()));
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("active"));
+        QVERIFY(devices.appliedCameraId().isEmpty());
+        QVERIFY(devices.cameraSwitchFailure().isEmpty());
+        QVERIFY(devices.cameraSwitchFailureText().isEmpty());
+    }
+
+    void aStaleCameraFailureIsNormalised()
+    {
+        CallDeviceController devices;
+        const quint64 gen = 10;
+        const quint64 serial = devices.noteCameraSwitchStarted(
+            gen, QStringLiteral("/dev/video-b"));
+        QVERIFY(devices.noteCameraSwitchFailed(
+            serial, gen, QStringLiteral("something_new")));
+        QCOMPARE(devices.cameraSwitchFailure(),
+                 QStringLiteral("start_failed"));
+
+        const quint64 defaultSerial =
+            devices.noteCameraSwitchStarted(gen, QString());
+        QVERIFY(devices.noteCameraSwitchFailed(
+            defaultSerial, gen, QStringLiteral("unplugged")));
+        QCOMPARE(devices.cameraSwitchFailure(),
+                 QStringLiteral("start_failed"));
+    }
+
+    void aCallEndInvalidatesAPendingCameraSwitch()
+    {
+        CallDeviceController devices;
+        QSignalSpy changed(&devices,
+                           &CallDeviceController::cameraSwitchChanged);
+        const quint64 gen = 15;
+        const quint64 pending = devices.noteCameraSwitchStarted(
+            gen, QStringLiteral("camera-b"));
+        QCOMPARE(changed.count(), 1);
+        devices.noteCameraCallEnded(gen);
+        QCOMPARE(changed.count(), 2);
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("idle"));
+        QVERIFY(devices.appliedCameraId().isEmpty());
+        QVERIFY(devices.cameraSwitchFailure().isEmpty());
+
+        QVERIFY(!devices.noteCameraSwitchApplied(
+            pending, gen, QStringLiteral("camera-b")));
+        QVERIFY(!devices.noteCameraSwitchFailed(
+            pending, gen, QStringLiteral("busy")));
+        QCOMPARE(changed.count(), 2);
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("idle"));
+
+        const quint64 next = devices.noteCameraSwitchStarted(
+            gen + 1, QStringLiteral("camera-c"));
+        devices.noteCameraCallEnded(gen);
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("switching"));
+        QVERIFY(devices.noteCameraSwitchApplied(
+            next, gen + 1, QStringLiteral("camera-c")));
+        QCOMPARE(devices.appliedCameraId(), QStringLiteral("camera-c"));
+
+        devices.noteCameraCallEnded(gen + 2);
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("idle"));
+        QVERIFY(!devices.noteCameraSwitchApplied(
+            next, gen + 2, QStringLiteral("camera-c")));
+        QVERIFY(devices.appliedCameraId().isEmpty());
+    }
+
+    void theDesktopChosenCameraSaysTheDesktopPicksIt()
+    {
+        const QByteArray old = qgetenv("FLATPAK_ID");
+        qputenv("FLATPAK_ID", "org.lightning.MatrixClient");
+        CallDeviceController devices;
+        const bool desktop = devices.camerasChosenByDesktop();
+        const quint64 serial = devices.noteCameraSwitchStarted(
+            1, QStringLiteral("camera-b"));
+        const bool failed = devices.noteCameraSwitchFailed(
+            serial, 1, QStringLiteral("denied"));
+        const QString text = devices.cameraSwitchFailureText();
+        if (old.isNull())
+            qunsetenv("FLATPAK_ID");
+        else
+            qputenv("FLATPAK_ID", old);
+
+        QVERIFY2(desktop, "the test environment did not look like a portal");
+        QVERIFY(failed);
+        QVERIFY2(text.contains(QStringLiteral("desktop"), Qt::CaseInsensitive),
+                 qPrintable(text));
+    }
+
 private:
     QTemporaryDir m_configHome;
 };
