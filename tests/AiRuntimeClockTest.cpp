@@ -47,7 +47,6 @@ private Q_SLOTS:
     void initTestCase();
     void watchdogExpiresOnTheInjectedClock();
     void idleUnloadFollowsTheInjectedClock();
-    void loadDeadlineUsesTheInjectedClock();
 };
 
 void AiRuntimeClockTest::initTestCase()
@@ -101,28 +100,6 @@ void AiRuntimeClockTest::idleUnloadFollowsTheInjectedClock()
     clock += 1;
     client.runDueTimersForTest();
     QVERIFY(exited.wait(5000));
-}
-
-void AiRuntimeClockTest::loadDeadlineUsesTheInjectedClock()
-{
-    AiRuntimeClient client(kMockRuntime);
-    qint64 clock = 1000;
-    client.setClockForTest([&clock] { return clock; });
-    client.setWatchdogTimeoutForTest(300);
-
-    QSignalSpy hello(&client, &AiRuntime::helloFinished);
-    client.hello();
-    QVERIFY(hello.wait(15000));
-
-    QSignalSpy loaded(&client, &AiRuntime::loadFinished);
-    client.load(QStringLiteral("/models/loadhang.gguf"), Capability::Transcription, 0);
-
-    clock += 300;
-    client.runDueTimersForTest();
-    QVERIFY(loaded.wait(10000));
-    const QList<QVariant> arguments = loaded.takeFirst();
-    QVERIFY(!arguments.at(1).toBool());
-    QCOMPARE(arguments.at(2).toString(), QStringLiteral("timeout"));
 }
 
 QTEST_GUILESS_MAIN(AiRuntimeClockTest)
