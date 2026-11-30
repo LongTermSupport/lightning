@@ -167,6 +167,7 @@ own verified membership for the room before it sends `request`.
 | Idle | restart | Process restart | No auto rejoin or unmute | Idle | n/a | restart.no-auto-rejoin |
 | Quiescing | request | Same tuple redelivered | No action, keep the fence | Quiescing | respond-same | idempotence.same-state-response |
 | Quiescing | request | Different tuple while one request is accepted | Send reject with the busy reason | Quiescing | respond-same | target.simultaneous |
+| Quiescing | quiescence | Measured receipt confirms no media frame remains publishable | Commit the source_epoch and the publishing fence before any ready send | Paused | n/a | fence.no-source-auto-resume |
 | Quiescing | ready | Source never accepts ready | Ignore | Quiescing | ignore | direction.authenticated-endpoints |
 | Quiescing | complete | Target sends complete before valid ready | Ignore, keep the fence | Quiescing | ignore | fence.no-target-publish-before-ready |
 | Quiescing | cancel | Matching authenticated cancel before ready | Release the fence and restore the prior local intent | Idle | ignore | cancel.source-each-state |
@@ -202,6 +203,7 @@ own verified membership for the room before it sends `request`.
 
 | State | Event | Guard | Action | Next state | On duplicate | PJ-HO-05 test |
 |---|---|---|---|---|---|---|
+| Idle | user-move | User picks a verified own-other-device candidate in the current call | Create a temporary muted membership with the publishing fence held | JoiningMuted | n/a | success.basic |
 | Idle | request | Target never accepts request | Ignore | Idle | ignore | direction.authenticated-endpoints |
 | Idle | ready | No pending operation | Ignore | Idle | ignore | reorder.generated-sequences |
 | Idle | complete | Target sends complete and never accepts it | Ignore | Idle | ignore | direction.authenticated-endpoints |
@@ -209,6 +211,7 @@ own verified membership for the room before it sends `request`.
 | Idle | reject | No pending operation | Ignore | Idle | ignore | reject.source-each-request |
 | Idle | trust-change | Any relevant device trust changes | Drop candidates, no operation | Idle | n/a | trust.revoked-pending |
 | Idle | restart | Process restart | No auto rejoin or unmute | Idle | n/a | restart.no-auto-rejoin |
+| JoiningMuted | request-sent | Membership and receive readiness verified, source still owner-cross-signed | Send request and start the monotonic 10 second deadline | WaitingForReady | n/a | success.basic |
 | JoiningMuted | request | Target never accepts request | Ignore | JoiningMuted | ignore | direction.authenticated-endpoints |
 | JoiningMuted | ready | No request has been sent | Ignore | JoiningMuted | ignore | fence.no-target-publish-before-ready |
 | JoiningMuted | complete | Target sends complete and never accepts it | Ignore | JoiningMuted | ignore | direction.authenticated-endpoints |
@@ -231,6 +234,7 @@ own verified membership for the room before it sends `request`.
 | WaitingForReady | partition | Transport lost after request | Hold the fence and keep the monotonic deadline | WaitingForReady | n/a | partition.target |
 | WaitingForReady | restart | Process restart | No auto rejoin or unmute | Idle | n/a | restart.no-auto-rejoin |
 | WaitingForReady | user-leave | User cancels while waiting | Leave the membership and stay muted | Failed | n/a | cancel.target-each-state |
+| Activating | publish-confirmed | Capture and publishing confirmed for the approved intent | Send complete | Active | n/a | success.basic |
 | Activating | request | Target never accepts request | Ignore | Activating | ignore | direction.authenticated-endpoints |
 | Activating | ready | Duplicate ready | Ignore, never activate twice | Activating | ignore | duplicate.every-message |
 | Activating | complete | Target sends complete and never accepts it | Ignore | Activating | ignore | direction.authenticated-endpoints |
