@@ -4876,8 +4876,6 @@ void AppController::applyRoomGlobals(const QString &roomId)
     Q_EMIT currentRoomIdChanged();
 }
 
-}
-
 void AppController::onFocusedPaneChanged()
 {
     ConversationPane *previous = m_lastFocusedPane;
