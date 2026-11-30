@@ -1,15 +1,11 @@
 
 #include "app/SettingsManager.h"
 
-#include <QElapsedTimer>
-#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
 #include <QScopeGuard>
-#include <QTcpServer>
-#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -52,77 +48,6 @@ private:
         return QJsonDocument::fromJson(bytes).object();
     }
 
-    class LoopbackHomeserver
-    {
-    public:
-        bool listen()
-        {
-            QObject::connect(&m_server, &QTcpServer::newConnection, &m_server,
-                             [this] {
-                while (QTcpSocket *socket = m_server.nextPendingConnection()) {
-                    QObject::connect(socket, &QTcpSocket::readyRead, socket,
-                                     [this, socket] { serve(socket); });
-                    QObject::connect(socket, &QTcpSocket::disconnected, socket,
-                                     &QObject::deleteLater);
-                }
-            });
-            return m_server.listen(QHostAddress::LocalHost, 0);
-        }
-
-        QString baseUrl() const
-        {
-            return QStringLiteral("http://127.0.0.1:%1")
-                .arg(m_server.serverPort());
-        }
-
-    private:
-        static void reply(QTcpSocket *socket, int code, const QByteArray &body)
-        {
-            socket->write("HTTP/1.1 " + QByteArray::number(code) + " X\r\n"
-                          "Content-Type: application/json\r\n"
-                          "Content-Length: " + QByteArray::number(body.size())
-                          + "\r\n\r\n" + body);
-        }
-
-        void serve(QTcpSocket *socket)
-        {
-            QByteArray &buffer = m_buffers[socket];
-            buffer += socket->readAll();
-            for (;;) {
-                const qsizetype headerEnd = buffer.indexOf("\r\n\r\n");
-                if (headerEnd < 0)
-                    return;
-                qsizetype length = 0;
-                const QList<QByteArray> lines =
-                    buffer.left(headerEnd).split('\n');
-                for (const QByteArray &raw : lines) {
-                    const QByteArray line = raw.trimmed().toLower();
-                    if (line.startsWith("content-length:"))
-                        length = line.mid(15).trimmed().toLongLong();
-                }
-                if (buffer.size() < headerEnd + 4 + length)
-                    return;
-                const QByteArray path = lines.value(0).trimmed()
-                                            .split(' ').value(1)
-                                            .split('?').value(0);
-                buffer.remove(0, headerEnd + 4 + length);
-                if (path == "/_matrix/client/versions") {
-                    reply(socket, 200,
-                          R"({"versions":["v1.1","v1.11"],"unstable_features":{}})");
-                } else if (path
-                           == "/_matrix/client/v3/account/whoami") {
-                    reply(socket, 200,
-                          R"({"user_id":"@probe:localhost","device_id":"PROBEDEVICE"})");
-                } else {
-                    reply(socket, 404,
-                          R"({"errcode":"M_UNRECOGNIZED","error":"not here"})");
-                }
-            }
-        }
-
-        QTcpServer m_server;
-        QHash<QTcpSocket *, QByteArray> m_buffers;
-    };
 #endif
 
 private slots:
@@ -680,96 +605,6 @@ private slots:
         QCOMPARE(outcomeArgs.at(3).toBool(), false);
         QCOMPARE(outcomeArgs.at(4).toString(),
                  QStringLiteral("unsupported_protocol"));
-        QCOMPARE(published.count(), 1);
-        QCOMPARE(published.takeFirst().at(0).toULongLong(), op);
-#endif
-    }
-
-    void anUnjoinedRoomIsRefusedOnceWithItsOperation()
-    {
-#ifndef ENABLE_RUST_SDK_BACKEND
-        QSKIP("needs the Rust backend");
-#else
-        QTemporaryDir store;
-        QVERIFY(store.isValid());
-        LoopbackHomeserver homeserver;
-        QVERIFY(homeserver.listen());
-
-        SettingsManager settings;
-        RustSdkMatrixClient client(&settings);
-        client.m_rustHandle = mx_rust_create(store.path().toUtf8().constData());
-        QVERIFY(client.m_rustHandle);
-        const auto cleanup = qScopeGuard([&] {
-            mx_rust_destroy(client.m_rustHandle);
-            client.m_rustHandle = nullptr;
-        });
-
-        const QByteArray hs = homeserver.baseUrl().toUtf8();
-        char *raw = mx_rust_restore(
-            client.m_rustHandle, hs.constData(), "@probe:localhost",
-            "PROBEDEVICE", "fake-access-token", "");
-        const QString started = raw ? QString::fromUtf8(raw) : QString();
-        if (raw)
-            mx_rust_free_cstring(raw);
-        QVERIFY2(started.isEmpty(), qPrintable(started));
-
-        QElapsedTimer timer;
-        timer.start();
-        bool restored = false;
-        QString failure;
-        while (!restored && timer.elapsed() < 15000) {
-            const QJsonObject event = takeRustEvent(client.m_rustHandle);
-            if (event.isEmpty()) {
-                QTest::qWait(20);
-                continue;
-            }
-            const QString type = event.value(QStringLiteral("type")).toString();
-            if (type == QLatin1String("login_ok"))
-                restored = true;
-            else if (type == QLatin1String("login_failed"))
-                failure = event.value(QStringLiteral("message")).toString();
-        }
-        QVERIFY2(restored, qPrintable(failure));
-
-        QSignalSpy outcome(&client, &MatrixClient::rtcMembershipPublishOutcome);
-        QSignalSpy published(&client, &MatrixClient::rtcMembershipPublished);
-        const quint64 op = client.rtcPublishMembership(
-            QStringLiteral("!unjoined:localhost"), QString(),
-            QStringLiteral("audio"), false, false, QString());
-        QVERIFY2(op != 0, "a known-session refusal must return its operation");
-        QCOMPARE(outcome.count(), 0);
-
-        QJsonObject refusal;
-        for (int i = 0; i < 64; ++i) {
-            const QJsonObject next = takeRustEvent(client.m_rustHandle);
-            if (next.isEmpty())
-                break;
-            if (next.value(QStringLiteral("type")).toString()
-                == QLatin1String("rtc_membership_published")) {
-                refusal = next;
-                break;
-            }
-        }
-        QVERIFY2(!refusal.isEmpty(), "the unjoined-room refusal was not queued");
-        QCOMPARE(static_cast<quint64>(
-                     refusal.value(QStringLiteral("op_id")).toDouble()),
-                 op);
-        QVERIFY(refusal.contains(QStringLiteral("lifecycle")));
-        QCOMPARE(refusal.value(QStringLiteral("ok")).toBool(), false);
-        QCOMPARE(refusal.value(QStringLiteral("category")).toString(),
-                 QStringLiteral("not_joined"));
-        QCOMPARE(refusal.value(QStringLiteral("indeterminate")).toBool(), false);
-
-        const quint64 lifecycle = static_cast<quint64>(
-            refusal.value(QStringLiteral("lifecycle")).toDouble());
-        client.handleRustEventForTest(refusal);
-        QCOMPARE(outcome.count(), 1);
-        const QList<QVariant> outcomeArgs = outcome.takeFirst();
-        QCOMPARE(outcomeArgs.at(0).toULongLong(), op);
-        QCOMPARE(outcomeArgs.at(1).toULongLong(), lifecycle);
-        QCOMPARE(outcomeArgs.at(2).toBool(), false);
-        QCOMPARE(outcomeArgs.at(3).toBool(), false);
-        QCOMPARE(outcomeArgs.at(4).toString(), QStringLiteral("not_joined"));
         QCOMPARE(published.count(), 1);
         QCOMPARE(published.takeFirst().at(0).toULongLong(), op);
 #endif

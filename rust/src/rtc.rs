@@ -6830,6 +6830,36 @@ mod tests {
         bridge
     }
 
+    #[tokio::test]
+    async fn a_membership_publish_to_an_unjoined_room_is_refused_with_its_op() {
+        let bridge = call_key_bridge(false).await;
+        let lifecycle = bridge.timelines.lifecycle();
+        publish_membership(
+            &bridge,
+            "!absent:localhost".to_owned(),
+            String::new(),
+            "audio".to_owned(),
+            false,
+            false,
+            "",
+            77,
+        )
+        .expect("a known-session refusal is queued, not returned");
+        let events = bridge.events.lock().unwrap();
+        let event = events
+            .iter()
+            .filter_map(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+            .find(|event| {
+                event["type"] == "rtc_membership_published"
+                    && event["op_id"] == json!(77)
+            })
+            .expect("the unjoined-room refusal");
+        assert_eq!(event["lifecycle"], json!(lifecycle));
+        assert_eq!(event["ok"], json!(false));
+        assert_eq!(event["category"], json!("not_joined"));
+        assert_eq!(event["indeterminate"], json!(false));
+    }
+
     async fn rtc_key_sent(bridge: &crate::RustClient) -> serde_json::Value {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
