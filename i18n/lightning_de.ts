@@ -13514,7 +13514,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
 <context>
     <name>MemberProfilePopover</name>
     <message>
-        <location filename="../qml/MemberProfilePopover.qml" line="+341"/>
+        <location filename="../qml/MemberProfilePopover.qml" line="+344"/>
         <source>Invited</source>
         <translation>Eingeladen</translation>
     </message>
@@ -13686,7 +13686,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+14"/>
         <source>Unmute notifications from this user</source>
         <translation type="unfinished"></translation>
     </message>
@@ -14600,14 +14600,14 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
     </message>
     <message>
         <location line="+19"/>
-        <location line="+615"/>
+        <location line="+616"/>
         <source>Sticker</source>
         <translation>Sticker</translation>
     </message>
     <message>
-        <location line="-614"/>
+        <location line="-615"/>
         <location line="+57"/>
-        <location line="+554"/>
+        <location line="+555"/>
         <location line="+4722"/>
         <location line="+1066"/>
         <location line="+93"/>
@@ -14615,19 +14615,19 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Video</translation>
     </message>
     <message>
-        <location line="-6490"/>
+        <location line="-6491"/>
         <source>Voice message</source>
         <translation>Sprachnachricht</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+609"/>
+        <location line="+610"/>
         <source>Audio</source>
         <translation>Audio</translation>
     </message>
     <message>
-        <location line="-607"/>
-        <location line="+605"/>
+        <location line="-608"/>
+        <location line="+606"/>
         <location line="+3921"/>
         <location line="+405"/>
         <location line="+772"/>
@@ -14635,17 +14635,17 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>GIF</translation>
     </message>
     <message>
-        <location line="-5703"/>
+        <location line="-5704"/>
         <location line="+53"/>
-        <location line="+551"/>
+        <location line="+552"/>
         <location line="+4523"/>
         <location line="+201"/>
         <source>Image</source>
         <translation>Bild</translation>
     </message>
     <message>
-        <location line="-5327"/>
-        <location line="+607"/>
+        <location line="-5328"/>
+        <location line="+608"/>
         <location line="+4825"/>
         <location line="+1270"/>
         <location line="+2"/>
@@ -14654,7 +14654,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Datei</translation>
     </message>
     <message>
-        <location line="-6732"/>
+        <location line="-6733"/>
         <source>Attachment</source>
         <translation>Anhang</translation>
     </message>
@@ -14664,7 +14664,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Link</translation>
     </message>
     <message>
-        <location line="+356"/>
+        <location line="+357"/>
         <source>Copied</source>
         <translation type="unfinished">Kopiert</translation>
     </message>
@@ -15960,7 +15960,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
 <context>
     <name>ModerationController</name>
     <message>
-        <location filename="../src/app/ModerationController.cpp" line="+522"/>
+        <location filename="../src/app/ModerationController.cpp" line="+629"/>
         <source>%1 is now ignored. You will no longer see their messages.</source>
         <translation>%1 wird jetzt ignoriert. Du siehst seine Nachrichten nicht mehr.</translation>
     </message>
@@ -15970,7 +15970,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>%1 wird nicht mehr ignoriert. Neue Nachrichten erscheinen wieder.</translation>
     </message>
     <message>
-        <location line="-508"/>
+        <location line="-614"/>
         <source>Spam</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15995,7 +15995,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+452"/>
+        <location line="+557"/>
         <source>Report sent to the administrators of your homeserver.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16005,7 +16005,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+139"/>
+        <location line="+160"/>
         <source>The server refused this action.</source>
         <translation>Der Server hat diese Aktion abgelehnt.</translation>
     </message>
@@ -19561,7 +19561,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+107"/>
+        <location line="+104"/>
         <source>Sending report…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -19636,7 +19636,12 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="+28"/>
+        <source>Report the message instead</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Waiting for the server…</source>
         <translation type="unfinished"></translation>
     </message>

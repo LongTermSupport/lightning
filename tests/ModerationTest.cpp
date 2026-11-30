@@ -698,6 +698,159 @@ private Q_SLOTS:
                  QStringLiteral("sent"));
     }
 
+    void aRedactedQuoteIsDroppedFromThePreviewAndTheRequest()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        ModerationController ctl;
+        ctl.setClient(&client);
+        bool redacted = false;
+        ctl.setEvidenceSource([&redacted](const QString &,
+                                          const QString &eventId) {
+            QList<ReportEvidenceItem> items;
+            ReportEvidenceItem reported;
+            reported.eventId = eventId;
+            reported.permalink = QStringLiteral("https://m/%1").arg(eventId);
+            reported.sender = kTroll;
+            reported.preview = QStringLiteral("Troll: bad words");
+            reported.text = QStringLiteral("bad words");
+            reported.encrypted = true;
+            items.append(reported);
+            ReportEvidenceItem extra;
+            extra.eventId = QStringLiteral("$ev2:mock.local");
+            extra.permalink = QStringLiteral("https://m/$ev2");
+            extra.sender = kTroll;
+            extra.preview = QStringLiteral("Troll: secret quote");
+            extra.encrypted = true;
+            extra.text = redacted ? QString() : QStringLiteral("secret quote");
+            extra.includable = !redacted;
+            extra.reason = redacted ? QStringLiteral("removed") : QString();
+            items.append(extra);
+            return items;
+        });
+
+        ctl.beginMessageReport(kRoom, kEvent);
+        ctl.setCategory(QStringLiteral("harassment"));
+        ctl.setEvidence({ QStringLiteral("$ev2:mock.local") });
+        ctl.setIncludeText(true);
+        QVERIFY(ctl.reportDraft().value(QStringLiteral("previewText")).toString()
+                    .contains(QStringLiteral("secret quote")));
+
+        redacted = true;
+        Q_EMIT client.eventRedacted(kRoom,
+                                    QStringLiteral("$ev2:mock.local"));
+        const QVariantMap refreshed = ctl.reportDraft();
+        QVERIFY2(!refreshed.value(QStringLiteral("previewText")).toString()
+                      .contains(QStringLiteral("secret quote")),
+                 "the stale quote survived the source redaction");
+        QVariantMap extra;
+        for (const QVariant &entry :
+             refreshed.value(QStringLiteral("evidence")).toList()) {
+            if (entry.toMap().value(QStringLiteral("eventId")).toString()
+                == QStringLiteral("$ev2:mock.local")) {
+                extra = entry.toMap();
+            }
+        }
+        QVERIFY(!extra.value(QStringLiteral("included")).toBool());
+
+        QSignalSpy finished(&ctl, &ModerationController::reportFinished);
+        ctl.submitReportDraft();
+        QVERIFY(finished.wait(kSignalTimeoutMs));
+        QCOMPARE(client.mockReportCallCount, 1);
+        const QString sent = client.mockReportReasons.at(0);
+        QVERIFY2(!sent.contains(QStringLiteral("secret quote")),
+                 "the one request still carried the redacted quote");
+        QVERIFY(sent.contains(QStringLiteral("bad words")));
+        QVERIFY(sent.contains(kEvent));
+    }
+
+    void changedEvidenceNeedsAFreshSend()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        ModerationController ctl;
+        ctl.setClient(&client);
+        bool redacted = false;
+        ctl.setEvidenceSource([&redacted](const QString &,
+                                          const QString &eventId) {
+            QList<ReportEvidenceItem> items;
+            ReportEvidenceItem reported;
+            reported.eventId = eventId;
+            reported.permalink = QStringLiteral("https://m/%1").arg(eventId);
+            reported.text = QStringLiteral("bad words");
+            items.append(reported);
+            ReportEvidenceItem extra;
+            extra.eventId = QStringLiteral("$ev2:mock.local");
+            extra.permalink = QStringLiteral("https://m/$ev2");
+            extra.text = redacted ? QString() : QStringLiteral("secret quote");
+            extra.includable = !redacted;
+            extra.reason = redacted ? QStringLiteral("removed") : QString();
+            items.append(extra);
+            return items;
+        });
+
+        ctl.beginMessageReport(kRoom, kEvent);
+        ctl.setCategory(QStringLiteral("spam"));
+        ctl.setEvidence({ QStringLiteral("$ev2:mock.local") });
+        ctl.setIncludeText(true);
+
+        redacted = true;
+        ctl.submitReportDraft();
+        QCOMPARE(client.mockReportCallCount, 0);
+        QVERIFY2(!ctl.reportDraft().value(QStringLiteral("previewText")).toString()
+                      .contains(QStringLiteral("secret quote")),
+                 "the preview kept the redacted quote after revalidation");
+
+        QSignalSpy finished(&ctl, &ModerationController::reportFinished);
+        ctl.submitReportDraft();
+        QVERIFY(finished.wait(kSignalTimeoutMs));
+        QCOMPARE(client.mockReportCallCount, 1);
+        QVERIFY2(!client.mockReportReasons.at(0)
+                      .contains(QStringLiteral("secret quote")),
+                 "a stale quote reached the retried request");
+    }
+
+    void unsupportedUserReportOffersTheMessageFallbackOnlyWithContext()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        ModerationController ctl;
+        ctl.setClient(&client);
+        client.mockReportFailCategory = QStringLiteral("unsupported");
+
+        ctl.beginUserReport(kTroll, kRoom, kEvent);
+        ctl.setCategory(QStringLiteral("harassment"));
+        QSignalSpy finished(&ctl, &ModerationController::reportFinished);
+        ctl.submitReportDraft();
+        QVERIFY(finished.wait(kSignalTimeoutMs));
+        QCOMPARE(ctl.reportDraft().value(QStringLiteral("state")).toString(),
+                 QStringLiteral("failed"));
+        QVERIFY(ctl.reportDraft()
+                    .value(QStringLiteral("canReportMessageInstead")).toBool());
+        QCOMPARE(client.mockReportCallCount, 1);
+
+        ctl.reportMessageInstead();
+        const QVariantMap fallback = ctl.reportDraft();
+        QCOMPARE(fallback.value(QStringLiteral("kind")).toString(),
+                 QStringLiteral("message"));
+        QCOMPARE(fallback.value(QStringLiteral("eventId")).toString(), kEvent);
+        QCOMPARE(fallback.value(QStringLiteral("state")).toString(),
+                 QStringLiteral("editing"));
+        QCOMPARE(client.mockReportCallCount, 1);
+
+        client.mockReportFailCategory = QStringLiteral("unsupported");
+        ctl.beginUserReport(kTroll, kRoom);
+        ctl.setCategory(QStringLiteral("spam"));
+        ctl.submitReportDraft();
+        QVERIFY(finished.wait(kSignalTimeoutMs));
+        QCOMPARE(ctl.reportDraft().value(QStringLiteral("state")).toString(),
+                 QStringLiteral("failed"));
+        QVERIFY2(!ctl.reportDraft()
+                      .value(QStringLiteral("canReportMessageInstead")).toBool(),
+                 "a report without a message context offered a fallback");
+        QCOMPARE(client.mockReportCallCount, 2);
+    }
+
     void draftIsClearedOnLogoutAndAccountChange()
     {
         MockMatrixClient client;

@@ -28,17 +28,12 @@ ReportEvidenceItem itemFromModel(TimelineModel *model, const QString &eventId)
     item.eventId = eventId;
     item.permalink = model->messagePermalink(eventId);
     item.sender = details.value(QStringLiteral("senderId")).toString();
-    const QString body = model->copyTextForEvent(eventId);
     const QString media =
         mediaPlaceholder(details.value(QStringLiteral("eventType")).toString());
-    item.text = body.isEmpty() ? media : body;
-    const QString senderName =
-        details.value(QStringLiteral("senderName")).toString();
-    item.preview = item.text.isEmpty()
-        ? (senderName.isEmpty() ? eventId : senderName)
-        : (senderName.isEmpty()
-               ? item.text
-               : QStringLiteral("%1: %2").arg(senderName, item.text));
+    // replyPreviewForEvent keeps spoilers masked even after the local view
+    // revealed them, and a media caption must never become report text.
+    const QString body = model->replyPreviewForEvent(eventId);
+    item.text = media.isEmpty() ? body : media;
     item.encrypted =
         details.value(QStringLiteral("encryption")).toString()
         == QLatin1String("Encrypted");
@@ -59,6 +54,16 @@ ReportEvidenceItem itemFromModel(TimelineModel *model, const QString &eventId)
     } else if (item.text.isEmpty()) {
         item.includable = false;
         item.reason = QStringLiteral("state");
+    }
+    const QString senderName =
+        details.value(QStringLiteral("senderName")).toString();
+    if (!item.includable) {
+        item.text.clear();
+        item.preview = senderName.isEmpty() ? eventId : senderName;
+    } else {
+        item.preview = senderName.isEmpty()
+            ? item.text
+            : QStringLiteral("%1: %2").arg(senderName, item.text);
     }
     return item;
 }

@@ -4554,6 +4554,8 @@ if(BUILD_TESTING)
         tests/ReportEvidenceTest.cpp
         src/app/ReportEvidence.h
         src/app/ReportEvidence.cpp
+        src/app/ReportComposer.h
+        src/app/ReportComposer.cpp
         src/models/TimelineModel.h
         src/models/TimelineModel.cpp
         src/profile/UserProfileResolver.h

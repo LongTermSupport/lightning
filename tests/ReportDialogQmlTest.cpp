@@ -346,6 +346,39 @@ private Q_SLOTS:
                  "an encrypted thread reply must warn that its text is readable");
     }
 
+    void unsupportedUserReportOffersAMessageFallbackWithoutSending()
+    {
+        auto *mock = m_app->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        mock->mockReportFailCategory = QStringLiteral("unsupported");
+        m_app->moderation()->beginUserReport(
+            QStringLiteral("@troll:mock.local"),
+            QStringLiteral("!room:mock.local"),
+            QStringLiteral("$event:mock.local"));
+        m_app->moderation()->setCategory(QStringLiteral("harassment"));
+        m_app->moderation()->submitReportDraft();
+        QTRY_COMPARE_WITH_TIMEOUT(
+            m_app->moderation()->reportDraft()
+                .value(QStringLiteral("state")).toString(),
+            QStringLiteral("failed"), 2000);
+        QCOMPARE(mock->mockReportCallCount, 1);
+
+        auto *button = findVisual(content(),
+                                  QStringLiteral("reportMessageInsteadButton"));
+        QVERIFY2(button, "the unsupported report has no message fallback");
+        QVERIFY(button->isVisible());
+        QMetaObject::invokeMethod(button, "clicked");
+        settle();
+        QCOMPARE(m_app->moderation()->reportDraft()
+                     .value(QStringLiteral("kind")).toString(),
+                 QStringLiteral("message"));
+        QCOMPARE(m_app->moderation()->reportDraft()
+                     .value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$event:mock.local"));
+        QCOMPARE(m_dialog->property("step").toInt(), 0);
+        QCOMPARE(mock->mockReportCallCount, 1);
+    }
+
     void theStateReasonIsNamed()
     {
         QVariant value;

@@ -53,15 +53,18 @@ public:
     Q_INVOKABLE void beginReport(const QString &roomId, const QString &eventId);
     Q_INVOKABLE void beginMessageReport(const QString &roomId,
                                         const QString &eventId);
-    Q_INVOKABLE void beginRoomReport(const QString &roomId);
+    Q_INVOKABLE void beginRoomReport(const QString &roomId,
+                                     const QString &eventId = QString());
     Q_INVOKABLE void beginUserReport(const QString &userId,
-                                     const QString &roomId = QString());
+                                     const QString &roomId = QString(),
+                                     const QString &eventId = QString());
     Q_INVOKABLE void setCategory(const QString &category);
     Q_INVOKABLE void setEvidence(const QStringList &extraEventIds);
     Q_INVOKABLE void setIncludeText(bool on);
     Q_INVOKABLE void setNote(const QString &note);
     Q_INVOKABLE void submitReportDraft();
     Q_INVOKABLE void submitReport(const QString &reason);
+    Q_INVOKABLE void reportMessageInstead();
     Q_INVOKABLE void cancelReport();
 
     /// Forget everything account-scoped without a sign-out. Needed by the
@@ -92,6 +95,7 @@ private Q_SLOTS:
                               const QString &category);
     void onInitialSyncDoneChanged();
     void onLoggedOut();
+    void onEventRedacted(const QString &roomId, const QString &eventId);
 
 private:
     struct Draft {
@@ -104,6 +108,9 @@ private:
         QString note;
         QString state;
         QString error;
+        QString failCategory;
+        QString fallbackRoomId;
+        QString fallbackEventId;
         bool includeText = false;
         bool encrypted = false;
         QList<ReportEvidenceItem> evidence;
@@ -121,6 +128,7 @@ private:
     void clearDraft();
     void submitDraft();
     void finishDraft(bool ok, const QString &category);
+    bool revalidateEvidence();
     QString composeCurrentReason() const;
     QList<ReportEvidenceItem> selectedEvidence() const;
 

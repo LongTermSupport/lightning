@@ -123,10 +123,7 @@ Dialog {
                 close()
         }
     }
-    onKindChanged: {
-        if (!messageKind && (step === 1 || step === 2))
-            step = 0
-    }
+    onKindChanged: step = 0
     onClosed: {
         if (root.state === "sending") {
             Qt.callLater(function() {
@@ -404,6 +401,16 @@ Dialog {
                 font.pixelSize: AppTheme.textBody
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
+            }
+            AppButton {
+                objectName: "reportMessageInsteadButton"
+                Layout.fillWidth: true
+                storm: true
+                kind: "primary"
+                visible: root.state === "failed" && root.active
+                         && root.draft.canReportMessageInstead === true
+                text: qsTr("Report the message instead")
+                onClicked: app.moderation.reportMessageInstead()
             }
             Label {
                 Layout.fillWidth: true

@@ -1,4 +1,5 @@
 #include "app/ReportEvidence.h"
+#include "app/ReportComposer.h"
 #include "matrix/MatrixClient.h"
 #include "matrix/TimelineEvent.h"
 #include "models/TimelineModel.h"
@@ -145,6 +146,97 @@ private Q_SLOTS:
             QStringLiteral("$gone:example.org")));
         QVERIFY(items.first().permalink.startsWith(
             QStringLiteral("https://matrix.to/#/")));
+    }
+
+    void aCaptionedImageIsReferencedByTypeOnly()
+    {
+        FakeClient client;
+        TimelineEvent media = textEvent(kReply, kRoom,
+                                        QStringLiteral("a lovely caption"));
+        media.type = TimelineEvent::Image;
+        media.mediaFilename = QStringLiteral("photo.png");
+        client.timelines.insert(kRoom, { media });
+        TimelineModel model;
+        model.setClient(&client);
+        model.setRoomId(kRoom);
+
+        const QList<ReportEvidenceItem> items =
+            report::collectEvidence({ &model }, kRoom, kReply);
+        QCOMPARE(items.size(), 1);
+        const ReportEvidenceItem &item = items.first();
+        QVERIFY(item.includable);
+        QCOMPARE(item.text, QStringLiteral("[image]"));
+        QVERIFY2(!item.preview.contains(QStringLiteral("a lovely caption")),
+                 "a media caption became report text");
+        QVERIFY(item.preview.contains(QStringLiteral("[image]")));
+
+        report::Evidence evidence;
+        evidence.permalink = item.permalink;
+        evidence.text = item.text;
+        evidence.reported = true;
+        const QString reason =
+            report::composeReason(QStringLiteral("spam"), QString(),
+                                  { evidence }, true);
+        QVERIFY2(!reason.contains(QStringLiteral("a lovely caption")),
+                 "a media caption reached the outgoing reason");
+        QVERIFY(reason.contains(QStringLiteral("[image]")));
+    }
+
+    void aRevealedSpoilerStaysMaskedInReports()
+    {
+        FakeClient client;
+        TimelineEvent spoil = textEvent(kReply, kRoom,
+                                        QStringLiteral("the twist"));
+        spoil.formattedBody = QStringLiteral(
+            "<span data-mx-spoiler>the twist</span>");
+        client.timelines.insert(kRoom, { spoil });
+        TimelineModel model;
+        model.setClient(&client);
+        model.setRoomId(kRoom);
+        model.toggleSpoilers(kReply);
+        QCOMPARE(model.copyTextForEvent(kReply), QStringLiteral("the twist"));
+
+        const QList<ReportEvidenceItem> items =
+            report::collectEvidence({ &model }, kRoom, kReply);
+        QCOMPARE(items.size(), 1);
+        const ReportEvidenceItem &item = items.first();
+        QVERIFY(item.includable);
+        QVERIFY2(!item.text.contains(QStringLiteral("the twist")),
+                 "a locally revealed spoiler leaked into report text");
+        QVERIFY2(!item.preview.contains(QStringLiteral("the twist")),
+                 "a locally revealed spoiler leaked into the preview");
+
+        report::Evidence evidence;
+        evidence.permalink = item.permalink;
+        evidence.text = item.text;
+        evidence.reported = true;
+        const QString reason =
+            report::composeReason(QStringLiteral("spam"), QString(),
+                                  { evidence }, true);
+        QVERIFY2(!reason.contains(QStringLiteral("the twist")),
+                 "a locally revealed spoiler reached the outgoing reason");
+    }
+
+    void anExcludedRowKeepsNoQuotableText()
+    {
+        FakeClient client;
+        TimelineEvent local = textEvent(kReply, kRoom,
+                                        QStringLiteral("unsent words"));
+        local.isLocalEcho = true;
+        local.status = TimelineEvent::Sending;
+        client.timelines.insert(kRoom, { local });
+        TimelineModel model;
+        model.setClient(&client);
+        model.setRoomId(kRoom);
+
+        const QList<ReportEvidenceItem> items =
+            report::collectEvidence({ &model }, kRoom, kReply);
+        QCOMPARE(items.size(), 1);
+        const ReportEvidenceItem &item = items.first();
+        QVERIFY(!item.includable);
+        QCOMPARE(item.reason, QStringLiteral("not_sent"));
+        QVERIFY2(item.text.isEmpty(),
+                 "an excluded row still carries quotable text");
     }
 };
 

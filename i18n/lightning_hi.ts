@@ -13514,7 +13514,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>MemberProfilePopover</name>
     <message>
-        <location filename="../qml/MemberProfilePopover.qml" line="+527"/>
+        <location filename="../qml/MemberProfilePopover.qml" line="+530"/>
         <source>Profile for %1</source>
         <translation>%1 की प्रोफ़ाइल</translation>
     </message>
@@ -13681,7 +13681,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+14"/>
         <source>Unmute notifications from this user</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13847,7 +13847,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>रद्द करें</translation>
     </message>
     <message>
-        <location line="-1371"/>
+        <location line="-1373"/>
         <source>Matrix ID copied</source>
         <translation>Matrix ID कॉपी हो गई</translation>
     </message>
@@ -14584,7 +14584,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>MessageDelegate</name>
     <message>
-        <location filename="../qml/MessageDelegate.qml" line="+1285"/>
+        <location filename="../qml/MessageDelegate.qml" line="+1286"/>
         <source>Today</source>
         <translation>आज</translation>
     </message>
@@ -14694,12 +14694,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>सुरक्षा सेटिंग्स</translation>
     </message>
     <message>
-        <location line="-2054"/>
+        <location line="-2055"/>
         <source>Link</source>
         <translation>लिंक</translation>
     </message>
     <message>
-        <location line="+1399"/>
+        <location line="+1400"/>
         <source>Open this thread</source>
         <translation>यह थ्रेड खोलें</translation>
     </message>
@@ -15218,7 +15218,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>संपादित करें</translation>
     </message>
     <message>
-        <location line="-3841"/>
+        <location line="-3842"/>
         <source>%1 B</source>
         <translation>%1 B</translation>
     </message>
@@ -15234,24 +15234,24 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+19"/>
-        <location line="+615"/>
+        <location line="+616"/>
         <source>Sticker</source>
         <translation>स्टिकर</translation>
     </message>
     <message>
-        <location line="-612"/>
+        <location line="-613"/>
         <source>Voice message</source>
         <translation>वॉइस संदेश</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+609"/>
+        <location line="+610"/>
         <source>Audio</source>
         <translation>ऑडियो</translation>
     </message>
     <message>
-        <location line="-607"/>
-        <location line="+605"/>
+        <location line="-608"/>
+        <location line="+606"/>
         <location line="+3921"/>
         <location line="+405"/>
         <location line="+772"/>
@@ -15259,21 +15259,21 @@ Signing out and signing in again is the only fix.</source>
         <translation>GIF</translation>
     </message>
     <message>
-        <location line="-5703"/>
+        <location line="-5704"/>
         <location line="+53"/>
-        <location line="+551"/>
+        <location line="+552"/>
         <location line="+4523"/>
         <location line="+201"/>
         <source>Image</source>
         <translation>तस्वीर</translation>
     </message>
     <message>
-        <location line="-5326"/>
+        <location line="-5327"/>
         <source>Attachment</source>
         <translation>अटैचमेंट</translation>
     </message>
     <message numerus="yes">
-        <location line="+588"/>
+        <location line="+589"/>
         <source>%n image(s)</source>
         <translation>
             <numerusform>%n तस्वीर</numerusform>
@@ -15592,9 +15592,9 @@ Signing out and signing in again is the only fix.</source>
         <translation>स्टिकर लोड नहीं हो सका — फिर कोशिश करने के लिए क्लिक करें</translation>
     </message>
     <message>
-        <location line="-6120"/>
+        <location line="-6121"/>
         <location line="+57"/>
-        <location line="+554"/>
+        <location line="+555"/>
         <location line="+4722"/>
         <location line="+1066"/>
         <location line="+93"/>
@@ -15608,8 +15608,8 @@ Signing out and signing in again is the only fix.</source>
         <translation>वीडियो</translation>
     </message>
     <message>
-        <location line="-6503"/>
-        <location line="+607"/>
+        <location line="-6504"/>
+        <location line="+608"/>
         <location line="+4825"/>
         <location line="+1270"/>
         <location line="+2"/>
@@ -15960,7 +15960,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>ModerationController</name>
     <message>
-        <location filename="../src/app/ModerationController.cpp" line="+522"/>
+        <location filename="../src/app/ModerationController.cpp" line="+629"/>
         <source>%1 is now ignored. You will no longer see their messages.</source>
         <translation>%1 को अब अनदेखा किया जा रहा है। आपको उनके संदेश दिखाई नहीं देंगे।</translation>
     </message>
@@ -15970,7 +15970,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>%1 को अब अनदेखा नहीं किया जा रहा। नए संदेश फिर से दिखेंगे।</translation>
     </message>
     <message>
-        <location line="-508"/>
+        <location line="-614"/>
         <source>Spam</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15995,7 +15995,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+452"/>
+        <location line="+557"/>
         <source>Report sent to the administrators of your homeserver.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16005,7 +16005,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+139"/>
+        <location line="+160"/>
         <source>The server refused this action.</source>
         <translation>सर्वर ने यह कार्रवाई अस्वीकार कर दी।</translation>
     </message>
@@ -19561,7 +19561,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+107"/>
+        <location line="+104"/>
         <source>Sending report…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -19636,7 +19636,12 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="+28"/>
+        <source>Report the message instead</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Waiting for the server…</source>
         <translation type="unfinished"></translation>
     </message>
