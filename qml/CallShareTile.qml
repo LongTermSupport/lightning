@@ -243,7 +243,7 @@ Item {
                 textFormat: Text.PlainText
                 text: root._presenterSummary
                 color: AppTheme.textPrimary
-                font.pixelSize: root.compact ? 10 : 11
+                font.pixelSize: AppTheme.scaled(root.compact ? 10 : 11)
                 font.weight: Font.Medium
                 elide: Text.ElideRight
                 maximumLineCount: 1

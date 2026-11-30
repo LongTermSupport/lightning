@@ -75,9 +75,9 @@ Rectangle {
     property string readerRoomId: ""
 
     function openReaderMode() {
-        if (!app.timeline || app.timeline.count === 0 || root.readerOpen)
+        if (!pane.timeline || pane.timeline.count === 0 || root.readerOpen)
             return
-        root.readerRoomId = app.currentRoomId
+        root.readerRoomId = pane.roomId
         timeline.saveRoomPosition()
         root.readerOpen = true
     }
@@ -159,7 +159,7 @@ Rectangle {
             var seq = app.shortcuts.sequenceFor("timeline.readerMode")
             return seq === "" ? [] : [seq]
         }
-        enabled: app.currentScreen === 1 && app.currentRoomId !== ""
+        enabled: app.currentScreen === 1 && pane.roomId !== ""
                  && !root.focusInOverlay
         onActivated: root.openReaderMode()
     }
@@ -186,14 +186,13 @@ Rectangle {
     property string selectionRoomId: ""
     property string pendingReturnSelection: ""
     property bool restoredSelectionOutline: false
-    // The room switch reloads the timeline before currentRoomIdChanged fires,
-    // so the leave snapshot is taken while the old model is still in place.
+    // Taken before the leave clears the selection, while the old rows are in place.
     function rememberSelectionOnScreen() {
         var id = root.keyboardSelectedEventId !== ""
                  ? root.keyboardSelectedEventId : root.resumeSelectedEventId
         if (id === "" || root.selectionRoomId === "")
             return
-        app.pagination.setSelectionOnScreen(root.selectionRoomId,
+        pane.pagination.setSelectionOnScreen(root.selectionRoomId,
             timeline.messageIntersectsViewport(
                 timeline.viewRowForStableId(id)))
     }
@@ -279,6 +278,8 @@ Rectangle {
     Connections {
         target: pane
         function onTargetChanged() {
+            // The pane announces its new room before its timeline reloads.
+            root.rememberSelectionOnScreen()
             root.selectionRoomId = ""
             root.restoredSelectionOutline = false
             root.keyboardSelectedEventId = ""
@@ -1032,7 +1033,7 @@ Rectangle {
     CallPreflightPanel {
         id: callPreflightPanel
         objectName: "callPreflightPanelHost"
-        roomId: app.currentRoomId
+        roomId: pane.roomId
     }
 
     JumpToDateDialog {
@@ -1717,7 +1718,7 @@ Rectangle {
                             iconName: "bookmark"
                             text: qsTr("Room knowledge…")
                             onTriggered: roomKnowledgeDialog.openForRoom(
-                                             app.currentRoomId)
+                                             pane.roomId)
                         }
                         AppMenuItem {
                             objectName: "overflowReaderMode"
@@ -7647,17 +7648,17 @@ Rectangle {
         anchors.fill: parent
         visible: root.readerOpen
         z: 500
-        timeline: app.timeline
-        roomId: app.currentRoomId
+        timeline: pane.timeline
+        roomId: pane.roomId
         roomName: root.currentRoom.name || ""
         onClosed: {
             const restoreRoom = root.readerRoomId
             root.readerOpen = false
-            if (restoreRoom !== "" && restoreRoom === app.currentRoomId)
-                app.pagination.restoreScrollAnchor(restoreRoom)
+            if (restoreRoom !== "" && restoreRoom === pane.roomId)
+                pane.pagination.restoreScrollAnchor(restoreRoom)
         }
         onSpoilerToggleRequested: (eventId) => {
-            app.timeline.toggleSpoilers(eventId)
+            pane.timeline.toggleSpoilers(eventId)
             readerPane.reload()
         }
         onLinkActivated: (url) => {

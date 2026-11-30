@@ -681,7 +681,7 @@ ColumnLayout {
                 font.pixelSize: AppTheme.textMeta
                 text: qsTr("%n entry(ies) were left out: they are not a "
                            + "device setting or would loosen privacy.",
-                           "", backup.profilePreview.unsupported.length)
+                           "", (backup.profilePreview.unsupported || []).length)
             }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
