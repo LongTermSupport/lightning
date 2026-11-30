@@ -126,90 +126,6 @@
 Q_LOGGING_CATEGORY(lcApp, "matrix.app")
 
 namespace {
-#ifdef ENABLE_RUST_SDK_BACKEND
-// Wraps the SDK importer so the controller sees one correlated operation even
-// though the Rust signals carry no op id. The private encrypted snapshot stays
-// here until the SDK reports that its blocking work actually finished.
-class RustPortableBackupImporter final : public PortableBackupKeyImporter
-{
-public:
-    explicit RustPortableBackupImporter(QObject *parent = nullptr)
-        : PortableBackupKeyImporter(parent)
-    {
-    }
-
-    void setClient(RustSdkMatrixClient *client)
-    {
-        if (m_client == client)
-            return;
-        if (m_client)
-            m_client->disconnect(this);
-        m_client = client;
-        if (!m_client)
-            return;
-        connect(m_client, &RustSdkMatrixClient::roomKeyImportStarted, this,
-                [this] { Q_EMIT started(m_op); });
-        connect(m_client, &RustSdkMatrixClient::roomKeyImportProgress, this,
-                [this](int imported, int total) {
-                    Q_EMIT progress(m_op, imported, total);
-                });
-        connect(m_client, &RustSdkMatrixClient::roomKeyImportDone, this,
-                [this](int imported, int total, int affectedRooms,
-                       const QStringList &roomIds) {
-                    const quint64 op = m_op;
-                    m_staging.reset();
-                    Q_EMIT finished(op, imported, total, affectedRooms, roomIds);
-                });
-        connect(m_client, &RustSdkMatrixClient::roomKeyImportFailed, this,
-                [this](const QString &category, const QString &message) {
-                    Q_UNUSED(message);
-                    const quint64 op = m_op;
-                    m_staging.reset();
-                    Q_EMIT failed(op, category);
-                });
-    }
-
-    bool canImport() const override
-    {
-        return m_client && m_client->isLoggedIn();
-    }
-
-    bool startImport(quint64 opId, const QByteArray &encryptedKeys,
-                     const QString &passphrase) override
-    {
-        if (!m_client || !m_client->isLoggedIn() || m_client->roomKeyImportActive())
-            return false;
-        if (!m_staging || !m_staging->isValid()) {
-            m_staging = std::make_unique<QTemporaryDir>(
-                QDir::tempPath()
-                + QStringLiteral("/lightning-recovery-restore-XXXXXX"));
-        }
-        if (!m_staging->isValid())
-            return false;
-        const QString path = m_staging->filePath(QStringLiteral("room-keys.txt"));
-        QFile file(path);
-        if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly))
-            return false;
-        file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-        const bool written = file.write(encryptedKeys) == encryptedKeys.size()
-            && file.flush();
-        file.close();
-        if (!written) {
-            QFile::remove(path);
-            m_staging.reset();
-            return false;
-        }
-        m_op = opId;
-        m_client->importRoomKeys(path, passphrase);
-        return true;
-    }
-
-private:
-    QPointer<RustSdkMatrixClient> m_client;
-    std::unique_ptr<QTemporaryDir> m_staging;
-    quint64 m_op = 0;
-};
-#endif
 quiethours::Schedule quietScheduleOf(const SettingsManager &settings)
 {
     quiethours::Schedule s;
@@ -645,11 +561,34 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_roomKeyExport = std::make_unique<RoomKeyExportController>(this);
     m_portableBackup = std::make_unique<PortableBackupController>(this);
     m_portableBackup->setSettings(m_settings.get());
+    m_portableKeyImporter = std::make_unique<PortableBackupImportAdapter>(this);
 #ifdef ENABLE_RUST_SDK_BACKEND
     if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get())) {
-        auto importer = std::make_unique<RustPortableBackupImporter>(this);
-        importer->setClient(rust);
-        m_portableKeyImporter = std::move(importer);
+        m_portableKeyImporter->setBackend(
+            [rust] {
+                return rust->isLoggedIn() && !rust->roomKeyImportActive();
+            },
+            [rust](const QString &path, const QString &passphrase) {
+                if (!rust->isLoggedIn() || rust->roomKeyImportActive())
+                    return false;
+                rust->importRoomKeys(path, passphrase);
+                return true;
+            });
+        connect(rust, &RustSdkMatrixClient::roomKeyImportStarted,
+                m_portableKeyImporter.get(),
+                &PortableBackupImportAdapter::backendStarted);
+        connect(rust, &RustSdkMatrixClient::roomKeyImportProgress,
+                m_portableKeyImporter.get(),
+                &PortableBackupImportAdapter::backendProgress);
+        connect(rust, &RustSdkMatrixClient::roomKeyImportDone,
+                m_portableKeyImporter.get(),
+                &PortableBackupImportAdapter::backendFinished);
+        connect(rust, &RustSdkMatrixClient::roomKeyImportFailed,
+                m_portableKeyImporter.get(),
+                [this](const QString &category, const QString &message) {
+                    Q_UNUSED(message);
+                    m_portableKeyImporter->backendFailed(category);
+                });
     }
 #endif
     m_portableBackup->setImporter(m_portableKeyImporter.get());
@@ -6505,8 +6444,18 @@ void AppController::importRoomKeys(const QUrl &fileUrl, const QString &passphras
         Q_EMIT roomKeyImportStateChanged();
         return;
     }
-    if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get()))
-        rust->importRoomKeys(path, passphrase);
+    const quint64 op = m_portableKeyImporter
+        ? m_portableKeyImporter->startStandaloneImport(path, passphrase)
+        : 0;
+    if (op == 0) {
+        m_roomKeyImportState = QStringLiteral("failed");
+        m_roomKeyImportRunning = false;
+        m_roomKeyImportMessage = m_portableKeyImporter
+                && !m_portableKeyImporter->idle()
+            ? tr("A room-key import is already in progress.")
+            : tr("Not signed in.");
+        Q_EMIT roomKeyImportStateChanged();
+    }
     // The passphrase is never copied to a member.
     Q_UNUSED(passphrase);
 #else

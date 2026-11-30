@@ -12,8 +12,10 @@
 #include <QVariantMap>
 
 #include <functional>
+#include <memory>
 
 class SettingsManager;
+class QTemporaryDir;
 
 // The SDK key import is a separate system from portable settings; this seam
 // lets the controller guard account/generation/op identity without pretending
@@ -37,6 +39,48 @@ Q_SIGNALS:
     void finished(quint64 opId, int imported, int total, int affectedRooms,
                   const QStringList &roomIds);
     void failed(quint64 opId, const QString &category);
+};
+
+// Serialises the single SDK import slot. The bridge's terminal events carry no
+// operation id, so a new import is refused until the previous terminal event
+// has actually been delivered: a queued result from an earlier import can then
+// never be attributed to the next one.
+class PortableBackupImportAdapter : public PortableBackupKeyImporter
+{
+    Q_OBJECT
+public:
+    using CanStart = std::function<bool()>;
+    using Start = std::function<bool(const QString &path,
+                                     const QString &passphrase)>;
+
+    explicit PortableBackupImportAdapter(QObject *parent = nullptr);
+    ~PortableBackupImportAdapter() override;
+
+    void setBackend(CanStart canStart, Start start);
+
+    bool canImport() const override;
+    bool startImport(quint64 opId, const QByteArray &encryptedKeys,
+                     const QString &passphrase) override;
+    // The standalone route shares the same slot so its terminal event cannot
+    // be mistaken for a portable import that starts afterwards.
+    quint64 startStandaloneImport(const QString &path, const QString &passphrase);
+    bool idle() const { return m_op == 0; }
+    quint64 currentOp() const { return m_op; }
+
+public Q_SLOTS:
+    void backendStarted();
+    void backendProgress(int imported, int total);
+    void backendFinished(int imported, int total, int affectedRooms,
+                         const QStringList &roomIds);
+    void backendFailed(const QString &category);
+
+private:
+    CanStart m_canStart;
+    Start m_start;
+    quint64 m_nextOp = 0;
+    quint64 m_op = 0;
+    quint64 m_stagingOp = 0;
+    std::unique_ptr<QTemporaryDir> m_staging;
 };
 
 class PortableBackupController : public QObject

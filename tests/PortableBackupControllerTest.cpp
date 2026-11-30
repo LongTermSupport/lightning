@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QFile>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -46,6 +47,23 @@ public:
     int calls = 0;
     quint64 lastOp = 0;
     QByteArray lastKeys;
+    QString lastPassphrase;
+};
+
+class FakeBackend
+{
+public:
+    bool start(const QString &path, const QString &passphrase)
+    {
+        ++starts;
+        lastPath = path;
+        lastPassphrase = passphrase;
+        return canStart;
+    }
+
+    bool canStart = true;
+    int starts = 0;
+    QString lastPath;
     QString lastPassphrase;
 };
 
@@ -330,6 +348,92 @@ private Q_SLOTS:
         QCOMPARE(controller.keyAffectedRooms(), 2);
         QCOMPARE(applies, 1);
         QCOMPARE(settings.textScale(), 100);
+    }
+
+    void settingsOnlyFailureNeverClaimsAKeyImport()
+    {
+        QSettings().clear();
+        SettingsManager settings;
+        settings.setTextScale(100);
+        FakeImporter importer;
+        PortableBackupController controller;
+        prepareController(&controller, &importer, &settings);
+        controller.setSettingsApplier([](const QVariantMap &) {
+            return QStringList{ QStringLiteral("textScale") };
+        });
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QByteArray bundle = recoveryBundle(
+            QByteArrayLiteral("encrypted-room-keys"),
+            settingsDocument({ { QStringLiteral("textScale"), 125 } }));
+        const QString path = writeFile(dir.path(), QStringLiteral("ok.zip"), bundle);
+        QVERIFY(controller.preview(QUrl::fromLocalFile(path)));
+
+        QVERIFY(controller.confirm(QString(), false, true));
+        QCOMPARE(controller.keyState(), QStringLiteral("skipped"));
+        QCOMPARE(controller.settingsState(), QStringLiteral("failed"));
+        QCOMPARE(controller.state(), QStringLiteral("failed"));
+        QVERIFY(!controller.message().contains(QStringLiteral("Room keys")));
+        QCOMPARE(importer.calls, 0);
+        QCOMPARE(settings.textScale(), 100);
+    }
+
+    void staleStandaloneTerminalCannotStartOrSettlePortableImport()
+    {
+        QSettings().clear();
+        SettingsManager settings;
+        settings.setTextScale(100);
+        FakeBackend backend;
+        PortableBackupImportAdapter adapter;
+        adapter.setBackend([&backend] { return backend.canStart; },
+                           [&backend](const QString &path,
+                                      const QString &passphrase) {
+                               return backend.start(path, passphrase);
+                           });
+        PortableBackupController controller;
+        controller.setImporter(&adapter);
+        controller.setSettings(&settings);
+        controller.setAccountId(QStringLiteral("@alice:example.org"));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QByteArray bundle = recoveryBundle(
+            QByteArrayLiteral("encrypted-room-keys"),
+            settingsDocument({ { QStringLiteral("textScale"), 125 } }));
+        const QString path = writeFile(dir.path(), QStringLiteral("ok.zip"), bundle);
+        QVERIFY(controller.preview(QUrl::fromLocalFile(path)));
+
+        const quint64 standalone =
+            adapter.startStandaloneImport(QStringLiteral("/tmp/standalone.txt"),
+                                          QStringLiteral("pass"));
+        QVERIFY(standalone != 0);
+        QCOMPARE(backend.starts, 1);
+        QVERIFY(!adapter.idle());
+        backend.canStart = true;
+
+        QVERIFY(!controller.confirm(QStringLiteral("pass"), true, true));
+        QCOMPARE(backend.starts, 1);
+        QCOMPARE(controller.state(), QStringLiteral("failed"));
+        QCOMPARE(controller.keyState(), QStringLiteral("failed"));
+        QCOMPARE(controller.settingsState(), QStringLiteral("none"));
+        QCOMPARE(settings.textScale(), 100);
+
+        QSignalSpy finished(&adapter, &PortableBackupKeyImporter::finished);
+        adapter.backendFinished(5, 5, 1, { QStringLiteral("!room:example.org") });
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.first().at(0).toULongLong(), standalone);
+        QVERIFY(adapter.idle());
+        QCOMPARE(controller.keyState(), QStringLiteral("failed"));
+        QCOMPARE(settings.textScale(), 100);
+
+        QVERIFY(controller.confirm(QStringLiteral("pass"), true, true));
+        QCOMPARE(backend.starts, 2);
+        QCOMPARE(controller.keyState(), QStringLiteral("importing"));
+        adapter.backendFinished(2, 2, 1, { QStringLiteral("!room:example.org") });
+        QCOMPARE(controller.keyState(), QStringLiteral("success"));
+        QCOMPARE(controller.settingsState(), QStringLiteral("applied"));
+        QCOMPARE(settings.textScale(), 125);
     }
 
     void keyAndSettingsSuccessAreReportedTogether()
