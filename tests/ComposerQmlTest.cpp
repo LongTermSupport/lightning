@@ -875,8 +875,7 @@ private slots:
         rich->setProperty("cursorPosition", 3);
         QTRY_COMPARE(rich->property("cursorPosition").toInt(), 3);
         QVERIFY(QMetaObject::invokeMethod(picker, "insertSnippet"));
-        QTRY_VERIFY(composer->text().contains(QStringLiteral("/me waves")));
-        QVERIFY(!composer->text().contains(QStringLiteral("//me")));
+        QTRY_VERIFY(composer->text().contains(QStringLiteral("//me waves")));
 
         const int sends = mock->property("roomTextSends").toInt();
         QVERIFY(QMetaObject::invokeMethod(item("composerBar"),

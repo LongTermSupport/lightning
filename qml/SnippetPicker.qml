@@ -87,9 +87,7 @@ Dialog {
                 var before = editor.getText
                              ? editor.getText(0, pos)
                              : editor.text.substring(0, pos)
-                // Rich text sends the document literally, with no command parse.
-                atStart = !root.composer.richMode
-                          && String(before).trim().length === 0
+                atStart = String(before).trim().length === 0
             }
         }
         var text = app.snippets.insertableText(selected.body,

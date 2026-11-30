@@ -1588,12 +1588,13 @@ private Q_SLOTS:
     {
         const QString zoneId = QStringLiteral("UTC+09:00");
         const int offset = 9 * 3600;
-        const QDateTime at(QDate(2026, 7, 1), QTime(9, 0));
+        const QDateTime at(QDate(2026, 3, 28), QTime(9, 0),
+                           QTimeZone::fromSecondsAheadOfUtc(offset));
         const qint64 next = ScheduledSendController::nextOccurrence(
             at.toMSecsSinceEpoch(), QStringLiteral("daily"),
             at.toMSecsSinceEpoch() + 1000, zoneId, offset);
         const QDateTime occurrence = inZone(next, zoneId, offset);
-        QCOMPARE(occurrence.date(), QDate(2026, 7, 2));
+        QCOMPARE(occurrence.date(), QDate(2026, 3, 29));
         QCOMPARE(occurrence.time(), QTime(9, 0));
         QCOMPARE(occurrence.offsetFromUtc(), offset);
     }
