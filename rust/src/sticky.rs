@@ -258,7 +258,7 @@ impl StickyStore {
             members: BTreeMap::new(),
             seen: HashMap::new(),
             blocks: BTreeMap::new(),
-            redactions: HashMap::new(),
+            redactions: BTreeMap::new(),
             candidates: HashMap::new(),
         }
     }
