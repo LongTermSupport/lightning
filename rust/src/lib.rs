@@ -11036,16 +11036,12 @@ pub unsafe extern "C" fn mx_rust_set_store_key(
 ) -> *mut c_char {
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
-        let kind = crate::storecrypt::StoreKind::from_index(kind)
-            .ok_or_else(|| "unknown store key kind".to_owned())?;
-        if !matches!(
-            kind,
-            crate::storecrypt::StoreKind::State
-                | crate::storecrypt::StoreKind::EventCache
-                | crate::storecrypt::StoreKind::Crypto
-        ) {
-            return Err("this store key kind is not delivered here".to_owned());
-        }
+        let kind = match kind {
+            0 => crate::storecrypt::StoreKind::State,
+            1 => crate::storecrypt::StoreKind::EventCache,
+            2 => crate::storecrypt::StoreKind::Crypto,
+            _ => return Err("unknown store key kind".to_owned()),
+        };
         let key = if key.is_null() || key_len != 32 {
             None
         } else {

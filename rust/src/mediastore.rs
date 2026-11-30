@@ -266,16 +266,16 @@ fn set_protection_state(store_path: &Path, state: &'static str) {
 
 /// What the next open would do, before any key is created. Read-only.
 pub(crate) fn protection_plan(store_path: &Path) -> &'static str {
-    match crate::storecrypt::read_marker(store_path) {
-        crate::storecrypt::StoredMarker::Refuse(_) => PROTECTION_REFUSED,
-        crate::storecrypt::StoredMarker::Present(marker) => {
+    match read_marker(store_path) {
+        StoredMarker::Refuse(_) => PROTECTION_REFUSED,
+        StoredMarker::Present(marker) => {
             if marker.stores.values().any(|record| !matches!(record.mode, StoreMode::Plain)) {
                 PROTECTION_PROTECTED
             } else {
                 PROTECTION_EXISTING
             }
         }
-        crate::storecrypt::StoredMarker::Absent => {
+        StoredMarker::Absent => {
             if account_stores_empty(store_path) {
                 PROTECTION_FRESH
             } else {
@@ -299,17 +299,89 @@ fn protection_refusal(reason: &str) -> String {
 
 fn account_stores_empty(store_path: &Path) -> bool {
     let placement = crate::cachelayout::resolve(store_path);
-    crate::storecrypt::disk_state(&store_path.join(STATE_DATABASE_NAME)).is_empty()
-        && crate::storecrypt::disk_state(&store_path.join(CRYPTO_DATABASE_NAME)).is_empty()
-        && crate::storecrypt::disk_state(
+    disk_state(&store_path.join(STATE_DATABASE_NAME)).is_empty()
+        && disk_state(&store_path.join(CRYPTO_DATABASE_NAME)).is_empty()
+        && disk_state(
             &placement.event_cache.join(crate::cachelayout::EVENT_CACHE_DB),
         )
         .is_empty()
-        && crate::storecrypt::disk_state(&store_path.join(MEDIA_DB)).is_empty()
+        && disk_state(&store_path.join(MEDIA_DB)).is_empty()
 }
 
 fn media_key_id(store_path: &Path) -> Option<String> {
     key_for(store_path).0.map(|key| key_id(&key.0))
+}
+
+fn marker_path(root: &Path) -> PathBuf {
+    root.join(crate::storecrypt::MARKER_FILE)
+}
+
+enum StoredMarker {
+    Absent,
+    Present(ProtectionMarker),
+    Refuse(Refuse),
+}
+
+fn read_marker(root: &Path) -> StoredMarker {
+    match fs::read(marker_path(root)) {
+        Ok(bytes) => match crate::storecrypt::parse_marker(&bytes) {
+            Ok(marker) => StoredMarker::Present(marker),
+            Err(cause) => StoredMarker::Refuse(cause),
+        },
+        Err(err) if err.kind() == io::ErrorKind::NotFound => StoredMarker::Absent,
+        Err(_) => StoredMarker::Refuse(Refuse::MalformedMarker),
+    }
+}
+
+/// Write the marker beside a store it describes before any protected database
+/// exists, so a crash leaves either no marker or a complete one.
+fn write_marker_atomic(root: &Path, marker: &ProtectionMarker) -> io::Result<()> {
+    let text = marker
+        .to_json_pretty()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid protection marker"))?;
+    fs::create_dir_all(root)?;
+    let tmp = root.join(format!("{}.tmp", crate::storecrypt::MARKER_FILE));
+    {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+    }
+    fs::rename(&tmp, marker_path(root))
+}
+
+fn disk_state(db: &Path) -> crate::storecrypt::DiskState {
+    let present = |path: &Path| fs::symlink_metadata(path).is_ok();
+    if present(db) {
+        return crate::storecrypt::DiskState::Database;
+    }
+    let any_sidecar = ["-wal", "-shm", "-journal"].iter().any(|suffix| {
+        let mut name = db.as_os_str().to_owned();
+        name.push(suffix);
+        present(Path::new(&name))
+    });
+    if any_sidecar {
+        crate::storecrypt::DiskState::SidecarOnly
+    } else {
+        crate::storecrypt::DiskState::Empty
+    }
+}
+
+/// A key fingerprint for one store kind: never the key, and distinct across
+/// kinds even if two stores were given the same bytes.
+fn store_key_id(kind: StoreKind, key: &[u8; 32]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"lightning store key id v1\0");
+    hasher.update(kind.name().as_bytes());
+    hasher.update(b"\0");
+    hasher.update(key);
+    hasher.finalize()[..16].iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 enum AccountPlan {
@@ -331,7 +403,7 @@ fn fresh_marker(
             kind.name().to_owned(),
             StoreRecord {
                 mode: StoreMode::SdkValuesV1,
-                key_id: Some(crate::storecrypt::store_key_id(kind, &key.0)),
+                key_id: Some(store_key_id(kind, &key.0)),
             },
         );
     }
@@ -376,7 +448,7 @@ fn validate_keyed_marker(
                     set_protection_state(store_path, PROTECTION_LOCKED);
                     protection_refusal("the store key is unavailable")
                 })?;
-                let expected = crate::storecrypt::store_key_id(kind, &key.0);
+                let expected = store_key_id(kind, &key.0);
                 if record.key_id.as_deref() != Some(expected.as_str()) {
                     set_protection_state(store_path, PROTECTION_INSPECTION);
                     return Err(protection_refusal(
@@ -422,23 +494,23 @@ fn validate_keyed_marker(
 
 fn plan_account(store_path: &Path) -> Result<AccountPlan, String> {
     let snapshot = protection_snapshot(store_path);
-    match crate::storecrypt::read_marker(store_path) {
-        crate::storecrypt::StoredMarker::Refuse(Refuse::MalformedMarker) => {
+    match read_marker(store_path) {
+        StoredMarker::Refuse(Refuse::MalformedMarker) => {
             set_protection_state(store_path, PROTECTION_INSPECTION);
             Err(protection_refusal("its protection record is malformed"))
         }
-        crate::storecrypt::StoredMarker::Refuse(_) => {
+        StoredMarker::Refuse(_) => {
             set_protection_state(store_path, PROTECTION_INSPECTION);
             Err(protection_refusal("its protection record is not supported"))
         }
-        crate::storecrypt::StoredMarker::Present(marker) => {
+        StoredMarker::Present(marker) => {
             if !marker.stores.values().any(|record| !matches!(record.mode, StoreMode::Plain)) {
                 return Ok(AccountPlan::Plain);
             }
             validate_keyed_marker(store_path, &marker, &snapshot.keys)?;
             Ok(AccountPlan::Keyed(marker, snapshot.keys))
         }
-        crate::storecrypt::StoredMarker::Absent => {
+        StoredMarker::Absent => {
             if !snapshot.requested || !account_stores_empty(store_path) {
                 return Ok(AccountPlan::Plain);
             }
@@ -489,7 +561,7 @@ fn store_config_for(
                 set_protection_state(store_path, PROTECTION_LOCKED);
                 protection_refusal("a store key was not delivered")
             })?;
-            let expected = crate::storecrypt::store_key_id(kind, &key.0);
+            let expected = store_key_id(kind, &key.0);
             if record.key_id.as_deref() != Some(expected.as_str()) {
                 set_protection_state(store_path, PROTECTION_INSPECTION);
                 return Err(protection_refusal(
@@ -1678,8 +1750,8 @@ mod tests {
     }
 
     fn marker_of(store: &Path) -> ProtectionMarker {
-        match crate::storecrypt::read_marker(store) {
-            crate::storecrypt::StoredMarker::Present(marker) => marker,
+        match read_marker(store) {
+            StoredMarker::Present(marker) => marker,
             _ => panic!("no readable protection marker"),
         }
     }
@@ -1731,7 +1803,7 @@ mod tests {
         ] {
             let record = marker.record(kind).expect("keyed record");
             assert_eq!(record.mode, StoreMode::SdkValuesV1, "{kind:?}");
-            let expected = crate::storecrypt::store_key_id(kind, &key);
+            let expected = store_key_id(kind, &key);
             assert_eq!(record.key_id.as_deref(), Some(expected.as_str()), "{kind:?}");
         }
         assert_eq!(marker.record(StoreKind::Search).unwrap().mode, StoreMode::Plain);
@@ -1776,8 +1848,8 @@ mod tests {
 
         let crypto_db = store.0.join(CRYPTO_DATABASE_NAME);
         let cipher_before = cipher_row(&crypto_db).expect("keyed store has a cipher row");
-        let marker_path = crate::storecrypt::marker_path(&store.0);
-        let marker_before = fs::read(&marker_path).expect("marker bytes");
+        let marker_file = marker_path(&store.0);
+        let marker_before = fs::read(&marker_file).expect("marker bytes");
 
         set_protection_key(711, &store.0, StoreKind::Crypto, Some(KeyBytes(KEY_B)));
         open_in(&store.0, None).await.err().expect("a wrong key must refuse");
@@ -1786,10 +1858,10 @@ mod tests {
             Some(&cipher_before),
             "a refused open wrote a new cipher"
         );
-        assert_eq!(fs::read(&marker_path).unwrap(), marker_before, "the marker changed");
+        assert_eq!(fs::read(&marker_file).unwrap(), marker_before, "the marker changed");
         assert!(matches!(
-            crate::storecrypt::read_marker(&store.0),
-            crate::storecrypt::StoredMarker::Present(_)
+            read_marker(&store.0),
+            StoredMarker::Present(_)
         ));
         assert_ne!(protection_state(&store.0), PROTECTION_PARTIAL);
 
@@ -1825,7 +1897,7 @@ mod tests {
         protect_store(721, &store.0);
         let (config, probe) = open_in(&store.0, None).await.expect("fresh keyed open");
         drop((config, probe));
-        let marker_before = fs::read(crate::storecrypt::marker_path(&store.0)).unwrap();
+        let marker_before = fs::read(marker_path(&store.0)).unwrap();
 
         set_protection_key(721, &store.0, StoreKind::State, Some(KeyBytes(KEY_CRYPTO)));
         set_protection_key(721, &store.0, StoreKind::Crypto, Some(KeyBytes(KEY_STATE)));
@@ -1834,7 +1906,7 @@ mod tests {
             .err()
             .expect("a key from another kind must refuse");
         assert_eq!(
-            fs::read(crate::storecrypt::marker_path(&store.0)).unwrap(),
+            fs::read(marker_path(&store.0)).unwrap(),
             marker_before
         );
 
@@ -1849,7 +1921,7 @@ mod tests {
         set_protection_key(731, &store.0, StoreKind::State, Some(KeyBytes(KEY_STATE)));
 
         open_in(&store.0, None).await.err().expect("missing keys must refuse");
-        assert!(!crate::storecrypt::marker_path(&store.0).exists(), "a marker was written");
+        assert!(!marker_path(&store.0).exists(), "a marker was written");
         assert!(!store.0.join(STATE_DATABASE_NAME).exists(), "a plaintext state store was created");
         assert!(!store.0.join(CRYPTO_DATABASE_NAME).exists(), "a plaintext crypto store was created");
         assert_eq!(protection_state(&store.0), PROTECTION_LOCKED);
@@ -1867,7 +1939,7 @@ mod tests {
 
         let (config, probe) = open_in(&store.0, None).await.expect("existing account opens");
         drop((config, probe));
-        assert!(!crate::storecrypt::marker_path(&store.0).exists(),
+        assert!(!marker_path(&store.0).exists(),
                 "a marker was written for an existing plaintext account");
         assert_eq!(protection_state(&store.0), PROTECTION_UNPROTECTED);
 
