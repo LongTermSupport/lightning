@@ -566,7 +566,8 @@ void AiAdmissionPolicyTest::abandonedReleasedReservationExpires()
     const AiAdmission retry = policy.requestAiWork(captions, 2500);
     expect(retry, AiAdmissionState::Busy,
            AiAdmissionReason::StopUnconfirmed);
-    QCOMPARE(retry.terminateJobId, quint64(140));
+    // The old worker already exited, so there is no process to terminate.
+    QCOMPARE(retry.terminateJobId, quint64(0));
     QVERIFY(retry.requiresRetry);
     QCOMPARE(policy.aiHeavyJobId(), quint64(142));
 
