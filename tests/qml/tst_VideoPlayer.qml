@@ -757,18 +757,30 @@ TestCase {
                "a local resource error cannot be retried")
         verify(!findChild(card, "videoFailedDownloadButton").visible)
     }
-    function test_aLocalDecoderErrorIsNotRetriedButCanBeSaved() {
+    function test_aFailedDispatchSaysWhyAndKeepsRetry() {
         bridge.holdFetch = true
         var card = createTemporaryObject(cardComponent, test,
                                          { width: 480, height: 270, y: 300,
                                            canSave: true })
-        playerOf(card).errorOccurred(MediaPlayer.NoError, "no decoder")
+        bridge.mediaFetchFailed("full:$video", "unavailable")
         compare(card.fetchState, "failed")
-        verify(failureText(card).indexOf("decoder") >= 0, failureText(card))
+        verify(failureText(card).indexOf("opened on this device") >= 0,
+               failureText(card))
+        verify(findChild(card, "videoRetryButton").visible,
+               "a failed local dispatch cannot be retried")
+        verify(!findChild(card, "videoFailedDownloadButton").visible)
+    }
+    function test_aLocalAccessDeniedErrorIsShownAsARefusal() {
+        bridge.holdFetch = true
+        var card = createTemporaryObject(cardComponent, test,
+                                         { width: 480, height: 270, y: 300,
+                                           canSave: true })
+        playerOf(card).errorOccurred(MediaPlayer.AccessDeniedError, "denied")
+        compare(card.fetchState, "failed")
+        verify(failureText(card).indexOf("refused") >= 0, failureText(card))
         verify(!findChild(card, "videoRetryButton").visible,
-               "a decoder error offered a Retry that cannot help")
-        verify(findChild(card, "videoFailedDownloadButton").visible,
-               "a decoder error should still allow saving the file")
+               "a local access refusal offered a Retry that cannot help")
+        verify(!findChild(card, "videoFailedDownloadButton").visible)
     }
     function test_aNetworkFailureKeepsItsRetry() {
         bridge.holdFetch = true

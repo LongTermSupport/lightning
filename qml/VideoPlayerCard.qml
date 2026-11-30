@@ -78,6 +78,7 @@ FocusScope {
         case "rejected": case "blocked": case "forbidden": case "refused":
             return "refused"
         case "resource":
+        case "unavailable":
             return "resource"
         case "decoder":
             return "decoder"
