@@ -902,6 +902,11 @@ fn prepare_attempt(job: &mut CrossSigningJob) -> Result<(), &'static str> {
                 .map_err(|_| LOCAL_STORAGE_UNAVAILABLE)?,
         );
     }
+    Ok(())
+}
+
+/// Leave a failed precheck in `prepared`, distinguishable from a real mutation.
+fn mark_mutation_started(job: &mut CrossSigningJob) -> Result<(), &'static str> {
     if let Some(attempt) = job.attempt.as_mut() {
         if attempt.phase() == SetupPhase::Prepared {
             attempt.mutation_started().map_err(|_| LOCAL_STORAGE_UNAVAILABLE)?;
@@ -910,27 +915,41 @@ fn prepare_attempt(job: &mut CrossSigningJob) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Keep the earlier record when the result phase cannot be persisted.
-async fn record_attempt_result(client: &Client, mut attempt: SetupMarker) {
+async fn lookup_public_key_id(client: &Client) -> Option<SsssKeyId> {
     use matrix_sdk::ruma::events::secret_storage::default_key::SecretStorageDefaultKeyEventContent;
 
-    let post = match tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        client
-            .account()
-            .fetch_account_data_static::<SecretStorageDefaultKeyEventContent>(),
-    )
-    .await
-    {
-        Ok(Ok(Some(raw))) => raw
-            .deserialize()
-            .ok()
-            .and_then(|content| SsssKeyId::public(&content.key_id)),
-        _ => None,
-    };
-    if attempt.result_known(post).is_ok() {
-        attempt.finish();
+    let raw = client
+        .account()
+        .fetch_account_data_static::<SecretStorageDefaultKeyEventContent>()
+        .await
+        .ok()
+        .flatten()?;
+    raw.deserialize()
+        .ok()
+        .and_then(|content| SsssKeyId::public(&content.key_id))
+}
+
+const LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The attempt still owns its record and the account lifecycle is current
+/// after the lookup; otherwise no result is written or delivered.
+async fn settle_attempt<F>(
+    attempt: &mut SetupMarker,
+    lookup: F,
+    lifecycle_current: impl Fn() -> bool,
+) -> bool
+where
+    F: std::future::Future<Output = Option<SsssKeyId>>,
+{
+    let post = tokio::time::timeout(LOOKUP_TIMEOUT, lookup)
+        .await
+        .ok()
+        .flatten();
+    if !lifecycle_current() || !attempt.is_current() {
+        return false;
     }
+    let _ = attempt.result_known_if_owned(post);
+    true
 }
 
 async fn drive_cross_signing(
@@ -946,6 +965,9 @@ async fn drive_cross_signing(
         if let Err(category) = precheck(client, job).await {
             return Drive::Failed(category);
         }
+    }
+    if mark_mutation_started(job).is_err() {
+        return Drive::Failed(LOCAL_STORAGE_UNAVAILABLE);
     }
     match identity_step(client, job, auth, on_approval).await {
         Step::Ready => {}
@@ -1030,11 +1052,21 @@ pub(crate) async fn run_cross_signing_pass(
     };
     match drive {
         Drive::Done(key) => {
-            release_slot(&pending_slot, op_id);
-            if let Some(attempt) = job.attempt.take() {
-                record_attempt_result(&client, attempt).await;
+            let delivered = match job.attempt.take() {
+                Some(mut attempt) => {
+                    settle_attempt(
+                        &mut attempt,
+                        lookup_public_key_id(&client),
+                        || timelines.lifecycle_current(lifecycle),
+                    )
+                    .await
+                }
+                None => timelines.lifecycle_current(lifecycle),
+            };
+            if delivered && timelines.lifecycle_current(lifecycle) {
+                enqueue(&events, result(true, key, ""));
             }
-            enqueue(&events, result(true, key, ""));
+            release_slot(&pending_slot, op_id);
         }
         Drive::Failed(category) => {
             release_slot(&pending_slot, op_id);
@@ -1795,7 +1827,10 @@ mod cross_signing_server_tests {
         let record = attempt_record(&dir);
         assert_eq!(record["v"], 1);
         assert_eq!(record["action"], "enable");
-        assert_eq!(record["phase"], "mutation_started");
+        assert_eq!(
+            record["phase"], "prepared",
+            "a failed precheck must stay distinguishable from a started mutation"
+        );
         bridge.runtime.block_on(async move { drop(server) });
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1815,7 +1850,10 @@ mod cross_signing_server_tests {
         assert!(!results.is_empty(), "the job must reach a terminal result");
         let record = attempt_record(&dir);
         assert_eq!(record["action"], "reset_key");
-        assert_eq!(record["phase"], "mutation_started");
+        assert_eq!(
+            record["phase"], "prepared",
+            "a failed precheck must stay distinguishable from a started mutation"
+        );
         bridge.runtime.block_on(async move { drop(server) });
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1969,13 +2007,106 @@ mod cross_signing_server_tests {
             .collect();
         assert_eq!(results.len(), 1, "exactly one result: {results:?}");
         assert_eq!(results[0]["ok"], true, "{results:?}");
+        let record = attempt_record(&store);
+        assert_eq!(record["action"], "enable");
+        assert_eq!(record["phase"], "result_known");
+        let attempt = record["attempt"].as_u64().expect("attempt id");
         assert!(
-            !store.join(ATTEMPT_FILE).exists(),
-            "a delivered result must not leave an interrupted notice"
+            !crate::recovery::interrupted_setup_to_report(
+                &store,
+                crate::recovery::next_bridge_id(),
+                lifecycle + 1,
+            ),
+            "a completed result is not an interrupted attempt"
         );
+        crate::recovery::acknowledge_interrupted_setup(&store);
+        assert!(
+            store.join(ATTEMPT_FILE).exists(),
+            "a displayed prompt never acknowledges a completed key"
+        );
+        assert!(!crate::recovery::acknowledge_reconciled_attempt(&store, attempt + 1));
+        assert!(store.join(ATTEMPT_FILE).exists(), "a non-matching attempt stays");
+        assert!(crate::recovery::acknowledge_reconciled_attempt(&store, attempt));
+        assert!(!store.join(ATTEMPT_FILE).exists(), "a matching reconciliation clears it");
         assert!(bridge.runtime.block_on(signing_uploads(&server)) >= 1);
         bridge.runtime.block_on(async move { drop(server) });
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_held_lookup_cannot_overwrite_a_second_attempt() {
+        let store = test_store("held-second-attempt");
+        let mut first =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        first.mutation_started().unwrap();
+        let (started, started_rx) = tokio::sync::oneshot::channel();
+        let (release, release_rx) = tokio::sync::oneshot::channel();
+        let lookup = async move {
+            let _ = started.send(());
+            let _ = release_rx.await;
+            SsssKeyId::public("first-public-key")
+        };
+        let task = tokio::spawn(async move { settle_attempt(&mut first, lookup, || true).await });
+        started_rx.await.expect("the lookup must start");
+        let second =
+            SetupMarker::begin(&store, SetupAction::ResetKey, RecoveryFacts::unknown()).unwrap();
+        let second_attempt = second.attempt();
+        release.send(()).unwrap();
+        assert!(
+            !task.await.unwrap(),
+            "a stale lookup must not report a live attempt"
+        );
+        match crate::recovery::read_marker(&store) {
+            crate::recovery::MarkerState::Recorded(record) => {
+                assert_eq!(record.attempt, second_attempt, "the newer attempt stays");
+                assert_eq!(record.action, SetupAction::ResetKey);
+                assert_eq!(record.phase, SetupPhase::Prepared);
+            }
+            other => panic!("expected the second record, got {other:?}"),
+        }
+        drop(second);
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[tokio::test]
+    async fn a_lifecycle_retired_during_the_lookup_stays_unsettled() {
+        let store = test_store("held-retired-lifecycle");
+        let mut attempt =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        attempt.mutation_started().unwrap();
+        let attempt_id = attempt.attempt();
+        let (started, started_rx) = tokio::sync::oneshot::channel();
+        let (release, release_rx) = tokio::sync::oneshot::channel();
+        let lookup = async move {
+            let _ = started.send(());
+            let _ = release_rx.await;
+            SsssKeyId::public("retired-public-key")
+        };
+        let live = Arc::new(AtomicBool::new(true));
+        let flag = Arc::clone(&live);
+        let task = tokio::spawn(async move {
+            settle_attempt(&mut attempt, lookup, move || flag.load(Ordering::SeqCst)).await
+        });
+        started_rx.await.expect("the lookup must start");
+        live.store(false, Ordering::SeqCst);
+        release.send(()).unwrap();
+        assert!(!task.await.unwrap(), "a retired lifecycle receives no result");
+        match crate::recovery::read_marker(&store) {
+            crate::recovery::MarkerState::Recorded(record) => {
+                assert_eq!(record.attempt, attempt_id);
+                assert_eq!(
+                    record.phase,
+                    SetupPhase::MutationStarted,
+                    "a result is not written after lifecycle retirement"
+                );
+            }
+            other => panic!("expected the attempt record, got {other:?}"),
+        }
+        assert!(
+            !crate::recovery::acknowledge_reconciled_attempt(&store, attempt_id),
+            "an unsettled attempt cannot be reconciliation-cleared"
+        );
+        let _ = std::fs::remove_dir_all(&store);
     }
 
     #[test]
@@ -1984,6 +2115,7 @@ mod cross_signing_server_tests {
         let mut job = job_with(CrossSigningKind::Setup);
         job.store_path = store.clone();
         prepare_attempt(&mut job).expect("the attempt record must be writable");
+        mark_mutation_started(&mut job).expect("the mutation phase must be writable");
         let slot = Arc::new(std::sync::Mutex::new(Some(UiaPending {
             uia_id: 94,
             session: Some("session".to_owned()),
