@@ -1206,6 +1206,9 @@ private:
             settings = std::make_unique<SettingsManager>();
             settings->setAlwaysAskWhereToSave(false);
             settings->setDownloadFolder(QString());
+            // Tests own the account explicitly; a saved account from another
+            // case must not decide which pending key this one restores.
+            settings->setActiveAccountUserId(QString());
             FileChooser::Environment env;
             env.linuxDesktop = linuxWithoutPortal;
             chooser = std::make_unique<FileChooser>(env);
