@@ -47,8 +47,8 @@ specification.
 
 ## Totals
 
-- Exported declarations: **331** (307 string/buffer-returning `char*`/`unsigned char*`, 24 handle/status/void/number returns).
-- Kinds: accepted 151, send 67, auth 35, sub 32, sync 26, control 11, job 9.
+- Exported declarations: **332** (308 string/buffer-returning `char*`/`unsigned char*`, 24 handle/status/void/number returns).
+- Kinds: accepted 152, send 67, auth 35, sub 32, sync 26, control 11, job 9.
 - Asynchronous rows without a usable correlation key: **51** (recorded per row above).
 - Ignored-return call sites in `src/matrix/RustSdkMatrixClient.cpp`: **65**
   (44 legacy-contract, 21 fire-and-forget).
@@ -113,6 +113,7 @@ mx_rust_send_text	send	sendTextMessage	transaction_id	checked (error string)	sen
 mx_rust_probe_encrypted_send	send	probeEncryptedSend	transaction_id	checked (error string)	encrypted_send_ok, encrypted_send_failed	lifecycle+room	handleRustEvent	ffi-wrapper-contract	SDK-owned send path; completion is the SDK timeline/attachment result.
 mx_rust_recover_from_backup	accepted	recoverFromBackup	none (bridge-global; additive entry point required)	checked (error string)	key_backup_status	lifecycle	handleRustEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_acknowledge_interrupted_setup	auth	acknowledgeInterruptedSetup	none	checked (error string)	account_pref_written	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
+mx_rust_ack_recovery_key	accepted	ackRecoveryKey	op_id	checked (error string)	backup_action_result	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event; the saved-key record is bound to the displayed public key ID and the current setup attempt.
 mx_rust_accept_verification	accepted	acceptVerification	flow_id	checked (error string)	verification_ready / verification_qr_* / verification_done|_cancelled|_failed	lifecycle	handleRustEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_confirm_verification	accepted	confirmVerification	flow_id	checked (error string)	verification_done / verification_failed	lifecycle	handleRustEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_mismatch_verification	accepted	mismatchVerification	flow_id	checked (error string)	verification_cancelled / verification_failed	lifecycle	handleRustEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
