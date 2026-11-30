@@ -1049,7 +1049,7 @@ fn stable_transports(value: Option<&serde_json::Value>) -> Option<Vec<RtcTranspo
             return None;
         }
         for entry in array {
-            let Some(transport) = parse_rtc_transport(entry)? else {
+            let Some(transport) = parse_rtc_transport(entry).ok()? else {
                 continue;
             };
             if !transports
