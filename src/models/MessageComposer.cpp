@@ -204,7 +204,10 @@ void MessageComposer::setClient(MatrixClient *client)
                     const auto vote = m_pendingPollVotes.constFind(opId);
                     if (vote != m_pendingPollVotes.cend()) {
                         const QString pollEventId = vote.value();
-                        m_pendingPollVotes.remove(opId);
+                        // Admission keeps the op mapped: the definitive send
+                        // result still has to arrive for it.
+                        if (category != QLatin1String("queued"))
+                            m_pendingPollVotes.remove(opId);
                         Q_EMIT pollVoteFinished(opId, pollEventId, ok, category);
                         return;
                     }
@@ -216,6 +219,11 @@ void MessageComposer::setClient(MatrixClient *client)
         connect(m_client, &MatrixClient::sendsAbandoned, this, [this] {
             if (std::exchange(m_pendingPollOp, 0) != 0)
                 Q_EMIT pollCreateFinished(false);
+            const auto votes = m_pendingPollVotes;
+            m_pendingPollVotes.clear();
+            for (auto it = votes.cbegin(); it != votes.cend(); ++it)
+                Q_EMIT pollVoteFinished(it.key(), it.value(), false,
+                                        QStringLiteral("abandoned"));
         });
         connect(m_client, &MatrixClient::messageEditsRemoved, this,
                 [this](const QString &roomId, const QString &eventId, bool ok,

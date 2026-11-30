@@ -342,8 +342,9 @@ public:
 
     virtual bool supportsPolls() const { return false; }
     virtual bool supportsJoinByAddress() const { return false; }
-    // 0 when refused; otherwise answered on roomSendFinished, where ok means
-    // the room's send queue holds the vote.
+    // 0 when refused; otherwise answered on roomSendFinished: category
+    // "queued" is queue admission, a later "" is sent and an error or
+    // "pending" is the definitive outcome.
     virtual quint64 sendPollResponse(const QString &roomId,
                                      const QString &threadRootId,
                                      const QString &pollStartEventId,

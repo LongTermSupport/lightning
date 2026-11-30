@@ -7461,9 +7461,11 @@ Item {
                 return sum
             }
             property var pendingSelection: null
-            // A vote with no result yet: "sending" until the send's correlated
-            // outcome arrives or the expiry says it may not have arrived.
+            // The latest intent stays rendered until the served tally matches.
             property bool votePendingFailed: false
+            property bool voteConfirmed: false
+            // The SDK could not withdraw it: it may still go out, so no retry.
+            property bool voteMayStillSend: false
             // The op id of the latest request; an older result never settles it.
             property var voteOp: 0
             property bool capHintShown: false
@@ -7472,6 +7474,12 @@ Item {
                 for (var i = 0; i < pollAnswers.length; ++i)
                     if (pollAnswers[i].byMe) ids.push(pollAnswers[i].id)
                 return ids
+            }
+            function sameSet(a, b) {
+                if (a.length !== b.length) return false
+                for (var i = 0; i < a.length; ++i)
+                    if (b.indexOf(a[i]) < 0) return false
+                return true
             }
             function ownSelection() {
                 return pendingSelection !== null
@@ -7488,16 +7496,25 @@ Item {
                 if (typeof pollCard.Accessible.announce === "function")
                     pollCard.Accessible.announce(text)
             }
-            function settlePending(announce) {
+            function clearPending() {
                 pendingSelection = null
                 voteOp = 0
                 votePendingFailed = false
-                if (announce)
-                    announceVote(qsTr("Your vote was recorded."))
+                voteConfirmed = false
+                voteMayStillSend = false
+            }
+            // The sent intent retires only when the served tally agrees; until
+            // then the intended selection still drives the checked state.
+            function retirePendingIfTallyCaughtUp() {
+                if (pendingSelection === null) return
+                if (sameSet(echoedSelection(), pendingSelection))
+                    clearPending()
             }
             function requestVote(eventId, selection) {
                 pendingSelection = selection.slice()
                 votePendingFailed = false
+                voteConfirmed = false
+                voteMayStillSend = false
                 voteOp = Number(app.composer.votePoll(
                                   eventId, selection.slice(), pollThreadRoot)) || 0
                 pendingExpiry.restart()
@@ -7509,31 +7526,53 @@ Item {
                     announceVote(qsTr("Your vote may not have been sent."))
                 }
             }
-            // Only the send's own answer for this poll and this attempt settles
-            // it; an aggregate byMe set can be produced by an earlier request.
+            // Only the send's own answer for this poll and this attempt counts;
+            // queue admission is not a sent vote and an aggregate byMe set can
+            // be produced by an earlier request.
             Connections {
                 target: app.composer
                 function onPollVoteFinished(opId, pollEventId, ok, category) {
                     if (pollCard.pollEnded) return
                     if (Number(opId) !== Number(pollCard.voteOp)) return
                     if (pollEventId !== root.eventIdForActions()) return
-                    if (ok) {
-                        pollCard.settlePending(true)
-                    } else {
-                        pollCard.votePendingFailed = true
-                        pollCard.announceVote(
-                            qsTr("Your vote may not have been sent."))
+                    if (category === "queued") {
+                        pollCard.pendingExpiry.stop()
+                        return
                     }
+                    if (ok) {
+                        pollCard.voteConfirmed = true
+                        pollCard.votePendingFailed = false
+                        pollCard.voteMayStillSend = false
+                        pollCard.pendingExpiry.stop()
+                        pollCard.announceVote(qsTr("Your vote was recorded."))
+                        pollCard.retirePendingIfTallyCaughtUp()
+                        return
+                    }
+                    if (category === "pending") {
+                        // Still possibly on its way: keep it, but never offer a
+                        // duplicate vote for it.
+                        pollCard.voteMayStillSend = true
+                        pollCard.pendingExpiry.stop()
+                        return
+                    }
+                    pollCard.votePendingFailed = true
+                    pollCard.voteConfirmed = false
+                    pollCard.voteMayStillSend = false
+                    pollCard.pendingExpiry.stop()
+                    pollCard.announceVote(
+                        qsTr("Your vote may not have been sent."))
                 }
+            }
+            onPollAnswersChanged: {
+                if (voteConfirmed || voteMayStillSend)
+                    retirePendingIfTallyCaughtUp()
             }
             // Once the poll ends the confirmed choices and tallies are the
             // only truth; a vote still in flight is no longer presented.
             onPollEndedChanged: {
                 if (pollEnded) {
                     pendingExpiry.stop()
-                    pendingSelection = null
-                    voteOp = 0
-                    votePendingFailed = false
+                    clearPending()
                 }
             }
             Timer {
@@ -7542,6 +7581,8 @@ Item {
                 interval: 8000
                 onTriggered: if (pollCard.pendingSelection !== null) {
                     pollCard.votePendingFailed = true
+                    pollCard.voteConfirmed = false
+                    pollCard.voteMayStillSend = false
                     pollCard.announceVote(
                         qsTr("Your vote may not have been sent."))
                 }
@@ -7744,7 +7785,9 @@ Item {
                     objectName: "pollVotePending"
                     visible: pollCard.canVote && pollCard.pendingSelection !== null
                              && !pollCard.votePendingFailed && !pollCard.pollEnded
-                    text: qsTr("Recording your vote…")
+                    text: pollCard.voteConfirmed
+                          ? qsTr("Your vote was recorded.")
+                          : qsTr("Recording your vote…")
                     color: AppTheme.textMuted
                     font.pixelSize: AppTheme.scaled(11)
                     Layout.fillWidth: true

@@ -1666,11 +1666,14 @@ impl TimelineRegistry {
     ) -> Result<(), String> {
         self.send_content_to_timeline(
             runtime, client, room_id, thread_root_id, content, failure_category, 0,
+            false,
         )
     }
 
-    /// With a nonzero `op_id` the outcome is `acked_send_result`, where `ok`
-    /// means the send queue holds the event, and a failure is reported only there.
+    /// With a nonzero `op_id` the outcome is `acked_send_result`. With
+    /// `watch_outcome` the queue admission comes first (`category` "queued")
+    /// and the definitive send result follows; without it `ok` only means the
+    /// queue holds the event.
     #[allow(clippy::too_many_arguments)]
     fn send_content_to_timeline(
         self: &Arc<Self>,
@@ -1681,6 +1684,7 @@ impl TimelineRegistry {
         content: AnyMessageLikeEventContent,
         failure_category: &'static str,
         op_id: u64,
+        watch_outcome: bool,
     ) -> Result<(), String> {
         if thread_root_id.trim().is_empty() {
             let Some((timeline, room_gen, lifecycle)) = self.timeline_for(&room_id)
@@ -1692,6 +1696,26 @@ impl TimelineRegistry {
             let lane = send_lane_key(&room_id, "");
             self.spawn_ordered(runtime, lane, async move {
                 unwedge_send_queue(&timeline);
+                if op_id != 0 && watch_outcome {
+                    let room = RoomId::parse(&room_id)
+                        .ok()
+                        .and_then(|id| client.get_room(&id));
+                    let Some(room) = room else {
+                        registry.report_acked_send(
+                            None, room_id, None, None, op_id, lifecycle,
+                        );
+                        return;
+                    };
+                    let (updates, handle) =
+                        crate::sendrecovery::enqueue_watched(&room, content).await;
+                    if handle.is_some() {
+                        registry.report_admitted(&room_id, op_id, lifecycle);
+                    }
+                    registry.report_acked_send(
+                        Some(room), room_id, handle.map(Some), updates, op_id, lifecycle,
+                    );
+                    return;
+                }
                 let queued = timeline.send(content).await.is_ok();
                 if op_id != 0 {
                     registry.report_queued(&room_id, op_id, queued, failure_category, lifecycle);
@@ -1721,9 +1745,14 @@ impl TimelineRegistry {
             let watcher = bounded(watch_thread_send(&client, &room_id))
                 .await
                 .flatten();
-            let sent = if let Some((timeline, _gen, _lc)) = open_thread {
+            let ack_updates = if op_id != 0 && watch_outcome {
+                bounded(watch_thread_send(&client, &room_id)).await.flatten()
+            } else {
+                None
+            };
+            let queued = if let Some((timeline, _gen, _lc)) = open_thread {
                 unwedge_send_queue(&timeline);
-                timeline.send(content).await.is_ok()
+                timeline.send(content).await.ok().map(Some)
             } else {
                 match bounded(build_transient_thread_timeline(
                     &client, &room_id, &thread_root_id,
@@ -1733,18 +1762,33 @@ impl TimelineRegistry {
                 {
                     Some(timeline) => {
                         unwedge_send_queue(&timeline);
-                        timeline.send(content).await.is_ok()
+                        timeline.send(content).await.ok().map(Some)
                     }
-                    None => false,
+                    None => None,
                 }
             };
+            let sent = queued.is_some();
             if sent {
                 registry.subscribe_after_thread_send(
                     client.clone(), &room_id, &thread_root_id, watcher, lifecycle,
                 );
             }
             if op_id != 0 {
-                registry.report_queued(&room_id, op_id, sent, failure_category, lifecycle);
+                if watch_outcome {
+                    if sent {
+                        registry.report_admitted(&room_id, op_id, lifecycle);
+                    }
+                    let room = RoomId::parse(&room_id)
+                        .ok()
+                        .and_then(|id| client.get_room(&id));
+                    registry.report_acked_send(
+                        room, room_id, queued, ack_updates, op_id, lifecycle,
+                    );
+                } else {
+                    registry.report_queued(
+                        &room_id, op_id, sent, failure_category, lifecycle,
+                    );
+                }
             } else if !sent && registry.thread_current(thread_gen, lifecycle) {
                 enqueue(
                     &events,
@@ -1778,7 +1822,7 @@ impl TimelineRegistry {
         );
         self.send_content_to_timeline(
             runtime, client, room_id, thread_root_id, content,
-            "poll_response_rejected", op_id,
+            "poll_response_rejected", op_id, true,
         )
     }
 
@@ -1797,7 +1841,7 @@ impl TimelineRegistry {
         );
         self.send_content_to_timeline(
             runtime, client, room_id, thread_root_id, content,
-            "poll_end_rejected", 0,
+            "poll_end_rejected", 0, false,
         )
     }
 
@@ -1821,7 +1865,7 @@ impl TimelineRegistry {
             AnyMessageLikeEventContent::UnstablePollStart(
                 UnstablePollStartEventContent::New(content),
             ),
-            "poll_create_rejected", op_id,
+            "poll_create_rejected", op_id, false,
         )
     }
 
@@ -2627,6 +2671,21 @@ impl TimelineRegistry {
                 Some(room), room_id, handle.map(Some), updates, op_id, lifecycle,
             );
         });
+    }
+
+    /// The send queue took the content locally; the definitive result follows.
+    fn report_admitted(&self, room_id: &str, op_id: u64, lifecycle: u64) {
+        if !self.lifecycle_current(lifecycle) {
+            return;
+        }
+        enqueue(
+            &self.events,
+            json!({
+                "type": "acked_send_result", "lifecycle": lifecycle,
+                "op_id": op_id, "room_id": room_id, "ok": true,
+                "category": "queued",
+            }),
+        );
     }
 
     fn report_queued(
@@ -10785,7 +10844,7 @@ mod thread_list_tally_tests {
 #[cfg(test)]
 mod poll_queue_tests {
     use super::{ActiveTimeline, TimelineRegistry};
-    use matrix_sdk::ruma::room_id;
+    use matrix_sdk::ruma::{event_id, room_id};
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use matrix_sdk_ui::timeline::TimelineBuilder;
     use serde_json::Value;
@@ -10871,6 +10930,11 @@ mod poll_queue_tests {
             let room = server.sync_joined_room(&client, room_id!("!poll:localhost")).await;
             server.mock_room_state_encryption().plain().mount().await;
             room.latest_encryption_state().await.unwrap();
+            server
+                .mock_room_send()
+                .ok(event_id!("$vote"))
+                .mount()
+                .await;
             let timeline = TimelineBuilder::new(&room).build().await.expect("timeline");
             (server, client, Arc::new(timeline))
         });
@@ -10891,15 +10955,21 @@ mod poll_queue_tests {
             )
             .expect("a live timeline takes the vote");
         let deadline = Instant::now() + Duration::from_secs(10);
-        while of_type(&events, "acked_send_result").is_empty() {
-            assert!(Instant::now() < deadline, "the vote was never answered");
+        while of_type(&events, "acked_send_result").len() < 2 {
+            assert!(Instant::now() < deadline, "the vote was never definitively answered");
             std::thread::sleep(Duration::from_millis(20));
         }
         let acked = of_type(&events, "acked_send_result");
-        assert_eq!(acked.len(), 1);
+        assert_eq!(acked.len(), 2);
+        // Queue admission is its own outcome, not the send confirmation.
         assert_eq!(acked[0]["op_id"], 9);
         assert_eq!(acked[0]["ok"], true);
+        assert_eq!(acked[0]["category"], "queued");
         assert_eq!(acked[0]["room_id"], ROOM);
+        assert_eq!(acked[1]["op_id"], 9);
+        assert_eq!(acked[1]["ok"], true);
+        assert_eq!(acked[1]["category"], "");
+        assert_eq!(acked[1]["room_id"], ROOM);
         registry.shutdown(&runtime);
     }
 }

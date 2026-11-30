@@ -224,7 +224,8 @@ public:
                                   int tokenStart, int cursorPos);
 
     Q_INVOKABLE bool pollsSupported() const;
-    // 0 when refused; otherwise pollVoteFinished answers for this op only.
+    // 0 when refused; pollVoteFinished reports queue admission ("queued") and
+    // then the definitive result for this op.
     Q_INVOKABLE quint64 votePoll(const QString &pollEventId,
                                  const QStringList &answerIds,
                                  const QString &threadRootId = QString());
