@@ -77,6 +77,7 @@ public:
     void play(const QString &sound, float gain, const QString &wanted);
     void loop(const QString &sound, float gain, const QString &wanted);
     int reloadUnusable();
+    void reloadSources();
     void stopAll();
 
     void setIdleSuspendMsForTest(int ms) { m_idleSuspendMs = ms; }

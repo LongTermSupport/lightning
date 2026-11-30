@@ -122,6 +122,17 @@ int CueEngine::reloadUnusable()
     return refreshReadiness();
 }
 
+void CueEngine::reloadSources()
+{
+    m_decodable.clear();
+    m_converted.clear();
+    m_undecodable.clear();
+    stopLoopVoice();
+    preload();
+    resumeLoop();
+    refreshReadiness();
+}
+
 void CueEngine::resumeLoop()
 {
     if (m_loopSound.isEmpty())

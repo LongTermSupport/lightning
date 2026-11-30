@@ -63,6 +63,7 @@
 #include "calls/CallController.h"
 #include "calls/OneToOneDm.h"
 #include "calls/CallSoundPlayer.h"
+#include "calls/SoundRegistry.h"
 #ifdef HAVE_LIGHTNING_WEBRTC
 #include "app/SandboxEnvironment.h"
 #include "calls/CameraPortal.h"
@@ -486,6 +487,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_rtc          = std::make_unique<RtcController>(this);
     m_groupCall    = std::make_unique<SfuCallController>(this);
     m_callDevices  = std::make_unique<CallDeviceController>(this);
+    m_soundRegistry = std::make_unique<SoundRegistry>(m_settings.get(), this);
     m_callSounds   = std::make_unique<CallSoundController>(this);
     m_audioTester  = std::make_unique<AudioDeviceTester>(this);
 #ifdef LIGHTNING_UPDATER_ENABLED
@@ -729,6 +731,11 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     });
     m_notifications->setOwnSoundPlayer([this](bool mention) {
         return m_callSounds->playNotificationSound(mention);
+    });
+    m_notifications->setOwnSoundOverride([this](bool mention) {
+        return m_soundRegistry
+            && m_soundRegistry->hasCustom(mention ? QStringLiteral("mention")
+                                                  : QStringLiteral("message"));
     });
     m_notifications->setSoundAllowedCheck([this] {
         return !m_callSounds || m_callSounds->policy().allowsNotificationSound();
@@ -4219,6 +4226,11 @@ CallSoundController *AppController::callSounds() const
     return m_callSounds.get();
 }
 
+SoundRegistry *AppController::soundRegistry() const
+{
+    return m_soundRegistry.get();
+}
+
 AudioDeviceTester *AppController::audioTester() const
 {
     return m_audioTester.get();
@@ -4231,7 +4243,7 @@ void AppController::enableCallSounds()
     QPointer<SettingsManager> settings = m_settings.get();
     auto player = std::make_unique<CallSoundPlayer>([settings] {
         return settings ? settings->preferredSpeakerId() : QString();
-    });
+    }, this, m_soundRegistry.get());
     CallDeviceController *devices = m_callDevices.get();
     devices->hasSpeaker();
     player->followOutputChanges(devices,

@@ -697,6 +697,9 @@ set(APP_SOURCES
     src/calls/CallSoundRebuild.h
     src/calls/CallSoundPcm.h
     src/calls/CallSoundPcm.cpp
+    src/calls/SoundEvents.h
+    src/calls/SoundRegistry.h
+    src/calls/SoundRegistry.cpp
     src/calls/CallSoundMixer.h
     src/calls/CallSoundMixer.cpp
     src/calls/CallDeviceController.h
@@ -4825,6 +4828,21 @@ if(BUILD_TESTING)
     target_link_libraries(call-sound-pcm-test PRIVATE
         Qt6::Core Qt6::Multimedia Qt6::Test)
     add_test(NAME call-sound-pcm COMMAND call-sound-pcm-test)
+
+    # Custom sound files: resolution to the bundled WAV or the converted copy,
+    # import validation and conversion, reset, and settings persistence.
+    qt_add_executable(sound-registry-test
+        tests/SoundRegistryTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(sound-registry-test)
+    target_compile_definitions(sound-registry-test PRIVATE
+        SOUND_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/sounds"
+        QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml"
+        SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src")
+    add_test(NAME sound-registry COMMAND sound-registry-test)
+    set_tests_properties(sound-registry PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # Call sounds wired to AppController / SfuCallController / CallController
     # through a recording sink; never opens an audio device.

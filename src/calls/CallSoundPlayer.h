@@ -55,6 +55,7 @@
 
 class QMediaDevices;
 class QThread;
+class SoundRegistry;
 class QTimer;
 class CallSoundEffects;
 struct CallSoundReadiness;
@@ -65,7 +66,8 @@ class CallSoundPlayer : public QObject, public CallSoundSink
 
 public:
     explicit CallSoundPlayer(std::function<QString()> callSpeakerId,
-                             QObject *parent = nullptr);
+                             QObject *parent = nullptr,
+                             SoundRegistry *soundRegistry = nullptr);
     ~CallSoundPlayer() override;
 
     void play(const QString &sound, qreal volume, bool inCall) override;
@@ -107,12 +109,14 @@ public:
 private:
     void startEffects(bool offTheGuiThread);
     void post(std::function<void(CallSoundEffects *)> job);
+    void soundsChanged();
 
     std::function<QString()> m_callSpeakerId;
     std::shared_ptr<CallSoundReadiness> m_readiness;
     QThread *m_thread = nullptr;
     CallSoundEffects *m_effects = nullptr;
     QString m_loopSound;
+    SoundRegistry *m_soundRegistry = nullptr;
 
     void reloadAfterOutputChange();
     QMediaDevices *m_devices = nullptr;
