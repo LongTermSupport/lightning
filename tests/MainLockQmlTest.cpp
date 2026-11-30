@@ -418,6 +418,8 @@ HandoffDialog { objectName: "lockHandoff" }
 
     void composerKeyboardCutAndCopyAreClearedOnLock()
     {
+        if (m_controller->appLock()->locked())
+            unlockNow();
         m_controller->openRoom(QStringLiteral("!general:mock.local"));
         QTRY_COMPARE_WITH_TIMEOUT(m_controller->currentRoomId(),
                                   QStringLiteral("!general:mock.local"), 3000);
@@ -429,14 +431,15 @@ HandoffDialog { objectName: "lockHandoff" }
         auto *clipboard = QGuiApplication::clipboard();
         QVERIFY(clipboard);
         clipboard->clear();
-        editor->forceActiveFocus();
-        m_window->requestActivate();
+        QMetaObject::invokeMethod(editor, "forceActiveFocus");
+        QTRY_VERIFY_WITH_TIMEOUT(editor->hasActiveFocus(), 3000);
 
         const QString privateDraft = QStringLiteral("private composer draft");
         editor->setProperty("text", privateDraft);
-        editor->setProperty("selectionStart", 0);
-        editor->setProperty("selectionEnd", privateDraft.size());
-        QCoreApplication::processEvents();
+        QTest::qWait(20);
+        QVERIFY(QMetaObject::invokeMethod(editor, "selectAll"));
+        QTRY_COMPARE_WITH_TIMEOUT(editor->property("selectedText").toString(),
+                                  privateDraft, 3000);
         QTest::keyClick(m_window, Qt::Key_X, Qt::ControlModifier);
         QTRY_VERIFY_WITH_TIMEOUT(clipboard->text().contains(privateDraft), 3000);
         lockNow();
@@ -445,9 +448,10 @@ HandoffDialog { objectName: "lockHandoff" }
         unlockNow();
 
         editor->setProperty("text", privateDraft);
-        editor->setProperty("selectionStart", 0);
-        editor->setProperty("selectionEnd", privateDraft.size());
-        QCoreApplication::processEvents();
+        QTest::qWait(20);
+        QVERIFY(QMetaObject::invokeMethod(editor, "selectAll"));
+        QTRY_COMPARE_WITH_TIMEOUT(editor->property("selectedText").toString(),
+                                  privateDraft, 3000);
         QTest::keyClick(m_window, Qt::Key_C, Qt::ControlModifier);
         QTRY_VERIFY_WITH_TIMEOUT(clipboard->text().contains(privateDraft), 3000);
         lockNow();
