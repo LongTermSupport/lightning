@@ -1164,6 +1164,8 @@ private:
     bool claimCrossAccountOpen(const QString &accountUserId,
                                const QString &roomId, const QString &eventId,
                                const QString &threadRootId);
+    struct ParkedOpen;
+    void dispatchAccountAction(const ParkedOpen &action);
     void tryFireParkedOpen();
     void cancelParkedOpenFor(const QString &accountUserId);
     void removeLiveBackgroundAccount(const QString &userId);
@@ -1331,8 +1333,11 @@ private:
         QString eventId;
         QString threadRootId;
         quint64 epoch = 0;
+        quint64 request = 0;
     };
     std::optional<ParkedOpen> m_parkedOpen;
+    quint64 m_accountActionSerial = 0;
+    quint64 m_accountActionRequest = 0;
     std::unique_ptr<QTimer> m_parkedOpenTimer;
     int m_parkedOpenTimeoutMs = 30000;
     struct ClaimedOpen {

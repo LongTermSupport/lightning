@@ -8577,6 +8577,7 @@ void AppController::stopLiveAccounts()
         return;
     m_liveAccountsStopping = true;
     noteLiveAccountsStep(QStringLiteral("labs:off"), QString());
+    m_accountActionRequest = 0;
     m_parkedOpen.reset();
     m_claimedOpen.reset();
     if (m_parkedOpenTimer)
@@ -8813,10 +8814,12 @@ bool AppController::claimCrossAccountOpen(const QString &accountUserId,
     m_claimedOpen = ClaimedOpen{ targetRoom, eventId, targetRoot };
     if (m_parkedOpen)
         cancelParkedOpenFor(m_parkedOpen->userId);
+    const quint64 request = ++m_accountActionSerial;
+    m_accountActionRequest = request;
+    ParkedOpen action{ accountUserId, targetRoom, eventId, targetRoot,
+                       m_sessionPool->epochFor(accountUserId), request };
     if (!targetRoom.isEmpty()) {
-        m_parkedOpen = ParkedOpen{ accountUserId, targetRoom, eventId,
-                                   targetRoot,
-                                   m_sessionPool->epochFor(accountUserId) };
+        m_parkedOpen = action;
         if (!m_parkedOpenTimer) {
             m_parkedOpenTimer = std::make_unique<QTimer>();
             m_parkedOpenTimer->setSingleShot(true);
@@ -8829,6 +8832,8 @@ bool AppController::claimCrossAccountOpen(const QString &accountUserId,
                               << matrix::app_data::safeUserSlug(open.userId);
                 noteLiveAccountsStep(QStringLiteral("open:expired"),
                                      open.userId);
+                if (m_accountActionRequest == open.request)
+                    m_accountActionRequest = 0;
                 m_parkedOpen.reset();
                 // Only the account still in front hears about its own failure;
                 // a stale or superseded request leaves the foreground alone.
@@ -8847,17 +8852,31 @@ bool AppController::claimCrossAccountOpen(const QString &accountUserId,
         noteLiveAccountsStep(QStringLiteral("open:parked"), accountUserId);
     }
     Q_EMIT notificationOpenRequested(QString(), QString(), QString());
-    QMetaObject::invokeMethod(this, [this, accountUserId] {
-        if (!m_sessionPool)
-            return;
-        switchToAccount(accountUserId);
-        if (!m_accountSwitching && m_liveSwitchTarget != accountUserId
-            && m_settings->activeAccountUserId() != accountUserId)
-            cancelParkedOpenFor(accountUserId);
-        else
-            tryFireParkedOpen();
+    QMetaObject::invokeMethod(this, [this, action] {
+        dispatchAccountAction(action);
     }, Qt::QueuedConnection);
     return true;
+}
+
+void AppController::dispatchAccountAction(const ParkedOpen &action)
+{
+    // A newer action replaced this one, or its account was cancelled/removed.
+    if (!m_sessionPool || action.request == 0
+        || action.request != m_accountActionRequest)
+        return;
+    if (!action.roomId.isEmpty()
+        && (!m_parkedOpen || m_parkedOpen->request != action.request))
+        return;
+    switchToAccount(action.userId);
+    if (m_accountSwitching || m_liveSwitchTarget == action.userId)
+        return;
+    if (!m_client->isLoggedIn()
+        || m_client->currentUserId() != action.userId
+        || m_settings->activeAccountUserId() != action.userId) {
+        cancelParkedOpenFor(action.userId);
+        return;
+    }
+    tryFireParkedOpen();
 }
 
 bool AppController::openUnifiedInboxEntry(const QString &accountUserId,
@@ -8883,7 +8902,10 @@ void AppController::setParkedOpenForTest(const QString &userId,
                                          const QString &threadRootId,
                                          quint64 epoch)
 {
-    m_parkedOpen = ParkedOpen{ userId, roomId, eventId, threadRootId, epoch };
+    const quint64 request = ++m_accountActionSerial;
+    m_accountActionRequest = request;
+    m_parkedOpen = ParkedOpen{ userId, roomId, eventId, threadRootId, epoch,
+                               request };
 }
 
 void AppController::tryFireParkedOpen()
@@ -8902,6 +8924,8 @@ void AppController::tryFireParkedOpen()
     }
     if (m_client->roomInfo(open.roomId).id.isEmpty())
         return;
+    if (m_accountActionRequest == open.request)
+        m_accountActionRequest = 0;
     m_parkedOpen.reset();
     if (m_parkedOpenTimer)
         m_parkedOpenTimer->stop();
@@ -8913,6 +8937,8 @@ void AppController::cancelParkedOpenFor(const QString &accountUserId)
 {
     if (!m_parkedOpen || m_parkedOpen->userId != accountUserId)
         return;
+    if (m_accountActionRequest == m_parkedOpen->request)
+        m_accountActionRequest = 0;
     m_parkedOpen.reset();
     if (m_parkedOpenTimer)
         m_parkedOpenTimer->stop();
