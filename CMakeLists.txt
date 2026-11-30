@@ -4515,8 +4515,6 @@ if(BUILD_TESTING)
         src/app/ModerationController.cpp
         src/app/ReportComposer.h
         src/app/ReportComposer.cpp
-        src/app/ReportEvidence.h
-        src/app/ReportEvidence.cpp
         src/notifications/NotificationManager.h
         src/notifications/NotificationManager.cpp
         src/app/TrayIcon.h
