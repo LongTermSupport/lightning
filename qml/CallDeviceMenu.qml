@@ -80,11 +80,10 @@ AppMenu {
     AppMenuSeparator {}
 
     Repeater {
+        objectName: root.isCamera ? "callMenuCameraRows" : ""
         model: root._entries
         delegate: AppMenuItem {
             required property var modelData
-            required property int index
-            objectName: root.isCamera ? "callMenuCameraRow" + index : ""
             text: modelData.description
                   + (modelData.isDefault ? " " + qsTr("(default)") : "")
                   + (root.isCamera

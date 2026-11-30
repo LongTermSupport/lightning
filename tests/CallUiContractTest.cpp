@@ -156,6 +156,7 @@ public:
         Q_EMIT noiseSuppressionModeChanged();
     }
     Q_INVOKABLE void holdWritesWhileDragging(bool) {}
+    Q_INVOKABLE bool shareQualityDemandingAt(int, int) const { return false; }
 
 Q_SIGNALS:
     void microphoneGainChanged();
@@ -6763,16 +6764,33 @@ Item {
         QTRY_VERIFY(menu->property("opened").toBool());
         QTRY_VERIFY(menu->property("activeFocus").toBool());
 
-        auto *selectedRow =
-            menu->findChild<QQuickItem *>(QStringLiteral("callMenuCameraRow0"));
-        auto *appliedRow =
-            menu->findChild<QQuickItem *>(QStringLiteral("callMenuCameraRow1"));
-        QVERIFY(selectedRow != nullptr);
-        QVERIFY(appliedRow != nullptr);
+        auto *rows =
+            menu->findChild<QObject *>(QStringLiteral("callMenuCameraRows"));
+        QVERIFY(rows != nullptr);
+        QQuickItem *selectedRow = nullptr;
+        QTRY_VERIFY(QMetaObject::invokeMethod(
+                        rows, "itemAt",
+                        Q_RETURN_ARG(QQuickItem *, selectedRow),
+                        Q_ARG(int, 0))
+                    && selectedRow != nullptr);
         QVERIFY2(selectedRow->property("radioSelected").toBool(),
                  "the selected camera row is not marked selected");
-        QVERIFY2(appliedRow->property("text").toString()
+        QQuickItem *appliedCameraRow = nullptr;
+        QTRY_VERIFY(QMetaObject::invokeMethod(
+                        rows, "itemAt",
+                        Q_RETURN_ARG(QQuickItem *, appliedCameraRow),
+                        Q_ARG(int, 1))
+                    && appliedCameraRow != nullptr);
+        QVERIFY2(appliedCameraRow->property("text").toString()
                      .contains(QStringLiteral("(in use)")),
+                 qPrintable(appliedCameraRow->property("text").toString()));
+        auto *appliedLoader =
+            menu->findChild<QQuickItem *>(QStringLiteral("callMenuCameraApplied"));
+        QVERIFY(appliedLoader != nullptr);
+        auto *appliedRow = appliedLoader->property("item").value<QQuickItem *>();
+        QVERIFY(appliedRow != nullptr);
+        QVERIFY2(appliedRow->property("text").toString()
+                     .contains(QStringLiteral("Camera B")),
                  qPrintable(appliedRow->property("text").toString()));
 
         QTest::keyClick(&window, Qt::Key_Down);
