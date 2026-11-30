@@ -438,6 +438,8 @@ src/matrix/RustSdkMatrixClient.cpp	mx_rust_thread_subscription_query	queryThread
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_thread_set_subscribed	setThreadSubscribed	legacy-contract	thread_subscription_result
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_context_close	closeEventContext	legacy-contract	context_closed
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_timeline_close	closeRoomTimeline	legacy-contract	timeline_closed
+src/matrix/RustSdkMatrixClient.cpp	mx_rust_timeline_view_close	closeRoomView	fire-and-forget	none (no poll event; subscription drop)
+src/matrix/RustSdkMatrixClient.cpp	mx_rust_thread_view_close	closeThreadView	fire-and-forget	none (no poll event; subscription drop)
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_fetch_upload_limit	handleRustEvent	legacy-contract	upload_limit
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_resync_rooms	handleRustEvent	legacy-contract	room_list_reset
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_fetch_unread_events	flushHighlightGaps	legacy-contract	unread_fetch_done
