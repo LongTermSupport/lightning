@@ -34,6 +34,11 @@ AppDialog {
             && app.spaces.spaceInfo(root.spaceId).roomId === root.spaceId
     }
 
+    function applyColour(key) {
+        app.spaceChannels.setSpaceColour(root.accountId, root.spaceId, key)
+        root.close()
+    }
+
     Connections {
         target: app.accounts
         enabled: !!app.accounts
@@ -84,19 +89,13 @@ AppDialog {
                         if (event.key === Qt.Key_Return
                                 || event.key === Qt.Key_Enter
                                 || event.key === Qt.Key_Space) {
-                            app.spaceChannels.setSpaceColour(
-                                root.accountId, root.spaceId, modelData)
-                            root.close()
+                            root.applyColour(modelData)
                             event.accepted = true
                         }
                     }
                     HoverHandler { id: hover }
                     TapHandler {
-                        onTapped: {
-                            app.spaceChannels.setSpaceColour(
-                                root.accountId, root.spaceId, modelData)
-                            root.close()
-                        }
+                        onTapped: root.applyColour(modelData)
                     }
                 }
             }

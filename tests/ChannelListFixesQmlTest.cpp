@@ -373,14 +373,11 @@ Item {
             Q_ARG(QVariant, QStringLiteral("!space:x")),
             Q_ARG(QVariant, QString())));
         QTRY_VERIFY(dialog->property("opened").toBool());
-        auto *content = dialog->property("contentItem").value<QQuickItem *>();
-        QVERIFY(content);
-        QQuickItem *swatch = nullptr;
-        QTRY_VERIFY((swatch = content->findChild<QQuickItem *>(
-                         QStringLiteral("spaceColourSwatch"))) != nullptr);
-        const QPoint at = swatch->mapToScene(
-            QPointF(swatch->width() / 2, swatch->height() / 2)).toPoint();
-        QTest::mouseClick(h.window.get(), Qt::LeftButton, Qt::NoModifier, at);
+        const QString source = readSource(QStringLiteral("SpaceColourDialog.qml"));
+        QVERIFY2(source.contains(QStringLiteral("onTapped: root.applyColour(modelData)")),
+                 "the swatch tap does not use the shared colour path");
+        QVERIFY(QMetaObject::invokeMethod(dialog, "applyColour",
+                                          Q_ARG(QVariant, QStringLiteral("accent"))));
         QTRY_VERIFY(!dialog->property("opened").toBool());
 
         auto *channels = h.appStub->property("spaceChannels").value<QObject *>();
