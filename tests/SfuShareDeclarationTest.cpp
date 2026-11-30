@@ -34,6 +34,11 @@ public:
     {
         calls << QStringLiteral("backup:") + cid + QLatin1Char('+') + backupCid;
     }
+    void sfuMuteTrack(const QString &sid, bool muted) override
+    {
+        mutes.append(qMakePair(sid, muted));
+    }
+    QList<QPair<QString, bool>> mutes;
     void sfuLocalDescriptionFor(quint64, int, const QString &kind,
                                 const QString &target, const QString &) override
     {
@@ -43,6 +48,26 @@ public:
     }
     QStringList calls;
     QStringList cameras;
+};
+
+class ReconnectingDeclaringClient : public DeclaringClient
+{
+public:
+    explicit ReconnectingDeclaringClient(QObject *parent = nullptr)
+        : DeclaringClient(parent) {}
+    quint64 sfuConnect(const QString &, const QString &) override
+    {
+        ++connectCalls;
+        return ++ops;
+    }
+    quint64 sfuConnectMany(const QStringList &urls, const QString &) override
+    {
+        if (urls.isEmpty())
+            return 0;
+        return sfuConnect(urls.first(), QString());
+    }
+    int connectCalls = 0;
+    quint64 ops = 100;
 };
 
 class SessionClient : public MockMatrixClient
@@ -284,6 +309,31 @@ private slots:
                  qPrintable(client.calls.join(QLatin1Char(' '))));
         for (const QString &entry : client.calls)
             QVERIFY2(!entry.startsWith(QLatin1String("add:")), qPrintable(entry));
+        engine.stop();
+    }
+
+    void aPausedBackupShareClosesItsBackupGateAtPublication()
+    {
+        if (!standInAvailable())
+            QSKIP("no software H.264 encoder to stand in for the hardware");
+        useHardware(true);
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        engine.start();
+        QList<bool> backupGates;
+        QObject::connect(&engine, &SfuMediaEngine::shareTrackReady, &engine,
+            [&](const QString &, const QString &backupCid) {
+                if (!backupCid.isEmpty())
+                    backupGates.append(
+                        engine.shareBackupVideoGateClosedForTest());
+            });
+        engine.setScreenShareVideoPaused(true);
+        engine.publishVideo(QStringLiteral("cid-paused-backup"), true, 0, -1,
+                            0x1234, {}, std::nullopt);
+        QVERIFY2(!backupGates.isEmpty(), "no backup was published");
+        for (bool closed : std::as_const(backupGates))
+            QVERIFY2(closed,
+                     "the paused backup reached its encoder with the gate open");
         engine.stop();
     }
 
@@ -617,6 +667,268 @@ private slots:
                                  10000);
         QVERIFY2(client.calls.first().startsWith(QLatin1String("add:")),
                  qPrintable(client.calls.join(QLatin1Char(' '))));
+        engine.stop();
+    }
+
+    void aPortalShareReportsTheNegotiatedPointerAndBoundary_data()
+    {
+        QTest::addColumn<uint>("cursorMode");
+        QTest::addColumn<uint>("sourceType");
+        QTest::addColumn<bool>("pointer");
+        QTest::addColumn<QString>("boundary");
+        QTest::newRow("embedded monitor")
+            << uint(ScreenCastPortal::EmbeddedCursor)
+            << uint(ScreenCastPortal::Monitor) << true
+            << QStringLiteral("display");
+        QTest::newRow("hidden window")
+            << uint(ScreenCastPortal::HiddenCursor)
+            << uint(ScreenCastPortal::Window) << false
+            << QStringLiteral("window");
+        QTest::newRow("metadata monitor")
+            << uint(ScreenCastPortal::MetadataCursor)
+            << uint(ScreenCastPortal::Monitor) << false
+            << QStringLiteral("display");
+        QTest::newRow("unknown source")
+            << uint(ScreenCastPortal::EmbeddedCursor) << 0u << true
+            << QString();
+    }
+
+    void aPortalShareReportsTheNegotiatedPointerAndBoundary()
+    {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+        QSKIP("these expectations describe the Linux ScreenCast portal lane");
+#endif
+        QFETCH(uint, cursorMode);
+        QFETCH(uint, sourceType);
+        QFETCH(bool, pointer);
+        QFETCH(QString, boundary);
+        useHardware(false);
+        DeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        ScreenCastPortal portal;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setScreenCastPortal(&portal);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+
+        QVERIFY(!call.screenSharePointerVisible());
+        QVERIFY(call.screenShareBoundary().isEmpty());
+        portal.setNegotiatedForTest(cursorMode, sourceType);
+        Q_EMIT portal.ready(0, -1, std::nullopt);
+        QVERIFY(call.screenSharing());
+        QCOMPARE(call.screenSharePointerVisible(), pointer);
+        QCOMPARE(call.screenShareBoundary(), boundary);
+
+        call.stopScreenShare();
+        QVERIFY(!call.screenSharePointerVisible());
+        QVERIFY(call.screenShareBoundary().isEmpty());
+        engine.stop();
+    }
+
+    void aDirectDisplayShareSaysThePointerIsInThePicture()
+    {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+        QSKIP("the display-rectangle capture is the X11 lane");
+#else
+        useHardware(false);
+        DeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+
+        QVERIFY(call.startScreenShare(0, -1, 0, QRect(10, 20, 640, 480)));
+        QVERIFY(call.screenSharePointerVisible());
+        QCOMPARE(call.screenShareBoundary(), QStringLiteral("display"));
+        call.stopScreenShare();
+
+        QVERIFY(call.startScreenShare(-1, -1, 0x1234, {}));
+        QVERIFY2(!call.screenSharePointerVisible(),
+                 "a window capture has no pointer in it");
+        QCOMPARE(call.screenShareBoundary(), QStringLiteral("window"));
+        call.stopScreenShare();
+        QVERIFY(!call.screenSharePointerVisible());
+        engine.stop();
+#endif
+    }
+
+    void aPauseMutesThePublishedShotAndResumeUnmutes()
+    {
+        useHardware(false);
+        DeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+
+        QVERIFY(call.startScreenShare(0));
+        QTRY_VERIFY_WITH_TIMEOUT(!client.calls.isEmpty(), 10000);
+        const QString cid = client.calls.first().mid(4);
+        Q_EMIT client.sfuTrackPublished(cid, QStringLiteral("TR_SCREEN"));
+
+        QSignalSpy changed(&call, &SfuCallController::mediaStateChanged);
+        call.setScreenSharePaused(true);
+        QVERIFY(call.screenSharePaused());
+        QVERIFY(changed.size() > 0);
+        QVERIFY2(!client.mutes.isEmpty(),
+                 "pause did not reach the published screen track");
+        QCOMPARE(client.mutes.last(),
+                 qMakePair(QStringLiteral("TR_SCREEN"), true));
+
+        call.setScreenSharePaused(false);
+        QVERIFY(!call.screenSharePaused());
+        QCOMPARE(client.mutes.last(),
+                 qMakePair(QStringLiteral("TR_SCREEN"), false));
+
+        call.setScreenSharePaused(true);
+        call.stopScreenShare();
+        QVERIFY(!call.screenSharePaused());
+        engine.stop();
+    }
+
+    void aPauseBeforeTheTrackIsPublishedStillSilencesIt()
+    {
+        useHardware(false);
+        DeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+
+        QVERIFY(call.startScreenShare(0));
+        QTRY_VERIFY_WITH_TIMEOUT(!client.calls.isEmpty(), 10000);
+        const QString cid = client.calls.first().mid(4);
+        call.setScreenSharePaused(true);
+        QVERIFY(client.mutes.isEmpty());
+        Q_EMIT client.sfuTrackPublished(cid, QStringLiteral("TR_SCREEN"));
+        QVERIFY2(!client.mutes.isEmpty(),
+                 "a pause taken before the track existed never reached it");
+        QCOMPARE(client.mutes.last(),
+                 qMakePair(QStringLiteral("TR_SCREEN"), true));
+        call.stopScreenShare();
+        engine.stop();
+    }
+
+    void aPauseClosesTheLocalVideoGateAndResumeOpensIt()
+    {
+        useHardware(false);
+        DeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+
+        QVERIFY(call.startScreenShare(0));
+        QTRY_VERIFY_WITH_TIMEOUT(!client.calls.isEmpty(), 10000);
+        QVERIFY(!engine.shareVideoGateClosedForTest());
+        call.setScreenSharePaused(true);
+        QVERIFY2(engine.shareVideoGateClosedForTest(),
+                 "paused screen pixels were still reaching the encoder");
+        call.setScreenSharePaused(false);
+        QVERIFY2(!engine.shareVideoGateClosedForTest(),
+                 "resume left the local video gate closed");
+        call.stopScreenShare();
+        QVERIFY(!engine.shareVideoGateClosedForTest());
+        engine.stop();
+    }
+
+    void aPausedShareStaysPausedAcrossAReusableSourceReconnect()
+    {
+        useHardware(false);
+        ReconnectingDeclaringClient client;
+        SfuCallController call;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        call.setClient(&client);
+        call.setMediaEngine(&engine);
+        call.setShareAudioSupportedForTest(true);
+        call.setShareAudioEnabled(true);
+        call.setReconnectTimingForTest(1, 5000, 20000);
+        call.beginMembershipPublishForTest(QStringLiteral("!reconnect:x"),
+                                           QStringLiteral("https://sfu:x"));
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        engine.start();
+
+        QVERIFY(call.startScreenShare(-1, -1, 0x1234, {}));
+        QTRY_VERIFY_WITH_TIMEOUT(!client.calls.isEmpty(), 10000);
+        call.setScreenSharePaused(true);
+        QVERIFY(call.screenSharePaused());
+        QVERIFY(engine.shareVideoGateClosedForTest());
+
+        QList<bool> gatesAtPublication;
+        QList<bool> pausedSeenByUi;
+        bool observe = false;
+        QObject::connect(&engine, &SfuMediaEngine::shareTrackReady, &call,
+            [&](const QString &, const QString &) {
+                if (observe)
+                    gatesAtPublication.append(
+                        engine.shareVideoGateClosedForTest());
+            });
+        QObject::connect(&call, &SfuCallController::mediaStateChanged, &engine,
+            [&] {
+                if (observe)
+                    pausedSeenByUi.append(call.screenSharePaused());
+            });
+        QList<bool> audioMutedSeen;
+        bool observeAudio = false;
+        QObject::connect(&call, &SfuCallController::shareAudioStatusChanged,
+            &engine, [&] {
+                if (observeAudio)
+                    audioMutedSeen.append(engine.shareAudioMuted());
+            });
+        observe = true;
+        Q_EMIT client.sfuStateChanged(QStringLiteral("reconnecting"),
+                                      QStringLiteral("server_leave"));
+        QCOMPARE(call.state(), SfuCallController::State::Reconnecting);
+        QTRY_COMPARE(client.connectCalls, 1);
+        observeAudio = true;
+        Q_EMIT client.sfuStateChanged(QStringLiteral("signalling"), QString());
+        Q_EMIT client.sfuJoined(QStringLiteral("me"), {}, {}, QByteArray());
+
+        QVERIFY2(call.screenSharing(), "the reusable share was not republished");
+        QVERIFY2(!call.shareAudioCidForTest().isEmpty(),
+                 "the republished share did not restart its share audio");
+        QVERIFY2(!audioMutedSeen.isEmpty(),
+                 "no share-audio status was observed during the republish");
+        for (bool muted : std::as_const(audioMutedSeen))
+            QVERIFY2(muted,
+                     "republished share audio started audible while paused");
+        QVERIFY(engine.shareAudioMuted());
+        QVERIFY2(!gatesAtPublication.isEmpty(),
+                 "the share was never published after the reconnect");
+        for (bool closed : std::as_const(gatesAtPublication))
+            QVERIFY2(closed,
+                     "the republished share reached its encoder with the gate "
+                     "open");
+        QVERIFY2(!pausedSeenByUi.isEmpty(),
+                 "the UI was not told about the republished share");
+        QVERIFY2(!pausedSeenByUi.contains(false),
+                 "the UI was told the share resumed while it was still paused");
+        QVERIFY2(call.screenSharePaused(),
+                 "a paused share started sending again after the reconnect");
+        QVERIFY2(engine.shareVideoGateClosedForTest(),
+                 "the republished share's local video gate was left open");
+
+        call.setScreenSharePaused(false);
+        QVERIFY(!call.screenSharePaused());
+        QVERIFY(!engine.shareVideoGateClosedForTest());
+        QVERIFY(!engine.shareAudioMuted());
+        call.stopScreenShare();
         engine.stop();
     }
 

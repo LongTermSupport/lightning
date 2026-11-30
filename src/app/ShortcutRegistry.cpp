@@ -729,6 +729,9 @@ void ShortcutRegistry::buildTables()
         { QStringLiteral("call.toggleScreenShare"), callCat,
           tr("Share your screen, or stop sharing"),
           QStringLiteral("Ctrl+Shift+S"), GlobalContext },
+        { QStringLiteral("call.toggleScreenSharePause"), callCat,
+          tr("Pause or resume sharing the screen"),
+          QStringLiteral("Ctrl+Alt+Shift+S"), GlobalContext },
 
         { QStringLiteral("media.focusPlayer"), mediaCat,
           tr("Focus the audio player"), QStringLiteral("Ctrl+Shift+J"),

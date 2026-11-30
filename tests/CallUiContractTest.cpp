@@ -354,6 +354,47 @@ private Q_SLOTS:
         QVERIFY(bar.contains(QStringLiteral("app.groupCall.requestScreenShare()")));
     }
 
+    void theShareBarSaysWhatTheAudienceSeesAndCanPause()
+    {
+        const QString bar = normalized(
+            read(QStringLiteral(QML_DIR "/CallHeaderBar.qml")));
+        QVERIFY(!bar.isEmpty());
+        QVERIFY2(bar.contains(QStringLiteral(
+                     "objectName: \"callBarSharePauseButton\"")),
+                 "sharing has no pause control beside the stop control");
+        QVERIFY(bar.contains(
+            QStringLiteral("app.groupCall.toggleScreenSharePaused()")));
+        QVERIFY(bar.contains(
+            QStringLiteral("qsTr(\"Pause sharing the screen\")")));
+        QVERIFY(bar.contains(
+            QStringLiteral("qsTr(\"Resume sharing the screen\")")));
+
+        const QString tile = normalized(
+            read(QStringLiteral(QML_DIR "/CallShareTile.qml")));
+        QVERIFY(!tile.isEmpty());
+        QVERIFY2(tile.contains(QStringLiteral(
+                     "objectName: \"callSharePresenterState\"")),
+                 "the presenter cannot see what the audience receives");
+        QVERIFY(tile.contains(
+            QStringLiteral("app.groupCall.screenSharePointerVisible")));
+        QVERIFY(tile.contains(QStringLiteral("app.groupCall.screenShareBoundary")));
+        QVERIFY(tile.contains(QStringLiteral("qsTr(\"pointer shown\")")));
+        QVERIFY(tile.contains(QStringLiteral("qsTr(\"pointer hidden\")")));
+        QVERIFY(tile.contains(QStringLiteral("qsTr(\"Sharing a window\")")));
+        QVERIFY(tile.contains(QStringLiteral("qsTr(\"Sharing a display\")")));
+        QVERIFY2(tile.contains(QStringLiteral(
+                     "visible: root.local && root._presenterSummary.length > 0")),
+                 "the pointer state must stay local chrome, never part of the "
+                 "captured picture");
+
+        const QString main = normalized(
+            read(QStringLiteral(QML_DIR "/MainScreen.qml")));
+        QVERIFY(main.contains(
+            QStringLiteral("call.toggleScreenSharePause")));
+        QVERIFY(main.contains(
+            QStringLiteral("app.groupCall.toggleScreenSharePaused()")));
+    }
+
     void theCornerCardNoLongerOwnsALiveCall()
     {
         const QString card = normalized(

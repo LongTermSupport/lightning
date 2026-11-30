@@ -807,6 +807,16 @@ private Q_SLOTS:
                  QStringLiteral("Ctrl+B"));
     }
 
+    void screenSharePauseHasItsOwnReachableShortcut()
+    {
+        SettingsManager settings;
+        ShortcutRegistry registry(&settings);
+        QCOMPARE(registry.sequenceFor(
+                     QStringLiteral("call.toggleScreenSharePause")),
+                 QStringLiteral("Ctrl+Alt+Shift+S"));
+        QCOMPARE(registry.conflictCount(), 0);
+    }
+
     void theMessageBoxSurfaceActionsAreGlobalRatherThanEditorFormats()
     {
         SettingsManager settings;

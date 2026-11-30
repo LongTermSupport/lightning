@@ -40,13 +40,27 @@ Item {
         : (root.ownerDisplayName.length > 0
            ? qsTr("%1's screen").arg(root.ownerDisplayName)
            : qsTr("Shared screen"))
+    /// What the audience can see of our outbound share: boundary and pointer.
+    readonly property string _presenterSummary: {
+        if (!root.local)
+            return ""
+        var boundary = app.groupCall.screenShareBoundary
+        var where = boundary === "window" ? qsTr("Sharing a window")
+                  : boundary === "display" ? qsTr("Sharing a display")
+                  : qsTr("Sharing your selection")
+        var state = app.groupCall.screenSharePaused ? qsTr("paused")
+                  : app.groupCall.screenSharePointerVisible
+                    ? qsTr("pointer shown") : qsTr("pointer hidden")
+        return where + " · " + state
+    }
 
     onTrackKeyChanged: if (videoLoader.item)
         videoLoader.item.attach()
 
     Accessible.role: Accessible.Button
     Accessible.name: root._label
-    Accessible.description: qsTr("Screen share")
+    Accessible.description: root.local && root._presenterSummary.length > 0
+                            ? root._presenterSummary : qsTr("Screen share")
     Accessible.focusable: true
     Accessible.onPressAction: root.activated()
 
@@ -205,6 +219,37 @@ Item {
                 surface.plateIdle = false
             }
         }
+        Rectangle {
+            id: presenterBadge
+            objectName: "callSharePresenterBadge"
+            visible: root.local && root._presenterSummary.length > 0
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.margins: root.compact ? 6 : 8
+            implicitWidth: Math.min(presenterState.implicitWidth + 12,
+                                    surface.width - (root.compact ? 12 : 16))
+            implicitHeight: presenterState.implicitHeight + 6
+            radius: AppTheme.radiusPill
+            color: AppTheme.surfaceElevated
+            border.width: 1
+            border.color: AppTheme.borderSubtle
+            z: 2
+
+            Text {
+                id: presenterState
+                objectName: "callSharePresenterState"
+                anchors.centerIn: parent
+                width: presenterBadge.implicitWidth - 12
+                textFormat: Text.PlainText
+                text: root._presenterSummary
+                color: AppTheme.textPrimary
+                font.pixelSize: root.compact ? 10 : 11
+                font.weight: Font.Medium
+                elide: Text.ElideRight
+                maximumLineCount: 1
+            }
+        }
+
         Rectangle {
             id: namePlate
             objectName: "callShareNameplate"
