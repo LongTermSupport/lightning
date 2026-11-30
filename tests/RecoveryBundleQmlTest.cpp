@@ -941,7 +941,7 @@ private Q_SLOTS:
         QCOMPARE(stagingEntries(root.path()).size(), 1);
 
         controller.cancel();
-        QCOMPARE(controller.state(), QStringLiteral("cancelling"));
+        QCOMPARE(controller.state(), QStringLiteral("cancelled"));
         QCOMPARE(stagingEntries(root.path()).size(), 1);
         QVERIFY(!QFileInfo::exists(path));
 
@@ -1063,7 +1063,7 @@ private Q_SLOTS:
         QVERIFY(controller.start(QUrl::fromLocalFile(path), pass, pass,
                                  QStringLiteral("selected"),
                                  { QStringLiteral("!a:example.org") },
-                                 false, false));
+                                 false, true));
         QTRY_VERIFY(entered.available() > 0);
         controller.cancel();
         QCOMPARE(controller.state(), QStringLiteral("cancelled"));
