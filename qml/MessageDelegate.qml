@@ -14,6 +14,9 @@ Item {
     z: actionsVisible ? 2 : 1
     property var timelineView:
         TableView.view ? TableView.view : ListView.view
+    Accessible.role: root.presentableRow && layout.visible
+                     ? Accessible.ListItem : Accessible.NoRole
+    Accessible.name: root.rowA11ySummary
 
     Loader {
         objectName: "keyboardMessageSelectionLoader"
@@ -245,6 +248,61 @@ Item {
     readonly property bool isRoutineActivity: model.isRoutineActivity === true
     readonly property bool isCallEvent: model.isCallEvent === true
     readonly property bool isThreadKeyWait: model.threadReplyAwaitingKeys === true
+    // One predictable reading for a screen reader: author, time, content,
+    // status. It is the row's own accessible name; the interactive children
+    // (links, buttons) stay exposed beside it.
+    readonly property bool presentableRow:
+        !root.isVirtualRow && !root.isStateActivity && !root.isCallEvent
+        && !root.isThreadKeyWait
+    readonly property string rowA11ySummary: {
+        if (!root.presentableRow || !layout.visible)
+            return ""
+        var parts = [model.senderDisplayName || model.sender || "",
+                     Qt.formatDateTime(model.timestamp,
+                                       app.settings.clockTimeFormat)]
+        var content = model.body || ""
+        if (root.isGallery)
+            content = root.galleryCountLabel(root.galleryItems.length,
+                                             root.galleryAllImages())
+        else if (model.isImage === true || model.isSticker === true
+                 || model.isFile === true || model.isVideo === true
+                 || model.isAudio === true) {
+            var detail = root.mediaEmbedDetail()
+            content = root.mediaEmbedKind()
+                      + (detail.length > 0 ? " " + detail : "")
+        } else if (model.formattedBody !== undefined) {
+            // A covered spoiler must not be spoken, so ask the model for the
+            // readable text; reading formattedBody keeps this bound to the
+            // reveal state (toggleSpoilers emits that role).
+            var readable =
+                root.timelineModel.accessibleTextForEvent(model.eventId)
+            if (readable.length > 0)
+                content = readable
+        }
+        if (content.length > 0)
+            parts.push(content)
+        if (model.isOwn === true && model.status === 1)
+            parts.push(qsTr("sending…"))
+        else if (model.isOwn === true && model.status === 2)
+            parts.push(qsTr("not sent"))
+        if (model.edited === true)
+            parts.push(qsTr("(edited)"))
+        if ((model.threadRootId || "").length > 0 && !root.inThreadPanel)
+            parts.push(qsTr("in thread"))
+        var spoken = []
+        for (var i = 0; i < parts.length; ++i)
+            if (parts[i] && parts[i].length > 0)
+                spoken.push(parts[i])
+        return spoken.join(", ")
+    }
+    function announceRowSummary() {
+        if (!root.keyboardSelected || root.rowA11ySummary.length === 0)
+            return
+        // Accessible.announce needs Qt 6.8.
+        if (typeof root.Accessible.announce === "function")
+            root.Accessible.announce(root.rowA11ySummary)
+    }
+    onKeyboardSelectedChanged: root.announceRowSummary()
     readonly property bool roomActivityVisible: {
         if (isStateActivity)
             return model.stateGroupLeader !== true

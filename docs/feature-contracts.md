@@ -1866,6 +1866,23 @@ inventory is at the end of §16.
 
 ### Settings, usability, and accessibility
 
+- **Focus mode** (Settings › Appearance › Accessibility,
+  per-account `ui/focusMode`): one reversible low-distraction switch. While it is on,
+  message notifications are HELD (never dropped; one summary card titled
+  "Focus mode ended" on exit), the conversation list and Spaces rail hide
+  (their prior switches are restored on exit, so a temporary in-focus show
+  with Ctrl+B does not survive the mode), and motion is reduced (an
+  override: the user's own Reduce motion switch is never written). Calls and
+  generic notices — security prompts among them — never consult the hold
+  check, so critical state still comes through; unread counts are unchanged.
+- **Low vision preset** (Settings › Appearance › Accessibility,
+  per-account `ui/lowVision`): one switch applying the largest message text
+  (`kMaxTextScale`), Increase contrast and Always underline links. The three
+  values as they were are recorded at apply time and restored on exit; tweaks
+  made while the preset is on do not change what exit restores. Presence
+  states keep a lightness cue besides the hue (away is a half-weight disc,
+  offline a hollow ring), and the keyboard focus ring is wider under
+  Increase contrast (`AppTheme.focusRingWidth`).
 - **Media browser tiles fetch through the media registry** (2026-09-05).
   The history scanner registers every attachment's sources under its event
   id — the same `StoredMedia` record and key the timeline registers for its

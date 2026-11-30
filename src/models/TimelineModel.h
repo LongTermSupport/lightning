@@ -263,6 +263,9 @@ public:
     // What a copy of the row carries: covered spoilers masked, and nothing for
     // media without a caption.
     Q_INVOKABLE QString copyTextForEvent(const QString &eventId) const;
+    // What a screen reader may read: the visible text, with a covered
+    // spoiler replaced by a spoken placeholder rather than block glyphs.
+    Q_INVOKABLE QString accessibleTextForEvent(const QString &eventId) const;
     Q_INVOKABLE QStringList messageIdsBetween(const QString &firstId,
                                               const QString &secondId) const;
     Q_INVOKABLE QStringList messageIdsInRows(int from, int to) const;

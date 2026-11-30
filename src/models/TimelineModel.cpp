@@ -3266,6 +3266,22 @@ QString TimelineModel::copyTextForEvent(const QString &eventId) const
     return text;
 }
 
+QString TimelineModel::accessibleTextForEvent(const QString &eventId) const
+{
+    const QString text = visibleTextForEvent(eventId);
+    if (text.isEmpty())
+        return {};
+    const TimelineEvent *event = eventForId(eventId);
+    if (!m_spoilersRevealed.contains(eventId)
+        && event->formattedBody.contains(QLatin1String("data-mx-spoiler"),
+                                         Qt::CaseInsensitive)) {
+        return MessageHtml::plainTextConcealingSpoilers(
+            event->formattedBody, tr("hidden spoiler"),
+            [this](const QString &userId) { return mentionNameFor(userId, false); });
+    }
+    return text;
+}
+
 QStringList TimelineModel::messageIdsBetween(const QString &firstId,
                                              const QString &secondId) const
 {

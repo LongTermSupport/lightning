@@ -309,6 +309,10 @@ class SettingsManager : public QObject
                    NOTIFY imageViewerBlackBackgroundChanged)
     Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion
                    NOTIFY reducedMotionChanged)
+    Q_PROPERTY(bool focusMode READ focusMode WRITE setFocusMode
+                   NOTIFY focusModeChanged)
+    Q_PROPERTY(bool lowVision READ lowVision WRITE setLowVision
+                   NOTIFY lowVisionChanged)
 
     Q_PROPERTY(bool highContrast READ highContrast WRITE setHighContrast
                    NOTIFY highContrastChanged)
@@ -911,6 +915,11 @@ public:
     void setMicrophoneGain(int percent);
 
     void setReducedMotion(bool v);
+    bool focusMode() const;
+    void setFocusMode(bool v);
+    bool lowVision() const;
+    void setLowVision(bool on);
+    QVariantMap lowVisionPrior() const;
 
     static constexpr int kClockFormatSystem = 0;
     static constexpr int kClockFormat12Hour = 1;
@@ -1207,6 +1216,9 @@ Q_SIGNALS:
     void jumpToNewestOnSendChanged();
     void imageViewerBlackBackgroundChanged();
     void reducedMotionChanged();
+    void focusModeChanged();
+    void lowVisionChanged();
+    void lowVisionPriorChanged();
     void highContrastChanged();
     void underlineLinksChanged();
     void nameColorCorrectionChanged();

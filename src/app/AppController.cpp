@@ -818,11 +818,38 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                const QString &accountUserId) -> QString {
         if (accountUserId.isEmpty() && m_reminders->isSnoozed(roomId))
             return QStringLiteral("snooze:") + roomId;
+        // Focus mode pauses message cards only; calls and generic notices
+        // (security prompts) never consult this check.
+        if (m_settings->focusMode())
+            return QStringLiteral("focus:") + accountUserId;
         if (m_quietHoursActive
             && !quiethours::lets(quietScheduleOf(*m_settings), roomId, direct,
                                  mention))
             return QStringLiteral("quiet:") + accountUserId;
         return {};
+    });
+    connect(m_settings.get(), &SettingsManager::focusModeChanged, this,
+            [this] {
+        if (!m_settings->focusMode()) {
+            m_notifications->releaseHeld(QStringLiteral("focus"));
+            if (m_focusPanelsPrior.valid) {
+                m_settings->setRoomListVisible(
+                    m_focusPanelsPrior.roomListVisible);
+                m_settings->setSpacesRailVisible(
+                    m_focusPanelsPrior.railVisible);
+                m_focusPanelsPrior.valid = false;
+            }
+            return;
+        }
+        // Snapshot only the first entry, so a switch between two focusing
+        // accounts never records the already-hidden panels as the priors.
+        if (!m_focusPanelsPrior.valid) {
+            m_focusPanelsPrior.valid = true;
+            m_focusPanelsPrior.roomListVisible = m_settings->roomListVisible();
+            m_focusPanelsPrior.railVisible = m_settings->spacesRailVisible();
+        }
+        m_settings->setRoomListVisible(false);
+        m_settings->setSpacesRailVisible(false);
     });
     m_quietHoursTimer.setInterval(30 * 1000);
     connect(&m_quietHoursTimer, &QTimer::timeout, this,

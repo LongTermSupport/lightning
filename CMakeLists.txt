@@ -5905,6 +5905,17 @@ if(BUILD_TESTING)
     set_tests_properties(convo-ux-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # The message row's screen-reader reading: one predictable name (author,
+    # time, content, status) and an announcement on keyboard selection.
+    qt_add_executable(message-row-a11y-qml-test
+        tests/MessageRowA11yQmlTest.cpp
+    )
+    lightning_configure_qml_test(message-row-a11y-qml-test)
+    target_include_directories(message-row-a11y-qml-test PRIVATE src)
+    add_test(NAME message-row-a11y-qml COMMAND message-row-a11y-qml-test)
+    set_tests_properties(message-row-a11y-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # Room information with hostile-sized room state (break-it s03 rerun).
     qt_add_executable(room-info-overflow-qml-test
         tests/RoomInfoOverflowQmlTest.cpp
@@ -5970,6 +5981,18 @@ if(BUILD_TESTING)
     target_include_directories(composer-focus-shortcut-qml-test PRIVATE src)
     add_test(NAME composer-focus-shortcut-qml COMMAND composer-focus-shortcut-qml-test)
     set_tests_properties(composer-focus-shortcut-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Runtime keyboard accessibility gate: compose, reply, edit, search,
+    # navigation, Settings and a call join/leave complete with key events
+    # alone on the real shell.
+    qt_add_executable(keyboard-journey-qml-test
+        tests/KeyboardJourneyQmlTest.cpp
+    )
+    lightning_configure_qml_test(keyboard-journey-qml-test)
+    target_include_directories(keyboard-journey-qml-test PRIVATE src)
+    add_test(NAME keyboard-journey-qml COMMAND keyboard-journey-qml-test)
+    set_tests_properties(keyboard-journey-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # Vim-style composer editing: Esc order, Normal mode never types, edits
@@ -6409,6 +6432,30 @@ if(BUILD_TESTING)
         QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
     add_test(NAME muted-sender-notification COMMAND muted-sender-notification-test)
     set_tests_properties(muted-sender-notification PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Cognitive focus mode: message cards held and summed on exit, calls and
+    # security notices still delivered, the user's own switches untouched.
+    qt_add_executable(focus-mode-test
+        tests/FocusModeTest.cpp
+    )
+    lightning_configure_qml_test(focus-mode-test)
+    target_include_directories(focus-mode-test PRIVATE src)
+    target_compile_definitions(focus-mode-test PRIVATE
+        LIGHTNING_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME focus-mode COMMAND focus-mode-test)
+    set_tests_properties(focus-mode PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # The low-vision preset: applies and restores its three switches, a
+    # wider focus ring under Increase contrast, grayscale-safe presence.
+    qt_add_executable(low-vision-preset-test
+        tests/LowVisionPresetTest.cpp
+    )
+    lightning_configure_qml_test(low-vision-preset-test)
+    target_include_directories(low-vision-preset-test PRIVATE src)
+    add_test(NAME low-vision-preset COMMAND low-vision-preset-test)
+    set_tests_properties(low-vision-preset PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # The Activity Center panel: keyboard and accessible opening, the

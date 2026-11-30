@@ -1483,6 +1483,11 @@ private:
     std::unique_ptr<AutomationRulesController> m_automation;
     QTimer m_quietHoursTimer;
     bool m_quietHoursActive = false;
+    struct {
+        bool valid = false;
+        bool roomListVisible = true;
+        bool railVisible = true;
+    } m_focusPanelsPrior;
     void refreshQuietHours();
     std::unique_ptr<RoomUpgradeController> m_roomUpgrade;
     std::unique_ptr<ContextController> m_eventContext;
