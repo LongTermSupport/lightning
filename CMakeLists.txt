@@ -8884,8 +8884,6 @@ if(BUILD_TESTING)
     add_test(NAME community-tools COMMAND community-tools-test)
 endif()
 
-# Local AI foundation contract checks. The OFF proof configures a second tree,
-# so it does not depend on this build's LIGHTNING_ENABLE_LOCAL_AI value.
 if(BUILD_TESTING)
     add_test(NAME ai-local-ai-off
         COMMAND "${CMAKE_COMMAND}"
@@ -8898,7 +8896,35 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING AND LIGHTNING_ENABLE_LOCAL_AI)
-    get_target_property(_lai_gui_links lightning-matrix LINK_LIBRARIES)
+    # Resolve the whole link closure, not just the target's direct entries: an
+    # engine library can arrive through a helper target.
+    set(_lai_link_queue lightning-matrix)
+    set(_lai_link_seen "")
+    set(_lai_gui_links "")
+    while(_lai_link_queue)
+        list(POP_FRONT _lai_link_queue _lai_link_entry)
+        list(FIND _lai_link_seen "${_lai_link_entry}" _lai_link_seen_index)
+        if(NOT _lai_link_seen_index EQUAL -1)
+            continue()
+        endif()
+        list(APPEND _lai_link_seen "${_lai_link_entry}")
+        if(TARGET "${_lai_link_entry}")
+            list(APPEND _lai_gui_links "${_lai_link_entry}")
+            get_target_property(_lai_link_direct "${_lai_link_entry}" LINK_LIBRARIES)
+            get_target_property(_lai_link_iface "${_lai_link_entry}" INTERFACE_LINK_LIBRARIES)
+            foreach(_lai_link_dep IN LISTS _lai_link_direct _lai_link_iface)
+                if(_lai_link_dep)
+                    list(APPEND _lai_link_queue "${_lai_link_dep}")
+                endif()
+            endforeach()
+        else()
+            list(APPEND _lai_gui_links "${_lai_link_entry}")
+        endif()
+    endwhile()
+    if(NOT _lai_gui_links)
+        message(FATAL_ERROR "could not resolve the GUI target's link inputs")
+    endif()
+    list(REMOVE_DUPLICATES _lai_gui_links)
     string(REPLACE ";" "\n" _lai_gui_links_text "${_lai_gui_links}")
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ai-gui-link-libraries.txt"
         "${_lai_gui_links_text}\n")

@@ -15,6 +15,7 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 using lightning::ai::AiRuntime;
@@ -193,16 +194,23 @@ void AiRuntimeClientTest::duplicateAndInvalidRequestIdsAreRejected()
         QVERIFY(process.waitForBytesWritten(1000));
     };
 
+    constexpr qint64 doubleExactLimit = qint64(1) << 53;
+    constexpr qint64 maxRequestId = std::numeric_limits<qint64>::max();
+
     sendHello(3);
     sendHello(3);
     sendHello(0);
-    sendHello(4);
+    sendHello(1e300);
+    sendHello(doubleExactLimit);
+    sendHello(doubleExactLimit + 1);
+    sendHello(doubleExactLimit + 2);
+    sendHello(maxRequestId);
 
     FrameReader reader;
     QList<QJsonObject> replies;
     QElapsedTimer elapsed;
     elapsed.start();
-    while (replies.size() < 4 && elapsed.elapsed() < 10000) {
+    while (replies.size() < 8 && elapsed.elapsed() < 10000) {
         if (!process.waitForReadyRead(500))
             continue;
         reader.feed(process.readAllStandardOutput());
@@ -213,7 +221,7 @@ void AiRuntimeClientTest::duplicateAndInvalidRequestIdsAreRejected()
     process.kill();
     QVERIFY(process.waitForFinished(2000));
     QVERIFY(!reader.failed());
-    QCOMPARE(replies.size(), 4);
+    QCOMPARE(replies.size(), 8);
 
     QCOMPARE(replies.at(0).value(QStringLiteral("re")).toInteger(), qint64(3));
     QVERIFY(!replies.at(0).contains(QStringLiteral("error")));
@@ -225,8 +233,22 @@ void AiRuntimeClientTest::duplicateAndInvalidRequestIdsAreRejected()
     QCOMPARE(replies.at(2).value(QStringLiteral("error")).toString(),
              QStringLiteral("invalid_request"));
     QVERIFY(!replies.at(2).value(QStringLiteral("ok")).toBool(true));
-    QCOMPARE(replies.at(3).value(QStringLiteral("re")).toInteger(), qint64(4));
-    QVERIFY(!replies.at(3).contains(QStringLiteral("error")));
+
+    QCOMPARE(replies.at(3).value(QStringLiteral("re")).toDouble(), 1e300);
+    QCOMPARE(replies.at(3).value(QStringLiteral("error")).toString(),
+             QStringLiteral("invalid_request"));
+    QVERIFY(!replies.at(3).value(QStringLiteral("ok")).toBool(true));
+
+    QCOMPARE(replies.at(4).value(QStringLiteral("re")).toInteger(), doubleExactLimit);
+    QVERIFY(!replies.at(4).contains(QStringLiteral("error")));
+    QCOMPARE(replies.at(5).value(QStringLiteral("re")).toInteger(),
+             doubleExactLimit + 1);
+    QVERIFY(!replies.at(5).contains(QStringLiteral("error")));
+    QCOMPARE(replies.at(6).value(QStringLiteral("re")).toInteger(),
+             doubleExactLimit + 2);
+    QVERIFY(!replies.at(6).contains(QStringLiteral("error")));
+    QCOMPARE(replies.at(7).value(QStringLiteral("re")).toInteger(), maxRequestId);
+    QVERIFY(!replies.at(7).contains(QStringLiteral("error")));
 }
 
 void AiRuntimeClientTest::cancelOfSlowIsCancelledAndProcessStaysUsable()

@@ -6,6 +6,11 @@ file(READ "${LINK_FILE}" _links)
 if(_links STREQUAL "")
     message(FATAL_ERROR "GUI link-library snapshot is empty")
 endif()
+string(FIND "${_links}" "lightning-matrix" _root)
+if(_root EQUAL -1)
+    message(FATAL_ERROR
+        "GUI link-library snapshot is not the resolved link closure:\n${_links}")
+endif()
 
 foreach(_library whisper whispercpp tesseract leptonica llama ggml bergamot
         marian ctranslate lightning-ai-runtime-sdk)

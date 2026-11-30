@@ -12,6 +12,32 @@ namespace {
 
 constexpr char kRuntimePrefix[] = "lightning-ai-";
 
+std::optional<QList<Capability>> contractCapabilities(const QString &engineId)
+{
+    if (engineId == QLatin1String("whisper"))
+        return QList<Capability>{Capability::Transcription, Capability::Dictation};
+    if (engineId == QLatin1String("tesseract"))
+        return QList<Capability>{Capability::Ocr};
+    if (engineId == QLatin1String("bergamot"))
+        return QList<Capability>{Capability::Translation};
+    if (engineId == QLatin1String("llama"))
+        return QList<Capability>{Capability::Summarization};
+    return std::nullopt;
+}
+
+bool advertisedCapabilitiesMatchContract(const QString &engineId, const QJsonArray &caps)
+{
+    const std::optional<QList<Capability>> contract = contractCapabilities(engineId);
+    if (!contract)
+        return true;
+    for (const QJsonValue &value : caps) {
+        const std::optional<Capability> capability = capabilityFromId(value.toString());
+        if (!capability || !contract->contains(*capability))
+            return false;
+    }
+    return true;
+}
+
 void applyHelloFields(EngineInfo &info, const QJsonObject &hello)
 {
     info.version = hello.value(QStringLiteral("engineVersion")).toString();
@@ -218,9 +244,27 @@ void AiEngineRegistry::finishHello(const QString &engineId, quint64 serial, bool
     }
 
     m_inFlight.remove(engineId);
-    const bool accepted = ok
-        && hello.value(QStringLiteral("protocol")).toInt() == 1
-        && hello.value(QStringLiteral("engine")).toString() == engineId;
+    if (!ok) {
+        // A failed probe says nothing about the executable; only a definitive
+        // answer may be cached, otherwise a crash would hide a working engine.
+        it->version.clear();
+        it->capabilities.clear();
+        it->modelFormats.clear();
+        const auto callbacks = m_pending.take(engineId);
+        const EngineInfo answer = it.value();
+        for (const auto &callback : callbacks) {
+            if (callback)
+                callback(answer);
+        }
+        emit enginesChanged();
+        return;
+    }
+
+    const bool accepted =
+        hello.value(QStringLiteral("protocol")).toInt() == 1
+        && hello.value(QStringLiteral("engine")).toString() == engineId
+        && advertisedCapabilitiesMatchContract(
+            engineId, hello.value(QStringLiteral("capabilities")).toArray());
     if (accepted) {
         applyHelloFields(*it, hello);
     } else {

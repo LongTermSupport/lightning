@@ -21,12 +21,23 @@ if(NOT _result EQUAL 0)
         "Local-AI-OFF configure failed:\n${_output}\n${_error}")
 endif()
 
-file(GLOB_RECURSE _files
+file(GLOB_RECURSE _files LIST_DIRECTORIES false
     "${BUILD_DIR}/build.ninja"
+    "${BUILD_DIR}/CMakeFiles/rules.ninja"
     "${BUILD_DIR}/Makefile"
-    "${BUILD_DIR}/CMakeFiles/*.dir/build.make"
-    "${BUILD_DIR}/CMakeFiles/*.dir/link.txt"
+    "${BUILD_DIR}/CMakeFiles/*.dir/*"
+    "${BUILD_DIR}/*.sln"
+    "${BUILD_DIR}/*.vcxproj"
+    "${BUILD_DIR}/*.xcodeproj/*"
     "${BUILD_DIR}/CMakeCache.txt")
+if(NOT _files)
+    message(FATAL_ERROR "configure emitted no build inputs under ${BUILD_DIR}")
+endif()
+list(REMOVE_ITEM _files "${BUILD_DIR}/CMakeCache.txt")
+if(NOT _files)
+    message(FATAL_ERROR
+        "only CMakeCache.txt was emitted; no generator build inputs to scan")
+endif()
 foreach(_file IN LISTS _files)
     file(READ "${_file}" _contents)
     string(FIND "${_contents}" "src/ai/" _position)

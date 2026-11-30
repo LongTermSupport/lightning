@@ -7,6 +7,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <limits>
 #include <mutex>
 #include <thread>
 
@@ -43,12 +44,11 @@ bool writeFrame(const OutputPtr &output, const QJsonObject &header,
 
 bool requestIdValue(const QJsonValue &value, qint64 *id)
 {
-    if (!value.isDouble())
+    constexpr qint64 invalid = std::numeric_limits<qint64>::min();
+    const qint64 parsed = value.toInteger(invalid);
+    if (parsed == invalid || parsed <= 0)
         return false;
-    const double number = value.toDouble();
-    if (number < 1.0 || number != double(qint64(number)))
-        return false;
-    *id = qint64(number);
+    *id = parsed;
     return true;
 }
 
