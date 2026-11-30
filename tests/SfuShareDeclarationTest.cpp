@@ -86,6 +86,9 @@ public:
 };
 
 constexpr int kRingBudget = 64;
+// Mirrors MAX_RAW_MEMBER_EVENTS and MAX_MEMBERS in rust/src/rtc.rs.
+constexpr int kRustRawMembershipCap = 512;
+constexpr int kRustMemberCap = 128;
 
 QString ringOf(const QString &user, const QString &device)
 {
@@ -1115,6 +1118,109 @@ private slots:
         QCOMPARE(f.client.reads, reads);
     }
 
+    void aSubscriberOnlySenderSurvivesAFullMergedList()
+    {
+        KeyedCall f;
+        f.call.setInboundRingGraceMsForTest(60000);
+        f.rtc.setServerReadCooldownMsForTest(0);
+        const QString target = QStringLiteral("@sub:x");
+        const QString targetDev = QStringLiteral("SUBDEV");
+        const QString targetIdentity = target + QLatin1Char(':') + targetDev;
+        const QString targetRing = ringOf(target, targetDev);
+        QList<QPair<QString, QString>> full;
+        QVariantList publisherRows;
+        for (int i = 0; i < kRingBudget; ++i) {
+            const QString user = QStringLiteral("@full%1:x").arg(i);
+            const QString dev = QStringLiteral("F%1").arg(i);
+            full.append({user, dev});
+            publisherRows.append(sfuRow(
+                user + QLatin1Char(':') + dev,
+                QStringLiteral("PA_full%1").arg(i)));
+        }
+        QList<QPair<QString, QString>> withTarget = full;
+        withTarget.append({target, targetDev});
+        f.members(withTarget);
+        f.call.ingestParticipantsForTest(publisherRows);
+        f.call.ingestSubscriberParticipantsForTest(
+            1, {sfuRow(targetIdentity, QStringLiteral("PB_sub"))});
+        auto *subscriber = new SfuMediaEngine(&f.call);
+        f.call.attachSubscriberEngineForTest(1, subscriber);
+        f.key(target, targetDev, 0);
+        QVERIFY(subscriber->recvCryptorFor(QStringLiteral("PB_sub"))
+                    ->hasKey(0));
+
+        // Membership drops the sender, but its subscriber SFU row is still
+        // there and the merged list is full of publisher rows.
+        f.rtc.refresh(f.room);
+        const quint64 op = f.client.lastSessionOp;
+        f.call.setInboundRingGraceMsForTest(0);
+        const int readsBeforeAnswer = f.client.reads;
+        f.deliverMembersAt(op, full);
+        QCOMPARE(f.client.reads, readsBeforeAnswer + 1);
+
+        QVERIFY2(f.engine.recvCryptorFor(targetRing)->hasKey(0),
+                 "a sender missing only from a full merged list lost its ring");
+        QVERIFY2(subscriber->recvCryptorFor(QStringLiteral("PB_sub"))
+                     ->hasKey(0),
+                 "a subscriber-only sender's stream alias was dropped");
+
+        // The unresolved gap must not queue another reread.
+        f.rtc.setServerReadCooldownMsForTest(0);
+        f.call.ingestParticipantsForTest(
+            {sfuRow(targetIdentity, QStringLiteral("PB_sub2"))});
+        QCOMPARE(f.client.reads, readsBeforeAnswer + 1);
+        QVERIFY2(subscriber->recvCryptorFor(QStringLiteral("PB_sub2"))
+                     ->hasKey(0),
+                 "the retained ring did not follow the stream's new sid");
+    }
+
+    void aTruncatedMembershipReadDoesNotProveAbsence_data()
+    {
+        QTest::addColumn<int>("rawEvents");
+        QTest::addColumn<int>("fillerMembers");
+        QTest::newRow("raw-event-cap") << kRustRawMembershipCap << 1;
+        QTest::newRow("member-cap") << 0 << kRustMemberCap;
+    }
+
+    void aTruncatedMembershipReadDoesNotProveAbsence()
+    {
+        QFETCH(int, rawEvents);
+        QFETCH(int, fillerMembers);
+        KeyedCall f;
+        f.call.setInboundRingGraceMsForTest(60000);
+        const QString target = QStringLiteral("@trunc:x");
+        const QString targetDev = QStringLiteral("TDEV");
+        const QString targetRing = ringOf(target, targetDev);
+        const QString anchor = QStringLiteral("@anchor:x");
+        const QString anchorDev = QStringLiteral("ADEV");
+
+        f.members({{target, targetDev}, {anchor, anchorDev}});
+        f.key(target, targetDev, 0);
+
+        QList<QPair<QString, QString>> truncatedMembers{
+            {anchor, anchorDev}};
+        for (int i = 0; i < fillerMembers; ++i) {
+            truncatedMembers.append(
+                {QStringLiteral("@fill%1:x").arg(i),
+                 QStringLiteral("FD%1").arg(i)});
+        }
+        RtcSessionData truncated = f.membersSession(truncatedMembers);
+        truncated.rawMembershipEvents = rawEvents;
+        f.rtc.refresh(f.room);
+        f.call.setInboundRingGraceMsForTest(0);
+        f.deliverSession(truncated);
+        QVERIFY2(f.engine.recvCryptorFor(targetRing)->hasKey(0),
+                 "a truncated normal-source read proved the sender departed");
+
+        // A complete read can still retire a genuinely absent ring.
+        f.rtc.refresh(f.room);
+        f.deliverSession(f.membersSession(
+            {{anchor, anchorDev},
+             {QStringLiteral("@later:x"), QStringLiteral("LDEV")}}));
+        QVERIFY2(!f.engine.recvCryptorFor(targetRing)->hasKey(0),
+                 "a complete read did not retire the departed sender");
+    }
+
     void aConfirmedDepartureIsRetiredOnlyAfterTheGrace()
     {
         KeyedCall f;
@@ -1423,8 +1529,10 @@ private slots:
         QTest::qWait(120);
         QCOMPARE(f.client.reads, readsAfterPrior + 1);
 
-        // Still unresolved: no further requests, even after another update.
-        QTest::qWait(120);
+        // Answer the deferred read with the same gap, then let another update
+        // arrive: the episode is still unresolved and must not queue a read.
+        f.deliverMembers({{anchor, QStringLiteral("ADEV")}});
+        f.rtc.setServerReadCooldownMsForTest(0);
         f.call.ingestParticipantsForTest(
             {sfuRow(target + QLatin1Char(':') + targetDev,
                     QStringLiteral("PA_gap2"))});

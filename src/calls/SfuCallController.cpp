@@ -3507,33 +3507,43 @@ void SfuCallController::pruneDepartedInboundRings()
     if (!m_rtc || !m_ringClock.isValid())
         return;
     reconcileMembershipGapRings();
-    // A live but non-authoritative read cannot show that a peer has left.
-    const bool membershipKnown =
-        m_rtc->authoritativeParticipantCount(m_roomId) >= 0;
-    const auto inSfu = [this](const QString &userId, const QString &deviceId) {
-        const QString direct = userId + QLatin1Char(':') + deviceId;
-        for (const QVariant &row : std::as_const(m_participants)) {
-            const QString identity =
-                row.toMap().value(QStringLiteral("identity")).toString();
+    // Truncated or non-authoritative reads cannot show that a peer has left.
+    const bool membershipKnown = m_rtc->membershipViewComplete(m_roomId);
+    // The merged list is capped at kMaxParticipants and may omit a subscriber
+    // connection's rows, so presence is built from the per-connection data.
+    QSet<QString> directSfu;
+    QSet<QString> boundSfu;
+    const auto noteSfuIdentity =
+        [this, &directSfu, &boundSfu](const QString &identity) {
             if (identity.isEmpty())
-                continue;
-            if (identity == direct)
-                return true;
+                return;
+            directSfu.insert(identity);
             const QVariantMap person =
                 m_rtc->participantForIdentity(m_roomId, identity);
-            if (person.value(QStringLiteral("userId")).toString() == userId
-                && person.value(QStringLiteral("deviceId")).toString()
-                    == deviceId) {
-                return true;
-            }
+            const QString userId =
+                person.value(QStringLiteral("userId")).toString();
+            const QString deviceId =
+                person.value(QStringLiteral("deviceId")).toString();
+            if (!userId.isEmpty() && !deviceId.isEmpty())
+                boundSfu.insert(mediaKeyRingName(userId, deviceId));
             QString boundUser;
             QString boundDevice;
-            if (bindingForIdentity(identity, boundUser, boundDevice)
-                && boundUser == userId && boundDevice == deviceId) {
-                return true;
-            }
-        }
-        return false;
+            if (bindingForIdentity(identity, boundUser, boundDevice))
+                boundSfu.insert(mediaKeyRingName(boundUser, boundDevice));
+        };
+    for (auto it = m_publisherParticipants.cbegin();
+         it != m_publisherParticipants.cend(); ++it)
+        noteSfuIdentity(it.key());
+    for (auto connection = m_subscriberParticipants.cbegin();
+         connection != m_subscriberParticipants.cend(); ++connection) {
+        for (auto row = connection.value().cbegin();
+             row != connection.value().cend(); ++row)
+            noteSfuIdentity(row.key());
+    }
+    const auto inSfu = [this, &directSfu, &boundSfu](const QString &userId,
+                                                     const QString &deviceId) {
+        return directSfu.contains(userId + QLatin1Char(':') + deviceId)
+            || boundSfu.contains(mediaKeyRingName(userId, deviceId));
     };
     const qint64 now = m_ringClock.elapsed();
     qint64 nextDeadlineMs = -1;
@@ -3887,11 +3897,9 @@ void SfuCallController::rememberSfuIdentityBindings()
     if (!m_rtc)
         return;
     QSet<QString> present;
-    for (const QVariant &row : std::as_const(m_participants)) {
-        const QString identity =
-            row.toMap().value(QStringLiteral("identity")).toString();
-        if (identity.isEmpty())
-            continue;
+    const auto noteIdentity = [this, &present](const QString &identity) {
+        if (identity.isEmpty() || present.contains(identity))
+            return;
         present.insert(identity);
         const QVariantMap person =
             m_rtc->participantForIdentity(m_roomId, identity);
@@ -3901,11 +3909,11 @@ void SfuCallController::rememberSfuIdentityBindings()
         if (!userId.isEmpty() && !deviceId.isEmpty()) {
             m_sfuIdentityBindings.insert(
                 identity, SfuIdentityBinding{userId, deviceId, false});
-            continue;
+            return;
         }
         const auto existing = m_sfuIdentityBindings.find(identity);
         if (existing == m_sfuIdentityBindings.end() || existing->conflicted)
-            continue;
+            return;
         // The member device is still in the snapshot but no longer maps to
         // this identity uniquely: treat it as a conflict, not as absence.
         if (!m_rtc->rtcIdentityFor(m_roomId, existing->userId,
@@ -3913,6 +3921,16 @@ void SfuCallController::rememberSfuIdentityBindings()
                  .isEmpty()) {
             existing->conflicted = true;
         }
+    };
+    // The merged list may omit a subscriber connection's rows under its cap.
+    for (auto it = m_publisherParticipants.cbegin();
+         it != m_publisherParticipants.cend(); ++it)
+        noteIdentity(it.key());
+    for (auto connection = m_subscriberParticipants.cbegin();
+         connection != m_subscriberParticipants.cend(); ++connection) {
+        for (auto row = connection.value().cbegin();
+             row != connection.value().cend(); ++row)
+            noteIdentity(row.key());
     }
     for (auto it = m_sfuIdentityBindings.begin();
          it != m_sfuIdentityBindings.end();) {
