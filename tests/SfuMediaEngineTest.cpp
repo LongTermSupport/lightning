@@ -6649,6 +6649,51 @@ true,2147483,
         QCOMPARE(changed.count(), 2);
     }
 
+    void aDirectCameraReleaseIsReportedAfterTheSourceStops()
+    {
+        bool stillPublished = false;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        engine.start();
+        engine.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=white"));
+        engine.publishVideo(QStringLiteral("cid-camera"), false, -1);
+        QVERIFY(engine.hasPublishedBinForTest(QStringLiteral("cid-camera")));
+        connect(&engine, &SfuMediaEngine::cameraCaptureReleased, this,
+                [&stillPublished, &engine](const QString &) {
+                    stillPublished = engine.hasPublishedBinForTest(
+                        QStringLiteral("cid-camera"));
+                });
+        QSignalSpy released(&engine, &SfuMediaEngine::cameraCaptureReleased);
+        engine.unpublish(QStringLiteral("cid-camera"));
+        QTRY_COMPARE_WITH_TIMEOUT(released.count(), 1, 15000);
+        QCOMPARE(released.at(0).at(0).toString(),
+                 QStringLiteral("cid-camera"));
+        QVERIFY2(!stillPublished,
+                 "the release was reported before the source was removed");
+        engine.stop();
+    }
+
+    void aCameraPipelineErrorNamesItsTrack()
+    {
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        engine.start();
+        engine.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=no-such-pattern"));
+        QSignalSpy publishFailed(&engine, &SfuMediaEngine::publishFailed);
+        QSignalSpy failed(&engine, &SfuMediaEngine::failed);
+        engine.publishVideo(QStringLiteral("cid-bad-camera"), false, -1);
+        QTRY_COMPARE_WITH_TIMEOUT(publishFailed.count(), 1, 10000);
+        QCOMPARE(publishFailed.at(0).at(0).toString(),
+                 QStringLiteral("cid-bad-camera"));
+        QCOMPARE(publishFailed.at(0).at(1).toString(),
+                 QStringLiteral("camera_failed"));
+        QVERIFY2(failed.isEmpty(),
+                 "a camera pipeline error ended the whole call");
+        engine.stop();
+    }
+
     void shareCapsAndBitrateAreRightAtEveryOfferedQuality()
     {
         struct Row { int h; int fps; int w; };

@@ -611,6 +611,7 @@ public:
     void setRetireBoundForTest(int ms) { m_retirer.setBoundForTest(ms); }
 
     void noteTeardownComplete(const QString &cid, quint64 generation);
+    void noteAbandonedStartFinished(const QString &cid);
 
     void noteMicrophoneStarted(const QString &cid, quint64 generation,
                                bool ok, qint64 tookMs);
@@ -711,6 +712,7 @@ public:
 Q_SIGNALS:
     void shareTrackReady(const QString &cid, const QString &backupCid);
     void cameraPortalReleased(const QString &cid);
+    void cameraCaptureReleased(const QString &cid);
     void cameraCaptureReady(const QString &cid);
     /// The camera preference changed while this session is active. The lane
     /// decides whether a capture is wanted; the engine only reports it.
@@ -936,6 +938,7 @@ private:
     QString m_lastDspFollowUp;
     QHash<QString, GstElement *> m_publishedBins;
     QHash<QString, int> m_publishedFds;
+    QSet<QString> m_cameraPublishCids;
     struct AsyncStart {
         std::shared_ptr<ProbeGate> gate;
         std::shared_ptr<std::atomic<bool>> pending;

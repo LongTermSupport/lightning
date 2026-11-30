@@ -672,6 +672,7 @@ private Q_SLOTS:
     void onSignalResumed();
     void onEnginePublishFailed(const QString &cid, const QString &category);
     void onCameraChoiceChanged();
+    void onCameraCaptureReleased(const QString &cid);
     void onCameraCaptureReady(const QString &cid);
     void onRemotePlaybackFailed(bool failed);
     void onMediaKeyReceived(const QString &roomId, const QString &sender,
@@ -868,6 +869,7 @@ private:
     quint64 m_cameraSwitchGeneration = 0;
     quint64 m_cameraSwitchNextSerial = 0;
     bool m_cameraSwitchPending = false;
+    bool m_cameraSwitchCancellingPortal = false;
     int m_cameraSwitchWindowMs = 5000;
     int m_cameraChosenForTest = -1;
     int m_deviceNodeVisibleForTest = -1;
