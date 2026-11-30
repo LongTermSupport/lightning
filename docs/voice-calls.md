@@ -338,9 +338,11 @@ and `TIMEOUT 240`. Passing `-L live` to `ctest -N` lists it without running
 anything; a default run, or one without the environment below, is a SKIP.
 The driver spawns two peers from the same binary, in test-tone mode, runs
 call→ring→answer→media→hangup with one global deadline, and exits 0 only
-after both sides report received audio packets and a non-zero tone peak (and
-decoded video frames when `LIGHTNING_LIVE_VIDEO=1`); any other outcome is
-exit 1. The peers are the only processes it starts and they write their
+after both sides report received audio packets and a non-zero tone peak, both
+reach a terminated call state, and both exit 0 after quit. It never sends the
+answering peer a compensating hangup: remote teardown must arrive through the
+call itself. Decoded video frames are also required when
+`LIGHTNING_LIVE_VIDEO=1`; any other outcome is exit 1. The peers are the only processes it starts and they write their
 configured stores (also used as XDG cache); the harness deletes nothing.
 Run it under a private session bus and private HOME/XDG directories like
 any other live test, so the keyring and caches stay off the operator's
@@ -353,9 +355,12 @@ world-readable. Both accounts are needed:
 `LIGHTNING_LIVE_HOMESERVER`, `LIGHTNING_LIVE_ROOM`,
 `LIGHTNING_LIVE_USER`, `LIGHTNING_LIVE_PASSWORD`, `LIGHTNING_LIVE_STORE`,
 and the `_B` forms of the last three for the answering account. The two
-stores must differ, and `LIGHTNING_LIVE_USER_B` is the caller's invite
-target, so both user values should be full Matrix IDs in a room both
-accounts have joined. `LIGHTNING_LIVE_PEER_BIN` (or the driver's first
+stores must be distinct after symlinks and `..` are resolved, must not be
+nested, and must be fresh: absent, or an existing empty directory. A path
+that holds another account's data, a non-empty directory or an alias of the
+other store is refused with the skip exit and is never deleted.
+`LIGHTNING_LIVE_USER_B` is the caller's invite target, so both user values
+should be full Matrix IDs in a room both accounts have joined. `LIGHTNING_LIVE_PEER_BIN` (or the driver's first
 argument) names the peer executable. Values are put only into each peer's
 environment; they are never placed on a command line or printed, and a
 malformed helper line is reported by its peer label rather than content.

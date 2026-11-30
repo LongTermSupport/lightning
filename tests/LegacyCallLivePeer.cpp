@@ -23,6 +23,7 @@
 #include <QByteArray>
 #include <QCoreApplication>
 #include <QDeadlineTimer>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDevice>
@@ -38,11 +39,15 @@
 #include <QTemporaryDir>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdio>
 #include <functional>
 #include <iostream>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace {
@@ -167,6 +172,13 @@ public:
     {
         return m_proc.state() == QProcess::NotRunning
             || m_proc.waitForFinished(timeoutMs);
+    }
+
+    bool cleanExit() const
+    {
+        return m_proc.state() == QProcess::NotRunning
+            && m_proc.exitStatus() == QProcess::NormalExit
+            && m_proc.exitCode() == 0;
     }
 
     bool exited() const { return m_proc.state() == QProcess::NotRunning; }
@@ -301,6 +313,56 @@ int envInt(const QHash<QString, QString> &values, const char *key,
     return ok ? std::clamp(parsed, low, high) : fallback;
 }
 
+QString resolvedStorePath(const QString &path)
+{
+    const QFileInfo info(path);
+    const QString canonical = info.canonicalFilePath();
+    return canonical.isEmpty() ? QDir::cleanPath(info.absoluteFilePath())
+                               : canonical;
+}
+
+// A peer must not see another account's state or share a store with its peer.
+bool validateStores(const ScenarioConfig &config, QString *error)
+{
+    if (config.storeA.isEmpty() || config.storeB.isEmpty()) {
+        *error = QStringLiteral("missing LIGHTNING_LIVE_STORE");
+        return false;
+    }
+    const QString a = resolvedStorePath(config.storeA);
+    const QString b = resolvedStorePath(config.storeB);
+    const QString separator = QStringLiteral("/");
+    if (a == b) {
+        *error = QStringLiteral("LIGHTNING_LIVE_STORE and "
+                                "LIGHTNING_LIVE_STORE_B resolve to the same "
+                                "path");
+        return false;
+    }
+    if (a.startsWith(b + separator) || b.startsWith(a + separator)) {
+        *error = QStringLiteral("the two stores must not be nested");
+        return false;
+    }
+    const QString stores[] = {config.storeA, config.storeB};
+    for (const QString &path : stores) {
+        const QFileInfo info(path);
+        if (!info.exists())
+            continue;
+        if (!info.isDir()) {
+            *error = QStringLiteral("a configured store is not a directory");
+            return false;
+        }
+        const QDir directory(path);
+        if (!directory
+                 .entryList(QDir::AllEntries | QDir::NoDotAndDotDot
+                            | QDir::Hidden | QDir::System)
+                 .isEmpty()) {
+            *error = QStringLiteral("a configured store is not empty; use a "
+                                    "fresh disposable store");
+            return false;
+        }
+    }
+    return true;
+}
+
 // A value of 0 means the config was loaded; kHarnessSkip means a prerequisite
 // is absent. Values are never copied into the reason text.
 int loadScenarioConfig(const QStringList &arguments,
@@ -363,11 +425,8 @@ int loadScenarioConfig(const QStringList &arguments,
     config->userB = values.value(QStringLiteral("LIGHTNING_LIVE_USER_B"));
     config->passwordB = values.value(QStringLiteral("LIGHTNING_LIVE_PASSWORD_B"));
     config->storeB = values.value(QStringLiteral("LIGHTNING_LIVE_STORE_B"));
-    if (config->storeA == config->storeB) {
-        *error = QStringLiteral("LIGHTNING_LIVE_STORE and LIGHTNING_LIVE_STORE_B "
-                                "must differ");
+    if (!validateStores(*config, error))
         return kHarnessSkip;
-    }
     config->video =
         values.value(QStringLiteral("LIGHTNING_LIVE_VIDEO")) == QLatin1String("1");
     config->holdMs = envInt(values, "LIGHTNING_LIVE_HOLD_MS", 5000, 0, 120000);
@@ -413,6 +472,8 @@ ScenarioOutcome runScenario(const ScenarioConfig &config)
     };
 
     QString error;
+    if (!validateStores(config, &error))
+        return skip(error);
     if (!a.start(config.programA, config.argsA, childEnvironment(config, false),
                  &error))
         return fail(error);
@@ -498,33 +559,40 @@ ScenarioOutcome runScenario(const ScenarioConfig &config)
             || b.number(QStringLiteral("videoFrames")) <= 0))
         return fail(QStringLiteral("no decoded video frames"));
 
+    const auto ended = [](const Child &child) {
+        return child.state() == 5 || child.state() == 0;
+    };
+
     if (!a.send(QStringLiteral("hangup")))
         return fail(QStringLiteral("A: cannot send hangup"));
     if (!a.waitFor(
             [&] {
-                return a.saw(QStringLiteral("hangup:ok"))
-                    || a.saw(QStringLiteral("hangup:refused")) || a.state() == 5
-                    || a.state() == 0;
+                return a.saw(QStringLiteral("hangup:refused")) || ended(a);
             },
             &deadline, &error))
         return fail(error);
     if (a.saw(QStringLiteral("hangup:refused")))
         return fail(QStringLiteral("hangup refused"));
+    if (!b.waitFor([&] { return ended(b); }, &deadline, &error))
+        return fail(QStringLiteral("B did not observe the hangup: ") + error);
+    if (!a.waitFor([&] { return ended(a); }, &deadline, &error))
+        return fail(QStringLiteral("A did not reach a terminated state: ")
+                    + error);
 
-    b.send(QStringLiteral("hangup"));
-    QElapsedTimer teardown;
-    teardown.start();
-    while (teardown.elapsed() < 1000 && !deadline.hasExpired()) {
-        a.pump(50, &error);
-        b.pump(50, &error);
-    }
-
-    a.send(QStringLiteral("quit"));
-    b.send(QStringLiteral("quit"));
-    if (!a.waitExited(5000))
-        a.stop();
-    if (!b.waitExited(5000))
-        b.stop();
+    if (!a.send(QStringLiteral("quit")))
+        return fail(QStringLiteral("A: cannot send quit"));
+    if (!b.send(QStringLiteral("quit")))
+        return fail(QStringLiteral("B: cannot send quit"));
+    const int remaining =
+        int(std::clamp<qint64>(deadline.remainingTime(), 0, config.totalMs));
+    if (!a.waitExited(remaining))
+        return fail(QStringLiteral("A did not exit within the scenario deadline"));
+    if (!a.cleanExit())
+        return fail(QStringLiteral("A did not exit cleanly"));
+    if (!b.waitExited(remaining))
+        return fail(QStringLiteral("B did not exit within the scenario deadline"));
+    if (!b.cleanExit())
+        return fail(QStringLiteral("B did not exit cleanly"));
     return finish(0, QString());
 }
 
@@ -536,9 +604,12 @@ ScenarioOutcome runScenario(const ScenarioConfig &config)
 
 namespace {
 
+std::mutex g_outputMutex;
+
 void emitLine(const QJsonObject &object)
 {
     const QByteArray line = QJsonDocument(object).toJson(QJsonDocument::Compact);
+    const std::lock_guard<std::mutex> lock(g_outputMutex);
     std::fwrite(line.constData(), 1, std::size_t(line.size()), stdout);
     std::fwrite("\n", 1, 1, stdout);
     std::fflush(stdout);
@@ -558,11 +629,18 @@ void emitState(int state, bool counters)
     emitLine(object);
 }
 
-int runFakeChild(const QString &mode)
+QString remoteEndedMarker(const QString &directory)
+{
+    return directory + QStringLiteral("/remote-ended");
+}
+
+int runFakeChild(const QString &mode, const QString &directory)
 {
     const bool silent = mode == QLatin1String("silent");
     const bool malformed = mode == QLatin1String("malformed");
     const bool refused = mode == QLatin1String("refused");
+    const bool stuck = mode == QLatin1String("stuck");
+    const bool ignoreQuit = stuck || mode == QLatin1String("ignore-quit");
     if (malformed) {
         std::fwrite("not-json\n", 1, 9, stdout);
         std::fflush(stdout);
@@ -570,13 +648,37 @@ int runFakeChild(const QString &mode)
         emitLine(QJsonObject{{QStringLiteral("event"), QStringLiteral("ready")}});
         emitState(2, false);
     }
+
+    std::atomic<bool> stopWatcher{false};
+    std::thread watcher;
+    const auto watchRemoteEnd = [&] {
+        if (directory.isEmpty() || stuck)
+            return;
+        watcher = std::thread([&] {
+            while (!stopWatcher.load()) {
+                if (QFile::exists(remoteEndedMarker(directory))) {
+                    emitState(5, true);
+                    return;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+        });
+    };
+    const auto stopWatching = [&] {
+        stopWatcher.store(true);
+        if (watcher.joinable())
+            watcher.join();
+    };
+
     std::string line;
     while (std::getline(std::cin, line)) {
         const QString command = QString::fromStdString(line).section(
             QLatin1Char(' '), 0, 0);
         if (silent || malformed) {
-            if (command == QLatin1String("quit"))
+            if (command == QLatin1String("quit")) {
+                stopWatching();
                 return 0;
+            }
             continue;
         }
         if (command == QLatin1String("call")) {
@@ -592,14 +694,24 @@ int runFakeChild(const QString &mode)
             emitLine(QJsonObject{{QStringLiteral("event"),
                                   QStringLiteral("answer:ok")}});
             emitState(4, true);
+            watchRemoteEnd();
         } else if (command == QLatin1String("hangup")) {
             emitLine(QJsonObject{{QStringLiteral("event"),
                                   QStringLiteral("hangup:ok")}});
             emitState(5, true);
+            if (!directory.isEmpty()) {
+                QFile marker(remoteEndedMarker(directory));
+                if (marker.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                    marker.close();
+            }
         } else if (command == QLatin1String("quit")) {
+            if (ignoreQuit)
+                continue;
+            stopWatching();
             return 0;
         }
     }
+    stopWatching();
     return 0;
 }
 
@@ -609,8 +721,9 @@ ScenarioConfig fakeConfig(const QString &directory, const QString &mode)
     const QString executable = QCoreApplication::applicationFilePath();
     config.programA = executable;
     config.programB = executable;
-    config.argsA = {QStringLiteral("--fake-child"), mode};
-    config.argsB = {QStringLiteral("--fake-child"), mode};
+    config.argsA = {QStringLiteral("--fake-child"), mode,
+                    QStringLiteral("--fake-dir"), directory};
+    config.argsB = config.argsA;
     config.baseEnv = QProcessEnvironment::systemEnvironment();
     config.room = QStringLiteral("!room:test");
     config.homeserver = QStringLiteral("https://homeserver.invalid");
@@ -633,6 +746,10 @@ QString modeFor(const QString &name)
         return QStringLiteral("malformed");
     if (name == QLatin1String("failed-call"))
         return QStringLiteral("refused");
+    if (name == QLatin1String("stuck-peer"))
+        return QStringLiteral("stuck");
+    if (name == QLatin1String("unclean-exit"))
+        return QStringLiteral("ignore-quit");
     return QStringLiteral("ready");
 }
 
@@ -675,8 +792,34 @@ bool expect(const QString &name, const ScenarioOutcome &outcome,
         }
         return true;
     }
+    if (name == QLatin1String("store-alias")
+        || name == QLatin1String("store-nonempty")) {
+        if (outcome.code != kHarnessSkip) {
+            *why = QStringLiteral("expected skip");
+            return false;
+        }
+        const QString expected = name == QLatin1String("store-alias")
+            ? QStringLiteral("same path")
+            : QStringLiteral("not empty");
+        if (!outcome.error.contains(expected)) {
+            *why = QStringLiteral("expected the store contract to be named");
+            return false;
+        }
+        return true;
+    }
     if (outcome.code != 1) {
         *why = QStringLiteral("expected failure");
+        return false;
+    }
+    if (name == QLatin1String("stuck-peer")
+        && !outcome.error.contains(QStringLiteral("did not observe the hangup"))) {
+        *why = QStringLiteral("expected the missing remote teardown");
+        return false;
+    }
+    if (name == QLatin1String("unclean-exit")
+        && !outcome.error.contains(
+            QStringLiteral("did not exit within the scenario deadline"))) {
+        *why = QStringLiteral("expected the missing clean exit");
         return false;
     }
     if (name == QLatin1String("readiness-timeout")
@@ -704,8 +847,10 @@ bool expect(const QString &name, const ScenarioOutcome &outcome,
 int runSelfTest(const QString &requested)
 {
     const QStringList names = {
-        QStringLiteral("missing-env"),       QStringLiteral("readiness-timeout"),
-        QStringLiteral("malformed-output"),  QStringLiteral("failed-call"),
+        QStringLiteral("missing-env"),      QStringLiteral("store-alias"),
+        QStringLiteral("store-nonempty"),   QStringLiteral("readiness-timeout"),
+        QStringLiteral("malformed-output"), QStringLiteral("failed-call"),
+        QStringLiteral("stuck-peer"),       QStringLiteral("unclean-exit"),
         QStringLiteral("success"),
     };
     if (!requested.isEmpty() && !names.contains(requested)) {
@@ -719,6 +864,7 @@ int runSelfTest(const QString &requested)
         QElapsedTimer timer;
         timer.start();
         ScenarioOutcome outcome;
+        QString preserved;
         if (name == QLatin1String("missing-env")) {
             ScenarioConfig unused;
             QString reason;
@@ -738,10 +884,31 @@ int runSelfTest(const QString &requested)
             ScenarioConfig config = fakeConfig(directory.path(), modeFor(name));
             if (name == QLatin1String("readiness-timeout"))
                 config.totalMs = 300;
+            if (name == QLatin1String("stuck-peer")
+                || name == QLatin1String("unclean-exit"))
+                config.totalMs = 1500;
+            if (name == QLatin1String("store-alias")) {
+                config.storeA = directory.path() + QStringLiteral("/store");
+                QDir().mkpath(config.storeA);
+                config.storeB = directory.path() + QStringLiteral("/alias");
+                QFile::link(config.storeA, config.storeB);
+                preserved = config.storeA;
+            } else if (name == QLatin1String("store-nonempty")) {
+                config.storeA = directory.path() + QStringLiteral("/store");
+                QDir().mkpath(config.storeA);
+                preserved = config.storeA + QStringLiteral("/keep");
+                QFile keep(preserved);
+                if (keep.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                    keep.write("keep");
+            }
             outcome = runScenario(config);
         }
         QString why;
-        const bool ok = expect(name, outcome, &why);
+        bool ok = expect(name, outcome, &why);
+        if (ok && !preserved.isEmpty() && !QFileInfo::exists(preserved)) {
+            ok = false;
+            why = QStringLiteral("a pre-existing store path was removed");
+        }
         if (ok) {
             std::printf("PASS %s (%lld ms)\n", qUtf8Printable(name),
                         static_cast<long long>(outcome.elapsedMs));
@@ -763,8 +930,13 @@ int main(int argc, char **argv)
     Q_UNUSED(app)
     const QStringList args = QCoreApplication::arguments();
     const int childIndex = args.indexOf(QStringLiteral("--fake-child"));
-    if (childIndex > 0 && childIndex + 1 < args.size())
-        return runFakeChild(args.at(childIndex + 1));
+    if (childIndex > 0 && childIndex + 1 < args.size()) {
+        const int dirIndex = args.indexOf(QStringLiteral("--fake-dir"));
+        const QString directory =
+            dirIndex > 0 && dirIndex + 1 < args.size() ? args.at(dirIndex + 1)
+                                                       : QString();
+        return runFakeChild(args.at(childIndex + 1), directory);
+    }
     const int caseIndex = args.indexOf(QStringLiteral("--case"));
     if (caseIndex > 0 && caseIndex + 1 < args.size())
         return runSelfTest(args.at(caseIndex + 1));
