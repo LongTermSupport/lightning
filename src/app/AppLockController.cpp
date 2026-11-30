@@ -727,6 +727,7 @@ void AppLockController::resetForForgottenPasscode(
         return;
     m_resetError.clear();
     m_resetRemoved = 0;
+    m_resetCleanupIncomplete = false;
     if (accountCount() == 0) {
         finishReset();
         return;
@@ -763,11 +764,13 @@ void AppLockController::advanceReset()
     m_accountRemover(m_resetPendingId);
 }
 
-void AppLockController::accountRemovalFinished(const QString &userId, bool ok)
+void AppLockController::accountRemovalFinished(const QString &userId, bool ok,
+                                               bool cleanupIncomplete)
 {
     if (!m_resetInProgress || m_resetPendingId != userId)
         return;
     if (!ok) {
+        m_resetCleanupIncomplete = cleanupIncomplete;
         failReset();
         return;
     }
@@ -784,6 +787,7 @@ void AppLockController::finishReset()
     m_resetInProgress = false;
     m_resetError.clear();
     m_resetRemoved = 0;
+    m_resetCleanupIncomplete = false;
     clearLockMaterial();
     setLocked(false);
     Q_EMIT stateChanged();
@@ -794,7 +798,10 @@ void AppLockController::failReset()
     m_resetTimer.stop();
     m_resetPendingId.clear();
     m_resetInProgress = false;
-    if (m_resetRemoved > 0) {
+    if (m_resetCleanupIncomplete) {
+        m_resetError = tr("The account was signed out, but its local data "
+                          "could not be cleaned up. Lightning stays locked.");
+    } else if (m_resetRemoved > 0) {
         m_resetError = tr("%n account(s) were signed out before the reset "
                           "stopped; Lightning stays locked.", nullptr,
                           m_resetRemoved);

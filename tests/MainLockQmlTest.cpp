@@ -10,6 +10,7 @@
 #include <QQmlContext>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QWindow>
 #include <QTemporaryDir>
 
 #include "app/AppController.h"
@@ -465,6 +466,142 @@ HandoffDialog { objectName: "lockHandoff" }
         lockNow();
         QCOMPARE(clipboard->text(), QStringLiteral("unrelated composer content"));
         unlockNow();
+    }
+
+    void appTextFieldKeyboardCopyTracksOwnershipAndPasswordsDoNotCopy()
+    {
+        if (m_controller->appLock()->locked())
+            unlockNow();
+        QQmlComponent component(m_engine);
+        component.setData(R"QML(
+import QtQuick
+import MatrixClient
+Item {
+    width: 320
+    height: 120
+    AppTextField {
+        objectName: "trackedTextField"
+        width: 280
+        height: 40
+    }
+    AppTextField {
+        objectName: "passwordTextField"
+        y: 50
+        width: 280
+        height: 40
+        echoMode: TextInput.Password
+    }
+}
+)QML", QUrl());
+        QObject *root = component.create();
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *rootItem = qobject_cast<QQuickItem *>(root);
+        QVERIFY(rootItem);
+        rootItem->setParentItem(overlay());
+        auto *normal = root->findChild<QQuickItem *>(
+            QStringLiteral("trackedTextField"));
+        auto *password = root->findChild<QQuickItem *>(
+            QStringLiteral("passwordTextField"));
+        QVERIFY(normal);
+        QVERIFY(password);
+        auto *clipboard = QGuiApplication::clipboard();
+        QVERIFY(clipboard);
+        clipboard->clear();
+
+        const QString normalText = QStringLiteral("private text field");
+        QMetaObject::invokeMethod(normal, "forceActiveFocus");
+        QTRY_VERIFY_WITH_TIMEOUT(normal->hasActiveFocus(), 3000);
+        normal->setProperty("text", normalText);
+        QTest::qWait(20);
+        QVERIFY(QMetaObject::invokeMethod(normal, "selectAll"));
+        QTRY_COMPARE_WITH_TIMEOUT(normal->property("selectedText").toString(),
+                                  normalText, 3000);
+        QTest::keyClick(m_window, Qt::Key_C, Qt::ControlModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(clipboard->text().contains(normalText), 3000);
+        lockNow();
+        QVERIFY2(!clipboard->text().contains(normalText),
+                 "AppTextField keyboard copy was not cleared on lock");
+        unlockNow();
+
+        clipboard->clear();
+        const QString secret = QStringLiteral("password-secret");
+        QMetaObject::invokeMethod(password, "forceActiveFocus");
+        QTRY_VERIFY_WITH_TIMEOUT(password->hasActiveFocus(), 3000);
+        password->setProperty("text", secret);
+        QTest::qWait(20);
+        QVERIFY(QMetaObject::invokeMethod(password, "selectAll"));
+        QTest::keyClick(m_window, Qt::Key_C, Qt::ControlModifier);
+        QTest::qWait(50);
+        QVERIFY2(!clipboard->text().contains(secret),
+                 "a password field copied its text");
+        QTest::keyClick(m_window, Qt::Key_X, Qt::ControlModifier);
+        QTest::qWait(50);
+        QVERIFY2(!clipboard->text().contains(secret),
+                 "a password field cut its text");
+        QCOMPARE(password->property("text").toString(), secret);
+        root->deleteLater();
+    }
+
+    void aFullScreenCallWindowHidesWhileLockedAndReturns()
+    {
+#ifndef HAVE_LIGHTNING_WEBRTC
+        QSKIP("built without the SFU media engine");
+#else
+        if (m_controller->appLock()->locked())
+            unlockNow();
+        auto *call = m_controller->groupCall();
+        QVERIFY(call);
+        QVariantMap track{
+            { QStringLiteral("source"), QStringLiteral("screen_share") },
+            { QStringLiteral("sid"), QStringLiteral("TR_lock_fullscreen") },
+            { QStringLiteral("muted"), false },
+        };
+        QVariantMap sharer{
+            { QStringLiteral("identity"), QStringLiteral("bob") },
+            { QStringLiteral("sid"), QStringLiteral("PA_bob") },
+            { QStringLiteral("tracks"), QVariantList{ track } },
+        };
+        call->ingestParticipantsForTest({ sharer });
+        QCOMPARE(call->shareModel()->rowCount(), 1);
+        auto *stage = call->stageState();
+        QVERIFY(stage);
+
+        QQmlComponent component(m_engine);
+        component.loadFromModule(QStringLiteral("MatrixClient"),
+                                 QStringLiteral("CallStage"));
+        QVERIFY2(component.errors().isEmpty(),
+                 qPrintable(component.errorString()));
+        QObject *root = component.create();
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *stageItem = qobject_cast<QQuickItem *>(root);
+        QVERIFY(stageItem);
+        stageItem->setParentItem(m_window->contentItem());
+        stageItem->setWidth(900);
+        stageItem->setHeight(600);
+
+        const QString share = QStringLiteral("TR_lock_fullscreen");
+        stage->restoreShare(share);
+        stage->setFullScreen(true);
+        settle();
+        QWindow *fullScreen = nullptr;
+        for (QWindow *window : QGuiApplication::allWindows()) {
+            if (window->objectName() == QLatin1String("callFullScreenWindow")) {
+                fullScreen = window;
+                break;
+            }
+        }
+        QVERIFY(fullScreen);
+        QTRY_VERIFY_WITH_TIMEOUT(fullScreen->isVisible(), 3000);
+
+        lockNow();
+        QTRY_VERIFY_WITH_TIMEOUT(!fullScreen->isVisible(), 3000);
+        unlockNow();
+        QTRY_VERIFY_WITH_TIMEOUT(fullScreen->isVisible(), 3000);
+
+        stage->setFullScreen(false);
+        stage->dismissShare(share);
+        delete root;
+#endif
     }
 
     void theAccountCountIsAPropertyBinding()

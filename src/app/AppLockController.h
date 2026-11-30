@@ -84,7 +84,8 @@ public:
     Q_INVOKABLE void lockNow();
     Q_INVOKABLE void unlock(const QString &passcode);
     Q_INVOKABLE void resetForForgottenPasscode(const QString &confirmation);
-    Q_INVOKABLE void accountRemovalFinished(const QString &userId, bool ok);
+    Q_INVOKABLE void accountRemovalFinished(const QString &userId, bool ok,
+                                            bool cleanupIncomplete = false);
     Q_INVOKABLE void noteActivity();
 
     void setTimeoutMinutes(int minutes);
@@ -190,6 +191,7 @@ private:
     PendingActivation m_pending;
 
     bool m_resetInProgress = false;
+    bool m_resetCleanupIncomplete = false;
     QString m_resetError;
     QString m_resetPendingId;
     int m_resetRemoved = 0;

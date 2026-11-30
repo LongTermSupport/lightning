@@ -7300,7 +7300,8 @@ void AppController::onLoggedOut()
             } else {
                 m_accounts->removeAccount(target);
                 if (m_appLock)
-                    m_appLock->accountRemovalFinished(target, cleanupOk);
+                    m_appLock->accountRemovalFinished(target, cleanupOk,
+                                                     !cleanupOk);
             }
         } else {
             qCWarning(lcApp)
@@ -8197,6 +8198,8 @@ void AppController::removeAccount(const QString &userId)
     }
     if (m_auth->logoutPending()) {
         qCInfo(lcApp) << "removal refused: a sign-out is in progress";
+        if (m_appLock)
+            m_appLock->accountRemovalFinished(target, false);
         return;
     }
     if (!m_settings->hasSavedAccount(target)) {
@@ -8278,7 +8281,7 @@ void AppController::removeAccount(const QString &userId)
     }
     m_accounts->removeAccount(target);
     if (m_appLock)
-        m_appLock->accountRemovalFinished(target, cleanupOk);
+        m_appLock->accountRemovalFinished(target, cleanupOk, !cleanupOk);
     if (isActive) {
         m_lastSessionUserId.clear();
         m_sessionAccountRoot.clear();
@@ -8962,8 +8965,11 @@ void AppController::cancelParkedOpenFor(const QString &accountUserId)
 
 void AppController::removeLiveBackgroundAccount(const QString &userId)
 {
-    if (m_liveRemovals.contains(userId))
+    if (m_liveRemovals.contains(userId)) {
+        if (m_appLock)
+            m_appLock->accountRemovalFinished(userId, false);
         return;
+    }
     // As today's removal: a keyring that cannot answer would keep the
     // sign-in it holds after the record goes. Asked of the settings file
     // only; a live background account is never read from here.
@@ -9057,7 +9063,7 @@ void AppController::finishLiveBackgroundRemoval(
     noteLiveAccountsStep(QStringLiteral("removal:6-record"), userId);
     m_accounts->removeAccount(userId);
     if (m_appLock)
-        m_appLock->accountRemovalFinished(userId, cleanupOk);
+        m_appLock->accountRemovalFinished(userId, cleanupOk, !cleanupOk);
     if (signOut == SignOut::Failed || signOut == SignOut::TimedOut) {
         Q_EMIT errorReported(
             tr("The account was removed from this device, but signing it out "

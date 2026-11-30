@@ -292,6 +292,17 @@ private Q_SLOTS:
         QVERIFY(lock.locked());
     }
 
+    void settingTimeoutToNeverDisarmsTheIdleTimer()
+    {
+        auto store = settings();
+        AppLockController lock(store.get());
+        lock.setIdleTimeoutMsForTest(80);
+        enable(lock, QStringLiteral("secret1"));
+        lock.setTimeoutMinutes(0);
+        QTest::qWait(300);
+        QVERIFY2(!lock.locked(), "a 0-minute timeout left its old timer armed");
+    }
+
     void hiddenAndClipboardChoicesPersist()
     {
         auto store = settings();
@@ -463,6 +474,31 @@ private Q_SLOTS:
         QVERIFY2(lock.resetError().contains(QStringLiteral("1 account")),
                  qPrintable(lock.resetError()));
         QVERIFY2(!lock.resetError().contains(QStringLiteral("Nothing was deleted")),
+                 qPrintable(lock.resetError()));
+    }
+
+    void aSignedOutAccountWithIncompleteCleanupSaysSo()
+    {
+        auto store = settings();
+        AppLockController lock(store.get());
+        QStringList accounts{ QStringLiteral("@alice:example.org") };
+        lock.setAccountSource([&accounts] { return accounts; });
+        lock.setAccountRemover([&accounts](const QString &id) {
+            accounts.removeAll(id);
+        });
+        lockWith(lock, QStringLiteral("secret1"));
+        lock.resetForForgottenPasscode(QStringLiteral("SIGN OUT"));
+        QTRY_VERIFY_WITH_TIMEOUT(accounts.isEmpty(), 1000);
+        lock.accountRemovalFinished(QStringLiteral("@alice:example.org"),
+                                    false, true);
+        QTRY_VERIFY_WITH_TIMEOUT(!lock.resetInProgress(), 3000);
+        QVERIFY(lock.locked());
+        QVERIFY(lock.enabled());
+        QVERIFY2(lock.resetError().contains(
+                     QStringLiteral("local data could not be cleaned up")),
+                 qPrintable(lock.resetError()));
+        QVERIFY2(!lock.resetError().contains(
+                     QStringLiteral("Nothing was deleted")),
                  qPrintable(lock.resetError()));
     }
 
