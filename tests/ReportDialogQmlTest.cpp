@@ -283,6 +283,65 @@ private Q_SLOTS:
         walkReport(QStringLiteral("user"));
     }
 
+    void aLongEvidenceListScrollsWithoutHidingTheControls()
+    {
+        m_window->resize(720, 480);
+        settle();
+        QVERIFY(eval(QStringLiteral("AppTheme.textScale = 1.5")).isValid());
+
+        m_app->moderation()->setEvidenceSource(
+            [](const QString &, const QString &eventId) {
+                QList<ReportEvidenceItem> items;
+                ReportEvidenceItem reported;
+                reported.eventId = eventId;
+                reported.permalink = QStringLiteral("https://m/%1").arg(eventId);
+                reported.preview = QStringLiteral("Troll: reported");
+                reported.includable = true;
+                items.append(reported);
+                for (int i = 0; i < 20; ++i) {
+                    ReportEvidenceItem item;
+                    item.eventId = QStringLiteral("$ctx%1:mock.local").arg(i);
+                    item.permalink = QStringLiteral("https://m/$ctx%1").arg(i);
+                    item.preview = QStringLiteral("Troll: context %1").arg(i);
+                    item.includable = true;
+                    items.append(item);
+                }
+                return items;
+            });
+        m_app->moderation()->beginMessageReport(
+            QStringLiteral("!room:mock.local"),
+            QStringLiteral("$event:mock.local"));
+        m_app->moderation()->setCategory(QStringLiteral("spam"));
+        setStep(1);
+        settle(300);
+
+        auto *scroll = findVisual(content(),
+                                  QStringLiteral("reportEvidenceScroll"));
+        QVERIFY2(scroll, "the evidence checklist has no scroll view");
+        QVERIFY(scroll->isVisible());
+        QVERIFY(scroll->height() > 0);
+        QVERIFY2(scroll->height() <= 480 * 0.35 + 2,
+                 "the checklist is not bounded by the dialog height");
+        QVERIFY2(scroll->property("contentHeight").toReal()
+                     > scroll->height() + 1,
+                 "21 evidence rows do not overflow the bounded checklist");
+        QCOMPARE(m_dialog->property("step").toInt(), 1);
+
+        auto *next = findVisual(content(), QStringLiteral("reportNextButton"));
+        QVERIFY(next);
+        QVERIFY2(next->isVisible(), "the checklist buried the Next control");
+        const QPointF bottom = next->mapToItem(
+            m_window->contentItem(), QPointF(0, next->height()));
+        QVERIFY2(bottom.y() <= m_window->height(),
+                 "the navigation controls fall below the window");
+
+        scroll->setProperty("contentY", 160.0);
+        settle();
+        QVERIFY(scroll->property("contentY").toReal() > 0);
+
+        eval(QStringLiteral("AppTheme.textScale = 1.0"));
+    }
+
     void aThreadOnlyReplyReachesTheReportDraft()
     {
         auto *mock = m_app->findChild<MockMatrixClient *>();

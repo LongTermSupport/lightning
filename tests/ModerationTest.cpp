@@ -704,9 +704,7 @@ private Q_SLOTS:
         QVERIFY(login(client));
         ModerationController ctl;
         ctl.setClient(&client);
-        bool redacted = false;
-        ctl.setEvidenceSource([&redacted](const QString &,
-                                          const QString &eventId) {
+        ctl.setEvidenceSource([](const QString &, const QString &eventId) {
             QList<ReportEvidenceItem> items;
             ReportEvidenceItem reported;
             reported.eventId = eventId;
@@ -722,9 +720,7 @@ private Q_SLOTS:
             extra.sender = kTroll;
             extra.preview = QStringLiteral("Troll: secret quote");
             extra.encrypted = true;
-            extra.text = redacted ? QString() : QStringLiteral("secret quote");
-            extra.includable = !redacted;
-            extra.reason = redacted ? QStringLiteral("removed") : QString();
+            extra.text = QStringLiteral("secret quote");
             items.append(extra);
             return items;
         });
@@ -736,7 +732,6 @@ private Q_SLOTS:
         QVERIFY(ctl.reportDraft().value(QStringLiteral("previewText")).toString()
                     .contains(QStringLiteral("secret quote")));
 
-        redacted = true;
         Q_EMIT client.eventRedacted(kRoom,
                                     QStringLiteral("$ev2:mock.local"));
         const QVariantMap refreshed = ctl.reportDraft();
@@ -760,8 +755,54 @@ private Q_SLOTS:
         const QString sent = client.mockReportReasons.at(0);
         QVERIFY2(!sent.contains(QStringLiteral("secret quote")),
                  "the one request still carried the redacted quote");
+        QVERIFY(!sent.contains(QStringLiteral("https://m/$ev2")));
         QVERIFY(sent.contains(QStringLiteral("bad words")));
         QVERIFY(sent.contains(kEvent));
+    }
+
+    void aRedactedPrimaryKeepsItsLinkWithoutTheQuote()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        ModerationController ctl;
+        ctl.setClient(&client);
+        ctl.setEvidenceSource([](const QString &, const QString &eventId) {
+            QList<ReportEvidenceItem> items;
+            ReportEvidenceItem reported;
+            reported.eventId = eventId;
+            reported.permalink = QStringLiteral("https://m/%1").arg(eventId);
+            reported.sender = kTroll;
+            reported.preview = QStringLiteral("Troll: bad words");
+            reported.text = QStringLiteral("bad words");
+            reported.encrypted = true;
+            items.append(reported);
+            return items;
+        });
+
+        ctl.beginMessageReport(kRoom, kEvent);
+        ctl.setCategory(QStringLiteral("harassment"));
+        ctl.setIncludeText(true);
+        QVERIFY(ctl.reportDraft().value(QStringLiteral("previewText")).toString()
+                    .contains(QStringLiteral("bad words")));
+
+        Q_EMIT client.eventRedacted(kRoom, kEvent);
+        const QVariantMap refreshed = ctl.reportDraft();
+        const QString preview =
+            refreshed.value(QStringLiteral("previewText")).toString();
+        QVERIFY2(!preview.contains(QStringLiteral("bad words")),
+                 "the redacted primary kept its decrypted quote");
+        QVERIFY(preview.contains(kEvent));
+        QVERIFY(preview.contains(QStringLiteral("(reported)")));
+
+        QSignalSpy finished(&ctl, &ModerationController::reportFinished);
+        ctl.submitReportDraft();
+        QVERIFY(finished.wait(kSignalTimeoutMs));
+        QCOMPARE(client.mockReportCallCount, 1);
+        const QString sent = client.mockReportReasons.at(0);
+        QVERIFY2(!sent.contains(QStringLiteral("bad words")),
+                 "the one request still carried the redacted primary quote");
+        QVERIFY(sent.contains(kEvent));
+        QVERIFY(sent.contains(QStringLiteral("(reported)")));
     }
 
     void changedEvidenceNeedsAFreshSend()
@@ -818,7 +859,10 @@ private Q_SLOTS:
         ctl.setClient(&client);
         client.mockReportFailCategory = QStringLiteral("unsupported");
 
-        ctl.beginUserReport(kTroll, kRoom, kEvent);
+        QVERIFY(QMetaObject::invokeMethod(
+            &ctl, "beginUserReport",
+            Q_ARG(QString, kTroll), Q_ARG(QString, kRoom),
+            Q_ARG(QString, kEvent)));
         ctl.setCategory(QStringLiteral("harassment"));
         QSignalSpy finished(&ctl, &ModerationController::reportFinished);
         ctl.submitReportDraft();

@@ -115,6 +115,7 @@ private:
         bool encrypted = false;
         QList<ReportEvidenceItem> evidence;
         QStringList selectedIds;
+        QSet<QString> redactedIds;
     };
 
     void applyIgnoredList(const QStringList &users);
@@ -129,6 +130,7 @@ private:
     void submitDraft();
     void finishDraft(bool ok, const QString &category);
     bool revalidateEvidence();
+    void applyRedactions();
     QString composeCurrentReason() const;
     QList<ReportEvidenceItem> selectedEvidence() const;
 

@@ -39,6 +39,11 @@ bool validCategory(const QString &category)
         || category == QLatin1String("other");
 }
 
+QString safeEvidenceLabel(const ReportEvidenceItem &item)
+{
+    return item.sender.isEmpty() ? item.eventId : item.sender;
+}
+
 }
 
 ModerationController::ModerationController(QObject *parent)
@@ -380,12 +385,53 @@ QString ModerationController::composeCurrentReason() const
     for (const ReportEvidenceItem &item : selectedEvidence()) {
         report::Evidence entry;
         entry.permalink = item.permalink;
-        entry.text = item.includable ? item.text : QString();
+        entry.text = item.includable
+                         && !m_draft.redactedIds.contains(item.eventId)
+                     ? item.text : QString();
         entry.reported = item.eventId == m_draft.eventId;
         evidence.append(entry);
     }
     return report::composeReason(m_draft.category, m_draft.note, evidence,
                                  m_draft.includeText);
+}
+
+void ModerationController::applyRedactions()
+{
+    if (m_draft.kind != QLatin1String("message"))
+        return;
+    const QString reported = m_draft.eventId;
+    bool reportedPresent = false;
+    for (ReportEvidenceItem &item : m_draft.evidence) {
+        if (item.eventId == reported)
+            reportedPresent = true;
+        if (!m_draft.redactedIds.contains(item.eventId))
+            continue;
+        item.text.clear();
+        item.includable = false;
+        item.reason = QStringLiteral("removed");
+        item.preview = safeEvidenceLabel(item);
+    }
+    if (!reported.isEmpty() && !reportedPresent) {
+        ReportEvidenceItem keep;
+        keep.eventId = reported;
+        keep.permalink = report::matrixToPermalink(m_draft.roomId, reported);
+        keep.includable = false;
+        keep.reason = QStringLiteral("removed");
+        keep.preview = reported;
+        m_draft.evidence.prepend(keep);
+    }
+
+    QStringList selected;
+    if (!reported.isEmpty())
+        selected.append(reported);
+    for (const ReportEvidenceItem &item : m_draft.evidence) {
+        if (item.eventId == reported || !item.includable
+            || !m_draft.selectedIds.contains(item.eventId)) {
+            continue;
+        }
+        selected.append(item.eventId);
+    }
+    m_draft.selectedIds = selected;
 }
 
 bool ModerationController::revalidateEvidence()
@@ -418,14 +464,21 @@ bool ModerationController::revalidateEvidence()
             keep.text.clear();
             keep.includable = false;
             keep.reason = QStringLiteral("removed");
+            keep.preview = safeEvidenceLabel(keep);
             next.append(keep);
             reportedKept = true;
             changed = true;
             continue;
         }
-        const ReportEvidenceItem now = it.value();
+        ReportEvidenceItem now = it.value();
         if (now.eventId == reported)
             reportedKept = true;
+        if (m_draft.redactedIds.contains(now.eventId)) {
+            now.text.clear();
+            now.includable = false;
+            now.reason = QStringLiteral("removed");
+            now.preview = safeEvidenceLabel(now);
+        }
         next.append(now);
         if (now.includable != old.includable || now.text != old.text
             || now.preview != old.preview || now.permalink != old.permalink
@@ -439,6 +492,7 @@ bool ModerationController::revalidateEvidence()
         keep.permalink = report::matrixToPermalink(m_draft.roomId, reported);
         keep.includable = false;
         keep.reason = QStringLiteral("removed");
+        keep.preview = reported;
         next.prepend(keep);
         changed = true;
     }
@@ -543,6 +597,12 @@ QVariantMap ModerationController::draftMap() const
 
 void ModerationController::submitDraft()
 {
+    const QString prior = composeCurrentReason();
+    applyRedactions();
+    if (composeCurrentReason() != prior) {
+        refreshDraft();
+        return;
+    }
     const QString before = composeCurrentReason();
     if (revalidateEvidence()) {
         refreshDraft();
@@ -692,7 +752,7 @@ void ModerationController::onReportUserFinished(quint64 opId, const QString &,
 void ModerationController::onEventRedacted(const QString &,
                                            const QString &eventId)
 {
-    if (m_draft.kind != QLatin1String("message") || !m_evidenceSource)
+    if (m_draft.kind != QLatin1String("message"))
         return;
     bool referenced = eventId == m_draft.eventId;
     if (!referenced) {
@@ -705,8 +765,11 @@ void ModerationController::onEventRedacted(const QString &,
     }
     if (!referenced)
         return;
-    if (revalidateEvidence())
-        refreshDraft();
+    m_draft.redactedIds.insert(eventId);
+    applyRedactions();
+    if (m_evidenceSource)
+        revalidateEvidence();
+    refreshDraft();
 }
 
 void ModerationController::onInitialSyncDoneChanged()

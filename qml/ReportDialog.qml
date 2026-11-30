@@ -272,21 +272,46 @@ Dialog {
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                 }
-                Repeater {
-                    id: evidenceList
-                    objectName: "reportEvidenceList"
-                    model: root.evidence
-                    delegate: SettingsCheckBox {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        checked: modelData.included === true
-                        enabled: modelData.includable === true
-                        text: modelData.preview
-                              + (modelData.includable === true
-                                 ? ""
-                                 : " — " + root.reasonText(modelData.reason))
-                        Accessible.name: text
-                        onClicked: root.toggleEvidence(modelData.eventId, checked)
+                Flickable {
+                    id: evidenceScroll
+                    objectName: "reportEvidenceScroll"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(
+                        evidenceColumn.implicitHeight,
+                        Math.max(120, (root.parent ? root.parent.height : 600)
+                                      * 0.35))
+                    clip: true
+                    contentWidth: width
+                    contentHeight: evidenceColumn.implicitHeight
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar {
+                        policy: evidenceScroll.contentHeight
+                                    > evidenceScroll.height + 1
+                                ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                    }
+                    ColumnLayout {
+                        id: evidenceColumn
+                        width: evidenceScroll.width
+                        spacing: AppTheme.spacing8
+                        Repeater {
+                            id: evidenceList
+                            objectName: "reportEvidenceList"
+                            model: root.evidence
+                            delegate: SettingsCheckBox {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                checked: modelData.included === true
+                                enabled: modelData.includable === true
+                                text: modelData.preview
+                                      + (modelData.includable === true
+                                         ? ""
+                                         : " — " + root.reasonText(
+                                               modelData.reason))
+                                Accessible.name: text
+                                onClicked: root.toggleEvidence(
+                                               modelData.eventId, checked)
+                            }
+                        }
                     }
                 }
             }
