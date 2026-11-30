@@ -239,8 +239,9 @@ private Q_SLOTS:
         QVERIFY(QMetaObject::invokeMethod(translate, "triggered"));
 
         QTRY_COMPARE(m_preparer->roomId, kRoomId);
-        QVERIFY(!m_preparer->eventId.isEmpty());
-        QVERIFY(m_preparer->eventId.startsWith(QLatin1Char('$')));
+        const QString menuEventId = m_row->property("menuEventId").toString();
+        QVERIFY(!menuEventId.isEmpty());
+        QCOMPARE(m_preparer->eventId, menuEventId);
 
         QQuickItem *loader = nullptr;
         QTRY_VERIFY((loader = itemByObjectName(
@@ -248,6 +249,12 @@ private Q_SLOTS:
         QTRY_VERIFY(loader->property("active").toBool());
         QQuickItem *block = nullptr;
         QTRY_VERIFY((block = loader->property("item").value<QQuickItem *>()));
+        QQuickItem *loaders = itemByObjectName(
+            m_row, QStringLiteral("localAiResultLoaders"));
+        QVERIFY(loaders);
+        QCOMPARE(loaders->property("roomId").toString(), kRoomId);
+        QCOMPARE(block->property("roomId").toString(), kRoomId);
+        QCOMPARE(block->property("eventId").toString(), menuEventId);
         QQuickItem *discard = nullptr;
         QTRY_VERIFY((discard = itemByObjectName(
                          block, QStringLiteral("localAiDiscard"))));

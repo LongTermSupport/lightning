@@ -7878,8 +7878,7 @@ void RustSdkMatrixClient::emitDiffNotificationFacts(
             Q_EMIT eventRedacted(roomId, outcome.items.first().eventId);
         } else if (outcome.becameDecrypted) {
             emitDecryptedOnce(roomId, forConsumers(outcome.items.first()));
-        } else if (matrix::rust_timeline::diffIsSourceEdit(
-                       outcome.items.first())) {
+        } else if (outcome.sourceEdit) {
             // A role-only set update (receipts, reactions, votes) must not
             // invalidate local AI results; only a content edit does.
             Q_EMIT eventEdited(roomId, outcome.items.first().eventId);

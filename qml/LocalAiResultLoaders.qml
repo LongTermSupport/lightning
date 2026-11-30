@@ -4,6 +4,7 @@ import MatrixClient
 
 ColumnLayout {
     id: root
+    objectName: "localAiResultLoaders"
 
     property string roomId: ""
     property string eventId: ""

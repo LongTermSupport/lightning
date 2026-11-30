@@ -589,6 +589,11 @@ DiffOutcome applyTimelineDiff(QList<TimelineEvent> &mirror,
             out.becameDecrypted = sameEvent && previous.undecryptable
                 && !next.undecryptable && !next.redacted;
             out.becameRedacted = sameEvent && !previous.redacted && next.redacted;
+            out.sourceEdit = sameEvent
+                && (previous.body != next.body
+                    || previous.formattedBody != next.formattedBody
+                    || previous.mediaKey != next.mediaKey
+                    || previous.type != next.type);
         }
         mirror[index] = out.items.first();
         out.kind = DiffOutcome::Changed;
@@ -666,10 +671,5 @@ QHash<QString, MemberInfo> membersFromPayload(const QJsonArray &rows)
     return members;
 }
 
-
-bool diffIsSourceEdit(const TimelineEvent &event)
-{
-    return event.edited;
-}
 
 }

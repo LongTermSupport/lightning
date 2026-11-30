@@ -7,7 +7,6 @@
 #include <QtTest/QtTest>
 
 using matrix::rust_timeline::DiffOutcome;
-using matrix::rust_timeline::diffIsSourceEdit;
 using matrix::rust_timeline::TimelineGenerationTracker;
 using matrix::rust_timeline::applyTimelineDiff;
 using matrix::rust_timeline::eventFromItemJson;
@@ -89,6 +88,7 @@ private Q_SLOTS:
     void pollAbsentFieldsKeepDefaults();
     void contentEditSetDiffCarriesTheEditedFlag();
     void receiptOnlySetDiffIsNotAnEdit();
+    void reactionOnlySetDiffIsNotAnEdit();
     void pollVoteUpdatesInPlaceViaSet();
 
     void appendAppends();
@@ -572,16 +572,19 @@ void RustTimelineIngestTest::contentEditSetDiffCarriesTheEditedFlag()
     diff.insert(QStringLiteral("item"), updated);
     const auto outcome = applyTimelineDiff(mirror, diff, kRoom);
     QCOMPARE(outcome.kind, DiffOutcome::Changed);
-    QVERIFY(diffIsSourceEdit(outcome.items.first()));
+    QVERIFY(outcome.sourceEdit);
     QCOMPARE(mirror.first().body, QStringLiteral("edited body"));
 }
 
 void RustTimelineIngestTest::receiptOnlySetDiffIsNotAnEdit()
 {
-    auto mirror = mirrorOf(1);
-    QJsonObject updated = itemJson(QStringLiteral("item0"),
-                                   QStringLiteral("$ev0"),
-                                   QStringLiteral("body 0"));
+    QJsonObject previous = itemJson(QStringLiteral("item0"),
+                                    QStringLiteral("$ev0"),
+                                    QStringLiteral("body 0"));
+    previous.insert(QStringLiteral("edited"), true);
+    auto mirror = eventsFromItemArray(QJsonArray{ previous }, kRoom);
+
+    QJsonObject updated = previous;
     QJsonArray receipts;
     QJsonObject receipt;
     receipt.insert(QStringLiteral("user_id"),
@@ -594,7 +597,33 @@ void RustTimelineIngestTest::receiptOnlySetDiffIsNotAnEdit()
     diff.insert(QStringLiteral("item"), updated);
     const auto outcome = applyTimelineDiff(mirror, diff, kRoom);
     QCOMPARE(outcome.kind, DiffOutcome::Changed);
-    QVERIFY(!diffIsSourceEdit(outcome.items.first()));
+    QVERIFY(!outcome.sourceEdit);
+    QCOMPARE(mirror.first().body, QStringLiteral("body 0"));
+}
+
+void RustTimelineIngestTest::reactionOnlySetDiffIsNotAnEdit()
+{
+    QJsonObject previous = itemJson(QStringLiteral("item0"),
+                                    QStringLiteral("$ev0"),
+                                    QStringLiteral("body 0"));
+    previous.insert(QStringLiteral("edited"), true);
+    auto mirror = eventsFromItemArray(QJsonArray{ previous }, kRoom);
+
+    QJsonObject updated = previous;
+    QJsonArray reactions;
+    QJsonObject reaction;
+    reaction.insert(QStringLiteral("key"), QStringLiteral("👍"));
+    reaction.insert(QStringLiteral("count"), 2);
+    reaction.insert(QStringLiteral("by_me"), false);
+    reactions.append(reaction);
+    updated.insert(QStringLiteral("reactions"), reactions);
+    QJsonObject diff = diffJson(QStringLiteral("set"));
+    diff.insert(QStringLiteral("index"), 0);
+    diff.insert(QStringLiteral("item"), updated);
+    const auto outcome = applyTimelineDiff(mirror, diff, kRoom);
+    QCOMPARE(outcome.kind, DiffOutcome::Changed);
+    QVERIFY(!outcome.sourceEdit);
+    QCOMPARE(mirror.first().body, QStringLiteral("body 0"));
 }
 
 void RustTimelineIngestTest::pollAbsentFieldsKeepDefaults()
