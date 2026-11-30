@@ -882,7 +882,6 @@ private slots:
         QCOMPARE(screen->property("searchRevealAnchor").toString(),
                  QStringLiteral("privacyStorageFactsCard"));
         auto *facts = settingsItem(QStringLiteral("privacyStorageFactsCard"));
-        auto *flick = settingsItem(QStringLiteral("settingsContentFlick"));
         QVERIFY(facts && flick && facts->isVisible());
         const qreal factsTop = itemTopInViewport(facts);
         QVERIFY2(factsTop >= -1 && factsTop < flick->height(),
