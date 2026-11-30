@@ -4419,8 +4419,6 @@ QString AppController::aiFingerprintForModel(QObject *timelineModel,
             index.data(TimelineModel::BodyRole).toString(),
             index.data(TimelineModel::FormattedBodyRole).toString(),
             index.data(TimelineModel::MediaKeyRole).toString(),
-            index.data(TimelineModel::MediaMimetypeRole).toString(),
-            index.data(TimelineModel::MediaFilenameRole).toString(),
         };
         return parts.join(QChar(0x1e));
     }
@@ -4587,8 +4585,7 @@ QObject *AppController::ai()
                         const auto known = m_aiSourceContent.constFind(key);
                         if (known != m_aiSourceContent.constEnd()) {
                             const QStringList parts{
-                                event.body, event.formattedBody,
-                                event.mediaKey, event.mimetype, event.filename };
+                                event.body, event.formattedBody, event.mediaKey };
                             const QString content = parts.join(QChar(0x1e));
                             if (content == known.value())
                                 return;
