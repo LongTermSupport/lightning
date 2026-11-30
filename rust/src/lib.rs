@@ -5192,18 +5192,19 @@ pub unsafe extern "C" fn mx_rust_import_room_keys(
         let import_flag = Arc::clone(&bridge.import_active);
         let registry = Arc::clone(&bridge.timelines);
         let lifecycle = registry.lifecycle();
-        let handle = bridge.runtime.spawn(async move {
-                enqueue(&events, json!({
-                    "type": "room_key_import_started",
-                    "lifecycle": lifecycle,
-                }));
-                let job = match keyimport::prepare_job(
-                    PathBuf::from(file_path),
-                    permit,
-                )
-                .await
-                {
-                    Ok(job) => job,
+        let current_registry = Arc::clone(&registry);
+        let handle = keyimport::spawn_import_owner(
+            PathBuf::from(file_path),
+            permit,
+            move || current_registry.lifecycle_current(lifecycle),
+            move |snapshot| async move {
+                client
+                    .encryption()
+                    .import_room_keys(snapshot, &passphrase)
+                    .await
+            },
+            move |result| {
+                match result {
                     Err(error) => {
                         enqueue(&events, json!({
                             "type": "room_key_import_failed",
@@ -5211,23 +5212,8 @@ pub unsafe extern "C" fn mx_rust_import_room_keys(
                             "message": error.message(),
                             "lifecycle": lifecycle,
                         }));
-                        import_flag.store(false, Ordering::SeqCst);
-                        return;
                     }
-                };
-                let outcome = keyimport::run_import_job(
-                    job,
-                    || registry.lifecycle_current(lifecycle),
-                    |snapshot| async {
-                        client
-                            .encryption()
-                            .import_room_keys(snapshot, &passphrase)
-                            .await
-                    },
-                )
-                .await;
-                match outcome {
-                    keyimport::ImportOutcome::CancelledBeforeStart => {
+                    Ok(keyimport::ImportOutcome::CancelledBeforeStart) => {
                         enqueue(&events, json!({
                             "type": "room_key_import_failed",
                             "category": "cancelled",
@@ -5235,7 +5221,7 @@ pub unsafe extern "C" fn mx_rust_import_room_keys(
                             "lifecycle": lifecycle,
                         }));
                     }
-                    keyimport::ImportOutcome::Indeterminate => {
+                    Ok(keyimport::ImportOutcome::Indeterminate) => {
                         enqueue(&events, json!({
                             "type": "room_key_import_failed",
                             "category": "indeterminate",
@@ -5243,7 +5229,7 @@ pub unsafe extern "C" fn mx_rust_import_room_keys(
                             "lifecycle": lifecycle,
                         }));
                     }
-                    keyimport::ImportOutcome::Settled(Ok(import)) => {
+                    Ok(keyimport::ImportOutcome::Settled(Ok(import))) => {
                         let mut room_ids: Vec<String> = Vec::new();
                         for room in import.keys.keys() {
                             room_ids.push(room.to_string());
@@ -5264,11 +5250,13 @@ pub unsafe extern "C" fn mx_rust_import_room_keys(
                         }));
                         let sessions_by_room =
                             timeline::sessions_by_room_from_import(&import.keys);
-                        registry
-                            .retry_decryption_after_import(&sessions_by_room)
-                            .await;
+                        keyimport::spawn_detached(async move {
+                            registry
+                                .retry_decryption_after_import(&sessions_by_room)
+                                .await;
+                        });
                     }
-                    keyimport::ImportOutcome::Settled(Err(err)) => {
+                    Ok(keyimport::ImportOutcome::Settled(Err(err))) => {
                         let display = err.to_string();
                         let category = classify_import_error(&display);
                         enqueue(&events, json!({
@@ -5280,7 +5268,8 @@ pub unsafe extern "C" fn mx_rust_import_room_keys(
                     }
                 }
                 import_flag.store(false, Ordering::SeqCst);
-        });
+            },
+        );
         if let Ok(mut guard) = bridge.import_task.lock() {
             *guard = Some(handle);
         }

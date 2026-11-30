@@ -1,6 +1,7 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::OnceLock;
 
 use base64::alphabet;
 use base64::engine::{general_purpose::NO_PAD, DecodePaddingMode, GeneralPurpose};
@@ -23,6 +24,19 @@ const BASE64: GeneralPurpose = GeneralPurpose::new(
 
 static IMPORT_PERMIT_HELD: AtomicBool = AtomicBool::new(false);
 static STAGING_SERIAL: AtomicU64 = AtomicU64::new(0);
+static IMPORT_OWNER: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+
+fn owner_runtime() -> &'static tokio::runtime::Runtime {
+    IMPORT_OWNER.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .max_blocking_threads(4)
+            .thread_name("lightning-keyimport")
+            .enable_all()
+            .build()
+            .expect("key-import owner runtime")
+    })
+}
 
 #[cfg(all(unix, any(target_os = "linux", target_os = "android")))]
 const OPEN_NONBLOCK: std::os::raw::c_int = 0o4000;
@@ -99,6 +113,14 @@ impl EncryptedSnapshot {
     // A detached blocking import may still hold the path after its waiter is
     // gone, so cleanup is explicit rather than a drop.
     pub(crate) fn cleanup(self) {
+        #[cfg(windows)]
+        if let Ok(metadata) = std::fs::metadata(&self.file) {
+            let mut permissions = metadata.permissions();
+            if permissions.readonly() {
+                permissions.set_readonly(false);
+                let _ = std::fs::set_permissions(&self.file, permissions);
+            }
+        }
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
@@ -203,6 +225,39 @@ where
     }
 }
 
+pub(crate) fn spawn_detached(
+    future: impl std::future::Future<Output = ()> + Send + 'static,
+) -> tokio::task::JoinHandle<()> {
+    owner_runtime().spawn(future)
+}
+
+pub(crate) fn spawn_import_owner<T, E, F, Fut, D>(
+    path: PathBuf,
+    permit: ImportPermit,
+    still_current: impl Fn() -> bool + Send + 'static,
+    consume: F,
+    on_done: D,
+) -> tokio::task::JoinHandle<()>
+where
+    T: Send + 'static,
+    E: Send + 'static,
+    F: FnOnce(PathBuf) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = Result<T, E>> + Send,
+    D: FnOnce(Result<ImportOutcome<T, E>, ImportError>) + Send + 'static,
+{
+    owner_runtime().spawn(async move {
+        let job = match prepare_job(path, permit).await {
+            Ok(job) => job,
+            Err(error) => {
+                on_done(Err(error));
+                return;
+            }
+        };
+        let outcome = run_import_job(job, still_current, consume).await;
+        on_done(Ok(outcome));
+    })
+}
+
 fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
@@ -273,19 +328,23 @@ pub(crate) fn validate_export(bytes: &[u8]) -> Result<u32, ImportError> {
     if lines.next() != Some(ARMOR_BEGIN) {
         return Err(ImportError::Malformed("missing begin armor"));
     }
-    let rest: Vec<&str> = lines.collect();
-    let Some((last, body)) = rest.split_last() else {
-        return Err(ImportError::Malformed("missing end armor"));
-    };
-    if *last != ARMOR_END {
-        return Err(ImportError::Malformed("missing end armor"));
-    }
-    let mut payload = String::new();
-    for line in body {
+    let mut payload = String::with_capacity(trimmed.len());
+    let mut closed = false;
+    for line in lines {
+        if line == ARMOR_END {
+            if lines.next().is_some() {
+                return Err(ImportError::Malformed("trailing armor data"));
+            }
+            closed = true;
+            break;
+        }
         if line.starts_with(ARMOR_BEGIN) || line.starts_with(ARMOR_END) {
             return Err(ImportError::Malformed("nested armor"));
         }
         payload.push_str(line);
+    }
+    if !closed {
+        return Err(ImportError::Malformed("missing end armor"));
     }
     let decoded = BASE64
         .decode(payload.as_bytes())
@@ -352,6 +411,8 @@ fn create_dir_mode(path: &Path) -> std::io::Result<()> {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
+    // Windows has no std ACL API; the random directory inherits the per-user
+    // temp directory's ACL.
     builder.create(path)
 }
 
@@ -371,12 +432,20 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o400))?;
     }
+    #[cfg(windows)]
+    {
+        let mut permissions = std::fs::metadata(path)?.permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(path, permissions)?;
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::AtomicUsize;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
     use super::*;
 
@@ -514,6 +583,23 @@ GYW19pdjg0qdXNk/eqZsQTsNWVo6A
     }
 
     #[test]
+    fn a_line_flood_is_rejected_with_bounded_parser_storage() {
+        let mut flood = String::with_capacity(8 * 1024 * 1024);
+        flood.push_str(ARMOR_BEGIN);
+        flood.push('\n');
+        for _ in 0..2_000_000 {
+            flood.push('\n');
+        }
+        flood.push_str(ARMOR_END);
+        let started = Instant::now();
+        assert!(matches!(
+            validate_export(flood.as_bytes()),
+            Err(ImportError::Malformed(_))
+        ));
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
     fn a_file_over_the_size_cap_is_rejected_before_reading_it() {
         let scratch = Scratch::new("cap");
         let path = scratch.0.join("big.txt");
@@ -558,11 +644,9 @@ GYW19pdjg0qdXNk/eqZsQTsNWVo6A
         assert!(matches!(outcome, Err(ImportError::NotRegularFile)));
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn the_snapshot_is_private_read_only_and_removed_only_on_cleanup() {
-        use std::os::unix::fs::PermissionsExt;
-
         let scratch = Scratch::new("snapshot");
         let original = scratch.write(
             "keys.txt",
@@ -572,14 +656,23 @@ GYW19pdjg0qdXNk/eqZsQTsNWVo6A
         let snapshot = prepare_path(&original).unwrap();
         let dir = snapshot.path().parent().unwrap().to_path_buf();
         assert_eq!(std::fs::read(snapshot.path()).unwrap(), expected);
-        assert_eq!(
-            std::fs::metadata(snapshot.path())
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o400
-        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(snapshot.path())
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o400
+            );
+        }
+        #[cfg(windows)]
+        assert!(std::fs::metadata(snapshot.path())
+            .unwrap()
+            .permissions()
+            .readonly());
         assert!(dir.exists());
         snapshot.cleanup();
         assert!(!dir.exists());
@@ -594,42 +687,80 @@ GYW19pdjg0qdXNk/eqZsQTsNWVo6A
     }
 
     #[tokio::test]
-    async fn replacing_the_original_after_preflight_cannot_change_the_consumed_bytes() {
+    async fn replacing_the_original_after_admission_cannot_change_the_sdk_snapshot() {
+        let _lock = permit_lock();
         let scratch = Scratch::new("replace");
         let original = scratch.write(
             "keys.txt",
             armored(&payload(1, 500_000, b"original")).as_bytes(),
         );
         let expected = std::fs::read(&original).unwrap();
-        let snapshot = prepare_path(&original).unwrap();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let permit = try_acquire_import_permit().expect("permit");
+        let _owner = spawn_import_owner(
+            original.clone(),
+            permit,
+            || true,
+            move |snapshot| async move {
+                let _ = started_tx.send(());
+                let _ = release_rx.await;
+                Ok::<Vec<u8>, ()>(std::fs::read(snapshot).unwrap())
+            },
+            move |outcome| {
+                let _ = done_tx.send(outcome);
+            },
+        );
+        started_rx.await.expect("admission");
         std::fs::write(&original, "replaced after validation").unwrap();
-        assert_eq!(std::fs::read(snapshot.path()).unwrap(), expected);
-        snapshot.cleanup();
+        release_tx.send(()).unwrap();
+        let outcome = done_rx.await.expect("outcome");
+        match outcome {
+            Ok(ImportOutcome::Settled(Ok(bytes))) => assert_eq!(bytes, expected),
+            _ => panic!("the handoff did not consume the snapshot"),
+        }
         assert_eq!(
             std::fs::read(&original).unwrap(),
             b"replaced after validation"
         );
     }
 
-    #[tokio::test]
-    async fn rejected_work_factors_never_reach_the_import_step() {
+    #[test]
+    fn over_ceiling_work_factors_never_reach_the_sdk_handoff() {
         let _lock = permit_lock();
-        let scratch = Scratch::new("spy");
-        let path = scratch.write("keys.txt", armored(&payload(1, 1_000_001, b"x")).as_bytes());
-        let calls = AtomicUsize::new(0);
-        let permit = try_acquire_import_permit().expect("permit");
-        match prepare_job(PathBuf::from(&path), permit).await {
-            Ok(job) => {
-                calls.fetch_add(1, Ordering::SeqCst);
-                job.finish();
-            }
-            Err(error) => {
-                assert_eq!(error, ImportError::UnsupportedWorkFactor(1_000_001));
-            }
+        use std::sync::mpsc;
+
+        for rounds in [1_000_001, u32::MAX] {
+            let scratch = Scratch::new("spy");
+            let path = scratch.write("keys.txt", armored(&payload(1, rounds, b"x")).as_bytes());
+            let handoffs = Arc::new(AtomicUsize::new(0));
+            let handoffs_in = Arc::clone(&handoffs);
+            let (tx, rx) = mpsc::channel();
+            let permit = try_acquire_import_permit().expect("permit");
+            let _owner = spawn_import_owner(
+                PathBuf::from(&path),
+                permit,
+                || true,
+                move |_| {
+                    handoffs_in.fetch_add(1, Ordering::SeqCst);
+                    async { Ok::<(), ()>(()) }
+                },
+                move |outcome| {
+                    let _ = tx.send(outcome);
+                },
+            );
+            let outcome = rx
+                .recv_timeout(Duration::from_secs(10))
+                .expect("reconciliation outcome");
+            assert!(matches!(
+                outcome,
+                Ok(Err(ImportError::UnsupportedWorkFactor(value))) if value == rounds
+            ));
+            assert_eq!(handoffs.load(Ordering::SeqCst), 0);
+            let later = try_acquire_import_permit().expect("permit released");
+            later.release();
         }
-        assert_eq!(calls.load(Ordering::SeqCst), 0);
-        let later = try_acquire_import_permit().expect("permit released");
-        later.release();
     }
 
     #[test]
@@ -695,46 +826,64 @@ GYW19pdjg0qdXNk/eqZsQTsNWVo6A
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_detached_waiter_still_lets_a_later_import_start_after_the_job_ends() {
+    async fn the_owner_survives_account_runtime_retirement_and_releases_at_worker_exit() {
         let _lock = permit_lock();
-        let scratch = Scratch::new("cancel");
+        let scratch = Scratch::new("owner");
         let path = scratch.write("keys.txt", armored(&payload(1, 500_000, b"x")).as_bytes());
         let permit = try_acquire_import_permit().expect("permit");
-        let job = prepare_job(PathBuf::from(&path), permit)
-            .await
-            .expect("job");
-        let staging = job.path().parent().unwrap().to_path_buf();
         let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
         let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
-        let job_task = tokio::spawn(async move {
-            run_import_job(
-                job,
-                || true,
-                |_| async move {
-                    let _ = started_tx.send(());
-                    let _ = release_rx.await;
-                    Ok::<(), ()>(())
-                },
-            )
-            .await
-        });
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let terminals = Arc::new(AtomicUsize::new(0));
+        let terminals_in = Arc::clone(&terminals);
+        let staging = Arc::new(std::sync::Mutex::new(None::<PathBuf>));
+        let staging_in = Arc::clone(&staging);
+        let _owner = spawn_import_owner(
+            PathBuf::from(&path),
+            permit,
+            || true,
+            move |snapshot| async move {
+                *staging_in.lock().unwrap() = snapshot.parent().map(Path::to_path_buf);
+                let _ = started_tx.send(());
+                let _ = release_rx.await;
+                Ok::<(), ()>(())
+            },
+            move |outcome| {
+                terminals_in.fetch_add(1, Ordering::SeqCst);
+                let _ = done_tx.send(outcome);
+            },
+        );
         started_rx.await.expect("held worker started");
+        let staging = staging.lock().unwrap().clone().expect("staging path");
+        assert!(staging.exists());
 
-        let waiter = tokio::spawn(async { std::future::pending::<()>().await });
-        waiter.abort();
-        let _ = waiter.await;
+        // The account runtime is retired while the owner is still working.
+        std::thread::spawn(|| {
+            let account_runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("account runtime");
+            drop(account_runtime);
+        })
+        .join()
+        .expect("account runtime retired");
 
-        assert!(try_acquire_import_permit().is_none());
-        assert!(staging.exists(), "staging must outlive a detached waiter");
+        assert!(
+            try_acquire_import_permit().is_none(),
+            "a second account must be refused while the worker is held"
+        );
+        assert!(staging.exists(), "staging must outlive account retirement");
 
         release_tx.send(()).unwrap();
-        let outcome = job_task.await.expect("job owner");
-        assert!(matches!(outcome, ImportOutcome::Settled(Ok(()))));
-        assert!(!staging.exists());
-        let later = try_acquire_import_permit()
-            .expect("a later production-style admission after the job ends");
-        later.release();
+        let outcome = done_rx.await.expect("terminal outcome");
+        assert!(matches!(outcome, Ok(ImportOutcome::Settled(Ok(())))));
+        assert_eq!(terminals.load(Ordering::SeqCst), 1);
+        assert!(!staging.exists(), "cleanup follows the actual worker exit");
+        let second = try_acquire_import_permit()
+            .expect("a second account can import after the worker exits");
+        second.release();
     }
+
     use matrix_sdk::{
         authentication::matrix::MatrixSession,
         ruma::{
@@ -870,5 +1019,70 @@ GYW19pdjg0qdXNk/eqZsQTsNWVo6A
             .get()
             .to_owned()
             .contains("kept secret"));
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_synthetic_element_500000_round_export_imports_with_counts_and_passphrases() {
+        let _lock = permit_lock();
+        let keys = matrix_sdk_base::crypto::decrypt_room_key_export(
+            std::io::Cursor::new(ELEMENT_EXPORT.as_bytes()),
+            "1234",
+        )
+        .expect("element fixture");
+        let expected = keys.len();
+        assert!(expected > 0);
+        let export = matrix_sdk_base::crypto::encrypt_room_key_export(&keys, PASSPHRASE, 500_000)
+            .expect("re-encrypt");
+        let scratch = Scratch::new("element500k");
+        let file = scratch.write("element-keys.txt", export.as_bytes());
+        assert_eq!(
+            validate_export(&std::fs::read(&file).unwrap()).unwrap(),
+            500_000
+        );
+        let target = client_on_store(&scratch.0.join("target"), "ELEMENT").await;
+
+        let permit = try_acquire_import_permit().expect("permit");
+        let job = prepare_job(PathBuf::from(&file), permit)
+            .await
+            .expect("job");
+        let wrong = run_import_job(
+            job,
+            || true,
+            |snapshot| async {
+                target
+                    .encryption()
+                    .import_room_keys(snapshot, "wrong")
+                    .await
+            },
+        )
+        .await;
+        assert!(matches!(wrong, ImportOutcome::Settled(Err(_))));
+
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let permit = try_acquire_import_permit().expect("permit");
+        let _owner = spawn_import_owner(
+            PathBuf::from(&file),
+            permit,
+            || true,
+            move |snapshot| async move {
+                target
+                    .encryption()
+                    .import_room_keys(snapshot, PASSPHRASE)
+                    .await
+            },
+            move |outcome| {
+                let _ = done_tx.send(outcome);
+            },
+        );
+        let right = tokio::time::timeout(Duration::from_secs(120), done_rx)
+            .await
+            .expect("the owner SDK handoff finished")
+            .expect("reconciliation outcome");
+        match right {
+            Ok(ImportOutcome::Settled(Ok(import))) => {
+                assert_eq!(import.total_count, expected);
+                assert_eq!(import.imported_count, expected);
+            }
+            _ => panic!("the Element export did not import"),
+        }
     }
 }
