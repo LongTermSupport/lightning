@@ -1246,7 +1246,6 @@ private slots:
 
         client.cancelOAuthLogin();
         client.cancelSsoLogin();
-        QVERIFY(!failed.isEmpty());
 
         QJsonObject late;
         late.insert(QStringLiteral("type"), QStringLiteral("login_ok"));
@@ -1257,6 +1256,7 @@ private slots:
         late.insert(QStringLiteral("refresh_token"), QStringLiteral("issued-refresh"));
         client.handleRustEventForTest(late);
 
+        QVERIFY(!failed.isEmpty());
         QVERIFY2(succeeded.isEmpty(), "a cancelled pending adoption emitted success");
         QCOMPARE(settings.accessTokenFor(kai), oldAccess);
         QCOMPARE(settings.refreshTokenFor(kai), oldRefresh);

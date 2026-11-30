@@ -555,9 +555,6 @@ private Q_SLOTS:
 
         client.cancelOAuthLogin();
         client.cancelSsoLogin();
-        QVERIFY(!failed.isEmpty());
-        QVERIFY2(failed.last().at(0).toString().contains(QStringLiteral("cancelled")),
-                 qPrintable(failed.last().at(0).toString()));
 
         QJsonObject late;
         late.insert(QStringLiteral("type"), QStringLiteral("login_ok"));
@@ -568,6 +565,9 @@ private Q_SLOTS:
         late.insert(QStringLiteral("refresh_token"), homeserver.tokenRefresh);
         client.handleRustEventForTest(late);
 
+        QVERIFY(!failed.isEmpty());
+        QVERIFY2(failed.last().at(0).toString().contains(QStringLiteral("cancelled")),
+                 qPrintable(failed.last().at(0).toString()));
         QTRY_COMPARE_WITH_TIMEOUT(homeserver.logouts, 1, 10000);
         QCOMPARE(homeserver.lastLogoutAuthorization,
                  QStringLiteral("Bearer ") + homeserver.tokenAccess);

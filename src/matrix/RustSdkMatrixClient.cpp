@@ -2563,6 +2563,9 @@ void RustSdkMatrixClient::adoptBrowserSession(
     Q_EMIT roomsChanged();
     setState(Connecting);
 
+    // Written before the restore has answered: until login_ok this record and
+    // its keyring values are provisional, and a cancel must not leave them
+    // standing over an account that was already saved.
     if (m_settings) {
         const bool saved = m_settings->saveSession(identity.homeserver, identity.userId,
                                                    deviceId, accessToken, refreshToken,
