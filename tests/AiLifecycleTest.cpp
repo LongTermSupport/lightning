@@ -224,7 +224,9 @@ public:
         return !roomId.isEmpty() && !eventId.isEmpty();
     }
 
+#ifdef LIGHTNING_AI_SOURCE_SCOPED_PREPARERS
     bool acceptsCapturedSource() const override { return true; }
+#endif
 
     void prepare(const QString &roomId, const QString &eventId,
                  const QVariantMap &params,
