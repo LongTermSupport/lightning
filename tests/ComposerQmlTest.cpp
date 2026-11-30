@@ -998,7 +998,12 @@ private slots:
                               QStringLiteral("token-fixture"));
         auto *drafts = qobject_cast<DraftStore *>(m_controller->drafts());
         QVERIFY(drafts);
+        QCOMPARE(composer->roomId(), QStringLiteral("!devs:mock.local"));
         composer->setText(QStringLiteral("unsaved current"));
+        QVERIFY(QMetaObject::invokeMethod(composer, "preserveDraft"));
+        QCOMPARE(drafts->load(QStringLiteral("!devs:mock.local"))
+                     .value(QStringLiteral("text")).toString(),
+                 QStringLiteral("unsaved current"));
 
         const QString room = QStringLiteral("!general:mock.local");
         drafts->save(room, room, QVariantMap{

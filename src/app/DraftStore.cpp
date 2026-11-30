@@ -110,14 +110,14 @@ QString DraftStore::roomIdForKey(const QString &draftKey,
     const QString storedRoom = stored.value(QStringLiteral("roomId")).toString();
     if (!storedRoom.isEmpty())
         return storedRoom;
-    if (MatrixClient::isContextTimelineId(draftKey))
+    if (MatrixClient::isThreadTimelineId(draftKey))
         return MatrixClient::threadTimelineRoomId(draftKey);
     return draftKey;
 }
 
 QString DraftStore::threadRootForKey(const QString &draftKey)
 {
-    return MatrixClient::isContextTimelineId(draftKey)
+    return MatrixClient::isThreadTimelineId(draftKey)
         ? MatrixClient::threadTimelineRootId(draftKey) : QString();
 }
 
@@ -142,6 +142,14 @@ void DraftStore::purgeKey(const QString &draftKey)
         m_settings->setRoomDraft(draftKey, {});
         m_settings->setRoomDraft(historyKey(draftKey), {});
     }
+}
+
+QVariantMap DraftStore::loadRaw(const QString &draftKey) const
+{
+    const auto it = m_memory.constFind(draftKey);
+    if (it != m_memory.constEnd())
+        return it.value();
+    return m_settings ? m_settings->roomDraft(draftKey) : QVariantMap{};
 }
 
 QVariantList DraftStore::loadHistoryRaw(const QString &draftKey) const
@@ -240,7 +248,7 @@ void DraftStore::saveInternal(const QString &draftKey,
         return;
     }
     const bool persist = persistAllowed(realRoomId);
-    const QVariantMap old = load(draftKey);
+    const QVariantMap old = loadRaw(draftKey);
     QVariantList history = loadHistoryRaw(draftKey);
     const QVariantMap content = contentOf(draft);
     if (!old.isEmpty() && contentOf(old) != content) {

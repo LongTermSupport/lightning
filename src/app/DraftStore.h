@@ -74,6 +74,7 @@ private:
     bool roomKnownEncrypted(const QString &realRoomId) const;
     QVariantList loadHistory(const QString &draftKey);
     QVariantList loadHistoryRaw(const QString &draftKey) const;
+    QVariantMap loadRaw(const QString &draftKey) const;
     QString keyForHash(const QString &hash) const;
     static QString roomIdForKey(const QString &draftKey,
                                 const QVariantMap &stored);
