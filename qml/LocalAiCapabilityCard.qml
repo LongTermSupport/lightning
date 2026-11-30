@@ -272,21 +272,6 @@ Rectangle {
                     }
                 }
 
-                Label {
-                    Layout.fillWidth: true
-                    objectName: "localAiMaxHint_" + root.capability
-                    visible: {
-                        root.revision
-                        return root.maximumSelected > 1
-                            && root.selectedCount() >= root.maximumSelected
-                    }
-                    text: qsTr("Up to %1 models run together. Remove one to choose another.")
-                              .arg(root.maximumSelected)
-                    color: AppTheme.stormTextMuted
-                    font.pixelSize: AppTheme.settingsHintSize
-                    wrapMode: Text.WordWrap
-                }
-
                 Dialog {
                     id: removeDialog
                     title: qsTr("Remove this model?")
@@ -319,6 +304,21 @@ Rectangle {
                     }
                 }
             }
+        }
+
+        Label {
+            Layout.fillWidth: true
+            objectName: "localAiMaxHint_" + root.capability
+            visible: {
+                root.revision
+                return root.maximumSelected > 1
+                    && root.selectedCount() >= root.maximumSelected
+            }
+            text: qsTr("Up to %1 models run together. Remove one to choose another.")
+                      .arg(root.maximumSelected)
+            color: AppTheme.stormTextMuted
+            font.pixelSize: AppTheme.settingsHintSize
+            wrapMode: Text.WordWrap
         }
 
         Loader {

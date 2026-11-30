@@ -384,6 +384,15 @@ void AiController::selectEngine(const QString &capability, const QString &id)
     if (!cap)
         return;
     m_settings->setEngine(*cap, id);
+    if (id.isEmpty())
+        return;
+    for (const ModelInfo &info : installedFor(*cap)) {
+        if (info.engine != id)
+            continue;
+        m_settings->setSelectedModels(*cap, { info.id });
+        m_settings->setModel(*cap, info.id);
+        return;
+    }
 }
 
 QVariantList AiController::models(const QString &capability) const
