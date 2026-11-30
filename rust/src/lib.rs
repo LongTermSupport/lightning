@@ -23507,7 +23507,7 @@ mod verification_failure_categories {
             let server = MatrixMockServer::new().await;
             server.mock_crypto_endpoints_preset().await;
             server.mock_versions().ok().mount().await;
-            server.mock_send_to_device().ok().mock_once().mount().await;
+            server.mock_send_to_device().expect_any_access_token().ok().mock_once().mount().await;
             let client = server
                 .client_builder_for_crypto_end_to_end(
                     user_id!("@alice:example.org"),
