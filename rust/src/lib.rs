@@ -3689,7 +3689,7 @@ pub unsafe extern "C" fn mx_rust_recover_from_backup(
                                 lifecycle,
                                 attempt: recovery::marker_attempt(&marker),
                             },
-                            recovery::setup_in_flight(&store_path),
+                            false,
                         )
                     };
                     if !before_import && notice.clears_marker() {
