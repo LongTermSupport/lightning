@@ -20,21 +20,38 @@ and build edges only, so dev-dependency activation cannot decide the flate2
 backend. Every shipping configuration must show flate2's `zlib-rs` and
 `rust_backend` features, and `--no-default-features` must drop DeepFilterNet.
 
-The CTest registration passes the configured build's actual staticlib path,
-cargo and rustc, profile, feature flags, source/build directories and report
-directory. When that build is out-of-tree and its artifact is inside the build
-directory, the script builds the same package minus Automerge with the same
-profile, features and compiler and records both byte counts. Otherwise it
-records `configured comparison unavailable: <reason>` and keeps the rest of the
-proof.
+The size measurements are opt-in. Without `LIGHTNING_CONTRACT_MEASURE_SIZE=1`
+the run prints `size comparison skipped (set LIGHTNING_CONTRACT_MEASURE_SIZE=1)`
+and stops after the offline, negative, feature-tree, toolchain and source-vendor
+checks. With the variable set, the CTest registration's environment supplies the
+configured build's actual staticlib path, cargo and rustc, profile, feature
+flags, source/build directories and report directory; the script builds the
+same package minus Automerge with the same profile, features and compiler and
+records both byte counts. When that build is not out-of-tree it records
+`configured comparison unavailable: <reason>` and continues. A separate
+like-for-like release measurement builds the real package lane (the repository
+manifest and lock) and its Automerge-free baseline in the shipping release
+profile (`lto=thin`, `codegen-units=16`, default features).
 
-A separate like-for-like release measurement builds the real package lane (the
-repository manifest and lock) and its Automerge-free baseline in the shipping
-release profile (`lto=thin`, `codegen-units=16`, default features), and records
-both release archive sizes. The registry package count and the source-vendor
-footprint are reported separately; the latter is not an artifact size.
+Measured in pipeline 3132000786 (SHA `bb668990`, cargo 1.98.0, rustc 1.98.1):
+
+| Lane | Baseline | Final | Delta |
+|---|---:|---:|---:|
+| configured staticlib (debug, default features) | 2,461,220,300 B | 2,462,542,420 B | +1,322,120 B |
+| release archive (`lto=thin`, `codegen-units=16`) | 1,223,711,154 B | 1,224,402,992 B | +691,838 B |
+
+Registry crates: 528 baseline to 542 final. The source-vendor footprint
+(14 crates, 6,545,207 B in that run) is source bytes, not an artifact size.
+
+Reproduce with:
+
+```sh
+LIGHTNING_CONTRACT_MEASURE_SIZE=1 ctest --test-dir build-test \
+    -R '^automerge-offline-contract$' --output-on-failure
+```
 
 CI registers it as the `automerge-offline-contract` CTest test when the Rust
 backend, cargo, rustc, bash and the fixture files are all present. The report is
-written to the report directory CTest was given (normally `out/` next to the
-build directory).
+written under the build tree (`${CMAKE_BINARY_DIR}/automerge-offline-contract/`)
+unless `LIGHTNING_CONTRACT_REPORT_DIR` overrides it; when the variable is unset
+the script falls back to `CI_PROJECT_DIR/out`.

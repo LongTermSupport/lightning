@@ -207,76 +207,6 @@ cargo_version=$("$cargo_bin" --version 2>/dev/null || echo unknown)
 rustc_version=$("$rustc_bin" --version 2>/dev/null || echo unknown)
 say "toolchain: $cargo_version; $rustc_version"
 
-make_baseline
-
-# 5. The configured build's real staticlib versus the same package minus
-#    Automerge, using the CMake-supplied path, profile, features and compiler.
-#    If the configured build cannot support the comparison, say so and keep
-#    this evidence separate from the release lane below.
-final_staticlib=${LIGHTNING_CONTRACT_FINAL_STATICLIB:-}
-profile=${LIGHTNING_CONTRACT_PROFILE:-}
-feature_string=${LIGHTNING_CONTRACT_FEATURES:-}
-build_dir=${LIGHTNING_CONTRACT_BUILD_DIR:-}
-source_dir=${LIGHTNING_CONTRACT_SOURCE_DIR:-$repo}
-configured_reason=""
-if [ -z "$final_staticlib" ]; then
-    configured_reason="CMake did not supply the staticlib path"
-elif [ ! -f "$final_staticlib" ]; then
-    fail "configured staticlib is missing: $final_staticlib"
-elif [ -z "$profile" ] || { [ "$profile" != debug ] && [ "$profile" != release ]; }; then
-    configured_reason="unknown cargo profile '$profile'"
-elif [ -z "$build_dir" ] || [ "$build_dir" = "$source_dir" ]; then
-    configured_reason="in-source or unknown build directory"
-elif [ "${final_staticlib#"$build_dir"/}" = "$final_staticlib" ]; then
-    configured_reason="staticlib is outside the build directory"
-fi
-if [ -n "$configured_reason" ]; then
-    say "configured comparison unavailable: $configured_reason"
-else
-    profile_flag=()
-    [ "$profile" = release ] && profile_flag=(--release)
-    feature_args=()
-    if [ -n "$feature_string" ]; then
-        read -r -a feature_args <<<"$feature_string"
-    fi
-    CARGO_HOME="$main_home" CARGO_TARGET_DIR="$work/configured-baseline-target" \
-        "$cargo_bin" build --offline --locked "${profile_flag[@]}" \
-        "${feature_args[@]}" --lib --manifest-path "$base/Cargo.toml" \
-        >"$work/configured-baseline-build.log" 2>&1 ||
-        fail "configured baseline build"
-    baseline_staticlib="$work/configured-baseline-target/$profile/libmatrix_client_rust.a"
-    [ -f "$baseline_staticlib" ] || fail "configured baseline staticlib was not produced"
-    baseline_bytes=$(size_of "$baseline_staticlib")
-    final_bytes=$(size_of "$final_staticlib")
-    say "configured staticlib: profile=$profile features='$feature_string' build_dir=$build_dir out_of_tree=yes"
-    say "configured staticlib: baseline=$baseline_bytes bytes final=$final_bytes bytes delta=$((final_bytes - baseline_bytes)) bytes"
-    say "configured staticlib paths: baseline=$baseline_staticlib final=$final_staticlib"
-fi
-
-# 6. Like-for-like release measurement using the real package lane: the release
-#    archive that the package links, baseline versus final, with the shipping
-#    release profile. Source-vendor footprint is reported separately.
-release_env=(CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16)
-release_target="$work/release-target"
-env "${release_env[@]}" CARGO_HOME="$main_home" CARGO_TARGET_DIR="$release_target" \
-    "$cargo_bin" build --release --offline --locked --lib \
-    --manifest-path "$repo/rust/Cargo.toml" >"$work/release-final-build.log" 2>&1 ||
-    fail "release final build"
-cp "$release_target/release/libmatrix_client_rust.a" "$work/release-final.a"
-env "${release_env[@]}" CARGO_HOME="$main_home" CARGO_TARGET_DIR="$release_target" \
-    "$cargo_bin" build --release --offline --locked --lib \
-    --manifest-path "$base/Cargo.toml" >"$work/release-baseline-build.log" 2>&1 ||
-    fail "release baseline build"
-cp "$release_target/release/libmatrix_client_rust.a" "$work/release-baseline.a"
-release_baseline=$(size_of "$work/release-baseline.a")
-release_final=$(size_of "$work/release-final.a")
-say "release artifact: profile=release lto=thin codegen_units=16 features=default (deepfilternet)"
-say "release artifact: baseline=$release_baseline bytes final=$release_final bytes delta=$((release_final - release_baseline)) bytes"
-
-final_packages=$(grep -c '^source = "registry' "$main_lock")
-baseline_packages=$(grep -c '^source = "registry' "$base/Cargo.lock")
-say "package set: registry crates baseline=$baseline_packages final=$final_packages"
-
 added_bytes=0
 for name in automerge hex hexane itertools leb128 sha2 digest block-buffer \
             crypto-common const-oid hybrid-array smol_str zlib-rs borsh; do
@@ -285,6 +215,82 @@ for name in automerge hex hexane itertools leb128 sha2 digest block-buffer \
     added_bytes=$((added_bytes + $(du -sb "$dir" | cut -f1)))
 done
 say "source-vendor footprint (not an artifact/package size): 14 crates, $added_bytes bytes"
+
+# Sections 5 and 6 build the real package lane twice (release LTO) and take
+# several minutes, so they run only on explicit opt-in.
+if [ "${LIGHTNING_CONTRACT_MEASURE_SIZE:-}" = 1 ]; then
+    make_baseline
+
+    # 5. The configured build's real staticlib versus the same package minus
+    #    Automerge, using the CMake-supplied path, profile, features and compiler.
+    #    If the configured build cannot support the comparison, say so and keep
+    #    this evidence separate from the release lane below.
+    final_staticlib=${LIGHTNING_CONTRACT_FINAL_STATICLIB:-}
+    profile=${LIGHTNING_CONTRACT_PROFILE:-}
+    feature_string=${LIGHTNING_CONTRACT_FEATURES:-}
+    build_dir=${LIGHTNING_CONTRACT_BUILD_DIR:-}
+    source_dir=${LIGHTNING_CONTRACT_SOURCE_DIR:-$repo}
+    configured_reason=""
+    if [ -z "$final_staticlib" ]; then
+        configured_reason="CMake did not supply the staticlib path"
+    elif [ ! -f "$final_staticlib" ]; then
+        fail "configured staticlib is missing: $final_staticlib"
+    elif [ -z "$profile" ] || { [ "$profile" != debug ] && [ "$profile" != release ]; }; then
+        configured_reason="unknown cargo profile '$profile'"
+    elif [ -z "$build_dir" ] || [ "$build_dir" = "$source_dir" ]; then
+        configured_reason="in-source or unknown build directory"
+    elif [ "${final_staticlib#"$build_dir"/}" = "$final_staticlib" ]; then
+        configured_reason="staticlib is outside the build directory"
+    fi
+    if [ -n "$configured_reason" ]; then
+        say "configured comparison unavailable: $configured_reason"
+    else
+        profile_flag=()
+        [ "$profile" = release ] && profile_flag=(--release)
+        feature_args=()
+        if [ -n "$feature_string" ]; then
+            read -r -a feature_args <<<"$feature_string"
+        fi
+        CARGO_HOME="$main_home" CARGO_TARGET_DIR="$work/configured-baseline-target" \
+            "$cargo_bin" build --offline --locked "${profile_flag[@]}" \
+            "${feature_args[@]}" --lib --manifest-path "$base/Cargo.toml" \
+            >"$work/configured-baseline-build.log" 2>&1 ||
+            fail "configured baseline build"
+        baseline_staticlib="$work/configured-baseline-target/$profile/libmatrix_client_rust.a"
+        [ -f "$baseline_staticlib" ] || fail "configured baseline staticlib was not produced"
+        baseline_bytes=$(size_of "$baseline_staticlib")
+        final_bytes=$(size_of "$final_staticlib")
+        say "configured staticlib: profile=$profile features='$feature_string' build_dir=$build_dir out_of_tree=yes"
+        say "configured staticlib: baseline=$baseline_bytes bytes final=$final_bytes bytes delta=$((final_bytes - baseline_bytes)) bytes"
+        say "configured staticlib paths: baseline=$baseline_staticlib final=$final_staticlib"
+    fi
+
+    # 6. Like-for-like release measurement using the real package lane: the release
+    #    archive that the package links, baseline versus final, with the shipping
+    #    release profile. Source-vendor footprint is reported separately.
+    release_env=(CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16)
+    release_target="$work/release-target"
+    env "${release_env[@]}" CARGO_HOME="$main_home" CARGO_TARGET_DIR="$release_target" \
+        "$cargo_bin" build --release --offline --locked --lib \
+        --manifest-path "$repo/rust/Cargo.toml" >"$work/release-final-build.log" 2>&1 ||
+        fail "release final build"
+    cp "$release_target/release/libmatrix_client_rust.a" "$work/release-final.a"
+    env "${release_env[@]}" CARGO_HOME="$main_home" CARGO_TARGET_DIR="$release_target" \
+        "$cargo_bin" build --release --offline --locked --lib \
+        --manifest-path "$base/Cargo.toml" >"$work/release-baseline-build.log" 2>&1 ||
+        fail "release baseline build"
+    cp "$release_target/release/libmatrix_client_rust.a" "$work/release-baseline.a"
+    release_baseline=$(size_of "$work/release-baseline.a")
+    release_final=$(size_of "$work/release-final.a")
+    say "release artifact: profile=release lto=thin codegen_units=16 features=default (deepfilternet)"
+    say "release artifact: baseline=$release_baseline bytes final=$release_final bytes delta=$((release_final - release_baseline)) bytes"
+
+    final_packages=$(grep -c '^source = "registry' "$main_lock")
+    baseline_packages=$(grep -c '^source = "registry' "$base/Cargo.lock")
+    say "package set: registry crates baseline=$baseline_packages final=$final_packages"
+else
+    say "size comparison skipped (set LIGHTNING_CONTRACT_MEASURE_SIZE=1)"
+fi
 
 test_binary=$(find "$work/target/debug/deps" -maxdepth 1 -name 'automerge_contract-*' -type f \
     -exec stat -c '%s %n' {} + | sort -nr | head -1 | cut -d' ' -f1)

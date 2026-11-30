@@ -2053,7 +2053,7 @@ if(BUILD_TESTING)
         if(DEFINED LIGHTNING_CARGO_FEATURE_ARGS)
             string(JOIN " " _automerge_features ${LIGHTNING_CARGO_FEATURE_ARGS})
         endif()
-        get_filename_component(_automerge_report_dir "${CMAKE_BINARY_DIR}/../out" ABSOLUTE)
+        get_filename_component(_automerge_report_dir "${CMAKE_BINARY_DIR}/automerge-offline-contract" ABSOLUTE)
         if(LIGHTNING_OFFLINE_CONTRACT_BASH
            AND LIGHTNING_OFFLINE_CONTRACT_RUSTC
            AND CARGO_EXECUTABLE
@@ -2065,7 +2065,7 @@ if(BUILD_TESTING)
             add_test(NAME automerge-offline-contract
                      COMMAND ${LIGHTNING_OFFLINE_CONTRACT_BASH} "${_automerge_offline}/run.sh")
             set_tests_properties(automerge-offline-contract PROPERTIES
-                TIMEOUT 3600
+                TIMEOUT 900
                 ENVIRONMENT
 "LIGHTNING_CONTRACT_FINAL_STATICLIB=${_rust_staticlib};LIGHTNING_CONTRACT_PROFILE=${_cargo_profile};LIGHTNING_CONTRACT_FEATURES=${_automerge_features};LIGHTNING_CONTRACT_CARGO=${CARGO_EXECUTABLE};LIGHTNING_CONTRACT_RUSTC=${LIGHTNING_OFFLINE_CONTRACT_RUSTC};LIGHTNING_CONTRACT_BUILD_DIR=${CMAKE_BINARY_DIR};LIGHTNING_CONTRACT_SOURCE_DIR=${CMAKE_SOURCE_DIR};LIGHTNING_CONTRACT_REPORT_DIR=${_automerge_report_dir}")
         else()
