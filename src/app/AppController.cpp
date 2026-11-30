@@ -8823,13 +8823,24 @@ bool AppController::claimCrossAccountOpen(const QString &accountUserId,
             connect(m_parkedOpenTimer.get(), &QTimer::timeout, this, [this] {
                 if (!m_parkedOpen)
                     return;
+                const ParkedOpen open = *m_parkedOpen;
                 qCInfo(lcApp) << "notification open for another account "
                                  "expired before its rooms arrived acct="
-                              << matrix::app_data::safeUserSlug(
-                                     m_parkedOpen->userId);
+                              << matrix::app_data::safeUserSlug(open.userId);
                 noteLiveAccountsStep(QStringLiteral("open:expired"),
-                                     m_parkedOpen->userId);
+                                     open.userId);
                 m_parkedOpen.reset();
+                // Only the account still in front hears about its own failure;
+                // a stale or superseded request leaves the foreground alone.
+                if (m_sessionPool && m_client && m_client->isLoggedIn()
+                    && !m_accountSwitching
+                    && m_client->currentUserId() == open.userId
+                    && m_settings->activeAccountUserId() == open.userId
+                    && m_sessionPool->epochFor(open.userId) == open.epoch) {
+                    Q_EMIT errorReported(
+                        tr("That room could not be opened. It may no longer "
+                           "be available to that account."));
+                }
             });
         }
         m_parkedOpenTimer->start(m_parkedOpenTimeoutMs);
