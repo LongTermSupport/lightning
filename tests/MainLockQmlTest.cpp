@@ -447,6 +447,8 @@ HandoffDialog { objectName: "lockHandoff" }
                  "a keyboard cut was not cleared on lock");
         unlockNow();
 
+        QMetaObject::invokeMethod(editor, "forceActiveFocus");
+        QTRY_VERIFY_WITH_TIMEOUT(editor->hasActiveFocus(), 3000);
         editor->setProperty("text", privateDraft);
         QTest::qWait(20);
         QVERIFY(QMetaObject::invokeMethod(editor, "selectAll"));
