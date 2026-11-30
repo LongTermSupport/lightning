@@ -711,6 +711,38 @@ fn spawn_export<H, P, K, D>(
     target: PathBuf,
     passphrase: Secret,
     scope: ExportScope,
+    hold: H,
+    on_collected: P,
+    keep: K,
+    on_done: D,
+) -> tokio::task::JoinHandle<()>
+where
+    H: Send + 'static,
+    P: Fn(usize) + Send + Sync + 'static,
+    K: Fn() -> bool + Send + Sync + 'static,
+    D: FnOnce(Result<usize, &'static str>) + Send + 'static,
+{
+    spawn_export_with_staging(
+        runtime,
+        client,
+        target,
+        passphrase,
+        scope,
+        Staging::Fallback,
+        hold,
+        on_collected,
+        keep,
+        on_done,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_export_with_staging<H, P, K, D>(
+    runtime: &tokio::runtime::Handle,
+    client: matrix_sdk::Client,
+    target: PathBuf,
+    passphrase: Secret,
+    scope: ExportScope,
     staging: Staging,
     hold: H,
     on_collected: P,
@@ -820,7 +852,7 @@ fn start_export_scoped(
     let timelines = Arc::clone(&handle.timelines);
     let keep_timelines = Arc::clone(&timelines);
     let lifecycle = timelines.lifecycle();
-    let export = spawn_export(
+    let export = spawn_export_with_staging(
         handle.runtime.handle(),
         client,
         target,
