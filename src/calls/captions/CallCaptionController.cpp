@@ -141,13 +141,13 @@ void CallCaptionController::setEnabledForCall(bool enabled)
         return;
     }
 
+    if (!m_callActive) {
+        updateIdleState();
+        return;
+    }
     m_userEnabled = true;
     if (!m_recognizer) {
         setState(QStringLiteral("unavailable"));
-        return;
-    }
-    if (!m_callActive) {
-        updateIdleState();
         return;
     }
     const QString availability = m_recognizer->availability();

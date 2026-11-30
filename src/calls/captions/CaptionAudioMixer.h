@@ -28,17 +28,26 @@ public:
     quint64 pendingSamples() const;
     quint64 consumedSamples() const;
     quint64 droppedUs() const;
+    quint64 framesAllocated() const;
     bool gap() const;
     bool takeTainted();
     bool tainted() const;
     int trackCount() const;
 
 private:
+    struct Frame
+    {
+        QVector<qint16> samples;
+        int written = 0;
+    };
     struct Track
     {
         quint64 generation = 0;
-        QMap<qint64, QVector<qint16>> frames;
+        QMap<qint64, Frame> frames;
     };
+
+    qint64 pendingSamplesLocked() const;
+    qint64 dropOldestFramesLocked(qint64 excess);
 
     mutable QMutex m_mutex;
     QHash<QString, Track> m_tracks;
@@ -47,6 +56,7 @@ private:
     QHash<QString, quint64> m_removedGenerations;
     quint64 m_droppedSamples = 0;
     quint64 m_consumedSamples = 0;
+    quint64 m_framesAllocated = 0;
     qint64 m_drainedThrough = -1;
     bool m_gap = false;
     bool m_tainted = false;

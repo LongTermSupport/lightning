@@ -48,8 +48,10 @@ private:
     void removeFirst();
 
     QVector<CaptionSegment> m_segments;
-    QVector<qint64> m_effectiveMs;
+    QVector<qint64> m_spanMs;
+    QVector<qint64> m_insertedMs;
     QElapsedTimer m_elapsed;
     RetentionClock m_clock;
-    qint64 m_lastEffectiveMs = 0;
+    qint64 m_lastSpanMs = 0;
+    qint64 m_lastLocalMs = 0;
 };

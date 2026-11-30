@@ -75,15 +75,18 @@ void CallCaptionModel::append(const CaptionSegment &segment)
         Q_EMIT dataChanged(changed, changed,
                            { TextRole, FinalRole, StartMsRole, SequenceRole });
     } else {
+        const qint64 localMs = std::max(nowMs(), m_lastLocalMs);
+        m_lastLocalMs = localMs;
         const qint64 recognizedMs =
             segment.endMs >= 0 ? segment.endMs : segment.startMs;
-        const qint64 effectiveMs =
-            std::max({ recognizedMs, nowMs(), m_lastEffectiveMs });
-        m_lastEffectiveMs = effectiveMs;
+        const qint64 spanMs =
+            std::max({ recognizedMs, localMs, m_lastSpanMs });
+        m_lastSpanMs = spanMs;
         const int insertAt = m_segments.size();
         beginInsertRows(QModelIndex(), insertAt, insertAt);
         m_segments.append(segment);
-        m_effectiveMs.append(effectiveMs);
+        m_spanMs.append(spanMs);
+        m_insertedMs.append(localMs);
         endInsertRows();
     }
     expire();
@@ -96,19 +99,22 @@ void CallCaptionModel::dropProvisional()
             continue;
         beginRemoveRows(QModelIndex(), row, row);
         m_segments.remove(row);
-        m_effectiveMs.remove(row);
+        m_spanMs.remove(row);
+        m_insertedMs.remove(row);
         endRemoveRows();
     }
 }
 
 void CallCaptionModel::clear()
 {
-    m_lastEffectiveMs = 0;
+    m_lastSpanMs = 0;
+    m_lastLocalMs = 0;
     if (m_segments.isEmpty())
         return;
     beginResetModel();
     m_segments.clear();
-    m_effectiveMs.clear();
+    m_spanMs.clear();
+    m_insertedMs.clear();
     endResetModel();
 }
 
@@ -119,10 +125,17 @@ void CallCaptionModel::expire()
     if (m_segments.isEmpty())
         return;
 
-    const qint64 now = std::max(nowMs(), m_lastEffectiveMs);
-    while (!m_segments.isEmpty()) {
-        if (now - m_effectiveMs.first() <= kMaxHistoryMs)
-            break;
+    const qint64 localNow = std::max(nowMs(), m_lastLocalMs);
+    while (!m_segments.isEmpty()
+           && localNow - m_insertedMs.first() > kMaxHistoryMs) {
+        removeFirst();
+    }
+    if (m_segments.isEmpty())
+        return;
+
+    const qint64 newestSpan = m_spanMs.last();
+    while (!m_segments.isEmpty()
+           && newestSpan - m_spanMs.first() > kMaxHistoryMs) {
         removeFirst();
     }
 }
@@ -133,6 +146,7 @@ void CallCaptionModel::removeFirst()
         return;
     beginRemoveRows(QModelIndex(), 0, 0);
     m_segments.removeFirst();
-    m_effectiveMs.removeFirst();
+    m_spanMs.removeFirst();
+    m_insertedMs.removeFirst();
     endRemoveRows();
 }
