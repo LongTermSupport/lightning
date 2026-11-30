@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde_json::Value;
 
 use crate::rtc::{
-    parse_stable_call_membership, AuthenticatedDevice, CallIntent, LivekitTransport,
+    parse_stable_call_membership, AuthenticatedDevice, CallIntent, RtcTransport,
     MembershipAction,
 };
 
@@ -92,7 +92,7 @@ pub(crate) struct StickyMember {
     pub member_id: String,
     pub slot_id: String,
     pub intent: Option<CallIntent>,
-    pub transports: Vec<LivekitTransport>,
+    pub transports: Vec<RtcTransport>,
     pub authenticated: Option<AuthenticatedDevice>,
     pub order: StickyOrder,
     pub received_at_ms: u64,
