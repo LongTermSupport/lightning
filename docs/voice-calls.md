@@ -1549,12 +1549,12 @@ The table of chains is `src/calls/ReceiveVideoCodecs.h`.
 
 | Package | GStreamer source/version | Provider evidence | VP9 factories | AV1 factories |
 | --- | --- | --- | --- | --- |
-| AppImage | Debian 13.6 packages, no version pin (`.gitlab-ci.yml:576`) | closed list: `rtp`, `vpx` staged (`build-appimage.sh:141`); `libav`, `videoparsersbad`, `dav1d` not staged | `rtpvp9depay`, `vp9dec` NOT TESTED (factory not probed); `avdec_vp9` absent (`libav` not staged) | `rtpav1depay` NOT TESTED (`rtp` staged, factory not probed); `av1parse`, `dav1ddec`, `avdec_av1` absent (providers not staged) |
+| AppImage | Debian 13.6 packages, no version pin (`.gitlab-ci.yml:576`) | closed list: `rtp`, `vpx` staged (`build-appimage.sh:141`); `rsrtp`, `libav`, `videoparsersbad`, `dav1d` not staged | `rtpvp9depay`, `vp9dec` NOT TESTED (factory not probed); `avdec_vp9` absent (`libav` not staged) | `rtpav1depay`, `av1parse`, `dav1ddec`, `avdec_av1` absent (`rsrtp`, `videoparsersbad`, `dav1d`, `libav` not staged) |
 | Snap | inherits the AppImage | same closed list (`build-snap.sh:32-36`; `validate-snap.sh:228`) | inherits the AppImage | inherits the AppImage |
-| deb | Debian 13.6 / Ubuntu 26.04 packages, no version pin (`.gitlab-ci.yml:279,338`) | `rtp`, `vpx`, `videoparsersbad` via `gstreamer1.0-plugins-good`/`-bad` Depends (`build-deb.sh:69`); `dav1d` within `-bad`, contents not inspected; `libav` not declared | all NOT TESTED (factories not probed; artifact not inspected) | all NOT TESTED (factories not probed; artifact not inspected) |
-| rpm | Fedora 44 / openSUSE Leap 16.0 packages, no version pin (`.gitlab-ci.yml:397,505`) | `rtp`, `vpx` via `gstreamer1-plugins-good` from the `vp8enc` Requires (`lightning.spec:35`); `videoparsersbad` from the same `-bad` package as `webrtcbin` (`:32`); `libav` not required | all NOT TESTED | all NOT TESTED |
-| Windows | 1.28.5 (`packaging-ci/packaging/windows/Dockerfile:193`) | closed list: `rtp`, `vpx` staged (`stage-windows-runtime.py:99,120`); `libav`, `videoparsersbad`, `dav1d` not staged | `rtpvp9depay`, `vp9dec` NOT TESTED (factory not probed); `avdec_vp9` absent | `rtpav1depay` NOT TESTED (`rtp` staged); `av1parse`, `dav1ddec`, `avdec_av1` absent |
-| macOS | 1.28.6 default (`install-macos-gstreamer.sh:21`) | closed list: `rtp`, `vpx` staged (`stage-macos-gstreamer.sh:94-99`); `libav`, `videoparsersbad`, `dav1d` not staged | `rtpvp9depay`, `vp9dec` NOT TESTED (factory not probed); `avdec_vp9` absent | `rtpav1depay` NOT TESTED (`rtp` staged); `av1parse`, `dav1ddec`, `avdec_av1` absent |
+| deb | Debian 13.6 / Ubuntu 26.04 packages, no version pin (`.gitlab-ci.yml:279,338`) | `rtp`, `vpx`, `videoparsersbad` via `gstreamer1.0-plugins-good`/`-bad` Depends (`build-deb.sh:69`); `dav1d` within `-bad`, contents not inspected; `rsrtp` and `libav` not declared | all NOT TESTED (factories not probed; artifact not inspected) | all NOT TESTED (factories not probed; artifact not inspected) |
+| rpm | Fedora 44 / openSUSE Leap 16.0 packages, no version pin (`.gitlab-ci.yml:397,505`) | `rtp`, `vpx` via `gstreamer1-plugins-good` from the `vp8enc` Requires (`lightning.spec:35`); `videoparsersbad` from the same `-bad` package as `webrtcbin` (`:32`); `rsrtp` and `libav` not required | all NOT TESTED | all NOT TESTED |
+| Windows | 1.28.5 (`packaging-ci/packaging/windows/Dockerfile:193`) | closed list: `rtp`, `vpx` staged (`stage-windows-runtime.py:99,120`); `rsrtp`, `libav`, `videoparsersbad`, `dav1d` not staged | `rtpvp9depay`, `vp9dec` NOT TESTED (factory not probed); `avdec_vp9` absent | `rtpav1depay`, `av1parse`, `dav1ddec`, `avdec_av1` absent (`rsrtp`, `videoparsersbad`, `dav1d`, `libav` not staged) |
+| macOS | 1.28.6 default (`install-macos-gstreamer.sh:21`) | closed list: `rtp`, `vpx` staged (`stage-macos-gstreamer.sh:94-99`); `rsrtp`, `libav`, `videoparsersbad`, `dav1d` not staged | `rtpvp9depay`, `vp9dec` NOT TESTED (factory not probed); `avdec_vp9` absent | `rtpav1depay`, `av1parse`, `dav1ddec`, `avdec_av1` absent (`rsrtp`, `videoparsersbad`, `dav1d`, `libav` not staged) |
 | Flatpak | KDE 6.11 runtime (`runtime-version` in both manifests); ximagesrc source pinned to gst-plugins-good 1.26.11 (`org.lightning_matrix.Lightning.yaml:40`, `packaging-ci/packaging/flatpak/org.lightning_matrix.Lightning.yaml.in:72`); runtime GStreamer version unverified | runtime-provided, not enumerated | all NOT TESTED | all NOT TESTED |
 
 No package probes a VP9 or AV1 factory: the packaged element probes stop at
@@ -1601,13 +1601,12 @@ re-verified upstream for this record.
   which remains unverified. AppImage, snap, deb and rpm take GStreamer from a
   distro image (Debian 13.6, Ubuntu 26.04, Fedora 44, openSUSE Leap 16.0) and
   pin no GStreamer version in this tree.
-* AV1 providers: `rtp` can register `rtpav1depay`; `videoparsersbad` provides
+* AV1 providers: `rsrtp` provides `rtpav1depay`; `videoparsersbad` provides
   `av1parse`; `dav1d` provides `dav1ddec`; `libav` provides `avdec_av1`. The
-  closed AppImage, snap, Windows and macOS lists do not stage
+  closed AppImage, snap, Windows and macOS lists stage none of `rsrtp`,
   `videoparsersbad`, `dav1d` or `libav`, so those factories are absent from
-  those bundles. `rtp` is staged there, so `rtpav1depay` remains version- and
-  artifact-dependent and NOT TESTED. deb and rpm package sets and the Flatpak
-  runtime are not inspected, so their AV1 factory availability is NOT TESTED.
+  those bundles. deb and rpm package sets and the Flatpak runtime are not
+  inspected, so their AV1 factory availability is NOT TESTED.
 * **Decision: AV1 receive stays disabled.** Enabling it needs a pinned sender
   that encrypts AV1, a receiver factory chain present in the shipped package,
   and a fixture that proves the encrypted frame path. An unencrypted-only
