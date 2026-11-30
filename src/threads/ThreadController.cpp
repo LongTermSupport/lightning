@@ -213,8 +213,10 @@ void ThreadController::setClient(MatrixClient *client)
     m_pendingThreadReads.clear();
     m_client = client;
     m_slashJoinOp = 0;
-    if (std::exchange(m_pendingPollOp, 0) != 0)
-        Q_EMIT pollCreateFinished(false);
+    if (std::exchange(m_pendingPollOp, 0) != 0) {
+        const QString transactionId = std::exchange(m_pendingPollTransactionId, QString());
+        Q_EMIT pollCreateFinished(false, transactionId);
+    }
     refreshRoomThreadUnread();
     m_model.setClient(client);
     m_attachments->setClient(client);
@@ -232,16 +234,25 @@ void ThreadController::setClient(MatrixClient *client)
                 });
         connect(m_client, &MatrixClient::attachmentQueueFinished, this,
                 &ThreadController::onAttachmentQueueFinished);
+        connect(m_client, &MatrixClient::pollCreateQueued, this,
+                [this](quint64 opId, const QString &transactionId) {
+                    if (opId != 0 && opId == m_pendingPollOp)
+                        m_pendingPollTransactionId = transactionId;
+                });
         connect(m_client, &MatrixClient::roomSendFinished, this,
                 [this](quint64 opId, const QString &, bool ok, const QString &) {
                     if (opId == 0 || opId != m_pendingPollOp)
                         return;
                     m_pendingPollOp = 0;
-                    Q_EMIT pollCreateFinished(ok);
+                    Q_EMIT pollCreateFinished(
+                        ok, std::exchange(m_pendingPollTransactionId, QString()));
                 });
         connect(m_client, &MatrixClient::sendsAbandoned, this, [this] {
-            if (std::exchange(m_pendingPollOp, 0) != 0)
-                Q_EMIT pollCreateFinished(false);
+            if (std::exchange(m_pendingPollOp, 0) != 0) {
+                const QString transactionId =
+                    std::exchange(m_pendingPollTransactionId, QString());
+                Q_EMIT pollCreateFinished(false, transactionId);
+            }
         });
         // The room timeline's root summary is the count when the thread
         // model has not loaded the root row.

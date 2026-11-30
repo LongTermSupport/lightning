@@ -1114,7 +1114,7 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+7577"/>
+        <location filename="../src/app/AppController.cpp" line="+7511"/>
         <source>Room invitation</source>
         <translation>Kvietimas į kambarį</translation>
     </message>
@@ -1236,7 +1236,7 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
         <translation>Įeinantis skambutis</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-5800"/>
+        <location filename="../src/app/AppController.cpp" line="-5747"/>
         <source>The sign-out was cancelled because the account changed. Nothing was reset.</source>
         <translation>Atsijungimas atšauktas, nes paskyra pasikeitė. Nieko iš naujo nenustatyta.</translation>
     </message>
@@ -1288,13 +1288,13 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
     <message>
         <location line="+1"/>
         <location line="+44"/>
-        <location line="+4301"/>
-        <location line="+998"/>
+        <location line="+4299"/>
+        <location line="+947"/>
         <source>Not connected</source>
         <translation>Neprisijungęs</translation>
     </message>
     <message>
-        <location line="-5340"/>
+        <location line="-5287"/>
         <source>Connecting…</source>
         <translation>Jungiamasi…</translation>
     </message>
@@ -1355,29 +1355,29 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
     </message>
     <message>
         <location line="+4"/>
-        <location line="+3127"/>
+        <location line="+3125"/>
         <location line="+9"/>
         <source>Lightning could not read the selected file.</source>
         <translation>Lightning nepavyko nuskaityti pasirinkto failo.</translation>
     </message>
     <message>
-        <location line="-3133"/>
+        <location line="-3131"/>
         <source>A room-key import is already in progress.</source>
         <translation>Jau vyksta kambario rakto importavimas.</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+4147"/>
+        <location line="+4094"/>
         <source>Not signed in.</source>
         <translation>Neprisijungęs.</translation>
     </message>
     <message>
-        <location line="-4145"/>
+        <location line="-4092"/>
         <source>Room-key import failed.</source>
         <translation>Nepavyko importuoti kambario rakto.</translation>
     </message>
     <message>
-        <location line="+1615"/>
+        <location line="+1613"/>
         <source>The image is too large — %1×%1 at most.</source>
         <translation>Paveikslėlis per didelis – daugiausia %1×%1.</translation>
     </message>
@@ -1397,23 +1397,23 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
         <translation>Naudokite tikras datas formatu YYYY-MM-DD, kai „Nuo“ nėra vėlesnė už „Iki“.</translation>
     </message>
     <message>
-        <location line="-4918"/>
-        <location line="+2817"/>
+        <location line="-4905"/>
+        <location line="+2806"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-2816"/>
+        <location line="-2805"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>Tai bandomasis pranešimas. Jei jį matote, darbalaukio pranešimai veikia.</translation>
     </message>
     <message>
-        <location line="+433"/>
+        <location line="+428"/>
         <source>New mentions</source>
         <translation>Nauji paminėjimai</translation>
     </message>
     <message>
-        <location line="+564"/>
+        <location line="+558"/>
         <source>Call started</source>
         <translation>Skambutis prasidėjo</translation>
     </message>
@@ -1499,7 +1499,7 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
     </message>
     <message>
         <location line="+8"/>
-        <location line="+1863"/>
+        <location line="+1861"/>
         <location line="+41"/>
         <location line="+201"/>
         <source>This build has no Rust SDK backend.</source>
@@ -1635,7 +1635,7 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
     </message>
     <message>
         <location line="+501"/>
-        <location line="+988"/>
+        <location line="+937"/>
         <location line="+755"/>
         <location line="+15"/>
         <source>Removal did not finish: the account&apos;s data is still in use. Nothing was deleted.</source>
@@ -1727,10 +1727,10 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
     </message>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+433"/>
-        <location filename="../src/app/AppController.cpp" line="-2338"/>
+        <location filename="../src/app/AppController.cpp" line="-2287"/>
         <location line="+25"/>
         <location line="+532"/>
-        <location line="+505"/>
+        <location line="+454"/>
         <source>Lightning can&apos;t read this device&apos;s saved sign-ins right now — the system keyring is locked or unavailable. Unlock it and try again.</source>
         <translation>„Lightning“ šiuo metu negali nuskaityti šio įrenginio įrašytų prisijungimų – sistemos raktų saugykla užrakinta arba nepasiekiama. Atrakinkite ją ir bandykite dar kartą.</translation>
     </message>
@@ -1789,7 +1789,7 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
 <context>
     <name>AppTheme</name>
     <message>
-        <location filename="../qml/AppTheme.qml" line="+639"/>
+        <location filename="../qml/AppTheme.qml" line="+623"/>
         <source>Storm</source>
         <translation>Audra</translation>
     </message>
@@ -5385,7 +5385,7 @@ EXIF orientacija: %4</translation>
 <context>
     <name>CreateCardDialog</name>
     <message>
-        <location filename="../qml/CreateCardDialog.qml" line="+138"/>
+        <location filename="../qml/CreateCardDialog.qml" line="+121"/>
         <source>This could not be sent. Try again.</source>
         <translation>Nepavyko išsiųsti. Bandykite dar kartą.</translation>
     </message>
@@ -5511,27 +5511,7 @@ EXIF orientacija: %4</translation>
 <context>
     <name>CreatePollDialog</name>
     <message>
-        <location filename="../qml/CreatePollDialog.qml" line="+165"/>
-        <source>This date and time does not exist in the selected time zone.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Choose a start between one day ago and five years from now.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Add at least two dates and times.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Each date option must be different.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+104"/>
+        <location filename="../qml/CreatePollDialog.qml" line="+124"/>
         <source>Discard this poll draft?</source>
         <translation>Išmesti šį apklausos juodraštį?</translation>
     </message>
@@ -5556,63 +5536,28 @@ EXIF orientacija: %4</translation>
         <translation>Uždaryti apklausos kūrimą</translation>
     </message>
     <message>
-        <location line="+11"/>
-        <source>Text options</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Text poll answers</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+6"/>
-        <source>Date and time options</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Date and time poll options</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+74"/>
+        <location line="+73"/>
         <source>Question</source>
         <translation>Klausimas</translation>
     </message>
     <message>
         <location line="+6"/>
-        <location line="+366"/>
+        <location line="+210"/>
         <source>Ask a question…</source>
         <translation>Užduoti klausimą…</translation>
     </message>
     <message>
-        <location line="-365"/>
+        <location line="-209"/>
         <source>Poll question</source>
         <translation>Apklausos klausimas</translation>
     </message>
     <message>
         <location line="+5"/>
-        <source>Dates and times</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
         <source>Options</source>
         <translation>Parinktys</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <source>Time zone</source>
-        <translation type="unfinished">Laiko juosta</translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <source>Search time zones</source>
-        <translation type="unfinished">Ieškoti laiko juostų</translation>
-    </message>
-    <message>
-        <location line="+35"/>
+        <location line="+26"/>
         <source>Answer %1</source>
         <translation>Atsakymas %1</translation>
     </message>
@@ -5622,38 +5567,7 @@ EXIF orientacija: %4</translation>
         <translation>Apklausos atsakymas %1</translation>
     </message>
     <message>
-        <location line="+14"/>
-        <source>YYYY-MM-DD</source>
-        <translation type="unfinished">YYYY-MM-DD</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Date option %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+14"/>
-        <location line="+224"/>
-        <source>HH:mm</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="-222"/>
-        <source>Start time for option %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+16"/>
-        <source>Duration for option %1, minutes</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+16"/>
-        <source>Remove date option %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+25"/>
         <source>Remove answer %1</source>
         <translation>Pašalinti atsakymą %1</translation>
     </message>
@@ -5663,65 +5577,29 @@ EXIF orientacija: %4</translation>
         <translation>Pridėkite kitą apklausos atsakymą</translation>
     </message>
     <message>
-        <location line="+15"/>
+        <location line="+12"/>
         <source>Add answer</source>
         <translation>Pridėti atsakymą</translation>
     </message>
     <message>
-        <location line="+51"/>
+        <location line="+38"/>
         <location line="+21"/>
         <source>Hide results until the poll ends</source>
         <translation>Slėpti rezultatus, kol baigsis apklausa</translation>
     </message>
     <message>
         <location line="-12"/>
-        <source>Votes are still visible to everyone&apos;s apps in this room. This is not an anonymous poll.</source>
-        <translation type="unfinished"></translation>
+        <source>Voters see the tallies only after you end the poll.</source>
+        <translation>Balsavimo rezultatus rinkėjai mato tik tada, kai baigiate apklausą.</translation>
     </message>
     <message>
-        <location line="+206"/>
-        <source>0 votes · results hidden until the poll ends</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="-185"/>
+        <location line="+21"/>
         <location line="+11"/>
         <source>Allow choosing multiple answers</source>
         <translation>Leiskite pasirinkti kelis atsakymus</translation>
     </message>
     <message>
-        <location line="+12"/>
-        <location line="+22"/>
-        <source>Close the poll at a set time</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="-13"/>
-        <source>The close time is added to the question, because polls have no close field.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+30"/>
-        <source>Close date YYYY-MM-DD</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Poll close date</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <source>Poll close time</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <source>Enter a close date and time in the future.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+16"/>
+        <location line="+13"/>
         <source>Preview · as sent</source>
         <translation>Peržiūra · kaip išsiųsta</translation>
     </message>
@@ -5731,7 +5609,12 @@ EXIF orientacija: %4</translation>
         <translation>Parinktys rodomos čia, kai jas įvesite.</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+15"/>
+        <source>0 votes · anonymous</source>
+        <translation>0 balsų · anoniminis</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>0 votes</source>
         <translation>0 balsų</translation>
     </message>
@@ -8749,7 +8632,7 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
     </message>
     <message>
         <location line="+4"/>
-        <location filename="../src/models/TimelineModel.cpp" line="+3104"/>
+        <location filename="../src/models/TimelineModel.cpp" line="+2886"/>
         <source>Voice message</source>
         <translation>Balso žinutė</translation>
     </message>
@@ -13492,7 +13375,7 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
 <context>
     <name>MessageComposerBar</name>
     <message>
-        <location filename="../qml/MessageComposerBar.qml" line="+764"/>
+        <location filename="../qml/MessageComposerBar.qml" line="+758"/>
         <location line="+33"/>
         <source>Add link</source>
         <translation>Pridėti nuorodą</translation>
@@ -13883,7 +13766,7 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Įrašykite balso žinutę</translation>
     </message>
     <message>
-        <location line="-3225"/>
+        <location line="-3219"/>
         <source>A recording is already in progress.</source>
         <translation>Jau vyksta įrašymas.</translation>
     </message>
@@ -13903,7 +13786,7 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Balso įrašymas nepasiekiamas.</translation>
     </message>
     <message>
-        <location line="+2942"/>
+        <location line="+2936"/>
         <location line="+1"/>
         <source>More</source>
         <translation>Daugiau</translation>
@@ -14015,7 +13898,7 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
 <context>
     <name>MessageDelegate</name>
     <message>
-        <location filename="../qml/MessageDelegate.qml" line="+1276"/>
+        <location filename="../qml/MessageDelegate.qml" line="+1248"/>
         <source>Today</source>
         <translation>Šiandien</translation>
     </message>
@@ -14063,19 +13946,18 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
     </message>
     <message>
         <location line="+91"/>
-        <location line="+983"/>
+        <location line="+982"/>
         <location line="+1168"/>
-        <location line="+1419"/>
         <source>Reply</source>
         <translation>Atsakyti</translation>
     </message>
     <message>
-        <location line="-3555"/>
+        <location line="-2135"/>
         <source>(original message not loaded)</source>
         <translation>(originali žinutė neįkelta)</translation>
     </message>
     <message numerus="yes">
-        <location line="+130"/>
+        <location line="+129"/>
         <source>%n message(s) deleted</source>
         <comment>collapsed run of redactions</comment>
         <translation>
@@ -14115,8 +13997,8 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Laukiama raktų…</translation>
     </message>
     <message>
-        <location line="-1084"/>
-        <location line="+1093"/>
+        <location line="-1083"/>
+        <location line="+1092"/>
         <source>Retry decryption</source>
         <translation>Bandykite iššifruoti dar kartą</translation>
     </message>
@@ -14126,12 +14008,12 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Apsaugos nustatymai</translation>
     </message>
     <message>
-        <location line="-2041"/>
+        <location line="-2014"/>
         <source>Link</source>
         <translation>Nuoroda</translation>
     </message>
     <message>
-        <location line="+2106"/>
+        <location line="+2079"/>
         <source>Show preview</source>
         <translation>Rodyti peržiūrą</translation>
     </message>
@@ -14173,12 +14055,12 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
     <message>
         <location line="+14"/>
         <location line="+2504"/>
-        <location line="+1287"/>
+        <location line="+1033"/>
         <source>Retry</source>
         <translation>Bandykite dar kartą</translation>
     </message>
     <message>
-        <location line="-3774"/>
+        <location line="-3520"/>
         <location line="+1264"/>
         <source>Cancel</source>
         <translation>Atšaukti</translation>
@@ -14201,41 +14083,36 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
     </message>
     <message>
         <location line="+16"/>
-        <location line="+2603"/>
         <source>React to message</source>
         <translation>Reaguoti į žinutę</translation>
     </message>
     <message>
-        <location line="-2599"/>
-        <location line="+2600"/>
+        <location line="+4"/>
         <source>React</source>
         <translation>Reaguoti</translation>
     </message>
     <message>
-        <location line="-2577"/>
-        <location line="+2590"/>
+        <location line="+23"/>
         <source>Reply to message</source>
         <translation>Atsakyti į žinutę</translation>
     </message>
     <message>
-        <location line="-2544"/>
+        <location line="+46"/>
         <source>Edit message</source>
         <translation>Redaguoti žinutę</translation>
     </message>
     <message>
         <location line="+25"/>
-        <location line="+2532"/>
         <source>More message actions</source>
         <translation>Daugiau žinutės veiksmų</translation>
     </message>
     <message>
-        <location line="-2528"/>
-        <location line="+2529"/>
+        <location line="+4"/>
         <source>More</source>
         <translation>Daugiau</translation>
     </message>
     <message>
-        <location line="-2394"/>
+        <location line="+135"/>
         <source>%1 and %2</source>
         <translation>%1 ir %2</translation>
     </message>
@@ -14385,7 +14262,7 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Redaguoti</translation>
     </message>
     <message>
-        <location line="-3809"/>
+        <location line="-3782"/>
         <source>%1 B</source>
         <translation>%1 B</translation>
     </message>
@@ -14401,46 +14278,45 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
     </message>
     <message>
         <location line="+19"/>
-        <location line="+606"/>
+        <location line="+580"/>
         <source>Sticker</source>
         <translation>Lipdukas</translation>
     </message>
     <message>
-        <location line="-603"/>
+        <location line="-577"/>
         <source>Voice message</source>
         <translation>Balso žinutė</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+600"/>
+        <location line="+574"/>
         <source>Audio</source>
         <translation>Garso įrašas</translation>
     </message>
     <message>
-        <location line="-598"/>
-        <location line="+596"/>
-        <location line="+3872"/>
+        <location line="-572"/>
+        <location line="+570"/>
+        <location line="+3871"/>
         <location line="+405"/>
-        <location line="+772"/>
+        <location line="+518"/>
         <source>GIF</source>
         <translation>GIF</translation>
     </message>
     <message>
-        <location line="-5645"/>
+        <location line="-5364"/>
         <location line="+53"/>
-        <location line="+542"/>
-        <location line="+4474"/>
-        <location line="+201"/>
+        <location line="+516"/>
+        <location line="+4420"/>
         <source>Image</source>
         <translation>Paveikslėlis</translation>
     </message>
     <message>
-        <location line="-5268"/>
+        <location line="-4987"/>
         <source>Attachment</source>
         <translation>Priedas</translation>
     </message>
     <message numerus="yes">
-        <location line="+579"/>
+        <location line="+553"/>
         <source>%n image(s)</source>
         <translation>
             <numerusform>%n paveikslėlis</numerusform>
@@ -14483,7 +14359,7 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>gija</translation>
     </message>
     <message>
-        <location line="+280"/>
+        <location line="+279"/>
         <source>Message deleted</source>
         <translation>Žinutė ištrinta</translation>
     </message>
@@ -14581,7 +14457,7 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Ištrinti</translation>
     </message>
     <message>
-        <location line="-2799"/>
+        <location line="-2798"/>
         <source>Open this thread</source>
         <translation>Atverti šią giją</translation>
     </message>
@@ -14591,7 +14467,7 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Pradinis pranešimas pašalintas</translation>
     </message>
     <message>
-        <location line="+629"/>
+        <location line="+628"/>
         <source>%1 • not sent: you&apos;re no longer in this room</source>
         <translation>%1 • neišsiųsta: jūs nebesate šiame kambaryje</translation>
     </message>
@@ -14857,7 +14733,7 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Peržiūra negalima</translation>
     </message>
     <message>
-        <location line="+617"/>
+        <location line="+363"/>
         <location line="+1049"/>
         <location line="+306"/>
         <source>Download %1</source>
@@ -14993,10 +14869,10 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Vieta dar negauta.</translation>
     </message>
     <message>
-        <location line="-6948"/>
+        <location line="-6667"/>
         <location line="+57"/>
-        <location line="+545"/>
-        <location line="+4673"/>
+        <location line="+519"/>
+        <location line="+4418"/>
         <location line="+1066"/>
         <location line="+93"/>
         <source>Video</source>
@@ -15009,9 +14885,9 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>vaizdo įrašą</translation>
     </message>
     <message>
-        <location line="-6445"/>
-        <location line="+598"/>
-        <location line="+4776"/>
+        <location line="-6164"/>
+        <location line="+572"/>
+        <location line="+4521"/>
         <location line="+1270"/>
         <location line="+2"/>
         <location line="+29"/>
@@ -15123,17 +14999,7 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Šios vietovės nepavyko nuskaityti.</translation>
     </message>
     <message>
-        <location line="+58"/>
-        <source>Your time: %1</source>
-        <translation type="unfinished">Jūsų laikas: %1</translation>
-    </message>
-    <message>
-        <location line="+115"/>
-        <source>Poll</source>
-        <translation type="unfinished">Apklausa</translation>
-    </message>
-    <message>
-        <location line="+41"/>
+        <location line="+129"/>
         <source>Results are revealed when the poll ends</source>
         <translation>Rezultatai skelbiami pasibaigus apklausai</translation>
     </message>
@@ -15142,13 +15008,8 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <source>%1, %2 votes</source>
         <translation>%1, %2 balsų</translation>
     </message>
-    <message>
-        <location line="+69"/>
-        <source>Create event from this time…</source>
-        <translation type="unfinished"></translation>
-    </message>
     <message numerus="yes">
-        <location line="+47"/>
+        <location line="+93"/>
         <source>You can pick up to %n answer(s)</source>
         <comment>poll selection cap</comment>
         <translation>
@@ -15157,29 +15018,8 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
             <numerusform>Galite pasirinkti iki %n atsakymų</numerusform>
         </translation>
     </message>
-    <message>
-        <location line="+16"/>
-        <source>Best times: %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source>Planned close: %1. Your app closes it when it is running; it may close late.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>Copy results</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <location line="+52"/>
-        <source>Who voted</source>
-        <translation type="unfinished"></translation>
-    </message>
     <message numerus="yes">
-        <location line="-41"/>
+        <location line="+13"/>
         <source>Final result • %n vote(s)</source>
         <comment>closed poll tally</comment>
         <translation>
@@ -15320,7 +15160,7 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Senesnė žinutė Nr.%1 (puslapis %2)</translation>
     </message>
     <message>
-        <location line="+1570"/>
+        <location line="+1540"/>
         <source>You joined the room.</source>
         <translation>Jūs prisijungėte prie kambario.</translation>
     </message>
@@ -17554,121 +17394,6 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
     </message>
 </context>
 <context>
-    <name>PollDecision</name>
-    <message>
-        <location filename="../src/models/PollDecision.cpp" line="+85"/>
-        <source>%1 (%2)</source>
-        <translation type="unfinished">%1 (%2)</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>%1, all day</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>%1, %2–%3 (%4)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>%1, %2 – %3 (%4)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source> — closes %1 %2</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message numerus="yes">
-        <location line="+11"/>
-        <source>Results hidden until the poll ends. %n voter(s) have voted.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+2"/>
-        <source>%n vote(s)</source>
-        <translation type="unfinished">
-            <numerusform>%n balsas</numerusform>
-            <numerusform>%n balsai</numerusform>
-            <numerusform>%n balsų</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+3"/>
-        <source>Poll, %1 options, %n voter(s), ended. No votes.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+2"/>
-        <source>Poll, %1 options, %n voter(s), ended. Leading: %2, %3.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+4"/>
-        <source>Poll, %1 options, %n voter(s). No votes yet.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+2"/>
-        <source>Poll, %1 options, %n voter(s). Leading: %2, %3.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source>Results hidden until the poll ends.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message numerus="yes">
-        <location line="+6"/>
-        <source>%1 — %n vote(s) (%2%)</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+5"/>
-        <source>%n voter(s)</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Ended</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Open</source>
-        <translation type="unfinished">Atidaryti</translation>
-    </message>
-</context>
-<context>
     <name>PopupResizeGrip</name>
     <message>
         <location filename="../qml/PopupResizeGrip.qml" line="+32"/>
@@ -18593,7 +18318,7 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>komandos</translation>
     </message>
     <message>
-        <location filename="../src/models/QuickSwitcherModel.cpp" line="+224"/>
+        <location filename="../src/models/QuickSwitcherModel.cpp" line="+211"/>
         <source>Invitation</source>
         <translation>Kvietimas</translation>
     </message>
@@ -22409,12 +22134,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <location line="+7"/>
         <location line="+10"/>
         <location line="+50"/>
-        <location line="+2870"/>
+        <location line="+2833"/>
         <source>Lightning could not completely reset the local session for this account. Check the application logs and filesystem permissions, then try again.</source>
         <translation>„Lightning“ nepavyko visiškai iš naujo nustatyti šios paskyros vietinio seanso. Patikrinkite programų žurnalus ir failų sistemos leidimus, tada bandykite dar kartą.</translation>
     </message>
     <message>
-        <location line="-2884"/>
+        <location line="-2847"/>
         <source>Local Lightning session rebuilt. The previous encryption store was moved aside, not deleted, and is still in this account&apos;s data directory. You can sign in again.</source>
         <translation>Vietinis Lightning seansas atkurtas. Ankstesnė šifravimo saugykla buvo perkelta, neištrinta ir vis dar yra šios paskyros duomenų kataloge. Galite prisijungti dar kartą.</translation>
     </message>
@@ -22427,7 +22152,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <location line="+191"/>
         <location line="+57"/>
         <location line="+142"/>
-        <location line="+4848"/>
+        <location line="+4811"/>
         <location line="+69"/>
         <location line="+13"/>
         <location line="+47"/>
@@ -22436,22 +22161,22 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>Neprisijungęs.</translation>
     </message>
     <message>
-        <location line="-5204"/>
+        <location line="-5167"/>
         <location line="+57"/>
         <location line="+142"/>
-        <location line="+5011"/>
+        <location line="+4974"/>
         <source>Unknown room: %1</source>
         <translation>Nežinomas kambarys: %1</translation>
     </message>
     <message>
-        <location line="-5206"/>
+        <location line="-5169"/>
         <location line="+57"/>
         <location line="+142"/>
         <source>Cannot send to encrypted rooms yet: Rust SDK encrypted send is not verified.</source>
         <translation>Dar negalima siųsti į užšifruotus kambarius: Rust SDK šifruotas siuntimas nepatvirtintas.</translation>
     </message>
     <message>
-        <location line="+854"/>
+        <location line="+817"/>
         <location line="+2726"/>
         <location line="+72"/>
         <source>The sticker could not be sent.</source>
@@ -22550,7 +22275,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>Nepavyko atlikti apklausos veiksmo.</translation>
     </message>
     <message>
-        <location line="-6730"/>
+        <location line="-6693"/>
         <source>This account&apos;s data is still in use by a background session. Wait a moment and try again.</source>
         <translation>Šios paskyros duomenis vis dar naudoja fonu veikiantis seansas. Palaukite akimirką ir bandykite dar kartą.</translation>
     </message>
@@ -22580,7 +22305,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>Įveskite slaptažodį.</translation>
     </message>
     <message>
-        <location line="+5859"/>
+        <location line="+5822"/>
         <source>Message could not be sent. You can retry from the message&apos;s Retry action.</source>
         <translation>Nepavyko išsiųsti žinutės. Galite bandyti dar kartą naudodami žinutės veiksmą Bandyti iš naujo.</translation>
     </message>
@@ -34930,12 +34655,12 @@ Siūloma auditorija
         <location line="+1"/>
         <location line="+12"/>
         <location line="+252"/>
-        <location line="+269"/>
+        <location line="+262"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-533"/>
+        <location line="-526"/>
         <source>Storm looks good now</source>
         <translation>Audra dabar atrodo gerai</translation>
     </message>
@@ -34988,19 +34713,19 @@ Siūloma auditorija
     </message>
     <message>
         <location line="+1"/>
-        <location line="+1123"/>
+        <location line="+1116"/>
         <source>Creative Studio</source>
         <translation>Kūrybinė studija</translation>
     </message>
     <message>
-        <location line="-1116"/>
-        <location line="+588"/>
+        <location line="-1109"/>
+        <location line="+581"/>
         <location line="+382"/>
         <source>Sam</source>
         <translation>Semas</translation>
     </message>
     <message>
-        <location line="-970"/>
+        <location line="-963"/>
         <source>Robin</source>
         <translation>Robinas</translation>
     </message>
@@ -35020,7 +34745,7 @@ Siūloma auditorija
         <translation>Mėgstamiausi</translation>
     </message>
     <message>
-        <location line="+268"/>
+        <location line="+261"/>
         <source>Call in progress</source>
         <translation>Vyksta skambutis</translation>
     </message>
@@ -35468,7 +35193,7 @@ Siūloma auditorija
 <context>
     <name>ThreadController</name>
     <message>
-        <location filename="../src/threads/ThreadController.cpp" line="+782"/>
+        <location filename="../src/threads/ThreadController.cpp" line="+771"/>
         <location line="+13"/>
         <source>Attachments are not supported on this backend.</source>
         <translation>Ši posistemė nepalaiko priedų.</translation>
@@ -35515,13 +35240,13 @@ Siūloma auditorija
 <context>
     <name>ThreadPanel</name>
     <message>
-        <location filename="../qml/ThreadPanel.qml" line="+453"/>
+        <location filename="../qml/ThreadPanel.qml" line="+446"/>
         <location line="+48"/>
         <source>Mark this thread read</source>
         <translation>Pažymėti šią giją kaip perskaitytą</translation>
     </message>
     <message>
-        <location line="+1420"/>
+        <location line="+1412"/>
         <source>Jump to the newest reply</source>
         <translation>Pereiti prie naujausio atsakymo</translation>
     </message>
@@ -35535,7 +35260,7 @@ Siūloma auditorija
         </translation>
     </message>
     <message>
-        <location line="-1882"/>
+        <location line="-1867"/>
         <source>This room has been replaced.</source>
         <translation>Šis kambarys buvo pakeistas.</translation>
     </message>
@@ -35545,7 +35270,7 @@ Siūloma auditorija
         <translation>Neturite leidimo rašyti šiame kambaryje.</translation>
     </message>
     <message>
-        <location line="+167"/>
+        <location line="+160"/>
         <source>Yesterday</source>
         <translation>vakar</translation>
     </message>
@@ -35815,7 +35540,7 @@ Siūloma auditorija
         <translation>Dar nėra atsakymų. Pradėkite pokalbį žemiau.</translation>
     </message>
     <message>
-        <location line="+608"/>
+        <location line="+600"/>
         <source>Loading older replies…</source>
         <translation>Įkeliami senesni atsakymai…</translation>
     </message>
@@ -36166,7 +35891,7 @@ Siūloma auditorija
 <context>
     <name>TimelineModel</name>
     <message>
-        <location filename="../src/models/TimelineModel.cpp" line="-1743"/>
+        <location filename="../src/models/TimelineModel.cpp" line="-1710"/>
         <source>%1 changed their display name from “%2” to “%3” and changed their avatar.</source>
         <translation>%1 pakeitė rodomą pavadinimą iš „%2“ į „%3“ ir pakeitė savo avatarą.</translation>
     </message>
@@ -36216,7 +35941,7 @@ Siūloma auditorija
         <translation>%1 pradėjo skambutį.</translation>
     </message>
     <message>
-        <location line="+1395"/>
+        <location line="+1362"/>
         <source>%1 is typing…</source>
         <translation>%1 rašo…</translation>
     </message>
@@ -36255,12 +35980,12 @@ Siūloma auditorija
     <message>
         <location filename="../qml/SpaceLobby.qml" line="-520"/>
         <location filename="../qml/TimelinePane.qml" line="+294"/>
-        <location line="+5444"/>
+        <location line="+5426"/>
         <source>Space</source>
         <translation>Erdvė</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-5443"/>
+        <location filename="../qml/TimelinePane.qml" line="-5425"/>
         <source>Home</source>
         <translation>Pradžia</translation>
     </message>
@@ -36362,12 +36087,12 @@ Siūloma auditorija
     <message>
         <location line="+16"/>
         <location line="+2"/>
-        <location line="+3887"/>
+        <location line="+3869"/>
         <source>Room information</source>
         <translation>Informacija apie kambarį</translation>
     </message>
     <message>
-        <location line="-3876"/>
+        <location line="-3858"/>
         <location line="+1"/>
         <source>More room actions</source>
         <translation>Daugiau kambario veiksmų</translation>
@@ -36583,7 +36308,7 @@ Siūloma auditorija
         <translation>Paieškos užbaigti nepavyko.</translation>
     </message>
     <message>
-        <location line="+2783"/>
+        <location line="+2765"/>
         <location line="+27"/>
         <location line="+466"/>
         <source>Loading older messages…</source>
@@ -36978,8 +36703,8 @@ Siūloma auditorija
     </message>
     <message>
         <location line="+299"/>
-        <location filename="../qml/TimelinePane.qml" line="-6751"/>
-        <location line="+6928"/>
+        <location filename="../qml/TimelinePane.qml" line="-6733"/>
+        <location line="+6910"/>
         <source>Room</source>
         <translation>Kambarys</translation>
     </message>
@@ -37049,13 +36774,13 @@ Siūloma auditorija
         <translation>Atšaukti</translation>
     </message>
     <message>
-        <location line="-6043"/>
+        <location line="-6025"/>
         <location line="+65"/>
         <source>View profile</source>
         <translation>Peržiūrėti profilį</translation>
     </message>
     <message>
-        <location line="+5263"/>
+        <location line="+5245"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
         <translation>Paveikslėliai (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
     </message>
@@ -37132,7 +36857,7 @@ Siūloma auditorija
         <translation>Numeskite failus, kuriuos norite pridėti</translation>
     </message>
     <message>
-        <location line="-5491"/>
+        <location line="-5473"/>
         <source>Join space</source>
         <translation>Prisijungti prie erdvės</translation>
     </message>
@@ -37168,7 +36893,7 @@ Siūloma auditorija
 <context>
     <name>TrayIcon</name>
     <message>
-        <location filename="../src/app/TrayIcon.cpp" line="+256"/>
+        <location filename="../src/app/TrayIcon.cpp" line="+214"/>
         <location line="+18"/>
         <source>Show Lightning</source>
         <translation>Rodyti „Lightning“</translation>

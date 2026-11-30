@@ -61,6 +61,14 @@ public:
                        int maxSelections) override;
     QVariantMap pollVoters(const QString &roomId, const QString &threadRootId,
                            const QString &pollStartEventId) override;
+    PollCloseState pollCloseState(const QString &roomId,
+                                  const QString &threadRootId,
+                                  const QString &pollStartEventId) override;
+    // Stands in for the room/thread state when the timeline is not open.
+    void setPollCloseStateForTest(const QString &roomId,
+                                  const QString &threadRootId,
+                                  const QString &pollStartEventId,
+                                  PollCloseState state);
     void setPollVotersForTest(const QString &roomId, const QString &threadRootId,
                               const QString &pollStartEventId,
                               const QVariantMap &voters);
@@ -433,6 +441,7 @@ private:
     };
     QList<PendingPollEnd> m_pendingPollEnds;
     QHash<QString, QVariantMap> m_pollVotersForTest;
+    QHash<QString, PollCloseState> m_pollCloseStatesForTest;
     QString m_lastPollThreadRoot;
     QString m_lastThreadSendBody;
     QString m_lastThreadSendReplyTo;

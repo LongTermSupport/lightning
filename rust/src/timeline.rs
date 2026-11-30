@@ -1666,6 +1666,7 @@ impl TimelineRegistry {
     ) -> Result<(), String> {
         self.send_content_to_timeline(
             runtime, client, room_id, thread_root_id, content, failure_category, 0,
+            false,
         )
     }
 
@@ -1681,6 +1682,7 @@ impl TimelineRegistry {
         content: AnyMessageLikeEventContent,
         failure_category: &'static str,
         op_id: u64,
+        report_transaction: bool,
     ) -> Result<(), String> {
         if thread_root_id.trim().is_empty() {
             let Some((timeline, room_gen, lifecycle)) = self.timeline_for(&room_id)
@@ -1690,11 +1692,26 @@ impl TimelineRegistry {
             let registry = Arc::clone(self);
             let events = Arc::clone(&self.events);
             let lane = send_lane_key(&room_id, "");
+            let event_type = content.event_type().to_string();
+            let wants_transaction = report_transaction && op_id != 0;
             self.spawn_ordered(runtime, lane, async move {
+                let watcher = if wants_transaction {
+                    bounded(watch_room_send(&client, &room_id)).await.flatten()
+                } else {
+                    None
+                };
                 unwedge_send_queue(&timeline);
                 let queued = timeline.send(content).await.is_ok();
+                let transaction_id = if queued && wants_transaction {
+                    wait_for_local_echo_txn(watcher, &event_type, None).await
+                } else {
+                    String::new()
+                };
                 if op_id != 0 {
-                    registry.report_queued(&room_id, op_id, queued, failure_category, lifecycle);
+                    registry.report_queued(
+                        &room_id, op_id, queued, failure_category, lifecycle,
+                        &transaction_id,
+                    );
                 } else if !queued && registry.is_current(room_gen, lifecycle) {
                     enqueue(
                         &events,
@@ -1717,10 +1734,13 @@ impl TimelineRegistry {
         let registry = Arc::clone(self);
         let open_thread = self.thread_timeline_for(&room_id, &thread_root_id);
         let lane = send_lane_key(&room_id, &thread_root_id);
+        let event_type = content.event_type().to_string();
+        let wants_transaction = report_transaction && op_id != 0;
         self.spawn_ordered(runtime, lane, async move {
             let watcher = bounded(watch_thread_send(&client, &room_id))
                 .await
                 .flatten();
+            let txn_watcher = watcher.clone();
             let sent = if let Some((timeline, _gen, _lc)) = open_thread {
                 unwedge_send_queue(&timeline);
                 timeline.send(content).await.is_ok()
@@ -1743,8 +1763,19 @@ impl TimelineRegistry {
                     client.clone(), &room_id, &thread_root_id, watcher, lifecycle,
                 );
             }
+            let transaction_id = if sent && wants_transaction {
+                wait_for_local_echo_txn(
+                    txn_watcher, &event_type, Some(thread_root_id.as_str()),
+                )
+                .await
+            } else {
+                String::new()
+            };
             if op_id != 0 {
-                registry.report_queued(&room_id, op_id, sent, failure_category, lifecycle);
+                registry.report_queued(
+                    &room_id, op_id, sent, failure_category, lifecycle,
+                    &transaction_id,
+                );
             } else if !sent && registry.thread_current(thread_gen, lifecycle) {
                 enqueue(
                     &events,
@@ -1777,7 +1808,7 @@ impl TimelineRegistry {
         );
         self.send_content_to_timeline(
             runtime, client, room_id, thread_root_id, content,
-            "poll_response_rejected", 0,
+            "poll_response_rejected", 0, false,
         )
     }
 
@@ -1796,7 +1827,7 @@ impl TimelineRegistry {
         );
         self.send_content_to_timeline(
             runtime, client, room_id, thread_root_id, content,
-            "poll_end_rejected", 0,
+            "poll_end_rejected", 0, false,
         )
     }
 
@@ -1831,12 +1862,23 @@ impl TimelineRegistry {
         let thread_root_id = thread_root_id.clone();
         let poll_id = poll_start_event_id.clone();
         let txn = transaction_id;
+        let check_client = client.clone();
+        let check_room = room_id.clone();
+        let check_thread = thread_root_id.clone();
+        let check_poll = poll_id.clone();
         self.spawn_ordered(runtime, lane, async move {
-            let ok = room
-                .send(content)
-                .with_transaction_id(txn.as_str().into())
-                .await
-                .is_ok();
+            let closed = poll_start_state(
+                &check_client, &check_room, &check_thread, &check_poll,
+            )
+            .await;
+            let ok = if closed == Some(true) {
+                true
+            } else {
+                room.send(content)
+                    .with_transaction_id(txn.as_str().into())
+                    .await
+                    .is_ok()
+            };
             enqueue(
                 &events,
                 json!({
@@ -1846,10 +1888,76 @@ impl TimelineRegistry {
                     "thread_root_id": thread_root_id,
                     "event_id": poll_id,
                     "ok": ok,
+                    "sent": closed != Some(true),
                 }),
             );
         });
         Ok(())
+    }
+
+    /// Whether the poll start is ended or redacted in its real room/thread
+    /// target, or absent from the requested thread.
+    pub fn poll_close_state(
+        &self,
+        runtime: &tokio::runtime::Runtime,
+        client: Client,
+        room_id: &str,
+        thread_root_id: &str,
+        poll_id: &str,
+    ) -> Result<String, String> {
+        let timeline = if thread_root_id.is_empty() {
+            self.active
+                .lock()
+                .map_err(|_| "timeline lock".to_owned())?
+                .as_ref()
+                .filter(|active| active.room_id == room_id)
+                .and_then(|active| active.timeline.clone())
+        } else {
+            self.active_thread
+                .lock()
+                .map_err(|_| "thread lock".to_owned())?
+                .as_ref()
+                .filter(|thread| {
+                    thread.room_id == room_id
+                        && thread.root_event_id == thread_root_id
+                })
+                .and_then(|thread| thread.timeline.clone())
+        };
+        if let Some(timeline) = timeline {
+            let found = runtime.block_on(async {
+                for item in timeline.items().await.iter() {
+                    let Some(event) = item.as_event() else { continue };
+                    if event.event_id().map(|id| id.as_str()) != Some(poll_id) {
+                        continue;
+                    }
+                    if event.original_json().is_some_and(is_redacted) {
+                        return Some(true);
+                    }
+                    if let TimelineItemContent::MsgLike(msg_like) = event.content() {
+                        if let MsgLikeKind::Poll(state) = &msg_like.kind {
+                            return Some(state.results().end_time.is_some());
+                        }
+                    }
+                    if let Ok(tallies) = self.stable_poll_tallies.lock() {
+                        if let Some(tally) = tallies.get(poll_id) {
+                            return Some(tally.ended);
+                        }
+                    }
+                    return Some(false);
+                }
+                None
+            });
+            if let Some(closed) = found {
+                return Ok(if closed { "closed" } else { "open" }.to_owned());
+            }
+        }
+        match runtime.block_on(poll_start_state(
+            &client, room_id, thread_root_id, poll_id,
+        )) {
+            Some(true) => Ok("closed".to_owned()),
+            Some(false) => Ok("open".to_owned()),
+            None => Ok("unknown".to_owned()),
+        }
     }
 
     pub fn send_poll_start(
@@ -1873,7 +1981,7 @@ impl TimelineRegistry {
             AnyMessageLikeEventContent::UnstablePollStart(
                 UnstablePollStartEventContent::New(content),
             ),
-            "poll_create_rejected", op_id,
+            "poll_create_rejected", op_id, true,
         )
     }
 
@@ -2746,6 +2854,7 @@ impl TimelineRegistry {
         queued: bool,
         failure_category: &str,
         lifecycle: u64,
+        transaction_id: &str,
     ) {
         if !self.lifecycle_current(lifecycle) {
             return;
@@ -2756,6 +2865,7 @@ impl TimelineRegistry {
                 "type": "acked_send_result", "lifecycle": lifecycle,
                 "op_id": op_id, "room_id": room_id, "ok": queued,
                 "category": if queued { "" } else { failure_category },
+                "transaction_id": transaction_id,
             }),
         );
     }
@@ -4707,7 +4817,51 @@ async fn watch_thread_send(
     room.send_queue().subscribe().await.ok().map(|(_, updates)| updates)
 }
 
+async fn watch_room_send(
+    client: &Client,
+    room_id: &str,
+) -> Option<tokio::sync::broadcast::Receiver<RoomSendQueueUpdate>> {
+    watch_thread_send(client, room_id).await
+}
+
 const THREAD_SEND_WATCH_SECS: u64 = 600;
+const LOCAL_ECHO_WATCH_SECS: u64 = 5;
+
+/// The SDK transaction id of the local echo this send just queued, so the
+/// schedule can be tied to that exact submission.
+async fn wait_for_local_echo_txn(
+    updates: Option<tokio::sync::broadcast::Receiver<RoomSendQueueUpdate>>,
+    event_type: &str,
+    thread_root: Option<&str>,
+) -> String {
+    use matrix_sdk::send_queue::LocalEchoContent;
+    use tokio::sync::broadcast::error::RecvError;
+    let Some(mut updates) = updates else { return String::new() };
+    let deadline = tokio::time::Instant::now()
+        + std::time::Duration::from_secs(LOCAL_ECHO_WATCH_SECS);
+    loop {
+        let update = match tokio::time::timeout_at(deadline, updates.recv()).await {
+            Ok(Ok(update)) => update,
+            Ok(Err(RecvError::Lagged(_))) => continue,
+            Ok(Err(RecvError::Closed)) | Err(_) => return String::new(),
+        };
+        let RoomSendQueueUpdate::NewLocalEvent(echo) = update else { continue };
+        let LocalEchoContent::Event { serialized_event, .. } = echo.content else {
+            continue;
+        };
+        let (raw, queued_type) = serialized_event.into_raw();
+        if queued_type != event_type {
+            continue;
+        }
+        let Ok(content) = serde_json::from_str::<serde_json::Value>(raw.json().get()) else {
+            continue;
+        };
+        if thread_root_of_content(&content) != thread_root {
+            continue;
+        }
+        return echo.transaction_id.to_string();
+    }
+}
 
 async fn wait_for_thread_send(
     mut updates: tokio::sync::broadcast::Receiver<RoomSendQueueUpdate>,
@@ -4749,6 +4903,41 @@ async fn wait_for_thread_send(
             _ => {}
         }
     }
+}
+
+/// Whether the poll start is already ended or redacted in the room, and
+/// whether it lives in the requested thread. `None` when the server could not
+/// be asked.
+async fn poll_start_state(
+    client: &Client,
+    room_id: &str,
+    thread_root_id: &str,
+    poll_id: &str,
+) -> Option<bool> {
+    let room = client.get_room(&RoomId::parse(room_id).ok()?)?;
+    let id = EventId::parse(poll_id).ok()?;
+    let (start, relations) = room
+        .load_or_fetch_event_with_relations(
+            &id,
+            Some(vec![
+                matrix_sdk::ruma::events::relation::RelationType::Reference,
+            ]),
+            None,
+        )
+        .await
+        .ok()?;
+    if is_redacted(start.raw()) {
+        return Some(true);
+    }
+    let wanted_thread = (!thread_root_id.is_empty()).then(|| thread_root_id.to_owned());
+    if raw_thread_root(start.raw()) != wanted_thread {
+        return Some(true);
+    }
+    Some(relations.iter().any(|relation| {
+        crate::stablepoll::relation_target(relation.raw()).as_deref() == Some(poll_id)
+            && crate::stablepoll::relating(relation.raw())
+                .is_some_and(|relating| relating.selections.is_none())
+    }))
 }
 
 async fn build_transient_thread_timeline(
@@ -11047,8 +11236,107 @@ mod poll_queue_tests {
         assert_eq!(acked[0]["op_id"], 7);
         assert_eq!(acked[0]["ok"], true);
         assert_eq!(acked[0]["room_id"], ROOM);
+        assert!(
+            acked[0]["transaction_id"].as_str().is_some_and(|t| !t.is_empty()),
+            "the poll create did not report the SDK transaction id: {}",
+            acked[0],
+        );
         assert!(of_type(&events, "timeline_send_failed").is_empty());
         registry.shutdown(&runtime);
+    }
+
+    #[test]
+    fn a_poll_close_state_is_read_from_the_room_without_an_open_timeline() {
+        use matrix_sdk::deserialized_responses::TimelineEvent;
+        use matrix_sdk::ruma::serde::Raw;
+        use matrix_sdk::test_utils::mocks::RoomRelationsResponseTemplate;
+
+        fn start(redacted: bool) -> Value {
+            let mut event = json!({
+                "type": "org.matrix.msc3381.poll.start",
+                "event_id": "$poll:localhost",
+                "room_id": ROOM,
+                "sender": "@alice:localhost",
+                "origin_server_ts": 1000,
+                "content": {
+                    "org.matrix.msc3381.poll.start": {
+                        "question": {"m.text": [{"body": "Lunch?"}]},
+                        "kind": "org.matrix.msc3381.poll.disclosed",
+                        "max_selections": 1,
+                        "answers": [{"id": "a", "m.text": [{"body": "Pizza"}]}],
+                    },
+                },
+            });
+            if redacted {
+                event["unsigned"] = json!({
+                    "redacted_because": {"type": "m.room.redaction", "content": {}},
+                });
+            }
+            event
+        }
+        fn end() -> Value {
+            json!({
+                "type": "org.matrix.msc3381.poll.end",
+                "event_id": "$end:localhost",
+                "room_id": ROOM,
+                "sender": "@alice:localhost",
+                "origin_server_ts": 2000,
+                "content": {
+                    "m.relates_to": {
+                        "rel_type": "m.reference",
+                        "event_id": "$poll:localhost",
+                    },
+                },
+            })
+        }
+        fn state_for(runtime: &tokio::runtime::Runtime, redacted: bool,
+                     ended: bool) -> String {
+            let (_server, registry, client) = runtime.block_on(async {
+                let server = MatrixMockServer::new().await;
+                let client = server.client_builder().build().await;
+                client.event_cache().subscribe().unwrap();
+                let _room = server
+                    .sync_joined_room(&client, room_id!("!poll:localhost"))
+                    .await;
+                let raw = Raw::from_json_string(start(redacted).to_string()).unwrap();
+                server
+                    .mock_room_event()
+                    .match_event_id()
+                    .ok(TimelineEvent::from_plaintext(raw))
+                    .mount()
+                    .await;
+                let relations = if ended {
+                    vec![Raw::from_json_string(end().to_string()).unwrap()]
+                } else {
+                    Vec::new()
+                };
+                server
+                    .mock_room_relations()
+                    .match_target_event(
+                        matrix_sdk::ruma::EventId::parse("$poll:localhost").unwrap(),
+                    )
+                    .ok(RoomRelationsResponseTemplate::default().events(relations))
+                    .mount()
+                    .await;
+                let events = Arc::new(Mutex::new(VecDeque::new()));
+                let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+                (server, registry, client)
+            });
+            let state = registry
+                .poll_close_state(runtime, client, ROOM, "", "$poll:localhost")
+                .expect("close state");
+            registry.shutdown(runtime);
+            state
+        }
+
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        assert_eq!(state_for(&runtime, false, true), "closed");
+        assert_eq!(state_for(&runtime, true, false), "closed");
+        assert_eq!(state_for(&runtime, false, false), "open");
     }
 
     #[test]

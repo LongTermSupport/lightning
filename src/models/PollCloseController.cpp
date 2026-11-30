@@ -99,6 +99,7 @@ void PollCloseController::setActiveUser(const QString &userId)
     m_userId = userId;
     ++m_generation;
     m_pending.clear();
+    m_seenEchoes.clear();
     m_dispatchOps.clear();
     reload();
 }
@@ -203,6 +204,39 @@ QString PollCloseController::beginPending(const QString &roomId,
     if (m_pending.size() > 20)
         m_pending.removeFirst();
     return token;
+}
+
+void PollCloseController::bindPending(const QString &token,
+                                      const QString &transactionId)
+{
+    if (token.isEmpty() || transactionId.isEmpty())
+        return;
+    for (int i = 0; i < m_pending.size(); ++i) {
+        Pending &p = m_pending[i];
+        if (p.token != token)
+            continue;
+        if (!p.transactionId.isEmpty() && p.transactionId != transactionId)
+            return;
+        p.transactionId = transactionId;
+        for (int j = 0; j < m_seenEchoes.size(); ++j) {
+            const SeenEcho seen = m_seenEchoes.at(j);
+            if (seen.transactionId != transactionId || seen.roomId != p.roomId
+                || seen.threadRootId != p.threadRootId
+                || seen.question != p.question
+                || (!p.userId.isEmpty() && seen.sender != p.userId))
+                continue;
+            if (!seen.eventId.isEmpty()) {
+                const QString roomId = p.roomId;
+                m_seenEchoes.removeAt(j);
+                claimPending(i, roomId, seen.eventId);
+                return;
+            }
+            p.sawEcho = true;
+            m_seenEchoes.removeAt(j);
+            return;
+        }
+        return;
+    }
 }
 
 void PollCloseController::schedulePending(const QString &roomId,
@@ -333,14 +367,8 @@ void PollCloseController::checkDue()
             changedEntries = true;
             continue;
         }
-        bool done = false;
-        for (const TimelineEvent &event : m_client->timeline(e.roomId)) {
-            if (event.eventId != e.eventId)
-                continue;
-            done = event.pollEnded || event.redacted;
-            break;
-        }
-        if (done) {
+        if (m_client->pollCloseState(e.roomId, e.threadRootId, e.eventId)
+            == MatrixClient::PollCloseState::Closed) {
             m_entries.removeAt(i);
             changedEntries = true;
             continue;
@@ -372,38 +400,125 @@ void PollCloseController::checkDue()
     arm();
 }
 
+bool PollCloseController::pendingMatches(const Pending &pending,
+                                          const QString &roomId,
+                                          const TimelineEvent &event) const
+{
+    return pending.roomId == roomId
+        && pending.threadRootId == event.threadRootId
+        && (pending.userId.isEmpty() || pending.userId == event.sender);
+}
+
+void PollCloseController::claimPending(int index, const QString &roomId,
+                                       const QString &eventId)
+{
+    const Pending pending = m_pending.takeAt(index);
+    if (!pending.transactionId.isEmpty()) {
+        for (int i = m_seenEchoes.size() - 1; i >= 0; --i)
+            if (m_seenEchoes.at(i).transactionId == pending.transactionId)
+                m_seenEchoes.removeAt(i);
+    }
+    schedule(roomId, pending.threadRootId, eventId, pending.closeAtMs,
+             pending.token);
+}
+
 void PollCloseController::observe(const QString &roomId, const TimelineEvent &event)
 {
     if (event.type != TimelineEvent::Poll)
         return;
-    const bool own = m_client && event.sender == m_client->currentUserId();
+    const bool own = m_client && !m_client->currentUserId().isEmpty()
+        && event.sender == m_client->currentUserId();
     if (own && event.status == TimelineEvent::Sending
         && event.eventId.isEmpty()) {
-        for (int i = 0; i < m_pending.size(); ++i) {
-            Pending &p = m_pending[i];
-            if (p.sawEcho || p.roomId != roomId
-                || p.question != event.pollQuestion
-                || (!p.threadRootId.isEmpty()
-                    && p.threadRootId != event.threadRootId)
-                || (!p.userId.isEmpty() && p.userId != event.sender))
-                continue;
-            p.sawEcho = true;
-            p.transactionId = event.transactionId;
+        const QString transactionId = event.transactionId;
+        if (!transactionId.isEmpty()) {
+            for (int i = 0; i < m_pending.size(); ++i) {
+                Pending &p = m_pending[i];
+                if (p.transactionId == transactionId
+                    && pendingMatches(p, roomId, event)
+                    && p.question == event.pollQuestion) {
+                    p.sawEcho = true;
+                    return;
+                }
+            }
+            m_seenEchoes.append({transactionId, roomId, event.threadRootId,
+                                 event.pollQuestion, event.sender, QString()});
+            if (m_seenEchoes.size() > 20)
+                m_seenEchoes.removeFirst();
+            int unbound = 0;
+            int firstUnsaw = -1;
+            for (int i = 0; i < m_pending.size(); ++i) {
+                const Pending &p = m_pending.at(i);
+                if (!p.transactionId.isEmpty() || !pendingMatches(p, roomId, event)
+                    || p.question != event.pollQuestion)
+                    continue;
+                ++unbound;
+                if (firstUnsaw < 0 && !p.sawEcho)
+                    firstUnsaw = i;
+            }
+            if (unbound == 1 && firstUnsaw >= 0) {
+                m_pending[firstUnsaw].transactionId = transactionId;
+                m_pending[firstUnsaw].sawEcho = true;
+            } else if (firstUnsaw >= 0) {
+                m_pending[firstUnsaw].sawEcho = true;
+            }
             return;
         }
+        int matches = 0;
+        int only = -1;
+        for (int i = 0; i < m_pending.size(); ++i) {
+            const Pending &p = m_pending.at(i);
+            if (!p.transactionId.isEmpty() || !pendingMatches(p, roomId, event)
+                || p.question != event.pollQuestion)
+                continue;
+            ++matches;
+            only = i;
+        }
+        if (matches == 1)
+            m_pending[only].sawEcho = true;
+        return;
     }
     if (own && event.eventId.startsWith(QLatin1Char('$'))) {
         for (int i = 0; i < m_pending.size(); ++i) {
-            const Pending p = m_pending.at(i);
-            const bool sameTxn = !p.transactionId.isEmpty()
-                && p.transactionId == event.transactionId;
-            const bool fallback = p.sawEcho && p.transactionId.isEmpty()
-                && p.roomId == roomId && p.question == event.pollQuestion;
-            if (!sameTxn && !fallback)
-                continue;
-            m_pending.removeAt(i);
-            schedule(roomId, p.threadRootId, event.eventId, p.closeAtMs, p.token);
-            return;
+            const Pending &p = m_pending.at(i);
+            if (!p.transactionId.isEmpty()
+                && p.transactionId == event.transactionId
+                && pendingMatches(p, roomId, event)
+                && p.question == event.pollQuestion) {
+                claimPending(i, roomId, event.eventId);
+                return;
+            }
+        }
+        if (!event.transactionId.isEmpty()) {
+            m_seenEchoes.append({event.transactionId, roomId, event.threadRootId,
+                                 event.pollQuestion, event.sender, event.eventId});
+            if (m_seenEchoes.size() > 20)
+                m_seenEchoes.removeFirst();
+        }
+        for (int i = 0; i < m_pending.size(); ++i) {
+            const Pending &p = m_pending.at(i);
+            if (p.transactionId.isEmpty() && p.sawEcho
+                && pendingMatches(p, roomId, event)
+                && p.question == event.pollQuestion) {
+                claimPending(i, roomId, event.eventId);
+                return;
+            }
+        }
+        if (event.transactionId.isEmpty()) {
+            int matches = 0;
+            int only = -1;
+            for (int i = 0; i < m_pending.size(); ++i) {
+                const Pending &p = m_pending.at(i);
+                if (!p.transactionId.isEmpty() || !pendingMatches(p, roomId, event)
+                    || p.question != event.pollQuestion)
+                    continue;
+                ++matches;
+                only = i;
+            }
+            if (matches == 1) {
+                claimPending(only, roomId, event.eventId);
+                return;
+            }
         }
     }
     if (!event.eventId.startsWith(QLatin1Char('$')))

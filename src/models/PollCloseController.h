@@ -32,6 +32,10 @@ public:
     Q_INVOKABLE QString beginPending(const QString &roomId,
                                      const QString &threadRootId,
                                      const QString &question, qint64 closeAtMs);
+    // Ties the pending intent to the SDK transaction (or the confirmed event
+    // identity) the create operation reported.
+    Q_INVOKABLE void bindPending(const QString &token,
+                                 const QString &transactionId);
     Q_INVOKABLE void cancelPending(const QString &token);
     Q_INVOKABLE int pendingCount() const { return m_pending.size(); }
     Q_INVOKABLE void remove(const QString &roomId, const QString &eventId);
@@ -81,6 +85,18 @@ private:
         bool sawEcho = false;
     };
     QList<Pending> m_pending;
+    struct SeenEcho {
+        QString transactionId;
+        QString roomId;
+        QString threadRootId;
+        QString question;
+        QString sender;
+        QString eventId;
+    };
+    QList<SeenEcho> m_seenEchoes;
+    bool pendingMatches(const Pending &pending, const QString &roomId,
+                        const TimelineEvent &event) const;
+    void claimPending(int index, const QString &roomId, const QString &eventId);
     struct Dispatch { QString key; quint64 generation = 0; };
     QHash<quint64, Dispatch> m_dispatchOps;
     QTimer *m_timer = nullptr;

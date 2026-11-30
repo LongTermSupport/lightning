@@ -35,6 +35,10 @@ public:
     };
     Q_ENUM(ConnectionState)
 
+    // Whether the poll's own room/thread event is already ended or redacted.
+    // Unknown when the server could not be asked.
+    enum class PollCloseState { Unknown, Open, Closed };
+
     explicit MatrixClient(QObject *parent = nullptr) : QObject(parent) {}
     ~MatrixClient() override = default;
 
@@ -373,6 +377,16 @@ public:
         Q_UNUSED(pollStartEventId);
         Q_UNUSED(transactionId);
         return 0;
+    }
+    // Reads the poll's real room/thread target, not only an open timeline.
+    virtual PollCloseState pollCloseState(const QString &roomId,
+                                          const QString &threadRootId,
+                                          const QString &pollStartEventId)
+    {
+        Q_UNUSED(roomId);
+        Q_UNUSED(threadRootId);
+        Q_UNUSED(pollStartEventId);
+        return PollCloseState::Unknown;
     }
     // On demand only: {answerId: [userId, ...]}. Empty when unknown.
     virtual QVariantMap pollVoters(const QString &roomId,
@@ -1826,6 +1840,8 @@ Q_SIGNALS:
                                  const QString &category);
     void roomSendFinished(quint64 opId, const QString &roomId, bool ok,
                           const QString &category);
+    // The queue accepted a poll create under this SDK transaction id.
+    void pollCreateQueued(quint64 opId, const QString &transactionId);
     // The backend handle went away: no pending send will be answered.
     void sendsAbandoned();
     // `encrypted`: the content carries file keys and must stay in memory.

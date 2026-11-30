@@ -215,10 +215,15 @@ Dialog {
     }
     Connections {
         target: root.target
-        function onPollCreateFinished(ok) {
+        function onPollCreateFinished(ok, transactionId) {
             if (!root.sending) return
             root.sending = false
             if (ok) {
+                if (root.pendingCloseToken.length > 0) {
+                    app.pollClose.bindPending(root.pendingCloseToken,
+                                              transactionId ? transactionId : "")
+                    root.pendingCloseToken = ""
+                }
                 root.close()
             } else {
                 if (root.pendingCloseToken.length > 0) {

@@ -231,7 +231,7 @@ Q_SIGNALS:
     void listStateChanged();
     void attachmentsChanged();
     void attachmentRejected(const QString &reason);
-    void pollCreateFinished(bool ok);
+    void pollCreateFinished(bool ok, const QString &transactionId);
     void navigationChanged();
     void navigationTargetLocated(int row);
 
@@ -265,6 +265,7 @@ private:
     MatrixClient *m_client = nullptr;
     quint64 m_slashJoinOp = 0;
     quint64 m_pendingPollOp = 0;
+    QString m_pendingPollTransactionId;
     TimelineModel m_model;
     int m_lastReplyCount = -1;
     int m_lastExactReplyCount = -1;

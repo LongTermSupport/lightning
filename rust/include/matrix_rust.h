@@ -776,6 +776,12 @@ char *mx_rust_poll_end_in_background(void *client,
                                      const char *poll_start_event_id,
                                      const char *transaction_id,
                                      unsigned long long op_id);
+/* "closed", "open" or "unknown" for the poll's real room/thread target; does
+ * not require an open timeline. */
+char *mx_rust_poll_close_state(void *client,
+                               const char *room_id,
+                               const char *thread_root_id,
+                               const char *poll_start_event_id);
 /* On demand: JSON {answer_id: [user_id, ...]} for the open room, {} if the
  * poll is not there. Voter ids never enter timeline row JSON. */
 char *mx_rust_timeline_poll_voters(void *client,

@@ -506,6 +506,123 @@ private Q_SLOTS:
         teardown();
     }
 
+    void aThreadEchoDoesNotTakeARoomPendingClose()
+    {
+        setup();
+        m_client->setCurrentUserIdForTest(kUser);
+        const QString root = QStringLiteral("$thread:test.local");
+        const QString token = m_close->beginPending(
+            kRoom, QString(), QStringLiteral("When?"), m_now + 1000);
+        QVERIFY(!token.isEmpty());
+        TimelineEvent echo = pollEvent();
+        echo.eventId.clear();
+        echo.threadRootId = root;
+        echo.status = TimelineEvent::Sending;
+        echo.transactionId = QStringLiteral("thread");
+        m_client->resetTimelineForTest(kRoom, {}, 0);
+        m_client->appendEventPreservingIdForTest(kRoom, echo);
+        TimelineEvent changed = pollEvent();
+        changed.eventId = QStringLiteral("$thread-poll:test.local");
+        changed.threadRootId = root;
+        changed.transactionId = QStringLiteral("thread");
+        m_client->changeEventAtForTest(kRoom, 0, changed);
+        QCOMPARE(m_close->closeAt(kRoom, changed.eventId), qint64(0));
+        QVERIFY(m_close->entries().isEmpty());
+        QCOMPARE(m_close->pendingCount(), 1);
+        teardown();
+    }
+
+    void sameQuestionSubmissionsFollowTheirOwnEchoes()
+    {
+        setup();
+        m_client->setCurrentUserIdForTest(kUser);
+        const QString firstToken = m_close->beginPending(
+            kRoom, QString(), QStringLiteral("When?"), m_now + 1000);
+        const QString secondToken = m_close->beginPending(
+            kRoom, QString(), QStringLiteral("When?"), m_now + 2000);
+        QVERIFY(!firstToken.isEmpty() && !secondToken.isEmpty());
+        m_close->bindPending(firstToken, QStringLiteral("txn-one"));
+        m_close->bindPending(secondToken, QStringLiteral("txn-two"));
+        m_client->resetTimelineForTest(kRoom, {}, 0);
+        TimelineEvent secondEcho = pollEvent();
+        secondEcho.eventId.clear();
+        secondEcho.status = TimelineEvent::Sending;
+        secondEcho.transactionId = QStringLiteral("txn-two");
+        m_client->appendEventPreservingIdForTest(kRoom, secondEcho);
+        TimelineEvent second = pollEvent();
+        second.eventId = QStringLiteral("$second:test.local");
+        second.transactionId = QStringLiteral("txn-two");
+        m_client->changeEventAtForTest(kRoom, 0, second);
+        TimelineEvent firstEcho = pollEvent();
+        firstEcho.eventId.clear();
+        firstEcho.status = TimelineEvent::Sending;
+        firstEcho.transactionId = QStringLiteral("txn-one");
+        m_client->appendEventPreservingIdForTest(kRoom, firstEcho);
+        TimelineEvent first = pollEvent();
+        first.eventId = QStringLiteral("$first:test.local");
+        first.transactionId = QStringLiteral("txn-one");
+        m_client->changeEventAtForTest(kRoom, 1, first);
+        QCOMPARE(m_close->closeAt(kRoom, first.eventId), m_now + 1000);
+        QCOMPARE(m_close->closeAt(kRoom, second.eventId), m_now + 2000);
+        QCOMPARE(m_close->pendingCount(), 0);
+        teardown();
+    }
+
+    void aConfirmedEchoBeforeTheAckIsClaimedWhenBound()
+    {
+        setup();
+        m_client->setCurrentUserIdForTest(kUser);
+        const QString token = m_close->beginPending(
+            kRoom, QString(), QStringLiteral("When?"), m_now + 1000);
+        QVERIFY(!token.isEmpty());
+        TimelineEvent confirmed = pollEvent();
+        confirmed.eventId = QStringLiteral("$early:test.local");
+        confirmed.transactionId = QStringLiteral("early");
+        m_client->resetTimelineForTest(kRoom, {}, 0);
+        m_client->appendEventForTest(kRoom, confirmed);
+        QVERIFY(m_close->entries().isEmpty());
+        m_close->bindPending(token, QStringLiteral("early"));
+        QCOMPARE(m_close->closeAt(kRoom, confirmed.eventId), m_now + 1000);
+        QCOMPARE(m_close->pendingCount(), 0);
+        teardown();
+    }
+
+    void aRestartChecksTheThreadTargetBeforeEnding()
+    {
+        setup();
+        const QString endedRoot = QStringLiteral("$ended-thread:test.local");
+        const QString redactedRoot = QStringLiteral("$redacted-thread:test.local");
+        const QString openRoot = QStringLiteral("$open-thread:test.local");
+        const QString ended = QStringLiteral("$ended-poll:test.local");
+        const QString redacted = QStringLiteral("$redacted-poll:test.local");
+        const QString open = QStringLiteral("$open-poll:test.local");
+        m_close->schedule(kRoom, endedRoot, ended, m_now - 1);
+        m_close->schedule(kRoom, redactedRoot, redacted, m_now - 1);
+        m_close->schedule(kRoom, openRoot, open, m_now - 1);
+        m_client->resetTimelineForTest(kRoom, {}, 0);
+        m_client->setPollCloseStateForTest(
+            kRoom, endedRoot, ended,
+            MatrixClient::PollCloseState::Closed);
+        m_client->setPollCloseStateForTest(
+            kRoom, redactedRoot, redacted,
+            MatrixClient::PollCloseState::Closed);
+        m_client->setPollCloseStateForTest(
+            kRoom, openRoot, open, MatrixClient::PollCloseState::Open);
+        m_close.reset();
+        m_close = std::make_unique<PollCloseController>();
+        m_close->setClient(m_client.get());
+        m_close->setSettings(m_settings.get());
+        m_close->setActiveUser(kUser);
+        m_close->setNowForTest(m_now);
+        QCOMPARE(m_close->entries().size(), 3);
+        m_close->checkNowForTest();
+        settle();
+        QCOMPARE(m_client->pollBackgroundEndsForTest(), 1);
+        QCOMPARE(m_client->pollEndsForTest(), 1);
+        QVERIFY(m_close->entries().isEmpty());
+        teardown();
+    }
+
     void accountRemovalDeletesTheScheduleKey()
     {
         setup();

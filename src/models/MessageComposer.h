@@ -297,7 +297,7 @@ Q_SIGNALS:
     void attachmentRejected(const QString &reason);
     void droppedAttachmentsResolved();
     void ownMessageSent();
-    void pollCreateFinished(bool ok);
+    void pollCreateFinished(bool ok, const QString &transactionId);
 
 public:
     void setTypingNotificationsEnabled(bool enabled);
@@ -339,6 +339,7 @@ private:
     bool m_preparingForSchedule = false;
     quint64 m_slashJoinOp = 0;
     quint64 m_pendingPollOp = 0;
+    QString m_pendingPollTransactionId;
     std::function<QString(const QString &)> m_emoticonResolver;
     std::function<void(const QVariantMap &)> m_customEmojiUseRecorder;
     std::function<QVariantList(const QString &, int)> m_emoticonSearch;

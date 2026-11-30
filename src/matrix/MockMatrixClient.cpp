@@ -10,6 +10,7 @@
 #include <QByteArray>
 #include <QFile>
 #include <QHash>
+#include <QUuid>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QFileInfo>
@@ -2796,6 +2797,7 @@ quint64 MockMatrixClient::createPoll(const QString &roomId,
     const quint64 op = ++m_mediaOpCounter;
     m_lastPollThreadRoot = threadRootId;
     ++m_pollCreates;
+    const QString transactionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     if (m_timelines.contains(roomId)) {
         TimelineEvent ev;
         ev.eventId = nextEventId();
@@ -2804,6 +2806,7 @@ quint64 MockMatrixClient::createPoll(const QString &roomId,
         ev.senderDisplayName = QStringLiteral("You");
         ev.body = question;
         ev.pollQuestion = question;
+        ev.transactionId = transactionId;
         for (int i = 0; i < answers.size(); ++i)
             ev.pollAnswers.append({answerIds.isEmpty() ? QString::number(i)
                                                        : answerIds.at(i),
@@ -2824,7 +2827,8 @@ quint64 MockMatrixClient::createPoll(const QString &roomId,
             Q_EMIT eventAppended(timelineId, threadCopy);
         }
     }
-    QTimer::singleShot(0, this, [this, op, roomId] {
+    QTimer::singleShot(0, this, [this, op, roomId, transactionId] {
+        Q_EMIT pollCreateQueued(op, transactionId);
         Q_EMIT roomSendFinished(op, roomId, true, QString());
     });
     return op;
@@ -2917,6 +2921,39 @@ void MockMatrixClient::setPollVotersForTest(const QString &roomId,
         roomId + QLatin1Char('\x1f') + threadRootId + QLatin1Char('\x1f')
             + pollStartEventId,
         voters);
+}
+
+MockMatrixClient::PollCloseState MockMatrixClient::pollCloseState(
+    const QString &roomId, const QString &threadRootId,
+    const QString &pollStartEventId)
+{
+    const QString key = roomId + QLatin1Char('\x1f') + threadRootId
+        + QLatin1Char('\x1f') + pollStartEventId;
+    const auto known = m_pollCloseStatesForTest.constFind(key);
+    if (known != m_pollCloseStatesForTest.cend())
+        return *known;
+    const QString timelineId = threadRootId.isEmpty()
+        ? roomId : threadTimelineId(roomId, threadRootId);
+    const auto it = m_timelines.constFind(timelineId);
+    if (it == m_timelines.cend())
+        return PollCloseState::Unknown;
+    for (const TimelineEvent &e : *it) {
+        if (e.eventId == pollStartEventId && e.type == TimelineEvent::Poll)
+            return (e.pollEnded || e.redacted) ? PollCloseState::Closed
+                                               : PollCloseState::Open;
+    }
+    return PollCloseState::Unknown;
+}
+
+void MockMatrixClient::setPollCloseStateForTest(const QString &roomId,
+                                                const QString &threadRootId,
+                                                const QString &pollStartEventId,
+                                                PollCloseState state)
+{
+    m_pollCloseStatesForTest.insert(
+        roomId + QLatin1Char('\x1f') + threadRootId + QLatin1Char('\x1f')
+            + pollStartEventId,
+        state);
 }
 
 void MockMatrixClient::sendPollResponse(const QString &roomId,

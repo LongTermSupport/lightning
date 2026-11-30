@@ -178,8 +178,10 @@ void MessageComposer::setClient(MatrixClient *client)
     m_imagePrep.releaseAll();
     m_client = client;
     m_slashJoinOp = 0;
-    if (std::exchange(m_pendingPollOp, 0) != 0)
-        Q_EMIT pollCreateFinished(false);
+    if (std::exchange(m_pendingPollOp, 0) != 0) {
+        const QString transactionId = std::exchange(m_pendingPollTransactionId, QString());
+        Q_EMIT pollCreateFinished(false, transactionId);
+    }
     ++m_dropGeneration;
     m_attachments->setClient(client);
     if (m_client) {
@@ -196,16 +198,25 @@ void MessageComposer::setClient(MatrixClient *client)
                 });
         connect(m_client, &MatrixClient::attachmentQueueFinished,
                 this, &MessageComposer::onAttachmentQueueFinished);
+        connect(m_client, &MatrixClient::pollCreateQueued, this,
+                [this](quint64 opId, const QString &transactionId) {
+                    if (opId != 0 && opId == m_pendingPollOp)
+                        m_pendingPollTransactionId = transactionId;
+                });
         connect(m_client, &MatrixClient::roomSendFinished, this,
                 [this](quint64 opId, const QString &, bool ok, const QString &) {
                     if (opId == 0 || opId != m_pendingPollOp)
                         return;
                     m_pendingPollOp = 0;
-                    Q_EMIT pollCreateFinished(ok);
+                    Q_EMIT pollCreateFinished(
+                        ok, std::exchange(m_pendingPollTransactionId, QString()));
                 });
         connect(m_client, &MatrixClient::sendsAbandoned, this, [this] {
-            if (std::exchange(m_pendingPollOp, 0) != 0)
-                Q_EMIT pollCreateFinished(false);
+            if (std::exchange(m_pendingPollOp, 0) != 0) {
+                const QString transactionId =
+                    std::exchange(m_pendingPollTransactionId, QString());
+                Q_EMIT pollCreateFinished(false, transactionId);
+            }
         });
         connect(m_client, &MatrixClient::messageEditsRemoved, this,
                 [this](const QString &roomId, const QString &eventId, bool ok,
@@ -217,8 +228,10 @@ void MessageComposer::setClient(MatrixClient *client)
                 });
         connect(m_client, &MatrixClient::loggedOut, this, [this] {
             ++m_dropGeneration;
-            if (std::exchange(m_pendingPollOp, 0) != 0)
-                Q_EMIT pollCreateFinished(false);
+            if (std::exchange(m_pendingPollOp, 0) != 0) {
+                m_pendingPollTransactionId.clear();
+                Q_EMIT pollCreateFinished(false, QString());
+            }
             m_imagePrep.releaseAll();
             discardAllAttachments();
             // Unresolved voice recordings must not outlive the session on disk.

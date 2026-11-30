@@ -3757,6 +3757,25 @@ quint64 RustSdkMatrixClient::endPollInBackground(const QString &roomId,
     return op;
 }
 
+MatrixClient::PollCloseState RustSdkMatrixClient::pollCloseState(
+    const QString &roomId, const QString &threadRootId,
+    const QString &pollStartEventId)
+{
+    if (!m_rustHandle || roomId.isEmpty() || pollStartEventId.isEmpty())
+        return PollCloseState::Unknown;
+    const QByteArray roomBytes = roomId.toUtf8();
+    const QByteArray threadBytes = threadRootId.toUtf8();
+    const QByteArray eventBytes = pollStartEventId.toUtf8();
+    const QString state = takeRustString(mx_rust_poll_close_state(
+        m_rustHandle, roomBytes.constData(), threadBytes.constData(),
+        eventBytes.constData())).trimmed();
+    if (state == QLatin1String("closed"))
+        return PollCloseState::Closed;
+    if (state == QLatin1String("open"))
+        return PollCloseState::Open;
+    return PollCloseState::Unknown;
+}
+
 QVariantMap RustSdkMatrixClient::pollVoters(const QString &roomId,
                                           const QString &threadRootId,
                                           const QString &pollStartEventId)
@@ -13340,6 +13359,10 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
     }
     if (type == QLatin1String("room_send_result")
         || type == QLatin1String("acked_send_result")) {
+        const QString transactionId =
+            event.value(QStringLiteral("transaction_id")).toString();
+        if (!transactionId.isEmpty())
+            Q_EMIT pollCreateQueued(opId(), transactionId);
         Q_EMIT roomSendFinished(
             opId(), event.value(QStringLiteral("room_id")).toString(),
             event.value(QStringLiteral("ok")).toBool(),
