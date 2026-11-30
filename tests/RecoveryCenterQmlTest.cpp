@@ -211,6 +211,10 @@ ApplicationWindow {
         LayoutMirroring.childrenInherit: true
         anchors.fill: parent
         anchors.margins: 8
+        AppButton {
+            objectName: "focusBeforeRecovery"
+            text: "Start"
+        }
         RecoveryCenterSection {
             Layout.fillWidth: true
         }
@@ -362,6 +366,11 @@ struct SectionHarness {
     QQuickItem *find(const QString &name) const
     {
         return findItem(section, name);
+    }
+
+    QQuickItem *findScene(const QString &name) const
+    {
+        return findItem(window ? window->contentItem() : nullptr, name);
     }
 
     void click(const QString &name)
@@ -1149,8 +1158,27 @@ private slots:
         QCoreApplication::processEvents();
         harness.resetCounters();
 
+        auto *focusBefore = harness.findScene(
+            QStringLiteral("focusBeforeRecovery"));
         auto *refresh = harness.find(QStringLiteral("recoveryCenterRefresh"));
-        QVERIFY(refresh);
+        QVERIFY(focusBefore && refresh);
+
+        focusBefore->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(focusBefore->hasActiveFocus());
+        QTest::keyClick(harness.window, Qt::Key_Tab);
+        QCoreApplication::processEvents();
+        QVERIFY2(refresh->hasActiveFocus(),
+                 "Tab from before the section did not reach Check again");
+        QTest::keyClick(harness.window, Qt::Key_Return);
+        QCoreApplication::processEvents();
+        QCOMPARE(harness.healthRefreshes, 1);
+        QCOMPARE(harness.client.progressRequests, 1);
+        QCOMPARE(harness.client.mutations(), 0);
+
+        harness.deliverProgress(QStringLiteral("unknown"),
+                                QStringLiteral("unknown"), 0, 0);
+        QCoreApplication::processEvents();
+        QTRY_VERIFY(!harness.model.refreshing());
         auto *firstAction = harness.find(
             QStringLiteral("recoveryCenterAction_deviceUnverified"));
         auto *secondAction = harness.find(
@@ -1158,6 +1186,7 @@ private slots:
         QVERIFY(firstAction && secondAction);
         QTRY_VERIFY_WITH_TIMEOUT(
             sceneRect(firstAction).top() < sceneRect(secondAction).top(), 2000);
+
         const QList<QQuickItem *> actions =
             visibleActionsInVisualOrder(harness.section);
         QCOMPARE(actions.size(), 3);
@@ -1177,8 +1206,12 @@ private slots:
             { "privacy", "privacyStorageFactsCard" },
         };
 
-        refresh->forceActiveFocus(Qt::TabFocusReason);
-        QTRY_VERIFY(refresh->hasActiveFocus());
+        focusBefore->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(focusBefore->hasActiveFocus());
+        QTest::keyClick(harness.window, Qt::Key_Tab);
+        QCoreApplication::processEvents();
+        QVERIFY2(refresh->hasActiveFocus(),
+                 "the second Tab pass did not start on Check again");
         QSignalSpy navigated(harness.section,
                              SIGNAL(navigateRequested(QString, QString)));
         for (int i = 0; i < actions.size(); ++i) {
@@ -1194,14 +1227,6 @@ private slots:
             QCOMPARE(args.at(0).toString(), QString::fromLatin1(targets[i].section));
             QCOMPARE(args.at(1).toString(), QString::fromLatin1(targets[i].anchor));
         }
-
-        harness.resetCounters();
-        refresh->forceActiveFocus(Qt::TabFocusReason);
-        QTRY_VERIFY(refresh->hasActiveFocus());
-        QTest::keyClick(harness.window, Qt::Key_Return);
-        QCoreApplication::processEvents();
-        QCOMPARE(harness.healthRefreshes, 1);
-        QCOMPARE(harness.client.progressRequests, 1);
         QCOMPARE(harness.client.mutations(), 0);
     }
 
