@@ -144,6 +144,8 @@ private Q_SLOTS:
     void aRemovedUtdDecryptsAfterTheCacheEvictsIt();
     void anInboxRejectedUtdsDecryptedMentionFirstQualifies();
     void aRedactedUtdEditDecryptionLeavesTheOriginalPreview();
+    void aRemovedUtdSurvivesOrdinaryRowEvictionsUntilItsDecryption();
+    void aDecryptedMentionEditUpdatesItsOriginalRow();
 
 private:
     std::unique_ptr<BackgroundSessionHost> makeHost(const QString &uid, const QString &label,
@@ -1130,6 +1132,83 @@ void BackgroundHostTest::aRedactedUtdEditDecryptionLeavesTheOriginalPreview()
              QStringLiteral("$original"));
     QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("preview")).toString(),
              QStringLiteral("fixture body"));
+}
+
+void BackgroundHostTest::aRemovedUtdSurvivesOrdinaryRowEvictionsUntilItsDecryption()
+{
+    m_settings->setActiveAccountUserId(kBob);
+    m_activity->setActiveUserId(kBob);
+    auto host = makeHost(kAlice, QStringLiteral("Alice"));
+    m_activity->setLiveState(kAlice, AccountActivityModel::Running);
+    const QString room = QStringLiteral("!survive-inbox:example.org");
+    const QString evictRoom = QStringLiteral("!evictions-inbox:example.org");
+    const QString sender = QStringLiteral("@carol:example.org");
+    m_fake->setCounts(handleOf(*host),
+                      QJsonArray{QJsonArray{room, 1, 0, kHasUnread | kEncryptionKnown}},
+                      0, true);
+    host->drainOnce();
+    m_fake->pushEvent(handleOf(*host),
+                      undecryptableEvent(room, QStringLiteral("$removed")));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+    m_fake->setCounts(handleOf(*host),
+                      QJsonArray{QJsonArray{room, 0, 0, kEncryptionKnown}});
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 0);
+
+    for (int i = 0; i < 700; ++i) {
+        QJsonObject eviction =
+            timelineEvent(evictRoom, QStringLiteral("$evict%1").arg(i), sender);
+        QJsonObject inner = eviction.value(QStringLiteral("event")).toObject();
+        inner.insert(QStringLiteral("timestamp_ms"), 1760000000000.0 + i);
+        eviction.insert(QStringLiteral("event"), inner);
+        m_fake->pushEvent(handleOf(*host), eviction);
+    }
+    for (int pass = 0; handleOf(*host)->status.queuedEvents > 0 && pass < 20; ++pass)
+        host->drainOnce();
+    QCOMPARE(m_inbox->count(), UnifiedInboxModel::kMaxEntries);
+
+    QJsonObject decrypted = decryptedEvent(room, QStringLiteral("$removed"),
+                                           QStringLiteral("late decryption"));
+    QJsonObject inner = decrypted.value(QStringLiteral("event")).toObject();
+    inner.insert(QStringLiteral("timestamp_ms"), 1760001000000.0);
+    decrypted.insert(QStringLiteral("event"), inner);
+    m_fake->pushEvent(handleOf(*host), decrypted);
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), UnifiedInboxModel::kMaxEntries);
+    for (int i = 0; i < m_inbox->count(); ++i) {
+        QVERIFY(m_inbox->entryAt(i).value(QStringLiteral("eventId")).toString()
+                != QStringLiteral("$removed"));
+    }
+}
+
+void BackgroundHostTest::aDecryptedMentionEditUpdatesItsOriginalRow()
+{
+    m_settings->setActiveAccountUserId(kBob);
+    m_activity->setActiveUserId(kBob);
+    auto host = makeHost(kAlice, QStringLiteral("Alice"));
+    m_activity->setLiveState(kAlice, AccountActivityModel::Running);
+    const QString room = QStringLiteral("!edit-mention:example.org");
+    const QString sender = QStringLiteral("@carol:example.org");
+    m_fake->pushEvent(handleOf(*host), timelineEvent(room, QStringLiteral("$original"), sender));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$original"));
+
+    QJsonObject edit = decryptedEvent(room, QStringLiteral("$edit"),
+                                      QStringLiteral("edited mention"));
+    QJsonObject inner = edit.value(QStringLiteral("event")).toObject();
+    inner.insert(QStringLiteral("replaces_event_id"), QStringLiteral("$original"));
+    inner.insert(QStringLiteral("new_body"), QStringLiteral("edited mention"));
+    edit.insert(QStringLiteral("event"), inner);
+    m_fake->pushEvent(handleOf(*host), edit);
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$original"));
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("preview")).toString(),
+             QStringLiteral("edited mention"));
 }
 
 QTEST_MAIN(BackgroundHostTest)

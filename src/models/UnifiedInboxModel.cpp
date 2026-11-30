@@ -2,6 +2,32 @@
 
 #include "models/AccountActivityModel.h"
 
+namespace {
+
+void rememberId(QHash<QString, QStringList> &ids, int cap, const QString &uid,
+                const QString &eventId)
+{
+    if (uid.isEmpty() || eventId.isEmpty())
+        return;
+    QStringList &list = ids[uid];
+    if (list.contains(eventId))
+        return;
+    list.append(eventId);
+    while (list.size() > cap)
+        list.removeFirst();
+}
+
+bool hasId(const QHash<QString, QStringList> &ids, const QString &uid,
+           const QString &eventId)
+{
+    if (eventId.isEmpty())
+        return false;
+    const auto it = ids.constFind(uid);
+    return it != ids.cend() && it.value().contains(eventId);
+}
+
+}
+
 UnifiedInboxModel::UnifiedInboxModel(AccountActivityModel *activity)
     : QAbstractListModel(activity)
     , m_activity(activity)
@@ -84,7 +110,10 @@ bool UnifiedInboxModel::add(quint64 epoch, const Entry &entry, const QString &re
     // even after the host's bounded UTD cache has forgotten it.
     if (isDecryption
         && (wasInvalidated(entry.accountUserId, entry.eventId)
-            || (!replaces.isEmpty() && wasInvalidated(entry.accountUserId, replaces))))
+            || wasEvicted(entry.accountUserId, entry.eventId)
+            || (!replaces.isEmpty()
+                && (wasInvalidated(entry.accountUserId, replaces)
+                    || wasEvicted(entry.accountUserId, replaces)))))
         return false;
     for (int i = 0; !replaces.isEmpty() && i < m_entries.size(); ++i) {
         Entry &old = m_entries[i];
@@ -123,8 +152,8 @@ bool UnifiedInboxModel::add(quint64 epoch, const Entry &entry, const QString &re
     if (m_entries.size() > kMaxEntries) {
         const int last = int(m_entries.size()) - 1;
         const Entry evicted = m_entries.at(last);
-        rememberInvalidated(evicted.accountUserId, evicted.eventId);
-        rememberInvalidated(evicted.accountUserId, evicted.editId);
+        rememberEvicted(evicted.accountUserId, evicted.eventId);
+        rememberEvicted(evicted.accountUserId, evicted.editId);
         beginRemoveRows(QModelIndex(), last, last);
         m_entries.removeLast();
         endRemoveRows();
@@ -153,22 +182,22 @@ void UnifiedInboxModel::dropWhere(const std::function<bool(const Entry &)> &drop
 
 void UnifiedInboxModel::rememberInvalidated(const QString &uid, const QString &eventId)
 {
-    if (uid.isEmpty() || eventId.isEmpty())
-        return;
-    QStringList &ids = m_invalidated[uid];
-    if (ids.contains(eventId))
-        return;
-    ids.append(eventId);
-    while (ids.size() > kMaxInvalidatedPerAccount)
-        ids.removeFirst();
+    rememberId(m_invalidated, kMaxInvalidatedPerAccount, uid, eventId);
 }
 
 bool UnifiedInboxModel::wasInvalidated(const QString &uid, const QString &eventId) const
 {
-    if (eventId.isEmpty())
-        return false;
-    const auto it = m_invalidated.constFind(uid);
-    return it != m_invalidated.cend() && it.value().contains(eventId);
+    return hasId(m_invalidated, uid, eventId);
+}
+
+void UnifiedInboxModel::rememberEvicted(const QString &uid, const QString &eventId)
+{
+    rememberId(m_evicted, kMaxEvictedPerAccount, uid, eventId);
+}
+
+bool UnifiedInboxModel::wasEvicted(const QString &uid, const QString &eventId) const
+{
+    return hasId(m_evicted, uid, eventId);
 }
 
 void UnifiedInboxModel::dropAccount(const QString &uid)
@@ -176,6 +205,7 @@ void UnifiedInboxModel::dropAccount(const QString &uid)
     dropWhere([&uid](const Entry &e) { return e.accountUserId == uid; });
     // A re-admitted account starts a new host epoch with no invalidation memory.
     m_invalidated.remove(uid);
+    m_evicted.remove(uid);
 }
 
 void UnifiedInboxModel::dropRoom(const QString &uid, const QString &roomId)
