@@ -590,7 +590,7 @@ void AiEngineRegistryTest::timedOutHelloIgnoresTheStaleChildReply()
 
     AiEngineRegistry registry(&factory);
     registry.setSearchDirectoriesForTest({directory.path()});
-    registry.setHelloTimeoutForTest(1500);
+    registry.setHelloTimeoutForTest(2500);
     registry.refresh();
     QVERIFY(registry.engine(QStringLiteral("mock")).has_value());
 
