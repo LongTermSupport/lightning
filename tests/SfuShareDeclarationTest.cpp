@@ -583,9 +583,11 @@ private slots:
         f.key(early, QStringLiteral("E"), 0);
         for (int i = 0; i < 62; ++i)
             f.key(QStringLiteral("@s%1:x").arg(i), QStringLiteral("S"), 0);
-        f.members({{a, QStringLiteral("ADEV")}, {early, QStringLiteral("E")}});
-
         const QString stranger = QStringLiteral("@late:x");
+        f.members({{a, QStringLiteral("ADEV")},
+                   {early, QStringLiteral("E")},
+                   {stranger, QStringLiteral("L")}});
+
         f.key(stranger, QStringLiteral("L"), 0);
         QVERIFY2(!f.engine.recvCryptorFor(ringOf(stranger, QStringLiteral("L")))
                       ->hasKey(0),
@@ -611,26 +613,31 @@ private slots:
     void aMembershipGapKeepsASenderStillPresentInTheSfu()
     {
         KeyedCall f;
-        f.call.setInboundRingGraceMsForTest(0);
+        f.call.setInboundRingGraceMsForTest(60000);
         const QString anchor = QStringLiteral("@anchor:x");
         const QString anchorDev = QStringLiteral("ADEV");
         const QString target = QStringLiteral("@gap:x");
         const QString targetDev = QStringLiteral("GDEV");
         const QString targetRing = ringOf(target, targetDev);
         const QString targetSid = QStringLiteral("PA_gap");
+        const QList<QPair<QString, QString>> live{
+            {anchor, anchorDev},
+            {QStringLiteral("@new:x"), QStringLiteral("NEW")},
+            {QStringLiteral("@new2:x"), QStringLiteral("NEW2")}};
 
-        f.members({{anchor, anchorDev}});
+        f.members(live);
         const int readsBeforeGap = f.client.reads;
         f.key(target, targetDev, 0);
         f.call.ingestParticipantsForTest(
             {sfuRow(target + QLatin1Char(':') + targetDev, targetSid)});
         QCOMPARE(f.client.reads, readsBeforeGap + 1);
         // The reread comes back without the sender: the gap stays unresolved.
-        f.deliverMembers({{anchor, anchorDev}});
+        f.deliverMembers(live);
 
         f.fillerKeys(kRingBudget - 1, QStringLiteral("gapfill"));
         QCOMPARE(f.client.reads, readsBeforeGap + 1);
 
+        f.call.setInboundRingGraceMsForTest(0);
         f.rtc.setServerReadCooldownMsForTest(0);
         f.key(QStringLiteral("@new:x"), QStringLiteral("NEW"), 0);
 
@@ -647,7 +654,9 @@ private slots:
         QCOMPARE(f.client.reads, readsBeforeGap + 1);
 
         // Fill the budget again; the unresolved gap requests no second reread.
+        f.call.setInboundRingGraceMsForTest(60000);
         f.fillerKeys(kRingBudget - 2, QStringLiteral("gapfillb"));
+        f.call.setInboundRingGraceMsForTest(0);
         f.key(QStringLiteral("@new2:x"), QStringLiteral("NEW2"), 0);
         QVERIFY2(f.engine.recvCryptorFor(targetRing)->hasKey(0),
                  "the second prune retired the sender still in the SFU");
@@ -692,11 +701,15 @@ private slots:
         const QString targetDev = QStringLiteral("GDEV");
         const QString targetIdentity = target + QLatin1Char(':') + targetDev;
         const QString targetSid = QStringLiteral("PA_gone");
-        f.members({{anchor, QStringLiteral("ADEV")}});
+        const QList<QPair<QString, QString>> live{
+            {anchor, QStringLiteral("ADEV")},
+            {QStringLiteral("@new2:x"), QStringLiteral("NEW2")},
+            {QStringLiteral("@newh:x"), QStringLiteral("NEWH")}};
+        f.members(live);
         f.key(target, targetDev, 0);
         f.call.ingestParticipantsForTest(
             {sfuRow(targetIdentity, targetSid)});
-        f.deliverMembers({{anchor, QStringLiteral("ADEV")}});
+        f.deliverMembers(live);
         f.fillerKeys(kRingBudget - 1, QStringLiteral("gone"));
 
         f.key(QStringLiteral("@new:x"), QStringLiteral("NEW"), 0);
@@ -714,21 +727,63 @@ private slots:
                                                QStringLiteral("NEW2")))
                     ->hasKey(0));
 
+        f.call.setInboundRingGraceMsForTest(60000);
         f.call.ingestParticipantsForTest(
             {sfuRow(targetIdentity, targetSid, true)});
         f.fillerKeys(kRingBudget - 2, QStringLiteral("goneb"));
-        f.key(QStringLiteral("@new3:x"), QStringLiteral("NEW3"), 0);
+        f.key(QStringLiteral("@newg:x"), QStringLiteral("NEWG"), 0);
+        QVERIFY2(f.engine.recvCryptorFor(ringOf(target, targetDev))->hasKey(0),
+                 "the grace period after departure was not honoured");
+        QVERIFY(!f.engine.recvCryptorFor(ringOf(QStringLiteral("@newg:x"),
+                                                QStringLiteral("NEWG")))
+                     ->hasKey(0));
+
+        f.call.setInboundRingGraceMsForTest(0);
+        f.key(QStringLiteral("@newh:x"), QStringLiteral("NEWH"), 0);
         QVERIFY2(!f.engine.recvCryptorFor(ringOf(target, targetDev))->hasKey(0),
                  "a demonstrably departed ring was retained forever");
-        QVERIFY(f.engine.recvCryptorFor(ringOf(QStringLiteral("@new3:x"),
-                                               QStringLiteral("NEW3")))
+        QVERIFY(f.engine.recvCryptorFor(ringOf(QStringLiteral("@newh:x"),
+                                               QStringLiteral("NEWH")))
                     ->hasKey(0));
+    }
+
+    void aConfirmedDepartureRetiresWithoutPressure()
+    {
+        KeyedCall f;
+        f.call.setInboundRingGraceMsForTest(80);
+        const QString anchor = QStringLiteral("@anchor:x");
+        const QString anchorDev = QStringLiteral("ADEV");
+        const QString gone = QStringLiteral("@gone:x");
+        const QString goneDev = QStringLiteral("GDEV");
+        const QString goneRing = ringOf(gone, goneDev);
+        const QString anchorRing = ringOf(anchor, anchorDev);
+
+        f.members({{anchor, anchorDev}});
+        f.key(anchor, anchorDev, 1);
+        f.key(gone, goneDev, 0);
+        auto *receiver = new SfuMediaEngine(&f.call);
+        f.call.attachSubscriberEngineForTest(9, receiver);
+        QVERIFY(receiver->recvCryptorFor(goneRing)->hasKey(0));
+        QVERIFY(receiver->recvCryptorFor(anchorRing)->hasKey(1));
+
+        // No further sender arrives; the grace wake retires only the departed
+        // ring and removes it from the receiver already attached.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !receiver->recvCryptorFor(goneRing)->hasKey(0), 2000);
+        QVERIFY(receiver->recvCryptorFor(anchorRing)->hasKey(1));
+        QVERIFY(!f.engine.recvCryptorFor(goneRing)->hasKey(0));
+
+        auto *fresh = new SfuMediaEngine(&f.call);
+        f.call.attachSubscriberEngineForTest(10, fresh);
+        QVERIFY2(!fresh->recvCryptorFor(goneRing)->hasKey(0),
+                 "a retired ring was replayed to a new receiver");
+        QVERIFY(fresh->recvCryptorFor(anchorRing)->hasKey(1));
     }
 
     void aMatchedHashedSenderSurvivesAMembershipGapUnderPressure()
     {
         KeyedCall f;
-        f.call.setInboundRingGraceMsForTest(0);
+        f.call.setInboundRingGraceMsForTest(60000);
         f.rtc.setPokeCoalesceMsForTest(10);
         const QString live = QStringLiteral("@live:x");
         const QString liveDev = QStringLiteral("LDEV");
@@ -736,6 +791,10 @@ private slots:
         const QString targetDev = QStringLiteral("HDEV");
         const QString targetRing = ringOf(target, targetDev);
         const QString hashed = KeyedCall::hashedIdentityFor(target, targetDev);
+        const QList<QPair<QString, QString>> gapMembers{
+            {live, liveDev},
+            {QStringLiteral("@new:x"), QStringLiteral("NEW")},
+            {QStringLiteral("@newh:x"), QStringLiteral("NEWH")}};
 
         f.hashedMembers({{live, liveDev}, {target, targetDev}});
         f.key(target, targetDev, 0);
@@ -745,13 +804,14 @@ private slots:
                     QStringLiteral("PA_live"))});
 
         // The hashed sender was matched while its membership existed; the next
-        // read drops it and keeps the other live member.
-        f.hashedMembers({{live, liveDev}});
+        // read drops it and keeps the other live members.
+        f.hashedMembers(gapMembers);
         const int readsAfterGap = f.client.reads;
         QVERIFY(readsAfterGap > 0);
         f.rtc.setServerReadCooldownMsForTest(0);
 
         f.fillerKeys(kRingBudget - 1, QStringLiteral("hashfill"));
+        f.call.setInboundRingGraceMsForTest(0);
         f.key(QStringLiteral("@new:x"), QStringLiteral("NEW"), 0);
 
         QVERIFY2(f.engine.recvCryptorFor(targetRing)->hasKey(0),
@@ -769,13 +829,13 @@ private slots:
 
         // Complete the gap reread, then let the coalesce timer dispatch: the
         // next prune must not have queued a second read.
-        f.deliverHashedMembers({{live, liveDev}});
+        f.deliverHashedMembers(gapMembers);
         QTest::qWait(50);
         QCOMPARE(f.client.reads, readsAfterGap);
 
+        f.call.setInboundRingGraceMsForTest(60000);
         f.call.ingestParticipantsForTest(
             {sfuRow(hashed, QStringLiteral("PA_hashed"), true)});
-        f.call.setInboundRingGraceMsForTest(60000);
         f.fillerKeys(kRingBudget - 2, QStringLiteral("hashgrace"));
         f.key(QStringLiteral("@newg:x"), QStringLiteral("NEWG"), 0);
         QVERIFY2(f.engine.recvCryptorFor(targetRing)->hasKey(0),

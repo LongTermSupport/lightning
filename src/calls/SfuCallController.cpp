@@ -224,6 +224,9 @@ SfuCallController::SfuCallController(QObject *parent) : QObject(parent)
     m_membershipGapRereadTimer.setSingleShot(true);
     connect(&m_membershipGapRereadTimer, &QTimer::timeout, this,
             &SfuCallController::retryServerMembershipRead);
+    m_inboundRingGraceTimer.setSingleShot(true);
+    connect(&m_inboundRingGraceTimer, &QTimer::timeout, this,
+            &SfuCallController::onInboundRingGraceTimer);
 
     m_reconnectFirstBackoffMs = kReconnectFirstBackoffMs;
     m_reconnectMaxBackoffMs = kReconnectMaxBackoffMs;
@@ -3473,17 +3476,26 @@ void SfuCallController::pruneDepartedInboundRings()
         return false;
     };
     const qint64 now = m_ringClock.elapsed();
+    qint64 nextDeadlineMs = -1;
     bool newGap = false;
     int pruned = 0;
     for (auto it = m_inboundRingKeys.begin(); it != m_inboundRingKeys.end();) {
         const QString ring = it.key();
+        const bool membershipPresent =
+            !m_rtc->rtcIdentityFor(m_roomId, it->userId, it->deviceId)
+                 .isEmpty();
         // The grace covers a key that arrives before its sender's membership.
         if (now - it->lastKeyMs < m_inboundRingGraceMs) {
+            if (!membershipPresent && membershipKnown
+                && !inSfu(it->userId, it->deviceId)) {
+                const qint64 deadline = it->lastKeyMs + m_inboundRingGraceMs;
+                if (nextDeadlineMs < 0 || deadline < nextDeadlineMs)
+                    nextDeadlineMs = deadline;
+            }
             ++it;
             continue;
         }
-        if (!m_rtc->rtcIdentityFor(m_roomId, it->userId, it->deviceId)
-                 .isEmpty()) {
+        if (membershipPresent) {
             m_membershipGapRings.remove(ring);
             ++it;
             continue;
@@ -3506,6 +3518,17 @@ void SfuCallController::pruneDepartedInboundRings()
         it = m_inboundRingKeys.erase(it);
         ++pruned;
     }
+    if (nextDeadlineMs >= 0) {
+        if (!m_inboundRingGraceTimer.isActive()
+            || nextDeadlineMs < m_inboundRingGraceDeadlineMs) {
+            m_inboundRingGraceDeadlineMs = nextDeadlineMs;
+            m_inboundRingGraceTimer.start(
+                int(qMax<qint64>(nextDeadlineMs - now, 1)));
+        }
+    } else {
+        m_inboundRingGraceTimer.stop();
+        m_inboundRingGraceDeadlineMs = -1;
+    }
     if (newGap)
         requestServerMembershipRead();
     else if (m_membershipGapRings.isEmpty())
@@ -3513,6 +3536,16 @@ void SfuCallController::pruneDepartedInboundRings()
     if (pruned > 0)
         qCInfo(lcSfuCall) << "media key rings of departed senders retired count="
                           << pruned;
+}
+
+void SfuCallController::onInboundRingGraceTimer()
+{
+    m_inboundRingGraceDeadlineMs = -1;
+    if (m_engine.isNull() || !m_rtc) {
+        pruneDepartedInboundRings();
+        return;
+    }
+    noteParticipantIdentities();
 }
 
 void SfuCallController::replayInboundKeys(SfuMediaEngine *engine) const
@@ -3906,6 +3939,8 @@ void SfuCallController::clearIdentityReconciliationState()
     m_sfuIdentityBindings.clear();
     m_membershipGapRings.clear();
     resetMembershipGapReread();
+    m_inboundRingGraceTimer.stop();
+    m_inboundRingGraceDeadlineMs = -1;
 }
 
 void SfuCallController::noteParticipantIdentities()
@@ -3914,7 +3949,7 @@ void SfuCallController::noteParticipantIdentities()
     if (m_engine.isNull() || !m_rtc)
         return;
     rememberSfuIdentityBindings();
-    reconcileMembershipGapRings();
+    pruneDepartedInboundRings();
     QVariantList allRows;
     for (const QVariantMap &row : std::as_const(m_publisherParticipants))
         allRows.append(row);

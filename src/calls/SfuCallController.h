@@ -787,6 +787,9 @@ private:
     QSet<QString> m_membershipGapRings;
     QTimer m_membershipGapRereadTimer;
     bool m_membershipGapRereadRequested = false;
+    QTimer m_inboundRingGraceTimer;
+    qint64 m_inboundRingGraceDeadlineMs = -1;
+    void onInboundRingGraceTimer();
     void rememberSfuIdentityBindings();
     void reconcileMembershipGapRings();
     bool bindingForIdentity(const QString &identity, QString &userId,
