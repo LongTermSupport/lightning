@@ -547,6 +547,8 @@ set(APP_SOURCES
     src/app/AppController.h
     src/app/NotificationNotices.h
     src/app/AppController.cpp
+    src/app/ResourcePolicy.h
+    src/app/ResourcePolicy.cpp
     src/app/RoomHistory.h
     src/app/RoomHistory.cpp
     src/app/MouseNavigationFilter.h
@@ -639,6 +641,8 @@ set(APP_SOURCES
     src/app/NotificationTroubleshooter.cpp
     src/app/RemindersController.h
     src/app/RemindersController.cpp
+    src/app/MessageExpiryPolicy.h
+    src/app/MessageExpiryPolicy.cpp
     src/app/FollowUpController.h
     src/app/FollowUpController.cpp
     src/app/MeetingNotesController.h
@@ -756,6 +760,8 @@ set(APP_SOURCES
 
     src/storage/AppDataPaths.h
     src/storage/AppDataPaths.cpp
+    src/storage/MessageExpiryStore.h
+    src/storage/MessageExpiryStore.cpp
     src/storage/BridgeLabelStore.h
     src/storage/BridgeLabelStore.cpp
     src/matrix/RoomActionError.h
@@ -993,6 +999,8 @@ set(APP_SOURCES
     src/crypto/CryptoHealthModel.cpp
     src/crypto/BackupController.h
     src/crypto/BackupController.cpp
+    src/crypto/RecoveryCenterModel.h
+    src/crypto/RecoveryCenterModel.cpp
     src/crypto/SignOutKeyRisk.h
     src/crypto/SignOutKeyRisk.cpp
     src/privacy/AccountPrefs.h
@@ -1462,6 +1470,7 @@ set(APP_QML_FILES
     qml/LabsConcurrentAccountsCard.qml
     qml/TrustCard.qml
     qml/RecoveryKeyEntry.qml
+    qml/RecoveryCenterSection.qml
     qml/CrossSigningSetupCard.qml
     qml/StormBand.qml
     qml/StormNode.qml
@@ -2517,6 +2526,20 @@ if(BUILD_TESTING)
     target_include_directories(allocator-policy-test PRIVATE src)
     target_link_libraries(allocator-policy-test PRIVATE Qt6::Core Qt6::Gui Qt6::Test)
     add_test(NAME allocator-policy COMMAND allocator-policy-test)
+
+    # Admission limits for optional work: idle defaults track MediaBridge's
+    # ceilings, call/interaction lower only deferrable work, holds overlap.
+    qt_add_executable(resource-policy-test
+        tests/ResourcePolicyTest.cpp
+        src/app/ResourcePolicy.h
+        src/app/ResourcePolicy.cpp
+    )
+    target_include_directories(resource-policy-test PRIVATE src)
+    target_link_libraries(resource-policy-test PRIVATE
+        Qt6::Core Qt6::Gui Qt6::Test)
+    add_test(NAME resource-policy COMMAND resource-policy-test)
+    set_tests_properties(resource-policy PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     qt_add_executable(log-color-test
         tests/LogColorTest.cpp
@@ -4016,6 +4039,34 @@ if(BUILD_TESTING)
     target_include_directories(reminders-controller-test PRIVATE src)
     target_link_libraries(reminders-controller-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME reminders-controller COMMAND reminders-controller-test)
+
+    # Remove later: pure eligibility policy and its limitation copy.
+    qt_add_executable(message-expiry-policy-test
+        tests/MessageExpiryPolicyTest.cpp
+        src/app/MessageExpiryPolicy.h
+        src/app/MessageExpiryPolicy.cpp
+    )
+    target_include_directories(message-expiry-policy-test PRIVATE src)
+    target_link_libraries(message-expiry-policy-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME message-expiry-policy COMMAND message-expiry-policy-test)
+    set_tests_properties(message-expiry-policy PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Remove later: metadata-only schedule store and its fault handling.
+    qt_add_executable(message-expiry-store-test
+        tests/MessageExpiryStoreTest.cpp
+        src/storage/MessageExpiryStore.h
+        src/storage/MessageExpiryStore.cpp
+        src/storage/AppDataPaths.h
+        src/storage/AppDataPaths.cpp
+        src/storage/PortableMode.h
+        src/storage/PortableMode.cpp
+    )
+    target_include_directories(message-expiry-store-test PRIVATE src)
+    target_link_libraries(message-expiry-store-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME message-expiry-store COMMAND message-expiry-store-test)
+    set_tests_properties(message-expiry-store PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     qt_add_executable(room-knowledge-controller-test
         tests/RoomKnowledgeControllerTest.cpp
@@ -5601,6 +5652,18 @@ if(BUILD_TESTING)
     target_link_libraries(crypto-bootstrap-model-test PRIVATE
         Qt6::Core Qt6::Qml Qt6::Test)
     add_test(NAME crypto-bootstrap-model COMMAND crypto-bootstrap-model-test)
+
+    # Unified recovery center: one row per observed dimension, unknown kept
+    # distinct from no, stale generations dropped and no secret-bearing role.
+    qt_add_executable(recovery-center-model-test
+        tests/RecoveryCenterModelTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(recovery-center-model-test)
+    target_link_libraries(recovery-center-model-test PRIVATE Qt6::Test)
+    add_test(NAME recovery-center-model COMMAND recovery-center-model-test)
+    set_tests_properties(recovery-center-model PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # Verification UI state machine: sas_ready -> confirming (synchronous)
     # -> waiting_for_peer -> done, no-op guards, stale-flow rejection, and
@@ -7927,6 +7990,18 @@ if(BUILD_TESTING)
     target_link_libraries(recovery-key-entry-test PRIVATE Qt6::Test)
     add_test(NAME recovery-key-entry COMMAND recovery-key-entry-test)
     set_tests_properties(recovery-key-entry PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # The recovery center links to the existing controls; opening, refreshing
+    # and following its links must never mutate backup or recovery state.
+    qt_add_executable(recovery-center-qml-test
+        tests/RecoveryCenterQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(recovery-center-qml-test)
+    target_link_libraries(recovery-center-qml-test PRIVATE Qt6::Test)
+    add_test(NAME recovery-center-qml COMMAND recovery-center-qml-test)
+    set_tests_properties(recovery-center-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # C56: stale state of RecoveryKeyEntry and CrossSigningSetupCard after a
