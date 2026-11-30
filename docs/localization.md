@@ -106,10 +106,11 @@ ID or a message body, and the saved-messages room filter compares room IDs
 exactly. What each surface applies to the query AND the candidate:
 
 - `textfold::fold` (C++, `src/models/TextFold.h`): NFD, case-fold, and drop
-  the optional combining marks — Latin accents and Arabic harakat — while
-  keeping the marks of the Indic block U+0900–U+0DFF (vowel signs, viramas and
-  nuktas), which change the word (काम and कम are different queries). It works
-  on Unicode scalar values, so letters and numbers outside the BMP survive.
+  every combining mark outside U+0900–U+0DFF (Devanagari through Sinhala) —
+  Latin accents, Arabic harakat and other scripts' optional marks. Combining
+  marks inside that range are kept because they change the word (काम and कम
+  are different queries). It works on Unicode scalar values, so letters and
+  numbers outside the BMP survive.
   Used by the room list filter and the quick switcher's room and people
   model. Punctuation is kept, so an identifier typed as displayed still
   matches.

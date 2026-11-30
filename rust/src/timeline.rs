@@ -1769,6 +1769,7 @@ impl TimelineRegistry {
         thread_root_id: String,
         poll_start_event_id: String,
         answers: Vec<String>,
+        op_id: u64,
     ) -> Result<(), String> {
         let poll_start = EventId::parse(&poll_start_event_id)
             .map_err(|_| "Invalid poll event id.".to_owned())?;
@@ -1777,7 +1778,7 @@ impl TimelineRegistry {
         );
         self.send_content_to_timeline(
             runtime, client, room_id, thread_root_id, content,
-            "poll_response_rejected", 0,
+            "poll_response_rejected", op_id,
         )
     }
 
@@ -10853,6 +10854,52 @@ mod poll_queue_tests {
         assert_eq!(acked[0]["ok"], true);
         assert_eq!(acked[0]["room_id"], ROOM);
         assert!(of_type(&events, "timeline_send_failed").is_empty());
+        registry.shutdown(&runtime);
+    }
+
+    #[test]
+    fn a_poll_response_is_answered_with_its_request_id() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let (_server, client, timeline) = runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            client.event_cache().subscribe().unwrap();
+            let room = server.sync_joined_room(&client, room_id!("!poll:localhost")).await;
+            server.mock_room_state_encryption().plain().mount().await;
+            room.latest_encryption_state().await.unwrap();
+            let timeline = TimelineBuilder::new(&room).build().await.expect("timeline");
+            (server, client, Arc::new(timeline))
+        });
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+        *registry.active.lock().unwrap() = Some(ActiveTimeline {
+            room_id: ROOM.to_owned(),
+            room_gen: 0,
+            timeline: Some(timeline),
+            task: None,
+            pagination_busy: Arc::new(AtomicBool::new(false)),
+            reached_start: Arc::new(AtomicBool::new(false)),
+        });
+        registry
+            .send_poll_response(
+                &runtime, client.clone(), ROOM.to_owned(), String::new(),
+                "$pollstart:localhost".to_owned(), vec!["blue".to_owned()], 9,
+            )
+            .expect("a live timeline takes the vote");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while of_type(&events, "acked_send_result").is_empty() {
+            assert!(Instant::now() < deadline, "the vote was never answered");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let acked = of_type(&events, "acked_send_result");
+        assert_eq!(acked.len(), 1);
+        assert_eq!(acked[0]["op_id"], 9);
+        assert_eq!(acked[0]["ok"], true);
+        assert_eq!(acked[0]["room_id"], ROOM);
         registry.shutdown(&runtime);
     }
 }

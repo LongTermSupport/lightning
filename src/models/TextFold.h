@@ -64,8 +64,7 @@ inline QString fold(const QString &text)
     QString out;
     out.reserve(decomposed.size());
     for (const uint codePoint : decomposed) {
-        // Latin accents and Arabic harakat are optional decoration for
-        // matching; Indic vowel signs and viramas change the word.
+        // Keep only combining marks in U+0900–U+0DFF; the rest are optional.
         if (isMark(codePoint) && !isIndicScalar(codePoint))
             continue;
         appendScalar(out, codePoint);

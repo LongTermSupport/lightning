@@ -244,10 +244,10 @@ public:
 
     bool supportsPolls() const override { return true; }
     bool supportsJoinByAddress() const override { return true; }
-    void sendPollResponse(const QString &roomId,
-                          const QString &threadRootId,
-                          const QString &pollStartEventId,
-                          const QStringList &answerIds) override;
+    quint64 sendPollResponse(const QString &roomId,
+                             const QString &threadRootId,
+                             const QString &pollStartEventId,
+                             const QStringList &answerIds) override;
     void endPoll(const QString &roomId,
                  const QString &threadRootId,
                  const QString &pollStartEventId) override;

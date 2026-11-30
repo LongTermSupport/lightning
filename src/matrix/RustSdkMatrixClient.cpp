@@ -3685,15 +3685,16 @@ void RustSdkMatrixClient::removeMessageEdits(const QString &roomId,
     }
 }
 
-void RustSdkMatrixClient::sendPollResponse(const QString &roomId,
-                                           const QString &threadRootId,
-                                           const QString &pollStartEventId,
-                                           const QStringList &answerIds)
+quint64 RustSdkMatrixClient::sendPollResponse(const QString &roomId,
+                                              const QString &threadRootId,
+                                              const QString &pollStartEventId,
+                                              const QStringList &answerIds)
 {
     if (!timelineActiveFor(roomId)) {
         refuseUntilTimelineReady("sendPollResponse");
-        return;
+        return 0;
     }
+    const quint64 op = nextOpId();
     const QByteArray roomBytes = roomId.toUtf8();
     const QByteArray threadBytes = threadRootId.toUtf8();
     const QByteArray pollBytes = pollStartEventId.toUtf8();
@@ -3705,12 +3706,14 @@ void RustSdkMatrixClient::sendPollResponse(const QString &roomId,
     const QByteArray answerBytes = safeIds.join(QLatin1Char('\n')).toUtf8();
     const QString result = takeRustString(mx_rust_timeline_poll_response(
         m_rustHandle, roomBytes.constData(), threadBytes.constData(),
-        pollBytes.constData(), answerBytes.constData()));
+        pollBytes.constData(), answerBytes.constData(), op));
     if (!result.isEmpty()) {
         Q_EMIT errorOccurred(result.startsWith(QLatin1String("error: "))
                                  ? result.mid(7)
                                  : result);
+        return 0;
     }
+    return op;
 }
 
 void RustSdkMatrixClient::endPoll(const QString &roomId,

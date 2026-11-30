@@ -224,9 +224,10 @@ public:
                                   int tokenStart, int cursorPos);
 
     Q_INVOKABLE bool pollsSupported() const;
-    Q_INVOKABLE void votePoll(const QString &pollEventId,
-                              const QStringList &answerIds,
-                              const QString &threadRootId = QString());
+    // 0 when refused; otherwise pollVoteFinished answers for this op only.
+    Q_INVOKABLE quint64 votePoll(const QString &pollEventId,
+                                 const QStringList &answerIds,
+                                 const QString &threadRootId = QString());
     Q_INVOKABLE void endPoll(const QString &pollEventId,
                              const QString &threadRootId = QString());
     // True once the backend took the request; pollCreateFinished then says
@@ -293,6 +294,8 @@ Q_SIGNALS:
     void droppedAttachmentsResolved();
     void ownMessageSent();
     void pollCreateFinished(bool ok);
+    void pollVoteFinished(quint64 opId, const QString &pollEventId, bool ok,
+                          const QString &category);
 
 public:
     void setTypingNotificationsEnabled(bool enabled);
@@ -334,6 +337,7 @@ private:
     bool m_preparingForSchedule = false;
     quint64 m_slashJoinOp = 0;
     quint64 m_pendingPollOp = 0;
+    QHash<quint64, QString> m_pendingPollVotes;
     std::function<QString(const QString &)> m_emoticonResolver;
     std::function<void(const QVariantMap &)> m_customEmojiUseRecorder;
     std::function<QVariantList(const QString &, int)> m_emoticonSearch;

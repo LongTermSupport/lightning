@@ -178,6 +178,7 @@ void MessageComposer::setClient(MatrixClient *client)
     m_imagePrep.releaseAll();
     m_client = client;
     m_slashJoinOp = 0;
+    m_pendingPollVotes.clear();
     if (std::exchange(m_pendingPollOp, 0) != 0)
         Q_EMIT pollCreateFinished(false);
     ++m_dropGeneration;
@@ -197,8 +198,17 @@ void MessageComposer::setClient(MatrixClient *client)
         connect(m_client, &MatrixClient::attachmentQueueFinished,
                 this, &MessageComposer::onAttachmentQueueFinished);
         connect(m_client, &MatrixClient::roomSendFinished, this,
-                [this](quint64 opId, const QString &, bool ok, const QString &) {
-                    if (opId == 0 || opId != m_pendingPollOp)
+                [this](quint64 opId, const QString &, bool ok, const QString &category) {
+                    if (opId == 0)
+                        return;
+                    const auto vote = m_pendingPollVotes.constFind(opId);
+                    if (vote != m_pendingPollVotes.cend()) {
+                        const QString pollEventId = vote.value();
+                        m_pendingPollVotes.remove(opId);
+                        Q_EMIT pollVoteFinished(opId, pollEventId, ok, category);
+                        return;
+                    }
+                    if (opId != m_pendingPollOp)
                         return;
                     m_pendingPollOp = 0;
                     Q_EMIT pollCreateFinished(ok);
@@ -217,6 +227,7 @@ void MessageComposer::setClient(MatrixClient *client)
                 });
         connect(m_client, &MatrixClient::loggedOut, this, [this] {
             ++m_dropGeneration;
+            m_pendingPollVotes.clear();
             if (std::exchange(m_pendingPollOp, 0) != 0)
                 Q_EMIT pollCreateFinished(false);
             m_imagePrep.releaseAll();
@@ -2205,12 +2216,16 @@ bool MessageComposer::pollsSupported() const
     return m_client && m_client->supportsPolls();
 }
 
-void MessageComposer::votePoll(const QString &pollEventId,
-                               const QStringList &answerIds,
-                               const QString &threadRootId)
+quint64 MessageComposer::votePoll(const QString &pollEventId,
+                                  const QStringList &answerIds,
+                                  const QString &threadRootId)
 {
-    if (!m_client || m_roomId.isEmpty() || pollEventId.isEmpty()) return;
-    m_client->sendPollResponse(m_roomId, threadRootId, pollEventId, answerIds);
+    if (!m_client || m_roomId.isEmpty() || pollEventId.isEmpty()) return 0;
+    const quint64 op = m_client->sendPollResponse(m_roomId, threadRootId,
+                                                  pollEventId, answerIds);
+    if (op != 0)
+        m_pendingPollVotes.insert(op, pollEventId);
+    return op;
 }
 
 void MessageComposer::endPoll(const QString &pollEventId,

@@ -7461,9 +7461,11 @@ Item {
                 return sum
             }
             property var pendingSelection: null
-            // A vote with no echo yet: "sending" until the tally confirms it or
-            // the expiry says it may not have arrived, never a silent revert.
+            // A vote with no result yet: "sending" until the send's correlated
+            // outcome arrives or the expiry says it may not have arrived.
             property bool votePendingFailed: false
+            // The op id of the latest request; an older result never settles it.
+            property var voteOp: 0
             property bool capHintShown: false
             function echoedSelection() {
                 var ids = []
@@ -7478,12 +7480,6 @@ Item {
             function iChose(answerId) {
                 return ownSelection().indexOf(answerId) >= 0
             }
-            function sameSet(a, b) {
-                if (a.length !== b.length) return false
-                for (var i = 0; i < a.length; ++i)
-                    if (b.indexOf(a[i]) < 0) return false
-                return true
-            }
             // What the screen reader was last told about this vote; tests read it.
             property string lastVoteAnnouncement: ""
             function announceVote(text) {
@@ -7494,37 +7490,40 @@ Item {
             }
             function settlePending(announce) {
                 pendingSelection = null
-                voteRequests = []
+                voteOp = 0
                 votePendingFailed = false
                 if (announce)
                     announceVote(qsTr("Your vote was recorded."))
             }
-            // Each request gets one authoritative echo, in request order, so
-            // the set matching the latest choice is not by itself proof: the
-            // oldest unanswered request is the one this echo answers. Until
-            // the queue drains, the latest choice stays pending.
-            property var voteRequests: []
             function requestVote(eventId, selection) {
-                voteRequests = voteRequests.concat([selection.slice()])
                 pendingSelection = selection.slice()
                 votePendingFailed = false
+                voteOp = Number(app.composer.votePoll(
+                                  eventId, selection.slice(), pollThreadRoot)) || 0
                 pendingExpiry.restart()
                 announceVote(qsTr("Recording your vote…"))
-                app.composer.votePoll(eventId, selection.slice(), pollThreadRoot)
+                if (voteOp === 0) {
+                    // Refused before queueing: no outcome will arrive.
+                    pendingExpiry.stop()
+                    votePendingFailed = true
+                    announceVote(qsTr("Your vote may not have been sent."))
+                }
             }
-            onPollAnswersChanged: {
-                if (voteRequests.length === 0)
-                    return
-                var head = voteRequests[0]
-                if (!sameSet(echoedSelection(), head))
-                    return
-                var rest = voteRequests.slice(1)
-                voteRequests = rest
-                if (rest.length === 0) {
-                    settlePending(true)
-                } else {
-                    // Still waiting for the newer requests; show the latest.
-                    pendingSelection = rest[rest.length - 1].slice()
+            // Only the send's own answer for this poll and this attempt settles
+            // it; an aggregate byMe set can be produced by an earlier request.
+            Connections {
+                target: app.composer
+                function onPollVoteFinished(opId, pollEventId, ok, category) {
+                    if (pollCard.pollEnded) return
+                    if (Number(opId) !== Number(pollCard.voteOp)) return
+                    if (pollEventId !== root.eventIdForActions()) return
+                    if (ok) {
+                        pollCard.settlePending(true)
+                    } else {
+                        pollCard.votePendingFailed = true
+                        pollCard.announceVote(
+                            qsTr("Your vote may not have been sent."))
+                    }
                 }
             }
             // Once the poll ends the confirmed choices and tallies are the
@@ -7533,7 +7532,7 @@ Item {
                 if (pollEnded) {
                     pendingExpiry.stop()
                     pendingSelection = null
-                    voteRequests = []
+                    voteOp = 0
                     votePendingFailed = false
                 }
             }
@@ -7575,15 +7574,13 @@ Item {
                 requestVote(eventId, selection)
             }
             // An empty selection is a real request (clearing a vote), so it is
-            // retried like any other. A retry re-syncs to the latest intent:
-            // earlier requests may be lost, so only this one is awaited.
+            // retried like any other. The retry is a new attempt: only its own
+            // result may settle the pending state.
             function retryVote() {
                 if (!canVote || pendingSelection === null) return
                 var eventId = root.eventIdForActions()
                 if (!eventId || eventId === "") return
-                var latest = pendingSelection.slice()
-                voteRequests = []
-                requestVote(eventId, latest)
+                requestVote(eventId, pendingSelection.slice())
             }
 
             implicitWidth: 420

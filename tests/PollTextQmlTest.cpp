@@ -235,18 +235,28 @@ class PollTextQmlTest : public QObject
 
     struct ResponseRecorder : MockMatrixClient {
         int calls = 0;
+        quint64 nextOp = 1000;
+        quint64 lastOp = 0;
         QStringList lastAnswers;
         QString lastEventId;
         QString lastThreadRoot;
-        void sendPollResponse(const QString &roomId, const QString &threadRootId,
-                              const QString &pollStartEventId,
-                              const QStringList &answerIds) override
+        quint64 sendPollResponse(const QString &roomId, const QString &threadRootId,
+                                 const QString &pollStartEventId,
+                                 const QStringList &answerIds) override
         {
             Q_UNUSED(roomId);
             ++calls;
             lastThreadRoot = threadRootId;
             lastEventId = pollStartEventId;
             lastAnswers = answerIds;
+            lastOp = ++nextOp;
+            return lastOp;
+        }
+        // The backend's correlated answer for one request.
+        void finish(quint64 op, bool ok = true)
+        {
+            Q_EMIT roomSendFinished(op, QStringLiteral("!poll:mock.local"), ok,
+                                    ok ? QString() : QStringLiteral("rejected"));
         }
     };
 
@@ -620,7 +630,7 @@ private Q_SLOTS:
         QVERIFY(!noFail || !noFail->isVisible());
     }
 
-    void aMatchingEchoSettlesThePendingVoteAndAnnouncesIt()
+    void aCorrelatedResultSettlesThePendingVoteAndAnnouncesIt()
     {
         s_announcements.clear();
         const auto previous = QAccessible::installUpdateHandler(captureAnnouncement);
@@ -644,10 +654,12 @@ private Q_SLOTS:
             card, "toggleAnswer", Q_ARG(QVariant, QStringLiteral("a1"))));
         QVERIFY(s_announcements.contains(QStringLiteral("Recording your vote…")));
 
-        // The server now echoes the answer as counted for this account.
+        // The server now echoes the answer as counted for this account, and
+        // the send for this attempt is acknowledged.
         model->insert(QStringLiteral("pollAnswers"),
                       answersWith(model->value(QStringLiteral("pollAnswers")).toList(),
                                   QStringLiteral("a1"), true, 2));
+        recorder.finish(recorder.lastOp);
         settle();
 
         QVariant own;
@@ -768,8 +780,9 @@ private Q_SLOTS:
         QCOMPARE(recorder.lastAnswers, QStringList{QStringLiteral("a1")});
         QVERIFY(recorder.lastThreadRoot.isEmpty());
 
-        // The first request's echo (A) arrives while the last request is still
-        // on its way: the set matching the latest choice is not confirmation.
+        // The coalesced tally shows only the final choice; the middle B never
+        // appears. An aggregate set matching the latest choice is not proof
+        // that the latest request landed.
         model->insert(QStringLiteral("pollAnswers"),
                       answersWith(model->value(QStringLiteral("pollAnswers")).toList(),
                                   QStringLiteral("a1"), true, 1));
@@ -778,25 +791,40 @@ private Q_SLOTS:
         QCOMPARE(card->property("pendingSelection").toList().size(), 1);
         QQuickItem *pending = findVisual(root, QStringLiteral("pollVotePending"));
         QVERIFY2(pending && pending->isVisible(),
-                 "the first echo confirmed the latest request");
+                 "the coalesced tally confirmed the latest request");
         QCOMPARE(card->property("lastVoteAnnouncement").toString(),
                  QStringLiteral("Recording your vote…"));
 
-        // The second request's echo (B) arrives; the last one is still pending.
-        model->insert(QStringLiteral("pollAnswers"),
-                      answersWith(
-                          answersWith(model->value(QStringLiteral("pollAnswers")).toList(),
-                                      QStringLiteral("a1"), false, 0),
-                          QStringLiteral("a2"), true, 1));
+        // Only the send's own answer for the latest attempt clears it.
+        recorder.finish(recorder.lastOp);
         settle();
         QCOMPARE(own(), QStringList{QStringLiteral("a1")});
-        pending = findVisual(root, QStringLiteral("pollVotePending"));
-        QVERIFY2(pending && pending->isVisible(),
-                 "an out-of-order echo settled the latest request");
+        QQuickItem *settled = findVisual(root, QStringLiteral("pollVotePending"));
+        QVERIFY2(!settled || !settled->isVisible(),
+                 "the correlated success for the latest request did not clear pending");
         QCOMPARE(card->property("lastVoteAnnouncement").toString(),
-                 QStringLiteral("Recording your vote…"));
+                 QStringLiteral("Your vote was recorded."));
+    }
 
-        // If it never resolves, the failure path and Retry still work.
+    void aLateEarlierResultDoesNotConfirmTheRetry()
+    {
+        AppController app(AppController::MockBackend);
+        ClientGuard guard{app};
+        Q_UNUSED(guard);
+        ResponseRecorder recorder;
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *root = nullptr;
+        loadPollDelegate(engine, window, &root, app, recorder);
+        if (!root)
+            return;
+
+        QQuickItem *card = findVisual(root, QStringLiteral("pollCard"));
+        QVERIFY(QMetaObject::invokeMethod(
+            card, "toggleAnswer", Q_ARG(QVariant, QStringLiteral("a1"))));
+        const quint64 first = recorder.lastOp;
+
+        // The first attempt times out and is retried as a new request.
         auto *timer = card->findChild<QObject *>(
             QStringLiteral("pollPendingExpiryTimer"));
         QVERIFY2(timer, "no pollPendingExpiryTimer");
@@ -805,28 +833,34 @@ private Q_SLOTS:
         settle();
         QQuickItem *failed = findVisual(root, QStringLiteral("pollVoteFailed"));
         QVERIFY2(failed && failed->isVisible(),
-                 "the unresolved latest request showed no failure");
-        QQuickItem *retry = findVisual(root, QStringLiteral("pollVoteRetry"));
-        QVERIFY2(retry && retry->isVisible(), "no Retry for the unresolved request");
-
-        // Retry re-issues the latest intent only, on the same thread target.
+                 "the timed-out attempt showed no failure");
         timer->setProperty("interval", 8000);
         QVERIFY(QMetaObject::invokeMethod(card, "retryVote"));
-        QCOMPARE(recorder.calls, 4);
+        QCOMPARE(recorder.calls, 2);
         QCOMPARE(recorder.lastAnswers, QStringList{QStringLiteral("a1")});
         QVERIFY(recorder.lastThreadRoot.isEmpty());
+        QVERIFY(recorder.lastOp != first);
+        const quint64 retried = recorder.lastOp;
 
-        // Its echo is the authoritative result for the latest request.
-        model->insert(QStringLiteral("pollAnswers"),
-                      answersWith(
-                          answersWith(model->value(QStringLiteral("pollAnswers")).toList(),
-                                      QStringLiteral("a2"), false, 0),
-                          QStringLiteral("a1"), true, 1));
+        // The first A settles only now, after the retry began. It answers the
+        // earlier attempt, so the retry stays pending.
+        recorder.finish(first);
         settle();
-        QCOMPARE(own(), QStringList{QStringLiteral("a1")});
+        QCOMPARE(card->property("pendingSelection").toList().size(), 1);
+        QQuickItem *pending = findVisual(root, QStringLiteral("pollVotePending"));
+        QVERIFY2(pending && pending->isVisible(),
+                 "the earlier attempt's result confirmed the retry");
+        QQuickItem *noFail = findVisual(root, QStringLiteral("pollVoteFailed"));
+        QVERIFY(!noFail || !noFail->isVisible());
+        QCOMPARE(card->property("lastVoteAnnouncement").toString(),
+                 QStringLiteral("Recording your vote…"));
+
+        // The retry's own result is the one that settles the latest choice.
+        recorder.finish(retried);
+        settle();
         QQuickItem *settled = findVisual(root, QStringLiteral("pollVotePending"));
         QVERIFY2(!settled || !settled->isVisible(),
-                 "the confirmed vote is still shown as pending");
+                 "the retry's own success did not clear pending");
         QCOMPARE(card->property("lastVoteAnnouncement").toString(),
                  QStringLiteral("Your vote was recorded."));
     }
