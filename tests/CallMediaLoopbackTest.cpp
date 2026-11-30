@@ -461,7 +461,6 @@ struct SlowStartMic11Class {
 G_DEFINE_TYPE(SlowStartMic11, slow_start_mic11, GST_TYPE_BIN)
 
 constexpr int kSlowMicStartMs = 2500;
-constexpr int kSlowFailOpenMs = 5000;
 
 GstStateChangeReturn slowStartMic11ChangeState(GstElement *element,
                                                GstStateChange transition)
@@ -651,26 +650,31 @@ bool registerFailStartMic11()
 const QString kFailStartFront = QStringLiteral(
     "lightningfailstartmic11 name=micsrc ! audioconvert ! audioresample");
 
-struct SlowFailSink11 {
+std::atomic<bool> g_gateReached{false};
+std::atomic<bool> g_gateOpen{false};
+
+struct GateFailSink11 {
     GstBin parent;
 };
-struct SlowFailSink11Class {
+struct GateFailSink11Class {
     GstBinClass parent_class;
 };
-G_DEFINE_TYPE(SlowFailSink11, slow_fail_sink11, GST_TYPE_BIN)
+G_DEFINE_TYPE(GateFailSink11, gate_fail_sink11, GST_TYPE_BIN)
 
-GstStateChangeReturn slowFailSink11ChangeState(GstElement *element,
+GstStateChangeReturn gateFailSink11ChangeState(GstElement *element,
                                                GstStateChange transition)
 {
     if (transition == GST_STATE_CHANGE_NULL_TO_READY) {
-        g_usleep(gulong(kSlowFailOpenMs) * 1000);
+        g_gateReached.store(true);
+        for (int i = 0; i < 20000 && !g_gateOpen.load(); ++i)
+            g_usleep(1000);
         return GST_STATE_CHANGE_FAILURE;
     }
-    return GST_ELEMENT_CLASS(slow_fail_sink11_parent_class)
+    return GST_ELEMENT_CLASS(gate_fail_sink11_parent_class)
         ->change_state(element, transition);
 }
 
-void slow_fail_sink11_init(SlowFailSink11 *self)
+void gate_fail_sink11_init(GateFailSink11 *self)
 {
     GstElement *sink = gst_element_factory_make("fakesink", nullptr);
     g_object_set(sink, "sync", FALSE, nullptr);
@@ -680,19 +684,21 @@ void slow_fail_sink11_init(SlowFailSink11 *self)
     gst_object_unref(inner);
 }
 
-void slow_fail_sink11_class_init(SlowFailSink11Class *klass)
+void gate_fail_sink11_class_init(GateFailSink11Class *klass)
 {
     gst_element_class_set_static_metadata(
-        GST_ELEMENT_CLASS(klass), "Slow-failing output (test)", "Sink/Audio",
-        "An output whose sound server answers late and refuses", "Lightning");
-    GST_ELEMENT_CLASS(klass)->change_state = slowFailSink11ChangeState;
+        GST_ELEMENT_CLASS(klass), "Gated failing output (test)", "Sink/Audio",
+        "An output that fails when the test lets it", "Lightning");
+    GST_ELEMENT_CLASS(klass)->change_state = gateFailSink11ChangeState;
 }
 
-bool registerSlowFailSink11()
+bool registerGateFailSink11()
 {
     static const bool registered = gst_element_register(
-        nullptr, "lightningslowfailsink11", GST_RANK_NONE,
-        slow_fail_sink11_get_type());
+        nullptr, "lightninggatefailsink11", GST_RANK_NONE,
+        gate_fail_sink11_get_type());
+    g_gateReached.store(false);
+    g_gateOpen.store(false);
     return registered;
 }
 
@@ -1382,7 +1388,7 @@ private Q_SLOTS:
 
     void aFailedSinkSwapReportsOneCategoryAndKeepsTheOldOutput()
     {
-        QVERIFY(registerSlowFailSink11());
+        QVERIFY(registerGateFailSink11());
         WiredPair pair(QStringLiteral("failed-sink-swap"));
         QString speaker = QStringLiteral("fakesink sync=false name=outsink");
         pair.callee.setAudioDeviceResolver([&speaker] {
@@ -1400,8 +1406,11 @@ private Q_SLOTS:
                  QStringList{ QStringLiteral("fakesink") });
 
         WarningCapture warnings;
-        speaker = QStringLiteral("lightningslowfailsink11 name=outsink");
+        speaker = QStringLiteral("lightninggatefailsink11 name=outsink");
         pair.callee.audioDevicesChanged();
+        QTRY_VERIFY_WITH_TIMEOUT(g_gateReached.load(), 5000);
+        QVERIFY(!warnings.contains(QStringLiteral("speaker switch:")));
+        g_gateOpen.store(true);
         QTRY_VERIFY2_WITH_TIMEOUT(
             warnings.contains(QStringLiteral("category=audio_output_failed")),
             qPrintable(warnings.warnings().join(QStringLiteral(" | "))),
@@ -1413,7 +1422,7 @@ private Q_SLOTS:
 
     void aLateFailureFromAReplacedSinkIsIgnored()
     {
-        QVERIFY(registerSlowFailSink11());
+        QVERIFY(registerGateFailSink11());
         WiredPair pair(QStringLiteral("stale-sink-swap"));
         QString speaker = QStringLiteral("fakesink sync=false name=outsink");
         pair.callee.setAudioDeviceResolver([&speaker] {
@@ -1429,13 +1438,15 @@ private Q_SLOTS:
                                  15000);
 
         WarningCapture warnings;
-        speaker = QStringLiteral("lightningslowfailsink11 name=outsink");
+        speaker = QStringLiteral("lightninggatefailsink11 name=outsink");
         pair.callee.audioDevicesChanged();
-        QTest::qWait(1500);
+        QTRY_VERIFY_WITH_TIMEOUT(g_gateReached.load(), 5000);
         speaker = QStringLiteral("fakesink sync=false async=false name=outsink");
         pair.callee.audioDevicesChanged();
+        QVERIFY(!warnings.contains(QStringLiteral("speaker switch:")));
+        g_gateOpen.store(true);
         QTRY_COMPARE_WITH_TIMEOUT(pair.callee.speakerSwapsForTest(), 1, 15000);
-        QTest::qWait(200);
+        QTest::qWait(300);
         QVERIFY2(!warnings.contains(QStringLiteral("speaker switch:")),
                  qPrintable(warnings.warnings().join(QStringLiteral(" | "))));
         QCOMPARE(pair.callee.speakerSwapsForTest(), 1);
