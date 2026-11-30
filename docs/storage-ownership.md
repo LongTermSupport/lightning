@@ -67,7 +67,9 @@ break the tie.
 
 A marker this build does not understand, or one it cannot read, is also
 blocked: nothing is migrated or rewritten and the existing copies stay where
-they are.
+they are. A cache directory or media path whose existence cannot be read is
+treated the same way: no competing store is created and neither location is
+moved or deleted.
 
 An older binary does not know this layout. Its own migration moves
 `lightning-media-store/` back beneath `cache/` and rewrites the marker to

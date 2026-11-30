@@ -465,9 +465,9 @@ fn prepare_in(
 
     if media_blocked {
         eprintln!(
-            "lightning: media store: both the account store and cache/ hold a \
-             media cache and the layout marker does not say which is \
-             authoritative; both are preserved and media is kept in memory only"
+            "lightning: media store: its location is ambiguous or could not be \
+             read; any existing copies are preserved and media is kept in \
+             memory only"
         );
         return Prepared::LayoutBlocked;
     }
@@ -1107,6 +1107,7 @@ mod tests {
                 .add_media_content(&request(URI), MARKER.to_vec(), IgnoreMediaRetentionPolicy::Yes)
                 .await
                 .unwrap();
+            media.close().await.unwrap();
         }
         let dir = store.0.join(DIR_NAME);
         let key_id_before = fs::read(dir.join(KEY_ID_FILE)).unwrap();

@@ -44,6 +44,61 @@ pub(crate) fn recorded_durable(store: &Path) -> bool {
     recorded_layout(store) == Layout::DurableV2
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Presence {
+    Absent,
+    Present,
+    Unknown,
+}
+
+fn presence(path: &Path) -> Presence {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Presence::Present,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Presence::Absent,
+        Err(_) => Presence::Unknown,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CacheDir {
+    Missing,
+    Directory,
+    NotDirectory,
+    Unknown,
+}
+
+fn cache_dir_state(store: &Path) -> CacheDir {
+    match fs::symlink_metadata(store.join(CACHE_DIR)) {
+        Ok(meta) if meta.is_dir() => CacheDir::Directory,
+        Ok(_) => CacheDir::NotDirectory,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => CacheDir::Missing,
+        Err(_) => CacheDir::Unknown,
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Faults {
+    media_rename: bool,
+    old_media_presence_unknown: bool,
+    cache_dir_presence_unknown: bool,
+}
+
+fn cache_dir_state_with(store: &Path, faults: Faults) -> CacheDir {
+    if faults.cache_dir_presence_unknown {
+        CacheDir::Unknown
+    } else {
+        cache_dir_state(store)
+    }
+}
+
+fn media_presence(path: &Path, faults: Faults) -> Presence {
+    if faults.old_media_presence_unknown {
+        Presence::Unknown
+    } else {
+        presence(path)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Placement {
     pub event_cache: PathBuf,
@@ -98,7 +153,7 @@ pub(crate) fn kept_files_dir(store: &Path) -> Option<PathBuf> {
 }
 
 fn present(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok()
+    presence(path) == Presence::Present
 }
 
 fn sidecar(db: &Path, suffix: &str) -> PathBuf {
@@ -107,38 +162,45 @@ fn sidecar(db: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn cache_dir_usable(store: &Path) -> bool {
-    fs::symlink_metadata(store.join(CACHE_DIR)).is_ok_and(|meta| meta.is_dir())
+pub(crate) fn resolve(store: &Path) -> Placement {
+    resolve_with(store, Faults::default())
 }
 
-pub(crate) fn resolve(store: &Path) -> Placement {
-    let usable = cache_dir_usable(store);
+fn resolve_with(store: &Path, faults: Faults) -> Placement {
+    let cache_state = cache_dir_state_with(store, faults);
+    let usable = cache_state == CacheDir::Directory;
     let cache = store.join(CACHE_DIR);
-    let pick = |name: &str| {
-        if present(&store.join(name)) || !usable {
-            store.to_path_buf()
-        } else {
-            cache.clone()
-        }
+    let pick = |name: &str| match presence(&store.join(name)) {
+        Presence::Present => store.to_path_buf(),
+        Presence::Absent if usable => cache.clone(),
+        Presence::Absent | Presence::Unknown => store.to_path_buf(),
     };
-    let root_media = present(&store.join(crate::mediastore::DIR_NAME));
-    let cache_media = usable && present(&cache.join(crate::mediastore::DIR_NAME));
+    let root_media = presence(&store.join(crate::mediastore::DIR_NAME));
+    let cache_media = match cache_state {
+        CacheDir::Directory => media_presence(&cache.join(crate::mediastore::DIR_NAME), faults),
+        CacheDir::Unknown => Presence::Unknown,
+        CacheDir::Missing | CacheDir::NotDirectory => Presence::Absent,
+    };
+    let unknown = cache_state == CacheDir::Unknown
+        || root_media == Presence::Unknown
+        || cache_media == Presence::Unknown;
     let marker_blocked = matches!(
         recorded_layout(store),
         Layout::Unknown | Layout::Unreadable
     );
-    let (media_store, media_blocked) = if root_media && cache_media {
-        (store.to_path_buf(), true)
-    } else if root_media || !cache_media {
-        (store.to_path_buf(), marker_blocked)
+    let both = root_media == Presence::Present && cache_media == Presence::Present;
+    let media_store = if root_media == Presence::Present {
+        store.to_path_buf()
+    } else if cache_media == Presence::Present {
+        cache.clone()
     } else {
-        (cache.clone(), marker_blocked)
+        store.to_path_buf()
     };
     Placement {
         event_cache: pick(EVENT_CACHE_DB),
         media_store,
         kept_files: pick(crate::mediafiles::DIR_NAME),
-        media_blocked,
+        media_blocked: unknown || marker_blocked || both,
     }
 }
 
@@ -323,11 +385,19 @@ fn migrate_event_cache(store: &Path, cache: &Path) -> io::Result<bool> {
 fn migrate_media_out_of_cache(
     store: &Path,
     cache: &Path,
-    rename_failure: bool,
+    faults: Faults,
 ) -> io::Result<bool> {
     let from = cache.join(crate::mediastore::DIR_NAME);
+    match media_presence(&from, faults) {
+        Presence::Absent => return Ok(false),
+        Presence::Unknown => {
+            return Err(io::Error::other(
+                "the old media store location could not be read",
+            ))
+        }
+        Presence::Present => {}
+    }
     match fs::symlink_metadata(&from) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(err) => return Err(err),
         Ok(meta) if !meta.is_dir() => {
             return Err(io::Error::other("the cached media store is not a directory"))
@@ -335,12 +405,20 @@ fn migrate_media_out_of_cache(
         Ok(_) => {}
     }
     let to = store.join(crate::mediastore::DIR_NAME);
-    if present(&to) {
-        return Err(io::Error::other(
-            "both media store locations exist and neither is proven to own the store",
-        ));
+    match presence(&to) {
+        Presence::Present => {
+            return Err(io::Error::other(
+                "both media store locations exist and neither is proven to own the store",
+            ))
+        }
+        Presence::Unknown => {
+            return Err(io::Error::other(
+                "the new media store location could not be read",
+            ))
+        }
+        Presence::Absent => {}
     }
-    if rename_failure {
+    if faults.media_rename {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "injected media-store rename failure",
@@ -369,14 +447,14 @@ fn migrate_dir(store: &Path, cache: &Path, name: &str) -> io::Result<bool> {
 }
 
 pub(crate) fn migrate(store: &Path) -> io::Result<usize> {
-    migrate_injected(store, &mut |_| true, false)
+    migrate_injected(store, &mut |_| true, Faults::default())
 }
 
 pub(crate) fn migrate_with(
     store: &Path,
     proceed: &mut dyn FnMut(Step) -> bool,
 ) -> io::Result<usize> {
-    migrate_injected(store, proceed, false)
+    migrate_injected(store, proceed, Faults::default())
 }
 
 #[cfg(test)]
@@ -384,13 +462,17 @@ pub(crate) fn migrate_with_failed_media_rename(
     store: &Path,
     proceed: &mut dyn FnMut(Step) -> bool,
 ) -> io::Result<usize> {
-    migrate_injected(store, proceed, true)
+    migrate_injected(
+        store,
+        proceed,
+        Faults { media_rename: true, ..Default::default() },
+    )
 }
 
 fn migrate_injected(
     store: &Path,
     proceed: &mut dyn FnMut(Step) -> bool,
-    media_rename_failure: bool,
+    faults: Faults,
 ) -> io::Result<usize> {
     let stopped = || io::Error::new(io::ErrorKind::Interrupted, "stopped");
     if matches!(
@@ -401,10 +483,27 @@ fn migrate_injected(
             "the store layout marker is not one this build can act on",
         ));
     }
-    let cache = store.join(CACHE_DIR);
-    if present(&cache) && !cache_dir_usable(store) {
+    let cache_state = cache_dir_state_with(store, faults);
+    if cache_state == CacheDir::Unknown {
+        return Err(io::Error::other(
+            "the cache directory presence could not be read",
+        ));
+    }
+    if cache_state == CacheDir::NotDirectory {
         return Err(io::Error::other("the cache path is not a directory"));
     }
+    let root_media = presence(&store.join(crate::mediastore::DIR_NAME));
+    let cache_media = if cache_state == CacheDir::Directory {
+        media_presence(&store.join(CACHE_DIR).join(crate::mediastore::DIR_NAME), faults)
+    } else {
+        Presence::Absent
+    };
+    if root_media == Presence::Unknown || cache_media == Presence::Unknown {
+        return Err(io::Error::other(
+            "a media store location presence could not be read",
+        ));
+    }
+    let cache = store.join(CACHE_DIR);
 
     if !proceed(Step::CacheDir) {
         return Err(stopped());
@@ -424,7 +523,7 @@ fn migrate_injected(
     if !proceed(Step::MediaOutOfCache) {
         return Err(stopped());
     }
-    match migrate_media_out_of_cache(store, &cache, media_rename_failure) {
+    match migrate_media_out_of_cache(store, &cache, faults) {
         Ok(true) => moved += 1,
         Ok(false) => {}
         Err(err) => {
@@ -458,12 +557,20 @@ fn migrate_injected(
 }
 
 pub(crate) fn prepare(store: &Path, may_change: bool) -> Placement {
+    prepare_with_faults(store, may_change, Faults::default())
+}
+
+fn prepare_with_faults(store: &Path, may_change: bool, faults: Faults) -> Placement {
     static SERIAL: Mutex<()> = Mutex::new(());
     let _serial = SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
 
     let may_change = may_change && !crate::storeclose::any_held(store);
-    let migrated = if may_change { Some(migrate(store)) } else { None };
-    let placement = resolve(store);
+    let migrated = if may_change {
+        Some(migrate_injected(store, &mut |_| true, faults))
+    } else {
+        None
+    };
+    let placement = resolve_with(store, faults);
     match migrated {
         Some(Ok(0)) | None => {}
         Some(Ok(moved)) => eprintln!(
@@ -1248,6 +1355,61 @@ mod tests {
             legacy_install(&store.0).await;
             fs::write(store.0.join(LAYOUT_FILE), b"\xff\xfe\x00").unwrap();
             assert_marker_blocks(&store).await;
+        }
+
+        #[tokio::test]
+        async fn old_media_metadata_error_blocks_and_preserves_the_fixture() {
+            let store = Store::new("rel-s03-metadata-old-media");
+            v1_install(&store.0).await;
+            let cached = store.cache().join(crate::mediastore::DIR_NAME);
+            let root = store.0.join(crate::mediastore::DIR_NAME);
+            let key_before = fs::read(cached.join("lightning-key-id")).unwrap();
+            let before = dir_bytes(&cached);
+            assert!(!root.exists());
+            let faults = Faults {
+                old_media_presence_unknown: true,
+                ..Default::default()
+            };
+            for _ in 0..2 {
+                let placement = prepare_with_faults(&store.0, true, faults);
+                assert!(placement.media_blocked);
+                assert_eq!(placement.name(&store.0), "blocked");
+                assert!(!root.exists(), "a competing store was created");
+                assert!(!recorded_durable(&store.0));
+                assert_eq!(dir_bytes(&cached), before, "the old fixture changed");
+                assert_eq!(
+                    fs::read(cached.join("lightning-key-id")).unwrap(),
+                    key_before
+                );
+            }
+
+            assert_eq!(prepare(&store.0, true), store.split());
+            assert_eq!(fs::read(root.join("lightning-key-id")).unwrap(), key_before);
+            assert_media_bytes(&root).await;
+            assert!(recorded_durable(&store.0));
+        }
+
+        #[tokio::test]
+        async fn unknown_cache_directory_presence_blocks_without_creating_cache() {
+            let store = Store::new("rel-s03-metadata-cache");
+            legacy_install(&store.0).await;
+            let root_media = store.0.join(crate::mediastore::DIR_NAME);
+            let before = dir_bytes(&root_media);
+            let durable = durable_digest(&store.0);
+            let faults = Faults {
+                cache_dir_presence_unknown: true,
+                ..Default::default()
+            };
+            for _ in 0..2 {
+                let placement = prepare_with_faults(&store.0, true, faults);
+                assert!(placement.media_blocked);
+                assert_eq!(placement.name(&store.0), "blocked");
+                assert!(!store.cache().exists(), "cache/ was created");
+                assert_eq!(dir_bytes(&root_media), before, "the media store changed");
+                assert_eq!(durable_digest(&store.0), durable, "a durable store changed");
+            }
+
+            assert_eq!(prepare(&store.0, true), store.split());
         }
 
         #[tokio::test]
