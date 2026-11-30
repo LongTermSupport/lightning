@@ -151,7 +151,7 @@ QJsonObject resultHeader(const JobResult &result)
 bool headerFits(const QJsonObject &header)
 {
     return QJsonDocument(header).toJson(QJsonDocument::Compact).size()
-        <= kMaxHeaderBytes - kMaxHeaderMargin;
+        <= lightning::ai::runtime::kMaxHeaderBytes - kMaxHeaderMargin;
 }
 
 bool resultHeaderFits(const JobResult &result)
