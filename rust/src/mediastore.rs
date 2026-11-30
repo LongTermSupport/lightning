@@ -527,7 +527,7 @@ fn plan_account(store_path: &Path) -> Result<AccountPlan, String> {
                 &keys,
                 media_key_id(store_path),
             )?;
-            crate::storecrypt::write_marker_atomic(store_path, &marker).map_err(|_| {
+            write_marker_atomic(store_path, &marker).map_err(|_| {
                 set_protection_state(store_path, PROTECTION_INSPECTION);
                 protection_refusal("its protection record could not be written")
             })?;
