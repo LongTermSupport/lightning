@@ -55,6 +55,37 @@ function(lightning_add_ai_runtime)
     endif()
 endfunction()
 
+set(LIGHTNING_AI_WHISPER AUTO CACHE STRING
+    "Build the whisper.cpp transcription runtime (AUTO, ON, OFF)")
+set_property(CACHE LIGHTNING_AI_WHISPER PROPERTY STRINGS AUTO ON OFF)
+if(NOT LIGHTNING_AI_WHISPER STREQUAL "OFF")
+    set(_whisper_lib "")
+    find_package(whisper CONFIG QUIET)
+    if(TARGET whisper)
+        set(_whisper_lib whisper)
+    elseif(PkgConfig_FOUND)
+        pkg_check_modules(WHISPER QUIET IMPORTED_TARGET whisper)
+        if(TARGET PkgConfig::WHISPER)
+            set(_whisper_lib PkgConfig::WHISPER)
+        endif()
+    endif()
+
+    if(_whisper_lib)
+        lightning_add_ai_runtime(NAME whisper
+            SOURCES
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/ai/runtimes/whisper/main.cpp"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/ai/runtimes/whisper/WhisperBackend.cpp"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/ai/runtimes/whisper/WhisperCppEngine.cpp"
+            LIBS ${_whisper_lib})
+        message(STATUS "whisper.cpp found — building lightning-ai-whisper")
+    elseif(LIGHTNING_AI_WHISPER STREQUAL "ON")
+        message(FATAL_ERROR
+            "LIGHTNING_AI_WHISPER=ON but the whisper.cpp library was not found")
+    else()
+        message(STATUS "whisper.cpp not found — lightning-ai-whisper skipped")
+    endif()
+endif()
+
 if(BUILD_TESTING)
     add_executable(lightning-ai-mock
         "${CMAKE_CURRENT_SOURCE_DIR}/src/ai/runtimes/mock/main.cpp")

@@ -2052,6 +2052,22 @@ if(BUILD_TESTING)
         set_tests_properties(ai-runtime-client PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+        if(TARGET lightning-ai-whisper)
+            qt_add_executable(ai-whisper-runtime-test
+                tests/WhisperRuntimeTest.cpp
+                src/ai/runtimes/whisper/WhisperBackend.cpp)
+            target_include_directories(ai-whisper-runtime-test PRIVATE src)
+            target_compile_definitions(ai-whisper-runtime-test PRIVATE
+                AI_WHISPER_RUNTIME="$<TARGET_FILE:lightning-ai-whisper>"
+                LIGHTNING_AI_TEST_CATALOG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/ai/catalog")
+            target_link_libraries(ai-whisper-runtime-test
+                PRIVATE lightning-app-testlib Qt6::Test)
+            add_dependencies(ai-whisper-runtime-test lightning-ai-whisper)
+            add_test(NAME ai-runtime-whisper COMMAND ai-whisper-runtime-test)
+            set_tests_properties(ai-runtime-whisper PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        endif()
+
         qt_add_executable(ai-job-manager-test tests/AiJobManagerTest.cpp)
         target_include_directories(ai-job-manager-test PRIVATE src)
         target_link_libraries(ai-job-manager-test
