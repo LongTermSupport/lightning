@@ -433,16 +433,27 @@ pub(crate) struct CsLivekitConnection {
     pub member_id: String,
 }
 
+/// The call and client generation that published a stable membership. A
+/// tuple from an earlier client or join must never authorize the next one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ConnectionGeneration {
+    pub client: u64,
+    pub call: u64,
+}
+
 #[derive(Clone, Debug)]
 struct ConnectionTransport {
     kind: TransportKind,
-    stable: Option<CsLivekitConnection>,
+    account: Option<(String, String)>,
+    stable: Option<(ConnectionGeneration, CsLivekitConnection)>,
 }
 
 const MAX_CONNECTION_TRANSPORTS: usize = 256;
 static CONNECTION_TRANSPORTS: Mutex<
     BTreeMap<(String, String, String), ConnectionTransport>
 > = Mutex::new(BTreeMap::new());
+static CALL_GENERATIONS: Mutex<BTreeMap<(String, String), u64>> =
+    Mutex::new(BTreeMap::new());
 
 fn connection_key(
     store_path: &std::path::Path,
@@ -453,6 +464,54 @@ fn connection_key(
      service_url.to_owned())
 }
 
+fn call_generation_key(
+    store_path: &std::path::Path,
+    room_id: &str,
+) -> (String, String) {
+    (store_path.to_string_lossy().into_owned(), room_id.to_owned())
+}
+
+/// Start a new call/join generation for this account and room and drop the
+/// previous stable tuple. Stable publication calls this before recording the
+/// new member id.
+pub(crate) fn begin_call_generation(
+    store_path: &std::path::Path,
+    room_id: &str,
+) -> u64 {
+    let key = call_generation_key(store_path, room_id);
+    let generation = match CALL_GENERATIONS.lock() {
+        Ok(mut generations) => {
+            let value = generations.entry(key).or_insert(0);
+            *value = value.saturating_add(1);
+            *value
+        }
+        Err(_) => 0,
+    };
+    let store = store_path.to_string_lossy();
+    if let Ok(mut connections) = CONNECTION_TRANSPORTS.lock() {
+        for ((connection_store, connection_room, _), transport)
+            in connections.iter_mut()
+        {
+            if connection_store.as_str() == store.as_ref()
+                && connection_room == room_id
+            {
+                transport.stable = None;
+            }
+        }
+    }
+    generation
+}
+
+pub(crate) fn current_call_generation(
+    store_path: &std::path::Path,
+    room_id: &str,
+) -> u64 {
+    let key = call_generation_key(store_path, room_id);
+    CALL_GENERATIONS.lock().ok()
+        .and_then(|generations| generations.get(&key).copied())
+        .unwrap_or(0)
+}
+
 /// Record the transport in the room's connection plan. `stable` is the local
 /// stable membership tuple once one has been published; discovery records the
 /// transport first so publishing can attach the tuple later.
@@ -460,20 +519,25 @@ pub(crate) fn record_connection_transport(
     store_path: &std::path::Path,
     room_id: &str,
     transport: &LivekitTransport,
+    account: Option<(&str, &str)>,
+    generation: ConnectionGeneration,
     stable: Option<(&str, &str)>,
 ) {
     let key = connection_key(store_path, room_id, &transport.service_url);
     let stable = match (transport.kind, stable) {
         (TransportKind::CsLivekit, Some((slot_id, member_id))) => {
-            Some(CsLivekitConnection {
+            Some((generation, CsLivekitConnection {
                 server_name: transport.server_name.clone(),
                 slot_id: slot_id.to_owned(),
                 member_id: member_id.to_owned(),
-            })
+            }))
         }
         (TransportKind::CsLivekit, None) => None,
         (TransportKind::LegacyService, _) => None,
     };
+    let account = account.map(|(user, device)| {
+        (user.to_owned(), device.to_owned())
+    });
     if let Ok(mut connections) = CONNECTION_TRANSPORTS.lock() {
         if !connections.contains_key(&key)
             && connections.len() >= MAX_CONNECTION_TRANSPORTS
@@ -490,6 +554,9 @@ pub(crate) fn record_connection_transport(
                 return;
             }
             existing.kind = transport.kind;
+            if account.is_some() {
+                existing.account = account;
+            }
             if stable.is_some() {
                 existing.stable = stable;
             }
@@ -497,27 +564,61 @@ pub(crate) fn record_connection_transport(
         }
         connections.insert(key, ConnectionTransport {
             kind: transport.kind,
+            account,
             stable,
         });
     }
 }
 
+fn forget_connection_transports_for_account(user_id: &str, device_id: &str) {
+    if let Ok(mut connections) = CONNECTION_TRANSPORTS.lock() {
+        connections.retain(|_, transport| {
+            transport.account.as_ref().is_none_or(|(user, device)| {
+                user != user_id || device != device_id
+            })
+        });
+    }
+}
+
+fn forget_room_connection_transports(
+    room_id: &str,
+    account: Option<(&str, &str)>,
+) {
+    if let Ok(mut connections) = CONNECTION_TRANSPORTS.lock() {
+        connections.retain(|(_, room, _), transport| {
+            if room != room_id {
+                return true;
+            }
+            account.is_some_and(|(user, device)| {
+                transport.account.as_ref().is_none_or(|(known_user, known_device)| {
+                    known_user != user || known_device != device
+                })
+            })
+        });
+    }
+}
+
 /// The connection plan for this account, room and service URL. A wss URL
-/// without a stable tuple is refused rather than silently using the legacy
-/// identity; an https URL with no plan keeps the legacy default.
+/// without a current stable tuple is refused rather than silently using the
+/// legacy identity; an https URL with no plan keeps the legacy default.
 pub(crate) fn cs_livekit_connection(
     store_path: &std::path::Path,
     room_id: &str,
     service_url: &str,
+    generation: ConnectionGeneration,
 ) -> Result<Option<CsLivekitConnection>, &'static str> {
     let key = connection_key(store_path, room_id, service_url);
     let found = CONNECTION_TRANSPORTS.lock().ok()
         .and_then(|connections| connections.get(&key).cloned());
     match found {
         Some(connection) if connection.kind == TransportKind::CsLivekit => {
-            connection.stable
-                .ok_or("stable_context_missing")
-                .map(Some)
+            match connection.stable {
+                Some((published, connection)) if published == generation => {
+                    Ok(Some(connection))
+                }
+                Some(_) => Err("stale_stable_context"),
+                None => Err("stable_context_missing"),
+            }
         }
         Some(_) => Ok(None),
         None if is_cs_livekit_url(service_url) => {
@@ -2191,11 +2292,21 @@ pub(crate) fn request_transports(
             .unwrap_or_default();
         let plan = plan_foci(&session_members, &own_identity,
                              server_transports.first().cloned());
+        let account = client.user_id().zip(client.device_id())
+            .map(|(user, device)| (user.to_string(), device.to_string()));
+        let account = account.as_ref()
+            .map(|(user, device)| (user.as_str(), device.as_str()));
+        let connection_generation = ConnectionGeneration {
+            client: lifecycle,
+            call: current_call_generation(&store_path, &room_id),
+        };
         for transport in &server_transports {
-            record_connection_transport(&store_path, &room_id, transport, None);
+            record_connection_transport(&store_path, &room_id, transport,
+                                        account, connection_generation, None);
         }
         if let Some(focus) = participant_focus.as_ref() {
-            record_connection_transport(&store_path, &room_id, focus, None);
+            record_connection_transport(&store_path, &room_id, focus,
+                                        account, connection_generation, None);
         }
 
         enqueue(&events, json!({
@@ -2438,6 +2549,7 @@ fn forget_membership_published(key: &str) {
 }
 
 fn forget_room_memberships_published(room_id: &str, account: Option<(&str, &str)>) {
+    forget_room_connection_transports(room_id, account);
     let prefix = format!("{room_id}\u{1f}");
     if let Ok(mut seen) = OWN_MEMBERSHIP_PUBLISHED.lock() {
         seen.retain(|key| {
@@ -2462,6 +2574,7 @@ fn state_key_belongs_to(state_key: &str, user_id: &str, device_id: &str) -> bool
 /// account, which in an A -> B overlap or with concurrent live accounts
 /// cleared a session that was still running.
 pub(crate) fn forget_account_memberships_published(user_id: &str, device_id: &str) {
+    forget_connection_transports_for_account(user_id, device_id);
     if let Ok(mut seen) = OWN_MEMBERSHIP_PUBLISHED.lock() {
         seen.retain(|key| {
             key.split_once('\u{1f}')
@@ -4830,13 +4943,14 @@ mod tests {
         assert_eq!(wire["livekit_service_url"], "wss://cs-transport.example.org");
         assert_eq!(wire["url"], "wss://cs-transport.example.org");
         assert_eq!(wire["server_name"], "example.org");
+        let generation = ConnectionGeneration { client: 1, call: 1 };
         record_connection_transport(
             std::path::Path::new("/acct-parse"), "!parse:example",
-            &transport, None);
+            &transport, None, generation, None);
         assert_eq!(
             cs_livekit_connection(
                 std::path::Path::new("/acct-parse"), "!parse:example",
-                &transport.service_url),
+                &transport.service_url, generation),
             Err("stable_context_missing"));
 
         let https = parse_transport(&json!({
@@ -4860,18 +4974,19 @@ mod tests {
         let wire = transport.to_json();
         assert!(wire.get("url").is_none());
         assert!(wire.get("server_name").is_none());
+        let generation = ConnectionGeneration { client: 1, call: 1 };
         record_connection_transport(
             std::path::Path::new("/acct-legacy"), "!legacy:example",
-            &transport, None);
+            &transport, None, generation, None);
         assert_eq!(
             cs_livekit_connection(
                 std::path::Path::new("/acct-legacy"), "!legacy:example",
-                "https://sfu.example.org"),
+                "https://sfu.example.org", generation),
             Ok(None));
         assert_eq!(
             cs_livekit_connection(
                 std::path::Path::new("/acct-legacy"), "!legacy:example",
-                "wss://unknown.example.org"),
+                "wss://unknown.example.org", generation),
             Err("stable_context_missing"));
         assert!(parse_transport(&json!({
             "type": "m.livekit",
@@ -4889,24 +5004,28 @@ mod tests {
             server_name: Some(server.to_owned()),
             kind: TransportKind::CsLivekit,
         };
+        let generation = ConnectionGeneration { client: 7, call: 3 };
         record_connection_transport(
             std::path::Path::new("/acct-a"), "!room:a",
-            &transport("a.example.org"), Some(("m.call#room", "member-a")));
+            &transport("a.example.org"), Some(("@a:x", "A")), generation,
+            Some(("m.call#room", "member-a")));
         record_connection_transport(
             std::path::Path::new("/acct-a"), "!room:b",
-            &transport("b.example.org"), Some(("m.call#room", "member-b")));
+            &transport("b.example.org"), Some(("@a:x", "A")), generation,
+            Some(("m.call#room", "member-b")));
         record_connection_transport(
             std::path::Path::new("/acct-b"), "!room:a",
-            &transport("c.example.org"), Some(("m.call#room", "member-c")));
+            &transport("c.example.org"), Some(("@b:x", "B")), generation,
+            Some(("m.call#room", "member-c")));
 
         let a = cs_livekit_connection(
-            std::path::Path::new("/acct-a"), "!room:a", url)
+            std::path::Path::new("/acct-a"), "!room:a", url, generation)
             .expect("a has a tuple").expect("CS connection");
         let b = cs_livekit_connection(
-            std::path::Path::new("/acct-a"), "!room:b", url)
+            std::path::Path::new("/acct-a"), "!room:b", url, generation)
             .expect("b has a tuple").expect("CS connection");
         let c = cs_livekit_connection(
-            std::path::Path::new("/acct-b"), "!room:a", url)
+            std::path::Path::new("/acct-b"), "!room:a", url, generation)
             .expect("c has a tuple").expect("CS connection");
         assert_eq!(a.server_name.as_deref(), Some("a.example.org"));
         assert_eq!(a.member_id, "member-a");
@@ -4918,10 +5037,11 @@ mod tests {
         // A later discovery pass keeps the tuple published earlier.
         record_connection_transport(
             std::path::Path::new("/acct-a"), "!room:a",
-            &transport("a.example.org"), None);
+            &transport("a.example.org"), Some(("@a:x", "A")), generation,
+            None);
         assert_eq!(
             cs_livekit_connection(
-                std::path::Path::new("/acct-a"), "!room:a", url)
+                std::path::Path::new("/acct-a"), "!room:a", url, generation)
                 .expect("still present").expect("CS connection").member_id,
             "member-a");
     }
@@ -4935,12 +5055,82 @@ mod tests {
             server_name: None,
             kind: TransportKind::CsLivekit,
         };
+        let generation = ConnectionGeneration { client: 1, call: 1 };
         record_connection_transport(
             std::path::Path::new("/acct-missing"), "!room:missing",
-            &transport, None);
+            &transport, None, generation, None);
         assert_eq!(
             cs_livekit_connection(
-                std::path::Path::new("/acct-missing"), "!room:missing", url),
+                std::path::Path::new("/acct-missing"), "!room:missing", url,
+                generation),
+            Err("stable_context_missing"));
+    }
+
+    #[test]
+    fn cs_livekit_tuple_generation_must_match_the_current_join() {
+        let store = std::path::Path::new("/acct-generation");
+        let room = "!room:generation";
+        let url = "wss://generation.example.org";
+        let transport = LivekitTransport {
+            service_url: url.to_owned(),
+            alias: None,
+            server_name: None,
+            kind: TransportKind::CsLivekit,
+        };
+        let first = ConnectionGeneration {
+            client: 4,
+            call: begin_call_generation(store, room),
+        };
+        record_connection_transport(
+            store, room, &transport, Some(("@a:x", "A")), first,
+            Some(("m.call#room", "member-a")));
+        assert_eq!(
+            cs_livekit_connection(store, room, url, first)
+                .expect("current tuple").expect("CS connection").member_id,
+            "member-a");
+        assert_eq!(
+            cs_livekit_connection(
+                store, room, url,
+                ConnectionGeneration { client: 4, call: first.call + 1 }),
+            Err("stale_stable_context"));
+
+        let second = ConnectionGeneration {
+            client: 4,
+            call: begin_call_generation(store, room),
+        };
+        assert_eq!(
+            cs_livekit_connection(store, room, url, second),
+            Err("stable_context_missing"));
+        record_connection_transport(
+            store, room, &transport, Some(("@a:x", "A")), second,
+            Some(("m.call#room", "member-b")));
+        let selected = cs_livekit_connection(store, room, url, second)
+            .expect("new tuple").expect("CS connection");
+        assert_eq!(selected.member_id, "member-b");
+        assert_eq!(
+            cs_livekit_connection(store, room, url, first),
+            Err("stale_stable_context"));
+    }
+
+    #[test]
+    fn cs_livekit_connection_forgets_on_account_retirement() {
+        let store = std::path::Path::new("/acct-retire");
+        let room = "!room:retire";
+        let url = "wss://retire.example.org";
+        let transport = LivekitTransport {
+            service_url: url.to_owned(),
+            alias: None,
+            server_name: None,
+            kind: TransportKind::CsLivekit,
+        };
+        let generation = ConnectionGeneration { client: 2, call: 1 };
+        record_connection_transport(
+            store, room, &transport, Some(("@retire:x", "R")), generation,
+            Some(("m.call#room", "member-r")));
+        assert!(cs_livekit_connection(store, room, url, generation).is_ok());
+        forget_account_memberships_published("@retire:x", "R");
+        assert_eq!(
+            cs_livekit_connection(store, room, url, generation),
             Err("stable_context_missing"));
     }
 

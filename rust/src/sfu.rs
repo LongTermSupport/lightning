@@ -1851,6 +1851,10 @@ pub(crate) fn connect_many(
     }
     let device_id = client.device_id()
         .ok_or_else(|| "no session".to_owned())?.to_string();
+    let connection_generation = crate::rtc::ConnectionGeneration {
+        client: bridge.timelines.lifecycle(),
+        call: crate::rtc::current_call_generation(&bridge.store_path, &room_id),
+    };
 
     disconnect(bridge);
     let generation = bridge.sfu.generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1880,7 +1884,7 @@ pub(crate) fn connect_many(
         let (leave_tx, leave_rx) = tokio::sync::oneshot::channel();
         let task = bridge.runtime.spawn(async move {
             let result = match cs_livekit_connection(
-                &store_path, &room_id, &service_url)
+                &store_path, &room_id, &service_url, connection_generation)
             {
                 Ok(Some(connection)) => fetch_cs_livekit_credentials(
                     &client, &store_path, &service_url, &room_id, &connection,
@@ -2693,12 +2697,15 @@ mod tests {
             server_name: Some(server.to_owned()),
             kind: crate::rtc::TransportKind::CsLivekit,
         };
+        let generation = crate::rtc::ConnectionGeneration { client: 9, call: 1 };
         crate::rtc::record_connection_transport(
             std::path::Path::new("/acct-a"), "!room:a",
-            &transport("a.example.org"), Some(("m.call#room", "member-a")));
+            &transport("a.example.org"), Some(("@a:x", "A")), generation,
+            Some(("m.call#room", "member-a")));
         crate::rtc::record_connection_transport(
             std::path::Path::new("/acct-b"), "!room:b",
-            &transport("b.example.org"), Some(("m.call#room", "member-b")));
+            &transport("b.example.org"), Some(("@b:x", "B")), generation,
+            Some(("m.call#room", "member-b")));
 
         let server = token_server(vec![(CS_STABLE_PATH, TokenReply::ok("tuple.jwt"))]);
         let base = url::Url::parse(&server.base).unwrap();
@@ -2707,7 +2714,7 @@ mod tests {
             ("/acct-b", "!room:b"),
         ] {
             let connection = crate::rtc::cs_livekit_connection(
-                std::path::Path::new(account), room, url)
+                std::path::Path::new(account), room, url, generation)
                 .expect("stable context").expect("CS connection");
             let jwt = fetch_cs_livekit_for_connection(
                 &token_http(), &base, CsTokenPath::Stable, Some("test-token"),
@@ -2729,6 +2736,69 @@ mod tests {
         assert_eq!(second["room_id"], "!room:b");
         assert_eq!(second["member_id"], "member-b");
         assert_eq!(second["server_name"], "b.example.org");
+    }
+
+    #[tokio::test]
+    async fn cs_livekit_rejoin_retires_tuple_a_before_requesting_tuple_b() {
+        let store = std::path::Path::new("/acct-rejoin");
+        let room = "!room:rejoin";
+        let url = "wss://rejoin.example.org";
+        let account = Some(("@rejoin:x", "JOIN"));
+        let transport = LivekitTransport {
+            service_url: url.to_owned(),
+            alias: None,
+            server_name: Some("rejoin.example.org".to_owned()),
+            kind: crate::rtc::TransportKind::CsLivekit,
+        };
+        let server = token_server(vec![(CS_STABLE_PATH, TokenReply::ok("join.jwt"))]);
+        let base = url::Url::parse(&server.base).unwrap();
+        let initial = crate::rtc::ConnectionGeneration {
+            client: 11,
+            call: crate::rtc::begin_call_generation(store, room),
+        };
+        crate::rtc::record_connection_transport(
+            store, room, &transport, account, initial,
+            Some(("m.call#room", "member-a")));
+        let selected_a = crate::rtc::cs_livekit_connection(
+            store, room, url, initial).expect("tuple A").expect("CS connection");
+        assert_eq!(selected_a.member_id, "member-a");
+
+        crate::rtc::forget_account_memberships_published("@rejoin:x", "JOIN");
+        assert_eq!(
+            crate::rtc::cs_livekit_connection(store, room, url, initial),
+            Err("stable_context_missing"));
+        // Rediscovery after retirement records the transport but no tuple.
+        crate::rtc::record_connection_transport(
+            store, room, &transport, account, initial, None);
+        let intermediate = crate::rtc::cs_livekit_connection(
+            store, room, url, initial);
+        assert_eq!(intermediate, Err("stable_context_missing"));
+        assert!(server.seen.lock().unwrap().is_empty(),
+                "an intermediate connection reached the token endpoint");
+
+        let next = crate::rtc::ConnectionGeneration {
+            client: 11,
+            call: crate::rtc::begin_call_generation(store, room),
+        };
+        crate::rtc::record_connection_transport(
+            store, room, &transport, account, next,
+            Some(("m.call#room", "member-b")));
+        let selected_b = crate::rtc::cs_livekit_connection(
+            store, room, url, next).expect("tuple B").expect("CS connection");
+        assert_eq!(selected_b.member_id, "member-b");
+        assert_eq!(
+            crate::rtc::cs_livekit_connection(store, room, url, initial),
+            Err("stale_stable_context"));
+        fetch_cs_livekit_for_connection(
+            &token_http(), &base, CsTokenPath::Stable, Some("test-token"),
+            url, room, &selected_b, Duration::from_secs(2)).await
+            .expect("token");
+        let seen = server.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        let body = serde_json::from_slice::<serde_json::Value>(&seen[0].body)
+            .unwrap();
+        assert_eq!(body["member_id"], "member-b");
+        assert_eq!(body["slot_id"], "m.call#room");
     }
 
     #[tokio::test]
