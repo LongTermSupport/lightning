@@ -6939,7 +6939,7 @@ QString AppController::sessionDiagnosticsText() const
                   localSearch, localSearch, false, true);
     const bool gifs = m_client && m_client->supportsGifProvider();
     addCapability(QStringLiteral("gifs"), tr("GIF search and sending"), gifs,
-                  gifs, false, true);
+                  gifs, false, true, QStringLiteral("not-tested"));
     const bool profileBios = m_client && m_client->supportsProfileBios();
     addCapability(QStringLiteral("profile-bios"), tr("Profile bios"),
                   profileBios, profileBios, false, true,
