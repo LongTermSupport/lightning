@@ -4959,15 +4959,38 @@ fn item_event_id(item: &Arc<TimelineItem>) -> Option<String> {
     item.as_event().and_then(|event| event.event_id()).map(|id| id.to_string())
 }
 
-/// A wedged echo rebuilt from the send-queue store keeps only the error's text,
-/// ruma's "[403 / M_FORBIDDEN] …".
+/// A wedge rebuilt from the send-queue store keeps only the error's text. Read
+/// a recognizable ruma server refusal instead of guessing from arbitrary text.
+fn server_refusal_status(msg: &str) -> Option<u16> {
+    let msg = msg.strip_prefix("Other unrecoverable error: ").unwrap_or(msg);
+    let msg = msg.strip_prefix("the server returned an error: ").unwrap_or(msg);
+    let rest = msg.strip_prefix('[')?;
+    let code: u16 = rest.get(..3)?.parse().ok()?;
+    rest.get(3..)?.starts_with(" / ").then_some(code)
+}
+
+fn server_refused(error: &matrix_sdk::Error) -> bool {
+    match error {
+        matrix_sdk::Error::SendQueueWedgeError(wedge) => match &**wedge {
+            matrix_sdk::QueueWedgeError::GenericApiError { msg } => {
+                matches!(server_refusal_status(msg), Some(400..=499))
+            }
+            _ => false,
+        },
+        _ => crate::roomaction::failure_reason(error).starts_with("http_"),
+    }
+}
+
+/// A send refused with 403 in a room the server no longer lists as joined is
+/// "room_gone"; only a recognizable 403 sets the probe.
 fn send_refused_with_403(error: &matrix_sdk::Error) -> bool {
     match error {
-        matrix_sdk::Error::SendQueueWedgeError(wedge) => matches!(
-            wedge.as_ref(),
-            matrix_sdk::QueueWedgeError::GenericApiError { msg }
-                if msg.strip_prefix("the server returned an error: ").unwrap_or(msg).starts_with("[403 /")
-        ),
+        matrix_sdk::Error::SendQueueWedgeError(wedge) => match &**wedge {
+            matrix_sdk::QueueWedgeError::GenericApiError { msg } => {
+                server_refusal_status(msg) == Some(403)
+            }
+            _ => false,
+        },
         _ => crate::roomaction::failure_reason(error).starts_with("http_403_"),
     }
 }
@@ -4983,7 +5006,7 @@ fn send_failure(error: &matrix_sdk::Error, is_recoverable: bool) -> SendFailure 
     }
     let category = if is_recoverable {
         "network"
-    } else if send_refused_with_403(error) || matches!(error, matrix_sdk::Error::Http(_)) {
+    } else if server_refused(error) || matches!(error, matrix_sdk::Error::Http(_)) {
         "rejected"
     } else {
         "unknown"
@@ -7998,6 +8021,39 @@ mod tests {
 
         let failure = send_failure(&matrix_sdk::Error::Timeout, true);
         assert_eq!(failure.category, "network");
+    }
+
+    #[test]
+    fn send_refusal_server_refusal_fixture_survives_reconstruction() {
+        let wedge = |msg: &str| {
+            queue_failure(matrix_sdk::QueueWedgeError::GenericApiError {
+                msg: msg.to_owned(),
+            })
+        };
+        let before = wedge(
+            "the server returned an error: [404 / M_NOT_FOUND] that room is gone",
+        );
+        assert_eq!(send_failure(&before, false).category, "rejected");
+        let after = wedge(&before.to_string());
+        assert_eq!(send_failure(&after, false).category, "rejected");
+
+        let forbidden = wedge(
+            "the server returned an error: [403 / M_FORBIDDEN] not allowed",
+        );
+        assert_eq!(send_failure(&forbidden, false).category, "rejected");
+        assert!(super::send_refused_with_403(&forbidden));
+        let forbidden_after = wedge(&forbidden.to_string());
+        assert!(super::send_refused_with_403(&forbidden_after));
+
+        let local = wedge("SECRET-SENTINEL local failure");
+        assert_eq!(send_failure(&local, false).category, "unknown");
+        assert!(!super::send_refused_with_403(&local));
+
+        let ambiguous = queue_failure(matrix_sdk::QueueWedgeError::CrossVerificationRequired);
+        assert_eq!(
+            send_failure(&ambiguous, false).category,
+            "cross_verification_required"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
