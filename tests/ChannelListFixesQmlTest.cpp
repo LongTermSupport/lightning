@@ -373,9 +373,11 @@ Item {
             Q_ARG(QVariant, QStringLiteral("!space:x")),
             Q_ARG(QVariant, QString())));
         QTRY_VERIFY(dialog->property("opened").toBool());
-        auto *swatch = h.window->contentItem()->findChild<QQuickItem *>(
-            QStringLiteral("spaceColourSwatch"));
-        QVERIFY(swatch);
+        QQuickItem *swatch = nullptr;
+        QTRY_VERIFY((swatch = dialog->findChild<QQuickItem *>(
+                         QStringLiteral("spaceColourSwatch"))) != nullptr
+                    || (swatch = h.window->contentItem()->findChild<QQuickItem *>(
+                            QStringLiteral("spaceColourSwatch"))) != nullptr);
         const QPoint at = swatch->mapToScene(
             QPointF(swatch->width() / 2, swatch->height() / 2)).toPoint();
         QTest::mouseClick(h.window.get(), Qt::LeftButton, Qt::NoModifier, at);
