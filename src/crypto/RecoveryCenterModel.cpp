@@ -392,13 +392,27 @@ void RecoveryCenterModel::rebuild()
         case CryptoHealthModel::No: {
             const bool recoveryKey =
                 m_bootstrap && m_bootstrap->needsRecoveryKey();
+            const QString setup = m_health->crossSigningSetup();
+            QString explanation;
+            if (recoveryKey) {
+                explanation = tr("Enter your recovery key, or verify this "
+                                 "session from another session.");
+            } else if (setup == QLatin1String("not_set_up")) {
+                explanation = tr("This account has no cross-signing identity, "
+                                 "so this session cannot be verified yet. "
+                                 "Verification needs one; set up cross-signing "
+                                 "first.");
+            } else if (setup == QLatin1String("unconfirmed")) {
+                explanation = tr("Cross-signing setup has not finished, so this "
+                                 "session cannot be verified yet. Finish the "
+                                 "cross-signing setup first.");
+            } else {
+                explanation = tr("Verify this session from another session.");
+            }
             rows.append(row(
                 QStringLiteral("deviceUnverified"), Severity::Warning,
                 Knowledge::Known, tr("This session is not verified"),
-                recoveryKey
-                    ? tr("Enter your recovery key, or verify this session "
-                         "from another session.")
-                    : tr("Verify this session from another session."),
+                explanation,
                 recoveryKey ? QStringLiteral("openRecoveryKeyEntry")
                             : QStringLiteral("openVerification"),
                 healthObserved));

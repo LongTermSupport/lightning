@@ -106,10 +106,13 @@ ColumnLayout {
     }
     function actionText(actionId) {
         if (actionId === "refresh") return qsTr("Check again")
-        if (actionId === "openVerification")
-            return root.verificationControlAvailable
-                   ? qsTr("Verify this session")
-                   : qsTr("Set up cross-signing")
+        if (actionId === "openVerification") {
+            if (root.verificationControlAvailable)
+                return qsTr("Verify this session")
+            if (root.crossSigningSetup === "unconfirmed")
+                return qsTr("Finish cross-signing setup")
+            return qsTr("Set up cross-signing")
+        }
         if (actionId === "openRecoveryKeyEntry") return qsTr("Use recovery key")
         if (actionId === "openBackupSetup") return qsTr("Set up key backup")
         if (actionId === "openBackupProgress") return qsTr("View backup progress")
