@@ -124,10 +124,11 @@ AiController::AiController(QObject *parent, AiRuntimeFactory *runtimeFactory)
             [this](const JobResult &result) { onJobFinished(result); });
     connect(m_jobs, &AiJobManager::jobProgress, this,
             [this](quint64 jobId, double fraction) {
-                const QString key = m_jobKeys.value(jobId);
-                if (key.isEmpty())
+                const auto slot = m_jobSlots.constFind(jobId);
+                if (slot == m_jobSlots.constEnd()
+                    || !pendingMatches(slot->key, slot->pendingId))
                     return;
-                auto it = m_pending.find(key);
+                auto it = m_pending.find(slot->key);
                 if (it == m_pending.end())
                     return;
                 it->progress = fraction;
@@ -515,6 +516,11 @@ quint64 AiController::startForEvent(const QString &paneId,
     if (!paneId.isEmpty() && !scope.isValid())
         return 0;
     const QString key = resultKey(eventId, capability);
+    const auto existing = m_pending.constFind(key);
+    const quint64 previousJob = existing == m_pending.constEnd()
+        ? 0 : existing->jobId;
+    if (previousJob != 0)
+        m_jobSlots.remove(previousJob);
     const quint64 pendingId = ++m_nextPendingId;
     PendingResult pending;
     pending.state = QStringLiteral("queued");
@@ -526,6 +532,8 @@ quint64 AiController::startForEvent(const QString &paneId,
     pending.pendingId = pendingId;
     m_pending.insert(key, pending);
     bump();
+    if (previousJob != 0)
+        m_jobs->cancel(previousJob);
 
     const quint64 generation = m_generation;
     const QString room = roomId;
@@ -558,6 +566,14 @@ quint64 AiController::startForEvent(const QString &paneId,
             });
         });
     return 0;
+}
+
+bool AiController::pendingMatches(const QString &key, quint64 pendingId) const
+{
+    if (pendingId == 0)
+        return false;
+    const auto it = m_pending.constFind(key);
+    return it != m_pending.constEnd() && it->pendingId == pendingId;
 }
 
 bool AiController::pendingQueued(const QString &key, quint64 pendingId) const
@@ -645,7 +661,7 @@ void AiController::submitRequest(const QString &key, quint64 pendingId,
     const quint64 jobId = m_jobs->submit(request);
     m_resolveOverride.remove(capability);
 
-    m_jobKeys.insert(jobId, key);
+    m_jobSlots.insert(jobId, JobSlot{ key, pendingId });
     pendingIt = m_pending.find(key);
     if (pendingIt == m_pending.end())
         return;
@@ -671,8 +687,13 @@ void AiController::finishWithError(const QString &key, ErrorCode error)
 
 void AiController::onJobFinished(const JobResult &result)
 {
-    const QString key = m_jobKeys.take(result.jobId);
-    if (key.isEmpty())
+    const auto slot = m_jobSlots.find(result.jobId);
+    if (slot == m_jobSlots.end())
+        return;
+    const QString key = slot->key;
+    const quint64 pendingId = slot->pendingId;
+    m_jobSlots.erase(slot);
+    if (!pendingMatches(key, pendingId))
         return;
     auto it = m_pending.find(key);
     if (it == m_pending.end())
@@ -797,7 +818,7 @@ void AiController::clearAll()
 {
     ++m_generation;
     m_pending.clear();
-    m_jobKeys.clear();
+    m_jobSlots.clear();
     m_results.clearAll();
     if (m_jobs)
         m_jobs->cancelAll();
@@ -823,7 +844,7 @@ void AiController::invalidateSource(const QString &roomId, const QString &eventI
             continue;
         if (it->jobId != 0) {
             cancel.append(it->jobId);
-            m_jobKeys.remove(it->jobId);
+            m_jobSlots.remove(it->jobId);
         }
         if (redacted) {
             m_pending.erase(it);
@@ -867,7 +888,7 @@ void AiController::revalidateSources()
             continue;
         if (it->jobId != 0) {
             cancel.append(it->jobId);
-            m_jobKeys.remove(it->jobId);
+            m_jobSlots.remove(it->jobId);
         }
         m_pending.erase(it);
         changed = true;
@@ -892,7 +913,7 @@ void AiController::invalidateRoom(const QString &roomId)
             continue;
         if (it->jobId != 0) {
             cancel.append(it->jobId);
-            m_jobKeys.remove(it->jobId);
+            m_jobSlots.remove(it->jobId);
         }
         m_pending.erase(it);
     }

@@ -148,6 +148,7 @@ private:
     quint64 startForEvent(const QString &paneId, const QString &capability,
                           const QString &roomId, const QString &eventId,
                           const QVariantMap &params);
+    bool pendingMatches(const QString &key, quint64 pendingId) const;
     bool pendingQueued(const QString &key, quint64 pendingId) const;
     void submitRequest(const QString &key, quint64 pendingId, JobRequest request);
     void onJobFinished(const JobResult &result);
@@ -165,8 +166,13 @@ private:
     SourceIsCurrent m_sourceIsCurrent;
     mutable AiResultStore m_results;
     QHash<Capability, std::shared_ptr<SourcePreparer>> m_preparers;
+    struct JobSlot
+    {
+        QString key;
+        quint64 pendingId = 0;
+    };
     QHash<QString, PendingResult> m_pending;
-    QHash<quint64, QString> m_jobKeys;
+    QHash<quint64, JobSlot> m_jobSlots;
     QHash<Capability, std::pair<EngineInfo, QString>> m_resolveOverride;
     QHash<QString, double> m_modelProgress;
     quint64 m_generation = 0;

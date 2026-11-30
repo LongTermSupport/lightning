@@ -212,7 +212,8 @@ public:
         JobResult result;
         result.jobId = id;
         result.capability = request.capability;
-        result.text = QStringLiteral("mock transcript");
+        const QString tag = request.params.value(QStringLiteral("tag")).toString();
+        result.text = tag.isEmpty() ? QStringLiteral("mock transcript") : tag;
         result.engineId = QStringLiteral("mock");
         result.engineVersion = QStringLiteral("1.0.0");
         result.source = request.source;
@@ -571,11 +572,69 @@ private Q_SLOTS:
         QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("running"),
                                   15000);
 
+        app.panes()->focusPane(first->paneId());
+        QCOMPARE(app.focusedPane(), first);
         app.panes()->setPaneTarget(secondPaneId, kRoomB, QString());
         QTRY_COMPARE_WITH_TIMEOUT(aiState(ai, eventId), QStringLiteral("done"),
                                   15000);
         QCOMPARE(aiResult(ai, eventId).value(QStringLiteral("text")).toString(),
                  QStringLiteral("mock transcript"));
+    }
+
+    void supersededRunningJobCannotReplaceTheNewRequest()
+    {
+        auto *controller = makeController();
+        const QString eventId = QStringLiteral("$superseded");
+        QVariantMap oldParams;
+        oldParams.insert(QStringLiteral("tag"), QStringLiteral("old"));
+        QVariantMap newParams;
+        newParams.insert(QStringLiteral("tag"), QStringLiteral("new"));
+
+        controller->runForEvent(QStringLiteral("transcription"), kRoomA, eventId,
+                                oldParams);
+        QTRY_COMPARE(aiState(controller, eventId), QStringLiteral("running"));
+        QCOMPARE(int(m_factory.runtime.runs.size()), 1);
+
+        controller->runForEvent(QStringLiteral("transcription"), kRoomA, eventId,
+                                newParams);
+        QTRY_COMPARE(aiState(controller, eventId), QStringLiteral("running"));
+        QCOMPARE(int(m_factory.runtime.cancels.size()), 1);
+
+        m_factory.runtime.finishNext();
+        QTest::qWait(100);
+        QCOMPARE(aiState(controller, eventId), QStringLiteral("running"));
+        QVERIFY(!aiResult(controller, eventId).contains(QStringLiteral("text")));
+
+        QTRY_COMPARE(int(m_factory.runtime.runs.size()), 2);
+        m_factory.runtime.finishNext();
+        QTRY_COMPARE(aiState(controller, eventId), QStringLiteral("done"));
+        QCOMPARE(aiResult(controller, eventId)
+                     .value(QStringLiteral("text")).toString(),
+                 QStringLiteral("new"));
+    }
+
+    void missingModelDoesNotFallBackToFocus()
+    {
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        app.setCurrentRoomId(kRoomA);
+        auto *ai = aiForApp(app);
+        QVERIFY(ai);
+        ai->registerPreparer(Capability::Transcription,
+                             std::make_unique<ImmediatePreparer>());
+        QTRY_COMPARE_WITH_TIMEOUT(ai->availability(QStringLiteral("transcription")),
+                                  QStringLiteral("ready"), 10000);
+        QVERIFY(app.focusedPane());
+
+        const QString eventId = QStringLiteral("$no-model");
+        const QVariantMap params{ { QStringLiteral("mock"), QStringLiteral("slow") } };
+        QVERIFY(QMetaObject::invokeMethod(
+            &app, "runLocalAiForModel",
+            Q_ARG(QString, QStringLiteral("transcription")),
+            Q_ARG(QObject *, nullptr), Q_ARG(QString, eventId),
+            Q_ARG(QVariantMap, params)));
+        QTest::qWait(100);
+        QCOMPARE(aiState(ai, eventId), QStringLiteral("none"));
     }
 
     void retargetingThePaneDuringPreparationDropsTheRequest()
