@@ -3640,11 +3640,10 @@ void AppController::prepareForShutdown()
         stalltrace::Scope stallScope("quit-stop-sync");
         m_client->stopSync();
     }
+    noteLiveAccountsStep(QStringLiteral("quit:foreground-stopped"), QString());
 
     if (m_sessionPool) {
         stalltrace::Scope stallScope("quit-live-accounts");
-        noteLiveAccountsStep(QStringLiteral("quit:foreground-stopped"),
-                             QString());
 #ifdef ENABLE_RUST_SDK_BACKEND
         if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get())) {
             noteLiveAccountsStep(QStringLiteral("quit:foreground-retiring"),
