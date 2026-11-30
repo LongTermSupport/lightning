@@ -417,7 +417,7 @@ private Q_SLOTS:
         QVERIFY(!settingsContainText(settings, QStringLiteral("plain current")));
         QVERIFY(!settingsContainText(settings, QStringLiteral("plain revised")));
         QVERIFY(!settingsContainText(settings, QStringLiteral("secret current")));
-        QVERIFY(store.versions(kPlainRoom).size() >= 1);
+        QVERIFY(store.versions(kPlainRoom).isEmpty());
 
         DraftStore reopened;
         reopened.setSettings(&settings);

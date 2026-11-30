@@ -980,6 +980,7 @@ private slots:
     {
         m_controller->setCurrentRoomId(QStringLiteral("!devs:mock.local"));
         auto *composer = m_controller->composer();
+        composer->cancelReplyOrEdit();
         composer->clear();
         auto *mock = m_controller->findChild<MockMatrixClient *>();
         QVERIFY(mock);

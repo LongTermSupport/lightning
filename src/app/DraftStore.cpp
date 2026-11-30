@@ -248,8 +248,11 @@ void DraftStore::saveInternal(const QString &draftKey,
         return;
     }
     const bool persist = persistAllowed(realRoomId);
+    const bool wasMemory = m_memory.contains(draftKey);
     const QVariantMap old = loadRaw(draftKey);
     QVariantList history = loadHistoryRaw(draftKey);
+    if (!persist && !wasMemory)
+        history.clear();
     const QVariantMap content = contentOf(draft);
     if (!old.isEmpty() && contentOf(old) != content) {
         history.prepend(versionOf(old, old.value(QStringLiteral("updatedAt"))
