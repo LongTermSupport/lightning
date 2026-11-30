@@ -711,6 +711,15 @@ impl RustClient {
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
+        let correlation = match correlation {
+            Some((family, op_id)) => {
+                if !reserve_terminal(&self.command_events, op_id) {
+                    return false;
+                }
+                Some((family, op_id))
+            }
+            None => None,
+        };
         let admitted = match correlation {
             Some((family, op_id)) => {
                 let key = opoutcome::OperationKey::new(
@@ -720,7 +729,10 @@ impl RustClient {
                 );
                 match self.completions.admit(key, family) {
                     opoutcome::Admission::Accepted(guard) => Some((guard, key, family)),
-                    opoutcome::Admission::Refused(_) => return false,
+                    opoutcome::Admission::Refused(_) => {
+                        abandon_terminal(&self.command_events, op_id);
+                        return false;
+                    }
                 }
             }
             None => None,
@@ -753,8 +765,9 @@ impl RustClient {
                         }),
                     ),
                 }
-            } else if let Some((guard, _, _)) = &report_admitted {
+            } else if let Some((guard, key, _)) = &report_admitted {
                 guard.finish_typed();
+                abandon_terminal(&terminal, key.op_id);
             }
         });
         match admitted {
@@ -798,6 +811,14 @@ impl RustClient {
                 lifecycle,
                 op_id,
             ));
+        }
+    }
+}
+
+fn abandon_terminal(queue: &EventQueueRef, op_id: u64) {
+    if let LaneLookup::Lane(lane) = terminal_delivery(queue) {
+        if let Ok(mut lane) = lane.lock() {
+            lane.abandon(op_id);
         }
     }
 }
