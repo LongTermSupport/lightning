@@ -97,6 +97,7 @@ ColumnLayout {
                 Label {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
+                    Layout.preferredWidth: 0
                     text: qsTr("Recovery center")
                     color: AppTheme.stormTextSecondary
                     font.pixelSize: AppTheme.settingsOptionSize
@@ -158,6 +159,7 @@ ColumnLayout {
                             objectName: "recoveryCenterLabel_" + issueRow.issueId
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
+                            Layout.preferredWidth: 0
                             wrapMode: Text.WordWrap
                             lineHeight: AppTheme.lineHeightBody
                             lineHeightMode: Text.ProportionalHeight
@@ -203,6 +205,7 @@ ColumnLayout {
                                      && issueRow.issueId !== "checkFailed"
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
+                            Layout.preferredWidth: 0
                             wrapMode: Text.WordWrap
                             color: AppTheme.stormTextMuted
                             font.pixelSize: AppTheme.textMeta
