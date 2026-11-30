@@ -289,6 +289,28 @@ private slots:
                  QStringLiteral("after"));
     }
 
+    void aRetargetedDialogDoesNotSendOrClearTheNewRoomsDraft()
+    {
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        QTest::qWait(20);
+        m_controller->composer()->setText(QStringLiteral("old room draft"));
+        QVariantMap snapshot = message(QStringLiteral("scheduled in the old room"));
+        snapshot.insert(QStringLiteral("roomId"),
+                        QStringLiteral("!general:mock.local"));
+        openFor(snapshot);
+        QCOMPARE(pendingCount(), 0);
+
+        m_controller->setCurrentRoomId(QStringLiteral("!devs:mock.local"));
+        QTest::qWait(20);
+        m_controller->composer()->setText(QStringLiteral("new room draft"));
+        QVERIFY(QMetaObject::invokeMethod(m_dialog, "submit"));
+        QTest::qWait(80);
+        QCOMPARE(pendingCount(), 0);
+        QCOMPARE(m_controller->composer()->text(),
+                 QStringLiteral("new room draft"));
+        QVERIFY(m_dialog->property("visible").toBool());
+    }
+
     void thePrefillIsOneHourAheadAsASingleInstant()
     {
         openFor(message(QStringLiteral("prefill")));

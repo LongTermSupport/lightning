@@ -5,6 +5,7 @@ import MatrixClient
 
 Dialog {
     id: root
+    property ConversationPane pane: app.focusedPane
     objectName: "sendLaterDialog"
     modal: true
     Overlay.modal: Rectangle { color: AppTheme.modalScrim }
@@ -20,9 +21,19 @@ Dialog {
     property var message: ({})
     property string choice: "30m"
     property string editingId: ""
+    property ConversationPane openerPane: null
+    property var openerTarget: null
+    property bool openerCaptured: false
+    property string openedRoomId: ""
+    property string openedAccountId: ""
 
     function openFor(snapshot) {
+        openerPane = pane
+        openerTarget = pane ? pane.composer : null
+        openerCaptured = true
         message = snapshot || ({})
+        openedRoomId = pane ? pane.roomId : ""
+        openedAccountId = app.accounts ? app.accounts.activeUserId : ""
         choice = "30m"
         editingId = ""
         // Date and time come from ONE instant (now + 1 h): taking the date
@@ -37,10 +48,19 @@ Dialog {
     readonly property bool hasMessage: !!message
                                        && ((!!message.body && message.body.length > 0)
                                            || message.withAttachments === true)
-    readonly property string roomId: hasMessage ? message.roomId : app.currentRoomId
+    readonly property string roomId: hasMessage ? message.roomId : pane.roomId
+
+    function targetStillOpen() {
+        return root.openerCaptured && !!root.openerPane
+            && root.openerPane === pane
+            && !!root.openerTarget && root.openerTarget === pane.composer
+            && root.openedRoomId === pane.roomId
+            && root.openedAccountId
+               === (app.accounts ? app.accounts.activeUserId : "")
+    }
 
     function submit() {
-        if (!root.hasMessage || root.customInvalid)
+        if (!root.hasMessage || root.customInvalid || !root.targetStillOpen())
             return
         var at = root.sendAtMs()
         if (at < 0)
@@ -48,10 +68,11 @@ Dialog {
         var message = root.message
         if (message.withAttachments === true) {
             // Checked before anything uploads: past this point nothing is refused.
-            if (!root.scheduler.hasRoomFor(app.composer.attachments.rowCount() + 1))
+            if (!root.scheduler.hasRoomFor(
+                    root.openerPane.composer.attachments.rowCount() + 1))
                 return
             message = Object.assign({}, root.message)
-            var prepared = app.composer.prepareAttachmentsForSchedule(
+            var prepared = root.openerPane.composer.prepareAttachmentsForSchedule(
                 message.roomId,
                 message.captionable === true ? message.body : "",
                 message.mentionIds || [],
@@ -63,7 +84,7 @@ Dialog {
         }
         var id = root.scheduler.schedule(message, at)
         if (id.length > 0) {
-            app.composer.clear()
+            root.openerPane.composer.clear()
             root.close()
         }
     }

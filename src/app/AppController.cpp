@@ -4698,6 +4698,34 @@ void AppController::setCurrentRoomId(const QString &roomId)
     Q_EMIT currentRoomIdChanged();
 }
 
+ConversationPane *AppController::createDetachedPaneForTest()
+{
+    auto pane = std::make_unique<ConversationPane>(this);
+    TimelineModel *timeline = pane->timeline();
+    timeline->setClient(m_client.get());
+    timeline->setProfileResolver(m_userProfiles.get());
+    pane->composer()->setClient(m_client.get());
+    pane->composer()->setDraftStore(m_draftStore.get());
+    pane->composer()->attachments()->setStagedImages(&m_stagedImages);
+    pane->mentionSuggestions()->setClient(m_client.get());
+    pane->thread()->setClient(m_client.get());
+    pane->thread()->setDraftStore(m_draftStore.get());
+    pane->thread()->attachments()->setStagedImages(&m_stagedImages);
+    pane->richComposerBridge()->setThread(pane->thread());
+    pane->pagination()->setAnchorStore(m_primaryAnchorStore.get());
+    pane->pagination()->setClient(m_client.get());
+    pane->pagination()->setTimelineModel(timeline);
+    pane->pagination()->setAnchorPersistence(m_backend == RustBackend);
+    pane->readReceipts()->setClient(m_client.get());
+    pane->readReceipts()->setTimelineModel(timeline);
+    pane->pinned()->setClient(m_client.get());
+    pane->openRoomPermissions()->setClient(m_client.get());
+    pane->timelineScroll()->setWheelSpeedValue(m_settings->timelineWheelSpeed());
+    pane->threadScroll()->setWheelSpeedValue(m_settings->timelineWheelSpeed());
+    m_testPanes.push_back(std::move(pane));
+    return m_testPanes.back().get();
+}
+
 void AppController::showLogin()
 {
     if (m_auth->logoutPending() && m_client->isLoggedIn()) {

@@ -326,6 +326,33 @@ private Q_SLOTS:
         teardown();
     }
 
+    void aRetargetedPollDoesNotSendIntoTheNewRoom()
+    {
+        setup();
+        app->setCurrentRoomId(QStringLiteral("!poll:mock.local"));
+        QMetaObject::invokeMethod(dialog, "openDialog");
+        settle();
+        fillValidPoll();
+        app->setCurrentRoomId(QStringLiteral("!other:mock.local"));
+        QCOMPARE(app->focusedPane()->roomId(), QStringLiteral("!other:mock.local"));
+        QCOMPARE(dialog->property("openedRoomId").toString(),
+                 QStringLiteral("!poll:mock.local"));
+        QVariant stillOpen;
+        QVERIFY(QMetaObject::invokeMethod(dialog, "targetStillOpen",
+                                          Q_RETURN_ARG(QVariant, stillOpen)));
+        QVERIFY2(!stillOpen.toBool(),
+                 "the retargeted poll still considers its target current");
+        QTRY_VERIFY(!dialog->property("opened").toBool());
+        app->composer()->setText(QStringLiteral("new room draft"));
+        QSignalSpy finished(app->composer(), SIGNAL(pollCreateFinished(bool)));
+        QVERIFY(finished.isValid());
+        QVERIFY(QMetaObject::invokeMethod(dialog, "submit"));
+        settle();
+        QCOMPARE(finished.count(), 0);
+        QCOMPARE(app->composer()->text(), QStringLiteral("new room draft"));
+        teardown();
+    }
+
     void aPendingPollCannotBeDismissedUntilItIsAnswered()
     {
         setup();

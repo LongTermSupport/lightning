@@ -5154,6 +5154,7 @@ if(BUILD_TESTING)
     # ...and the source contracts, which read QML/C++ as text.
     foreach(_t
             app-shell-contract:AppShellContractTest
+            pane-local-qml-contract:PaneLocalQmlContractTest
             discover-join-dialog-contract:DiscoverJoinDialogContractTest
             qr-login-dialog-contract:QrLoginDialogContractTest
             quick-switcher-keyboard-source:QuickSwitcherKeyboardSourceTest

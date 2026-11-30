@@ -6,13 +6,18 @@ import "LeaveAdminCheck.js" as AdminCheck
 
 Rectangle {
     id: root
+    property ConversationPane pane: app.focusedPane
+
+    readonly property bool isFocusedPane: root.pane === app.focusedPane
+    readonly property bool focusedContextActive:
+        root.isFocusedPane && app.eventContext.active
 
     readonly property bool selectionCanRedactOthers:
-        !!app.openRoomPermissions
-        && app.openRoomPermissions.roomId === app.currentRoomId
-        && app.openRoomPermissions.redactKnown === true
-            ? app.openRoomPermissions.canRedactOthers === true
-            : (!!app.roomInfo && app.roomInfo.roomId === app.currentRoomId
+        !!pane.openRoomPermissions
+        && pane.openRoomPermissions.roomId === pane.roomId
+        && pane.openRoomPermissions.redactKnown === true
+            ? pane.openRoomPermissions.canRedactOthers === true
+            : (!!app.roomInfo && app.roomInfo.roomId === pane.roomId
                && app.roomInfo.canRedactOthers === true)
 
     // The timeline (room or thread) on which every selected message may be
@@ -21,7 +26,7 @@ Rectangle {
         if (app.forward.selectedCount < 1 || app.bulkRedaction.running)
             return null
         var ids = app.forward.selectedEventIds()
-        var models = [app.timeline, app.thread ? app.thread.model : null]
+        var models = [pane.timeline, pane.thread ? pane.thread.model : null]
         for (var m = 0; m < models.length; ++m) {
             var model = models[m]
             if (!model || (model.roomId || "").indexOf("\u001fctx\u001f") >= 0)
@@ -91,13 +96,13 @@ Rectangle {
     readonly property bool composerFocusable:
         app.currentScreen === 1 && app.loggedIn && !app.accountSwitching
         && currentRoom.membership === "joined" && currentRoom.isSpace !== true
-        && !app.thread.active
+        && !pane.thread.active
         && messageComposer.visible && messageComposer.enabled
         && messageComposer.activeEditor().enabled
         && !messageComposer.activeEditor().readOnly
 
     readonly property bool threadPanelHoldsKeys:
-        app.thread.active && threadPanel.visible
+        pane.thread.active && threadPanel.visible
         && app.currentScreen === 1 && app.loggedIn && !app.accountSwitching
     readonly property bool composerShortcutAvailable:
         root.composerFocusable
@@ -125,9 +130,9 @@ Rectangle {
             return threadPanel.focusComposer()
         if (!root.composerFocusable)
             return false
-        if (app.eventContext.active)
+        if (root.focusedContextActive)
             app.eventContext.jumpToLatest()
-        else if (app.timeline && app.timeline.count > 0)
+        else if (pane.timeline && pane.timeline.count > 0)
             timeline.goToLatest()
         return root.focusComposerForTyping()
     }
@@ -196,8 +201,8 @@ Rectangle {
         var id = root.keyboardSelectedEventId !== ""
                  ? root.keyboardSelectedEventId : root.resumeSelectedEventId
         if (id !== "" && root.selectionRoomId !== ""
-                && root.selectionRoomId === app.currentRoomId)
-            app.pagination.saveSelection(root.selectionRoomId, id)
+                && root.selectionRoomId === pane.roomId)
+            pane.pagination.saveSelection(root.selectionRoomId, id)
     }
     property string rangeAnchorEventId: ""
     property bool extendingRange: false
@@ -211,7 +216,7 @@ Rectangle {
     onResumeSelectedEventIdChanged: rememberSelection()
     function applyReturnSelection() {
         var id = root.pendingReturnSelection
-        if (id === "" || !app.timeline || app.timeline.rowForStableId(id) < 0)
+        if (id === "" || !pane.timeline || pane.timeline.rowForStableId(id) < 0)
             return
         root.pendingReturnSelection = ""
         if (root.keyboardSelectedEventId !== ""
@@ -225,10 +230,10 @@ Rectangle {
     }
 
     Connections {
-        target: app.timeline
+        target: pane.timeline
         property string lastRoot: ""
         function onThreadPresentationChanged() {
-            var rootId = app.timeline.threadFilterRootId || ""
+            var rootId = pane.timeline.threadFilterRootId || ""
             if (rootId !== "" && rootId !== lastRoot)
                 Qt.callLater(function() {
                     if (root)
@@ -240,8 +245,8 @@ Rectangle {
     readonly property bool timelineFocusable:
         app.currentScreen === 1 && app.loggedIn && !app.accountSwitching
         && currentRoom.membership === "joined" && currentRoom.isSpace !== true
-        && !app.eventContext.active && !app.thread.active && !root.invitePreview
-        && timeline.visible && timeline.enabled && app.timeline.count > 0
+        && !root.focusedContextActive && !pane.thread.active && !root.invitePreview
+        && timeline.visible && timeline.enabled && pane.timeline.count > 0
 
     function focusTimeline() {
         if (!root.timelineFocusable)
@@ -272,24 +277,27 @@ Rectangle {
     }
 
     Connections {
-        target: app
-        function onCurrentRoomIdChanged() {
+        target: pane
+        function onTargetChanged() {
             root.selectionRoomId = ""
             root.restoredSelectionOutline = false
             root.keyboardSelectedEventId = ""
             root.resumeSelectedEventId = ""
             timeline.selectionDetached = false
             timeline.stopEntrySelection()
-            root.selectionRoomId = app.currentRoomId
-            root.pendingReturnSelection = app.currentRoomId !== ""
-                    ? app.pagination.savedSelection(app.currentRoomId) : ""
+            root.selectionRoomId = pane.roomId
+            root.pendingReturnSelection = pane.roomId !== ""
+                    ? pane.pagination.savedSelection(pane.roomId) : ""
             root.applyReturnSelection()
         }
+    }
+    Connections {
+        target: app
         // The idle trim drops older rows; their selection comes back when the reader pages to them.
         function onIdleLiveHistoryTrimmed() {
-            var saved = app.currentRoomId !== ""
-                    ? app.pagination.savedSelection(app.currentRoomId) : ""
-            if (saved !== "" && app.timeline.rowForStableId(saved) < 0) {
+            var saved = pane.roomId !== ""
+                    ? pane.pagination.savedSelection(pane.roomId) : ""
+            if (saved !== "" && pane.timeline.rowForStableId(saved) < 0) {
                 if (root.pendingReturnSelection === "")
                     root.pendingReturnSelection = saved
             } else {
@@ -299,7 +307,7 @@ Rectangle {
     }
     property bool selectionAfterTrim: false
     Connections {
-        target: app.timeline
+        target: pane.timeline
         function onModelAboutToBeReset() {
             root.rememberSelectionOnScreen()
         }
@@ -307,15 +315,15 @@ Rectangle {
             if (!root.selectionAfterTrim)
                 return
             root.selectionAfterTrim = false
-            if (app.currentRoomId !== "" && root.pendingReturnSelection === "")
-                root.pendingReturnSelection = app.pagination.savedSelection(app.currentRoomId)
+            if (pane.roomId !== "" && root.pendingReturnSelection === "")
+                root.pendingReturnSelection = pane.pagination.savedSelection(pane.roomId)
         }
         function onCountChanged() {
             if (root.keyboardSelectedEventId !== ""
-                    && app.timeline.rowForStableId(root.keyboardSelectedEventId) < 0)
+                    && pane.timeline.rowForStableId(root.keyboardSelectedEventId) < 0)
                 root.keyboardSelectedEventId = ""
             if (root.resumeSelectedEventId !== ""
-                    && app.timeline.rowForStableId(root.resumeSelectedEventId) < 0)
+                    && pane.timeline.rowForStableId(root.resumeSelectedEventId) < 0)
                 root.resumeSelectedEventId = ""
             root.applyReturnSelection()
         }
@@ -324,9 +332,9 @@ Rectangle {
         root.invitePreview
         && !(app.accountPrefs && app.accountPrefs.inviteAvatarsAllowed)
     readonly property bool invitePreview:
-        app.currentRoomId !== ""
+        pane.roomId !== ""
         && (root.currentRoom.membership === "invited"
-            || (!!app.roomInfo && app.roomInfo.roomId === app.currentRoomId
+            || (!!app.roomInfo && app.roomInfo.roomId === pane.roomId
                 && (app.roomInfo.ownMembership === "invite"
                     || app.roomInfo.ownMembership === "invited")))
     property bool openedWithUnread: false
@@ -340,39 +348,39 @@ Rectangle {
             firstUnreadNoteTimer.stop()
     }
     function snapshotOpenedUnread() {
-        openedWithUnread = app.currentRoomId !== ""
+        openedWithUnread = pane.roomId !== ""
                            && (currentRoom.unreadCount || 0) > 0
         firstUnreadHuntFailed = false
         noteLoadedReadMarker()
     }
     function noteLoadedReadMarker() {
-        if (openedWithUnread && app.timeline
-                && app.timeline.roomId === app.currentRoomId
-                && app.timeline.firstUnreadRow >= 0)
+        if (openedWithUnread && pane.timeline
+                && pane.timeline.roomId === pane.roomId
+                && pane.timeline.firstUnreadRow >= 0)
             openedWithUnread = false
     }
     Connections {
-        target: app.timeline
+        target: pane.timeline
         // firstUnreadRow NOTIFYs on countChanged; roomId covers a model that
         // loads its rows before it names the room.
         function onCountChanged() { root.noteLoadedReadMarker() }
         function onRoomIdChanged() { root.noteLoadedReadMarker() }
     }
     Connections {
-        target: app.readReceipts
+        target: pane.readReceipts
         function onFullyReadMarkerMoved(roomId) {
-            if (roomId === app.currentRoomId)
+            if (roomId === pane.roomId)
                 root.openedWithUnread = false
         }
     }
     property bool infoOpen: false
     property bool searchOpen: false
-    readonly property bool threadSurfaceOpen: app.thread.active
-                                              || app.thread.listOpen
+    readonly property bool threadSurfaceOpen: pane.thread.active
+                                              || pane.thread.listOpen
     readonly property bool threadInMainView:
-        app.thread.active && app.settings.threadPlacement === 1
+        pane.thread.active && app.settings.threadPlacement === 1
     readonly property bool callStageOwnsColumn:
-        app.groupCall.active && app.groupCall.roomId === app.currentRoomId
+        app.groupCall.active && app.groupCall.roomId === pane.roomId
         && !(app.groupCall.stageState
              && app.groupCall.stageState.pictureInPicture)
 
@@ -428,14 +436,14 @@ Rectangle {
         : (searchOpen ? "search" : (infoOpen ? "info" : "none"))
 
     function refreshCurrentRoom() {
-        if (app.currentRoomId === "") {
+        if (pane.roomId === "") {
             currentRoom = ({})
             return
         }
-        var found = app.roomList.findRoom(app.currentRoomId)
+        var found = app.roomList.findRoom(pane.roomId)
         // A room can drop out of the list for one update; keep what we knew
         // rather than blank the header.
-        if (!found.name && currentRoom.id === app.currentRoomId && currentRoom.name)
+        if (!found.name && currentRoom.id === pane.roomId && currentRoom.name)
             return
         currentRoom = found
     }
@@ -481,107 +489,111 @@ Rectangle {
         }
     }
     function closeThreadSurface() {
-        if (app.thread.active)
-            app.thread.close()
-        app.thread.closeList()
+        if (pane.thread.active)
+            pane.thread.close()
+        pane.thread.closeList()
     }
     // A thread that covers the room column would hide the jump, so it gives
     // the column back; beside it, the panel stays.
     function openThreadRootInRoom(eventId) {
         if (!eventId)
-            eventId = app.thread.rootEventId
+            eventId = pane.thread.rootEventId
         if (!eventId)
             return
         if (threadSurfaceOpen && !sideSurface.threadBeside)
             closeThreadSurface()
-        app.pagination.jumpToEvent(eventId)
+        pane.pagination.jumpToEvent(eventId)
     }
 
     function rememberMemberPanel() {
+        if (!root.isFocusedPane)
+            return
         app.settings.memberPanelOpen =
             root.infoOpen && infoPanel.section === "people"
     }
     function restoreMemberPanel() {
-        if (!app.settings.memberPanelOpen || app.currentRoomId === ""
+        if (!root.isFocusedPane)
+            return
+        if (!app.settings.memberPanelOpen || pane.roomId === ""
                 || !app.roomInfo.supported)
             return
         if (root.width > 0 && !sideSurface.infoBeside)
             return
-        infoPanel.openForRoom(app.currentRoomId)
+        infoPanel.openForRoom(pane.roomId)
         infoPanel.section = "people"
         infoOpen = true
     }
 
     function toggleRoomInfo() {
-        if (app.currentRoomId === "" || !app.roomInfo.supported)
+        if (!root.isFocusedPane || pane.roomId === "" || !app.roomInfo.supported)
             return
         if (infoOpen) {
             infoOpen = false
             rememberMemberPanel()
             return
         }
-        infoPanel.openForRoom(app.currentRoomId)
+        infoPanel.openForRoom(pane.roomId)
         infoOpen = true
         rememberMemberPanel()
     }
 
     function openRoomOverview() {
-        if (app.currentRoomId === "" || !app.roomInfo.supported)
+        if (!root.isFocusedPane || pane.roomId === "" || !app.roomInfo.supported)
             return
-        infoPanel.openForRoom(app.currentRoomId)
+        infoPanel.openForRoom(pane.roomId)
         infoPanel.section = "overview"
         infoOpen = true
         rememberMemberPanel()
     }
 
     function toggleSearchPanel() {
-        if (app.currentRoomId === "") return
+        if (!root.isFocusedPane || pane.roomId === "") return
         if (searchOpen) {
             searchOpen = false
             return
         }
         if (root.findOpen)
             root.closeFind()
-        if (app.messageSearch.roomId !== app.currentRoomId) {
-            app.messageSearch.roomId = app.currentRoomId
+        if (app.messageSearch.roomId !== pane.roomId) {
+            app.messageSearch.roomId = pane.roomId
             app.messageSearch.filters = ({})
         }
-        app.roomInfo.roomId = app.currentRoomId
+        app.roomInfo.roomId = pane.roomId
         searchOpen = true
     }
 
     function toggleThreadSurface() {
         if (threadSurfaceOpen) {
-            if (app.thread.active)
-                app.thread.close()
-            app.thread.closeList()
+            if (pane.thread.active)
+                pane.thread.close()
+            pane.thread.closeList()
         } else {
-            app.thread.openList(app.currentRoomId)
+            pane.thread.openList(pane.roomId)
         }
     }
 
     function togglePinnedPanel() {
-        if (app.currentRoomId === "" || !app.roomInfo.supported)
+        if (!root.isFocusedPane || pane.roomId === "" || !app.roomInfo.supported)
             return
         if (infoOpen && infoPanel.section === "pinned") {
             infoOpen = false
             return
         }
-        infoPanel.openForRoom(app.currentRoomId)
+        infoPanel.openForRoom(pane.roomId)
         infoPanel.section = "pinned"
         infoOpen = true
         rememberMemberPanel()
     }
 
     function toggleMemberPanel() {
-        if (app.currentRoomId === "" || !app.roomInfo.supported)
+        if (!root.isFocusedPane || pane.roomId === "" || !app.roomInfo.supported)
             return
         if (infoOpen && infoPanel.section === "people") {
             infoOpen = false
             rememberMemberPanel()
             return
         }
-        infoPanel.openForRoom(app.currentRoomId)
+        infoPanel.openForRoom(pane.roomId)
         infoPanel.section = "people"
         infoOpen = true
         rememberMemberPanel()
@@ -598,14 +610,17 @@ Rectangle {
                 root.infoOpen = false
                 root.searchOpen = false
             } else if (app.currentScreen === 1 && infoOpenBeforeSettings
-                       && app.currentRoomId !== "") {
+                       && pane.roomId !== "") {
                 infoOpenBeforeSettings = false
                 if (infoSectionBeforeSettings.length > 0)
                     infoPanel.section = infoSectionBeforeSettings
                 root.infoOpen = true
             }
         }
-        function onCurrentRoomIdChanged() {
+    }
+    Connections {
+        target: pane
+        function onTargetChanged() {
             refreshCurrentRoom()
             snapshotOpenedUnread()
             if (root.findOpen) {
@@ -638,11 +653,11 @@ Rectangle {
         app.messageSearch.localAvailable || root.serverSearchAvailable
 
     function openFind() {
-        if (app.currentRoomId === "") return
+        if (!root.isFocusedPane || pane.roomId === "") return
         root.searchOpen = false
         root.findOpen = true
         root.findScrolledEventId = ""
-        app.timeline.beginSearch(findField.text)
+        pane.timeline.beginSearch(findField.text)
         findField.forceActiveFocus()
         findField.selectAll()
         findFocusTimer.restart()
@@ -660,28 +675,29 @@ Rectangle {
     function stepFind(forward) {
         root.findScrolledEventId = ""
         if (forward)
-            app.timeline.searchNext()
+            pane.timeline.searchNext()
         else
-            app.timeline.searchPrev()
+            pane.timeline.searchPrev()
     }
     function closeFind() {
         root.findOpen = false
         root.findHistoryMode = false
-        app.messageSearch.query = ""
-        app.timeline.endSearch()
+        if (root.isFocusedPane)
+            app.messageSearch.query = ""
+        pane.timeline.endSearch()
         timeline.forceActiveFocus()
     }
     function scrollToSearchMatch() {
-        var eventId = app.timeline.searchCurrentEventId
+        var eventId = pane.timeline.searchCurrentEventId
         root.findScrolledEventId = eventId
         if (eventId === "") return
         timeline.diagNavigationShape("find-before")
         timeline.releasePendingRows()
-        var sourceRow = app.timeline.rowForStableId(eventId)
+        var sourceRow = pane.timeline.rowForStableId(eventId)
         if (sourceRow < 0) {
             console.warn("timeline find match not in the loaded rows"
-                         + " srcRows=" + app.timeline.count
-                         + " matches=" + app.timeline.searchResultCount)
+                         + " srcRows=" + pane.timeline.count
+                         + " matches=" + pane.timeline.searchResultCount)
             return
         }
         timeline.cancelWheelMotion()
@@ -701,7 +717,7 @@ Rectangle {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("room.find")]
         }
-        enabled: app.currentRoomId !== ""
+        enabled: pane.roomId !== ""
         onActivated: root.openFind()
     }
     Shortcut {
@@ -709,8 +725,8 @@ Rectangle {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("room.findNext")]
         }
-        enabled: app.currentScreen === 1 && app.currentRoomId !== ""
-                 && app.timeline.searchActive
+        enabled: app.currentScreen === 1 && pane.roomId !== ""
+                 && pane.timeline.searchActive
         onActivated: { if (!root.findHistoryMode) root.stepFind(true) }
     }
     Shortcut {
@@ -718,8 +734,8 @@ Rectangle {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("room.findPrevious")]
         }
-        enabled: app.currentScreen === 1 && app.currentRoomId !== ""
-                 && app.timeline.searchActive
+        enabled: app.currentScreen === 1 && pane.roomId !== ""
+                 && pane.timeline.searchActive
         onActivated: { if (!root.findHistoryMode) root.stepFind(false) }
     }
     Shortcut {
@@ -727,7 +743,7 @@ Rectangle {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("room.togglePeople")]
         }
-        enabled: app.currentScreen === 1 && app.currentRoomId !== ""
+        enabled: app.currentScreen === 1 && pane.roomId !== ""
         onActivated: root.toggleMemberPanel()
     }
     Shortcut {
@@ -735,13 +751,13 @@ Rectangle {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("room.togglePinned")]
         }
-        enabled: app.currentScreen === 1 && app.currentRoomId !== ""
+        enabled: app.currentScreen === 1 && pane.roomId !== ""
         onActivated: root.togglePinnedPanel()
     }
     Connections {
-        target: app.timeline
+        target: pane.timeline
         function onSearchChanged() {
-            if (root.findOpen && app.timeline.searchCurrentEventId
+            if (root.findOpen && pane.timeline.searchCurrentEventId
                                  !== root.findScrolledEventId)
                 root.scrollToSearchMatch()
         }
@@ -756,7 +772,7 @@ Rectangle {
         enabled: app.currentScreen === 1
                  && !timeline.emojiPickerOpen && !middleClickScroller.active
                  && !app.forward.selecting
-                 && !app.eventContext.active
+                 && !root.focusedContextActive
                  && (root.findOpen || root.infoOpen || root.searchOpen
                      || root.threadSurfaceOpen
                      || timeline.pinnedActionsKey !== "")
@@ -767,17 +783,17 @@ Rectangle {
             // panel closes: this Shortcut is matched before the message
             // box's own Escape handler, so without it the panel closed and
             // the edit stayed armed for the next Return (C46 F03).
-            else if (app.composer.isEditing)
-                app.composer.cancelReplyOrEdit()
+            else if (pane.composer.isEditing)
+                pane.composer.cancelReplyOrEdit()
             else if (root.infoOpen) {
                 root.infoOpen = false
                 root.rememberMemberPanel()
             } else if (root.searchOpen)
                 root.searchOpen = false
-            else if (app.thread.active)
-                app.thread.close()
-            else if (app.thread.listOpen)
-                app.thread.closeList()
+            else if (pane.thread.active)
+                pane.thread.close()
+            else if (pane.thread.listOpen)
+                pane.thread.closeList()
             else
                 timeline.pinnedActionsKey = ""
         }
@@ -795,6 +811,7 @@ Rectangle {
     }
 
     ImageViewerOverlay {
+        pane: root.pane
         id: imageViewer
         onOpened: timeline.claimTransientInteraction("viewer")
         onClosed: timeline.releaseTransientInteraction("viewer")
@@ -992,11 +1009,12 @@ Rectangle {
         onToneClosed: timeline.releaseTransientInteraction("tone", "picker")
         onEmojiChosen: (emoji) => {
             if (targetEventId !== "")
-                app.composer.reactTo(targetEventId, emoji)
+                pane.composer.reactTo(targetEventId, emoji)
         }
     }
     MemberProfilePopover {
         id: senderProfilePopover
+        pane: root.pane
         objectName: "senderProfilePopover"
         parent: Overlay.overlay
         onOpened: timeline.claimTransientInteraction("profile")
@@ -1037,11 +1055,14 @@ Rectangle {
     }
 
     Connections {
-        target: app
-        function onCurrentRoomIdChanged() {
+        target: pane
+        function onTargetChanged() {
             root.closeRowAnchoredSurfaces()
             messageDragSelection.clear()
         }
+    }
+    Connections {
+        target: app
         function onAccountSwitchingChanged() {
             if (app.accountSwitching) {
                 imageViewer.close()
@@ -1053,10 +1074,10 @@ Rectangle {
     Connections {
         target: app.about
         function onEventCacheWasCleared() {
-            if (app.currentRoomId !== "")
+            if (pane.roomId !== "")
                 app.reloadCurrentRoomTimeline()
-            if (app.thread.active)
-                app.thread.reopen()
+            if (pane.thread.active)
+                pane.thread.reopen()
         }
     }
     Connections {
@@ -1066,7 +1087,7 @@ Rectangle {
             var tries = Math.min(timeline.count, 40)
             for (var i = 0; i < tries; ++i) {
                 var eventId = timeline.eventIdAtViewRow(i)
-                if (eventId !== "" && app.timeline.canEditEvent(eventId)) {
+                if (eventId !== "" && pane.timeline.canEditEvent(eventId)) {
                     var ownItem = timeline.itemAtViewRow(i)
                     if (ownItem && ownItem.openContextMenu) {
                         ownItem.openContextMenu(ownItem.width / 2, ownItem.height / 2)
@@ -1103,8 +1124,8 @@ Rectangle {
             root.findHistoryMode = true
             app.messageSearch.source =
                 app.messageSearch.localAvailable ? "local" : "server"
-            app.timeline.endSearch()
-            app.messageSearch.roomId = app.currentRoomId
+            pane.timeline.endSearch()
+            app.messageSearch.roomId = pane.roomId
             app.messageSearch.filters = ({})
             app.messageSearch.query = query
         }
@@ -1201,14 +1222,14 @@ Rectangle {
                 Avatar {
                     id: roomHeaderAvatar
                     objectName: "roomHeaderAvatar"
-                    visible: app.currentRoomId !== ""
+                    visible: pane.roomId !== ""
                     size: 34
                     squareRadius: 9
                     name: root.currentRoomTitle
                     mxc: root.inviteAvatarWithheld
                          ? "" : (root.currentRoom.avatarUrl || "")
                     colorKey: root.currentRoom.identityColorKey
-                              || app.currentRoomId
+                              || pane.roomId
                     circle: root.currentRoom.isDirect === true
 
                     // A DM's avatar opens the peer's profile. WithinBounds
@@ -1255,7 +1276,7 @@ Rectangle {
                             // Untrusted text: never markup.
                             textFormat: Text.PlainText
                             text: {
-                                if (app.currentRoomId !== "")
+                                if (pane.roomId !== "")
                                     return root.currentRoomTitle
                                 var _dep = root.spacesTick
                                 if (app.spaces
@@ -1299,7 +1320,7 @@ Rectangle {
                             objectName: "roomHeaderEncryptionIcon"
                             readonly property bool encrypted:
                                 root.currentRoom.encrypted === true
-                            visible: app.currentRoomId !== ""
+                            visible: pane.roomId !== ""
                                      && root.currentRoom.isSpace !== true
                                      && (encrypted
                                          || (root.currentRoom.encryptionKnown === true
@@ -1317,7 +1338,7 @@ Rectangle {
                         }
                         Icon {
                             objectName: "roomHeaderPublicIcon"
-                            visible: app.currentRoomId !== ""
+                            visible: pane.roomId !== ""
                                      && root.currentRoom.isDirect !== true
                                      && root.currentRoom.joinRule === "public"
                             name: "public"
@@ -1350,7 +1371,7 @@ Rectangle {
                     Item { Layout.fillHeight: true }
                     TapHandler {
                         objectName: "roomHeaderIdentityTap"
-                        enabled: app.currentRoomId !== "" && app.roomInfo.supported
+                        enabled: pane.roomId !== "" && app.roomInfo.supported
                         onTapped: (eventPoint) => {
                             if (header.dmPeerId !== ""
                                     && roomHeaderTitle.contains(
@@ -1406,8 +1427,8 @@ Rectangle {
                         // canStartCall() would never be read, so never bound.
                         property bool available:
                             app.callGateRevision >= 0
-                            && app.currentRoomId !== ""
-                            && app.canStartCall(app.currentRoomId)
+                            && pane.roomId !== ""
+                            && app.canStartCall(pane.roomId)
                             && !app.groupCall.active
                             && (app.calls.state === CallController.Idle
                                 || app.calls.state === CallController.Ended)
@@ -1418,7 +1439,7 @@ Rectangle {
                         ToolTip.text: qsTr("Start a voice call")
                         ToolTip.visible: hovered
                         ToolTip.delay: 500
-                        onClicked: app.startCall(app.currentRoomId, false)
+                        onClicked: app.startCall(pane.roomId, false)
                     }
                     AbstractButton {
                         id: callFormatChevron
@@ -1457,12 +1478,12 @@ Rectangle {
                                 .indexOf(objectName) >= 0
                         visible: available && !folded
                         property bool available:
-                            app.currentRoomId !== ""
+                            pane.roomId !== ""
                             && app.roomInfo.supported
-                            && app.pinned
-                            && app.pinned.supported
-                            && app.pinned.roomId === app.currentRoomId
-                            && app.pinned.total > 0
+                            && pane.pinned
+                            && pane.pinned.supported
+                            && pane.pinned.roomId === pane.roomId
+                            && pane.pinned.total > 0
                         iconName: "push_pin"
                         active: root.infoOpen && infoPanel.section === "pinned"
                         property string actionLabel: qsTr("Pinned messages")
@@ -1480,8 +1501,8 @@ Rectangle {
                                 .indexOf(objectName) >= 0
                         visible: available && !folded
                         property bool available:
-                            app.currentRoomId !== "" && app.thread.supported
-                            && app.timeline.threadRepliesInline === true
+                            pane.roomId !== "" && pane.thread.supported
+                            && pane.timeline.threadRepliesInline === true
                         readonly property bool repliesHidden:
                             app.settings.hideThreadReplies === true
                         iconName: repliesHidden ? "visibility_off" : "forum"
@@ -1503,11 +1524,11 @@ Rectangle {
                                 .indexOf(objectName) >= 0
                         visible: available && !folded
                         property bool available:
-                            app.currentRoomId !== "" && app.thread.supported
+                            pane.roomId !== "" && pane.thread.supported
                         iconName: "forum"
                         active: root.threadSurfaceOpen
                         readonly property int threadUnread:
-                            app.thread.roomThreadUnread
+                            pane.thread.roomThreadUnread
                         property string actionLabel: threadUnread === 2
                             ? qsTr("Threads, mention in a thread")
                             : threadUnread === 1
@@ -1551,7 +1572,7 @@ Rectangle {
                             roomHeaderActions.foldedActions
                                 .indexOf(objectName) >= 0
                         visible: available && !folded
-                        property bool available: app.currentRoomId !== ""
+                        property bool available: pane.roomId !== ""
                         iconName: "search"
                         active: root.searchOpen
                         property string actionLabel: qsTr("Search messages")
@@ -1569,7 +1590,7 @@ Rectangle {
                                 .indexOf(objectName) >= 0
                         visible: available && !folded
                         property bool available:
-                            app.currentRoomId !== "" && app.roomInfo.supported
+                            pane.roomId !== "" && app.roomInfo.supported
                         iconName: "group"
                         active: root.infoOpen && infoPanel.section === "people"
                         property string actionLabel: qsTr("Members")
@@ -1587,7 +1608,7 @@ Rectangle {
                                 .indexOf(objectName) >= 0
                         visible: available && !folded
                         property bool available:
-                            app.currentRoomId !== "" && app.roomInfo.supported
+                            pane.roomId !== "" && app.roomInfo.supported
                         iconName: "info"
                         active: root.infoOpen && infoPanel.section !== "people"
                         property string actionLabel: qsTr("Room information")
@@ -1600,7 +1621,7 @@ Rectangle {
                     IconButton {
                         id: roomHeaderOverflowButton
                         objectName: "roomHeaderOverflowButton"
-                        visible: app.currentRoomId !== ""
+                        visible: pane.roomId !== ""
                         iconName: "more_vert"
                         active: roomHeaderOverflowMenu.opened
                         Accessible.name: qsTr("More room actions")
@@ -1615,7 +1636,7 @@ Rectangle {
                     }
                     CallFormatMenu {
                         id: callFormatMenu
-                        roomId: app.currentRoomId
+                        roomId: pane.roomId
                         onPreflightRequested: Qt.callLater(function () {
                             callPreflightPanel.open()
                         })
@@ -1708,7 +1729,7 @@ Rectangle {
                             iconName: "image"
                             text: qsTr("Chat background…")
                             onTriggered: roomChatBackgroundDialog.openForRoom(
-                                             app.currentRoomId,
+                                             pane.roomId,
                                              root.currentRoom.name || "")
                         }
                     }
@@ -1730,10 +1751,10 @@ Rectangle {
             id: threadFilterBar
             objectName: "threadFilterBar"
             readonly property string rootId:
-                app.timeline.threadFilterRootId || ""
+                pane.timeline.threadFilterRootId || ""
             readonly property bool repliesHidden:
-                app.timeline.hideThreadReplies === true
-            visible: app.timeline.threadRepliesInline === true
+                pane.timeline.hideThreadReplies === true
+            visible: pane.timeline.threadRepliesInline === true
                      && (rootId !== "" || repliesHidden)
             Layout.fillWidth: true
             implicitHeight: visible ? filterBarRow.implicitHeight
@@ -1763,7 +1784,7 @@ Rectangle {
                     text: {
                         if (threadFilterBar.rootId === "")
                             return qsTr("Thread replies are hidden")
-                        var preview = app.timeline.replyPreviewForEvent(
+                        var preview = pane.timeline.replyPreviewForEvent(
                                     threadFilterBar.rootId) || ""
                         return preview.length > 0
                                ? qsTr("Thread: %1").arg(preview)
@@ -1777,7 +1798,7 @@ Rectangle {
                           : qsTr("Show thread replies")
                     onClicked: {
                         if (threadFilterBar.rootId !== "")
-                            app.timeline.clearThreadFilters()
+                            pane.timeline.clearThreadFilters()
                         else
                             app.settings.hideThreadReplies = false
                     }
@@ -1817,7 +1838,7 @@ Rectangle {
                 : 0
             active: app.calls.videoCall
                     && timelineCallHeaderBar.legacyLive
-                    && app.calls.activeRoomId === app.currentRoomId
+                    && app.calls.activeRoomId === pane.roomId
             visible: active
             sourceComponent: LegacyCallVideo {}
         }
@@ -1885,7 +1906,7 @@ Rectangle {
             Layout.leftMargin: AppTheme.spacing16
             Layout.rightMargin: AppTheme.spacing16
             Layout.topMargin: visible ? AppTheme.spacing8 : 0
-            roomId: app.currentRoomId
+            roomId: pane.roomId
         }
 
         Rectangle {
@@ -2022,13 +2043,14 @@ Rectangle {
             }
             onSpaceIdChanged: joinError = ""
             function followRoom() {
-                if (app.currentRoomId !== "" && app.roomInfo.supported)
-                    app.roomInfo.roomId = app.currentRoomId
+                if (root.isFocusedPane && pane.roomId !== ""
+                        && app.roomInfo.supported)
+                    app.roomInfo.roomId = pane.roomId
             }
             Component.onCompleted: followRoom()
             Connections {
-                target: app
-                function onCurrentRoomIdChanged() { spaceParentBanner.followRoom() }
+                target: pane
+                function onTargetChanged() { spaceParentBanner.followRoom() }
             }
             readonly property var parentSpace: app.roomInfo
                 ? app.roomInfo.canonicalSpaceParent : ({})
@@ -2048,7 +2070,7 @@ Rectangle {
             Layout.topMargin: visible ? AppTheme.spacing8 : 0
             visible: app.roomInfo
                      && app.roomInfo.supported
-                     && app.roomInfo.roomId === app.currentRoomId
+                     && app.roomInfo.roomId === pane.roomId
                      && spaceId.length > 0
                      && parentSpace.joined !== true
                      && !dismissedForSpace
@@ -2162,6 +2184,8 @@ Rectangle {
                     ]
                     current: root.findHistoryMode ? "history" : "loaded"
                     onActivated: (value) => {
+                        if (!root.isFocusedPane)
+                            return
                         var wantHistory = value === "history"
                         if (wantHistory === root.findHistoryMode)
                             return
@@ -2171,14 +2195,15 @@ Rectangle {
                             app.messageSearch.source =
                                 app.messageSearch.localAvailable
                                 ? "local" : "server"
-                            app.timeline.endSearch()
-                            app.messageSearch.roomId = app.currentRoomId
+                            pane.timeline.endSearch()
+                            if (root.isFocusedPane)
+                                app.messageSearch.roomId = pane.roomId
                             app.messageSearch.filters = ({})
                             app.messageSearch.query = findField.text
                         } else {
                             app.messageSearch.query = ""
                             root.findScrolledEventId = ""
-                            app.timeline.beginSearch(findField.text)
+                            pane.timeline.beginSearch(findField.text)
                         }
                         findField.forceActiveFocus()
                     }
@@ -2189,7 +2214,7 @@ Rectangle {
                     radius: 6
                     iconName: "schedule"
                     iconSize: 18
-                    enabled: app.currentRoomId !== ""
+                    enabled: pane.roomId !== ""
                     Accessible.name: qsTr("Jump to date")
                     ToolTip.text: qsTr("Jump to a date in this room")
                     ToolTip.visible: hovered
@@ -2219,16 +2244,20 @@ Rectangle {
                         if (!root.findOpen)
                             return
                         if (root.findHistoryMode) {
-                            app.messageSearch.roomId = app.currentRoomId
+                            if (!root.isFocusedPane)
+                                return
+                            app.messageSearch.roomId = pane.roomId
                             app.messageSearch.query = text
                         } else {
                             root.findScrolledEventId = ""
-                            app.timeline.updateSearch(text)
+                            pane.timeline.updateSearch(text)
                         }
                     }
                     Keys.onReturnPressed: (event) => {
                         if (root.findHistoryMode) {
-                            app.messageSearch.roomId = app.currentRoomId
+                            if (!root.isFocusedPane)
+                                return
+                            app.messageSearch.roomId = pane.roomId
                             app.messageSearch.search()
                         } else {
                             root.stepFind(!(event.modifiers & Qt.ShiftModifier))
@@ -2240,9 +2269,9 @@ Rectangle {
                 Label {
                     objectName: "timelineFindCount"
                     visible: !root.findHistoryMode
-                    text: app.timeline.searchResultCount > 0
-                          ? qsTr("%1 of %2").arg(app.timeline.searchCurrentPosition)
-                                            .arg(app.timeline.searchResultCount)
+                    text: pane.timeline.searchResultCount > 0
+                          ? qsTr("%1 of %2").arg(pane.timeline.searchCurrentPosition)
+                                            .arg(pane.timeline.searchResultCount)
                           : (findField.text.trim().length > 0
                              ? qsTr("No matches") : "")
                     color: AppTheme.textMuted
@@ -2255,7 +2284,7 @@ Rectangle {
                     radius: 6
                     iconName: "expand_less"
                     iconSize: 16
-                    enabled: app.timeline.searchResultCount > 0
+                    enabled: pane.timeline.searchResultCount > 0
                     Accessible.name: qsTr("Previous match")
                     onClicked: root.stepFind(false)
                 }
@@ -2265,7 +2294,7 @@ Rectangle {
                     radius: 6
                     iconName: "expand_more"
                     iconSize: 16
-                    enabled: app.timeline.searchResultCount > 0
+                    enabled: pane.timeline.searchResultCount > 0
                     Accessible.name: qsTr("Next match")
                     onClicked: root.stepFind(true)
                 }
@@ -2287,7 +2316,7 @@ Rectangle {
                          && app.messageSearch.supported
                          && (root.findHistoryMode
                              ? app.messageSearch.state === "no_results"
-                             : app.timeline.searchResultCount === 0)
+                             : pane.timeline.searchResultCount === 0)
                 Layout.fillWidth: true
                 spacing: AppTheme.spacingS
                 Label {
@@ -2372,9 +2401,9 @@ Rectangle {
                     HoverHandler { id: historyHover }
                     TapHandler {
                         onTapped: {
-                            app.recordSearchResult(app.currentRoomId,
+                            app.recordSearchResult(pane.roomId,
                                                    historyRow.eventId)
-                            app.pagination.jumpToEvent(historyRow.eventId)
+                            pane.pagination.jumpToEvent(historyRow.eventId)
                         }
                     }
                     Accessible.role: Accessible.Button
@@ -2461,7 +2490,7 @@ Rectangle {
                 id: chatBackdrop
                 anchors.fill: parent
                 z: -1
-                roomId: app.currentRoomId
+                roomId: pane.roomId
                 edgeTop: root.height > 0 ? timelineArea.y / root.height : 0
                 edgeBottom: root.height > 0
                             ? (timelineArea.y + timelineArea.height) / root.height
@@ -2480,7 +2509,7 @@ Rectangle {
                 id: timeline
                 // Pointer handlers below an accepting item still get the event,
                 // so rows hidden under the context view would answer its clicks.
-                enabled: !root.invitePreview && !app.eventContext.active
+                enabled: !root.invitePreview && !root.focusedContextActive
                 property int mediaBandFirstRow: 0
                 property int mediaBandLastRow: 2147483647
                 property int mediaRetainFirstRow: 0
@@ -2537,12 +2566,12 @@ Rectangle {
                 property int viewportNewestRow: 0
                 property int viewportOldestRow: -1
                 readonly property bool firstUnreadLoaded:
-                    !!app.timeline && app.timeline.firstUnreadRow >= 0
-                    && app.timeline.firstUnreadShown
+                    !!pane.timeline && pane.timeline.firstUnreadRow >= 0
+                    && pane.timeline.firstUnreadShown
                 readonly property int firstUnreadViewRow:
                     firstUnreadLoaded
-                    ? app.timeline.count - 1 - rowWindowSkip
-                      - app.timeline.firstUnreadRow
+                    ? pane.timeline.count - 1 - rowWindowSkip
+                      - pane.timeline.firstUnreadRow
                     : -1
                 readonly property bool firstUnreadOnScreen:
                     firstUnreadLoaded && viewportOldestRow >= 0
@@ -2554,14 +2583,14 @@ Rectangle {
                 property string firstUnreadSeenId: ""
                 readonly property bool firstUnreadPassed:
                     firstUnreadSeen && firstUnreadLoaded
-                    && firstUnreadSeenId === app.timeline.stableIdAt(
-                           app.timeline.firstUnreadRow)
+                    && firstUnreadSeenId === pane.timeline.stableIdAt(
+                           pane.timeline.firstUnreadRow)
                 function noteFirstUnreadSeen() {
                     if (!firstUnreadOnScreen || !presentationReady)
                         return
                     firstUnreadSeen = true
-                    firstUnreadSeenId = app.timeline.stableIdAt(
-                                app.timeline.firstUnreadRow)
+                    firstUnreadSeenId = pane.timeline.stableIdAt(
+                                pane.timeline.firstUnreadRow)
                 }
                 onFirstUnreadOnScreenChanged: noteFirstUnreadSeen()
                 onPresentationReadyChanged: noteFirstUnreadSeen()
@@ -2628,12 +2657,13 @@ Rectangle {
 
                     Repeater {
                         id: rowRepeater
-                        model: app.timelineView
+                        model: pane.timelineView
                         // Rows are built synchronously as direct Column
                         // children. An asynchronous Loader made rows
                         // zero-height until incubated, which squeezed the
                         // column and was slower overall.
                         delegate: MessageDelegate {
+                            pane: root.pane
                             width: rowColumn.width
                             rotation: 180
                             timelineView: timeline
@@ -2683,10 +2713,10 @@ Rectangle {
                            || contentY <= wheelMinY() + bottomFollowSlack
                 }
                 readonly property int rowWindowSkip:
-                    app.timelineView && app.timelineView.windowSkip !== undefined
-                    ? app.timelineView.windowSkip : 0
+                    pane.timelineView && pane.timelineView.windowSkip !== undefined
+                    ? pane.timelineView.windowSkip : 0
 
-                property bool presentationReady: app.currentRoomId === ""
+                property bool presentationReady: pane.roomId === ""
                 property bool presentationResetPending: false
                 property bool presentationGeometryStale: false
                 property bool presentationResetHadRows: false
@@ -2709,7 +2739,7 @@ Rectangle {
                     if (presentationReady || presentationResetPending
                             || restoreHoldsGate)
                         return
-                    if (app.currentRoomId === "") {
+                    if (pane.roomId === "") {
                         presentationReady = true
                         presentationGuard.stop()
                         return
@@ -2717,7 +2747,7 @@ Rectangle {
                     var fillsViewport = count > 0 && height > 0
                                         && !presentationGeometryStale
                                         && contentHeight >= height - 1
-                    if (fillsViewport || app.pagination.initialContentSettled) {
+                    if (fillsViewport || pane.pagination.initialContentSettled) {
                         presentationReady = true
                         presentationGuard.stop()
                         if (stickToBottom)
@@ -2738,10 +2768,10 @@ Rectangle {
                     }
                 }
                 Connections {
-                    target: app.pagination
+                    target: pane.pagination
                     function onStateChanged() {
                         timeline.recomputePresentationReady()
-                        if (!app.pagination.busy)
+                        if (!pane.pagination.busy)
                             timeline.maybeFillViewport()
                     }
                 }
@@ -2805,7 +2835,7 @@ Rectangle {
                 }
                 property int newestEndInsertedRows: 0
                 Connections {
-                    target: app.timelineView
+                    target: pane.timelineView
                     function onRowsInserted(parent, first, last) {
                         if (first === 0)
                             timeline.newestEndInsertedRows += last - first + 1
@@ -2955,7 +2985,7 @@ Rectangle {
                                 diagLiveInsertHeldSum += heldDelta
                             }
                             setPositionY(Math.min(wheelMaxY(), contentY + heldDelta), "anchor-hold")
-                            app.timelineScroll.translateActiveMotion(heldDelta)
+                            pane.timelineScroll.translateActiveMotion(heldDelta)
                             captureViewAnchor()
                             return
                         }
@@ -2988,7 +3018,7 @@ Rectangle {
                         viewAnchorOriginY = originY
                 }
 
-                property var timelineModel: app.timeline
+                property var timelineModel: pane.timeline
                 readonly property string keyboardSelectedEventId:
                     activeFocus || root.restoredSelectionOutline
                     ? root.keyboardSelectedEventId : ""
@@ -3030,7 +3060,7 @@ Rectangle {
                 }
                 readonly property var messageRangeIds:
                     root.rangeAnchorEventId !== "" && root.keyboardSelectedEventId !== ""
-                    ? app.timeline.messageIdsBetween(root.rangeAnchorEventId,
+                    ? pane.timeline.messageIdsBetween(root.rangeAnchorEventId,
                                                      root.keyboardSelectedEventId)
                     : []
                 function setRangeEnd(anchor, move) {
@@ -3182,8 +3212,8 @@ Rectangle {
                             return true
                         }
                     }
-                    if (direction > 0 && app.timeline.canPaginate)
-                        app.pagination.requestNearTop(true)
+                    if (direction > 0 && pane.timeline.canPaginate)
+                        pane.pagination.requestNearTop(true)
                     return false
                 }
 
@@ -3268,39 +3298,39 @@ Rectangle {
                            && item.runSelectionAction(action)
                 }
                 function releasePendingRows() {
-                    if (!app.timelineView)
+                    if (!pane.timelineView)
                         return
-                    if (app.timelineView.clearWindow)
-                        app.timelineView.clearWindow()
-                    else if (app.timelineView.releaseAll)
-                        app.timelineView.releaseAll()
+                    if (pane.timelineView.clearWindow)
+                        pane.timelineView.clearWindow()
+                    else if (pane.timelineView.releaseAll)
+                        pane.timelineView.releaseAll()
                 }
                 function sourceRowForViewRowAtCount(row, rowCount) {
                     return row < 0 || row >= rowCount
                             ? -1
-                            : app.timeline.count - 1 - rowWindowSkip - row
+                            : pane.timeline.count - 1 - rowWindowSkip - row
                 }
                 function sourceRowForViewRow(row) {
                     return sourceRowForViewRowAtCount(row, count)
                 }
                 function viewRowForSourceRow(row) {
-                    var viewRow = app.timeline.count - 1 - rowWindowSkip - row
+                    var viewRow = pane.timeline.count - 1 - rowWindowSkip - row
                     return row < 0 || viewRow < 0 || viewRow >= count
                             ? -1 : viewRow
                 }
                 function stableIdAtViewRow(row) {
-                    return app.timeline.stableIdAt(sourceRowForViewRow(row))
+                    return pane.timeline.stableIdAt(sourceRowForViewRow(row))
                 }
                 function stableIdAtViewRowAtCount(row, rowCount) {
-                    return app.timeline.stableIdAt(
+                    return pane.timeline.stableIdAt(
                                 sourceRowForViewRowAtCount(row, rowCount))
                 }
                 function eventIdAtViewRow(row) {
-                    return app.timeline.eventIdAt(sourceRowForViewRow(row))
+                    return pane.timeline.eventIdAt(sourceRowForViewRow(row))
                 }
                 function viewRowForStableId(stableId) {
                     return viewRowForSourceRow(
-                                app.timeline.rowForStableId(stableId))
+                                pane.timeline.rowForStableId(stableId))
                 }
                 function itemAtViewRow(row) {
                     return row < 0 || row >= count
@@ -3368,13 +3398,13 @@ Rectangle {
                 property int diagNavigationUnresolved: 0
                 property int diagNavigationAbandoned: 0
                 function diagNavigationShape(tag) {
-                    if (!scrollTrace || !app.timeline)
+                    if (!scrollTrace || !pane.timeline)
                         return
-                    const total = app.timeline.count
+                    const total = pane.timeline.count
                     const seen = ({})
                     let dupIds = 0
                     for (let r = 0; r < total; ++r) {
-                        const id = app.timeline.eventIdAt(r)
+                        const id = pane.timeline.eventIdAt(r)
                         if (id === "")
                             continue
                         if (seen[id] === true)
@@ -3402,7 +3432,7 @@ Rectangle {
                                  + " yInversions=" + yInversions
                                  + " stick=" + (stickToBottom ? 1 : 0)
                                  + " firstUnreadSrc="
-                                 + app.timeline.firstUnreadRow)
+                                 + pane.timeline.firstUnreadRow)
                 }
                 property int navigationPendingRow: -1
                 property string navigationPendingId: ""
@@ -3452,8 +3482,8 @@ Rectangle {
                     wheelLeftNewest = false
                     ++navigationEpoch
                     releaseRestoreHold()
-                    if (app.pagination)
-                        app.pagination.cancelNavigation()
+                    if (pane.pagination)
+                        pane.pagination.cancelNavigation()
                     abandonNavigationLanding()
                     firstUnreadPagesLeft = 0
                     firstUnreadRetryTimer.stop()
@@ -3466,8 +3496,8 @@ Rectangle {
                                                 knownStableId) {
                     navigationPendingId = knownStableId
                                           ? knownStableId
-                                          : (app.timeline
-                                             ? app.timeline.stableIdAt(row)
+                                          : (pane.timeline
+                                             ? pane.timeline.stableIdAt(row)
                                              : "")
                     navigationPendingRow = row
                     navigationPendingOffset = pixelOffset
@@ -3481,15 +3511,15 @@ Rectangle {
                     if (navigationPendingRow < 0)
                         return false
                     let row = navigationPendingId !== ""
-                                && app.timeline
-                                ? app.timeline.rowForStableId(
+                                && pane.timeline
+                                ? pane.timeline.rowForStableId(
                                       navigationPendingId)
                                 : navigationPendingRow
                     let viewRow = row >= 0 ? viewRowForSourceRow(row) : -1
                     let item = viewRow >= 0 ? itemAtViewRow(viewRow) : null
                     // A grid member has no row of its own; land on the grid.
                     if (item && item.imageGridFollower === true) {
-                        row = app.timeline.imageGridLeaderRow(row)
+                        row = pane.timeline.imageGridLeaderRow(row)
                         viewRow = viewRowForSourceRow(row)
                         item = viewRow >= 0 ? itemAtViewRow(viewRow) : null
                     }
@@ -3520,7 +3550,7 @@ Rectangle {
                                      + " viewRow=" + viewRow
                                      + " rows=" + count
                                      + " srcRows="
-                                     + (app.timeline ? app.timeline.count : -1)
+                                     + (pane.timeline ? pane.timeline.count : -1)
                                      + " winSkip=" + rowWindowSkip
                                      + " built=" + (item ? 1 : 0)
                                      + " rowH=" + (item ? item.height : -1)
@@ -3601,10 +3631,10 @@ Rectangle {
                 property string roomJoinRule: root.currentRoom.joinRule || ""
                 property var expandedStateGroups: ({})
                 function saveRoomPosition() {
-                    if (app.currentRoomId === "" || app.eventContext.active)
+                    if (pane.roomId === "" || root.focusedContextActive)
                         return
                     if (stickToBottom) {
-                        app.pagination.saveFollowingLatest(app.currentRoomId)
+                        pane.pagination.saveFollowingLatest(pane.roomId)
                         return
                     }
                     var row = viewRowAtPhysicalTop()
@@ -3614,14 +3644,14 @@ Rectangle {
                         eventId = eventIdAtViewRow(probe)
                     if (eventId === "") return
                     var item = itemAtViewRow(viewRowForStableId(eventId))
-                    app.pagination.saveScrollAnchor(
-                                app.currentRoomId, eventId,
+                    pane.pagination.saveScrollAnchor(
+                                pane.roomId, eventId,
                                 item ? contentY
                                        - anchorPositionForItem(item) : 0,
                                 false)
                 }
                 function stateGroupExpansionKey(groupId) {
-                    return (app.currentRoomId || "") + "\u001f" + groupId
+                    return (pane.roomId || "") + "\u001f" + groupId
                 }
                 // Keyed by every member, not the leader: the leader changes as
                 // history loads and a run can split at a date divider.
@@ -3675,10 +3705,10 @@ Rectangle {
                         return
                     root.stopAutoscroll()
                     timeline.cancelWheelMotion()
-                    app.pagination.jumpToEvent(eventId)
+                    pane.pagination.jumpToEvent(eventId)
                 }
                 readonly property string navigationHighlightEventId:
-                    app.pagination.highlightedEventId
+                    pane.pagination.highlightedEventId
                 property var openReceiptList: function(readers, totalOthers,
                                                        point, eventId) {
                     var list = readers || []
@@ -3702,7 +3732,7 @@ Rectangle {
                     var details = timelineModel.messageDetails(eventId)
                     if (!details.eventId) return
                     var previewText = timelineModel.replyPreviewForEvent(eventId)
-                    app.composer.beginReply(eventId,
+                    pane.composer.beginReply(eventId,
                         details.senderName || details.senderId,
                         (previewText || "").substring(0, 320),
                         timelineModel.mediaKeyForEvent(eventId),
@@ -3714,7 +3744,7 @@ Rectangle {
                     var details = timelineModel.messageDetails(eventId)
                     var rootId = (details.threadRootId || "").length > 0
                                  ? details.threadRootId : eventId
-                    app.showThread(app.currentRoomId, rootId)
+                    pane.thread.openThread(pane.roomId, rootId)
                 }
                 property string downloadSurface: "main"
                 property var saveMedia: function(mediaKey, filename, mime, ask) {
@@ -3764,7 +3794,7 @@ Rectangle {
                         positionViewAtLatest()
                 }
 
-                property bool wheelAnimating: app.timelineScroll.motionActive
+                property bool wheelAnimating: pane.timelineScroll.motionActive
 
                 readonly property bool scrollBarHeld: timelineScrollBar.pressed
 
@@ -3782,7 +3812,7 @@ Rectangle {
                     !moving && !scrollBarHeld
                     && (wheelAnimating || scrollSettleTimer.running)
 
-                readonly property bool scrollTrace: app.timelineScroll.scrollTraceEnabled
+                readonly property bool scrollTrace: pane.timelineScroll.scrollTraceEnabled
                 property int perfMediaCached: 0
                 property int perfPreviewRefreshes: 0
                 function notePreviewRefresh() {
@@ -3803,7 +3833,7 @@ Rectangle {
                         var media = app.mediaBridge.takeTraceWindow()
                         console.info("scroll-perf-window"
                             + " rows=" + timeline.count
-                            + " srcRows=" + (app.timeline ? app.timeline.count : -1)
+                            + " srcRows=" + (pane.timeline ? pane.timeline.count : -1)
                             + " winSkip=" + timeline.rowWindowSkip
                             + " visibleRows=" + Math.max(0, timeline.visibleLastRow
                                                        - timeline.visibleFirstRow + 1)
@@ -3919,16 +3949,16 @@ Rectangle {
                 property real diagGestureStartMs: 0
                 property real diagWorstNotchMs: 0
                 function diagStateRowCount() {
-                    if (!app || !app.timeline
-                        || typeof app.timeline.stateActivityRowCount !== "function")
+                    if (!app || !pane.timeline
+                        || typeof pane.timeline.stateActivityRowCount !== "function")
                         return -1
-                    return app.timeline.stateActivityRowCount()
+                    return pane.timeline.stateActivityRowCount()
                 }
                 function diagStateGroupCount() {
-                    if (!app || !app.timeline
-                        || typeof app.timeline.stateGroupCount !== "function")
+                    if (!app || !pane.timeline
+                        || typeof pane.timeline.stateGroupCount !== "function")
                         return -1
-                    return app.timeline.stateGroupCount()
+                    return pane.timeline.stateGroupCount()
                 }
                 function diagNoteNotchCost(startMs) {
                     if (!scrollTrace || !diagActive)
@@ -3953,7 +3983,7 @@ Rectangle {
                         + " approachRows=" + nearTopRowsThisApproach
                         + " approachReqs=" + nearTopRequestsThisApproach
                         + " armed=" + (nearTopArmed ? 1 : 0)
-                        + " reachedStart=" + (app.pagination && app.pagination.reachedStart ? 1 : 0)
+                        + " reachedStart=" + (pane.pagination && pane.pagination.reachedStart ? 1 : 0)
                         + " events=" + diagEvents
                         + " pixel=" + diagPixelEvents
                         + " angle=" + diagAngleEvents
@@ -3993,7 +4023,7 @@ Rectangle {
                         + " prependMaxAbsOriginShiftDContentH=" + Math.round(diagPrependMaxAbsOriginShiftContentDelta)
                         + " prependMaxAbsOriginShiftPath=" + diagPrependMaxAbsOriginShiftPath
                         + " rows=" + count
-                        + " srcRows=" + (app.timeline ? app.timeline.count : -1)
+                        + " srcRows=" + (pane.timeline ? pane.timeline.count : -1)
                         + " winSkip=" + rowWindowSkip
                         + " winApplies=" + diagWindowApplications
                         + " winExtendNew=" + diagWindowNewEndExtensions
@@ -4055,16 +4085,16 @@ Rectangle {
                     onTriggered: timeline.stepRowWindowTrim()
                 }
                 function applyRowWindow() {
-                    if (!app.timelineView || !app.timelineView.setWindow)
+                    if (!pane.timelineView || !pane.timelineView.setWindow)
                         return
                     if (viewportMotionActive || !presentationReady)
                         return
-                    if (app.pagination && app.pagination.busy)
+                    if (pane.pagination && pane.pagination.busy)
                         return
-                    const total = app.timeline ? app.timeline.count : 0
+                    const total = pane.timeline ? pane.timeline.count : 0
                     if (total <= windowMinRows) {
                         if (rowWindowSkip > 0)
-                            app.timelineView.clearWindow()
+                            pane.timelineView.clearWindow()
                         return
                     }
                     const skip = rowWindowSkip
@@ -4103,10 +4133,10 @@ Rectangle {
                     stepRowWindowTrim()
                 }
                 function stepRowWindowTrim() {
-                    if (pendingWindowSkip < 0 || !app.timelineView
+                    if (pendingWindowSkip < 0 || !pane.timelineView
                         || viewportMotionActive
-                        || !presentationReady || !app.timeline
-                        || app.timeline.count !== pendingWindowTotal) {
+                        || !presentationReady || !pane.timeline
+                        || pane.timeline.count !== pendingWindowTotal) {
                         pendingWindowSkip = -1
                         rowWindowTrimTimer.stop()
                         return
@@ -4135,7 +4165,7 @@ Rectangle {
 
                     const writerBeforeTrim = positionWriter
                     positionWriter = "window-trim"
-                    app.timelineView.setWindow(wantSkip, wantRows)
+                    pane.timelineView.setWindow(wantSkip, wantRows)
                     rowColumn.forceLayout()
                     positionWriter = writerBeforeTrim
 
@@ -4189,13 +4219,13 @@ Rectangle {
                            && contentY - wheelMinY() < Math.max(1, height * 3)
                 }
                 function extendRowWindowAtNewEnd() {
-                    if (!app.timelineView
-                        || !app.timelineView.extendWindowAtNewEnd)
+                    if (!pane.timelineView
+                        || !pane.timelineView.extendWindowAtNewEnd)
                         return false
                     if (rowWindowSkip <= 0)
                         return false
                     const before = count
-                    if (app.timelineView.extendWindowAtNewEnd(
+                    if (pane.timelineView.extendWindowAtNewEnd(
                                 windowNewEndExtendRows) !== true)
                         return false
                     let shift = 0
@@ -4211,7 +4241,7 @@ Rectangle {
                     }
                     if (shift !== 0) {
                         setPositionY(contentY + shift, "window-extend")
-                        app.timelineScroll.translateActiveMotion(shift)
+                        pane.timelineScroll.translateActiveMotion(shift)
                     }
                     ++diagWindowNewEndExtensions
                     newestEndInsertedRows = 0
@@ -4222,10 +4252,10 @@ Rectangle {
                 }
 
                 function extendRowWindowAtOldEnd() {
-                    if (!app.timelineView
-                        || !app.timelineView.extendWindowAtOldEnd)
+                    if (!pane.timelineView
+                        || !pane.timelineView.extendWindowAtOldEnd)
                         return false
-                    return app.timelineView.extendWindowAtOldEnd(
+                    return pane.timelineView.extendWindowAtOldEnd(
                                windowMarginRows) === true
                 }
 
@@ -4242,8 +4272,8 @@ Rectangle {
                         nearTopCheckScheduled = false
                         var ui = nearTopCheckUserInitiated
                         nearTopCheckUserInitiated = false
-                        if (app.currentRoomId !== "")
-                            app.pagination.requestNearTop(ui)
+                        if (pane.roomId !== "")
+                            pane.pagination.requestNearTop(ui)
                     })
                 }
 
@@ -4307,7 +4337,7 @@ Rectangle {
                 property bool wheelPinnedAtTop: false
                 property bool explicitTopCeilingLogged: false
                 function renewPinnedTopBudget() {
-                    if (app.pagination && app.pagination.busy)
+                    if (pane.pagination && pane.pagination.busy)
                         return
                     if (count - explicitTopStartRows >= explicitTopRowCeiling) {
                         if (!explicitTopCeilingLogged) {
@@ -4317,7 +4347,7 @@ Rectangle {
                                 + (count - explicitTopStartRows)
                                 + " ceiling=" + explicitTopRowCeiling
                                 + " srcRows="
-                                + (app.timeline ? app.timeline.count : -1))
+                                + (pane.timeline ? pane.timeline.count : -1))
                         }
                         return
                     }
@@ -4327,7 +4357,7 @@ Rectangle {
 
                 function cancelWheelMotion() {
                     followLatestOnArrival = false
-                    app.timelineScroll.cancel()
+                    pane.timelineScroll.cancel()
                 }
 
                 function revealRow(row) {
@@ -4369,10 +4399,10 @@ Rectangle {
                 }
                 function settleAtLatest(bounded) {
                     if (bounded === true && presentationReady
-                            && !(app.pagination && app.pagination.busy)
-                            && app.timelineView
-                            && app.timelineView.showLatestWindow) {
-                        app.timelineView.showLatestWindow(windowMinRows)
+                            && !(pane.pagination && pane.pagination.busy)
+                            && pane.timelineView
+                            && pane.timelineView.showLatestWindow) {
+                        pane.timelineView.showLatestWindow(windowMinRows)
                         rowColumn.forceLayout()
                     } else {
                         releasePendingRows()
@@ -4380,12 +4410,12 @@ Rectangle {
                     stickToBottom = true
                     viewAnchorId = ""
                     viewAnchorLastY = 0
-                    app.pagination.saveFollowingLatest(app.currentRoomId)
+                    pane.pagination.saveFollowingLatest(pane.roomId)
                     positionViewAtLatest()
                     Qt.callLater(function() {
                         if (!timeline) return
                         positionViewAtLatest()
-                        app.readReceipts.reevaluate()
+                        pane.readReceipts.reevaluate()
                         diagNavigationShape("latest-settled")
                     })
                 }
@@ -4396,7 +4426,7 @@ Rectangle {
                     var hi = wheelMaxY()
                     targetY = targetY < lo ? lo : (targetY > hi ? hi : targetY)
                     glideTowardsNewer = targetY < contentY - 0.5
-                    app.timelineScroll.animateTo(targetY, contentY, lo, hi,
+                    pane.timelineScroll.animateTo(targetY, contentY, lo, hi,
                                                  height)
                     updateStickAndPaginate()
                     if (targetY > contentY + 0.5) {
@@ -4408,7 +4438,7 @@ Rectangle {
 
                 function keyboardPage(direction) {
                     noteReaderTookControl()
-                    beginWheelTo(app.timelineScroll.pageTargetY(
+                    beginWheelTo(pane.timelineScroll.pageTargetY(
                         -direction * height * 0.9, contentY))
                 }
                 function goToEarliestLoaded() {
@@ -4427,7 +4457,7 @@ Rectangle {
                     landOnFirstUnread()
                 }
                 function landOnFirstUnread() {
-                    const row = app.timeline ? app.timeline.firstUnreadRow : -1
+                    const row = pane.timeline ? pane.timeline.firstUnreadRow : -1
                     if (row >= 0) {
                         firstUnreadPagesLeft = 0
                         stickToBottom = false
@@ -4437,14 +4467,14 @@ Rectangle {
                         return
                     }
                     if (firstUnreadPagesLeft <= 0
-                            || !app.pagination
-                            || app.pagination.reachedStart) {
+                            || !pane.pagination
+                            || pane.pagination.reachedStart) {
                         firstUnreadPagesLeft = 0
                         root.firstUnreadHuntFailed = true
                         return
                     }
                     --firstUnreadPagesLeft
-                    app.pagination.requestNearTop(true)
+                    pane.pagination.requestNearTop(true)
                     firstUnreadRetryTimer.restart()
                 }
                 function goToLatest() {
@@ -4457,14 +4487,14 @@ Rectangle {
                         && distance <= height * smoothJumpViewports) {
                         followLatestOnArrival = true
                         glideTowardsNewer = true
-                        app.timelineScroll.animateTo(lo, contentY, lo,
+                        pane.timelineScroll.animateTo(lo, contentY, lo,
                                                      wheelMaxY(), height)
                         scrollSettleTimer.restart()
                         return
                     }
                     if (app.trimHistoryAndJumpToLive()) {
                         stickToBottom = true
-                        app.pagination.saveFollowingLatest(app.currentRoomId)
+                        pane.pagination.saveFollowingLatest(pane.roomId)
                         return
                     }
                     settleAtLatest()
@@ -4578,7 +4608,7 @@ Rectangle {
                 }
 
                 Connections {
-                    target: app.timelineScroll
+                    target: pane.timelineScroll
                     function onWheelPositionChanged(y) {
                         var lo = timeline.wheelMinY()
                         if (y <= lo && timeline.rowWindowSkip > 0
@@ -4589,7 +4619,7 @@ Rectangle {
                         var clamped = y < lo ? lo : (y > hi ? hi : y)
                         timeline.setPositionY(clamped, "wheel")
                         if (clamped !== y)
-                            app.timelineScroll.notifyBoundReached(clamped)
+                            pane.timelineScroll.notifyBoundReached(clamped)
                     }
                     function onWheelMotionSettled() {
                         timeline.updateStickAndPaginate()
@@ -4611,7 +4641,7 @@ Rectangle {
                         timeline.captureViewAnchor()
                         timeline.applyRowWindow()
                         if (!timeline.stickToBottom
-                            && !app.pagination.reachedStart
+                            && !pane.pagination.reachedStart
                             && timeline.distanceFromTop()
                                <= timeline.nearTopEnterDistance)
                             timeline.nearTopArmed = true
@@ -4653,13 +4683,13 @@ Rectangle {
                             }
                         }
                         if (towardsOlder && !canMove && maxY <= minY + 0.5
-                                && app.pagination && !app.pagination.reachedStart)
-                            app.pagination.requestNearTop(true)
+                                && pane.pagination && !pane.pagination.reachedStart)
+                            pane.pagination.requestNearTop(true)
                         var continuousSource = event.phase !== Qt.NoScrollPhase
                         if (event.pixelDelta.y !== 0
                                 || (continuousSource && event.angleDelta.y !== 0)) {
                             timeline.cancelWheelMotion()
-                            timeline.setPositionY(app.timelineScroll.pixelTargetY(
+                            timeline.setPositionY(pane.timelineScroll.pixelTargetY(
                                 -event.pixelDelta.y, timeline.contentY,
                                 minY, maxY), "pixel")
                             timeline.updateStickAndPaginate(canMove)
@@ -4670,7 +4700,7 @@ Rectangle {
                         } else if (event.angleDelta.y !== 0
                                    && !timeline.smoothScrollingEnabled) {
                             timeline.cancelWheelMotion()
-                            var per = app.timelineScroll.notchDistance(
+                            var per = pane.timelineScroll.notchDistance(
                                 timeline.height)
                             var jump = (event.angleDelta.y / 120.0) * per
                             timeline.setPositionY(Math.max(
@@ -4683,7 +4713,7 @@ Rectangle {
                             scrollSettleTimer.restart()
                         } else if (event.angleDelta.y !== 0) {
                             timeline.glideTowardsNewer = event.angleDelta.y < 0
-                            app.timelineScroll.wheelNotch(
+                            pane.timelineScroll.wheelNotch(
                                 -event.angleDelta.y, timeline.contentY,
                                 minY, maxY, timeline.height)
                             timeline.updateStickAndPaginate(canMove)
@@ -4705,13 +4735,13 @@ Rectangle {
                 Component.onDestruction: cancelWheelMotion()
 
                 Binding {
-                    target: app.readReceipts
+                    target: pane.readReceipts
                     property: "timelineVisible"
                     value: timeline.visible && timeline.presentationReady
-                           && app.currentRoomId !== ""
+                           && pane.roomId !== ""
                 }
                 Binding {
-                    target: app.readReceipts
+                    target: pane.readReceipts
                     property: "nearBottom"
                     value: timeline.stickToBottom
                 }
@@ -4725,7 +4755,7 @@ Rectangle {
                     property: "idleTrimBlocked"
                     value: timeline.transientInteractionOwner !== ""
                            || app.playback.audibleOwner !== ""
-                           || app.eventContext.active
+                           || root.focusedContextActive
                            || app.forward.selecting
                            || Object.keys(timeline.expandedStateGroups).some(
                                   function(k) {
@@ -4769,7 +4799,7 @@ Rectangle {
                     Qt.callLater(function() {
                         if (!timeline) return
                         viewportFillCheckScheduled = false
-                        if (app.currentRoomId === ""
+                        if (pane.roomId === ""
                             || contentHeight >= height) {
                             viewportFillRetries = 0
                             viewportFillEmptyPages = 0
@@ -4779,27 +4809,27 @@ Rectangle {
                             viewportFillRetryTimer.stop()
                             return
                         }
-                        if (app.pagination.busy) {
+                        if (pane.pagination.busy) {
                             viewportFillRetryTimer.restart()
                             return
                         }
                         function declineReason() {
-                            if (app.pagination.reachedStart) return "reachedStart"
-                            if (app.pagination.fillStopped) return "fillStopped"
-                            if (app.pagination.failed) return "failed"
-                            if ((app.timeline ? app.timeline.count : 0)
+                            if (pane.pagination.reachedStart) return "reachedStart"
+                            if (pane.pagination.fillStopped) return "fillStopped"
+                            if (pane.pagination.failed) return "failed"
+                            if ((pane.timeline ? pane.timeline.count : 0)
                                     >= maxViewportFillRows)
                                 return "rowBudget"
                             if (viewportFillRetries >= maxViewportFillRetries
-                                    && (app.timeline ? app.timeline.count : 0) > 0)
+                                    && (pane.timeline ? pane.timeline.count : 0) > 0)
                                 return "noProgressBudget"
                             if (viewportFillEmptyPages >= maxEmptyFillPages)
                                 return "emptyPageBudget"
                             return ""
                         }
-                        var loadedRows = app.timeline ? app.timeline.count : 0
-                        var emptyPages = app.pagination
-                                ? app.pagination.emptyFillPages : 0
+                        var loadedRows = pane.timeline ? pane.timeline.count : 0
+                        var emptyPages = pane.pagination
+                                ? pane.pagination.emptyFillPages : 0
                         var grewHeight = viewportFillLastHeight >= 0
                                 && contentHeight > viewportFillLastHeight + 1
                         var grewRows = viewportFillLastRows >= 0
@@ -4830,7 +4860,7 @@ Rectangle {
                             return
                         }
                         ++viewportFillRetries
-                        app.pagination.requestViewportFill()
+                        pane.pagination.requestViewportFill()
                         if (scrollTrace) {
                             console.log("fill-requested rows=" + loadedRows
                                 + " contentH=" + Math.round(contentHeight)
@@ -4872,7 +4902,7 @@ Rectangle {
                 }
 
                 Connections {
-                    target: app.pagination
+                    target: pane.pagination
                     function onPaginationCompleted(insertedCount, reachedStart,
                                                    willContinue) {
                         if (insertedCount > 0 && !timeline.stickToBottom
@@ -4893,8 +4923,8 @@ Rectangle {
                         }
                         timeline.cancelWheelMotion()
                         root.stopAutoscroll()
-                        var locatedId = app.timeline
-                                        ? app.timeline.stableIdAt(row) : ""
+                        var locatedId = pane.timeline
+                                        ? pane.timeline.stableIdAt(row) : ""
                         var epoch = timeline.navigationEpoch
                         Qt.callLater(function() {
                             if (!timeline) return
@@ -4921,14 +4951,14 @@ Rectangle {
                     }
                 }
                 Connections {
-                    target: app.composer
+                    target: pane.composer
                     // Emitted before the composer clears its reply, so a reply
                     // sent from up in history keeps the reader at that context.
                     function onOwnMessageSent() {
-                        if (app.composer.isReplying
+                        if (pane.composer.isReplying
                                 || !app.settings.jumpToNewestOnSend)
                             return
-                        if (app.eventContext.active)
+                        if (root.focusedContextActive)
                             app.eventContext.jumpToLatest()
                         else if (!timeline.stickToBottom)
                             timeline.goToLatest()
@@ -4977,7 +5007,7 @@ Rectangle {
                               | (dragging ? 128 : 0)
                     var minY = wheelMinY()
                     var maxY = wheelMaxY()
-                    app.timelineScroll.recordScroll(
+                    pane.timelineScroll.recordScroll(
                         writer, oldY, contentY, minY, maxY, height,
                         contentHeight, count, rowWindowSkip, flags,
                         viewAnchorId, viewAnchorOffset,
@@ -4992,7 +5022,7 @@ Rectangle {
                             && writer !== "window-trim"
                             && writer !== "window-extend") {
                         ++diagScrollIncidents
-                        app.timelineScroll.reportScrollIncident("oldest-bound")
+                        pane.timelineScroll.reportScrollIncident("oldest-bound")
                     }
                 }
                 property real boundClampFromY: -1
@@ -5009,7 +5039,7 @@ Rectangle {
                         boundClampFromY = -1
                     }
                     contentYSeen = contentY
-                    if (app.timelineScroll.scrollRecorderEnabled)
+                    if (pane.timelineScroll.scrollRecorderEnabled)
                         recordPositionWrite()
                     if (openRowMenu) {
                         var stale = openRowMenu
@@ -5037,12 +5067,12 @@ Rectangle {
                     refreshMediaBand()
                     scrollToEndTimer.restart()
                     maybeFillViewport()
-                    if (app.currentRoomId !== "" && count > 0)
+                    if (pane.roomId !== "" && count > 0)
                         presentationGuard.restart()
                     recomputePresentationReady()
                 }
                 Connections {
-                    target: app.timeline
+                    target: pane.timeline
                     function onModelAboutToBeReset() {
                         timeline.presentationResetHadRows = timeline.count > 0
                     }
@@ -5083,8 +5113,8 @@ Rectangle {
                                 timeline.presentationResetHadRows
                         presentationGuard.restart()
                         timeline.restoreHoldsGate =
-                                app.pagination.hasHistoricalReturn(
-                                    app.currentRoomId,
+                                pane.pagination.hasHistoricalReturn(
+                                    pane.roomId,
                                     app.settings.conversationReturnMode)
                         if (timeline.restoreHoldsGate)
                             restoreHoldGuard.restart()
@@ -5097,8 +5127,8 @@ Rectangle {
                                     || timeline.resetEpoch !== resetEpoch
                                     || timeline.navigationEpoch !== readerEpoch)
                                 return
-                            app.pagination.restoreConversation(
-                                app.currentRoomId,
+                            pane.pagination.restoreConversation(
+                                pane.roomId,
                                 app.settings.conversationReturnMode)
                         })
                         Qt.callLater(function() {
@@ -5208,7 +5238,7 @@ Rectangle {
                 // The loading bar keeps the top band above the pills; only the
                 // status chip, centred where they are, moves below them.
                 anchors.topMargin: {
-                    if (app.pagination.presentationState
+                    if (pane.pagination.presentationState
                             === PaginationController.Loading)
                         return 0
                     const pill = jumpToFirstUnreadButton.visible
@@ -5221,14 +5251,14 @@ Rectangle {
                 anchors.right: parent.right
                 z: 15
                 clip: true
-                height: app.pagination.presentationState
+                height: pane.pagination.presentationState
                         === PaginationController.Hidden ? 0 : 32
-                visible: app.currentRoomId !== ""
-                         && app.pagination.presentationState
+                visible: pane.roomId !== ""
+                         && pane.pagination.presentationState
                             !== PaginationController.Hidden
                 AppProgressBar {
                     objectName: "paginationLoadingBar"
-                    visible: app.pagination.presentationState
+                    visible: pane.pagination.presentationState
                              === PaginationController.Loading
                     indeterminate: visible
                     anchors.top: parent.top
@@ -5239,7 +5269,7 @@ Rectangle {
                     Accessible.name: qsTr("Loading older messages…")
                 }
                 Rectangle {
-                    visible: app.pagination.presentationState
+                    visible: pane.pagination.presentationState
                              !== PaginationController.Loading
                     anchors.centerIn: parent
                     height: 26
@@ -5255,17 +5285,17 @@ Rectangle {
                         AppBusyIndicator {
                             size: 16
                             anchors.verticalCenter: parent.verticalCenter
-                            running: app.pagination.presentationState
+                            running: pane.pagination.presentationState
                                      === PaginationController.Loading
                             visible: running
                         }
                         Label {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: app.pagination.presentationState
+                            text: pane.pagination.presentationState
                                   === PaginationController.Loading
                                   ? qsTr("Loading older messages…")
                                   : qsTr("Could not load older messages —")
-                            color: app.pagination.presentationState
+                            color: pane.pagination.presentationState
                                    === PaginationController.Failed
                                    ? AppTheme.danger : AppTheme.textMuted
                             font.family: AppTheme.uiFont
@@ -5276,7 +5306,7 @@ Rectangle {
                             id: paginationRetryButton
                             objectName: "paginationRetryButton"
                             anchors.verticalCenter: parent.verticalCenter
-                            visible: app.pagination.presentationState
+                            visible: pane.pagination.presentationState
                                      === PaginationController.Failed
                             focusPolicy: Qt.StrongFocus
                             hoverEnabled: true
@@ -5286,7 +5316,7 @@ Rectangle {
                                             + AppTheme.spacing4
                             Accessible.role: Accessible.Button
                             Accessible.name: qsTr("Retry loading older messages")
-                            onClicked: app.pagination.retry()
+                            onClicked: pane.pagination.retry()
                             background: Rectangle {
                                 radius: AppTheme.radiusSm
                                 color: paginationRetryButton.hovered
@@ -5318,14 +5348,14 @@ Rectangle {
             }
 
             readonly property bool spaceViewActive:
-                app.currentRoomId === ""
+                pane.roomId === ""
                 && app.spaces && app.spaces.activeSpaceId.length > 0
                 && app.spaces.activeSpaceId.charAt(0) === "!"
 
             HomePane {
                 objectName: "homePane"
                 anchors.fill: parent
-                visible: app.currentRoomId === "" && !parent.spaceViewActive
+                visible: pane.roomId === "" && !parent.spaceViewActive
                 onNewMessageRequested: root.newConversationRequested("dm", undefined)
                 onCreateRoomRequested: root.newConversationRequested("room", undefined)
                 onCreateSpaceRequested: root.newConversationRequested("space", undefined)
@@ -5337,7 +5367,7 @@ Rectangle {
                 objectName: "timelineMiddleClickScroller"
                 anchors.fill: parent
                 z: middleClickScroller.latched ? 30 : 2
-                visible: app.currentRoomId !== "" && timeline.presentationReady
+                visible: pane.roomId !== "" && timeline.presentationReady
                 view: timeline
                 inverted: true
                 trace: timeline.scrollTrace
@@ -5373,9 +5403,9 @@ Rectangle {
                 id: messageDragSelection
                 objectName: "timelineDragSelection"
                 anchors.fill: timeline
-                enabled: app.currentRoomId !== "" && !app.forward.selecting
+                enabled: pane.roomId !== "" && !app.forward.selecting
                          && app.bulkRedaction.selecting !== true
-                model: app.timeline
+                model: pane.timeline
                 takeFocus: function() {
                     messageComposer.cancelPendingFocus()
                     timeline.forceActiveFocus()
@@ -5439,7 +5469,7 @@ Rectangle {
             Item {
                 objectName: "timelineEmptyState"
                 anchors.fill: parent
-                visible: app.currentRoomId !== "" && timeline.count === 0
+                visible: pane.roomId !== "" && timeline.count === 0
                          && timeline.presentationReady
                 ColumnLayout {
                     anchors.centerIn: parent
@@ -5453,7 +5483,7 @@ Rectangle {
                         mxc: root.inviteAvatarWithheld
                              ? "" : (root.currentRoom.avatarUrl || "")
                         colorKey: root.currentRoom.identityColorKey
-                                  || app.currentRoomId
+                                  || pane.roomId
                         circle: root.currentRoom.isDirect === true
                     }
                     Label {
@@ -5506,9 +5536,9 @@ Rectangle {
                             text: qsTr("Invite people")
                             visible: app.roomInfo
                                      && app.roomInfo.supported
-                                     && app.roomInfo.roomId === app.currentRoomId
+                                     && app.roomInfo.roomId === pane.roomId
                                      && app.roomInfo.canInvite
-                            onClicked: roomInviteDialog.openFor(app.currentRoomId)
+                            onClicked: roomInviteDialog.openFor(pane.roomId)
                         }
                         AppButton {
                             objectName: "emptyRoomInfoButton"
@@ -5527,11 +5557,11 @@ Rectangle {
                 anchors.top: parent.top
                 anchors.topMargin: AppTheme.spacingM
                 readonly property bool atStart:
-                    !!app.pagination && app.pagination.reachedStart
+                    !!pane.pagination && pane.pagination.reachedStart
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.horizontalCenterOffset: atStart
                     ? (parent.width - width) / 2 - AppTheme.spacingM : 0
-                visible: app.currentRoomId !== "" && app.timeline
+                visible: pane.roomId !== "" && pane.timeline
                          && (timeline.firstUnreadLoaded
                              ? !timeline.firstUnreadOnScreen
                                && !(timeline.firstUnreadPassed
@@ -5539,8 +5569,8 @@ Rectangle {
                                     && timeline.rowWindowSkip === 0)
                              : (root.openedWithUnread
                                 && !root.firstUnreadHuntFailed
-                                && !!app.pagination
-                                && app.pagination.moreHistory))
+                                && !!pane.pagination
+                                && pane.pagination.moreHistory))
                 z: 20
                 focusPolicy: Qt.StrongFocus
                 hoverEnabled: true
@@ -5608,7 +5638,7 @@ Rectangle {
                 anchors.top: parent.top
                 anchors.topMargin: AppTheme.spacingM
                 readonly property bool atStart:
-                    !!app.pagination && app.pagination.reachedStart
+                    !!pane.pagination && pane.pagination.reachedStart
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.horizontalCenterOffset: atStart
                     ? (parent.width - width) / 2 - AppTheme.spacingM : 0
@@ -5645,7 +5675,7 @@ Rectangle {
                 anchors.bottom: parent.bottom
                 anchors.rightMargin: AppTheme.spacingM + 12
                 anchors.bottomMargin: AppTheme.spacingM + 8
-                visible: app.currentRoomId !== ""
+                visible: pane.roomId !== ""
                          && ((!timeline.stickToBottom
                               && !timeline.followLatestOnArrival)
                              || timeline.rowWindowSkip > 0)
@@ -5709,7 +5739,7 @@ Rectangle {
 
             Rectangle {
                 objectName: "jumpProgress"
-                visible: app.pagination.navigating
+                visible: pane.pagination.navigating
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: jumpToLatestButton.visible
                                 ? jumpToLatestButton.top : parent.bottom
@@ -5741,7 +5771,7 @@ Rectangle {
                         kind: "ghost"
                         anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("Cancel")
-                        onClicked: app.pagination.cancelNavigation()
+                        onClicked: pane.pagination.cancelNavigation()
                     }
                 }
             }
@@ -5751,8 +5781,8 @@ Rectangle {
                 anchors.bottom: jumpToLatestButton.visible
                                 ? jumpToLatestButton.top : parent.bottom
                 anchors.bottomMargin: AppTheme.spacingS
-                visible: app.pagination.navigationMessage.length > 0
-                text: app.pagination.navigationMessage
+                visible: pane.pagination.navigationMessage.length > 0
+                text: pane.pagination.navigationMessage
                 color: AppTheme.text
                 font.family: AppTheme.uiFont
                 font.pixelSize: AppTheme.textMeta
@@ -5775,7 +5805,7 @@ Rectangle {
                 anchors.fill: parent
                 z: 90
                 visible: root.invitePreview
-                roomId: app.currentRoomId
+                roomId: pane.roomId
                 roomName: root.currentRoom.name || ""
                 topic: root.currentRoom.topic || ""
                 inviter: root.currentRoom.inviter || ""
@@ -5794,8 +5824,8 @@ Rectangle {
                 isSpace: root.currentRoom.isSpace === true
                 pending: root.currentRoom.invitePending === true
                 errorText: root.currentRoom.inviteError || ""
-                onAcceptRequested: app.roomList.acceptInvite(app.currentRoomId)
-                onDeclineRequested: app.roomList.rejectInvite(app.currentRoomId)
+                onAcceptRequested: app.roomList.acceptInvite(pane.roomId)
+                onDeclineRequested: app.roomList.rejectInvite(pane.roomId)
                 onInviterProfileRequested: (anchor) => {
                     var name = root.currentRoom.inviter || ""
                     senderProfilePopover.openFor({
@@ -5810,6 +5840,8 @@ Rectangle {
 
             ContextView {
                 id: contextView
+                pane: root.pane
+                visible: root.focusedContextActive
                 anchors.fill: parent
                 z: 100
                 currentRoom: root.currentRoom
@@ -5831,10 +5863,10 @@ Rectangle {
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: app.currentRoomId !== ""
+            Layout.preferredHeight: pane.roomId !== ""
                 ? Math.max(typingLabel.implicitHeight, typingMetrics.height) + 6
                 : 0
-            visible: app.currentRoomId !== ""
+            visible: pane.roomId !== ""
             color: paneGround.hasGradient ? "transparent" : AppTheme.timelineBackground
             FontMetrics {
                 id: typingMetrics
@@ -5850,7 +5882,7 @@ Rectangle {
                 anchors.right: parent.right
                 anchors.rightMargin: AppTheme.spacingM
                 anchors.verticalCenter: parent.verticalCenter
-                text: app.timeline.typingText
+                text: pane.timeline.typingText
                 opacity: text.length > 0 ? 1 : 0
                 Accessible.ignored: text.length === 0
                 elide: Text.ElideRight
@@ -5904,7 +5936,7 @@ Rectangle {
 
         BulkRedactionBar {
             Layout.fillWidth: true
-            timelineModel: app.timeline
+            timelineModel: pane.timeline
         }
 
         Connections {
@@ -5989,24 +6021,27 @@ Rectangle {
 
         MessageComposerBar {
             id: messageComposer
+            pane: root.pane
             objectName: "messageComposer"
             Layout.fillWidth: true
-            visible: app.currentRoomId !== "" && !root.invitePreview
-            onTimelineKeyRequested: (actionId) => app.eventContext.active
+            visible: pane.roomId !== "" && !root.invitePreview
+            onTimelineKeyRequested: (actionId) => root.focusedContextActive
                                     ? contextView.runKeyAction(actionId)
                                     : timeline.runKeyAction(actionId)
         }
         Connections {
             target: app.eventContext
             function onStateChanged() {
-                if (!app.eventContext.active && app.currentRoomId !== "")
+                if (!root.isFocusedPane)
+                    return
+                if (!app.eventContext.active && pane.roomId !== "")
                     Qt.callLater(function() {
                         if (messageComposer)
                             messageComposer.focusEditor()
                     })
             }
             function onLatestRequested() {
-                if (app.currentRoomId !== "")
+                if (root.isFocusedPane && pane.roomId !== "")
                     contextLatestTimer.restart()
             }
         }
@@ -6015,7 +6050,8 @@ Rectangle {
             interval: 0
             repeat: false
             onTriggered: {
-                if (app.currentRoomId !== "" && !app.eventContext.active)
+                if (root.isFocusedPane && pane.roomId !== ""
+                        && !app.eventContext.active)
                     timeline.settleAtLatest()
             }
         }
@@ -6073,6 +6109,7 @@ Rectangle {
     }
     ThreadPanel {
         id: threadPanel
+        pane: root.pane
         objectName: "threadPanel"
         visible: root.threadSurfaceOpen
         inMainView: root.threadInMainView
@@ -6140,7 +6177,7 @@ Rectangle {
                                                             : sideSurface.infoWidth)
                                : 0
         Layout.fillWidth: sideSurface.infoTakesPane
-        visible: root.infoOpen
+        visible: root.infoOpen && root.pane === app.focusedPane
         onCloseRequested: {
             root.infoOpen = false
             root.rememberMemberPanel()
@@ -6151,7 +6188,7 @@ Rectangle {
             root.startDownload(mediaKey, filename, "", false)
         onJumpToEventRequested: (eventId) => {
             if (eventId !== "")
-                app.pagination.jumpToEvent(eventId)
+                pane.pagination.jumpToEvent(eventId)
         }
         onExportRoomRequested: root.openExportRoom()
     }
@@ -6159,7 +6196,7 @@ Rectangle {
     SearchPanel {
         id: searchPanel
         objectName: "roomSearchPanel"
-        visible: root.searchOpen
+        visible: root.searchOpen && root.pane === app.focusedPane
         Layout.fillHeight: true
         Layout.preferredWidth: sideSurface.beside ? sideSurface.width
                                                   : root.width
@@ -6174,7 +6211,7 @@ Rectangle {
         }
         onJumpToEventRequested: (eventId) => {
             if (eventId !== "")
-                app.pagination.jumpToEvent(eventId)
+                pane.pagination.jumpToEvent(eventId)
         }
     }
 
@@ -7558,8 +7595,8 @@ Rectangle {
                   ? root.width - sideSurface.infoWidth - 1 : 0)
                : root.width
         z: 400
-        enabled: app.composer.attachmentsSupported
-                 && app.currentRoomId.length > 0
+        enabled: pane.composer.attachmentsSupported
+                 && pane.roomId.length > 0
         keys: ["text/uri-list", "application/vnd.portal.filetransfer",
                "application/vnd.portal.files"]
         function portalKey(drop) {
@@ -7574,7 +7611,7 @@ Rectangle {
         onDropped: (drop) => {
             var key = portalKey(drop)
             if (!drop.hasUrls && key === "") return
-            app.composer.addDroppedAttachments(drop.hasUrls ? drop.urls : [], key)
+            pane.composer.addDroppedAttachments(drop.hasUrls ? drop.urls : [], key)
             messageComposer.focusStagedAttachmentSend()
             drop.accept(Qt.CopyAction)
         }
