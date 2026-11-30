@@ -3316,6 +3316,28 @@ void SettingsManager::setRoomDraft(const QString &draftKey,
     m_store->setValue(indexKey, index);
 }
 
+QString SettingsManager::scratchpadText() const
+{
+    const QString slug = activeAccountSlugCached();
+    if (slug.isEmpty())
+        return {};
+    return m_store
+        ->value(accountKey(slug, "scratchpad/text"))
+        .toString();
+}
+
+void SettingsManager::setScratchpadText(const QString &text)
+{
+    const QString slug = activeAccountSlugCached();
+    if (slug.isEmpty())
+        return;
+    const QString key = accountKey(slug, "scratchpad/text");
+    if (text.isEmpty())
+        m_store->remove(key);
+    else
+        m_store->setValue(key, text);
+}
+
 QSize SettingsManager::knownVideoDimensions(const QString &mediaKey) const
 {
     if (mediaKey.isEmpty())

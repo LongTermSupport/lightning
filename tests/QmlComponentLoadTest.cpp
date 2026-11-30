@@ -94,6 +94,7 @@ constexpr const char *kComponents[] = {
     "CallFormatMenu",
     "LegacyCallVideo",
     "ActivityCenterPanel",
+    "ScratchpadPanel",
     "JumpToDateDialog",
     "WidgetOpenSheet",
     "HomePane",

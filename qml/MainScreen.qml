@@ -286,6 +286,7 @@ Item {
         onGlobalSearchRequested: (query) => messageSearchDialog.openDialog(query)
         onSavedMessagesRequested: savedMessagesPanel.openPanel()
         onAutomationRequested: automationPanel.openPanel()
+        onScratchpadRequested: scratchpadPanel.openPanel()
         onThreadsRequested: roomsPanel.openThreadsActivity()
         onReturnToRoomRequested: {
             app.thread.close()
@@ -303,6 +304,9 @@ Item {
     }
     AutomationPanel {
         id: automationPanel
+    }
+    ScratchpadPanel {
+        id: scratchpadPanel
     }
     Shortcut {
         sequences: {

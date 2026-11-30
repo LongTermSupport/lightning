@@ -10,6 +10,7 @@ Popup {
     signal globalSearchRequested(string query)
     signal savedMessagesRequested()
     signal automationRequested()
+    signal scratchpadRequested()
     signal threadsRequested()
     signal returnToRoomRequested()
     signal focusFallbackRequested()
@@ -128,6 +129,14 @@ Popup {
                 keywords: "automation rules local follow up",
                 enabled: !!app.automation,
                 run: function() { switcher.automationRequested() }
+            }, {
+                kind: "action", id: "scratchpad",
+                label: qsTr("Private scratchpad"),
+                subtitle: qsTr("Your own notes, kept on this device"),
+                iconName: "draft",
+                keywords: "scratchpad notes private unsent draft",
+                enabled: app.loggedIn,
+                run: function() { switcher.scratchpadRequested() }
             })
         actions.push({
                 kind: "action", id: "threads-activity",

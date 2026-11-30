@@ -364,6 +364,8 @@ class AppController : public QObject
     Q_PROPERTY(QObject* scheduledSends READ scheduledSends CONSTANT)
     Q_PROPERTY(QObject* activity READ activity CONSTANT)
     Q_PROPERTY(QObject* mediaHistory READ mediaHistory CONSTANT)
+    // The account's private scratchpad; the panel is its only QML surface.
+    Q_PROPERTY(QObject* scratchpad READ scratchpad CONSTANT)
     Q_PROPERTY(CryptoBootstrapModel* cryptoBootstrap READ cryptoBootstrap CONSTANT)
     Q_PROPERTY(QVariantList sessionDevices READ sessionDevices NOTIFY sessionDevicesChanged)
     Q_PROPERTY(bool idleTrimBlocked MEMBER m_idleTrimBlocked)
@@ -625,6 +627,7 @@ public:
     { return focusedPane()->timelineView(); }
     MessageComposer *composer() const { return focusedPane()->composer(); }
     QObject *richComposer() const { return focusedPane()->richComposer(); }
+    QObject *scratchpad() const;
     MentionSuggestionModel *mentionSuggestions() const
     { return focusedPane()->mentionSuggestions(); }
     EmojiCatalog *emojiCatalog() const { return m_emojiCatalog.get(); }
@@ -1401,6 +1404,7 @@ private:
     std::unique_ptr<ConversationPane> m_primaryPane;
     std::vector<std::unique_ptr<ConversationPane>> m_testPanes;
     std::unique_ptr<DraftStore> m_draftStore;
+    std::unique_ptr<class ScratchpadController> m_scratchpad;
     std::unique_ptr<EmojiCatalog> m_emojiCatalog;
     std::unique_ptr<NotificationManager> m_notifications;
     std::unique_ptr<MediaManager> m_media;

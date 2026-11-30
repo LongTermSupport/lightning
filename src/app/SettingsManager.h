@@ -649,6 +649,11 @@ public:
     QVariantMap roomDraft(const QString &draftKey) const;
     void setRoomDraft(const QString &draftKey, const QVariantMap &draft);
 
+    // The scratchpad's plain text, scoped to the active account like a room
+    // draft and refused (never stored) without one.
+    QString scratchpadText() const;
+    void setScratchpadText(const QString &text);
+
     Q_INVOKABLE QSize knownVideoDimensions(const QString &mediaKey) const;
     void setKnownVideoDimensions(const QString &mediaKey, int width,
                                  int height);

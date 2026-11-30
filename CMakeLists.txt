@@ -659,6 +659,8 @@ set(APP_SOURCES
     src/app/DraftStore.cpp
     src/app/WorkspaceSet.h
     src/app/WorkspaceSet.cpp
+    src/app/ScratchpadController.h
+    src/app/ScratchpadController.cpp
     src/app/RichComposerBridge.h
     src/app/RichComposerBridge.cpp
     src/app/SessionDiagnostics.h
@@ -1325,6 +1327,7 @@ set(APP_QML_FILES
     qml/SavedMessagesPanel.qml
     qml/MessageBacklinksDialog.qml
     qml/AutomationPanel.qml
+    qml/ScratchpadPanel.qml
     qml/AnchoredPopup.qml
     qml/PopupResizeGrip.qml
     qml/EmojiPicker.qml
@@ -4652,6 +4655,8 @@ if(BUILD_TESTING)
         src/app/JoinErrorText.cpp
         src/app/DraftStore.h
         src/app/DraftStore.cpp
+        src/app/ScratchpadController.h
+        src/app/ScratchpadController.cpp
         src/models/MessageComposer.h
         src/models/MessageComposer.cpp
         src/models/VimKeymap.h
@@ -4721,6 +4726,17 @@ if(BUILD_TESTING)
     target_link_libraries(workspace-set-test PRIVATE
         Qt6::Core Qt6::Test)
     add_test(NAME workspace-set COMMAND workspace-set-test)
+
+    # The scratchpad's editor is not the composer: Enter adds a newline and
+    # nothing there can send.
+    qt_add_executable(scratchpad-qml-test
+        tests/ScratchpadQmlTest.cpp
+    )
+    lightning_configure_qml_test(scratchpad-qml-test)
+    target_link_libraries(scratchpad-qml-test PRIVATE Qt6::Test)
+    add_test(NAME scratchpad-qml COMMAND scratchpad-qml-test)
+    set_tests_properties(scratchpad-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # Opt-in GUI stall heartbeat (LIGHTNING_GUI_STALL_TRACE).
     qt_add_executable(gui-stall-trace-test

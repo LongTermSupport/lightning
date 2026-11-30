@@ -1199,6 +1199,31 @@ older activity not loaded, not available from the server, or past the
 activity limit. It is computed from loaded activity and stores nothing.
 Pinned-message changes are not included (the sync signal carries no event).
 
+### Private scratchpad
+
+An account-scoped note area owned by `ScratchpadController` and exposed to
+the shell as `app.scratchpad` (`qml/ScratchpadPanel.qml`, opened from the
+command palette). The note is the user's own plain text: it persists in the
+account's settings
+store like an unencrypted-room draft (`accounts/<slug>/scratchpad/text`),
+is refused without an active account, is never sent, never logged, and is
+not part of settings sync or export. It is NOT an encrypted note store, and
+the panel says so in those terms. The editor is deliberately not the message
+box: Enter makes a newline and nothing in it has a send path.
+`moveToRoomDraft(roomId)` writes the note as that room's draft (memory-only
+for encrypted rooms, per the draft contract) and then clears the note; it
+refuses, keeping the note, when the room is unknown or already holds a draft
+of its own (`moveRefusal` `target-has-draft`: an existing draft is never
+replaced), or when the room is open with a reply, an edit, a thread target or
+text in the message box, whose next draft save would clobber the moved note.
+A successful move reports `lastMoveDraftPersisted` from the draft contract's
+own rule, and the panel says so when the draft will not survive a restart.
+For the currently open room the note
+is staged straight into the composer (`MessageComposer::setText`), so the
+user reviews it there before sending; for other rooms it is restored the way
+any room draft is. Signing out clears only the in-memory copy, like a room
+draft; the stored note stays with the account.
+
 ### Saved messages (Q4)
 
 The personal saved hub uses the existing SDK global account-data transport,
