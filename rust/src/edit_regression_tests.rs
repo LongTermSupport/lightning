@@ -1819,11 +1819,34 @@ async fn timeline_matches_derived_fixtures() {
     let server = MatrixMockServer::new().await;
     let mut deliveries: Vec<(String, Vec<String>)> = Vec::new();
     let mut rows: Vec<(String, serde_json::Value)> = Vec::new();
-    for case in scenarios().iter().filter(|case| case.timeline) {
+    let timeline_cases: Vec<_> = scenarios().iter().filter(|case| case.timeline).collect();
+    for (index, case) in timeline_cases.iter().enumerate() {
         let client = server.client_builder().build().await;
         client.event_cache().subscribe().unwrap();
         let original = case.original.as_ref().expect("timeline case has an original");
         sync_room(&client, FIXTURE_ROOM, vec![original.clone()], "1").await;
+        let timeline = build_in_room(&client, FIXTURE_ROOM).await;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let before = loop {
+            let row = row(&timeline, ORIGINAL).await;
+            if row["event_id"] == ORIGINAL {
+                break row;
+            }
+            assert!(Instant::now() < deadline, "{}: no original row: {row}", case.name);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        if case.original_redacted() {
+            assert_eq!(before["redacted"], true, "{}: {before}", case.name);
+            assert_eq!(before["body"], "", "{}: {before}", case.name);
+        } else {
+            assert_eq!(
+                before["body"],
+                original["content"]["body"],
+                "{}: {before}",
+                case.name
+            );
+            assert_eq!(before["edited"], false, "{}: {before}", case.name);
+        }
         let mut delivered = Vec::new();
         let mut pos = 2u32;
         for edit in case
@@ -1835,44 +1858,34 @@ async fn timeline_matches_derived_fixtures() {
             delivered.push(edit["event_id"].as_str().unwrap_or("").to_owned());
             pos += 1;
         }
-        let timeline = build_in_room(&client, FIXTURE_ROOM).await;
-        let row = row(&timeline, ORIGINAL).await;
-        // matrix-sdk picks the last delivered edit; the raw projections pick the spec's newest.
-        let mut effective: Option<&serde_json::Value> = None;
-        for id in delivered.iter().rev() {
-            let edit = case
-                .edits
-                .iter()
-                .find(|edit| edit["event_id"].as_str() == Some(id.as_str()))
-                .expect("delivered edit is in the corpus");
-            let Some(replacement) = crate::replacement::parse(edit) else {
-                continue;
-            };
-            if replacement.target != ORIGINAL
-                || !crate::replacement::complete_message(replacement.new_content)
-                || !crate::replacement::may_replace(
-                    replacement.sender,
-                    edit["type"].as_str().unwrap_or(""),
-                    original["sender"].as_str().unwrap_or(""),
-                    original["type"].as_str().unwrap_or(""),
-                )
-                || !crate::replacement::encryption_permits(false, case.original_encrypted)
-            {
-                continue;
-            }
-            effective = Some(replacement.new_content);
-            break;
-        }
+        let barrier = format!("$barrier{index}");
+        sync_room(
+            &client,
+            FIXTURE_ROOM,
+            vec![message(&barrier, "barrier", 9_000_000 + index as u64)],
+            &pos.to_string(),
+        )
+        .await;
+        wait_body(&timeline, &barrier, "barrier").await;
+        let after = row(&timeline, ORIGINAL).await;
         if case.original_redacted() {
-            assert_eq!(row["redacted"], true, "{}: {row}", case.name);
-            assert_eq!(row["body"], "", "{}: {row}", case.name);
+            assert_eq!(after["redacted"], true, "{}: {after}", case.name);
+            assert_eq!(after["body"], "", "{}: {after}", case.name);
+        } else if let Some(expected) = &case.timeline_expected {
+            assert_eq!(after["body"], expected.body, "{}: {after}", case.name);
+            assert_eq!(after["edited"], expected.edited, "{}: {after}", case.name);
         } else {
-            let want = effective.unwrap_or(&original["content"]);
-            assert_eq!(row["body"], want["body"], "{}: {row}", case.name);
-            assert_eq!(row["edited"], effective.is_some(), "{}: {row}", case.name);
+            let want = case.expected.as_ref().expect("timeline case has expected content");
+            assert_eq!(after["body"], want["body"], "{}: {after}", case.name);
+            assert_eq!(
+                after["edited"],
+                case.selected_edit().is_some(),
+                "{}: {after}",
+                case.name
+            );
         }
         deliveries.push((case.name.clone(), delivered));
-        rows.push((case.name.clone(), row));
+        rows.push((case.name.clone(), after));
     }
     let order = |name: &str| -> Vec<String> {
         deliveries

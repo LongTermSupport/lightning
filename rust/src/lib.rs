@@ -17797,24 +17797,55 @@ mod latest_event_preview_tests {
     #[test]
     fn notification_previews_match_the_shared_corpus() {
         use super::room_preview_line;
-        use crate::derived_fixtures::scenarios;
+        use crate::derived_fixtures::{scenarios, ORIGINAL, ROOM};
         use matrix_sdk::deserialized_responses::TimelineEvent;
+        use serde_json::Value;
 
-        let raw = |value: &serde_json::Value| {
+        let raw = |value: &Value| {
             Raw::from_json_string(value.to_string()).expect("corpus event is raw JSON")
         };
         for case in scenarios() {
             let Some(want) = &case.notification else { continue };
             let Some(original) = &case.original else { continue };
-            let latest = case
-                .selected_edit()
-                .and_then(|id| case.edits.iter().find(|e| e["event_id"] == id))
-                .unwrap_or(original);
-            let original = TimelineEvent::from_plaintext(raw(original));
+            let original_event = TimelineEvent::from_plaintext(raw(original));
+            let mut best: Option<(&Value, (u64, String))> = None;
+            for edit in case.edits.iter().filter(|edit| edit["room_id"] == ROOM) {
+                let Some(event_id) = edit["event_id"].as_str().filter(|id| !id.is_empty()) else {
+                    continue;
+                };
+                if edit["sender"].as_str().is_none()
+                    || edit
+                        .pointer("/content/m.relates_to/rel_type")
+                        .and_then(Value::as_str)
+                        != Some("m.replace")
+                    || edit
+                        .pointer("/content/m.relates_to/event_id")
+                        .and_then(Value::as_str)
+                        != Some(ORIGINAL)
+                {
+                    continue;
+                }
+                if !super::replacement_admitted_against(
+                    Some(&original_event),
+                    &raw(edit),
+                    None,
+                    false,
+                ) {
+                    continue;
+                }
+                let key = (
+                    edit["origin_server_ts"].as_u64().unwrap_or(0),
+                    event_id.to_owned(),
+                );
+                if best.as_ref().is_none_or(|(_, held)| key > *held) {
+                    best = Some((edit, key));
+                }
+            }
+            let latest = best.map(|(edit, _)| edit).unwrap_or(original);
             let value =
                 LatestEventValue::Remote(RemoteLatestEventValue::from_plaintext(raw(latest)));
             assert_eq!(
-                super::preview_english(&room_preview_line(&value, Some(&original), false)),
+                super::preview_english(&room_preview_line(&value, Some(&original_event), false)),
                 *want,
                 "{}",
                 case.name

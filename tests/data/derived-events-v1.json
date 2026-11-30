@@ -495,7 +495,11 @@
         "body": "https://fixture.invalid/other"
       },
       "timeline": true,
-      "notification": "https://fixture.invalid/other"
+      "notification": "https://fixture.invalid/other",
+      "timeline_expected": {
+        "body": "https://fixture.invalid/updated",
+        "edited": true
+      }
     },
     {
       "name": "older edit arrives first",
@@ -558,7 +562,11 @@
         "body": "https://fixture.invalid/other"
       },
       "timeline": true,
-      "notification": "https://fixture.invalid/other"
+      "notification": "https://fixture.invalid/other",
+      "timeline_expected": {
+        "body": "https://fixture.invalid/other",
+        "edited": true
+      }
     },
     {
       "name": "equal timestamps",
@@ -621,7 +629,11 @@
         "body": "https://fixture.invalid/other"
       },
       "timeline": true,
-      "notification": "https://fixture.invalid/other"
+      "notification": "https://fixture.invalid/other",
+      "timeline_expected": {
+        "body": "https://fixture.invalid/updated",
+        "edited": true
+      }
     },
     {
       "name": "equal timestamps reversed",
@@ -684,7 +696,11 @@
         "body": "https://fixture.invalid/other"
       },
       "timeline": true,
-      "notification": "https://fixture.invalid/other"
+      "notification": "https://fixture.invalid/other",
+      "timeline_expected": {
+        "body": "https://fixture.invalid/other",
+        "edited": true
+      }
     },
     {
       "name": "missing timestamp",
@@ -1028,7 +1044,7 @@
         }
       },
       "timeline": false,
-      "notification": "fixture original file"
+      "notification": "fixture missing file"
     },
     {
       "name": "attachment edited to text",

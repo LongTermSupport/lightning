@@ -33,6 +33,15 @@ pub(crate) struct Scenario {
     /// The original arrives encrypted and is first shown as undecryptable.
     #[serde(default)]
     pub delayed_key: bool,
+    /// The timeline's arrival-order result, when it differs from the spec result.
+    #[serde(default)]
+    pub timeline_expected: Option<TimelineExpect>,
+}
+
+#[derive(Clone, Deserialize)]
+pub(crate) struct TimelineExpect {
+    pub body: String,
+    pub edited: bool,
 }
 
 #[derive(Clone, Deserialize)]
