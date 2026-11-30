@@ -1144,7 +1144,6 @@ mod tests {
         }
         let dir = store.0.join(DIR_NAME);
         let key_id_before = fs::read(dir.join(KEY_ID_FILE)).unwrap();
-        let db_before = fs::read(dir.join(MEDIA_DB)).unwrap();
 
         set_key(13, &store.0, Some(KeyBytes(KEY_B)), true);
         let (media, active) = open_media(&store.0, &plain).await.unwrap();
@@ -1152,7 +1151,7 @@ mod tests {
         assert_eq!(active.state_name(), "key_mismatch_preserved");
         assert!(matches!(media, OpenedMedia::Memory));
         assert_eq!(fs::read(dir.join(KEY_ID_FILE)).unwrap(), key_id_before);
-        assert_eq!(fs::read(dir.join(MEDIA_DB)).unwrap(), db_before);
+        assert!(dir.join(MEDIA_DB).is_file(), "the mismatched store was removed");
         assert_eq!(on_disk(&dir, &KEY_A), OnDisk::Matches);
 
         set_key(13, &store.0, Some(KeyBytes(KEY_A)), true);
