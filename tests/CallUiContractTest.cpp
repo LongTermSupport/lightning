@@ -7341,7 +7341,6 @@ Item {
     width: 700
     height: 300
     CallCaptions {
-        objectName: "fixtureCaptions"
         width: parent.width
     }
 }
@@ -7378,9 +7377,18 @@ Item {
         auto *rows = panel->findChild<QObject *>(
             QStringLiteral("callCaptionsRows"));
         QVERIFY(rows != nullptr);
-        QTRY_COMPARE(rows->property("count").toInt(), 3);
+        QTRY_COMPARE(rows->property("count").toInt(),
+                     CallCaptionModel::kMaxSegments);
+        auto *viewport = panel->findChild<QQuickItem *>(
+            QStringLiteral("callCaptionsRowsViewport"));
+        QVERIFY(viewport != nullptr);
+        const int rowHeight = panel->property("rowHeight").toInt();
+        const int maxSegments = panel->property("maxSegments").toInt();
+        QCOMPARE(maxSegments, 3);
+        QVERIFY2(viewport->height() <= maxSegments * rowHeight + 0.5,
+                 "the caption strip grew past its bounded row window");
         auto *last = panel->findChild<QObject *>(
-            QStringLiteral("callCaptionSegmentText2"));
+            QStringLiteral("callCaptionSegmentText199"));
         QVERIFY(last != nullptr);
         QTRY_COMPARE(last->property("text").toString(),
                      QStringLiteral("line 206"));

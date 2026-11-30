@@ -21,10 +21,10 @@ Rectangle {
                                      ? root.captions.segments : null
     readonly property bool failed: root.captionState === "failed"
     readonly property int maxSegments: 3
+    readonly property int rowHeight: AppTheme.scaled(20)
     // Test hook: rows must use this rather than rich-text formatting.
     readonly property int plainTextFormat: Text.PlainText
 
-    property var visibleSegments: []
     property string announcedText: ""
     property int _lastFinalSequence: -1
     property bool _announceCooling: false
@@ -39,25 +39,6 @@ Rectangle {
 
     function textIsRtl(value) {
         return /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/.test(value || "")
-    }
-
-    function refreshRows() {
-        if (!root.segments) {
-            root.visibleSegments = []
-            return
-        }
-        var count = root.segments.rowCount()
-        var first = Math.max(0, count - root.maxSegments)
-        var rows = []
-        for (var i = first; i < count; ++i) {
-            var entry = root.segments.get(i)
-            rows.push({
-                text: entry.text,
-                final: entry.final === true,
-                sequence: entry.sequence
-            })
-        }
-        root.visibleSegments = rows
     }
 
     function announcePending() {
@@ -102,7 +83,7 @@ Rectangle {
         case "loading":
             return qsTr("Starting captions…")
         case "running":
-            return root.visibleSegments.length === 0
+            return rowRepeater.count === 0
                    ? qsTr("Listening for speech…")
                    : qsTr("Captions are on. Audio is processed on this device.")
         case "lagging":
@@ -126,19 +107,9 @@ Rectangle {
 
     Connections {
         target: root.segments
-        function onDataChanged() {
-            root.refreshRows()
-            root.announceFinalSegments()
-        }
-        function onRowsInserted() {
-            root.refreshRows()
-            root.announceFinalSegments()
-        }
-        function onRowsRemoved() { root.refreshRows() }
-        function onModelReset() { root.refreshRows() }
+        function onDataChanged() { root.announceFinalSegments() }
+        function onRowsInserted() { root.announceFinalSegments() }
     }
-
-    Component.onCompleted: root.refreshRows()
 
     Timer {
         id: announceTimer
@@ -193,30 +164,53 @@ Rectangle {
             Accessible.role: Accessible.StaticText
         }
 
-        Column {
+        Item {
+            id: rowViewport
+            objectName: "callCaptionsRowsViewport"
             Layout.fillWidth: true
-            spacing: 2
+            implicitHeight: Math.min(rowColumn.implicitHeight,
+                                     root.maxSegments * root.rowHeight)
+            clip: true
 
-            Repeater {
-                objectName: "callCaptionsRows"
-                model: root.visibleSegments
-                delegate: Text {
-                    required property var modelData
-                    required property int index
-                    objectName: "callCaptionSegmentText" + index
-                    width: parent.width
-                    text: modelData.text
-                    textFormat: root.plainTextFormat
-                    color: modelData.final ? AppTheme.stormText
-                                           : AppTheme.stormTextMuted
-                    font.pixelSize: AppTheme.scaled(13)
-                    font.italic: !modelData.final
-                    wrapMode: Text.WordWrap
-                    horizontalAlignment: LayoutMirroring.enabled
-                                         ? Text.AlignRight : Text.AlignLeft
-                    LayoutMirroring.enabled: root.textIsRtl(modelData.text)
-                    LayoutMirroring.childrenInherit: true
-                    Accessible.role: Accessible.StaticText
+            Column {
+                id: rowColumn
+                width: rowViewport.width
+                // Bottom-aligned and clipped: the last rows stay on screen
+                // while older ones scroll out of the reserved strip.
+                y: rowViewport.height - implicitHeight
+                spacing: 2
+
+                Repeater {
+                    id: rowRepeater
+                    objectName: "callCaptionsRows"
+                    model: root.segments
+                    delegate: Item {
+                        required property string text
+                        required property bool final
+                        required property int index
+                        objectName: "callCaptionSegmentRow" + index
+                        width: rowColumn.width
+                        height: segmentLabel.implicitHeight
+                        Accessible.role: Accessible.StaticText
+
+                        Text {
+                            id: segmentLabel
+                            objectName: "callCaptionSegmentText" + index
+                            width: parent.width
+                            text: parent.text
+                            textFormat: root.plainTextFormat
+                            color: parent.final ? AppTheme.stormText
+                                                : AppTheme.stormTextMuted
+                            font.pixelSize: AppTheme.scaled(13)
+                            font.italic: !parent.final
+                            wrapMode: Text.WordWrap
+                            horizontalAlignment: LayoutMirroring.enabled
+                                                 ? Text.AlignRight : Text.AlignLeft
+                            LayoutMirroring.enabled: root.textIsRtl(parent.text)
+                            LayoutMirroring.childrenInherit: true
+                            Accessible.role: Accessible.StaticText
+                        }
+                    }
                 }
             }
         }
