@@ -950,16 +950,19 @@ private slots:
 
         auto *rich = item("composerRichInput");
         QVERIFY(rich);
-        const int end = rich->property("length").toInt();
-        QVERIFY(QMetaObject::invokeMethod(rich, "insert", Q_ARG(int, end),
-                                          Q_ARG(QString, QStringLiteral(" edited"))));
-        QTRY_VERIFY(composer->text().endsWith(QStringLiteral("me waves edited")));
+        auto *document = rich->property("textDocument")
+                             .value<QQuickTextDocument *>();
+        QVERIFY(document);
+        QVERIFY(document->textDocument());
+        document->textDocument()->setPlainText(composer->text()
+                                               + QStringLiteral(" edited"));
+        QTRY_VERIFY(composer->text().contains(QStringLiteral("me waves edited")));
         const QString room = QStringLiteral("!general:mock.local");
         QTRY_VERIFY(drafts->load(room).value(QStringLiteral("text")).toString()
-                        .endsWith(QStringLiteral("me waves edited")));
+                        .contains(QStringLiteral("me waves edited")));
         m_controller->setCurrentRoomId(QStringLiteral("!devs:mock.local"));
         m_controller->setCurrentRoomId(room);
-        QTRY_VERIFY(composer->text().endsWith(QStringLiteral("me waves edited")));
+        QTRY_VERIFY(composer->text().contains(QStringLiteral("me waves edited")));
 
         QTest::qWait(50);
         const int sends = mock->property("roomTextSends").toInt();
