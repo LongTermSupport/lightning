@@ -8858,6 +8858,15 @@ bool AppController::openUnifiedInboxEntry(const QString &accountUserId,
     return claimed;
 }
 
+void AppController::setParkedOpenForTest(const QString &userId,
+                                         const QString &roomId,
+                                         const QString &eventId,
+                                         const QString &threadRootId,
+                                         quint64 epoch)
+{
+    m_parkedOpen = ParkedOpen{ userId, roomId, eventId, threadRootId, epoch };
+}
+
 void AppController::tryFireParkedOpen()
 {
     if (!m_parkedOpen || !m_sessionPool)
