@@ -2,6 +2,7 @@
 #include "app/GuiStallTracer.h"
 #include "app/LogExport.h"
 #include "matrix/MatrixClient.h"
+#include "media/AttachmentArtifact.h"
 #include "media/ImageFormatSupport.h"
 #include "media/ImageMetadata.h"
 #include "media/ImageSendPrep.h"
@@ -3397,6 +3398,174 @@ private Q_SLOTS:
         QCOMPARE(AttachmentQueueModel::clipboardImage(&mime).size(), QSize(5, 3));
         const QMimeData empty;
         QVERIFY(AttachmentQueueModel::clipboardImage(&empty).isNull());
+    }
+
+    void schedulingWaitsForAPendingArtifact()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        composer.setText(QStringLiteral("draft stays"));
+        QTemporaryDir dir;
+        const QByteArray pendingBytes(17 * 1024 * 1024, 'a');
+        const QString path =
+            writeFile(dir, QStringLiteral("big.bin"), pendingBytes);
+        auto *queue = composer.attachments();
+        AttachmentArtifactStore *store = queue->artifactStoreForTest();
+        QSemaphore entered;
+        QSemaphore release;
+        bool held = false;
+        store->setChunkHookForTest([&](qint64) {
+            if (held)
+                return;
+            held = true;
+            entered.release();
+            release.acquire();
+        });
+        const auto unblock = qScopeGuard([&] {
+            release.release();
+            store->setChunkHookForTest({});
+        });
+
+        composer.addAttachment(QUrl::fromLocalFile(path));
+        QVERIFY(entered.tryAcquire(1, 10000));
+        QCOMPARE(queue->rowCount(), 1);
+        QVERIFY(queue->entries().at(0).artifactPending);
+        QVERIFY(queue->entries().at(0).mime.isEmpty());
+        QVERIFY(queue->data(queue->index(0, 0),
+                            AttachmentQueueModel::PreviewSourceRole)
+                    .toString().isEmpty());
+
+        client.capturePathBytes = true;
+        const QVariantMap blocked = composer.prepareAttachmentsForSchedule(
+            QStringLiteral("!room:example.org"), QStringLiteral("draft stays"),
+            {});
+        QVERIFY(!blocked.value(QStringLiteral("ready")).toBool());
+        QVERIFY(blocked.value(QStringLiteral("media")).toList().isEmpty());
+        QCOMPARE(composer.text(), QStringLiteral("draft stays"));
+        QCOMPARE(queue->rowCount(), 1);
+        QVERIFY(client.lastScheduledName.isEmpty());
+
+        release.release();
+        QTRY_VERIFY_WITH_TIMEOUT(!queue->entries().at(0).artifactPending,
+                                 20000);
+        QVERIFY(!queue->entries().at(0).mime.isEmpty());
+        const QVariantMap prepared = composer.prepareAttachmentsForSchedule(
+            QStringLiteral("!room:example.org"), QStringLiteral("draft stays"),
+            {});
+        QVERIFY(prepared.value(QStringLiteral("ready")).toBool());
+        QCOMPARE(prepared.value(QStringLiteral("media")).toList().size(), 1);
+        QCOMPARE(client.lastScheduledName, QStringLiteral("big.bin"));
+        QCOMPARE(client.payload(), pendingBytes);
+        QCOMPARE(composer.text(), QStringLiteral("draft stays"));
+    }
+
+    void schedulingKeepsAFailedArtifactAndTheDraft()
+    {
+#ifndef Q_OS_UNIX
+        QSKIP("needs RLIMIT_FSIZE");
+#else
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        composer.setText(QStringLiteral("draft stays"));
+        QTemporaryDir dir;
+        const QString tooBig =
+            writeFile(dir, QStringLiteral("a.bin"), QByteArray(4096, 'a'));
+        const QString fine =
+            writeFile(dir, QStringLiteral("b.bin"), QByteArray(16, 'b'));
+        {
+            FileSizeLimit limit(512);
+            QVERIFY(limit.ok());
+            composer.addAttachment(QUrl::fromLocalFile(tooBig));
+        }
+        composer.addAttachment(QUrl::fromLocalFile(fine));
+        auto *queue = composer.attachments();
+        QCOMPARE(queue->rowCount(), 2);
+        QCOMPARE(queue->entries().at(0).state, QStringLiteral("failed"));
+
+        client.capturePathBytes = true;
+        const QVariantMap blocked = composer.prepareAttachmentsForSchedule(
+            QStringLiteral("!room:example.org"), QStringLiteral("draft stays"),
+            {});
+        QVERIFY(!blocked.value(QStringLiteral("ready")).toBool());
+        QVERIFY(blocked.value(QStringLiteral("media")).toList().isEmpty());
+        QCOMPARE(composer.text(), QStringLiteral("draft stays"));
+        QCOMPARE(queue->rowCount(), 2);
+        QVERIFY(client.lastScheduledName.isEmpty());
+        QCOMPARE(client.payload(), QByteArray());
+#endif
+    }
+
+    void aPendingArtifactDecidesMetadataBeforeItIsPresented()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        QTemporaryDir dir;
+        const QByteArray original =
+            rotatedJpeg(6) + QByteArray(17 * 1024 * 1024, 'p');
+        const QString path =
+            writeFile(dir, QStringLiteral("photo.jpg"), original);
+        auto *queue = composer.attachments();
+        AttachmentArtifactStore *store = queue->artifactStoreForTest();
+        QSemaphore entered;
+        QSemaphore release;
+        bool held = false;
+        store->setChunkHookForTest([&](qint64) {
+            if (held)
+                return;
+            held = true;
+            entered.release();
+            release.acquire();
+        });
+        const auto unblock = qScopeGuard([&] {
+            release.release();
+            store->setChunkHookForTest({});
+        });
+
+        composer.addAttachment(QUrl::fromLocalFile(path));
+        QVERIFY(entered.tryAcquire(1, 10000));
+        QVERIFY(queue->entries().at(0).artifactPending);
+        QVERIFY(queue->entries().at(0).mime.isEmpty());
+        QVERIFY(!queue->entries().at(0).isImage);
+        QCOMPARE(queue->entries().at(0).width, 0);
+        QVERIFY(queue->data(queue->index(0, 0),
+                            AttachmentQueueModel::PreviewSourceRole)
+                    .toString().isEmpty());
+
+        release.release();
+        QTRY_VERIFY_WITH_TIMEOUT(!queue->entries().at(0).artifactPending,
+                                 20000);
+        QCOMPARE(queue->entries().at(0).mime, QStringLiteral("image/jpeg"));
+        QVERIFY(queue->entries().at(0).isImage);
+        const QSize captured(queue->entries().at(0).width,
+                             queue->entries().at(0).height);
+        QVERIFY(captured.isValid() && !captured.isEmpty());
+
+        QImage replacement(19, 7, QImage::Format_ARGB32);
+        replacement.fill(Qt::blue);
+        QByteArray replacementBytes;
+        QBuffer buffer(&replacementBytes);
+        QVERIFY(buffer.open(QIODevice::WriteOnly));
+        QVERIFY(replacement.save(&buffer, "PNG"));
+        QVERIFY(writeFile(dir, QStringLiteral("photo.jpg"), replacementBytes)
+                == path);
+        QCOMPARE(queue->entries().at(0).mime, QStringLiteral("image/jpeg"));
+        QCOMPARE(QSize(queue->entries().at(0).width,
+                       queue->entries().at(0).height),
+                 captured);
+
+        client.capturePathBytes = true;
+        composer.setImageMetadataMode(QStringLiteral("keep"));
+        composer.send();
+        QCOMPARE(client.fileSends, 1);
+        QCOMPARE(client.lastMime, QStringLiteral("image/jpeg"));
+        QCOMPARE(QSize(client.lastFileWidth, client.lastFileHeight), captured);
+        QCOMPARE(client.payload(), original);
     }
 
     void changingStripModePreparesTheNewBytes()

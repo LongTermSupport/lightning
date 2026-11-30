@@ -221,6 +221,7 @@ public:
     void setTakenEntryLookup(TakenEntryLookup lookup) { m_takenLookup = std::move(lookup); }
     using TakenArtifactLookup = std::function<Entry *(const QString &id)>;
     void setTakenArtifactLookup(TakenArtifactLookup lookup) { m_takenArtifactLookup = std::move(lookup); }
+    AttachmentArtifactStore *artifactStoreForTest() { return m_artifacts.get(); }
 
 Q_SIGNALS:
     void photoInspected(quint64 request, const QVariantMap &summary);
@@ -234,6 +235,7 @@ Q_SIGNALS:
 private:
     void startPosterJob(int row);
     void startArtifactCapture(int row);
+    void classifyFromArtifact(Entry &entry);
     void onArtifactReady(const QString &id, quint64 revision, qint64 byteLength,
                          const QByteArray &sha256);
     void onArtifactFailed(const QString &id, const QString &category);

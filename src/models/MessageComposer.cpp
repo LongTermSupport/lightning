@@ -492,8 +492,26 @@ QVariantMap MessageComposer::prepareAttachmentsForSchedule(
     QVariantList media;
     bool captioned = false;
     bool captionDispatched = false;
+    const auto incomplete = [&media] {
+        return QVariantMap{
+            { QStringLiteral("ready"), false },
+            { QStringLiteral("captioned"), false },
+            { QStringLiteral("media"), media },
+        };
+    };
     // The dialog snapshot names the room; the composer may have moved since.
-    if (m_client && !m_roomId.isEmpty() && roomId == m_roomId) {
+    if (!m_client || m_roomId.isEmpty() || roomId != m_roomId)
+        return incomplete();
+    // Decide before uploading anything: a row still preparing, or one that
+    // failed, must keep the whole tray and draft for the user to finish.
+    for (const auto &entry : std::as_const(m_attachments->entries())) {
+        if (entry.sendRequested)
+            continue;
+        if (entry.artifactPending || entry.posterPending
+            || entry.state != QLatin1String("queued"))
+            return incomplete();
+    }
+    {
         const QString caption = captionBody.trimmed();
         m_preparingForSchedule = true;
         captioned = takeTextAsCaption(caption, mentionIds);
@@ -531,6 +549,7 @@ QVariantMap MessageComposer::prepareAttachmentsForSchedule(
         m_preparingForSchedule = false;
     }
     return QVariantMap{
+        { QStringLiteral("ready"), true },
         { QStringLiteral("captioned"), captionDispatched },
         { QStringLiteral("media"), media },
     };

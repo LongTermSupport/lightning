@@ -431,37 +431,12 @@ QString AttachmentQueueModel::addFile(const QUrl &fileUrl)
         matrix::presentable_name::withoutFormatCharacters(info.fileName());
     entry.sizeBytes = info.size();
 
-    entry.mime = detectMime(path);
-    qCDebug(lcAttach) << "attachment classified mime=" << entry.mime;
-    entry.isImage = entry.mime.startsWith(QLatin1String("image/"));
-    entry.animated = entry.mime == QLatin1String("image/gif");
-    entry.isVideo = entry.mime.startsWith(QLatin1String("video/"));
-    entry.isSvg = lightning::svgraster::isSvgMime(entry.mime);
-    // An SVG is not read here: QImageReader would hand it to Qt's SVG plugin
-    // unscreened. Its size comes from the conversion's PNG.
-    if (entry.isImage && !entry.isSvg) {
-        QImageReader reader(path);
-        const QSize size = imagemeta::displayedSize(reader);
-        if (size.isValid()) {
-            entry.width = size.width();
-            entry.height = size.height();
-        }
-    }
-    entry.isAudio = entry.mime.startsWith(QLatin1String("audio/"));
-    if (entry.isVideo || entry.isAudio || entry.isSvg) {
-        entry.posterPending = true;
-        entry.posterTag = QStringLiteral("send:%1").arg(m_nextPosterTag++);
-    }
-
     const int row = static_cast<int>(m_entries.size());
     beginInsertRows({}, row, row);
     m_entries.append(entry);
     endInsertRows();
     Q_EMIT countChanged();
     startArtifactCapture(row);
-    if (m_entries.at(row).posterPending && !m_entries.at(row).artifactPending
-        && m_entries.at(row).state != QLatin1String("failed"))
-        startPosterJob(row);
     return {};
 }
 
@@ -483,6 +458,37 @@ AttachmentQueueModel::Entry *AttachmentQueueModel::entryForArtifactId(
     }
     *row = -1;
     return m_takenArtifactLookup ? m_takenArtifactLookup(id) : nullptr;
+}
+
+void AttachmentQueueModel::classifyFromArtifact(Entry &entry)
+{
+    const QString source = entry.artifactPath;
+    if (source.isEmpty())
+        return;
+    entry.mime = detectMime(source);
+    qCDebug(lcAttach) << "attachment classified mime=" << entry.mime;
+    entry.isImage = entry.mime.startsWith(QLatin1String("image/"));
+    entry.animated = entry.mime == QLatin1String("image/gif");
+    entry.isVideo = entry.mime.startsWith(QLatin1String("video/"));
+    entry.isSvg = lightning::svgraster::isSvgMime(entry.mime);
+    // An SVG is not read here: QImageReader would hand it to Qt's SVG plugin
+    // unscreened. Its size comes from the conversion's PNG.
+    entry.width = 0;
+    entry.height = 0;
+    if (entry.isImage && !entry.isSvg) {
+        QImageReader reader(source);
+        const QSize size = imagemeta::displayedSize(reader);
+        if (size.isValid()) {
+            entry.width = size.width();
+            entry.height = size.height();
+        }
+    }
+    entry.isAudio = entry.mime.startsWith(QLatin1String("audio/"));
+    entry.sizeBytes = QFileInfo(source).size();
+    if (entry.isVideo || entry.isAudio || entry.isSvg) {
+        entry.posterPending = true;
+        entry.posterTag = QStringLiteral("send:%1").arg(m_nextPosterTag++);
+    }
 }
 
 void AttachmentQueueModel::startArtifactCapture(int row)
@@ -509,6 +515,11 @@ void AttachmentQueueModel::startArtifactCapture(int row)
         entry.artifactRevision = 1;
         entry.artifactPath = m_artifacts->pathFor(id, 1);
         entry.artifactPending = false;
+        if (entry.mime.isEmpty())
+            classifyFromArtifact(entry);
+        updateEntry(row);
+        if (entry.posterPending && entry.state != QLatin1String("failed"))
+            startPosterJob(row);
         return;
     }
     const qint64 size = qMax<qint64>(0, QFileInfo(entry.localPath).size());
@@ -527,6 +538,11 @@ void AttachmentQueueModel::startArtifactCapture(int row)
         entry.artifactRevision = 1;
         entry.artifactPath = m_artifacts->pathFor(id, 1);
         entry.artifactPending = false;
+        if (entry.mime.isEmpty())
+            classifyFromArtifact(entry);
+        updateEntry(row);
+        if (entry.posterPending && entry.state != QLatin1String("failed"))
+            startPosterJob(row);
         return;
     }
     const QString id =
@@ -557,6 +573,8 @@ void AttachmentQueueModel::onArtifactReady(const QString &id, quint64 revision,
     entry->artifactRevision = revision;
     entry->artifactPath = m_artifacts->pathFor(id, revision);
     entry->sizeBytes = byteLength;
+    if (entry->mime.isEmpty())
+        classifyFromArtifact(*entry);
     if (row < 0) {
         Q_EMIT takenEntryPrepared();
         return;
@@ -1613,8 +1631,6 @@ QVariant AttachmentQueueModel::data(const QModelIndex &index, int role) const
             return QString();
         if (!e.artifactPath.isEmpty())
             return QUrl::fromLocalFile(e.artifactPath).toString();
-        if (!e.localPath.isEmpty())
-            return QUrl::fromLocalFile(e.localPath).toString();
         if (!e.stagedToken.isEmpty())
             return QStringLiteral("image://lightning-staged/") + e.stagedToken;
         return QString();
