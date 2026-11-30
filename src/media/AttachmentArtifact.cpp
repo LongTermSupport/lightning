@@ -102,7 +102,8 @@ QString AttachmentArtifactStore::beginFromFile(const QString &path,
     entry.mime = mime;
     entry.nextRevision = 2;
     m_entries.insert(id, entry);
-    enqueueJob(id, 1, path, {}, QFileInfo(path).size(), m_generation);
+    enqueueJob(id, 1, path, {},
+               qMax<qint64>(0, QFileInfo(path).size()), m_generation);
     return id;
 }
 
@@ -125,7 +126,8 @@ quint64 AttachmentArtifactStore::newRevision(const QString &id,
                                              const QByteArray &bytes)
 {
     auto it = m_entries.find(id);
-    if (it == m_entries.end() || m_liveTasks.size() >= kMaxPendingCopies)
+    if (it == m_entries.end() || it.value().released
+        || m_liveTasks.size() >= kMaxPendingCopies)
         return 0;
     const quint64 revision = it.value().nextRevision++;
     enqueueJob(id, revision, {}, bytes, bytes.size(), m_generation);
@@ -136,11 +138,12 @@ quint64 AttachmentArtifactStore::newRevisionFromFile(const QString &id,
                                                      const QString &path)
 {
     auto it = m_entries.find(id);
-    if (it == m_entries.end() || path.isEmpty()
+    if (it == m_entries.end() || it.value().released || path.isEmpty()
         || m_liveTasks.size() >= kMaxPendingCopies)
         return 0;
     const quint64 revision = it.value().nextRevision++;
-    enqueueJob(id, revision, path, {}, QFileInfo(path).size(), m_generation);
+    enqueueJob(id, revision, path, {},
+               qMax<qint64>(0, QFileInfo(path).size()), m_generation);
     return revision;
 }
 
