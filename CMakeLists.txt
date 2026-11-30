@@ -8292,6 +8292,27 @@ if(BUILD_TESTING)
         Qt6::Core Qt6::Gui Qt6::Test)
     add_test(NAME settings-portable COMMAND settings-portable-test)
 
+    # Recovery-bundle manifest v1: fixed members, allow-listed clear fields,
+    # size/digest checks, omissions and the portable-settings preview.
+    qt_add_executable(backup-manifest-test
+        tests/BackupManifestTest.cpp
+        src/backup/BackupManifest.h
+        src/backup/BackupManifest.cpp
+        src/settings/SettingsPortable.h
+        src/settings/SettingsPortable.cpp
+        src/app/SettingsManager.h
+        src/app/SettingsManager.cpp
+        src/storage/SecretStore.h
+        src/storage/AppDataPaths.cpp
+        src/storage/PortableMode.cpp
+        src/update/Version.h
+        src/update/Version.cpp
+    )
+    target_include_directories(backup-manifest-test PRIVATE src)
+    target_link_libraries(backup-manifest-test PRIVATE
+        Qt6::Core Qt6::Gui Qt6::Test)
+    add_test(NAME backup-manifest COMMAND backup-manifest-test)
+
     # Labs settings: the switch and the warm slot, export-only portability, the
     # per-account pin and last-live time, the local-rule set, what a host may
     # read, flag-off parity.
