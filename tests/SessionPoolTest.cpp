@@ -523,6 +523,7 @@ void SessionPoolTest::memoryPressureDuringTheKeyringReadLeavesNoStoreClaim()
     QVERIFY(!pool->holdsStore(a));
     QVERIFY(m_registry->records().isEmpty());
 
+    m_now += 1100;
     sample = MemorySample{100 * mib, 4096 * mib, 3000 * mib, true};
     pool->sampleMemoryForTest();
     QVERIFY(pool->admissionPressure());
