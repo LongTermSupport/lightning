@@ -6403,7 +6403,17 @@ void SfuMediaEngine::publishVideo(const QString &cid, bool screenShare,
         releasePublishedFd(cid);
         gst_element_set_state(bin, GST_STATE_NULL);
         gst_bin_remove(GST_BIN(m_publisher.pipeline), bin);
-        Q_EMIT failed(QStringLiteral("publish_link_failed"));
+        if (screenShare) {
+            Q_EMIT failed(QStringLiteral("publish_link_failed"));
+            return;
+        }
+        m_cameraPublishCids.remove(cid);
+        QMetaObject::invokeMethod(
+            this,
+            [this, cid] {
+                Q_EMIT publishFailed(cid, QStringLiteral("camera_failed"));
+            },
+            Qt::QueuedConnection);
         return;
     }
     if (sinkPad)

@@ -4940,7 +4940,12 @@ void SfuCallController::beginCameraSwitch(const QString &requestedId)
 
     QString retired = m_cameraCid;
     if (!retired.isEmpty()) {
-        m_cameraSwitchRetiredCid = retired;
+        // A cid whose publish failed before the capture was registered has
+        // nothing to release; waiting for it would stall this pick until the
+        // timeout.
+        const bool registered = cameraCaptureRegistered(retired);
+        if (registered)
+            m_cameraSwitchRetiredCid = retired;
         m_cameraCid.clear();
         unpublishTrack(retired);
     }
