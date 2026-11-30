@@ -749,6 +749,16 @@ impl Delivery {
         true
     }
 
+    /// A typed completion gives back only its unused reservation. A final the
+    /// family already routed stays protected until it is consumed.
+    pub(crate) fn release_reserved(&mut self, op_id: u64) {
+        if self.reserved.remove(&op_id) {
+            self.remove_progress(op_id);
+            self.diagnostics.detached = self.diagnostics.detached.saturating_add(1);
+            self.remember_settled(op_id);
+        }
+    }
+
     /// A refused or abandoned operation gives its slot back.
     pub(crate) fn abandon(&mut self, op_id: u64) {
         let reserved = self.reserved.remove(&op_id);
@@ -1347,6 +1357,21 @@ mod tests {
             Reservation::Busy,
             "undelivered finals keep their slots until consumed"
         );
+    }
+
+    #[test]
+    fn correlated_spawn_release_keeps_an_already_routed_final() {
+        let mut delivery = Delivery::new(2);
+        assert_eq!(delivery.reserve(1), Reservation::Granted);
+        assert_eq!(delivery.route_final(1), Route::Final);
+        delivery.release_reserved(1);
+        assert_eq!(delivery.undelivered(), 1, "a routed final is not abandoned");
+        assert!(delivery.consumed(1));
+
+        assert_eq!(delivery.reserve(2), Reservation::Granted);
+        delivery.release_reserved(2);
+        assert_eq!(delivery.reserved(), 0);
+        assert!(!delivery.consumed(2));
     }
 
     #[test]

@@ -767,7 +767,7 @@ impl RustClient {
                 }
             } else if let Some((guard, key, _)) = &report_admitted {
                 guard.finish_typed();
-                abandon_terminal(&terminal, key.op_id);
+                release_reserved_terminal(&terminal, key.op_id);
             }
         });
         match admitted {
@@ -819,6 +819,14 @@ fn abandon_terminal(queue: &EventQueueRef, op_id: u64) {
     if let LaneLookup::Lane(lane) = terminal_delivery(queue) {
         if let Ok(mut lane) = lane.lock() {
             lane.abandon(op_id);
+        }
+    }
+}
+
+fn release_reserved_terminal(queue: &EventQueueRef, op_id: u64) {
+    if let LaneLookup::Lane(lane) = terminal_delivery(queue) {
+        if let Ok(mut lane) = lane.lock() {
+            lane.release_reserved(op_id);
         }
     }
 }
