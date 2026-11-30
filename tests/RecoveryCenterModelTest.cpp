@@ -41,7 +41,7 @@ public:
 
     quint64 backupAction(const QString &action) override
     {
-        Q_UNUSED(action);
+        backupActionNames.append(action);
         ++backupActions;
         lastOp = ++op;
         return lastOp;
@@ -71,6 +71,7 @@ public:
     int crossSigningActions = 0;
     int progressRequests = 0;
     int acknowledged = 0;
+    QStringList backupActionNames;
     quint64 op = 0;
     quint64 lastOp = 0;
     quint64 lastProgressId = 0;
@@ -147,6 +148,38 @@ QStringList actionIds(const RecoveryCenterModel &model)
                           RecoveryCenterModel::ActionIdRole).toString();
     }
     return ids;
+}
+
+QVariantMap readinessOf(const RecoveryCenterModel &model)
+{
+    return model.property("readiness").toMap();
+}
+
+QString readinessResultTypeOf(const RecoveryCenterModel &model)
+{
+    return model.property("readinessResultType").toString();
+}
+
+QString readinessState(const QVariantMap &readiness, const QString &key)
+{
+    return readiness.value(key).toMap().value(QStringLiteral("state")).toString();
+}
+
+bool deliverDeviceList(RecoveryCenterModel &model, bool loaded,
+                       const QVariantList &devices)
+{
+    return QMetaObject::invokeMethod(&model, "setSessionDevices",
+                                     Q_ARG(bool, loaded),
+                                     Q_ARG(QVariantList, devices));
+}
+
+QVariantMap deviceEntry(const QString &id, bool current, bool trusted)
+{
+    QVariantMap entry;
+    entry.insert(QStringLiteral("deviceId"), id);
+    entry.insert(QStringLiteral("isCurrent"), current);
+    entry.insert(QStringLiteral("trusted"), trusted);
+    return entry;
 }
 
 }
@@ -499,6 +532,190 @@ private Q_SLOTS:
                 QVERIFY(value.toString() != secret);
             }
         }
+    }
+
+    void readinessIsAlwaysAnObservationResultType()
+    {
+        Fixture f;
+        QCOMPARE(readinessResultTypeOf(f.model),
+                 QStringLiteral("readinessObserved"));
+        QCOMPARE(readinessOf(f.model).value(QStringLiteral("resultType"))
+                     .toString(),
+                 QStringLiteral("readinessObserved"));
+
+        f.health.setError(true);
+        QCOMPARE(readinessResultTypeOf(f.model),
+                 QStringLiteral("readinessObserved"));
+        QCOMPARE(readinessOf(f.model).value(QStringLiteral("resultType"))
+                     .toString(),
+                 QStringLiteral("readinessObserved"));
+
+        f.health.setError(false);
+        f.apply(readySnapshot());
+        QCOMPARE(readinessResultTypeOf(f.model),
+                 QStringLiteral("readinessObserved"));
+        QCOMPARE(readinessOf(f.model).value(QStringLiteral("resultType"))
+                     .toString(),
+                 QStringLiteral("readinessObserved"));
+
+        f.model.setAccountUserId(QStringLiteral("bob:example.org"));
+        QCOMPARE(readinessResultTypeOf(f.model),
+                 QStringLiteral("readinessObserved"));
+        QCOMPARE(readinessOf(f.model).value(QStringLiteral("resultType"))
+                     .toString(),
+                 QStringLiteral("readinessObserved"));
+    }
+
+    void readinessKeepsUnknownNetworkAndNoApart()
+    {
+        Fixture f;
+        f.apply(readySnapshot());
+        QCOMPARE(readinessState(readinessOf(f.model),
+                                QStringLiteral("sessionVerified")),
+                 QStringLiteral("yes"));
+
+        f.health.setError(true);
+        QCOMPARE(readinessState(readinessOf(f.model),
+                                QStringLiteral("sessionVerified")),
+                 QStringLiteral("unknown"));
+        QCOMPARE(readinessState(readinessOf(f.model),
+                                QStringLiteral("backupUsable")),
+                 QStringLiteral("unknown"));
+
+        f.health.setError(false);
+        QVariantMap noBackup = readySnapshot();
+        noBackup.insert(QStringLiteral("backup_exists_on_server"), false);
+        noBackup.insert(QStringLiteral("backup_state"),
+                        QStringLiteral("unknown"));
+        f.apply(noBackup);
+        QCOMPARE(readinessState(readinessOf(f.model),
+                                QStringLiteral("backupExists")),
+                 QStringLiteral("no"));
+        QCOMPARE(readinessState(readinessOf(f.model),
+                                QStringLiteral("backupUsable")),
+                 QStringLiteral("no"));
+    }
+
+    void readinessUploadIsUnknownUntilProgressArrives()
+    {
+        Fixture f;
+        f.apply(readySnapshot());
+        f.model.refresh();
+        QCOMPARE(readinessState(readinessOf(f.model), QStringLiteral("upload")),
+                 QStringLiteral("unknown"));
+    }
+
+    void readinessReportsZeroKeysAsNothingToBackUp()
+    {
+        Fixture f;
+        f.apply(readySnapshot());
+        f.model.refresh();
+        f.deliverProgress(QStringLiteral("enabled"), QStringLiteral("done"), 0,
+                          0);
+
+        const QVariantMap upload =
+            readinessOf(f.model).value(QStringLiteral("upload")).toMap();
+        QCOMPARE(upload.value(QStringLiteral("state")).toString(),
+                 QStringLiteral("nothing"));
+        QCOMPARE(upload.value(QStringLiteral("backedUp")).toLongLong(), 0);
+        QCOMPARE(upload.value(QStringLiteral("total")).toLongLong(), 0);
+    }
+
+    void readinessReportsPendingUploadCounts()
+    {
+        Fixture f;
+        f.apply(readySnapshot());
+        f.model.refresh();
+        f.deliverProgress(QStringLiteral("enabled"),
+                          QStringLiteral("uploading"), 3, 10);
+
+        const QVariantMap upload =
+            readinessOf(f.model).value(QStringLiteral("upload")).toMap();
+        QCOMPARE(upload.value(QStringLiteral("state")).toString(),
+                 QStringLiteral("some"));
+        QCOMPARE(upload.value(QStringLiteral("backedUp")).toLongLong(), 3);
+        QCOMPARE(upload.value(QStringLiteral("total")).toLongLong(), 10);
+    }
+
+    void readinessDeviceListIsUnknownUntilLoaded()
+    {
+        Fixture f;
+        f.apply(readySnapshot());
+        const QString key = QStringLiteral("otherVerifiedDevice");
+        QCOMPARE(readinessState(readinessOf(f.model), key),
+                 QStringLiteral("unknown"));
+
+        QVERIFY(deliverDeviceList(f.model, false, {}));
+        QCOMPARE(readinessState(readinessOf(f.model), key),
+                 QStringLiteral("unknown"));
+
+        QVariantList onlyCurrent;
+        onlyCurrent.append(deviceEntry(QStringLiteral("LIGHTDEV1"), true, true));
+        QVERIFY(deliverDeviceList(f.model, true, onlyCurrent));
+        QCOMPARE(readinessState(readinessOf(f.model), key),
+                 QStringLiteral("no"));
+
+        QVariantList otherDevice = onlyCurrent;
+        otherDevice.append(
+            deviceEntry(QStringLiteral("OTHERDEV"), false, true));
+        QVERIFY(deliverDeviceList(f.model, true, otherDevice));
+        QCOMPARE(readinessState(readinessOf(f.model), key),
+                 QStringLiteral("yes"));
+    }
+
+    void readinessClearsOnAccountSwitchAndNewGeneration()
+    {
+        Fixture f;
+        const QString uploadKey = QStringLiteral("upload");
+        f.model.setAccountUserId(QStringLiteral("alice:example.org"));
+        f.apply(readySnapshot());
+        f.model.refresh();
+        f.deliverProgress(QStringLiteral("enabled"),
+                          QStringLiteral("uploading"), 3, 10);
+        QCOMPARE(readinessState(readinessOf(f.model), uploadKey),
+                 QStringLiteral("some"));
+
+        f.model.setAccountUserId(QStringLiteral("bob:example.org"));
+        const QVariantMap afterSwitch = readinessOf(f.model);
+        QCOMPARE(afterSwitch.value(QStringLiteral("resultType")).toString(),
+                 QStringLiteral("readinessObserved"));
+        QCOMPARE(afterSwitch.value(QStringLiteral("observed")).toBool(), false);
+        QVERIFY(readinessState(afterSwitch, uploadKey)
+                != QStringLiteral("some"));
+
+        f.model.setAccountUserId(QStringLiteral("carol:example.org"));
+        f.apply(readySnapshot());
+        f.model.refresh();
+        f.deliverProgress(QStringLiteral("enabled"),
+                          QStringLiteral("uploading"), 4, 10);
+        QCOMPARE(readinessState(readinessOf(f.model), uploadKey),
+                 QStringLiteral("some"));
+        f.health.resetForNewGeneration();
+        const QVariantMap afterGeneration = readinessOf(f.model);
+        QCOMPARE(afterGeneration.value(QStringLiteral("observed")).toBool(),
+                 false);
+        QVERIFY(readinessState(afterGeneration, uploadKey)
+                != QStringLiteral("some"));
+    }
+
+    void readinessRefreshNeverMutatesRecoveryMaterial()
+    {
+        Fixture f;
+        f.apply(readySnapshot());
+        f.model.refresh();
+        f.deliverProgress(QStringLiteral("enabled"), QStringLiteral("done"),
+                          10, 10);
+        QVERIFY(deliverDeviceList(
+            f.model, true,
+            { deviceEntry(QStringLiteral("LIGHTDEV1"), true, true) }));
+        f.model.refresh();
+
+        QCOMPARE(readinessResultTypeOf(f.model),
+                 QStringLiteral("readinessObserved"));
+        QCOMPARE(f.client.backupActions, 0);
+        QCOMPARE(f.client.crossSigningActions, 0);
+        QCOMPARE(f.client.acknowledged, 0);
+        QVERIFY(f.client.backupActionNames.isEmpty());
     }
 };
 

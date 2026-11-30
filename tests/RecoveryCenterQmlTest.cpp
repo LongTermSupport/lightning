@@ -12,6 +12,7 @@
 #include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -58,7 +59,7 @@ public:
 
     quint64 backupAction(const QString &action) override
     {
-        Q_UNUSED(action);
+        backupActionNames.append(action);
         ++backupActions;
         lastOp = ++op;
         return lastOp;
@@ -93,6 +94,7 @@ public:
     int crossSigningActions = 0;
     int progressRequests = 0;
     int acknowledged = 0;
+    QStringList backupActionNames;
     quint64 op = 0;
     quint64 lastOp = 0;
     quint64 lastProgressId = 0;
@@ -117,6 +119,8 @@ class LongTextModel : public QAbstractListModel
 {
     Q_OBJECT
     Q_PROPERTY(bool refreshing READ refreshing CONSTANT)
+    Q_PROPERTY(QVariantMap readiness READ readiness CONSTANT)
+    Q_PROPERTY(QString readinessResultType READ readinessResultType CONSTANT)
 public:
     enum Role {
         IssueIdRole = Qt::UserRole + 1,
@@ -173,6 +177,16 @@ public:
         };
     }
     bool refreshing() const { return false; }
+    QVariantMap readiness() const
+    {
+        return { { QStringLiteral("resultType"),
+                   QStringLiteral("readinessObserved") },
+                 { QStringLiteral("observed"), false } };
+    }
+    QString readinessResultType() const
+    {
+        return QStringLiteral("readinessObserved");
+    }
     Q_INVOKABLE void refresh() {}
 
 private:
@@ -429,6 +443,41 @@ QString accessibleName(QQuickItem *item)
                               qmlContext(item))
         .toString()
         .trimmed();
+}
+
+QStringList visibleTexts(QQuickItem *root)
+{
+    QStringList texts;
+    QList<QQuickItem *> stack{ root };
+    while (!stack.isEmpty()) {
+        QQuickItem *item = stack.takeLast();
+        stack.append(item->childItems());
+        if (!item->isVisible())
+            continue;
+        QVariant text = item->property("text");
+        if (!text.isValid())
+            text = item->property("label");
+        if (text.isValid() && !text.toString().isEmpty())
+            texts << text.toString();
+    }
+    return texts;
+}
+
+bool deliverDeviceList(RecoveryCenterModel &model, bool loaded,
+                       const QVariantList &devices)
+{
+    return QMetaObject::invokeMethod(&model, "setSessionDevices",
+                                     Q_ARG(bool, loaded),
+                                     Q_ARG(QVariantList, devices));
+}
+
+QVariantMap deviceEntry(const QString &id, bool current, bool trusted)
+{
+    QVariantMap entry;
+    entry.insert(QStringLiteral("deviceId"), id);
+    entry.insert(QStringLiteral("isCurrent"), current);
+    entry.insert(QStringLiteral("trusted"), trusted);
+    return entry;
 }
 
 QList<QQuickItem *> visibleActionsInVisualOrder(QQuickItem *section)
@@ -1354,6 +1403,148 @@ private slots:
                           .contains(QStringLiteral("RecoveryKeyEntry")),
                      "the recovery center embedded a second recovery-key entry");
         }
+    }
+
+    void readinessGroupRendersEveryObservedState()
+    {
+        SectionHarness harness;
+        QVERIFY2(harness.section, qPrintable(harness.loadError));
+        harness.apply(readySnapshot());
+        QVERIFY(deliverDeviceList(
+            harness.model, true,
+            { deviceEntry(QStringLiteral("LIGHTDEV1"), true, true) }));
+        harness.click(QStringLiteral("recoveryCenterRefresh"));
+        harness.deliverProgress(QStringLiteral("enabled"),
+                                QStringLiteral("uploading"), 3, 10);
+        QCoreApplication::processEvents();
+
+        auto *group = harness.find(QStringLiteral("recoveryReadinessGroup"));
+        QVERIFY(group && group->isVisible());
+
+        auto *session = harness.find(
+            QStringLiteral("recoveryReadinessValue_sessionVerified"));
+        QVERIFY(session && session->isVisible());
+        QCOMPARE(session->property("text").toString(), QStringLiteral("Yes"));
+        auto *sessionChecked = harness.find(
+            QStringLiteral("recoveryReadinessObserved_sessionVerified"));
+        QVERIFY(sessionChecked && sessionChecked->isVisible());
+        QVERIFY2(sessionChecked->property("text").toString()
+                     .startsWith(QStringLiteral("Checked ")),
+                 qPrintable(sessionChecked->property("text").toString()));
+
+        auto *upload = harness.find(
+            QStringLiteral("recoveryReadinessValue_upload"));
+        QVERIFY(upload && upload->isVisible());
+        QCOMPARE(upload->property("text").toString(),
+                 QStringLiteral("3 of 10 keys"));
+        auto *uploadChecked = harness.find(
+            QStringLiteral("recoveryReadinessObserved_upload"));
+        QVERIFY(uploadChecked && uploadChecked->isVisible());
+
+        auto *other = harness.find(
+            QStringLiteral("recoveryReadinessValue_otherVerifiedDevice"));
+        QVERIFY(other && other->isVisible());
+        QCOMPARE(other->property("text").toString(), QStringLiteral("No"));
+
+        QVERIFY(deliverDeviceList(
+            harness.model, true,
+            { deviceEntry(QStringLiteral("LIGHTDEV1"), true, true),
+              deviceEntry(QStringLiteral("OTHERDEV"), false, true) }));
+        QCoreApplication::processEvents();
+        QCOMPARE(other->property("text").toString(), QStringLiteral("Yes"));
+
+        QVERIFY(deliverDeviceList(harness.model, false, {}));
+        QCoreApplication::processEvents();
+        QCOMPARE(other->property("text").toString(),
+                 QStringLiteral("Unknown"));
+
+        harness.deliverProgress(QStringLiteral("enabled"),
+                                QStringLiteral("done"), 0, 0);
+        QCoreApplication::processEvents();
+        QCOMPARE(upload->property("text").toString(),
+                 QStringLiteral("Nothing to back up"));
+
+        harness.click(QStringLiteral("recoveryCenterRefresh"));
+        QCoreApplication::processEvents();
+        QCOMPARE(upload->property("text").toString(),
+                 QStringLiteral("Unknown"));
+
+        QCOMPARE(harness.client.mutations(), 0);
+        QVERIFY(harness.client.backupActionNames.isEmpty());
+    }
+
+    void readinessGroupIsNotShownForAStaleAccountSnapshot()
+    {
+        SectionHarness harness;
+        QVERIFY2(harness.section, qPrintable(harness.loadError));
+        harness.model.setAccountUserId(QStringLiteral("alice:example.org"));
+        harness.apply(readySnapshot());
+        auto *group = harness.find(QStringLiteral("recoveryReadinessGroup"));
+        QVERIFY(group && group->isVisible());
+
+        harness.model.setAccountUserId(QStringLiteral("bob:example.org"));
+        QCoreApplication::processEvents();
+        QTest::qWait(10);
+        QVERIFY(!group->isVisible());
+    }
+
+    void readinessTextNeverPresentsARestore()
+    {
+        SectionHarness harness;
+        QVERIFY2(harness.section, qPrintable(harness.loadError));
+        harness.apply(readySnapshot());
+        harness.click(QStringLiteral("recoveryCenterRefresh"));
+        harness.deliverProgress(QStringLiteral("enabled"),
+                                QStringLiteral("done"), 10, 10);
+        auto *guide = harness.find(QStringLiteral("recoveryReadinessGuide"));
+        QVERIFY(guide);
+        harness.click(QStringLiteral("recoveryReadinessGuide"));
+        QCoreApplication::processEvents();
+
+        const QRegularExpression forbidden(
+            QStringLiteral("restor(ed|e complete)|all safe|fully backed"),
+            QRegularExpression::CaseInsensitiveOption);
+        const QStringList texts = visibleTexts(harness.section);
+        QVERIFY(texts.size() >= 5);
+        for (const QString &text : texts) {
+            QVERIFY2(!forbidden.match(text).hasMatch(),
+                     qPrintable(QStringLiteral("forbidden wording: %1")
+                                    .arg(text)));
+        }
+    }
+
+    void readinessGuideExpandsWithKeyboard()
+    {
+        SectionHarness harness;
+        QVERIFY2(harness.section, qPrintable(harness.loadError));
+        harness.apply(readySnapshot());
+        QCoreApplication::processEvents();
+
+        auto *guide = harness.find(QStringLiteral("recoveryReadinessGuide"));
+        QVERIFY(guide && guide->isVisible());
+        QVERIFY(!accessibleName(guide).isEmpty());
+        auto *body = harness.find(QStringLiteral("recoveryReadinessGuideText"));
+        QVERIFY(body);
+        QVERIFY(!body->isVisible());
+
+        guide->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(guide->hasActiveFocus());
+        QTest::keyClick(harness.window, Qt::Key_Return);
+        QCoreApplication::processEvents();
+        QVERIFY(body->isVisible());
+        const QString text = body->property("text").toString();
+        QVERIFY2(text.contains(QStringLiteral("has not tested a restore")),
+                 qPrintable(text));
+        QVERIFY2(text.contains(QStringLiteral("separate device")),
+                 qPrintable(text));
+        QVERIFY2(text.contains(QStringLiteral("recovery key")),
+                 qPrintable(text));
+
+        QTest::keyClick(harness.window, Qt::Key_Return);
+        QCoreApplication::processEvents();
+        QVERIFY(!body->isVisible());
+        QCOMPARE(harness.client.mutations(), 0);
+        QVERIFY(harness.client.backupActionNames.isEmpty());
     }
 };
 
