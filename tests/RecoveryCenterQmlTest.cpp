@@ -396,6 +396,12 @@ QString rectText(const QRectF &rect)
         .arg(qRound(rect.height()));
 }
 
+QVariant layoutHint(QQuickItem *item, const char *name)
+{
+    return QQmlProperty::read(item, QStringLiteral("Layout.") + name,
+                              qmlContext(item));
+}
+
 QString namedAncestor(QQuickItem *item)
 {
     for (QQuickItem *p = item; p; p = p->parentItem()) {
@@ -1279,14 +1285,38 @@ private slots:
             QStringLiteral("recoveryCenterChecked_longText"));
         auto *action = harness.find(
             QStringLiteral("recoveryCenterAction_longText"));
-        QVERIFY2(overflows.isEmpty(),
-                 qPrintable(QStringLiteral("row=%1 checked=%2 action=%3\n%4")
-                                .arg(rectText(sceneRect(row)),
-                                     checked ? rectText(sceneRect(checked))
-                                             : QStringLiteral("missing"),
-                                     action ? rectText(sceneRect(action))
-                                            : QStringLiteral("missing"),
-                                     overflows.join('\n'))));
+        QString detail = QStringLiteral(
+                             "row=%1 checked=%2 action=%3\n%4")
+                             .arg(rectText(sceneRect(row)),
+                                  checked ? rectText(sceneRect(checked))
+                                          : QStringLiteral("missing"),
+                                  action ? rectText(sceneRect(action))
+                                         : QStringLiteral("missing"),
+                                  overflows.join('\n'));
+        if (checked) {
+            detail += QStringLiteral(
+                          "\nchecked width=%1 implicit=%2 min=%3 pref=%4")
+                          .arg(checked->width())
+                          .arg(checked->implicitWidth())
+                          .arg(layoutHint(checked, "minimumWidth").toReal())
+                          .arg(layoutHint(checked, "preferredWidth").toReal());
+        }
+        if (action) {
+            detail += QStringLiteral(
+                          "\naction width=%1 implicit=%2 min=%3 text=%4")
+                          .arg(action->width())
+                          .arg(action->implicitWidth())
+                          .arg(layoutHint(action, "minimumWidth").toReal())
+                          .arg(action->property("text").toString());
+            if (auto *label = action->findChild<QQuickItem *>(
+                    QStringLiteral("buttonLabel")))
+                detail += QStringLiteral(
+                              " label width=%1 implicit=%2 text=%3")
+                              .arg(label->width())
+                              .arg(label->implicitWidth())
+                              .arg(label->property("text").toString());
+        }
+        QVERIFY2(overflows.isEmpty(), qPrintable(detail));
         QVERIFY2(contained >= 5, qPrintable(QStringLiteral("only %1 items").arg(contained)));
 
         const QRectF rowRect = sceneRect(row);
