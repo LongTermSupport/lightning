@@ -601,8 +601,13 @@ private Q_SLOTS:
         Fixture f;
         f.apply(readySnapshot());
         f.model.refresh();
-        QCOMPARE(readinessState(readinessOf(f.model), QStringLiteral("upload")),
+        const QVariantMap upload =
+            readinessOf(f.model).value(QStringLiteral("upload")).toMap();
+        QCOMPARE(upload.value(QStringLiteral("state")).toString(),
                  QStringLiteral("unknown"));
+        QVERIFY(!upload.value(QStringLiteral("observedAt"))
+                     .toDateTime()
+                     .isValid());
     }
 
     void readinessReportsZeroKeysAsNothingToBackUp()
@@ -610,8 +615,8 @@ private Q_SLOTS:
         Fixture f;
         f.apply(readySnapshot());
         f.model.refresh();
-        f.deliverProgress(QStringLiteral("enabled"), QStringLiteral("done"), 0,
-                          0);
+        f.deliverProgress(QStringLiteral("enabled"),
+                          QStringLiteral("uploading"), 0, 0);
 
         const QVariantMap upload =
             readinessOf(f.model).value(QStringLiteral("upload")).toMap();
@@ -619,6 +624,112 @@ private Q_SLOTS:
                  QStringLiteral("nothing"));
         QCOMPARE(upload.value(QStringLiteral("backedUp")).toLongLong(), qint64(0));
         QCOMPARE(upload.value(QStringLiteral("total")).toLongLong(), qint64(0));
+    }
+
+    void readinessAmbiguousZeroCountsStayUnknown()
+    {
+        Fixture f;
+        f.apply(readySnapshot());
+        const QStringList fallbackStates = {
+            QStringLiteral("done"),
+            QStringLiteral("idle"),
+            QStringLiteral("error"),
+            QStringLiteral("unknown"),
+        };
+        for (const QString &state : fallbackStates) {
+            f.model.refresh();
+            f.deliverProgress(QStringLiteral("enabled"), state, 0, 0);
+            const QVariantMap upload =
+                readinessOf(f.model).value(QStringLiteral("upload")).toMap();
+            QCOMPARE(upload.value(QStringLiteral("state")).toString(),
+                     QStringLiteral("unknown"));
+            QVERIFY2(upload.value(QStringLiteral("observedAt"))
+                         .toDateTime()
+                         .isValid(),
+                     qPrintable(state));
+        }
+    }
+
+    void readinessPositiveCountsAreObservedForAFinishedUpload()
+    {
+        Fixture f;
+        f.apply(readySnapshot());
+        f.model.refresh();
+        f.deliverProgress(QStringLiteral("enabled"), QStringLiteral("done"), 3,
+                          10);
+
+        const QVariantMap upload =
+            readinessOf(f.model).value(QStringLiteral("upload")).toMap();
+        QCOMPARE(upload.value(QStringLiteral("state")).toString(),
+                 QStringLiteral("some"));
+        QCOMPARE(upload.value(QStringLiteral("backedUp")).toLongLong(), qint64(3));
+        QCOMPARE(upload.value(QStringLiteral("total")).toLongLong(), qint64(10));
+    }
+
+    void readinessUploadTimeIsWhenTheReplyArrives()
+    {
+        Fixture f;
+        QDateTime clockAt =
+            QDateTime::fromSecsSinceEpoch(1000, Qt::UTC);
+        f.model.setClockForTest([&clockAt] { return clockAt; });
+        f.apply(readySnapshot());
+        f.model.refresh();
+        QVERIFY(!readinessOf(f.model)
+                     .value(QStringLiteral("upload"))
+                     .toMap()
+                     .value(QStringLiteral("observedAt"))
+                     .toDateTime()
+                     .isValid());
+
+        clockAt = clockAt.addSecs(5);
+        f.deliverProgress(QStringLiteral("enabled"),
+                          QStringLiteral("uploading"), 3, 10);
+        const QVariantMap upload =
+            readinessOf(f.model).value(QStringLiteral("upload")).toMap();
+        QCOMPARE(upload.value(QStringLiteral("observedAt")).toDateTime(),
+                 clockAt);
+        QCOMPARE(upload.value(QStringLiteral("state")).toString(),
+                 QStringLiteral("some"));
+    }
+
+    void readinessKeepsCachedDeviceObservationAcrossRenames()
+    {
+        Fixture f;
+        QDateTime clockAt =
+            QDateTime::fromSecsSinceEpoch(2000, Qt::UTC);
+        f.model.setClockForTest([&clockAt] { return clockAt; });
+        f.apply(readySnapshot());
+        QVariantList cached;
+        cached.append(deviceEntry(QStringLiteral("LIGHTDEV1"), true, true));
+        cached.append(deviceEntry(QStringLiteral("OTHERDEV"), false, true));
+        QVERIFY(deliverDeviceList(f.model, true, cached));
+        const QDateTime first =
+            readinessOf(f.model)
+                .value(QStringLiteral("otherVerifiedDevice"))
+                .toMap()
+                .value(QStringLiteral("observedAt"))
+                .toDateTime();
+        QCOMPARE(first, clockAt);
+
+        clockAt = clockAt.addSecs(60);
+        QVERIFY(deliverDeviceList(f.model, true, cached));
+        QCOMPARE(readinessOf(f.model)
+                     .value(QStringLiteral("otherVerifiedDevice"))
+                     .toMap()
+                     .value(QStringLiteral("observedAt"))
+                     .toDateTime(),
+                 first);
+
+        QVariantList afterRefresh = cached;
+        afterRefresh.append(
+            deviceEntry(QStringLiteral("NEWDEV"), false, false));
+        QVERIFY(deliverDeviceList(f.model, true, afterRefresh));
+        QCOMPARE(readinessOf(f.model)
+                     .value(QStringLiteral("otherVerifiedDevice"))
+                     .toMap()
+                     .value(QStringLiteral("observedAt"))
+                     .toDateTime(),
+                 clockAt);
     }
 
     void readinessReportsPendingUploadCounts()

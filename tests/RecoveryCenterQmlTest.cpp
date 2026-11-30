@@ -1457,6 +1457,17 @@ private slots:
                      .startsWith(QStringLiteral("Checked ")),
                  qPrintable(sessionChecked->property("text").toString()));
 
+        auto *backupExists = harness.find(
+            QStringLiteral("recoveryReadinessValue_backupExists"));
+        QVERIFY(backupExists && backupExists->isVisible());
+        QCOMPARE(backupExists->property("text").toString(),
+                 QStringLiteral("Yes"));
+        auto *backupUsable = harness.find(
+            QStringLiteral("recoveryReadinessValue_backupUsable"));
+        QVERIFY(backupUsable && backupUsable->isVisible());
+        QCOMPARE(backupUsable->property("text").toString(),
+                 QStringLiteral("Yes"));
+
         auto *upload = harness.find(
             QStringLiteral("recoveryReadinessValue_upload"));
         QVERIFY(upload && upload->isVisible());
@@ -1485,14 +1496,69 @@ private slots:
 
         harness.click(QStringLiteral("recoveryCenterRefresh"));
         harness.deliverProgress(QStringLiteral("enabled"),
-                                QStringLiteral("done"), 0, 0);
+                                QStringLiteral("uploading"), 0, 0);
         QCoreApplication::processEvents();
         QCOMPARE(upload->property("text").toString(),
                  QStringLiteral("Nothing to back up"));
+        QVERIFY(uploadChecked->isVisible());
+
+        harness.click(QStringLiteral("recoveryCenterRefresh"));
+        harness.deliverProgress(QStringLiteral("enabled"),
+                                QStringLiteral("done"), 0, 0);
+        QCoreApplication::processEvents();
+        QCOMPARE(upload->property("text").toString(),
+                 QStringLiteral("Unknown"));
+        QVERIFY(uploadChecked->isVisible());
 
         harness.click(QStringLiteral("recoveryCenterRefresh"));
         QCoreApplication::processEvents();
         QCOMPARE(upload->property("text").toString(),
+                 QStringLiteral("Unknown"));
+        QVERIFY(!uploadChecked->isVisible());
+
+        QCOMPARE(harness.client.mutations(), 0);
+        QVERIFY(harness.client.backupActionNames.isEmpty());
+    }
+
+    void readinessBackupRowsKeepExistenceAndUsabilityApart()
+    {
+        SectionHarness harness;
+        QVERIFY2(harness.section, qPrintable(harness.loadError));
+        auto *exists = harness.find(
+            QStringLiteral("recoveryReadinessValue_backupExists"));
+        auto *usable = harness.find(
+            QStringLiteral("recoveryReadinessValue_backupUsable"));
+        QVERIFY(exists && usable);
+
+        harness.apply(readySnapshot());
+        QCoreApplication::processEvents();
+        QCOMPARE(exists->property("text").toString(), QStringLiteral("Yes"));
+        QCOMPARE(usable->property("text").toString(), QStringLiteral("Yes"));
+
+        QVariantMap unusable = readySnapshot();
+        unusable.insert(QStringLiteral("backup_state"),
+                        QStringLiteral("unknown"));
+        harness.apply(unusable);
+        QCoreApplication::processEvents();
+        QCOMPARE(exists->property("text").toString(), QStringLiteral("Yes"));
+        QCOMPARE(usable->property("text").toString(), QStringLiteral("No"));
+
+        QVariantMap absent = readySnapshot();
+        absent.insert(QStringLiteral("backup_exists_on_server"), false);
+        absent.insert(QStringLiteral("backup_state"),
+                      QStringLiteral("unknown"));
+        harness.apply(absent);
+        QCoreApplication::processEvents();
+        QCOMPARE(exists->property("text").toString(), QStringLiteral("No"));
+        QCOMPARE(usable->property("text").toString(), QStringLiteral("No"));
+
+        QVariantMap unknown = readySnapshot();
+        unknown.remove(QStringLiteral("backup_exists_on_server"));
+        harness.apply(unknown);
+        QCoreApplication::processEvents();
+        QCOMPARE(exists->property("text").toString(),
+                 QStringLiteral("Unknown"));
+        QCOMPARE(usable->property("text").toString(),
                  QStringLiteral("Unknown"));
 
         QCOMPARE(harness.client.mutations(), 0);
