@@ -1148,6 +1148,7 @@ pub unsafe extern "C" fn mx_rust_login(
         let shared_runtime = Arc::clone(&bridge.runtime);
         let custody = Arc::clone(&bridge.custody);
         let open_context = bridge.open_context();
+        let snapshot = trust_snapshot(bridge, false);
         spawn_session_thread(bridge.op_thread_name(), move || {
             let runtime_events = Arc::clone(&events);
             run_async_on(shared_runtime, runtime_events, "login",
@@ -1215,6 +1216,7 @@ pub unsafe extern "C" fn mx_rust_login(
                                         "device_id": response.device_id.to_string(),
                                         "access_token": response.access_token,
                                         "refresh_token": response.refresh_token,
+                                        "trust_snapshot": snapshot,
                                     }),
                                 );
                             }
@@ -1281,6 +1283,7 @@ pub unsafe extern "C" fn mx_rust_restore_from_file(
         let active_qr = Arc::clone(&bridge.active_qr);
         let shared_runtime = Arc::clone(&bridge.runtime);
         let open_context = bridge.open_context();
+        let snapshot = trust_snapshot(bridge, false);
         spawn_session_thread(bridge.op_thread_name(), move || {
             let runtime_events = Arc::clone(&events);
             run_async_on(
@@ -1360,6 +1363,7 @@ pub unsafe extern "C" fn mx_rust_restore_from_file(
                                 "homeserver": homeserver,
                                 "user_id": stored_user,
                                 "device_id": stored.session.meta.device_id.to_string(),
+                                "trust_snapshot": snapshot,
                             })),
                         );
                     }
@@ -1417,6 +1421,7 @@ pub unsafe extern "C" fn mx_rust_restore(
             .as_ref()
             .is_some_and(|context| context.require_account.is_some());
         let handle_profile = bridge.bg.as_ref().map(|bg| bg.handle_profile());
+        let snapshot = trust_snapshot(bridge, false);
         spawn_session_thread(bridge.op_thread_name(), move || {
             let runtime_events = Arc::clone(&events);
             run_async_on(shared_runtime, runtime_events, "restore",
@@ -1464,10 +1469,11 @@ pub unsafe extern "C" fn mx_rust_restore(
                             "user_id": user_id,
                             "device_id": device_id,
                         }));
-                        if let (Some(profile), Some(map)) =
-                            (handle_profile, restored.as_object_mut())
-                        {
-                            map.insert("handle_profile".to_owned(), profile);
+                        if let Some(map) = restored.as_object_mut() {
+                            map.insert("trust_snapshot".to_owned(), snapshot);
+                            if let Some(profile) = handle_profile {
+                                map.insert("handle_profile".to_owned(), profile);
+                            }
                         }
                         enqueue(&events, restored);
                     }
@@ -10902,6 +10908,7 @@ pub unsafe extern "C" fn mx_rust_bg_promote(ptr: *mut c_void) -> *mut c_char {
             "device_id": device_id,
             "adopted": true,
             "handle_profile": bg.handle_profile(),
+            "trust_snapshot": trust_snapshot(bridge, true),
         }));
         Ok(String::new())
     })
@@ -10982,40 +10989,37 @@ pub unsafe extern "C" fn mx_rust_set_strict_device_trust(enabled: c_int) -> *mut
 }
 
 /// The strict-trust policy this handle captured at construction, with the
-/// sending/receiving strategies and whether a rebuild would change it. No
-/// account, device, store or room identity is included.
+/// sending/receiving strategies and whether a rebuild would change it.
 #[no_mangle]
 pub unsafe extern "C" fn mx_rust_trust_policy(ptr: *mut c_void) -> *mut c_char {
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
-        let configured = STRICT_DEVICE_TRUST.load(Ordering::SeqCst);
-        let built = bridge
-            .client
-            .lock()
-            .map(|guard| guard.is_some())
-            .unwrap_or(false);
-        let adopted = bridge.bg.as_ref().is_some_and(|bg| !bg.is_background());
-        let mut report = bridge.trust.report(configured);
-        if let Some(map) = report.as_object_mut() {
-            map.insert("client_built".to_owned(), json!(built));
-            map.insert(
-                "effective".to_owned(),
-                json!(if !built {
-                    "unknown"
-                } else if bridge.trust.strict() {
-                    "on"
-                } else {
-                    "off"
-                }),
-            );
-            map.insert("adopted".to_owned(), json!(adopted));
-            map.insert(
-                "pending_reconnect".to_owned(),
-                json!(bridge.trust.strict() != configured),
-            );
-        }
-        Ok(report.to_string())
+        Ok(bridge
+            .trust
+            .report(STRICT_DEVICE_TRUST.load(Ordering::SeqCst))
+            .to_string())
     })
+}
+
+/// Per-handle build facts for diagnostics. Only emitted by a login_ok, after
+/// the client exists, so the effective label is always a real choice. No
+/// account, device, store or room identity is included.
+fn trust_snapshot(bridge: &RustClient, adopted: bool) -> serde_json::Value {
+    let configured = STRICT_DEVICE_TRUST.load(Ordering::SeqCst);
+    let mut report = bridge.trust.report(configured);
+    if let Some(map) = report.as_object_mut() {
+        map.insert("client_built".to_owned(), json!(true));
+        map.insert(
+            "effective".to_owned(),
+            json!(if bridge.trust.strict() { "on" } else { "off" }),
+        );
+        map.insert("adopted".to_owned(), json!(adopted));
+        map.insert(
+            "pending_reconnect".to_owned(),
+            json!(bridge.trust.strict() != configured),
+        );
+    }
+    report
 }
 
 /// This handle's media-store key, set right after `mx_rust_create` and before
@@ -21661,88 +21665,86 @@ mod labs_tests {
     }
 
     #[test]
-    fn trust_policy_reports_not_built_until_the_client_exists() {
-        if run_isolated("trust_policy_reports_not_built_until_the_client_exists") {
+    fn login_ok_carries_the_built_trust_snapshot() {
+        if run_isolated("login_ok_carries_the_built_trust_snapshot") {
             return;
         }
         let _labs = labs_off();
         let homeserver = serve();
-        let store = StoreDir::new("policy-not-built");
+        let store = StoreDir::new("snapshot-built");
         unsafe {
             set_strict_trust(false);
             let handle = super::mx_rust_create(store.c().as_ptr());
             assert!(!handle.is_null());
-            let before = policy_for(handle);
-            assert_eq!(before["client_built"], false);
-            assert_eq!(before["effective"], "unknown");
-            assert_eq!(before["strict"], false);
-            assert_eq!(before["configured_strict"], false);
-
             restore(handle, &homeserver);
             let mut seen = Vec::new();
-            wait_for(handle, &mut seen, "login_ok", |v| {
+            let ok = wait_for(handle, &mut seen, "login_ok", |v| {
                 assert_ne!(v["type"], "login_failed", "{v}");
                 v["type"] == "login_ok"
             });
-            let after = policy_for(handle);
-            assert_eq!(after["client_built"], true);
-            assert_eq!(after["effective"], "off");
-            assert_eq!(after["strict"], false);
-            assert_eq!(after["pending_reconnect"], false);
+            let snapshot = ok
+                .get("trust_snapshot")
+                .cloned()
+                .unwrap_or_else(|| panic!("no trust_snapshot in {ok}"));
+            assert_eq!(snapshot["client_built"], true);
+            assert_eq!(snapshot["effective"], "off");
+            assert_eq!(snapshot["source"], "foreground_setting");
+            assert_eq!(snapshot["adopted"], false);
+            assert_eq!(snapshot["configured_strict"], false);
+            assert_eq!(snapshot["pending_reconnect"], false);
+            let text = snapshot.to_string();
+            for secret in [USER, DEVICE, "localhost", "snapshot-built"] {
+                assert!(!text.contains(secret), "{secret} leaked in {text}");
+            }
             let _ = retire(handle);
         }
     }
 
     #[test]
-    fn trust_policy_toggle_after_build_stays_pending() {
-        if run_isolated("trust_policy_toggle_after_build_stays_pending") {
+    fn a_setting_change_after_build_keeps_the_emitted_snapshot() {
+        if run_isolated("a_setting_change_after_build_keeps_the_emitted_snapshot") {
             return;
         }
         let _labs = labs_off();
         let homeserver = serve();
-        let store = StoreDir::new("policy-toggle");
-        let fresh_store = StoreDir::new("policy-toggle-fresh");
+        let store = StoreDir::new("snapshot-pending");
         unsafe {
             set_strict_trust(false);
             let handle = super::mx_rust_create(store.c().as_ptr());
             assert!(!handle.is_null());
             restore(handle, &homeserver);
             let mut seen = Vec::new();
-            wait_for(handle, &mut seen, "login_ok", |v| {
+            let ok = wait_for(handle, &mut seen, "login_ok", |v| {
                 assert_ne!(v["type"], "login_failed", "{v}");
                 v["type"] == "login_ok"
             });
+            let snapshot = ok
+                .get("trust_snapshot")
+                .cloned()
+                .unwrap_or_else(|| panic!("no trust_snapshot in {ok}"));
+            assert_eq!(snapshot["effective"], "off");
+
             set_strict_trust(true);
-            let after = policy_for(handle);
-            assert_eq!(after["client_built"], true);
-            assert_eq!(after["effective"], "off", "the setting rewrote the historical policy");
-            assert_eq!(after["strict"], false);
-            assert_eq!(after["configured_strict"], true);
-            assert_eq!(after["pending_change"], true);
-            assert_eq!(after["pending_reconnect"], true);
+            let policy = policy_for(handle);
+            assert_eq!(policy["strict"], false, "the live handle changed invisibly");
+            assert_eq!(policy["configured_strict"], true);
+            assert_eq!(policy["pending_change"], true);
+            assert_eq!(snapshot["effective"], "off");
+            assert_eq!(snapshot["configured_strict"], false);
 
-            let fresh = super::mx_rust_create(fresh_store.c().as_ptr());
-            assert!(!fresh.is_null());
-            let fresh_policy = policy_for(fresh);
-            assert_eq!(fresh_policy["client_built"], false);
-            assert_eq!(fresh_policy["effective"], "unknown");
-            assert_eq!(fresh_policy["strict"], true);
-            assert_eq!(fresh_policy["pending_reconnect"], false);
-
-            super::mx_rust_destroy(fresh);
             set_strict_trust(false);
             let _ = retire(handle);
         }
     }
 
     #[test]
-    fn trust_policy_of_an_adopted_background_handle_keeps_its_profile() {
-        if run_isolated("trust_policy_of_an_adopted_background_handle_keeps_its_profile") {
+    fn adopted_background_login_ok_keeps_its_trust_snapshot() {
+        if run_isolated("adopted_background_login_ok_keeps_its_trust_snapshot") {
             return;
         }
         let _labs = labs_on();
         let homeserver = serve();
-        let store = StoreDir::new("policy-adopted");
+        let store = StoreDir::new("snapshot-adopted");
         unsafe {
             set_strict_trust(false);
             let foreground = super::mx_rust_create(store.c().as_ptr());
@@ -21760,31 +21762,35 @@ mod labs_tests {
                 profile_with_trust(USER, DEVICE, true).as_ptr(),
             );
             assert!(!handle.is_null(), "a background handle was refused");
-            let before = policy_for(handle);
-            assert_eq!(before["source"], "background_profile");
-            assert_eq!(before["adopted"], false);
-            assert_eq!(before["client_built"], false);
-            assert_eq!(before["effective"], "unknown");
-            assert_eq!(before["strict"], true);
-
             restore(handle, &homeserver);
             let mut seen = Vec::new();
-            wait_for(handle, &mut seen, "login_ok", |v| {
+            let ok = wait_for(handle, &mut seen, "login_ok", |v| {
                 assert_ne!(v["type"], "login_failed", "{v}");
                 v["type"] == "login_ok"
             });
-            let built = policy_for(handle);
-            assert_eq!(built["client_built"], true);
-            assert_eq!(built["effective"], "on");
-            assert_eq!(built["adopted"], false);
+            let before = ok
+                .get("trust_snapshot")
+                .cloned()
+                .unwrap_or_else(|| panic!("no trust_snapshot in {ok}"));
+            assert_eq!(before["source"], "background_profile");
+            assert_eq!(before["adopted"], false);
+            assert_eq!(before["client_built"], true);
+            assert_eq!(before["effective"], "on");
 
             assert_eq!(take(super::mx_rust_bg_promote(handle)), "");
-            let promoted = policy_for(handle);
-            assert_eq!(promoted["source"], "background_profile");
-            assert_eq!(promoted["adopted"], true);
-            assert_eq!(promoted["client_built"], true);
-            assert_eq!(promoted["effective"], "on", "promotion rewrote the policy");
-            let text = promoted.to_string();
+            let mut promoted = Vec::new();
+            let adopted = wait_for(handle, &mut promoted, "adopted login_ok", |v| {
+                v["type"] == "login_ok"
+            });
+            let after = adopted
+                .get("trust_snapshot")
+                .cloned()
+                .unwrap_or_else(|| panic!("no adopted trust_snapshot in {adopted}"));
+            assert_eq!(after["source"], "background_profile");
+            assert_eq!(after["adopted"], true);
+            assert_eq!(after["client_built"], true);
+            assert_eq!(after["effective"], "on", "promotion rewrote the policy");
+            let text = after.to_string();
             for secret in [USER, DEVICE, "t1", "localhost"] {
                 assert!(!text.contains(secret), "{secret} leaked in {text}");
             }

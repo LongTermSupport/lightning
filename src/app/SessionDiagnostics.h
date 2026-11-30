@@ -60,8 +60,8 @@ struct Report {
     bool keyBackupUsable = false;
 };
 
-// Safe per-handle policy JSON from mx_rust_trust_policy. A handle that has no
-// built client reports its effective policy as unknown, never as strict-off.
+// Safe per-handle trust_snapshot from a login_ok. Empty until a client is
+// built: its effective policy is unknown then, never strict-off.
 void applyHandleTrustPolicy(const QJsonObject &policy, Report &report);
 
 QString renderReport(const Report &report);

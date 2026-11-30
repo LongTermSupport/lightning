@@ -6698,7 +6698,7 @@ QString AppController::sessionDiagnosticsText() const
 #ifdef ENABLE_RUST_SDK_BACKEND
     if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get())) {
         r.rustSdkVersion = rust->rustBackendVersion();
-        matrix::app_diagnostics::applyHandleTrustPolicy(rust->trustPolicy(), r);
+        matrix::app_diagnostics::applyHandleTrustPolicy(rust->trustSnapshot(), r);
     }
 #endif
 
