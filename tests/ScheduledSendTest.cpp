@@ -34,6 +34,10 @@
 
 #include <QDateTime>
 #include <QTimeZone>
+
+#ifdef Q_OS_UNIX
+#include <ctime>
+#endif
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
@@ -279,6 +283,15 @@ QVariantMap message(const QString &roomId, const QString &body,
 
 qint64 nowMs() { return QDateTime::currentMSecsSinceEpoch(); }
 
+QDateTime inZone(qint64 ms, const QString &timeZone, int utcOffsetSeconds)
+{
+    const QTimeZone zone(timeZone.toUtf8());
+    if (zone.isValid())
+        return QDateTime::fromMSecsSinceEpoch(ms, zone);
+    return QDateTime::fromMSecsSinceEpoch(
+        ms, QTimeZone::fromSecondsAheadOfUtc(utcOffsetSeconds));
+}
+
 // The Rust sync's states: offline, then starting/retrying (reported as Syncing),
 // and only "running" announces the homeserver as reachable.
 void goOffline(FakeClient &c)
@@ -395,6 +408,10 @@ private Q_SLOTS:
     {
         QVERIFY(m_configHome.isValid());
         qputenv("XDG_CONFIG_HOME", m_configHome.path().toUtf8());
+        qputenv("TZ", QByteArrayLiteral("CET-1CEST,M3.5.0,M10.5.0/3"));
+#ifdef Q_OS_UNIX
+        tzset();
+#endif
         QCoreApplication::setOrganizationName(QStringLiteral("MatrixClientTests"));
         QCoreApplication::setApplicationName(QStringLiteral("scheduled-send-test"));
     }
@@ -1539,52 +1556,46 @@ private Q_SLOTS:
 
     void nextOccurrenceKeepsTheZonesWallClockAcrossDST()
     {
-        const QTimeZone zone("Europe/Vilnius");
-        QVERIFY(zone.isValid());
-        const QDateTime base(QDate(2026, 3, 28), QTime(9, 30), zone);
-        const qint64 baseMs = base.toMSecsSinceEpoch();
-        const QDateTime daily = QDateTime::fromMSecsSinceEpoch(
-            ScheduledSendController::nextOccurrence(
-                baseMs, QStringLiteral("daily"), baseMs + 1000,
-                QStringLiteral("Europe/Vilnius")),
-            zone);
+        const qint64 baseMs = QDateTime(QDate(2026, 3, 28), QTime(9, 30))
+                                  .toMSecsSinceEpoch();
+        const QDateTime base =
+            QDateTime::fromMSecsSinceEpoch(baseMs);
+        const qint64 dailyMs = ScheduledSendController::nextOccurrence(
+            baseMs, QStringLiteral("daily"), baseMs + 1000, QString(),
+            base.offsetFromUtc());
+        const QDateTime daily = QDateTime::fromMSecsSinceEpoch(dailyMs);
         QCOMPARE(daily.date(), QDate(2026, 3, 29));
         QCOMPARE(daily.time(), QTime(9, 30));
-        QVERIFY(zone.offsetFromUtc(base) != zone.offsetFromUtc(daily));
+        QCOMPARE(daily.offsetFromUtc(), base.offsetFromUtc() + 3600);
 
-        const QDateTime weekly = QDateTime::fromMSecsSinceEpoch(
-            ScheduledSendController::nextOccurrence(
-                baseMs, QStringLiteral("weekly"), baseMs + 1000,
-                QStringLiteral("Europe/Vilnius")),
-            zone);
+        const qint64 weeklyMs = ScheduledSendController::nextOccurrence(
+            baseMs, QStringLiteral("weekly"), baseMs + 1000, QString(),
+            base.offsetFromUtc());
+        const QDateTime weekly = QDateTime::fromMSecsSinceEpoch(weeklyMs);
         QCOMPARE(weekly.date(), QDate(2026, 4, 4));
         QCOMPARE(weekly.time(), QTime(9, 30));
 
         const qint64 threeDaysLater = base.addDays(3).toMSecsSinceEpoch();
-        const QDateTime caughtUp = QDateTime::fromMSecsSinceEpoch(
-            ScheduledSendController::nextOccurrence(
-                baseMs, QStringLiteral("daily"), threeDaysLater,
-                QStringLiteral("Europe/Vilnius")),
-            zone);
+        const qint64 caughtUpMs = ScheduledSendController::nextOccurrence(
+            baseMs, QStringLiteral("daily"), threeDaysLater, QString(),
+            base.offsetFromUtc());
+        const QDateTime caughtUp = QDateTime::fromMSecsSinceEpoch(caughtUpMs);
         QCOMPARE(caughtUp.date(), QDate(2026, 4, 1));
         QCOMPARE(caughtUp.time(), QTime(9, 30));
     }
 
     void recurrenceFollowsTheEntriesZoneNotTheHost()
     {
-        const QTimeZone zone(QStringLiteral("America/New_York"));
-        QVERIFY(zone.isValid());
-        const QDateTime base(QDate(2026, 3, 7), QTime(9, 30), zone);
+        const QString zoneId = QStringLiteral("UTC+09:00");
+        const int offset = 9 * 3600;
+        const QDateTime at(QDate(2026, 7, 1), QTime(9, 0));
         const qint64 next = ScheduledSendController::nextOccurrence(
-            base.toMSecsSinceEpoch(), QStringLiteral("daily"),
-            base.toMSecsSinceEpoch() + 1000,
-            QStringLiteral("America/New_York"));
-        const QDateTime occurrence =
-            QDateTime::fromMSecsSinceEpoch(next, zone);
-        QCOMPARE(occurrence.date(), QDate(2026, 3, 8));
-        QCOMPARE(occurrence.time(), QTime(9, 30));
-        QVERIFY(zone.offsetFromUtc(base)
-                != zone.offsetFromUtc(occurrence));
+            at.toMSecsSinceEpoch(), QStringLiteral("daily"),
+            at.toMSecsSinceEpoch() + 1000, zoneId, offset);
+        const QDateTime occurrence = inZone(next, zoneId, offset);
+        QCOMPARE(occurrence.date(), QDate(2026, 7, 2));
+        QCOMPARE(occurrence.time(), QTime(9, 0));
+        QCOMPARE(occurrence.offsetFromUtc(), offset);
     }
 
     void aRepeatingEntryCarriesItsZoneThroughAcceptance()
@@ -1592,28 +1603,31 @@ private Q_SLOTS:
         Harness h;
         QVariantMap m = message(kPlain, QStringLiteral("zoned note"));
         m.insert(QStringLiteral("repeat"), QStringLiteral("daily"));
-        m.insert(QStringLiteral("timeZone"), QStringLiteral("Europe/Vilnius"));
+        m.insert(QStringLiteral("timeZone"), QStringLiteral("UTC+09:00"));
         const qint64 at = nowMs() + 60;
         const QString id = h.scheduler.schedule(m, at);
         QVERIFY(!id.isEmpty());
         QCOMPARE(h.entry(id).value(QStringLiteral("timeZone")).toString(),
-                 QStringLiteral("Europe/Vilnius"));
+                 QStringLiteral("UTC+09:00"));
         QTRY_COMPARE_WITH_TIMEOUT(h.client.roomSends.size(), 1, 3000);
         h.answerRoomSend(true);
 
         const QVariantMap e = h.entry(id);
         QCOMPARE(e.value(QStringLiteral("timeZone")).toString(),
-                 QStringLiteral("Europe/Vilnius"));
+                 QStringLiteral("UTC+09:00"));
+        QCOMPARE(e.value(QStringLiteral("utcOffsetSeconds")).toInt(), 9 * 3600);
         QCOMPARE(e.value(QStringLiteral("repeat")).toString(),
                  QStringLiteral("daily"));
-        const QTimeZone zone(QStringLiteral("Europe/Vilnius"));
         const qint64 next = e.value(QStringLiteral("sendAtMs")).toLongLong();
         QVERIFY(next > at);
-        QCOMPARE(QDateTime::fromMSecsSinceEpoch(next, zone).time(),
-                 QDateTime::fromMSecsSinceEpoch(at, zone).time());
+        QCOMPARE(inZone(next, QStringLiteral("UTC+09:00"), 9 * 3600).time(),
+                 inZone(at, QStringLiteral("UTC+09:00"), 9 * 3600).time());
         QCOMPARE(h.settings.scheduledSends().first().toMap()
                      .value(QStringLiteral("timeZone")).toString(),
-                 QStringLiteral("Europe/Vilnius"));
+                 QStringLiteral("UTC+09:00"));
+        QCOMPARE(h.settings.scheduledSends().first().toMap()
+                     .value(QStringLiteral("utcOffsetSeconds")).toInt(),
+                 9 * 3600);
     }
 
 };

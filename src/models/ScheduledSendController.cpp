@@ -5,6 +5,7 @@
 #include "models/MentionTokenizer.h"
 
 #include <QDateTime>
+#include <QRegularExpression>
 #include <QTimeZone>
 #include <QUuid>
 
@@ -15,6 +16,22 @@ constexpr qint64 kMaxTimerMs = 24LL * 60 * 60 * 1000;
 
 // The body keeps the composer's matrix.to links, so its mentions are exactly
 // the links still in it; "@room" is plain text and survives only while typed.
+int offsetForZoneId(const QString &timeZone, qint64 atMs)
+{
+    const QTimeZone zone(timeZone.toUtf8());
+    if (zone.isValid())
+        return zone.offsetFromUtc(QDateTime::fromMSecsSinceEpoch(atMs, zone));
+    static const QRegularExpression fixed(
+        QStringLiteral("^UTC([+-])(\\d{2}):(\\d{2})$"));
+    const QRegularExpressionMatch match = fixed.match(timeZone);
+    if (match.hasMatch()) {
+        const int sign = match.captured(1) == QLatin1String("-") ? -1 : 1;
+        return sign * (match.captured(2).toInt() * 3600
+                       + match.captured(3).toInt() * 60);
+    }
+    return QDateTime::fromMSecsSinceEpoch(atMs).offsetFromUtc();
+}
+
 QStringList mentionsIn(const QString &body, const QStringList &previous)
 {
     QStringList ids;
@@ -330,21 +347,27 @@ qint64 ScheduledSendController::nextOccurrenceFor(qint64 sendAtMs,
                                                   const QString &timeZone) const
 {
     return nextOccurrence(sendAtMs, repeat,
-                          QDateTime::currentMSecsSinceEpoch(), timeZone);
+                          QDateTime::currentMSecsSinceEpoch(), timeZone,
+                          offsetForZoneId(timeZone, sendAtMs));
 }
 
 qint64 ScheduledSendController::nextOccurrence(qint64 sendAtMs,
                                                const QString &repeat,
                                                qint64 nowMs,
-                                               const QString &timeZone)
+                                               const QString &timeZone,
+                                               int utcOffsetSeconds)
 {
     if (repeat != QLatin1String("daily")
         && repeat != QLatin1String("weekly"))
         return sendAtMs;
     QTimeZone zone(timeZone.toUtf8());
-    if (!zone.isValid())
-        zone = QTimeZone::systemTimeZone();
-    QDateTime at = QDateTime::fromMSecsSinceEpoch(sendAtMs, zone);
+    const bool local = timeZone.isEmpty()
+        || timeZone == QString::fromUtf8(QTimeZone::systemTimeZoneId());
+    if (!zone.isValid() && !local)
+        zone = QTimeZone::fromSecondsAheadOfUtc(utcOffsetSeconds);
+    QDateTime at = zone.isValid()
+        ? QDateTime::fromMSecsSinceEpoch(sendAtMs, zone)
+        : QDateTime::fromMSecsSinceEpoch(sendAtMs);
     const int days = repeat == QLatin1String("weekly") ? 7 : 1;
     do {
         at = at.addDays(days);
@@ -359,7 +382,7 @@ bool ScheduledSendController::advanceRepeat(Entry &e)
         return false;
     e.sendAtMs = nextOccurrence(e.sendAtMs, e.repeat,
                                 QDateTime::currentMSecsSinceEpoch(),
-                                e.timeZone);
+                                e.timeZone, e.utcOffsetSeconds);
     e.status = QStringLiteral("pending");
     e.error.clear();
     e.txnId = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -384,6 +407,7 @@ QVariantMap ScheduledSendController::toMap(const Entry &e) const
         { QStringLiteral("mode"), e.mode },
         { QStringLiteral("repeat"), e.repeat },
         { QStringLiteral("timeZone"), e.timeZone },
+        { QStringLiteral("utcOffsetSeconds"), e.utcOffsetSeconds },
         { QStringLiteral("status"), e.status },
         { QStringLiteral("busy"), busy(e) },
         { QStringLiteral("error"), e.error },
@@ -465,6 +489,7 @@ void ScheduledSendController::persist()
         m.insert(QStringLiteral("transientFailures"), e.transientFailures);
         m.insert(QStringLiteral("repeat"), e.repeat);
         m.insert(QStringLiteral("timeZone"), e.timeZone);
+        m.insert(QStringLiteral("utcOffsetSeconds"), e.utcOffsetSeconds);
         if (!e.content.isEmpty())
             m.insert(QStringLiteral("content"), e.content);
         rows.append(m);
@@ -502,8 +527,12 @@ void ScheduledSendController::load()
         e.transientFailures = m.value(QStringLiteral("transientFailures")).toInt();
         e.repeat = m.value(QStringLiteral("repeat")).toString();
         e.timeZone = m.value(QStringLiteral("timeZone")).toString();
-        if (e.timeZone.isEmpty() || !QTimeZone(e.timeZone.toUtf8()).isValid())
+        e.utcOffsetSeconds = m.value(QStringLiteral("utcOffsetSeconds")).toInt();
+        if (e.timeZone.isEmpty())
             e.timeZone = QString::fromUtf8(QTimeZone::systemTimeZoneId());
+        if (!m.contains(QStringLiteral("utcOffsetSeconds")))
+            e.utcOffsetSeconds =
+                QDateTime::fromMSecsSinceEpoch(e.sendAtMs).offsetFromUtc();
         if (e.repeat != QLatin1String("daily")
             && e.repeat != QLatin1String("weekly"))
             e.repeat.clear();
@@ -579,8 +608,9 @@ QString ScheduledSendController::schedule(const QVariantMap &message,
     if (repeat != QLatin1String("daily") && repeat != QLatin1String("weekly"))
         repeat.clear();
     QString timeZone = message.value(QStringLiteral("timeZone")).toString();
-    if (timeZone.isEmpty() || !QTimeZone(timeZone.toUtf8()).isValid())
+    if (timeZone.isEmpty())
         timeZone = QString::fromUtf8(QTimeZone::systemTimeZoneId());
+    const int utcOffsetSeconds = offsetForZoneId(timeZone, sendAtMs);
     // A repeating attachment would re-send the same file on every occurrence;
     // only text has a reviewable repeated schedule.
     if (!repeat.isEmpty() && !media.isEmpty())
@@ -606,6 +636,7 @@ QString ScheduledSendController::schedule(const QVariantMap &message,
         e.body = m.value(QStringLiteral("caption")).toString();
         e.repeat = repeat;
         e.timeZone = timeZone;
+        e.utcOffsetSeconds = utcOffsetSeconds;
         if (!repeat.isEmpty()) {
             e.mode = QStringLiteral("local");
             e.isVolatile = roomIsEncrypted(roomId);
@@ -628,6 +659,7 @@ QString ScheduledSendController::schedule(const QVariantMap &message,
         e.mentionIds = message.value(QStringLiteral("mentionIds")).toStringList();
         e.repeat = repeat;
         e.timeZone = timeZone;
+        e.utcOffsetSeconds = utcOffsetSeconds;
         if (!repeat.isEmpty()) {
             // The server holds one delayed event with no handle after delivery,
             // so it cannot carry the next occurrence.

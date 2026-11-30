@@ -107,7 +107,7 @@ Dialog {
         return -1
     }
     readonly property bool customInvalid: root.choice === "custom" && root.sendAtMs() < 0
-    readonly property qint64 repeatNextMs: {
+    readonly property double repeatNextMs: {
         if (!scheduler || root.repeatChoice === "none" || root.sendAtMs() < 0)
             return -1
         return scheduler.nextOccurrenceFor(root.sendAtMs(), root.repeatChoice,

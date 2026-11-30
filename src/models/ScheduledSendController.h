@@ -83,7 +83,8 @@ public:
     // Next wall-clock occurrence at or after nowMs. addDays keeps the local
     // time across a DST change; missed occurrences are skipped, never replayed.
     static qint64 nextOccurrence(qint64 sendAtMs, const QString &repeat,
-                                 qint64 nowMs, const QString &timeZone);
+                                 qint64 nowMs, const QString &timeZone,
+                                 int utcOffsetSeconds);
     Q_INVOKABLE QString localTimeZone() const;
     Q_INVOKABLE qint64 nextOccurrenceFor(qint64 sendAtMs,
                                          const QString &repeat,
@@ -119,6 +120,7 @@ private:
         bool resubmitAfterCancel = false;
         QString repeat;
         QString timeZone;
+        int utcOffsetSeconds = 0;
         qint64 nextSendAtMs = -1;
         bool hasNextText = false;
         QString nextBody;
