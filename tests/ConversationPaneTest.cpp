@@ -114,6 +114,20 @@ private Q_SLOTS:
         QCOMPARE(app.openRoomPermissions()->roomId(), kRoomA);
     }
 
+    void backendLogoutClearsThePaneRoom()
+    {
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        auto *mock = app.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        app.setCurrentRoomId(kRoomA);
+        QCOMPARE(app.currentRoomId(), kRoomA);
+        QCOMPARE(app.primaryPane()->roomId(), kRoomA);
+
+        mock->logout();
+        QCOMPARE(app.currentRoomId(), QString());
+        QCOMPARE(app.primaryPane()->roomId(), QString());
+    }
+
     void roomSwitchCallOrderIsUnchanged()
     {
         AppController app(AppController::MockBackend, false, inMemoryKeyring());

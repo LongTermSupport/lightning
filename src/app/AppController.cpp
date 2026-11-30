@@ -7044,6 +7044,7 @@ void AppController::onLoggedOut()
     m_playback->forgetResumePositions();
     m_stagedImages.clear();
     m_imageCrop.clearSession();
+    primaryPane()->setTarget(QString(), {}, false);
     Q_EMIT currentRoomIdChanged();
     if (m_accountSwitching) {
         m_pendingRemovalUserId.clear();
