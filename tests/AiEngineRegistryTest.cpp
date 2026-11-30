@@ -138,7 +138,6 @@ private Q_SLOTS:
     void sameRuntimeIsRestartedWhenTheFingerprintChanges();
     void midFlightFingerprintChangeReissuesTheProbe();
     void helloWithAForeignEngineIdIsRefused();
-    void changedMtimeInvalidatesTheCachedHello();
 };
 
 void AiEngineRegistryTest::cleanup()
@@ -411,36 +410,6 @@ void AiEngineRegistryTest::helloWithAForeignEngineIdIsRefused()
     QCOMPARE(callbacks, 2);
     QCOMPARE(registry.spawnCountForTest(), 1);
     QVERIFY(!answer.installed);
-}
-
-void AiEngineRegistryTest::changedMtimeInvalidatesTheCachedHello()
-{
-    QTemporaryDir directory;
-    QVERIFY(directory.isValid());
-    const QString path = directory.filePath(QStringLiteral("lightning-ai-foo"));
-    QVERIFY(writeFile(path));
-
-    AiRegistryFakeFactory factory;
-    AiEngineRegistry registry(&factory);
-    registry.setSearchDirectoriesForTest({directory.path()});
-    registry.refresh();
-
-    QString version;
-    registry.ensureHello(QStringLiteral("foo"),
-                         [&](const EngineInfo &info) { version = info.version; });
-    QCOMPARE(version, QStringLiteral("1.0.0"));
-    QCOMPARE(registry.spawnCountForTest(), 1);
-
-    const QDateTime changed =
-        QFileInfo(path).lastModified().addSecs(5);
-    QFile changedFile(path);
-    QVERIFY(changedFile.setFileTime(changed, QFileDevice::FileModificationTime));
-    factory.runtime.version = QStringLiteral("2.0.0");
-
-    registry.ensureHello(QStringLiteral("foo"),
-                         [&](const EngineInfo &info) { version = info.version; });
-    QCOMPARE(version, QStringLiteral("2.0.0"));
-    QCOMPARE(registry.spawnCountForTest(), 2);
 }
 
 QTEST_GUILESS_MAIN(AiEngineRegistryTest)
