@@ -107,6 +107,8 @@ mod missingtrace;
 mod cachelayout;
 mod storelocking;
 mod sendrecovery;
+#[cfg_attr(not(test), allow(dead_code))]
+mod secretenvelope;
 mod sessiontokens;
 mod namecolor;
 mod widgets;

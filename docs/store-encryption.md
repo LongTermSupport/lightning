@@ -16,9 +16,10 @@ a claim that any of it is implemented.
   `libsqlite3-sys 0.35.0` (checksum
   `133c182a6a2c87864fe97778797e46c7e999672690dc9fa3ee8e241aa4a9c13f`),
   `bundled-sqlite`; the amalgamation is linked statically and includes FTS5.
-- SQLCipher and age are **not** dependencies at this SHA. `rust/patched/`
-  contains matrix-sdk only; `rust/Cargo.lock` has no `age` entry. Their
-  releases, hashes, licences and providers are gates, not facts.
+- SQLCipher and age are **not** dependencies at the baseline SHA. `rust/patched/`
+  contains matrix-sdk only. PJ-EHM-12 pins `age 0.12.1` (section 11); SQLCipher
+  still has no entry. Their releases, hashes, licences and providers are gates,
+  not facts.
 - Store inventory source: the `rel-1`…`rel-4` ownership inventory as of
   `c48e2a3449d436d45fe7e741875bf0fd612ccbea` (`oc/rel-4`), which is not on the
   baseline. The rows below are the inventory those cards publish as
@@ -587,7 +588,7 @@ assumed from another platform's result.
 | Search A/B resource measurement against the section 6 thresholds | PJ-EHM-18 | NOT STARTED | enabling SQLCipher search |
 | Preservation prerequisite: rel-2/rel-3 (or an equivalent account-scoped mode) must stop destructive legacy/key-mismatch/layout cleanup before preflight | rel-2, rel-3, migration cards | BASELINE BEHAVIOUR IS DESTRUCTIVE; not in force at `83f82652` | every existing-store migration card |
 | Upstream-compatible connection hook in the pinned SDK SQLite crate, with Opus-approved patch/licence/provenance and negative tests | PJ-EHM-09 | NOT STARTED / UNRESOLVED | every existing-store migration card |
-| `age` release pin, source/lock hashes, licence and KDF bounds for the passphrase vault | PJ-EHM-12 | NOT PINNED; no `age` in `rust/Cargo.lock` | keyringless protected path |
+| `age` release pin, source/lock hashes, licence and KDF bounds for the passphrase vault | PJ-EHM-12 | PINNED: `age 0.12.1`, see section 11; envelope module and tests landed | keyringless protected path (the pin itself does not unlock anything until the dependent cards wire it up) |
 | Keyring and keyringless existing-account migration on packaged builds | PJ-EHM-25 | NOT RUN | any live support claim |
 | Typed key custody (`StoreKeyKind`, six resolution states, confirmed write/read-back) | PJ-EHM-02 | NOT STARTED | fresh protected stores, vault keys |
 | Protection marker and open-plan state machine | PJ-EHM-03 | NOT STARTED | every computed state and refusal path |
@@ -598,3 +599,121 @@ assumed from another platform's result.
 A failing or unproven gate leaves the existing account usable and the affected
 platform/capability blocked. It is never reported as solved, and it never turns
 into a forced re-login or a destructive fallback.
+
+## 11. Secret envelope codec (PJ-EHM-12)
+
+This is the reviewed dependency and interface decision the vault and archive
+cards build on. Nothing in this section claims a working vault, archive or UI.
+
+### 11.1 Pinned implementation
+
+| Field | Value |
+|---|---|
+| Crate | `age` (the age-encryption.org library, not the CLI) |
+| Version | `=0.12.1` (exact; the only version accepted by `rust/Cargo.toml`) |
+| Source | crates.io `.crate` `https://static.crates.io/crates/age/age-0.12.1.crate` |
+| Archive SHA-256 | `fd290633c2482479f70f6d1d96ae0e9f52c6a26cd5859edd47ee1fe33fc89f26` |
+| Licence | `MIT OR Apache-2.0` |
+| MSRV | 1.74; the repository builds with a newer toolchain |
+| Features enabled | none (`default-features = false`, no features requested) |
+| Excluded by that choice | `ssh`, `plugin`, `armor`, `async`, `cli-common`, `unstable`; no shell-out, plugin process or SSH key helper is reachable |
+| Linkage | pure Rust, static Rust standard library; no new C/C++ or system library, no `pkg-config`, no build script that downloads |
+| Stability | the crate documents itself as pre-1.0 beta; it is pinned exactly and its wire format is the stable age v1 C2SP specification, not the crate API |
+
+`cargo-sources.json` is regenerated from `rust/Cargo.lock` with the pinned
+generator, so every transitive crate the Flathub build vendors carries its
+crates.io SHA-256 there. There are 53 new registry crates (584 total packages
+in `rust/Cargo.lock`, 581 registry entries in `cargo-sources.json`); the
+transitive set is the one resolved by the age 0.12.1 release, preferring
+versions already in Lightning's lock and otherwise the versions in that
+release's own `Cargo.lock` (the only exceptions are the newer stable `kem` /
+`hybrid-array` / `crypto-common` 0.2 family that the MSRV-compatible resolver
+selects under `ml-kem 0.2.3`). No crate in the new set is a git dependency,
+a path dependency outside the repository or a vendor blob.
+
+The reviewed read anchors are `https://docs.rs/age/0.12.1/age/` and
+`age::scrypt::Identity`; `Decryptor`, `Encryptor`, `scrypt::Recipient` and
+`scrypt::Identity` are used as published. Lightning does not implement a KDF,
+AEAD, nonce, chunk framing or password hash.
+
+### 11.2 Application binding (inside the ciphertext)
+
+The plaintext of every envelope starts with one ASCII line:
+
+```
+lightning-secret-envelope/1 <purpose> <account-record-id>\n
+```
+
+`purpose` is `vault` or `archive`; the version is the `1`; the account record
+identifier is 1-128 characters from `[A-Za-z0-9._:@-]`. The rest of the
+plaintext is the caller's document. The age wire format is untouched: no
+custom header stanza, no extra recipient and no format extension. A vault
+document opened with the archive binding (or another account's binding, or
+another envelope version) is refused after decryption of the binding line and
+before any payload is written.
+
+This is a binding check, not an authenticator: age's authenticated stream is
+what detects modification, and the binding only decides whether that
+authenticated document belongs to the caller. It keeps the vault and archive
+passphrases and documents separate even though both use one codec.
+
+### 11.3 Bounds and failure classification
+
+| Bound | Value | Enforcement |
+|---|---|---|
+| Maximum accepted scrypt work factor | `log_n = 18` (256 MiB scratch at `r = 8`) | `scrypt::Identity::set_max_work_factor` rejects a higher stanza **before** running scrypt; the error is `ExcessiveWork` |
+| Work factor written | `log_n = 17` (128 MiB) | fixed `scrypt::Recipient::set_work_factor`, always within the accepted ceiling; re-benchmark on the declared minimum machine before changing it |
+| Header size | 16 KiB | Lightning reads newline-delimited header lines under a `take` limit before handing the header to `age`; larger input is `HeaderTooLarge` |
+| Binding line | 200 bytes | read byte-wise under the same limit; longer or malformed input is `MalformedBinding` |
+| Payload | streamed | no plaintext or ciphertext body is buffered by the codec; callers enforce the 4 MiB vault / archive caps |
+
+Typed errors distinguish `NotAnAgeFile`, `NotPassphraseEncrypted`,
+`WrongPassphrase`, `ExcessiveWork`, `Tampered`, `Truncated`,
+`HeaderTooLarge`, `MalformedBinding`, `UnsupportedVersion`, `BindingMismatch`,
+`Io` and `Encrypt`. The passphrase is a `secrecy::SecretString` owned by the
+age recipient/identity and zeroized on drop. Reading to end requires the
+final authenticated age chunk; a missing final chunk is `Truncated`, never a
+short success.
+
+### 11.4 Rejected alternatives
+
+| Alternative | Why rejected |
+|---|---|
+| Shelling out to the `age`/`rage` CLI | command discovery, passphrase-on-terminal handling and a second process boundary; the library is the same maintained implementation without them |
+| `age` SSH, plugin, armor, async or CLI features | not needed for a binary passphrase file, and each widens the attack surface (key helpers, plugin processes, shell lookup) |
+| The `rage` crate or `rage`'s format layer | a CLI application crate, not the library interface this repository needs |
+| OpenSSL/`gpg`/`libsodium` plus a hand-written envelope | custom KDF/AEAD/nonce policy is forbidden by the specification and CLAUDE.md section 6 |
+| Reusing `PortableSecretStore` or the keyring `secrets.dat` | those are adjacent-key stores with no user-passphrase barrier; the vault needs the passphrase to be the only unlock |
+| Shipping an unpinned `age = "0.12"` | a transitive or patch release could change the reviewed bytes without a lock review |
+
+### 11.5 Verification
+
+`rust/src/secretenvelope.rs` carries the module tests (registered by Cargo,
+run by the Rust test job with the `secretenvelope` filter):
+
+| Case | Expected |
+|---|---|
+| library round trip | payload returned unchanged |
+| wrong passphrase | `WrongPassphrase` |
+| flipped ciphertext bit | `Tampered` |
+| truncated final byte | `Truncated` |
+| work factor rewritten from 17 to 19 | `ExcessiveWork`, before scrypt runs |
+| vault binding used for an archive (or another account) | `BindingMismatch` |
+| separate vault/archive passphrases | neither decrypts with the other's passphrase |
+| header above 16 KiB | `HeaderTooLarge` |
+| non-age input | `NotAnAgeFile` |
+| fixture from the official Go implementation | decrypts to the committed payload |
+
+The interoperability fixture `rust/src/testdata/age-v1.3.2-scrypt.age` was
+produced by the official independent implementation **`age v1.3.2`**
+(`age-v1.3.2-linux-amd64.tar.gz`, SHA-256
+`cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10`,
+GitHub release asset). Fixture SHA-256 is
+`a207677eff254408b8c3f6deefbf96a0ceba2be6fd3aa070dba8c9c1e9638aa4`; it uses
+scrypt `log_n = 18`, the test passphrase, and the vault/account binding above.
+The Rust `age` library produces and consumes the same age v1 format, so one
+fixture proves the cross-implementation contract without a second codec.
+
+All of the above is unit-level codec evidence. A live vault unlock, passphrase
+change, archive write/read, GUI and packaged-platform behaviour remain NOT RUN
+until the dependent cards deliver them.
