@@ -573,6 +573,13 @@ private slots:
                      c.name);
             QVERIFY2(engine.recvCryptorFor(ring)->hasKey(c.index), c.name);
 
+            // The production overload carries no protocol; Rust's gate is
+            // what lets a stable 33/64-byte key reach its union bound.
+            const QString prodRing = ring + QStringLiteral("/prod");
+            engine.setInboundKey(prodRing, c.index, raw);
+            QVERIFY2(engine.recvCryptorFor(prodRing)->hasKey(c.index),
+                     c.name);
+
             CallFrameCryptor sender;
             QVERIFY(sender.setKeyForProtocol(c.index, raw, protocol));
             sender.setCurrentKeyIndex(c.index);
@@ -582,6 +589,9 @@ private slots:
                 payload, CallFrameCryptor::FrameKind::Audio, 9,
                 1000 + c.index);
             QCOMPARE(engine.recvCryptorFor(ring)->decryptFrame(
+                         wire, CallFrameCryptor::FrameKind::Audio),
+                     payload);
+            QCOMPARE(engine.recvCryptorFor(prodRing)->decryptFrame(
                          wire, CallFrameCryptor::FrameKind::Audio),
                      payload);
         }
