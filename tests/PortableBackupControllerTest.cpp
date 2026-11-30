@@ -639,6 +639,84 @@ private Q_SLOTS:
         QCOMPARE(settings.textScale(), 100);
     }
 
+    void detachedImportSurvivesCancelAndClearUntilTheTerminal_data()
+    {
+        QTest::addColumn<QString>("detach");
+        QTest::newRow("explicit cancel") << QStringLiteral("cancel");
+        QTest::newRow("timeout") << QStringLiteral("timeout");
+    }
+
+    void detachedImportSurvivesCancelAndClearUntilTheTerminal()
+    {
+        QFETCH(QString, detach);
+        QSettings().clear();
+        SettingsManager settings;
+        settings.setTextScale(100);
+        FakeImporter importer;
+        PortableBackupController controller;
+        prepareController(&controller, &importer, &settings);
+        controller.setImportTimeoutMs(20);
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QByteArray bundle = recoveryBundle(
+            QByteArrayLiteral("encrypted-room-keys"),
+            settingsDocument({ { QStringLiteral("textScale"), 125 } }));
+        const QString first = writeFile(dir.path(), QStringLiteral("first.zip"), bundle);
+        const QString second = writeFile(dir.path(), QStringLiteral("second.zip"), bundle);
+        QVERIFY(controller.preview(QUrl::fromLocalFile(first)));
+        QVERIFY(controller.confirm(QStringLiteral("pass"), true, true));
+        QCOMPARE(importer.calls, 1);
+        const quint64 acceptedOp = importer.lastOp;
+
+        if (detach == QLatin1String("cancel")) {
+            controller.cancel();
+            QCOMPARE(controller.state(), QStringLiteral("canceled"));
+        } else {
+            QTRY_COMPARE(controller.state(), QStringLiteral("timed_out"));
+        }
+        QCOMPARE(controller.keyState(), QStringLiteral("indeterminate"));
+        QCOMPARE(controller.settingsState(), QStringLiteral("skipped"));
+        QVERIFY(controller.previewReady());
+        const QString heldState = controller.state();
+
+        controller.clear();
+        controller.cancel();
+        controller.clear();
+        QCOMPARE(controller.state(), heldState);
+        QCOMPARE(controller.keyState(), QStringLiteral("indeterminate"));
+        QCOMPARE(controller.settingsState(), QStringLiteral("skipped"));
+        QCOMPARE(controller.accountId(), QStringLiteral("@alice:example.org"));
+        QVERIFY(controller.previewReady());
+
+        QVERIFY(!controller.preview(QUrl::fromLocalFile(second)));
+        QVERIFY(!controller.confirm(QStringLiteral("pass"), true, true));
+        QCOMPARE(importer.calls, 1);
+        QCOMPARE(importer.lastOp, acceptedOp);
+        QCOMPARE(settings.textScale(), 100);
+
+        importer.emitFinishedFor(acceptedOp, 2, 2, 1,
+                                 { QStringLiteral("!room:example.org") });
+        QCOMPARE(controller.keyState(), QStringLiteral("success"));
+        QCOMPARE(controller.state(), heldState);
+        QCOMPARE(controller.keyImported(), 2);
+        QCOMPARE(controller.keyTotal(), 2);
+        QCOMPARE(controller.keyAffectedRooms(), 1);
+        QCOMPARE(controller.settingsState(), QStringLiteral("skipped"));
+        QCOMPARE(settings.textScale(), 100);
+        QCOMPARE(importer.calls, 1);
+
+        importer.emitFinishedFor(acceptedOp, 9, 9, 3,
+                                 { QStringLiteral("!other:example.org") });
+        QCOMPARE(controller.keyImported(), 2);
+        QCOMPARE(controller.keyAffectedRooms(), 1);
+
+        controller.clear();
+        QCOMPARE(controller.state(), QStringLiteral("idle"));
+        QCOMPARE(controller.keyState(), QStringLiteral("none"));
+        QVERIFY(!controller.previewReady());
+    }
+
     void keyOnlySuccessLeavesSettingsUntouched()
     {
         QSettings().clear();

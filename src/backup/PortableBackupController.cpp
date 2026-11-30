@@ -327,7 +327,9 @@ bool PortableBackupController::confirm(const QString &passphrase, bool importKey
 
 void PortableBackupController::cancel()
 {
-    if (m_keyState == QLatin1String("importing") && !m_keySettled) {
+    if (!m_keySettled) {
+        if (m_keyState != QLatin1String("importing"))
+            return;
         m_timeout.stop();
         m_keyDetached = true;
         m_keyState = QStringLiteral("indeterminate");
@@ -345,7 +347,7 @@ void PortableBackupController::cancel()
 
 void PortableBackupController::clear()
 {
-    if (m_keyState == QLatin1String("importing") && !m_keySettled) {
+    if (!m_keySettled) {
         cancel();
         return;
     }
