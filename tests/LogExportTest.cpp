@@ -25,7 +25,9 @@
 #include "app/AsyncLogSink.h"
 #include "app/LogExport.h"
 #include "app/LogExportController.h"
+#include "backup/BackupManifest.h"
 #include "crypto/E2eeDiagnostics.h"
+#include "settings/SettingsPortable.h"
 
 namespace lx = lightning::logexport;
 using lightning::logging::AsyncLogSink;
@@ -1129,30 +1131,67 @@ private Q_SLOTS:
     void recoveryBundleWriterOutputStillParses()
     {
         const lx::ZipLimits limits = recoveryBundleLimits();
-        const QByteArray manifest = QByteArrayLiteral("{\"format\":\"lightning-recovery-bundle\"}");
         const QByteArray roomKeys = QByteArray(1024, 'k');
-        const QByteArray settings = QByteArrayLiteral("{\"format\":\"lightning-settings\"}");
+
+        settingsport::Document doc;
+        doc.settings.insert(QStringLiteral("textScale"), 120);
+        doc.app = QStringLiteral("0.10.7");
+        const QByteArray settings =
+            settingsport::buildDocument(doc, QStringLiteral("2026-11-29T12:00:00Z"));
+
+        backup::Manifest manifest;
+        manifest.createdAt = QStringLiteral("2026-11-29T12:00:00Z");
+        manifest.appVersion = QStringLiteral("0.10.7");
+        manifest.scope = backup::Scope::AllRooms;
+        manifest.selectedRoomCount = 0;
+        manifest.omissions = {backup::Omission::MessageBodies, backup::Omission::Media};
+        backup::Entry keyEntry;
+        backup::Entry settingsEntry;
+        QString error;
+        QVERIFY2(backup::makeEntry(QString::fromLatin1(backup::kRoomKeysEntryName), roomKeys,
+                                   &keyEntry, &error), qPrintable(error));
+        QVERIFY2(backup::makeEntry(QString::fromLatin1(backup::kSettingsEntryName), settings,
+                                   &settingsEntry, &error), qPrintable(error));
+        manifest.entries = {keyEntry, settingsEntry};
+        const QByteArray manifestBytes = backup::buildManifest(manifest, &error);
+        QVERIFY2(!manifestBytes.isEmpty(), qPrintable(error));
+
+        const auto member = [](const QList<lx::ZipEntry> &entries, const QString &name) {
+            for (const lx::ZipEntry &entry : entries) {
+                if (entry.name == name)
+                    return entry.data;
+            }
+            return QByteArray();
+        };
         const QDateTime when(QDate(2026, 11, 29), QTime(12, 0), QTimeZone::UTC);
 
         lx::ZipReadStats stats;
         bool ok = false;
-        const auto three =
-            lx::readZip(lx::writeZip({{QStringLiteral("manifest.json"), manifest},
-                                      {QStringLiteral("room-keys.txt"), roomKeys},
-                                      {QStringLiteral("settings.json"), settings}}, when),
-                        limits, &stats, &ok);
+        const auto members = lx::readZip(
+            lx::writeZip({{QStringLiteral("manifest.json"), manifestBytes},
+                          {QStringLiteral("room-keys.txt"), roomKeys},
+                          {QStringLiteral("settings.json"), settings}}, when),
+            limits, &stats, &ok);
         QVERIFY(ok);
-        QCOMPARE(three.size(), 3);
+        QCOMPARE(members.size(), 3);
         QCOMPARE(stats.entries, 3);
-        QCOMPARE(three.at(1).data, roomKeys);
+        QCOMPARE(stats.inflatedBytes,
+                 qint64(manifestBytes.size() + roomKeys.size() + settings.size()));
 
-        ok = false;
-        const auto two =
-            lx::readZip(lx::writeZip({{QStringLiteral("manifest.json"), manifest},
-                                      {QStringLiteral("room-keys.txt"), roomKeys}}, when),
-                        limits, &stats, &ok);
-        QVERIFY(ok);
-        QCOMPARE(two.size(), 2);
+        const backup::ParseResult parsed =
+            backup::parseManifest(member(members, QStringLiteral("manifest.json")));
+        QVERIFY2(parsed.ok, qPrintable(parsed.error));
+        QCOMPARE(parsed.manifest.entries.size(), 2);
+        for (const backup::Entry &entry : parsed.manifest.entries) {
+            const QByteArray data = member(members, entry.name);
+            QVERIFY2(!data.isEmpty(), qPrintable(entry.name));
+            QVERIFY2(backup::entryMatches(entry, data, &error), qPrintable(error));
+        }
+
+        const backup::SettingsPreview preview =
+            backup::previewSettings(member(members, QStringLiteral("settings.json")), {});
+        QVERIFY2(preview.ok, qPrintable(preview.error));
+        QCOMPARE(preview.document.settings.value(QStringLiteral("textScale")).toInt(), 120);
 
         const QByteArray boundaryManifest(256 * 1024, 'm');
         const QByteArray boundarySettings(512 * 1024, 's');
