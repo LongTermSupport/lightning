@@ -49,6 +49,11 @@ Popup {
     readonly property string healthyConnectionText: qsTr("Connected")
     function activeMetaText() {
         var parts = []
+        if (app.workspaces && app.settings && app.settings.userId) {
+            var workspace = app.workspaces.displayNameFor(app.settings.userId)
+            if (workspace.length > 0)
+                parts.push(workspace)
+        }
         if (app.presence && app.presence.ownStatusText.length > 0)
             parts.push(app.presence.ownStatusText)
         var conn = app.connectionStatus || ""

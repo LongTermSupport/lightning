@@ -436,6 +436,15 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_cryptoHealth = std::make_unique<CryptoHealthModel>(this);
     m_backup       = std::make_unique<BackupController>(this);
     m_accountPrefs = std::make_unique<AccountPrefsController>(this);
+    m_privacyOverview = std::make_unique<PrivacyOverview>(this);
+    m_privacyOverview->setSettings(m_settings.get());
+    m_workspaces = std::make_unique<WorkspacePresets>(this);
+    m_trustOnboarding = std::make_unique<TrustOnboarding>(this);
+    m_trustOnboarding->setHealth(m_cryptoHealth.get());
+    m_trustOnboarding->setUserId(m_settings->userId());
+    connect(m_settings.get(), &SettingsManager::sessionChanged, this, [this] {
+        m_trustOnboarding->setUserId(m_settings->userId());
+    });
     m_scheduledSends = std::make_unique<ScheduledSendController>(this);
     m_widgets = std::make_unique<WidgetController>(this);
     m_activity = std::make_unique<ActivityModel>(this);
@@ -453,6 +462,9 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_musicActivity = std::make_unique<MusicActivity>(this);
     m_musicActivity->setPresence(m_presence.get());
     m_musicActivity->setSettings(m_settings.get());
+    m_activityPause = std::make_unique<ActivityPause>(this);
+    m_activityPause->setSettings(m_settings.get());
+    m_activityPause->setPresence(m_presence.get());
     m_scheduledSends->setSettings(m_settings.get());
     m_activity->setNotificationModeSource([this](const QString &id) {
         return m_settings ? m_settings->roomNotificationMode(id) : 0;
@@ -4072,6 +4084,10 @@ ThreadManager *AppController::threads() const { return m_threads.get(); }
 PresenceManager *AppController::presence() const { return m_presence.get(); }
 GameActivity *AppController::gameActivity() const { return m_gameActivity.get(); }
 MusicActivity *AppController::musicActivity() const { return m_musicActivity.get(); }
+ActivityPause *AppController::activityPause() const { return m_activityPause.get(); }
+PrivacyOverview *AppController::privacyOverview() const { return m_privacyOverview.get(); }
+TrustOnboarding *AppController::trustOnboarding() const { return m_trustOnboarding.get(); }
+WorkspacePresets *AppController::workspaces() const { return m_workspaces.get(); }
 CallController *AppController::calls() const { return m_calls.get(); }
 
 QString AppController::preferredCallLane(const QString &roomId) const

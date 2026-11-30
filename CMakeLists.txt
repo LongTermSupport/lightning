@@ -578,6 +578,8 @@ set(APP_SOURCES
     src/accounts/BackgroundDrainer.cpp
     src/accounts/SessionScheduler.h
     src/accounts/SessionScheduler.cpp
+    src/accounts/WorkspacePresets.h
+    src/accounts/WorkspacePresets.cpp
     src/accounts/RetirementLatches.h
     src/accounts/RetirementLatches.cpp
     src/accounts/HostRetirementPool.h
@@ -1001,6 +1003,8 @@ set(APP_SOURCES
     src/crypto/CryptoManager.cpp
     src/crypto/CryptoHealthModel.h
     src/crypto/CryptoHealthModel.cpp
+    src/crypto/TrustOnboarding.h
+    src/crypto/TrustOnboarding.cpp
     src/crypto/BackupController.h
     src/crypto/BackupController.cpp
     src/crypto/SignOutKeyRisk.h
@@ -1009,6 +1013,8 @@ set(APP_SOURCES
     src/privacy/AccountPrefs.cpp
     src/privacy/AccountPrefsController.h
     src/privacy/AccountPrefsController.cpp
+    src/privacy/PrivacyOverview.h
+    src/privacy/PrivacyOverview.cpp
     src/models/ScheduledSendController.h
     src/models/ScheduledSendController.cpp
     src/models/ActivityModel.h
@@ -1048,6 +1054,8 @@ set(APP_SOURCES
     src/models/ContextController.cpp
     src/presence/PresenceManager.h
     src/presence/PresenceManager.cpp
+    src/presence/ActivityPause.h
+    src/presence/ActivityPause.cpp
     src/presence/GameDetection.h
     src/presence/GameDetection.cpp
     src/presence/GameActivity.h
@@ -1632,7 +1640,7 @@ function(_lightning_configure_qml_module target _scope)
     endif()
     # qmltyperegistrar probes each QML_ELEMENT header as <HeaderName.h>, so
     # every directory holding a registered type must be on the include path.
-    target_include_directories(${target} ${_scope} src/app src/models src/threads src/crypto src/gif src/update src/calls src/theme src/stickers src/privacy src/i18n)
+    target_include_directories(${target} ${_scope} src/app src/models src/threads src/crypto src/gif src/update src/calls src/theme src/stickers src/privacy src/i18n src/accounts src/presence)
     # Build-only GIF key header (may be keyless); include path only, no values.
     target_include_directories(${target} ${_scope} "${LIGHTNING_GENERATED_DIR}")
 
@@ -5086,6 +5094,88 @@ if(BUILD_TESTING)
     add_test(NAME account-prefs COMMAND account-prefs-test)
     set_tests_properties(account-prefs PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # What leaves the device: the privacy overview's policy and an independent
+    # synthetic audit of the settings it claims to describe.
+    qt_add_executable(privacy-overview-test
+        tests/PrivacyOverviewTest.cpp
+        src/privacy/PrivacyOverview.h
+        src/privacy/PrivacyOverview.cpp
+        src/app/SettingsManager.h
+        src/app/SettingsManager.cpp
+        src/storage/AppDataPaths.cpp
+        src/storage/PortableMode.cpp
+    )
+    target_include_directories(privacy-overview-test PRIVATE src)
+    target_link_libraries(privacy-overview-test PRIVATE
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Test)
+    add_test(NAME privacy-overview COMMAND privacy-overview-test)
+    set_tests_properties(privacy-overview PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Guided trusted-device onboarding: health-derived claims, resumable steps,
+    # and never promoting a saved step to a verified session.
+    qt_add_executable(trust-onboarding-test
+        tests/TrustOnboardingTest.cpp
+        src/crypto/TrustOnboarding.h
+        src/crypto/TrustOnboarding.cpp
+        src/crypto/CryptoHealthModel.h
+        src/crypto/CryptoHealthModel.cpp
+        src/storage/AppDataPaths.cpp
+        src/storage/PortableMode.cpp
+    )
+    target_include_directories(trust-onboarding-test PRIVATE src)
+    target_link_libraries(trust-onboarding-test PRIVATE
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Test)
+    add_test(NAME trust-onboarding COMMAND trust-onboarding-test)
+
+    # Temporary activity-sharing pause: scoped settings changes, exact restore,
+    # restart expiry and no feature switched on by an expiry.
+    qt_add_executable(activity-pause-test
+        tests/ActivityPauseTest.cpp
+        src/presence/ActivityPause.h
+        src/presence/ActivityPause.cpp
+        src/presence/PresenceManager.h
+        src/presence/PresenceManager.cpp
+        src/presence/GameDetection.h
+        src/presence/GameDetection.cpp
+        src/matrix/MatrixClient.h
+        src/matrix/MatrixClient.cpp
+        src/matrix/MockMatrixClient.h
+        src/matrix/MockMatrixClient.cpp
+        src/matrix/MediaHelpers.h
+        src/matrix/MediaHelpers.cpp
+        src/app/SettingsManager.h
+        src/app/SettingsManager.cpp
+        src/storage/AppDataPaths.cpp
+        src/storage/PortableMode.cpp
+    )
+    target_include_directories(activity-pause-test PRIVATE src)
+    target_link_libraries(activity-pause-test PRIVATE
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Test)
+    add_test(NAME activity-pause COMMAND activity-pause-test)
+    set_tests_properties(activity-pause PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Work/personal workspace labels: per-account isolation, persistence and
+    # that a cue never touches session or draft keys.
+    qt_add_executable(workspace-presets-test
+        tests/WorkspacePresetsTest.cpp
+        src/accounts/WorkspacePresets.h
+        src/accounts/WorkspacePresets.cpp
+        src/crypto/TrustOnboarding.h
+        src/crypto/TrustOnboarding.cpp
+        src/crypto/CryptoHealthModel.h
+        src/crypto/CryptoHealthModel.cpp
+        src/app/SettingsManager.h
+        src/app/SettingsManager.cpp
+        src/storage/AppDataPaths.cpp
+        src/storage/PortableMode.cpp
+    )
+    target_include_directories(workspace-presets-test PRIVATE src)
+    target_link_libraries(workspace-presets-test PRIVATE
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Test)
+    add_test(NAME workspace-presets COMMAND workspace-presets-test)
 
     # m.location (MSC3488) and live beacons (MSC3672).
     qt_add_executable(location-message-test

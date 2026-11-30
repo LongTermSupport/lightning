@@ -3024,6 +3024,52 @@ through the normal attachment screen (MIME, size, the SVG rule). Nothing is
 sent until the user presses Send, and Cancel leaves nothing behind. Text from
 other apps is not accepted.
 
+### Privacy overview and activity pause
+
+`src/privacy/PrivacyOverview.*` lists what this client sends off the device,
+to which kind of recipient, and which control changes it. Destinations are
+fixed categories ("your Matrix homeserver", "the linked website", the chosen
+GIF provider), never a room id, user id or user-supplied URL. Matrix routing
+and external-service requests are separate rows: the synthetic audit in
+`tests/PrivacyOverviewTest.cpp` reads the settings independently and must agree
+with the shown policy. Local stores are listed but never counted as egress.
+
+`src/presence/ActivityPause.*` stops the selected presence, typing, game/music,
+public-receipt or custom-status activity for a bounded time and restores the
+saved values on expiry. A value the user changes during the pause wins, and a
+feature that was off before the pause is never switched on by its expiry. The
+pause is keyed to the wall clock, so it expires while the app is closed; a
+deadline that passed at load is restored at load (a custom status waits until
+the presence manager for its account is wired).
+
+Presence, typing, receipts and game/music are device settings, so their pause
+is one device-level record. A custom status is per account: its record lives
+under `accounts/<slug>/activityPause`, is cleared only for the account that
+started the pause, and is never written into another account. Switching away
+while it is active leaves the other account's status untouched; switching back
+after expiry restores the original account's status. Matrix presence is
+account-wide: the UI says so and never implies a per-room audience.
+
+### Trusted-device onboarding
+
+`src/crypto/TrustOnboarding.*` sequences the existing verification and
+recovery screens. Every state is derived from `CryptoHealthModel`; a saved step,
+a finished QR/SAS screen or an entered recovery key never marks the session
+verified or the backup restored. Progress is per Matrix user id, stored under
+`accounts/<slug>/trustOnboarding` and therefore removed with the account, and
+resumes after an interruption; unknown or failed encryption state makes no
+claim. Verification and backup readiness stay separate, and the card points at
+the existing SDK-backed flows instead of adding key handling.
+
+### Workspace labels
+
+`src/accounts/WorkspacePresets.*` stores a local name and one of six colours
+per Matrix user id under `accounts/<slug>/workspacePreset` and shows it in the
+account switcher. It is a label, not an account, a data boundary or a sandbox:
+it creates no account, isolates nothing, writes no session, secret or draft
+key, and is removed with the account. The account id remains the authority for
+which account opens links, composes and receives a switch.
+
 ### Forwarding a selection
 
 Multi-select in the timeline, multi-destination picker

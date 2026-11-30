@@ -35,6 +35,8 @@
 #include "crypto/CryptoBootstrapModel.h"
 #include "crypto/CryptoHealthModel.h"
 #include "crypto/CryptoManager.h"
+#include "crypto/TrustOnboarding.h"
+#include "privacy/PrivacyOverview.h"
 #include "crypto/QrImageProvider.h"
 #include "app/AboutController.h"
 #include "app/PolicyListController.h"
@@ -49,6 +51,7 @@
 #include "notifications/InviteNoticeTracker.h"
 #include "notifications/NotificationManager.h"
 #include "accounts/RevocationProofs.h"
+#include "accounts/WorkspacePresets.h"
 #include "models/AccountActivityModel.h"
 #include "models/AccountListModel.h"
 #include "models/UnifiedInboxModel.h"
@@ -119,6 +122,7 @@
 #include "calls/CallDeviceController.h"
 #include "calls/SfuCallController.h"
 #include "calls/CallSoundController.h"
+#include "presence/ActivityPause.h"
 #include "presence/PresenceManager.h"
 #include "presence/GameActivity.h"
 #include "presence/MusicActivity.h"
@@ -379,6 +383,10 @@ class AppController : public QObject
     Q_PROPERTY(PresenceManager* presence READ presence CONSTANT)
     Q_PROPERTY(GameActivity* gameActivity READ gameActivity CONSTANT)
     Q_PROPERTY(MusicActivity* musicActivity READ musicActivity CONSTANT)
+    Q_PROPERTY(ActivityPause* activityPause READ activityPause CONSTANT)
+    Q_PROPERTY(PrivacyOverview* privacyOverview READ privacyOverview CONSTANT)
+    Q_PROPERTY(TrustOnboarding* trustOnboarding READ trustOnboarding CONSTANT)
+    Q_PROPERTY(WorkspacePresets* workspaces READ workspaces CONSTANT)
     Q_PROPERTY(CallController* calls READ calls CONSTANT)
     Q_PROPERTY(RtcController* rtc READ rtc CONSTANT)
     Q_PROPERTY(SfuCallController* groupCall READ groupCall CONSTANT)
@@ -652,6 +660,10 @@ public:
     PresenceManager *presence() const;
     GameActivity *gameActivity() const;
     MusicActivity *musicActivity() const;
+    ActivityPause *activityPause() const;
+    PrivacyOverview *privacyOverview() const;
+    TrustOnboarding *trustOnboarding() const;
+    WorkspacePresets *workspaces() const;
     CallController *calls() const;
     Q_INVOKABLE bool startCall(const QString &roomId, bool withVideo = false);
     Q_INVOKABLE bool canStartCall(const QString &roomId) const;
@@ -1434,6 +1446,10 @@ private:
     std::unique_ptr<PresenceManager> m_presence;
     std::unique_ptr<GameActivity> m_gameActivity;
     std::unique_ptr<MusicActivity> m_musicActivity;
+    std::unique_ptr<ActivityPause> m_activityPause;
+    std::unique_ptr<PrivacyOverview> m_privacyOverview;
+    std::unique_ptr<TrustOnboarding> m_trustOnboarding;
+    std::unique_ptr<WorkspacePresets> m_workspaces;
     std::unique_ptr<CallController> m_calls;
     int m_callGateRevision = 0;
     lightning::calls::LegacyFallbackArm m_legacyFallback;

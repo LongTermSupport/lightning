@@ -9217,6 +9217,426 @@ Item {
                         }
 
                         SettingsCard {
+                            objectName: "privacyEgressCard"
+                            ColumnLayout {
+                                width: parent.width
+                                spacing: AppTheme.spacing8
+                                Label {
+                                    text: qsTr("What leaves this device")
+                                    color: AppTheme.stormTextSecondary
+                                    font.pixelSize: AppTheme.settingsOptionSize
+                                    font.weight: AppTheme.weightStrong
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("A policy view of this client's "
+                                               + "network egress. It names the "
+                                               + "kind of recipient, never your "
+                                               + "rooms, accounts or links.")
+                                }
+                                Repeater {
+                                    model: app.privacyOverview
+                                           ? app.privacyOverview.flows : []
+                                    delegate: ColumnLayout {
+                                        required property var modelData
+                                        objectName: "privacyFlow_" + modelData.id
+                                        Layout.fillWidth: true
+                                        spacing: AppTheme.spacing2
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: modelData.title
+                                                textFormat: Text.PlainText
+                                                color: AppTheme.stormText
+                                                font.pixelSize: AppTheme.settingsOptionSize
+                                                font.weight: AppTheme.weightMedium
+                                                wrapMode: Text.WordWrap
+                                                lineHeight: AppTheme.lineHeightBody
+                                                lineHeightMode: Text.ProportionalHeight
+                                            }
+                                            Label {
+                                                objectName: "privacyFlowState_"
+                                                            + modelData.id
+                                                text: modelData.category === "local"
+                                                      ? qsTr("On this device")
+                                                      : modelData.enabled
+                                                        ? (modelData.userInitiated
+                                                           ? qsTr("On request")
+                                                           : qsTr("On"))
+                                                        : qsTr("Off")
+                                                color: modelData.category !== "local"
+                                                       && !modelData.enabled
+                                                       ? AppTheme.stormTextMuted
+                                                       : AppTheme.stormText
+                                                font.pixelSize: AppTheme.settingsHintSize
+                                            }
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.WordWrap
+                                            lineHeight: AppTheme.lineHeightBody
+                                            lineHeightMode: Text.ProportionalHeight
+                                            color: AppTheme.stormTextMuted
+                                            font.pixelSize: AppTheme.settingsHintSize
+                                            text: modelData.summary
+                                            textFormat: Text.PlainText
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.WordWrap
+                                            color: AppTheme.stormTextMuted
+                                            font.pixelSize: AppTheme.settingsHintSize
+                                            lineHeight: AppTheme.lineHeightBody
+                                            lineHeightMode: Text.ProportionalHeight
+                                            text: qsTr("Recipient: %1 · Control: %2")
+                                                  .arg(modelData.destination)
+                                                  .arg(modelData.control)
+                                            textFormat: Text.PlainText
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        SettingsCard {
+                            objectName: "trustOnboardingCard"
+                            visible: app.trustOnboarding
+                                     && app.trustOnboarding.step !== "unsupported"
+                            ColumnLayout {
+                                width: parent.width
+                                spacing: AppTheme.spacing8
+                                Label {
+                                    text: qsTr("Get set up on this device")
+                                    color: AppTheme.stormTextSecondary
+                                    font.pixelSize: AppTheme.settingsOptionSize
+                                    font.weight: AppTheme.weightStrong
+                                }
+                                Label {
+                                    objectName: "trustOnboardingRemaining"
+                                    Layout.fillWidth: true
+                                    text: app.trustOnboarding
+                                          ? app.trustOnboarding.remainingText : ""
+                                    textFormat: Text.PlainText
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                }
+                                Label {
+                                    objectName: "trustOnboardingStatus"
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: app.trustOnboarding
+                                           && app.trustOnboarding.step === "done"
+                                           ? AppTheme.stormSuccess
+                                           : AppTheme.stormText
+                                    text: app.trustOnboarding
+                                          ? app.trustOnboarding.statusText : ""
+                                    textFormat: Text.PlainText
+                                }
+                                RowLayout {
+                                    spacing: AppTheme.spacing8
+                                    AppButton {
+                                        objectName: "trustOnboardingVerifyButton"
+                                        storm: true
+                                        kind: "primary"
+                                        size: "sm"
+                                        visible: app.trustOnboarding
+                                                 && app.trustOnboarding.nextAction === "verify"
+                                        text: qsTr("Verify this session")
+                                        onClicked: app.startOwnVerification()
+                                    }
+                                    AppButton {
+                                        objectName: "trustOnboardingBackupButton"
+                                        storm: true
+                                        kind: "primary"
+                                        size: "sm"
+                                        visible: app.trustOnboarding
+                                                 && app.trustOnboarding.nextAction === "backup"
+                                        readonly property bool needsCrossSigning:
+                                            app.cryptoHealth.crossSigningSetup === "not_set_up"
+                                            || app.cryptoHealth.crossSigningSetup === "unconfirmed"
+                                        text: qsTr("Set up recovery and backup")
+                                        onClicked: {
+                                            if (app.cryptoHealth.keyBackupAvailable
+                                                    === CryptoHealthModel.No
+                                                && !app.cryptoHealth.secretStorageAvailable
+                                                && needsCrossSigning) {
+                                                root.revealSearchResult({
+                                                    section: "privacy",
+                                                    anchor: "crossSigningSetupCard" })
+                                            } else if (app.cryptoHealth.keyBackupAvailable
+                                                       === CryptoHealthModel.No) {
+                                                app.backup.runAction("create_backup")
+                                            } else {
+                                                root.revealSearchResult({
+                                                    section: "privacy",
+                                                    anchor: "recoveryInputField" })
+                                            }
+                                        }
+                                    }
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("Verifying this session and having a "
+                                               + "usable backup are separate. Neither "
+                                               + "step is marked done until the "
+                                               + "encryption state says so, and a "
+                                               + "finished screen is not trust.")
+                                }
+                            }
+                        }
+
+                        SettingsCard {
+                            objectName: "activityPauseCard"
+                            ColumnLayout {
+                                id: pauseCard
+                                width: parent.width
+                                spacing: AppTheme.spacing8
+                                property bool wantPresence: true
+                                property bool wantTyping: true
+                                property bool wantActivity: true
+                                property bool wantReceipts: true
+                                Label {
+                                    text: qsTr("Pause activity sharing")
+                                    color: AppTheme.stormTextSecondary
+                                    font.pixelSize: AppTheme.settingsOptionSize
+                                    font.weight: AppTheme.weightStrong
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("For a meeting or a screen share: "
+                                               + "stop the selected activity for a "
+                                               + "set time without changing your "
+                                               + "long-term preferences.")
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("Presence, typing, receipts and "
+                                               + "game/music are device settings, "
+                                               + "so a pause covers this device. "
+                                               + "A custom status is paused only "
+                                               + "for the account it was started "
+                                               + "on and comes back when you "
+                                               + "return to that account.")
+                                }
+                                Label {
+                                    objectName: "activityPauseState"
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: app.activityPause
+                                           && app.activityPause.active
+                                           ? AppTheme.bolt : AppTheme.stormText
+                                    text: app.activityPause
+                                          && app.activityPause.active
+                                          ? app.activityPause.scopeText
+                                            + " "
+                                            + app.activityPause.remainingText
+                                          : qsTr("Nothing is paused.")
+                                    textFormat: Text.PlainText
+                                }
+                                RowLayout {
+                                    visible: !(app.activityPause
+                                               && app.activityPause.active)
+                                    spacing: AppTheme.spacing8
+                                    SettingsCheckBox {
+                                        objectName: "pausePresenceCheck"
+                                        text: qsTr("Online status")
+                                        checked: pauseCard.wantPresence
+                                        onToggled: pauseCard.wantPresence = checked
+                                    }
+                                    SettingsCheckBox {
+                                        objectName: "pauseTypingCheck"
+                                        text: qsTr("Typing")
+                                        checked: pauseCard.wantTyping
+                                        onToggled: pauseCard.wantTyping = checked
+                                    }
+                                    SettingsCheckBox {
+                                        objectName: "pauseActivityCheck"
+                                        text: qsTr("Game and music")
+                                        checked: pauseCard.wantActivity
+                                        onToggled: pauseCard.wantActivity = checked
+                                    }
+                                    SettingsCheckBox {
+                                        objectName: "pauseReceiptsCheck"
+                                        text: qsTr("Public receipts")
+                                        checked: pauseCard.wantReceipts
+                                        onToggled: pauseCard.wantReceipts = checked
+                                    }
+                                }
+                                RowLayout {
+                                    visible: !(app.activityPause
+                                               && app.activityPause.active)
+                                    spacing: AppTheme.spacing8
+                                    AppButton {
+                                        objectName: "pauseActivityButton"
+                                        storm: true
+                                        kind: "primary"
+                                        size: "sm"
+                                        text: qsTr("Pause for 1 hour")
+                                        onClicked: {
+                                            var scopes = []
+                                            if (pauseCard.wantPresence)
+                                                scopes.push("presence")
+                                            if (pauseCard.wantTyping)
+                                                scopes.push("typing")
+                                            if (pauseCard.wantActivity)
+                                                scopes.push("activity")
+                                            if (pauseCard.wantReceipts)
+                                                scopes.push("receipts")
+                                            app.activityPause.pauseFor(60, scopes)
+                                        }
+                                    }
+                                    AppButton {
+                                        objectName: "pauseActivity15Button"
+                                        storm: true
+                                        size: "sm"
+                                        text: qsTr("15 minutes")
+                                        onClicked: {
+                                            var scopes = []
+                                            if (pauseCard.wantPresence)
+                                                scopes.push("presence")
+                                            if (pauseCard.wantTyping)
+                                                scopes.push("typing")
+                                            if (pauseCard.wantActivity)
+                                                scopes.push("activity")
+                                            if (pauseCard.wantReceipts)
+                                                scopes.push("receipts")
+                                            app.activityPause.pauseFor(15, scopes)
+                                        }
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    AppButton {
+                                        objectName: "resumeActivityButton"
+                                        storm: true
+                                        kind: "danger"
+                                        size: "sm"
+                                        visible: app.activityPause
+                                                 && app.activityPause.active
+                                        text: qsTr("Resume now")
+                                        onClicked: app.activityPause.resumeNow()
+                                    }
+                                }
+                                Label {
+                                    objectName: "activityPauseAudience"
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: app.activityPause
+                                          ? app.activityPause.audienceText : ""
+                                    textFormat: Text.PlainText
+                                }
+                            }
+                        }
+
+                        SettingsCard {
+                            objectName: "workspacePresetCard"
+                            ColumnLayout {
+                                width: parent.width
+                                spacing: AppTheme.spacing8
+                                Label {
+                                    text: qsTr("Workspace label")
+                                    color: AppTheme.stormTextSecondary
+                                    font.pixelSize: AppTheme.settingsOptionSize
+                                    font.weight: AppTheme.weightStrong
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("A local name and colour for this "
+                                               + "account's workspace, shown when "
+                                               + "you switch. It is a label, not "
+                                               + "another account: it does not "
+                                               + "isolate data and moves no "
+                                               + "secret or draft between "
+                                               + "accounts.")
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: AppTheme.spacing8
+                                    AppTextField {
+                                        id: workspaceNameField
+                                        objectName: "workspaceNameField"
+                                        Layout.fillWidth: true
+                                        placeholderText: qsTr("e.g. Work")
+                                        text: app.workspaces
+                                              ? app.workspaces.displayNameFor(
+                                                    app.settings.userId) : ""
+                                        onEditingFinished: app.workspaces.setPreset(
+                                            app.settings.userId, text,
+                                            workspaceAccentCombo.currentValue)
+                                    }
+                                    AppComboBox {
+                                        id: workspaceAccentCombo
+                                        objectName: "workspaceAccentCombo"
+                                        Layout.preferredWidth: 140
+                                        textRole: "label"
+                                        valueRole: "value"
+                                        model: [
+                                            { label: qsTr("No colour"), value: "" },
+                                            { label: qsTr("Bolt"), value: "bolt" },
+                                            { label: qsTr("Green"), value: "green" },
+                                            { label: qsTr("Violet"), value: "violet" },
+                                            { label: qsTr("Orange"), value: "orange" },
+                                            { label: qsTr("Red"), value: "red" },
+                                            { label: qsTr("Blue"), value: "blue" },
+                                        ]
+                                        Component.onCompleted: syncToValue(
+                                            app.workspaces
+                                            ? app.workspaces.accentFor(
+                                                  app.settings.userId) : "")
+                                        onActivated: app.workspaces.setPreset(
+                                            app.settings.userId,
+                                            workspaceNameField.text,
+                                            currentValue)
+                                    }
+                                    AppButton {
+                                        objectName: "workspaceClearButton"
+                                        storm: true
+                                        size: "sm"
+                                        text: qsTr("Clear")
+                                        onClicked: {
+                                            app.workspaces.clearPreset(
+                                                app.settings.userId)
+                                            workspaceNameField.text = ""
+                                            workspaceAccentCombo.syncToValue("")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        SettingsCard {
                             objectName: "privacyStorageFactsCard"
                             ColumnLayout {
                                 width: parent.width
