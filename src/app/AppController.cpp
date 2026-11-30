@@ -6846,6 +6846,63 @@ QString AppController::sessionDiagnosticsText() const
         r.cryptoStatusSummary = m_cryptoHealth->statusSummary();
     }
 
+    const QVariantMap homeserver =
+        m_about && m_about->homeserverState() == QLatin1String("ready")
+            ? m_about->homeserver() : QVariantMap();
+    const bool homeserverAnswered = !homeserver.isEmpty();
+    QStringList versions;
+    for (const QVariant &v : homeserver.value(QStringLiteral("versions")).toList())
+        versions.append(v.toString());
+    const auto addCapability =
+        [&r, &versions, homeserverAnswered](
+            const QString &id, const QString &label, bool implemented,
+            bool enabled, bool experimental, bool platformSupported,
+            const QString &verification = QStringLiteral("automated-only")) {
+            const matrix::app_diagnostics::CapabilityServerEvidence server =
+                matrix::app_diagnostics::capabilityServerEvidence(
+                    id, versions, homeserverAnswered);
+            matrix::app_diagnostics::CapabilityEvidence e;
+            e.id = id;
+            e.label = label;
+            e.implemented = implemented;
+            e.enabled = enabled;
+            e.experimental = experimental;
+            e.platformSupported = platformSupported;
+            e.serverRequired = server.required;
+            e.serverChecked = server.checked;
+            e.serverSupported = server.supported;
+            e.verification = verification;
+            r.capabilities.append(e);
+        };
+#ifdef HAVE_LIGHTNING_WEBRTC
+    const bool webRtcBuilt = true;
+#else
+    const bool webRtcBuilt = false;
+#endif
+    const bool threads = m_client && m_client->supportsThreadTimelines()
+        && m_client->supportsThreadList();
+    addCapability(QStringLiteral("threads"), tr("Threads"), threads, threads,
+                  false, true);
+    const bool polls = m_client && m_client->supportsPolls();
+    addCapability(QStringLiteral("polls"), tr("Polls"), polls, polls, false,
+                  true);
+    const bool settingsSync = m_client && m_client->supportsSettingsSync();
+    addCapability(QStringLiteral("settings-sync"), tr("Settings sync"),
+                  settingsSync, settingsSync, false, true);
+    const bool calls = m_client && webRtcBuilt && m_client->supportsMatrixRtc()
+        && m_client->supportsSfu();
+    addCapability(QStringLiteral("calls"), tr("Voice and video calls"), calls,
+                  calls, false, webRtcBuilt);
+    const bool localSearch = m_client && m_client->supportsLocalSearch();
+    addCapability(QStringLiteral("search"), tr("Local message search"),
+                  localSearch, localSearch, false, true);
+    const bool gifs = m_client && m_client->supportsGifProvider();
+    addCapability(QStringLiteral("gifs"), tr("GIF search and sending"), gifs,
+                  gifs, false, true);
+    const bool profileBios = m_client && m_client->supportsProfileBios();
+    addCapability(QStringLiteral("profile-bios"), tr("Profile bios"),
+                  profileBios, profileBios, false, true,
+                  QStringLiteral("not-tested"));
     return matrix::app_diagnostics::renderReport(r);
 }
 

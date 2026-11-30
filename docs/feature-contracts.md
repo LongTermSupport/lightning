@@ -3867,6 +3867,32 @@ homeserver URL, window geometry or dismissal flag, and the tests assert it.
   first seen (remembered), not as "now".
 - Not live-validated between two real sessions unless stated in the task note.
 
+### Device profiles, and what an import is allowed to change
+
+Named device profiles are local to one computer. A profile captures only
+export-only preferences that are not `Sync` fields and not privacy
+restrictions (`strictDeviceTrust`, `keepMediaOnDevice`,
+`loadPreviewsInEncryptedRooms`, notification previews), so applying one cannot
+change a sign-in, token, device id or a privacy allowance. A settings-file
+import leaves those privacy keys on the device and lists them as skipped.
+"Preview" shows the effective before → after value per setting, marks each row
+`this device only` (or `synced to your account` for a settings file), and says
+`takes effect after restart` for interface zoom. Conflicting shortcuts and
+unknown or unsafe file entries are listed with a reason, never silently
+dropped.
+
+### Support bundle review and capability evidence
+
+The troubleshooting export is built in a staging area of the three known
+files only (`README.txt`, `lightning-diagnostics.txt`, `lightning-log.txt`).
+"Review files…" lists every file with its purpose and size and shows the exact
+sanitized text that will be exported; export and sharing remain separate user
+actions. The diagnostics file carries a `[capabilities]` section. Each row
+states implementation, enablement, platform, server and verification
+evidence; a compiled-in feature is never called working from compilation alone,
+and a missing server version or advertised feature is `server-blocked` or
+`server-unchecked`, not a checkmark.
+
 ### Chat backgrounds and surface depth
 
 A picture behind a room's timeline, from one of four places, resolved per room

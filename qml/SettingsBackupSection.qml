@@ -18,6 +18,7 @@ ColumnLayout {
     readonly property bool syncAvailable: !!sync && sync.supported
     readonly property bool previewActiveThemeDropped: !!backup.preview.activeThemeDropped
     property var preview: ({})
+    property var profilePreview: ({})
     property string notice: ""
     property bool noticeIsError: false
 
@@ -47,7 +48,8 @@ ColumnLayout {
         var parts = []
         if (row.scope === "account") parts.push(qsTr("synced to your account"))
         else if (row.scope === "device") parts.push(qsTr("this device only"))
-        if (row.restarts === true) parts.push(qsTr("takes effect after restart"))
+        if (row.restarts === true || row.restart === "restart")
+            parts.push(qsTr("takes effect after restart"))
         return parts.length > 0 ? " · " + parts.join(" · ") : ""
     }
 
@@ -131,6 +133,105 @@ ColumnLayout {
                         backup.notice = qsTr("The import could not be undone.")
                     }
                 }
+            }
+        }
+    }
+
+    Card {
+        objectName: "deviceProfilesCard"
+        visible: !!backup.sync
+        ColumnLayout {
+            width: parent.width
+            spacing: AppTheme.spacing8
+            CardTitle { text: qsTr("Device profiles") }
+            Hint {
+                text: qsTr("Save how this computer shows and sounds as a named "
+                           + "profile, then try one before applying it. Profiles "
+                           + "stay on this device and never carry your sign-in, "
+                           + "keys, devices or privacy choices.")
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: AppTheme.spacing8
+                TextField {
+                    id: profileNameField
+                    objectName: "deviceProfileName"
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Profile name")
+                    Accessible.name: placeholderText
+                }
+                AppButton {
+                    storm: true
+                    objectName: "deviceProfileSave"
+                    text: qsTr("Save this device as…")
+                    enabled: !!backup.sync && profileNameField.text.trim().length > 0
+                    onClicked: {
+                        var problem = backup.sync.saveDeviceProfile(
+                                          profileNameField.text.trim())
+                        backup.noticeIsError = problem.length > 0
+                        backup.notice = problem.length > 0
+                                         ? problem
+                                         : qsTr("Saved this device as “%1”.")
+                                           .arg(profileNameField.text.trim())
+                        profileCombo.model = backup.sync.deviceProfiles
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: AppTheme.spacing8
+                ComboBox {
+                    id: profileCombo
+                    objectName: "deviceProfileCombo"
+                    Layout.fillWidth: true
+                    model: backup.sync ? backup.sync.deviceProfiles : []
+                    Accessible.name: qsTr("Device profile")
+                }
+                AppButton {
+                    storm: true
+                    objectName: "deviceProfilePreviewButton"
+                    text: qsTr("Preview…")
+                    enabled: !!backup.sync && profileCombo.count > 0
+                    onClicked: {
+                        var p = backup.sync.previewDeviceProfile(
+                                    profileCombo.currentText)
+                        if (!p.ok) {
+                            backup.profilePreview = ({})
+                            backup.noticeIsError = true
+                            backup.notice = p.error
+                            return
+                        }
+                        backup.profilePreview = p
+                        profilePreviewDialog.open()
+                    }
+                }
+                AppButton {
+                    storm: true
+                    kind: "danger"
+                    objectName: "deviceProfileDeleteButton"
+                    text: qsTr("Delete")
+                    enabled: !!backup.sync && profileCombo.count > 0
+                    onClicked: {
+                        var gone = backup.sync.deleteDeviceProfile(
+                                       profileCombo.currentText)
+                        profileCombo.model = backup.sync.deviceProfiles
+                        backup.noticeIsError = !gone
+                        backup.notice = gone
+                                         ? qsTr("Deleted “%1”.")
+                                           .arg(profileCombo.currentText)
+                                         : qsTr("That profile no longer exists.")
+                    }
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: backup.notice.length > 0
+                wrapMode: Text.WordWrap
+                textFormat: Text.PlainText
+                font.pixelSize: AppTheme.textMeta
+                color: backup.noticeIsError ? AppTheme.stormDanger
+                                             : AppTheme.stormTextMuted
+                text: backup.notice
             }
         }
     }
@@ -464,6 +565,25 @@ ColumnLayout {
                 }
             }
             Label {
+                objectName: "importPreviewShortcutConflicts"
+                Layout.fillWidth: true
+                visible: !!backup.preview.shortcutConflicts
+                         && backup.preview.shortcutConflicts.length > 0
+                wrapMode: Text.WordWrap
+                textFormat: Text.PlainText
+                color: AppTheme.stormDanger
+                font.pixelSize: AppTheme.textMeta
+                text: {
+                    var rows = backup.preview.shortcutConflicts || []
+                    var items = []
+                    for (var i = 0; i < rows.length; ++i)
+                        items.push(rows[i].label + " (" + rows[i].sequence + "): "
+                                   + rows[i].reason)
+                    return qsTr("These shortcuts cannot be used: %1.")
+                           .arg(items.join(", "))
+                }
+            }
+            Label {
                 Layout.fillWidth: true
                 visible: (backup.preview.unknownCount || 0) > 0
                 wrapMode: Text.WordWrap
@@ -503,6 +623,94 @@ ColumnLayout {
                             backup.notice = res.error
                         }
                         importPreview.close()
+                    }
+                }
+            }
+        }
+    }
+
+    AppDialog {
+        id: profilePreviewDialog
+        objectName: "deviceProfilePreview"
+        title: qsTr("Apply device profile")
+        parent: Overlay.overlay
+        width: Math.min(560, parent ? parent.width - AppTheme.spacing24 * 2 : 560)
+        contentItem: ColumnLayout {
+            spacing: AppTheme.spacing8
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                textFormat: Text.PlainText
+                color: AppTheme.stormText
+                font.pixelSize: AppTheme.textBody
+                text: (backup.profilePreview.changes
+                       ? backup.profilePreview.changes.length : 0) === 0
+                      ? qsTr("This profile changes nothing.")
+                      : qsTr("Applying “%1” will change %n setting(s) on this device.",
+                             "", backup.profilePreview.changes.length)
+                        .arg(backup.profilePreview.name || "")
+            }
+            ListView {
+                objectName: "deviceProfilePreviewList"
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(contentHeight, 260)
+                clip: true
+                model: backup.profilePreview.changes || []
+                delegate: Label {
+                    width: ListView.view.width
+                    wrapMode: Text.WordWrap
+                    textFormat: Text.PlainText
+                    color: AppTheme.stormText
+                    font.pixelSize: AppTheme.textMeta
+                    text: qsTr("%1: %2 → %3").arg(modelData.label)
+                          .arg(modelData.fromText ? modelData.fromText
+                                                  : backup.valueText(modelData.from))
+                          .arg(modelData.toText ? modelData.toText
+                                                : backup.valueText(modelData.to))
+                          + (modelData.restart === "restart"
+                             ? qsTr(" · takes effect after restart") : "")
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: !!backup.profilePreview.unsupported
+                         && backup.profilePreview.unsupported.length > 0
+                wrapMode: Text.WordWrap
+                textFormat: Text.PlainText
+                color: AppTheme.stormTextMuted
+                font.pixelSize: AppTheme.textMeta
+                text: qsTr("%n entry(ies) were left out: they are not a "
+                           + "device setting or would loosen privacy.",
+                           "", backup.profilePreview.unsupported.length)
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                spacing: AppTheme.spacing8
+                AppButton {
+                    storm: true
+                    objectName: "deviceProfileCancelButton"
+                    text: qsTr("Cancel")
+                    onClicked: profilePreviewDialog.close()
+                }
+                AppButton {
+                    storm: true
+                    kind: "primary"
+                    objectName: "deviceProfileApplyButton"
+                    text: qsTr("Apply profile")
+                    onClicked: {
+                        var res = backup.sync.applyDeviceProfile(
+                                      backup.profilePreview.name || "")
+                        backup.noticeIsError = !res.ok
+                        if (res.ok) {
+                            var msg = qsTr("Applied %n setting(s).", "", res.applied)
+                            if (res.unsupported > 0)
+                                msg += " " + qsTr("%n entry(ies) were left out.",
+                                                  "", res.unsupported)
+                            backup.notice = msg
+                        } else {
+                            backup.notice = res.error
+                        }
+                        profilePreviewDialog.close()
                     }
                 }
             }

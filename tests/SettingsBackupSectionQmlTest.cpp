@@ -25,6 +25,50 @@ class SettingsBackupSectionQmlTest : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void deviceProfilesArePreviewedBeforeTheyAreApplied()
+    {
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this,
+                [&warnings](const QList<QQmlError> &errors) {
+                    for (const QQmlError &e : errors)
+                        warnings << e.toString();
+                });
+        QSignalSpy created(&engine, &QQmlApplicationEngine::objectCreated);
+        engine.loadFromModule(QStringLiteral("MatrixClient"),
+                              QStringLiteral("SettingsBackupSection"));
+        if (created.isEmpty())
+            QVERIFY(created.wait(8000));
+        QObject *root = engine.rootObjects().value(0);
+        QVERIFY2(root, qPrintable(warnings.join(QLatin1Char('\n'))));
+
+        QVERIFY(root->findChild<QObject *>(QStringLiteral("deviceProfilesCard")));
+        QVERIFY(root->findChild<QObject *>(QStringLiteral("deviceProfileName")));
+        QVERIFY(root->findChild<QObject *>(QStringLiteral("deviceProfileCombo")));
+        QVERIFY(root->findChild<QObject *>(QStringLiteral("deviceProfileSave")));
+        QVERIFY(root->findChild<QObject *>(QStringLiteral("deviceProfilePreviewButton")));
+        QObject *dialog =
+            root->findChild<QObject *>(QStringLiteral("deviceProfilePreview"));
+        QVERIFY(dialog);
+        QObject *list = findNamed(dialog->property("contentItem").value<QQuickItem *>(),
+                                  QStringLiteral("deviceProfilePreviewList"));
+        QVERIFY(list);
+
+        QVariantMap row;
+        row.insert(QStringLiteral("label"), QStringLiteral("Interface Zoom"));
+        row.insert(QStringLiteral("fromText"), QStringLiteral("100%"));
+        row.insert(QStringLiteral("toText"), QStringLiteral("80%"));
+        row.insert(QStringLiteral("scope"), QStringLiteral("device"));
+        row.insert(QStringLiteral("restart"), QStringLiteral("restart"));
+        QVariantMap preview;
+        preview.insert(QStringLiteral("ok"), true);
+        preview.insert(QStringLiteral("name"), QStringLiteral("Desk"));
+        preview.insert(QStringLiteral("changes"), QVariantList{ row });
+        QVERIFY(root->setProperty("profilePreview", preview));
+        QCOMPARE(root->property("profilePreview").toMap().value("name").toString(),
+                 QStringLiteral("Desk"));
+    }
+
     void aDroppedActiveThemeIsShownInTheImportPreview()
     {
         QQmlApplicationEngine engine;
