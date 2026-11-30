@@ -19,6 +19,7 @@ Dialog {
     property var prepared: ({})
     property string ticket: ""
     property string notice: ""
+    property bool reviewing: false
     property Item returnFocusItem: null
     onClosed: {
         app.widgets.cancelOpen()
@@ -27,6 +28,8 @@ Dialog {
                 root.returnFocusItem.forceActiveFocus(Qt.PopupFocusReason)
         })
     }
+    readonly property bool canConfirm:
+        !root.reviewing && root.ticket.length > 0
     readonly property string widgetName:
         prepared && prepared.name ? prepared.name : ""
     readonly property string widgetCreator:
@@ -37,6 +40,12 @@ Dialog {
         prepared && prepared.openable === true
     readonly property var discloses:
         prepared && prepared.discloses ? prepared.discloses : []
+    readonly property string adaptedNotice:
+        prepared && prepared.adaptedNotice ? prepared.adaptedNotice : ""
+    readonly property string refusal:
+        prepared && prepared.refusal ? prepared.refusal : ""
+    readonly property string refusalText:
+        root.refusal.length > 0 ? app.widgets.refusalText(root.refusal) : ""
 
     function review(snapshot) {
         prepared = snapshot || ({})
@@ -45,11 +54,14 @@ Dialog {
 
     function openFor(index) {
         notice = ""
+        reviewing = false
         review(app.widgets.prepareOpen(index))
         open()
     }
 
     function submitOpen() {
+        if (!root.canConfirm)
+            return
         var outcome = app.widgets.confirmOpen(root.ticket)
         if (outcome === "opened") {
             root.close()
@@ -57,10 +69,31 @@ Dialog {
         }
         root.notice = app.widgets.openOutcomeText(outcome)
         if (outcome === "changed") {
-            root.review(app.widgets.reprepareOpen())
+            var preview = app.widgets.reprepareOpen()
+            if (!preview || !preview.ticket) {
+                root.ticket = ""
+                root.notice = app.widgets.openOutcomeText("stale")
+                root.close()
+                return
+            }
+            root.review(preview)
+            root.reviewing = true
             return
         }
         root.ticket = ""
+    }
+
+    function reviewChanged() {
+        var next = app.widgets.reprepareOpen()
+        if (!next || !next.ticket) {
+            root.ticket = ""
+            root.notice = app.widgets.openOutcomeText("stale")
+            root.close()
+            return
+        }
+        root.review(next)
+        root.reviewing = false
+        root.notice = ""
     }
 
     contentItem: ColumnLayout {
@@ -99,6 +132,7 @@ Dialog {
                 anchors.margins: AppTheme.spacing12
                 spacing: AppTheme.spacing4
                 Label {
+                    objectName: "widgetSheetName"
                     text: root.widgetName
                     textFormat: Text.PlainText
                     color: AppTheme.stormText
@@ -118,6 +152,7 @@ Dialog {
                     font.pixelSize: AppTheme.textMeta
                 }
                 Label {
+                    objectName: "widgetSheetCreator"
                     Layout.fillWidth: true
                     visible: root.widgetCreator.length > 0
                     wrapMode: Text.WordWrap
@@ -138,6 +173,7 @@ Dialog {
         Repeater {
             model: root.discloses
             Label {
+                objectName: "widgetSheetDisclosure"
                 required property var modelData
                 Layout.fillWidth: true
                 Layout.leftMargin: AppTheme.spacing8
@@ -150,6 +186,28 @@ Dialog {
         }
 
         Label {
+            objectName: "widgetSheetAdapted"
+            Layout.fillWidth: true
+            visible: root.adaptedNotice.length > 0
+            wrapMode: Text.WordWrap
+            textFormat: Text.PlainText
+            text: root.adaptedNotice
+            color: AppTheme.stormTextSecondary
+            font.pixelSize: AppTheme.textMeta
+        }
+
+        Label {
+            objectName: "widgetSheetRefusal"
+            Layout.fillWidth: true
+            visible: root.refusalText.length > 0
+            wrapMode: Text.WordWrap
+            textFormat: Text.PlainText
+            text: root.refusalText
+            color: AppTheme.danger
+            font.pixelSize: AppTheme.textMeta
+        }
+
+        Label {
             objectName: "widgetSheetNotice"
             Layout.fillWidth: true
             visible: root.notice.length > 0
@@ -158,12 +216,14 @@ Dialog {
             text: root.notice
             color: AppTheme.danger
             font.pixelSize: AppTheme.textMeta
+            Accessible.name: root.notice
         }
 
         RowLayout {
             Layout.fillWidth: true
             Item { Layout.fillWidth: true }
             AppButton {
+                objectName: "widgetSheetCancel"
                 text: qsTr("Cancel")
                 kind: "ghost"
                 onClicked: {
@@ -172,10 +232,18 @@ Dialog {
                 }
             }
             AppButton {
+                objectName: "widgetSheetReview"
+                text: qsTr("Review again")
+                kind: "primary"
+                visible: root.reviewing
+                onClicked: root.reviewChanged()
+            }
+            AppButton {
                 objectName: "widgetSheetOpen"
                 text: qsTr("Open in browser")
                 kind: "primary"
-                enabled: root.openable && root.ticket.length > 0
+                visible: root.openable && root.canConfirm
+                enabled: root.canConfirm
                 onClicked: root.submitOpen()
             }
         }

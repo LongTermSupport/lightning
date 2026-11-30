@@ -4431,6 +4431,20 @@ if(BUILD_TESTING)
         Qt6::Core Qt6::Gui Qt6::Qml Qt6::Test)
     add_test(NAME widget-controller COMMAND widget-controller-test)
 
+    # Functional widget consent: the real WidgetOpenSheet and RoomInfoPanel
+    # widgets section against a real controller and the mock backend.
+    qt_add_executable(widget-open-sheet-qml-test
+        tests/WidgetOpenSheetQmlTest.cpp
+    )
+    lightning_configure_qml_test(widget-open-sheet-qml-test)
+    target_include_directories(widget-open-sheet-qml-test PRIVATE src tests)
+    target_compile_definitions(widget-open-sheet-qml-test PRIVATE
+        QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml"
+        LIGHTNING_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME widget-open-sheet-qml COMMAND widget-open-sheet-qml-test)
+    set_tests_properties(widget-open-sheet-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LIGHTNING_DISABLE_MPRIS=1")
+
     # User-chosen name colours: caching and dedup (so colorFor() is safe in a
     # per-name binding) and validation of a profile value used as a colour.
     qt_add_executable(name-color-manager-test
