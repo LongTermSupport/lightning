@@ -465,6 +465,12 @@ Rectangle {
                             parent: sortBtn
                             x: sortBtn.width - width
                             y: sortBtn.height + 4
+                            onShowArchivedRequested: {
+                                if (app.settings.roomNavigationLayout === 1)
+                                    app.spaceChannels.filterMode = 5
+                                else
+                                    root.applyRoomFilterMode(5)
+                            }
                             onClosed: if (sortBtn.openedByKeyboard) {
                                 // forceActiveFocus() is a no-op on an item the
                                 // popup already refocused, so the reason is set

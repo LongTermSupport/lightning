@@ -186,6 +186,7 @@ private:
     bool passesScopeFilter(const RoomInfo &r) const;
     bool passesFilter(const RoomInfo &r) const;
     static QString filterModeLabel(int mode);
+    void accountBoundaryChanged();
     void updateOpenRoomHiddenReason();
     bool openRoomListsAsUnread() const;
     QList<RoomInfo> desiredRooms(const QList<RoomInfo> &all,
@@ -229,6 +230,7 @@ private:
     QSet<QString> m_supersededRoomIds;
     QString m_searchQuery;
     QString m_pendingSearchQuery;
+    QString m_queryAccount;
     int m_filterMode = 0;
     QString m_pinnedRoomId;
     QString m_openRoomHiddenReason;

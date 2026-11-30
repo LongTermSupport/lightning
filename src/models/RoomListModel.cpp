@@ -612,6 +612,28 @@ bool RoomListModel::revealRoom(const QString &roomId)
     return passesFilter(found);
 }
 
+void RoomListModel::accountBoundaryChanged()
+{
+    const QString account = m_client ? m_client->currentUserId() : QString();
+    if (account == m_queryAccount)
+        return;
+    m_queryAccount = account;
+    m_searchDebounce.stop();
+    const bool hadQuery = !m_searchQuery.isEmpty() || !m_pendingSearchQuery.isEmpty();
+    m_pendingSearchQuery.clear();
+    if (!m_searchQuery.isEmpty()) {
+        m_searchQuery.clear();
+        ++m_filterGeneration;
+        Q_EMIT filterGenerationChanged();
+        m_hold.release();
+        reconcileRooms();
+    }
+    if (hadQuery)
+        Q_EMIT searchQueryChanged();
+    // The account is part of the scope even when nothing else narrowed.
+    Q_EMIT filterScopeChanged();
+}
+
 void RoomListModel::clearViewFilters()
 {
     if (m_filterMode != 0)
@@ -860,6 +882,7 @@ QList<RoomInfo> RoomListModel::desiredRooms(const QList<RoomInfo> &all,
 
 void RoomListModel::refresh()
 {
+    accountBoundaryChanged();
     m_reconcileCoalesce.stop();
     reconcileRooms();
 }

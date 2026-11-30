@@ -135,6 +135,7 @@ private Q_SLOTS:
     void filterModeSplitsPeopleRoomsUnreads();
     void openRoomHiddenReasonFollowsUnreadState();
     void clearingTheViewAlsoDropsADebouncedSearch();
+    void switchingAccountsDropsTheQueryAndNamesTheNewAccount();
     void openRoomHiddenReasonFollowsTheOpenRoom();
     void favouritesFilterListsOnlyFavourites();
     void archivedRoomsListOnlyUnderArchived();
@@ -757,6 +758,46 @@ void RoomStateModelTest::clearingTheViewAlsoDropsADebouncedSearch()
     QTest::qWait(300);
     QCOMPARE(model.searchQuery(), QString());
     QCOMPARE(model.rowCount(), 2);
+}
+
+void RoomStateModelTest::switchingAccountsDropsTheQueryAndNamesTheNewAccount()
+{
+    FakeClient client;
+    RoomListModel model;
+    auto fav = room(QStringLiteral("!fav:example.org"));
+    fav.isFavourite = true;
+    client.mirror = { fav, room(QStringLiteral("!plain:example.org")) };
+    model.setClient(&client);
+    model.setFilterMode(4);
+    QCOMPARE(model.rowCount(), 1);
+
+    model.setSearchQuery(QStringLiteral("fav"));
+    QTRY_COMPARE(model.searchQuery(), QStringLiteral("fav"));
+    const QString before = model.scopeSummary();
+    QVERIFY2(before.contains(QStringLiteral("@me:example.org")), qPrintable(before));
+    QVERIFY2(before.contains(QStringLiteral("Favourites")), qPrintable(before));
+    QVERIFY2(before.contains(QStringLiteral("Search: fav")), qPrintable(before));
+
+    // The second edit is still inside the search debounce when the account
+    // changes: it belongs to the previous account and must never land.
+    model.setSearchQuery(QStringLiteral("plain"));
+    QCOMPARE(model.searchQuery(), QStringLiteral("fav"));
+    QSignalSpy scopeSpy(&model, &RoomListModel::filterScopeChanged);
+    client.selfUserId = QStringLiteral("@next:example.org");
+    Q_EMIT client.loginSucceeded(client.selfUserId);
+
+    QCOMPARE(model.searchQuery(), QString());
+    QCOMPARE(model.filterMode(), 4);
+    QVERIFY2(scopeSpy.count() >= 1,
+             "the account label was not invalidated when nothing else changed");
+    QTest::qWait(300);
+    QCOMPARE(model.searchQuery(), QString());
+    QCOMPARE(model.rowCount(), 1);
+
+    const QString after = model.scopeSummary();
+    QVERIFY2(after.contains(QStringLiteral("@next:example.org")), qPrintable(after));
+    QVERIFY2(!after.contains(QStringLiteral("@me:example.org")), qPrintable(after));
+    QVERIFY2(!after.contains(QStringLiteral("Search")), qPrintable(after));
 }
 
 void RoomStateModelTest::filterModeSplitsPeopleRoomsUnreads()

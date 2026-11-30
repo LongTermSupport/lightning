@@ -1581,6 +1581,101 @@ RoomsPanel { width: 380; height: 700 }
         QVERIFY2(settings->roomFilterMode() == 4,
                  "Show it rewrote the saved Favourites default");
     }
+    void theArchiveMenuAppliesTheFilterToTheVisibleList()
+    {
+        Fixture f;
+        QVERIFY(load(f, R"QML(
+import QtQuick
+import MatrixClient
+RoomsPanel { width: 380; height: 700 }
+)QML", 380, 700));
+        RoomListModel *rooms = f.controller->roomList();
+        auto *settings = f.controller->settings();
+        const QString devs = QStringLiteral("!devs:mock.local");
+        const int saved = settings->roomFilterMode();
+        const auto restore = qScopeGuard([&] {
+            settings->setRoomFilterMode(saved);
+            rooms->setRoomArchived(devs, false);
+        });
+        rooms->setRoomArchived(devs, true);
+        settings->setRoomFilterMode(5);
+        QTRY_COMPARE(rooms->filterMode(), 5);
+        auto *chips = byName(f.item.get(), QStringLiteral("roomFilterChips"));
+        QVERIFY(chips);
+        QTRY_COMPARE(chips->property("current").toInt(), 5);
+        QTRY_COMPARE(rooms->rowCount(), 1);
+        QCOMPARE(rooms->data(rooms->index(0), RoomListModel::RoomIdRole).toString(),
+                 devs);
+
+        auto *reset = byName(f.item.get(), QStringLiteral("roomListResetView"));
+        QVERIFY(reset);
+        QTRY_VERIFY(reset->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(reset, "clicked"));
+        QTRY_COMPARE(rooms->filterMode(), 0);
+        QTRY_COMPARE(chips->property("current").toInt(), 0);
+        QTRY_COMPARE(rooms->rowCount(), 2);
+        QCOMPARE(settings->roomFilterMode(), 5);
+
+        QObject *showArchived = f.item->findChild<QObject *>(
+            QStringLiteral("roomListShowArchivedItem"));
+        QVERIFY(showArchived);
+        QVERIFY(QMetaObject::invokeMethod(showArchived, "triggered"));
+        QTRY_COMPARE(rooms->filterMode(), 5);
+        QTRY_COMPARE(chips->property("current").toInt(), 5);
+        QTRY_COMPARE(rooms->rowCount(), 1);
+        QCOMPARE(rooms->data(rooms->index(0), RoomListModel::RoomIdRole).toString(),
+                 devs);
+        QCOMPARE(settings->roomFilterMode(), 5);
+    }
+
+    void anAccountSwitchDropsTheVisibleQueryAndRelabelsTheScope()
+    {
+        Fixture f;
+        QVERIFY(load(f, R"QML(
+import QtQuick
+import MatrixClient
+RoomsPanel { width: 380; height: 700 }
+)QML", 380, 700));
+        auto *settings = f.controller->settings();
+        RoomListModel *rooms = f.controller->roomList();
+        auto *field = byName(f.item.get(), QStringLiteral("roomSearchField"));
+        QVERIFY(field);
+        settings->setRoomFilterMode(2);
+        QTRY_COMPARE(rooms->filterMode(), 2);
+
+        field->setProperty("text", QStringLiteral("General"));
+        QTRY_COMPARE(rooms->searchQuery(), QStringLiteral("General"));
+        QTRY_COMPARE(rooms->rowCount(), 1);
+        const QString before = rooms->property("scopeSummary").toString();
+        QVERIFY2(before.contains(QStringLiteral("@alice:mock.local")),
+                 qPrintable(before));
+
+        // Still inside the search debounce: this input belongs to the account
+        // that is about to be switched away from.
+        field->setProperty("text", QStringLiteral("Developers"));
+        QCOMPARE(rooms->searchQuery(), QStringLiteral("General"));
+
+        MockMatrixClient next;
+        QSignalSpy loggedIn(&next, &MatrixClient::loginSucceeded);
+        next.login(QStringLiteral("https://mock.local"),
+                   QStringLiteral("bob"), QStringLiteral("unused"));
+        QVERIFY(loggedIn.count() == 1 || loggedIn.wait(kTimeoutMs));
+        const auto restoreClient = qScopeGuard([&] { rooms->setClient(nullptr); });
+        rooms->setClient(&next);
+
+        QTRY_VERIFY(field->property("text").toString().isEmpty());
+        QTRY_VERIFY(rooms->searchQuery().isEmpty());
+        QTest::qWait(300);
+        QVERIFY2(rooms->searchQuery().isEmpty(),
+                 "the previous account's pending query landed after the switch");
+        QTRY_COMPARE(rooms->filterMode(), 2);
+        QTRY_COMPARE(rooms->rowCount(), 2);
+        const QString after = rooms->property("scopeSummary").toString();
+        QVERIFY2(after.contains(QStringLiteral("@bob:mock.local")), qPrintable(after));
+        QVERIFY2(!after.contains(QStringLiteral("@alice:mock.local")),
+                 qPrintable(after));
+        QVERIFY2(!after.contains(QStringLiteral("Search")), qPrintable(after));
+    }
 };
 
 QTEST_MAIN(RoomListClassicQmlTest)
