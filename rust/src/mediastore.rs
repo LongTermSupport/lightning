@@ -249,6 +249,11 @@ pub(crate) fn key_id(key: &[u8; 32]) -> String {
     hasher.finalize()[..16].iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// The marker `ensure_marked` writes: 16 bytes of key id as 32 hex digits.
+fn well_formed_key_id(text: &str) -> bool {
+    text.len() == 32 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 fn failed(err: &rusqlite::Error) -> Legacy {
     match err.sqlite_error_code() {
         Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt) => {
@@ -344,8 +349,18 @@ pub(crate) fn remove_legacy(store_path: &Path) -> bool {
 
 pub(crate) fn on_disk(dir: &Path, key: &[u8; 32]) -> OnDisk {
     match fs::read_to_string(dir.join(KEY_ID_FILE)) {
-        Ok(text) if text.trim() == key_id(key) => OnDisk::Matches,
-        Ok(_) => OnDisk::Differs,
+        Ok(text) => {
+            let text = text.trim();
+            if !well_formed_key_id(text) {
+                // A marker this store did not write cannot prove a mismatch.
+                return OnDisk::Unreadable;
+            }
+            if text == key_id(key) {
+                OnDisk::Matches
+            } else {
+                OnDisk::Differs
+            }
+        }
         Err(err) if err.kind() == io::ErrorKind::NotFound => match fs::read_dir(dir) {
             Ok(mut entries) => {
                 if entries.next().is_some() {

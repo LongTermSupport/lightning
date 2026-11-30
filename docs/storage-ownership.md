@@ -68,9 +68,12 @@ destructive path.
 
 A keyed store whose marker matches but which the SDK cannot open is kept
 unchanged and reported as `unreadable_preserved`; the session uses memory.
-Opening an `Unknown` legacy path that the SDK cannot open likewise keeps the
-bytes and falls back to memory. A readable pinned store still opens as
-`migration_pending` so its upload can finish.
+The same applies to a readable key-ID marker that is not 32 hex digits (empty,
+truncated or malformed): it is not proof of another key, so the store is
+preserved and reported unreadable. Only a well-formed different id is
+`key_mismatch_preserved`. Opening an `Unknown` legacy path that the SDK cannot
+open likewise keeps the bytes and falls back to memory. A readable pinned store
+still opens as `migration_pending` so its upload can finish.
 
 The state strings `ready` (`encrypted_admits`/`encrypted`), `migration_pending`,
 `temporarily_unavailable`, `key_mismatch_preserved` and `unreadable_preserved`
