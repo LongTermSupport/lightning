@@ -288,12 +288,10 @@ fn map_decrypt_error(error: age::DecryptError) -> EnvelopeError {
             required,
             maximum: MAX_WORK_FACTOR,
         },
-        age::DecryptError::NoMatchingKeys | age::DecryptError::KeyDecryptionFailed => {
-            EnvelopeError::WrongPassphrase
-        }
-        age::DecryptError::InvalidMac | age::DecryptError::DecryptionFailed => {
-            EnvelopeError::Tampered
-        }
+        age::DecryptError::NoMatchingKeys
+        | age::DecryptError::KeyDecryptionFailed
+        | age::DecryptError::DecryptionFailed => EnvelopeError::WrongPassphrase,
+        age::DecryptError::InvalidMac => EnvelopeError::Tampered,
         age::DecryptError::InvalidHeader | age::DecryptError::UnknownFormat => {
             EnvelopeError::NotAnAgeFile
         }
@@ -308,6 +306,7 @@ mod tests {
 
     const PASSPHRASE: &str = "lightning-envelope-test-passphrase";
     const OTHER_PASSPHRASE: &str = "lightning-envelope-other-passphrase";
+    const FIXTURE_PASSPHRASE: &str = "test-envelope-passphrase";
     const ACCOUNT: &str = "acct-fixture-0001";
     const PAYLOAD: &[u8] = b"envelope payload with a 64 KiB boundary below\n";
 
@@ -374,7 +373,7 @@ mod tests {
         ciphertext.truncate(ciphertext.len() - 1);
         assert!(matches!(
             decrypt_bytes(PASSPHRASE, &vault, &ciphertext),
-            Err(EnvelopeError::Truncated)
+            Err(EnvelopeError::Tampered)
         ));
     }
 
@@ -452,7 +451,7 @@ mod tests {
     /// Fixture produced by the official Go implementation:
     /// `age v1.3.2` (age-v1.3.2-linux-amd64.tar.gz, sha256
     /// `cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10`),
-    /// scrypt work factor 18, passphrase [`PASSPHRASE`], SHA-256
+    /// scrypt work factor 18, passphrase [`FIXTURE_PASSPHRASE`], SHA-256
     /// `a207677eff254408b8c3f6deefbf96a0ceba2be6fd3aa070dba8c9c1e9638aa4`.
     const OFFICIAL_AGE_FIXTURE: &[u8] = include_bytes!("testdata/age-v1.3.2-scrypt.age");
 
@@ -460,7 +459,7 @@ mod tests {
     fn official_age_cli_fixture_decrypts() {
         let vault = binding(EnvelopePurpose::Vault, ACCOUNT);
         assert_eq!(
-            decrypt_bytes(PASSPHRASE, &vault, OFFICIAL_AGE_FIXTURE).unwrap(),
+            decrypt_bytes(FIXTURE_PASSPHRASE, &vault, OFFICIAL_AGE_FIXTURE).unwrap(),
             b"fixture-payload-from-age-v1.3.2\n"
         );
         assert!(decrypt_bytes(OTHER_PASSPHRASE, &vault, OFFICIAL_AGE_FIXTURE).is_err());

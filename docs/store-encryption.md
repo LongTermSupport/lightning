@@ -671,8 +671,9 @@ Typed errors distinguish `NotAnAgeFile`, `NotPassphraseEncrypted`,
 `HeaderTooLarge`, `MalformedBinding`, `UnsupportedVersion`, `BindingMismatch`,
 `Io` and `Encrypt`. The passphrase is a `secrecy::SecretString` owned by the
 age recipient/identity and zeroized on drop. Reading to end requires the
-final authenticated age chunk; a missing final chunk is `Truncated`, never a
-short success.
+final authenticated age chunk; a shortened or altered final chunk is an
+authentication failure (`Tampered`), never a short success. `Truncated` is
+reserved for a header or binding line that ends before it is complete.
 
 ### 11.4 Rejected alternatives
 
@@ -695,7 +696,7 @@ run by the Rust test job with the `secretenvelope` filter):
 | library round trip | payload returned unchanged |
 | wrong passphrase | `WrongPassphrase` |
 | flipped ciphertext bit | `Tampered` |
-| truncated final byte | `Truncated` |
+| truncated final byte | `Tampered` (age treats a shortened final chunk as an authentication failure) |
 | work factor rewritten from 17 to 19 | `ExcessiveWork`, before scrypt runs |
 | vault binding used for an archive (or another account) | `BindingMismatch` |
 | separate vault/archive passphrases | neither decrypts with the other's passphrase |
