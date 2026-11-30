@@ -382,6 +382,7 @@ void PollCloseController::observe(const QString &roomId, const TimelineEvent &ev
         for (int i = 0; i < m_pending.size(); ++i) {
             Pending &p = m_pending[i];
             if (p.sawEcho || p.roomId != roomId
+                || p.question != event.pollQuestion
                 || (!p.threadRootId.isEmpty()
                     && p.threadRootId != event.threadRootId)
                 || (!p.userId.isEmpty() && p.userId != event.sender))
