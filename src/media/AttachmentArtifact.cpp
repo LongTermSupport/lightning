@@ -391,8 +391,9 @@ void AttachmentArtifactWorker::copy(const AttachmentArtifactJob &job)
                     category = QStringLiteral("short-read");
                     break;
                 }
-                const qint64 want =
-                    std::min(kChunkBytes, job.expectedSize - copied);
+                const qint64 want = std::min(
+                    AttachmentArtifactStore::kChunkBytes,
+                    job.expectedSize - copied);
                 const QByteArray chunk = input->read(want);
                 if (chunk.size() != want) {
                     category = QStringLiteral("short-read");
