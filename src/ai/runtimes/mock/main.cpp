@@ -27,8 +27,18 @@ using lightning::ai::runtime::runtimeMain;
 class MockBackend final : public EngineBackend
 {
 public:
+    explicit MockBackend(bool gatedHello)
+        : m_gatedHello(gatedHello)
+    {
+    }
+
     QJsonObject hello() const override
     {
+        QString version = QStringLiteral("1.0.0");
+        if (m_gatedHello) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(3000));
+            version = QStringLiteral("0.9.0-gated");
+        }
         QJsonArray capabilities;
         for (Capability capability :
              {Capability::Transcription, Capability::Ocr, Capability::Translation,
@@ -37,7 +47,7 @@ public:
         }
         return {{QStringLiteral("protocol"), 1},
                 {QStringLiteral("engine"), QStringLiteral("mock")},
-                {QStringLiteral("engineVersion"), QStringLiteral("1.0.0")},
+                {QStringLiteral("engineVersion"), version},
                 {QStringLiteral("capabilities"), capabilities},
                 {QStringLiteral("modelFormats"),
                  QJsonArray{QStringLiteral("mock")}},
@@ -70,6 +80,8 @@ public:
                 *errorId = QStringLiteral("model_missing");
             return false;
         }
+        if (modelPath.contains(QLatin1String("slowload")))
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
         QMutexLocker lock(&m_mutex);
         m_loadedModels = {modelPath};
         return true;
@@ -101,6 +113,13 @@ public:
             std::this_thread::sleep_for(std::chrono::milliseconds(delayMs));
             if (context.cancelled.load())
                 return cancelledResult(capability);
+        }
+        if (mode == QLatin1String("hold")) {
+            for (int step = 0; step < 500; ++step) {
+                if (context.cancelled.load())
+                    return cancelledResult(capability);
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
         }
         if (mode == QLatin1String("late")) {
             std::this_thread::sleep_for(std::chrono::milliseconds(400));
@@ -207,11 +226,16 @@ private:
     mutable QMutex m_mutex;
     QStringList m_loadedModels;
     int m_utterances = 0;
+    bool m_gatedHello = false;
 };
 
 } // namespace
 
 int main(int argc, char **argv)
 {
-    return runtimeMain(argc, argv, std::make_unique<MockBackend>());
+    const QString gate = qEnvironmentVariable("MOCK_HELLO_GATE");
+    const bool gated = !gate.isEmpty() && QFile::exists(gate);
+    if (gated)
+        QFile::remove(gate);
+    return runtimeMain(argc, argv, std::make_unique<MockBackend>(gated));
 }

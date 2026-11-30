@@ -6,7 +6,9 @@
 #include <QJsonValue>
 
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
+#include <deque>
 #include <mutex>
 #include <thread>
 
@@ -41,6 +43,31 @@ bool writeFrame(const OutputPtr &output, const QJsonObject &header,
     return true;
 }
 
+constexpr size_t kMaxQueuedTasks = 32;
+
+struct WorkItem {
+    enum class Kind { Probe, Load, Unload, Run };
+
+    Kind kind = Kind::Probe;
+    QJsonValue requestId;
+    Capability capability = Capability::Transcription;
+    QString modelPath;
+    int threads = 0;
+    QJsonArray models;
+    QJsonObject params;
+    QJsonObject payloadInfo;
+    QByteArray payload;
+    qint64 job = 0;
+};
+
+void writeRequestReply(const OutputPtr &output, const QJsonValue &requestId,
+                       QJsonObject object)
+{
+    if (!requestId.isUndefined())
+        object.insert(QStringLiteral("re"), requestId);
+    writeFrame(output, object);
+}
+
 QJsonObject resultHeader(const JobResult &result, qint64 job)
 {
     QJsonObject header;
@@ -72,6 +99,13 @@ QJsonObject resultHeader(const JobResult &result, qint64 job)
     return header;
 }
 
+struct WorkQueue {
+    std::mutex mutex;
+    std::condition_variable condition;
+    std::deque<WorkItem> items;
+    bool stopping = false;
+};
+
 } // namespace
 
 int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
@@ -88,12 +122,120 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
 
     const auto output = std::make_shared<Output>();
     auto backendPtr = std::shared_ptr<EngineBackend>(std::move(backend));
-    auto backendMutex = std::make_shared<std::mutex>();
     auto cancelled = std::make_shared<std::atomic_bool>(false);
     auto currentJob = std::make_shared<std::atomic<qint64>>(0);
     auto runActive = std::make_shared<std::atomic_bool>(false);
+    const auto queue = std::make_shared<WorkQueue>();
     FrameReader reader;
     char buffer[64 * 1024];
+
+    // One backend worker keeps probe/load/unload/run ordered; the reader thread
+    // stays free to see cancel and shutdown while a run holds the backend.
+    std::thread worker([queue, backendPtr, output, cancelled, currentJob, runActive] {
+        for (;;) {
+            WorkItem item;
+            {
+                std::unique_lock<std::mutex> lock(queue->mutex);
+                queue->condition.wait(
+                    lock, [&queue] { return queue->stopping || !queue->items.empty(); });
+                if (queue->stopping)
+                    return;
+                item = std::move(queue->items.front());
+                queue->items.pop_front();
+            }
+
+            switch (item.kind) {
+            case WorkItem::Kind::Probe:
+                writeRequestReply(output, item.requestId,
+                                  backendPtr->probe(item.modelPath, item.capability));
+                break;
+            case WorkItem::Kind::Load: {
+                QString error;
+                bool ok = true;
+                if (!item.models.isEmpty()) {
+                    for (const QJsonValue &model : item.models) {
+                        if (!backendPtr->load(model.toString(), item.capability,
+                                              item.threads, &error)) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                } else {
+                    ok = backendPtr->load(item.modelPath, item.capability, item.threads,
+                                          &error);
+                }
+                QJsonObject object{{QStringLiteral("ok"), ok}};
+                if (!ok) {
+                    object.insert(QStringLiteral("error"),
+                                  error.isEmpty() ? QStringLiteral("engine_failed")
+                                                  : error);
+                }
+                writeRequestReply(output, item.requestId, std::move(object));
+                break;
+            }
+            case WorkItem::Kind::Unload:
+                backendPtr->unload();
+                writeRequestReply(output, item.requestId,
+                                  QJsonObject{{QStringLiteral("ok"), true}});
+                break;
+            case WorkItem::Kind::Run: {
+                auto lastProgress =
+                    std::make_shared<std::chrono::steady_clock::time_point>(
+                        std::chrono::steady_clock::now() - std::chrono::milliseconds(1000));
+                auto progress = [output, job = item.job, lastProgress](double fraction) {
+                    const auto now = std::chrono::steady_clock::now();
+                    if (fraction < 1.0
+                        && now - *lastProgress < std::chrono::milliseconds(100))
+                        return;
+                    *lastProgress = now;
+                    writeFrame(output,
+                               QJsonObject{
+                                   {QStringLiteral("job"), QJsonValue(double(job))},
+                                   {QStringLiteral("fraction"), fraction}});
+                };
+                auto partial = [output, job = item.job](const QString &text) {
+                    writeFrame(output,
+                               QJsonObject{
+                                   {QStringLiteral("job"), QJsonValue(double(job))},
+                                   {QStringLiteral("text"), text}});
+                };
+                RunContext context{*cancelled, std::move(progress), std::move(partial)};
+                JobResult result =
+                    backendPtr->run(item.capability, item.params, item.payloadInfo,
+                                    item.payload, context);
+                // Clear the active job before publishing so a run accepted
+                // from the next read batch cannot be overwritten.
+                currentJob->store(0);
+                runActive->store(false);
+                if (!writeFrame(output, resultHeader(result, item.job))) {
+                    JobResult fallback;
+                    fallback.capability = item.capability;
+                    fallback.error = ErrorCode::InputTooLarge;
+                    writeFrame(output, resultHeader(fallback, item.job));
+                }
+                break;
+            }
+            }
+        }
+    });
+
+    const auto stopWorker = [queue, &worker] {
+        {
+            std::lock_guard<std::mutex> lock(queue->mutex);
+            queue->stopping = true;
+        }
+        queue->condition.notify_all();
+        worker.detach();
+    };
+
+    const auto enqueue = [queue](WorkItem item) {
+        std::lock_guard<std::mutex> lock(queue->mutex);
+        if (queue->stopping || queue->items.size() >= kMaxQueuedTasks)
+            return false;
+        queue->items.push_back(std::move(item));
+        queue->condition.notify_one();
+        return true;
+    };
 
     while (true) {
         // read(2), not fread: stdio keeps reading a pipe until the full
@@ -130,19 +272,14 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                            {QStringLiteral("error"), QStringLiteral("unsupported_format")}});
                     continue;
                 }
-                const QString modelPath =
-                    header.value(QStringLiteral("modelPath")).toString();
-                std::thread([backendPtr, backendMutex, output, requestId, modelPath,
-                             capability = *capability] {
-                    QJsonObject object;
-                    {
-                        std::lock_guard<std::mutex> lock(*backendMutex);
-                        object = backendPtr->probe(modelPath, capability);
-                    }
-                    if (!requestId.isUndefined())
-                        object.insert(QStringLiteral("re"), requestId);
-                    writeFrame(output, object);
-                }).detach();
+                WorkItem item;
+                item.kind = WorkItem::Kind::Probe;
+                item.requestId = requestId;
+                item.capability = *capability;
+                item.modelPath = header.value(QStringLiteral("modelPath")).toString();
+                if (!enqueue(std::move(item)))
+                    reply(QJsonObject{{QStringLiteral("ok"), false},
+                           {QStringLiteral("error"), errorId(ErrorCode::Busy)}});
                 continue;
             }
             if (op == QLatin1String("load")) {
@@ -153,51 +290,25 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                            {QStringLiteral("error"), QStringLiteral("unsupported_format")}});
                     continue;
                 }
-                const int threads = header.value(QStringLiteral("threads")).toInt(0);
-                const QJsonArray models = header.value(QStringLiteral("models")).toArray();
-                const QString modelPath =
-                    header.value(QStringLiteral("modelPath")).toString();
-                std::thread([backendPtr, backendMutex, output, requestId, capability =
-                                 *capability, threads, models, modelPath] {
-                    QString error;
-                    bool ok = true;
-                    {
-                        std::lock_guard<std::mutex> lock(*backendMutex);
-                        if (!models.isEmpty()) {
-                            for (const QJsonValue &model : models) {
-                                if (!backendPtr->load(model.toString(), capability, threads,
-                                                      &error)) {
-                                    ok = false;
-                                    break;
-                                }
-                            }
-                        } else {
-                            ok = backendPtr->load(modelPath, capability, threads, &error);
-                        }
-                    }
-                    QJsonObject object{{QStringLiteral("ok"), ok}};
-                    if (!ok) {
-                        object.insert(QStringLiteral("error"),
-                                      error.isEmpty() ? QStringLiteral("engine_failed")
-                                                      : error);
-                    }
-                    if (!requestId.isUndefined())
-                        object.insert(QStringLiteral("re"), requestId);
-                    writeFrame(output, object);
-                }).detach();
+                WorkItem item;
+                item.kind = WorkItem::Kind::Load;
+                item.requestId = requestId;
+                item.capability = *capability;
+                item.threads = header.value(QStringLiteral("threads")).toInt(0);
+                item.models = header.value(QStringLiteral("models")).toArray();
+                item.modelPath = header.value(QStringLiteral("modelPath")).toString();
+                if (!enqueue(std::move(item)))
+                    reply(QJsonObject{{QStringLiteral("ok"), false},
+                           {QStringLiteral("error"), errorId(ErrorCode::Busy)}});
                 continue;
             }
             if (op == QLatin1String("unload")) {
-                std::thread([backendPtr, backendMutex, output, requestId] {
-                    {
-                        std::lock_guard<std::mutex> lock(*backendMutex);
-                        backendPtr->unload();
-                    }
-                    QJsonObject object{{QStringLiteral("ok"), true}};
-                    if (!requestId.isUndefined())
-                        object.insert(QStringLiteral("re"), requestId);
-                    writeFrame(output, object);
-                }).detach();
+                WorkItem item;
+                item.kind = WorkItem::Kind::Unload;
+                item.requestId = requestId;
+                if (!enqueue(std::move(item)))
+                    reply(QJsonObject{{QStringLiteral("ok"), false},
+                           {QStringLiteral("error"), errorId(ErrorCode::Busy)}});
                 continue;
             }
             if (op == QLatin1String("cancel")) {
@@ -208,7 +319,7 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
             }
             if (op == QLatin1String("shutdown")) {
                 reply(QJsonObject{{QStringLiteral("ok"), true}});
-                std::fflush(stdout);
+                stopWorker();
                 return 0;
             }
             if (op == QLatin1String("run")) {
@@ -228,56 +339,24 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                         {QStringLiteral("error"), errorId(ErrorCode::Busy)}});
                     continue;
                 }
-                const QJsonObject params =
-                    header.value(QStringLiteral("params")).toObject();
-                const QJsonObject payloadInfo =
+                WorkItem item;
+                item.kind = WorkItem::Kind::Run;
+                item.job = job;
+                item.capability = *capability;
+                item.params = header.value(QStringLiteral("params")).toObject();
+                item.payloadInfo =
                     header.value(QStringLiteral("payloadInfo")).toObject();
-                QByteArray payload = frame->payload;
+                item.payload = frame->payload;
                 currentJob->store(job);
                 cancelled->store(false);
-
-                auto lastProgress = std::make_shared<std::chrono::steady_clock::time_point>(
-                    std::chrono::steady_clock::now()
-                    - std::chrono::milliseconds(1000));
-                auto progress = [output, job, lastProgress](double fraction) {
-                    const auto now = std::chrono::steady_clock::now();
-                    if (fraction < 1.0
-                        && now - *lastProgress < std::chrono::milliseconds(100))
-                        return;
-                    *lastProgress = now;
-                    writeFrame(output,
-                               QJsonObject{{QStringLiteral("job"), QJsonValue(double(job))},
-                                {QStringLiteral("fraction"), fraction}});
-                };
-                auto partial = [output, job](const QString &text) {
-                    writeFrame(output,
-                               QJsonObject{{QStringLiteral("job"), QJsonValue(double(job))},
-                                {QStringLiteral("text"), text}});
-                };
-                std::thread([backendPtr, backendMutex, capability = *capability, params,
-                             payloadInfo, payload = std::move(payload), cancelled,
-                             progress = std::move(progress),
-                             partial = std::move(partial), output, job, currentJob,
-                             runActive]() {
-                    RunContext context{*cancelled, std::move(progress),
-                                       std::move(partial)};
-                    JobResult result;
-                    {
-                        std::lock_guard<std::mutex> lock(*backendMutex);
-                        result = backendPtr->run(capability, params, payloadInfo, payload,
-                                                 context);
-                    }
-                    // Clear the active job before publishing so a run accepted
-                    // from the next read batch cannot be overwritten.
+                if (!enqueue(std::move(item))) {
                     currentJob->store(0);
                     runActive->store(false);
-                    if (!writeFrame(output, resultHeader(result, job))) {
-                        JobResult fallback;
-                        fallback.capability = capability;
-                        fallback.error = ErrorCode::InputTooLarge;
-                        writeFrame(output, resultHeader(fallback, job));
-                    }
-                }).detach();
+                    reply(QJsonObject{
+                        {QStringLiteral("job"), QJsonValue(double(job))},
+                        {QStringLiteral("ok"), false},
+                        {QStringLiteral("error"), errorId(ErrorCode::Busy)}});
+                }
                 continue;
             }
 
@@ -285,10 +364,13 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                    {QStringLiteral("error"), QStringLiteral("engine_failed")}});
         }
 
-        if (reader.failed())
+        if (reader.failed()) {
+            stopWorker();
             return 2;
+        }
     }
 
+    stopWorker();
     return 0;
 }
 

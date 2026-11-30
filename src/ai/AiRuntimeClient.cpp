@@ -225,7 +225,7 @@ void AiRuntimeClient::hello()
         startIfNeeded();
     const quint64 id = m_nextRequestId++;
     m_requests.insert(id, {RequestKind::Hello, Capability::Transcription,
-                           defer ? m_generation + 1 : m_generation});
+                           defer ? m_generation + 1 : m_generation, ++m_helloEpoch});
     QJsonObject header;
     header.insert(QStringLiteral("op"), QStringLiteral("hello"));
     header.insert(QStringLiteral("protocol"), 1);
@@ -382,6 +382,20 @@ void AiRuntimeClient::cancel(quint64 jobId)
     if (it == m_jobs.end() || it->cancelled)
         return;
 
+    if (it->generation > m_generation) {
+        for (int i = m_deferredFrames.size() - 1; i >= 0; --i) {
+            if (m_deferredFrames.at(i).runJobId == jobId)
+                m_deferredFrames.removeAt(i);
+        }
+        JobResult result;
+        result.jobId = jobId;
+        result.capability = it->request.capability;
+        result.source = it->request.source;
+        result.error = ErrorCode::Cancelled;
+        finishJob(jobId, result);
+        return;
+    }
+
     it->cancelled = true;
     const int generation = it->generation;
 
@@ -418,6 +432,7 @@ void AiRuntimeClient::restart()
 {
     m_helloValid = false;
     m_hello = {};
+    ++m_helloEpoch;
     if (m_process.state() != QProcess::NotRunning)
         shutdown();
 }
@@ -488,6 +503,8 @@ void AiRuntimeClient::handleFrame(const runtime::Frame &frame)
         m_requests.erase(request);
 
         if (state.kind == RequestKind::Hello) {
+            if (state.helloEpoch != m_helloEpoch)
+                return;
             const bool ok = header.value(QStringLiteral("protocol")).toInt() == 1;
             if (ok) {
                 m_hello = header;
@@ -603,6 +620,8 @@ void AiRuntimeClient::onProcessStopped()
         const RequestState state = it.value();
         m_requests.erase(it);
         if (state.kind == RequestKind::Hello) {
+            if (state.helloEpoch != m_helloEpoch)
+                continue;
             emit helloFinished(false, {});
         } else if (state.kind == RequestKind::Probe) {
             emit probeFinished(id, false, {});

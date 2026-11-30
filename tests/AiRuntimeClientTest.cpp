@@ -93,6 +93,8 @@ private Q_SLOTS:
     void overlappingRunsRejectTheSecondAndTheActiveJobCancels();
     void oversizedResultTerminatesImmediately();
     void secondRunWhileOneIsActiveIsBusy();
+    void cancelOfADeferredRunDropsItWithoutSpawn();
+    void orderedWorkQueueKeepsLoadsAndCancelConsistent();
 };
 
 void AiRuntimeClientTest::initTestCase()
@@ -672,6 +674,187 @@ void AiRuntimeClientTest::secondRunWhileOneIsActiveIsBusy()
     client.run(92, transcriptionRequest());
     QVERIFY(later.wait(10000));
     QCOMPARE(takeResult(later).error, ErrorCode::None);
+}
+
+void AiRuntimeClientTest::cancelOfADeferredRunDropsItWithoutSpawn()
+{
+    AiRuntimeClient client(kMockRuntime);
+    QSignalSpy first(&client, &AiRuntime::jobFinished);
+    client.run(100, transcriptionRequest());
+    QVERIFY(first.wait(15000));
+    QVERIFY(takeResult(first).error == ErrorCode::None);
+
+    const int spawns = client.spawnCount();
+    QSignalSpy exited(&client, &AiRuntime::exited);
+    client.shutdown();
+
+    JobRequest deferred = transcriptionRequest();
+    deferred.capability = Capability::Translation;
+    deferred.params =
+        QJsonObject{{QStringLiteral("target"), QStringLiteral("en")}};
+    deferred.payload = QByteArrayLiteral("CONFIDENTIAL-PAYLOAD-MARKER");
+    deferred.payloadInfo =
+        QJsonObject{{QStringLiteral("kind"), QStringLiteral("text")}};
+
+    QSignalSpy finished(&client, &AiRuntime::jobFinished);
+    client.run(101, deferred);
+    client.cancel(101);
+
+    QCOMPARE(finished.count(), 1);
+    const JobResult result = takeResult(finished);
+    QCOMPARE(result.error, ErrorCode::Cancelled);
+    QVERIFY(result.text.isEmpty());
+
+    QVERIFY(exited.wait(8000));
+    QTest::qWait(300);
+    QCOMPARE(client.spawnCount(), spawns);
+    QCOMPARE(finished.count(), 0);
+}
+
+void AiRuntimeClientTest::orderedWorkQueueKeepsLoadsAndCancelConsistent()
+{
+    QProcess process;
+    process.setProgram(kMockRuntime);
+    process.start();
+    QVERIFY(process.waitForStarted(5000));
+
+    using lightning::ai::runtime::FrameReader;
+    using lightning::ai::runtime::encodeFrame;
+
+    FrameReader reader;
+    QByteArray pending;
+    QList<QJsonObject> frames;
+    auto send = [&](const QJsonObject &header, const QByteArray &payload = {}) {
+        if (process.write(encodeFrame(header, payload)) <= 0)
+            return false;
+        return process.waitForBytesWritten(1000);
+    };
+    auto pump = [&] {
+        if (process.waitForReadyRead(50))
+            pending += process.readAllStandardOutput();
+        if (pending.isEmpty())
+            return;
+        reader.feed(pending);
+        pending.clear();
+        while (auto frame = reader.next())
+            frames.append(frame->header);
+    };
+    auto waitFor = [&](const std::function<bool(const QJsonObject &)> &match,
+                       int timeoutMs) -> std::optional<QJsonObject> {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < timeoutMs) {
+            for (const QJsonObject &header : std::as_const(frames)) {
+                if (match(header))
+                    return header;
+            }
+            pump();
+        }
+        return std::nullopt;
+    };
+    auto indexOf = [&](quint64 id) {
+        for (int i = 0; i < frames.size(); ++i) {
+            if (quint64(frames.at(i).value(QStringLiteral("re")).toInteger()) == id)
+                return i;
+        }
+        return -1;
+    };
+    auto runFor = [](qint64 job, const QString &mode) {
+        return QJsonObject{
+            {QStringLiteral("op"), QStringLiteral("run")},
+            {QStringLiteral("job"), QJsonValue(double(job))},
+            {QStringLiteral("capability"), QStringLiteral("transcription")},
+            {QStringLiteral("params"), QJsonObject{{QStringLiteral("mock"), mode}}},
+            {QStringLiteral("payloadInfo"),
+             QJsonObject{{QStringLiteral("kind"), QStringLiteral("pcm16")}}}};
+    };
+    auto loadFor = [](quint64 id, const QString &path) {
+        return QJsonObject{
+            {QStringLiteral("op"), QStringLiteral("load")},
+            {QStringLiteral("re"), QJsonValue(double(id))},
+            {QStringLiteral("modelPath"), path},
+            {QStringLiteral("capability"), QStringLiteral("transcription")},
+            {QStringLiteral("threads"), 1}};
+    };
+
+    QVERIFY(send(runFor(1, QStringLiteral("hold")), QByteArray(64, '\0')));
+    QVERIFY(send(loadFor(11, QStringLiteral("/models/slowload-A"))));
+    QVERIFY(send(QJsonObject{{QStringLiteral("op"), QStringLiteral("unload")},
+                             {QStringLiteral("re"), QJsonValue(double(12))}}));
+    QVERIFY(send(loadFor(13, QStringLiteral("/models/fastload-B"))));
+    for (int i = 0; i < 80; ++i) {
+        QVERIFY(send(QJsonObject{
+            {QStringLiteral("op"), QStringLiteral("probe")},
+            {QStringLiteral("re"), QJsonValue(double(100 + i))},
+            {QStringLiteral("capability"), QStringLiteral("transcription")},
+            {QStringLiteral("modelPath"), QStringLiteral("/models/mock")}}));
+    }
+    QVERIFY(send(QJsonObject{{QStringLiteral("op"), QStringLiteral("cancel")},
+                             {QStringLiteral("job"), QJsonValue(double(1))}}));
+
+    const auto busy = waitFor(
+        [](const QJsonObject &header) {
+            const qint64 id = header.value(QStringLiteral("re")).toInteger();
+            return id >= 100 && id < 180
+                && header.value(QStringLiteral("error")).toString()
+                    == QStringLiteral("busy");
+        },
+        5000);
+    const auto cancelled = waitFor(
+        [](const QJsonObject &header) {
+            return header.value(QStringLiteral("job")).toInteger() == 1
+                && header.contains(QStringLiteral("ok"));
+        },
+        8000);
+    if (!busy.has_value() || !cancelled.has_value()) {
+        process.kill();
+        process.waitForFinished(2000);
+    }
+    QVERIFY2(busy.has_value(), "work beyond the queue bound must be rejected");
+    QVERIFY2(cancelled.has_value(), "cancel must reach the active run");
+    QVERIFY(!cancelled->value(QStringLiteral("ok")).toBool());
+    QCOMPARE(cancelled->value(QStringLiteral("error")).toString(),
+             QStringLiteral("cancelled"));
+
+    QVERIFY(waitFor(
+                [](const QJsonObject &header) {
+                    return header.value(QStringLiteral("re")).toInteger() == 13;
+                },
+                8000)
+                .has_value());
+    const int slowIndex = indexOf(11);
+    const int unloadIndex = indexOf(12);
+    const int fastIndex = indexOf(13);
+    QVERIFY2(slowIndex >= 0 && unloadIndex >= 0 && fastIndex >= 0,
+             "every queued operation must be answered");
+    QVERIFY2(slowIndex < unloadIndex && unloadIndex < fastIndex,
+             "load and unload replies must follow submission order");
+
+    QJsonObject probeRun{
+        {QStringLiteral("op"), QStringLiteral("run")},
+        {QStringLiteral("job"), QJsonValue(double(2))},
+        {QStringLiteral("capability"), QStringLiteral("transcription")},
+        {QStringLiteral("params"), QJsonObject{}},
+        {QStringLiteral("payloadInfo"),
+         QJsonObject{{QStringLiteral("kind"), QStringLiteral("pcm16")}}}};
+    QVERIFY(send(probeRun, QByteArray(64, '\0')));
+    const auto finalRun = waitFor(
+        [](const QJsonObject &header) {
+            return header.value(QStringLiteral("job")).toInteger() == 2
+                && header.contains(QStringLiteral("ok"));
+        },
+        8000);
+    QVERIFY(finalRun.has_value());
+    QVERIFY(finalRun->value(QStringLiteral("ok")).toBool());
+    const QJsonArray loaded =
+        finalRun->value(QStringLiteral("extra")).toObject()
+            .value(QStringLiteral("loaded"))
+            .toArray();
+    QCOMPARE(loaded.size(), 1);
+    QCOMPARE(loaded.at(0).toString(), QStringLiteral("/models/fastload-B"));
+
+    process.kill();
+    QVERIFY(process.waitForFinished(2000));
 }
 
 QTEST_GUILESS_MAIN(AiRuntimeClientTest)

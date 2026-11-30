@@ -89,6 +89,7 @@ private:
         RequestKind kind = RequestKind::Hello;
         Capability capability = Capability::Transcription;
         int generation = 0;
+        quint64 helloEpoch = 0;
     };
 
     struct ActiveJob {
@@ -146,6 +147,7 @@ private:
     int m_idleMs = 120'000;
     int m_watchdogOverrideMs = 0;
     quint64 m_nextRequestId = 1;
+    quint64 m_helloEpoch = 0;
     qint64 m_stderrBytes = 0;
 };
 

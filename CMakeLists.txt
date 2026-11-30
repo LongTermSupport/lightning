@@ -1999,6 +1999,9 @@ if(BUILD_TESTING)
 
         qt_add_executable(ai-engine-registry-test tests/AiEngineRegistryTest.cpp)
         target_include_directories(ai-engine-registry-test PRIVATE src)
+        target_compile_definitions(ai-engine-registry-test PRIVATE
+            AI_MOCK_RUNTIME="$<TARGET_FILE:lightning-ai-mock>")
+        add_dependencies(ai-engine-registry-test lightning-ai-mock)
         target_link_libraries(ai-engine-registry-test
             PRIVATE lightning-app-testlib Qt6::Test)
         add_test(NAME ai-engine-registry COMMAND ai-engine-registry-test)
