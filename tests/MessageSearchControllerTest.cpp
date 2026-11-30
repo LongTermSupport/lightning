@@ -1373,6 +1373,91 @@ private Q_SLOTS:
         QVERIFY(model.totalCount() >= static_cast<quint64>(model.rowCount()));
     }
 
+    void aFirstPageWithOnlyARedactedResultHasZeroCount()
+    {
+        ManualSearchClient client;
+        QVERIFY(login(client));
+        MessageSearchController model;
+        model.setDebounceMs(0);
+        model.setClient(&client);
+        model.setSource(QStringLiteral("server"));
+        const QString room = QStringLiteral("!general:mock.local");
+        model.setQuery(QStringLiteral("only"));
+        QTRY_COMPARE(model.state(), QStringLiteral("loading"));
+
+        Q_EMIT client.eventRedacted(room, QStringLiteral("$secret"));
+        client.answerServer(
+            QVariantList{ resultRow(room, QStringLiteral("$secret"),
+                                    QStringLiteral("secret only")) },
+            QString(), 1);
+        QTRY_COMPARE(model.state(), QStringLiteral("no_results"));
+        QCOMPARE(model.rowCount(), 0);
+        QCOMPARE(model.totalCount(), 0);
+    }
+
+    void aFirstPageRedactionKeepsTheCompanionCount()
+    {
+        ManualSearchClient client;
+        QVERIFY(login(client));
+        MessageSearchController model;
+        model.setDebounceMs(0);
+        model.setClient(&client);
+        model.setSource(QStringLiteral("server"));
+        const QString room = QStringLiteral("!general:mock.local");
+        model.setQuery(QStringLiteral("companion"));
+        QTRY_COMPARE(model.state(), QStringLiteral("loading"));
+
+        Q_EMIT client.eventRedacted(room, QStringLiteral("$secret"));
+        client.answerServer(
+            QVariantList{ resultRow(room, QStringLiteral("$secret"),
+                                    QStringLiteral("secret companion")),
+                          resultRow(room, QStringLiteral("$keep"),
+                                    QStringLiteral("keep companion")) },
+            QString(), 2);
+        QTRY_COMPARE(model.state(), QStringLiteral("results"));
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.rowAt(0).value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$keep"));
+        QCOMPARE(model.totalCount(), 1);
+    }
+
+    void aRepeatedRedactedIdentityIsNotCountedTwice()
+    {
+        ManualSearchClient client;
+        QVERIFY(login(client));
+        MessageSearchController model;
+        model.setDebounceMs(0);
+        model.setClient(&client);
+        model.setSource(QStringLiteral("server"));
+        const QString room = QStringLiteral("!general:mock.local");
+        model.setQuery(QStringLiteral("repeat"));
+        QTRY_COMPARE(model.state(), QStringLiteral("loading"));
+        client.answerServer(
+            QVariantList{ resultRow(room, QStringLiteral("$secret"),
+                                    QStringLiteral("secret repeat")),
+                          resultRow(room, QStringLiteral("$keep"),
+                                    QStringLiteral("keep repeat")) },
+            QStringLiteral("batch2"), 4);
+        QTRY_COMPARE(model.state(), QStringLiteral("results"));
+        QCOMPARE(model.rowCount(), 2);
+        QCOMPARE(model.totalCount(), 4);
+
+        model.loadMore();
+        QTRY_COMPARE(model.state(), QStringLiteral("loading_more"));
+        Q_EMIT client.eventRedacted(room, QStringLiteral("$secret"));
+        QCOMPARE(model.totalCount(), 3);
+
+        client.answerServer(
+            QVariantList{ resultRow(room, QStringLiteral("$secret"),
+                                    QStringLiteral("secret repeat")),
+                          resultRow(room, QStringLiteral("$older"),
+                                    QStringLiteral("older repeat")) },
+            QString(), 4);
+        QTRY_COMPARE(model.state(), QStringLiteral("results"));
+        QCOMPARE(model.rowCount(), 2);
+        QCOMPARE(model.totalCount(), 3);
+    }
+
     void aPendingPageAfterRedactionOverflowCannotRestoreAResult()
     {
         ManualSearchClient client;

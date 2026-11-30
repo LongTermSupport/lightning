@@ -641,10 +641,18 @@ void MessageSearchController::onLocalSearchFinished(
 
     QList<QVariantMap> rows;
     rows.reserve(results.size());
+    int newlyRemoved = 0;
     for (const QVariant &value : results) {
         QVariantMap row = value.toMap();
-        if (isRedactedRow(row))
+        if (isRedactedRow(row)) {
+            const QString id =
+                row.value(QStringLiteral("eventId")).toString();
+            if (!id.isEmpty() && !m_removedResultIds.contains(id)) {
+                m_removedResultIds.insert(id);
+                ++newlyRemoved;
+            }
             continue;
+        }
         if (replyTargetRedacted(row))
             row.insert(QStringLiteral("body"), redactedReplyBody(row));
         if (!row.contains(QStringLiteral("hasLink")))
@@ -823,6 +831,8 @@ void MessageSearchController::dispatch(bool nextPage)
 
 void MessageSearchController::requestPage(bool append)
 {
+    if (!append)
+        m_removedResultIds.clear();
     if (effectiveSource() == QLatin1String("local")) {
         // No cursor: request a bigger page and replace. Offset paging against
         // an index being written would drop or repeat rows. Grown from the last
@@ -881,10 +891,18 @@ void MessageSearchController::onSearchFinished(quint64 opId, bool ok,
     }
     QList<QVariantMap> rows;
     rows.reserve(results.size());
+    int newlyRemoved = 0;
     for (const QVariant &value : results) {
         QVariantMap row = value.toMap();
-        if (isRedactedRow(row))
+        if (isRedactedRow(row)) {
+            const QString id =
+                row.value(QStringLiteral("eventId")).toString();
+            if (!id.isEmpty() && !m_removedResultIds.contains(id)) {
+                m_removedResultIds.insert(id);
+                ++newlyRemoved;
+            }
             continue;
+        }
         if (replyTargetRedacted(row))
             row.insert(QStringLiteral("body"), redactedReplyBody(row));
         if (!matchesFilters(row,false))
@@ -908,9 +926,15 @@ void MessageSearchController::onSearchFinished(quint64 opId, bool ok,
         endInsertRows();
     }
     m_nextBatch = nextBatch;
-    m_totalCount = m_pendingIsNextPage
-        ? qMax(qMin(count, m_totalCount), quint64(m_rows.size()))
-        : qMax(count, quint64(m_rows.size()));
+    if (m_pendingIsNextPage) {
+        const quint64 carried = m_totalCount >= static_cast<quint64>(newlyRemoved)
+            ? m_totalCount - static_cast<quint64>(newlyRemoved) : 0;
+        m_totalCount = qMax(qMin(count, carried), quint64(m_rows.size()));
+    } else {
+        const quint64 adjusted = count >= static_cast<quint64>(m_removedResultIds.size())
+            ? count - static_cast<quint64>(m_removedResultIds.size()) : 0;
+        m_totalCount = qMax(adjusted, quint64(m_rows.size()));
+    }
     const bool hasClientFilters = hasIgnoredUsers(this)
         || !m_mentionUsers.isEmpty()
         || !m_contentTypes.isEmpty()
@@ -946,9 +970,16 @@ void MessageSearchController::onRedacted(const QString &eventId)
     rememberRedacted(eventId);
 
     int removed = 0;
+    int newlyRemoved = 0;
     for (int row = m_rows.size() - 1; row >= 0; --row) {
         QVariantMap &entry = m_rows[row];
         if (isRedactedRow(entry)) {
+            const QString id =
+                entry.value(QStringLiteral("eventId")).toString();
+            if (!id.isEmpty() && !m_removedResultIds.contains(id)) {
+                m_removedResultIds.insert(id);
+                ++newlyRemoved;
+            }
             beginRemoveRows(QModelIndex(), row, row);
             m_rows.removeAt(row);
             endRemoveRows();
@@ -965,7 +996,7 @@ void MessageSearchController::onRedacted(const QString &eventId)
     }
     if (removed == 0)
         return;
-    const quint64 by = static_cast<quint64>(removed);
+    const quint64 by = static_cast<quint64>(newlyRemoved);
     m_totalCount = m_totalCount >= by ? m_totalCount - by : 0;
     m_totalCount = qMax<quint64>(m_totalCount, quint64(m_rows.size()));
     if (m_pendingOp == 0)
@@ -995,6 +1026,7 @@ void MessageSearchController::forgetRedacted()
 {
     m_redactedIds.clear();
     m_redactedOrder.clear();
+    m_removedResultIds.clear();
 }
 
 bool MessageSearchController::isRedactedRow(const QVariantMap &row) const

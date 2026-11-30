@@ -270,6 +270,7 @@ private:
     bool m_backgroundIndexSpent = false;
     QSet<QString> m_redactedIds;
     QList<QString> m_redactedOrder;
+    QSet<QString> m_removedResultIds;
     static constexpr int kLocalPage = 50;
     static constexpr int kMaxRedactedIds = 2048;
 };
