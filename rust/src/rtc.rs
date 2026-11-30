@@ -31,10 +31,7 @@ pub(crate) const EV_NOTIFICATION_UNSTABLE: &str =
 
 const APPLICATION_CALL: &str = "m.call";
 
-pub(crate) const SLOT_ID_ROOM: &str = "ROOM";
-/// The deployed MatrixRTC slot; the CS token request must name the same slot
-/// as the membership this client published.
-pub(crate) const LEGACY_SLOT_ID: &str = "m.call#ROOM";
+const SLOT_ID_ROOM: &str = "ROOM";
 const SLOT_ID_STABLE_ROOM: &str = "m.call#room";
 
 const DEFAULT_EXPIRE_MS: u64 = 4 * 60 * 60 * 1000;
@@ -427,52 +424,107 @@ pub(crate) fn is_cs_livekit_url(service_url: &str) -> bool {
         .is_some_and(|url| url.scheme() == "wss")
 }
 
-const MAX_TRANSPORT_HINTS: usize = 64;
-static TRANSPORT_HINTS: Mutex<BTreeMap<String, (TransportKind, Option<String>)>> =
-    Mutex::new(BTreeMap::new());
+/// The stable membership instance this client published. A CS token request
+/// must name that instance, not a legacy slot fallback.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CsLivekitConnection {
+    pub server_name: Option<String>,
+    pub slot_id: String,
+    pub member_id: String,
+}
 
-/// The token client later receives only the service URL, so remember the
-/// discovered metadata by that URL. Server names are routing metadata, not
-/// credentials; the set is bounded.
-fn remember_transport_hint(transport: &LivekitTransport) {
-    if transport.kind != TransportKind::CsLivekit {
-        return;
-    }
-    if let Ok(mut hints) = TRANSPORT_HINTS.lock() {
-        if !hints.contains_key(&transport.service_url)
-            && hints.len() >= MAX_TRANSPORT_HINTS
+#[derive(Clone, Debug)]
+struct ConnectionTransport {
+    kind: TransportKind,
+    stable: Option<CsLivekitConnection>,
+}
+
+const MAX_CONNECTION_TRANSPORTS: usize = 256;
+static CONNECTION_TRANSPORTS: Mutex<
+    BTreeMap<(String, String, String), ConnectionTransport>
+> = Mutex::new(BTreeMap::new());
+
+fn connection_key(
+    store_path: &std::path::Path,
+    room_id: &str,
+    service_url: &str,
+) -> (String, String, String) {
+    (store_path.to_string_lossy().into_owned(), room_id.to_owned(),
+     service_url.to_owned())
+}
+
+/// Record the transport in the room's connection plan. `stable` is the local
+/// stable membership tuple once one has been published; discovery records the
+/// transport first so publishing can attach the tuple later.
+pub(crate) fn record_connection_transport(
+    store_path: &std::path::Path,
+    room_id: &str,
+    transport: &LivekitTransport,
+    stable: Option<(&str, &str)>,
+) {
+    let key = connection_key(store_path, room_id, &transport.service_url);
+    let stable = match (transport.kind, stable) {
+        (TransportKind::CsLivekit, Some((slot_id, member_id))) => {
+            Some(CsLivekitConnection {
+                server_name: transport.server_name.clone(),
+                slot_id: slot_id.to_owned(),
+                member_id: member_id.to_owned(),
+            })
+        }
+        (TransportKind::CsLivekit, None) => None,
+        (TransportKind::LegacyService, _) => None,
+    };
+    if let Ok(mut connections) = CONNECTION_TRANSPORTS.lock() {
+        if !connections.contains_key(&key)
+            && connections.len() >= MAX_CONNECTION_TRANSPORTS
         {
-            if let Some(oldest) = hints.keys().next().cloned() {
-                hints.remove(&oldest);
+            if let Some(oldest) = connections.keys().next().cloned() {
+                connections.remove(&oldest);
             }
         }
-        hints.insert(
-            transport.service_url.clone(),
-            (transport.kind, transport.server_name.clone()),
-        );
+        // A later discovery pass must not erase a tuple that publishing set.
+        if let Some(existing) = connections.get_mut(&key) {
+            if existing.stable.is_some()
+                && transport.kind != TransportKind::CsLivekit
+            {
+                return;
+            }
+            existing.kind = transport.kind;
+            if stable.is_some() {
+                existing.stable = stable;
+            }
+            return;
+        }
+        connections.insert(key, ConnectionTransport {
+            kind: transport.kind,
+            stable,
+        });
     }
 }
 
-pub(crate) fn transport_hint(service_url: &str)
-    -> Option<(TransportKind, Option<String>)>
-{
-    TRANSPORT_HINTS.lock().ok()?.get(service_url).cloned()
-}
-
-pub(crate) fn transport_kind(service_url: &str) -> TransportKind {
-    transport_hint(service_url)
-        .map(|(kind, _)| kind)
-        .unwrap_or_else(|| {
-            if is_cs_livekit_url(service_url) {
-                TransportKind::CsLivekit
-            } else {
-                TransportKind::LegacyService
-            }
-        })
-}
-
-pub(crate) fn transport_server_name(service_url: &str) -> Option<String> {
-    transport_hint(service_url).and_then(|(_, name)| name)
+/// The connection plan for this account, room and service URL. A wss URL
+/// without a stable tuple is refused rather than silently using the legacy
+/// identity; an https URL with no plan keeps the legacy default.
+pub(crate) fn cs_livekit_connection(
+    store_path: &std::path::Path,
+    room_id: &str,
+    service_url: &str,
+) -> Result<Option<CsLivekitConnection>, &'static str> {
+    let key = connection_key(store_path, room_id, service_url);
+    let found = CONNECTION_TRANSPORTS.lock().ok()
+        .and_then(|connections| connections.get(&key).cloned());
+    match found {
+        Some(connection) if connection.kind == TransportKind::CsLivekit => {
+            connection.stable
+                .ok_or("stable_context_missing")
+                .map(Some)
+        }
+        Some(_) => Ok(None),
+        None if is_cs_livekit_url(service_url) => {
+            Err("stable_context_missing")
+        }
+        None => Ok(None),
+    }
 }
 
 /// Legacy members publish on the oldest member's focus. Compatibility
@@ -604,14 +656,12 @@ pub(crate) fn parse_transport(value: &serde_json::Value) -> Option<LivekitTransp
     if let Some(url) = object.get("url").and_then(|value| value.as_str()) {
         let service_url = normalize_cs_livekit_url(url)?;
         let server_name = parse_server_name(object.get("server_name"))?;
-        let transport = LivekitTransport {
+        return Some(LivekitTransport {
             service_url,
             alias,
             server_name,
             kind: TransportKind::CsLivekit,
-        };
-        remember_transport_hint(&transport);
-        return Some(transport);
+        });
     }
     if transport_type == "m.livekit" {
         return None;
@@ -2141,6 +2191,12 @@ pub(crate) fn request_transports(
             .unwrap_or_default();
         let plan = plan_foci(&session_members, &own_identity,
                              server_transports.first().cloned());
+        for transport in &server_transports {
+            record_connection_transport(&store_path, &room_id, transport, None);
+        }
+        if let Some(focus) = participant_focus.as_ref() {
+            record_connection_transport(&store_path, &room_id, focus, None);
+        }
 
         enqueue(&events, json!({
             "type": "rtc_transports",
@@ -4774,10 +4830,14 @@ mod tests {
         assert_eq!(wire["livekit_service_url"], "wss://cs-transport.example.org");
         assert_eq!(wire["url"], "wss://cs-transport.example.org");
         assert_eq!(wire["server_name"], "example.org");
-        assert_eq!(transport_kind("wss://cs-transport.example.org"),
-                   TransportKind::CsLivekit);
-        assert_eq!(transport_server_name("wss://cs-transport.example.org")
-                       .as_deref(), Some("example.org"));
+        record_connection_transport(
+            std::path::Path::new("/acct-parse"), "!parse:example",
+            &transport, None);
+        assert_eq!(
+            cs_livekit_connection(
+                std::path::Path::new("/acct-parse"), "!parse:example",
+                &transport.service_url),
+            Err("stable_context_missing"));
 
         let https = parse_transport(&json!({
             "type": "livekit",
@@ -4800,13 +4860,88 @@ mod tests {
         let wire = transport.to_json();
         assert!(wire.get("url").is_none());
         assert!(wire.get("server_name").is_none());
-        assert_eq!(transport_kind("https://sfu.example.org"),
-                   TransportKind::LegacyService);
+        record_connection_transport(
+            std::path::Path::new("/acct-legacy"), "!legacy:example",
+            &transport, None);
+        assert_eq!(
+            cs_livekit_connection(
+                std::path::Path::new("/acct-legacy"), "!legacy:example",
+                "https://sfu.example.org"),
+            Ok(None));
+        assert_eq!(
+            cs_livekit_connection(
+                std::path::Path::new("/acct-legacy"), "!legacy:example",
+                "wss://unknown.example.org"),
+            Err("stable_context_missing"));
         assert!(parse_transport(&json!({
             "type": "m.livekit",
             "livekit_service_url": "https://sfu.example.org",
         }))
         .is_none());
+    }
+
+    #[test]
+    fn cs_livekit_connection_metadata_is_room_and_account_scoped() {
+        let url = "wss://shared-transport.example.org";
+        let transport = |server: &str| LivekitTransport {
+            service_url: url.to_owned(),
+            alias: None,
+            server_name: Some(server.to_owned()),
+            kind: TransportKind::CsLivekit,
+        };
+        record_connection_transport(
+            std::path::Path::new("/acct-a"), "!room:a",
+            &transport("a.example.org"), Some(("m.call#room", "member-a")));
+        record_connection_transport(
+            std::path::Path::new("/acct-a"), "!room:b",
+            &transport("b.example.org"), Some(("m.call#room", "member-b")));
+        record_connection_transport(
+            std::path::Path::new("/acct-b"), "!room:a",
+            &transport("c.example.org"), Some(("m.call#room", "member-c")));
+
+        let a = cs_livekit_connection(
+            std::path::Path::new("/acct-a"), "!room:a", url)
+            .expect("a has a tuple").expect("CS connection");
+        let b = cs_livekit_connection(
+            std::path::Path::new("/acct-a"), "!room:b", url)
+            .expect("b has a tuple").expect("CS connection");
+        let c = cs_livekit_connection(
+            std::path::Path::new("/acct-b"), "!room:a", url)
+            .expect("c has a tuple").expect("CS connection");
+        assert_eq!(a.server_name.as_deref(), Some("a.example.org"));
+        assert_eq!(a.member_id, "member-a");
+        assert_eq!(b.server_name.as_deref(), Some("b.example.org"));
+        assert_eq!(b.member_id, "member-b");
+        assert_eq!(c.server_name.as_deref(), Some("c.example.org"));
+        assert_eq!(c.member_id, "member-c");
+
+        // A later discovery pass keeps the tuple published earlier.
+        record_connection_transport(
+            std::path::Path::new("/acct-a"), "!room:a",
+            &transport("a.example.org"), None);
+        assert_eq!(
+            cs_livekit_connection(
+                std::path::Path::new("/acct-a"), "!room:a", url)
+                .expect("still present").expect("CS connection").member_id,
+            "member-a");
+    }
+
+    #[test]
+    fn cs_livekit_requires_a_published_stable_tuple() {
+        let url = "wss://missing-context.example.org";
+        let transport = LivekitTransport {
+            service_url: url.to_owned(),
+            alias: None,
+            server_name: None,
+            kind: TransportKind::CsLivekit,
+        };
+        record_connection_transport(
+            std::path::Path::new("/acct-missing"), "!room:missing",
+            &transport, None);
+        assert_eq!(
+            cs_livekit_connection(
+                std::path::Path::new("/acct-missing"), "!room:missing", url),
+            Err("stable_context_missing"));
     }
 
     #[test]

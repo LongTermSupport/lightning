@@ -76,10 +76,10 @@ use crate::rooms::{classify_room_error, require_client};
 #[cfg(not(feature = "test-loopback-foci"))]
 use crate::rooms::public_ip;
 use crate::rtc::{
-    focus_is_advertised, normalize_cs_livekit_url, own_homeserver_transports,
-    public_hostname, resolve_focus_hosts, sane_server_name, token_endpoint,
-    token_http_client, transport_kind, transport_server_name, HostRefusal,
-    LivekitTransport, TransportKind, LEGACY_SLOT_ID,
+    cs_livekit_connection, focus_is_advertised, normalize_cs_livekit_url,
+    own_homeserver_transports, public_hostname, resolve_focus_hosts,
+    sane_server_name, token_endpoint, token_http_client, CsLivekitConnection,
+    HostRefusal, LivekitTransport,
 };
 #[cfg(feature = "test-loopback-foci")]
 use crate::rtc::{loopback_hostname, test_focus_ip};
@@ -800,23 +800,46 @@ fn cs_livekit_request_body(
     Ok(body)
 }
 
-#[allow(clippy::too_many_arguments)]
+fn cs_livekit_connection_body(
+    service_url: &str,
+    room_id: &str,
+    connection: &CsLivekitConnection,
+) -> Result<serde_json::Value, FocusFailure> {
+    cs_livekit_request_body(
+        service_url,
+        room_id,
+        &connection.slot_id,
+        &connection.member_id,
+        connection.server_name.as_deref(),
+    )
+}
+
+async fn fetch_cs_livekit_for_connection(
+    http: &reqwest::Client,
+    base: &url::Url,
+    initial: CsTokenPath,
+    bearer: Option<&str>,
+    service_url: &str,
+    room_id: &str,
+    connection: &CsLivekitConnection,
+    timeout: Duration,
+) -> Result<String, FocusFailure> {
+    let body = cs_livekit_connection_body(service_url, room_id, connection)?;
+    fetch_cs_livekit_jwt(http, base, initial, bearer, &body, timeout).await
+}
+
 async fn fetch_cs_livekit_credentials<F, Fut>(
     client: &matrix_sdk::Client,
     store_path: &std::path::Path,
     service_url: &str,
     room_id: &str,
-    slot_id: &str,
-    member_id: &str,
-    server_name: Option<&str>,
+    connection: &CsLivekitConnection,
     own_transports: F,
 ) -> Result<SfuCredentials, FocusFailure>
 where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = Option<Vec<LivekitTransport>>>,
 {
-    let body =
-        cs_livekit_request_body(service_url, room_id, slot_id, member_id, server_name)?;
     let stable = match client.unstable_features().await {
         Ok(features) => Some(features.contains(
             &matrix_sdk::ruma::api::FeatureFlag::from(MSC4195_STABLE_FEATURE))),
@@ -824,12 +847,14 @@ where
     };
     let http = token_http_client(store_path).map_err(FocusFailure::from)?;
     let base = client.homeserver();
-    let jwt = fetch_cs_livekit_jwt(
+    let jwt = fetch_cs_livekit_for_connection(
         &http,
         &base,
         CsTokenPath::initial(stable),
         client.access_token().as_deref(),
-        &body,
+        service_url,
+        room_id,
+        connection,
         SFU_TIMEOUT,
     )
     .await?;
@@ -1824,11 +1849,8 @@ pub(crate) fn connect_many(
     if crate::route::routed(&bridge.store_path) {
         return Err(crate::route::BLOCKED_BY_ROUTE.to_owned());
     }
-    let user_id = client.user_id()
-        .ok_or_else(|| "no session".to_owned())?.to_string();
     let device_id = client.device_id()
         .ok_or_else(|| "no session".to_owned())?.to_string();
-    let member_id = format!("{user_id}:{device_id}");
 
     disconnect(bridge);
     let generation = bridge.sfu.generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1852,26 +1874,26 @@ pub(crate) fn connect_many(
         let client = client.clone();
         let openid = Arc::clone(&openid);
         let device_id = device_id.clone();
-        let member_id = member_id.clone();
         let store_path = bridge.store_path.clone();
         let room_id = room_id.clone();
-        let transport = transport_kind(&service_url);
-        let server_name = transport_server_name(&service_url);
         let (tx, rx) = tokio::sync::mpsc::channel(COMMAND_QUEUE_CAPACITY);
         let (leave_tx, leave_rx) = tokio::sync::oneshot::channel();
         let task = bridge.runtime.spawn(async move {
-            let result = if transport == TransportKind::CsLivekit {
-                fetch_cs_livekit_credentials(
-                    &client, &store_path, &service_url, &room_id,
-                    LEGACY_SLOT_ID, &member_id, server_name.as_deref(),
-                    || own_homeserver_transports(&client, &store_path)).await
-            } else {
-                match openid.get_or_try_init(|| fetch_openid_token(&client)).await {
-                    Ok(token) => fetch_sfu_credentials(
-                        &service_url, &room_id, &device_id, token,
-                        || own_homeserver_transports(&client, &store_path)).await,
-                    Err(category) => Err(FocusFailure::from(category.clone())),
+            let result = match cs_livekit_connection(
+                &store_path, &room_id, &service_url)
+            {
+                Ok(Some(connection)) => fetch_cs_livekit_credentials(
+                    &client, &store_path, &service_url, &room_id, &connection,
+                    || own_homeserver_transports(&client, &store_path)).await,
+                Ok(None) => {
+                    match openid.get_or_try_init(|| fetch_openid_token(&client)).await {
+                        Ok(token) => fetch_sfu_credentials(
+                            &service_url, &room_id, &device_id, token,
+                            || own_homeserver_transports(&client, &store_path)).await,
+                        Err(category) => Err(FocusFailure::from(category.clone())),
+                    }
                 }
+                Err(category) => Err(FocusFailure::from(category.to_owned())),
             };
             match result {
                 Ok(credentials) => {
@@ -2484,19 +2506,34 @@ mod tests {
         status: u16,
         body: String,
         delay_ms: u64,
+        location: Option<String>,
     }
 
     impl TokenReply {
         fn ok(jwt: &str) -> Self {
-            Self { status: 200, body: json!({ "jwt": jwt }).to_string(), delay_ms: 0 }
+            Self {
+                status: 200,
+                body: json!({ "jwt": jwt }).to_string(),
+                delay_ms: 0,
+                location: None,
+            }
         }
 
         fn status(status: u16, body: &str) -> Self {
-            Self { status, body: body.to_owned(), delay_ms: 0 }
+            Self { status, body: body.to_owned(), delay_ms: 0, location: None }
         }
 
         fn delayed(status: u16, body: &str, delay_ms: u64) -> Self {
-            Self { status, body: body.to_owned(), delay_ms }
+            Self { status, body: body.to_owned(), delay_ms, location: None }
+        }
+
+        fn redirect(location: &str) -> Self {
+            Self {
+                status: 302,
+                body: String::new(),
+                delay_ms: 0,
+                location: Some(location.to_owned()),
+            }
         }
     }
 
@@ -2587,10 +2624,15 @@ mod tests {
                         std::thread::sleep(
                             std::time::Duration::from_millis(reply.delay_ms));
                     }
-                    let response = format!(
+                    let mut response = format!(
                         "HTTP/1.1 {} X\r\nContent-Type: application/json\r\n\
-                         Connection: close\r\nContent-Length: {}\r\n\r\n{}",
-                        reply.status, reply.body.len(), reply.body);
+                         Connection: close\r\nContent-Length: {}\r\n",
+                        reply.status, reply.body.len());
+                    if let Some(location) = &reply.location {
+                        response.push_str(&format!("Location: {location}\r\n"));
+                    }
+                    response.push_str("\r\n");
+                    response.push_str(&reply.body);
                     let _ = stream.write_all(response.as_bytes());
                     let _ = stream.flush();
                 });
@@ -2640,6 +2682,71 @@ mod tests {
                 "member_id": "@a:example.org:DEVICE",
             })
         );
+    }
+
+    #[tokio::test]
+    async fn cs_livekit_selected_stable_tuple_reaches_the_call_boundary() {
+        let url = "wss://selected-tuple.example.org";
+        let transport = |server: &str| LivekitTransport {
+            service_url: url.to_owned(),
+            alias: None,
+            server_name: Some(server.to_owned()),
+            kind: crate::rtc::TransportKind::CsLivekit,
+        };
+        crate::rtc::record_connection_transport(
+            std::path::Path::new("/acct-a"), "!room:a",
+            &transport("a.example.org"), Some(("m.call#room", "member-a")));
+        crate::rtc::record_connection_transport(
+            std::path::Path::new("/acct-b"), "!room:b",
+            &transport("b.example.org"), Some(("m.call#room", "member-b")));
+
+        let server = token_server(vec![(CS_STABLE_PATH, TokenReply::ok("tuple.jwt"))]);
+        let base = url::Url::parse(&server.base).unwrap();
+        for (account, room) in [
+            ("/acct-a", "!room:a"),
+            ("/acct-b", "!room:b"),
+        ] {
+            let connection = crate::rtc::cs_livekit_connection(
+                std::path::Path::new(account), room, url)
+                .expect("stable context").expect("CS connection");
+            let jwt = fetch_cs_livekit_for_connection(
+                &token_http(), &base, CsTokenPath::Stable, Some("test-token"),
+                url, room, &connection, Duration::from_secs(2)).await
+                .expect("token");
+            assert_eq!(jwt, "tuple.jwt");
+        }
+        let seen = server.seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        let first = serde_json::from_slice::<serde_json::Value>(&seen[0].body)
+            .unwrap();
+        let second = serde_json::from_slice::<serde_json::Value>(&seen[1].body)
+            .unwrap();
+        assert_eq!(first["room_id"], "!room:a");
+        assert_eq!(first["slot_id"], "m.call#room");
+        assert_eq!(first["member_id"], "member-a");
+        assert_eq!(first["server_name"], "a.example.org");
+        assert_eq!(first["url"], url);
+        assert_eq!(second["room_id"], "!room:b");
+        assert_eq!(second["member_id"], "member-b");
+        assert_eq!(second["server_name"], "b.example.org");
+    }
+
+    #[tokio::test]
+    async fn cs_livekit_redirect_is_not_followed_and_leaks_no_bearer() {
+        let destination = token_server(vec![(
+            CS_STABLE_PATH, TokenReply::ok("must.not.be.seen"))]);
+        let redirect_to = format!("{}{}", destination.base, CS_STABLE_PATH);
+        let origin = token_server(vec![(
+            CS_STABLE_PATH, TokenReply::redirect(&redirect_to))]);
+        let base = url::Url::parse(&origin.base).unwrap();
+        let failure = fetch_cs_livekit_jwt(
+            &token_http(), &base, CsTokenPath::Stable, Some("test-token"),
+            &body_for(), Duration::from_secs(2)).await
+            .expect_err("a redirect is not an authorization");
+        assert_eq!(failure.category, "invalid");
+        assert_eq!(seen_paths(&origin), vec![CS_STABLE_PATH.to_owned()]);
+        assert!(destination.seen.lock().unwrap().is_empty(),
+                "the redirect destination observed a request");
     }
 
     #[tokio::test]
