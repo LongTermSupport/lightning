@@ -107,17 +107,18 @@ exactly. What each surface applies to the query AND the candidate:
 
 - `textfold::fold` (C++, `src/models/TextFold.h`): NFD, case-fold, and drop
   the optional combining marks — Latin accents and Arabic harakat — while
-  keeping Indic vowel signs and viramas, which change the word (काम and कम are
-  different queries). It works on Unicode scalar values, so letters and
-  numbers outside the BMP survive. Used by the room list filter, the quick
-  switcher's room and people model and the saved-messages search. Punctuation
-  is kept, so an identifier typed as displayed still matches.
+  keeping the marks of the Indic block U+0900–U+0DFF (vowel signs, viramas and
+  nuktas), which change the word (काम and कम are different queries). It works
+  on Unicode scalar values, so letters and numbers outside the BMP survive.
+  Used by the room list filter and the quick switcher's room and people
+  model. Punctuation is kept, so an identifier typed as displayed still
+  matches.
 - `textfold::foldForSearch` / `searchTokens`, reached from QML as
   `app.foldForSearch(text)` (`AppController`): the same name fold, with
   anything that is not a letter, digit or meaningful Indic mark collapsed to
   one space, so a reader never has to type punctuation and tokens match in any
   order. The quick switcher's action search, Settings search and the
-  saved-messages filter all use it; no surface reimplements the fold.
+  saved-messages search all use it; no surface reimplements the fold.
 - Neither fold is an identifier's identity: rows display and route the exact
   values the models hold, and the human-readable fold is only a search aid.
 - `tests/SearchNormalizationCorpusTest.cpp` pins the shared corpus: Latin

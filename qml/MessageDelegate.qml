@@ -7494,14 +7494,38 @@ Item {
             }
             function settlePending(announce) {
                 pendingSelection = null
+                voteRequests = []
                 votePendingFailed = false
                 if (announce)
                     announceVote(qsTr("Your vote was recorded."))
             }
+            // Each request gets one authoritative echo, in request order, so
+            // the set matching the latest choice is not by itself proof: the
+            // oldest unanswered request is the one this echo answers. Until
+            // the queue drains, the latest choice stays pending.
+            property var voteRequests: []
+            function requestVote(eventId, selection) {
+                voteRequests = voteRequests.concat([selection.slice()])
+                pendingSelection = selection.slice()
+                votePendingFailed = false
+                pendingExpiry.restart()
+                announceVote(qsTr("Recording your vote…"))
+                app.composer.votePoll(eventId, selection.slice(), pollThreadRoot)
+            }
             onPollAnswersChanged: {
-                if (pendingSelection !== null
-                        && sameSet(echoedSelection(), pendingSelection))
+                if (voteRequests.length === 0)
+                    return
+                var head = voteRequests[0]
+                if (!sameSet(echoedSelection(), head))
+                    return
+                var rest = voteRequests.slice(1)
+                voteRequests = rest
+                if (rest.length === 0) {
                     settlePending(true)
+                } else {
+                    // Still waiting for the newer requests; show the latest.
+                    pendingSelection = rest[rest.length - 1].slice()
+                }
             }
             // Once the poll ends the confirmed choices and tallies are the
             // only truth; a vote still in flight is no longer presented.
@@ -7509,6 +7533,7 @@ Item {
                 if (pollEnded) {
                     pendingExpiry.stop()
                     pendingSelection = null
+                    voteRequests = []
                     votePendingFailed = false
                 }
             }
@@ -7547,23 +7572,18 @@ Item {
                     selection = ownSelection().indexOf(answerId) >= 0
                                 ? [] : [answerId]
                 }
-                pendingSelection = selection
-                votePendingFailed = false
-                pendingExpiry.restart()
-                announceVote(qsTr("Recording your vote…"))
-                app.composer.votePoll(eventId, selection, pollThreadRoot)
+                requestVote(eventId, selection)
             }
             // An empty selection is a real request (clearing a vote), so it is
-            // retried like any other.
+            // retried like any other. A retry re-syncs to the latest intent:
+            // earlier requests may be lost, so only this one is awaited.
             function retryVote() {
                 if (!canVote || pendingSelection === null) return
                 var eventId = root.eventIdForActions()
                 if (!eventId || eventId === "") return
-                votePendingFailed = false
-                pendingExpiry.restart()
-                announceVote(qsTr("Recording your vote…"))
-                app.composer.votePoll(eventId, pendingSelection.slice(),
-                                      pollThreadRoot)
+                var latest = pendingSelection.slice()
+                voteRequests = []
+                requestVote(eventId, latest)
             }
 
             implicitWidth: 420
