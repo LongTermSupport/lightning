@@ -13120,6 +13120,8 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
             }
             widgets.append(QVariantMap{
                 { QStringLiteral("id"), row.value(QStringLiteral("id")).toString() },
+                { QStringLiteral("stateKey"),
+                  row.value(QStringLiteral("stateKey")).toString() },
                 { QStringLiteral("creator"),
                   row.value(QStringLiteral("creator")).toString() },
                 { QStringLiteral("kind"), row.value(QStringLiteral("kind")).toString() },
