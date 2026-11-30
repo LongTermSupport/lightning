@@ -2876,6 +2876,7 @@ pub(crate) fn send_media_key(
     let events = Arc::clone(&bridge.events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
+    let strategy = bridge.call_key_recipient_strategy();
 
     bridge.spawn_room_action(async move {
         let content = json!({
@@ -2983,7 +2984,7 @@ pub(crate) fn send_media_key(
                             resolved.iter().collect(),
                             EV_CALL_KEYS,
                             raw,
-                            CollectStrategy::AllDevices,
+                            strategy,
                         )
                         .await;
                     match result {
@@ -4804,6 +4805,50 @@ mod tests {
                 "membership without {missing} must be refused"
             );
         }
+    }
+
+    #[test]
+    fn strict_trust_withholds_call_keys_from_unverified_recipients() {
+        let strict = crate::labs::TrustPolicy::from_setting(true);
+        let open = crate::labs::TrustPolicy::from_setting(false);
+        assert_eq!(
+            strict.room_key_recipient_strategy(),
+            CollectStrategy::IdentityBasedStrategy
+        );
+        assert_eq!(
+            open.room_key_recipient_strategy(),
+            CollectStrategy::AllDevices
+        );
+
+        let withheld = [("@u:x".to_owned(), "UNVERIFIED".to_owned())];
+        let report = key_send_report(1, &withheld, &[], None);
+        assert!(!report.ok);
+        assert_eq!(report.category, "partial");
+        assert_eq!(
+            report.undelivered,
+            vec![json!({ "user_id": "@u:x", "device_id": "UNVERIFIED" })]
+        );
+    }
+
+    #[test]
+    fn call_key_send_uses_the_handles_captured_trust_strategy() {
+        let src = include_str!("rtc.rs");
+        let start = src
+            .find("pub(crate) fn send_media_key(")
+            .expect("send_media_key");
+        let body = &src[start..];
+        let end = body.find("\nconst MAX_KEY_TARGET_ROWS").expect("next item");
+        let body = &body[..end];
+        let line = body
+            .lines()
+            .find(|line| line.trim_start().starts_with("let strategy ="))
+            .expect("the send picks a recipient strategy");
+        assert!(
+            line.contains("bridge.call_key_recipient_strategy()"),
+            "the strategy must come from the handle's captured policy, not the pending setting: {line}"
+        );
+        assert!(!body.contains("STRICT_DEVICE_TRUST"));
+        assert!(!body.contains("strict_device_trust_enabled"));
     }
 
     #[test]
