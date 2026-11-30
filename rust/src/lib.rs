@@ -14932,11 +14932,7 @@ fn replacement_admitted_against(
     let Ok(value) = edit.deserialize_as::<serde_json::Value>() else { return false };
     if value.get("type").and_then(serde_json::Value::as_str) != Some("m.room.encrypted") {
         let Some(replacement) = crate::replacement::parse(&value) else { return false };
-        if !replacement
-            .new_content
-            .get("body")
-            .is_some_and(serde_json::Value::is_string)
-        {
+        if !crate::replacement::complete_message(replacement.new_content) {
             return false;
         }
     }

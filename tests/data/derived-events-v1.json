@@ -1044,7 +1044,7 @@
         }
       },
       "timeline": false,
-      "notification": "fixture missing file"
+      "notification": "fixture original file"
     },
     {
       "name": "attachment edited to text",
