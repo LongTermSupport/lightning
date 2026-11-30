@@ -2355,6 +2355,43 @@ private Q_SLOTS:
                  "backoff and forced another send");
     }
 
+    void anObsoleteMembershipResultCannotFeedThePendingKeySwitch()
+    {
+        KeyLaneCall c({});
+        c.call.setKeyTimingForTest(100, 60000);
+        RtcParticipant peer = KeyLaneCall::participant(
+            QStringLiteral("@peer:example.org"), QStringLiteral("PEER"),
+            1000);
+        c.answerMembership(peer);
+        c.deliver(
+            { sfuParticipant(peer.rtcIdentity, QStringLiteral("PA_PEER"), {}) });
+        c.call.startKeyLaneForTest();
+        QCOMPARE(c.client.keySends.size(), 1);
+        const KeyRecordingClient::KeySend oldSend = c.lastSend();
+        QCOMPARE(c.call.deliveredKeyIndexForTest(), -1);
+
+        RtcParticipant replacement = peer;
+        replacement.joinedAtMs = 2000;
+        c.answerMembership(replacement);
+        QCOMPARE(c.client.keySends.size(), 2);
+
+        // The next replacement is older than the grace, so it rotates to a
+        // pending key that PEER has not acknowledged yet.
+        c.call.setKeyTimingForTest(100, 0);
+        replacement.joinedAtMs = 3000;
+        c.answerMembership(replacement);
+        QCOMPARE(c.client.keySends.size(), 3);
+        QVERIFY(c.call.pendingKeySwitchMsForTest() > 0);
+        QCOMPARE(c.call.deliveredKeyIndexForTest(), -1);
+
+        // The first instance's success must not report delivery for the key
+        // the pending switch is waiting on.
+        c.client.answerKeySend(oldSend, true);
+        QCOMPARE(c.call.deliveredKeyIndexForTest(), -1);
+        QVERIFY2(c.call.pendingKeySwitchMsForTest() > 0,
+                 "an obsolete instance's result disturbed the pending switch");
+    }
+
     void aStableMemberIdChangeOnTheSameSidSendsTheKeyOnce()
     {
         KeyLaneCall c({ QStringLiteral("ALICEDEV") });
