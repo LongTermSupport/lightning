@@ -1232,7 +1232,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reused_transaction_id_in_another_scope_cannot_close_the_pending_request() {
+    fn verification_failure_categories_reject_a_stale_cancel_in_another_scope() {
         let mut sticky = Sticky::default();
         let t0 = Instant::now();
         let request = json!({"type": "verification_request_received", "flow_id": "f1",
