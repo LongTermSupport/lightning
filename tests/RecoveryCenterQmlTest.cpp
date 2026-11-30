@@ -356,6 +356,17 @@ private:
         QTest::qWait(100);
     }
 
+    void exposeCryptoSettings()
+    {
+        // These cards are Rust-only; surface them on the mock fixture so the
+        // navigation lands on the real controls.
+        for (const char *name : { "recoveryKeyCard", "crossSigningSetupCard" }) {
+            if (auto *item = settingsItem(QString::fromLatin1(name)))
+                item->setProperty("visible", true);
+        }
+        QCoreApplication::processEvents();
+    }
+
     void resetControllerState()
     {
         m_controller->recoveryCenter()->setCredentialsUnavailable(false);
@@ -750,8 +761,10 @@ private slots:
         const QString text = explanation->property("text").toString();
         QVERIFY2(text.contains(QStringLiteral("3")), qPrintable(text));
         QVERIFY2(text.contains(QStringLiteral("10")), qPrintable(text));
-        QVERIFY(harness.find(QStringLiteral("recoveryCenterRow_backupUsable"))
-                    ->isVisible());
+        auto *usable = harness.find(
+            QStringLiteral("recoveryCenterRow_backupUsable"));
+        QVERIFY(usable);
+        QVERIFY(usable->isVisible());
         QCOMPARE(harness.client.mutations(), 0);
     }
 
@@ -774,8 +787,10 @@ private slots:
         QCOMPARE(navigated.at(0).at(1).toString(),
                  QStringLiteral("backupManagementCard"));
         QCoreApplication::processEvents();
-        QVERIFY(harness.find(QStringLiteral("recoveryCenterRow_setupIncomplete"))
-                    ->isVisible());
+        auto *stillIncomplete = harness.find(
+            QStringLiteral("recoveryCenterRow_setupIncomplete"));
+        QVERIFY(stillIncomplete);
+        QVERIFY(stillIncomplete->isVisible());
         QCOMPARE(harness.client.acknowledged, 0);
         QCOMPARE(harness.client.mutations(), 0);
     }
@@ -892,6 +907,103 @@ private slots:
                                 .arg(factsTop).arg(flick->height())));
     }
 
+    void settingsCryptoLinksRevealTheirCards()
+    {
+        resetControllerState();
+        m_controller->cryptoBootstrap()->reset();
+        showPrivacySection();
+        exposeCryptoSettings();
+        auto *screen = settingsScreen();
+        auto *flick = settingsItem(QStringLiteral("settingsContentFlick"));
+        QVERIFY(screen && flick);
+
+        QVariantMap snapshot = readySnapshot();
+        snapshot.insert(QStringLiteral("device_cross_signed"), true);
+        snapshot.insert(QStringLiteral("backup_exists_on_server"), true);
+        snapshot.insert(QStringLiteral("backup_state"), QStringLiteral("unknown"));
+        applyHealth(snapshot);
+        showPrivacySection();
+        exposeCryptoSettings();
+
+        auto *keyAction = settingsItem(
+            QStringLiteral("recoveryCenterAction_backupUnusable"));
+        QVERIFY2(keyAction && keyAction->isVisible(),
+                 "the recovery center did not show the recovery-key action");
+        clickItem(keyAction);
+        QTest::qWait(500);
+        QCOMPARE(screen->property("section").toString(),
+                 QStringLiteral("privacy"));
+        QCOMPARE(screen->property("searchRevealAnchor").toString(),
+                 QStringLiteral("recoveryEntry"));
+        auto *entry = settingsItem(QStringLiteral("recoveryEntry"));
+        QVERIFY(entry && entry->isVisible());
+        const qreal entryTop = itemTopInViewport(entry);
+        QVERIFY2(entryTop >= -1 && entryTop < flick->height(),
+                 qPrintable(QStringLiteral("recovery entry sits %1px into "
+                                           "a %2px viewport")
+                                .arg(entryTop).arg(flick->height())));
+
+        snapshot = readySnapshot();
+        snapshot.insert(QStringLiteral("device_cross_signed"), true);
+        snapshot.insert(QStringLiteral("backup_exists_on_server"), false);
+        snapshot.insert(QStringLiteral("backup_state"), QStringLiteral("unknown"));
+        applyHealth(snapshot);
+        showPrivacySection();
+        auto *setupAction = settingsItem(
+            QStringLiteral("recoveryCenterAction_backupAbsent"));
+        QVERIFY2(setupAction && setupAction->isVisible(),
+                 "the recovery center did not show the backup-setup action");
+        clickItem(setupAction);
+        QTest::qWait(500);
+        QCOMPARE(screen->property("section").toString(),
+                 QStringLiteral("sessions"));
+        QCOMPARE(screen->property("searchRevealAnchor").toString(),
+                 QStringLiteral("backupManagementCard"));
+        auto *backupCard = settingsItem(QStringLiteral("backupManagementCard"));
+        QVERIFY(backupCard && backupCard->isVisible());
+        const qreal setupTop = itemTopInViewport(backupCard);
+        QVERIFY2(setupTop >= -1 && setupTop < flick->height(),
+                 qPrintable(QStringLiteral("backup card sits %1px into "
+                                           "a %2px viewport")
+                                .arg(setupTop).arg(flick->height())));
+
+        snapshot = readySnapshot();
+        snapshot.insert(QStringLiteral("device_cross_signed"), true);
+        applyHealth(snapshot);
+        showPrivacySection();
+        auto *refresh = settingsItem(QStringLiteral("recoveryCenterRefresh"));
+        QVERIFY2(refresh && refresh->isVisible(),
+                 "the recovery center did not offer a check");
+        clickItem(refresh);
+        auto *client = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(client);
+        Q_EMIT client->backupProgress(QStringLiteral("enabled"),
+                                      QStringLiteral("done"), 10, 10, 0);
+        QCoreApplication::processEvents();
+        QTRY_VERIFY_WITH_TIMEOUT(!m_controller->recoveryCenter()->refreshing(),
+                                 1000);
+        auto *progressAction = settingsItem(
+            QStringLiteral("recoveryCenterAction_backupUsable"));
+        QVERIFY2(progressAction && progressAction->isVisible(),
+                 "the recovery center did not show the backup-progress action");
+        QCOMPARE(progressAction->property("text").toString(),
+                 QStringLiteral("View backup progress"));
+        clickItem(progressAction);
+        QTest::qWait(500);
+        QCOMPARE(screen->property("section").toString(),
+                 QStringLiteral("sessions"));
+        QCOMPARE(screen->property("searchRevealAnchor").toString(),
+                 QStringLiteral("backupManagementCard"));
+        auto *progressCard = settingsItem(
+            QStringLiteral("backupManagementCard"));
+        QVERIFY(progressCard && progressCard->isVisible());
+        const qreal progressTop = itemTopInViewport(progressCard);
+        QVERIFY2(progressTop >= -1 && progressTop < flick->height(),
+                 qPrintable(QStringLiteral("backup progress card sits %1px into "
+                                           "a %2px viewport")
+                                .arg(progressTop).arg(flick->height())));
+    }
+
     void settingsCheckedTimeFollowsTheClockPreference()
     {
         resetControllerState();
@@ -941,6 +1053,7 @@ private slots:
         resetControllerState();
         m_controller->cryptoBootstrap()->reset();
         showPrivacySection();
+        exposeCryptoSettings();
         QVariantMap snapshot = readySnapshot();
         snapshot.insert(QStringLiteral("device_cross_signed"), false);
         snapshot.insert(QStringLiteral("has_master"), false);
@@ -952,6 +1065,8 @@ private slots:
         snapshot.insert(QStringLiteral("backup_state"), QStringLiteral("unknown"));
         snapshot.insert(QStringLiteral("recovery_state"), QStringLiteral("enabled"));
         applyHealth(snapshot);
+        showPrivacySection();
+        exposeCryptoSettings();
 
         auto *verifyAction = settingsItem(
             QStringLiteral("recoveryCenterAction_deviceUnverified"));
@@ -959,6 +1074,14 @@ private slots:
                  "the recovery center did not show an action");
         QCOMPARE(verifyAction->property("text").toString(),
                  QStringLiteral("Set up cross-signing"));
+        auto *explanation = settingsItem(
+            QStringLiteral("recoveryCenterExplanation_deviceUnverified"));
+        QVERIFY(explanation);
+        QCOMPARE(explanation->property("text").toString(),
+                 QStringLiteral("This account has no cross-signing identity, "
+                                "so this session cannot be verified yet. "
+                                "Verification needs one; set up cross-signing "
+                                "first."));
 
         QSignalSpy verificationSpy(
             m_controller, &AppController::verificationStateChanged);
@@ -966,10 +1089,67 @@ private slots:
         QTest::qWait(500);
 
         auto *screen = settingsScreen();
+        auto *flick = settingsItem(QStringLiteral("settingsContentFlick"));
         QCOMPARE(screen->property("section").toString(),
                  QStringLiteral("privacy"));
         QCOMPARE(screen->property("searchRevealAnchor").toString(),
                  QStringLiteral("crossSigningSetupCard"));
+        auto *card = settingsItem(QStringLiteral("crossSigningSetupCard"));
+        QVERIFY(card && flick && card->isVisible());
+        const qreal top = itemTopInViewport(card);
+        QVERIFY2(top >= -1 && top < flick->height(),
+                 qPrintable(QStringLiteral("cross-signing setup sits %1px into "
+                                           "a %2px viewport")
+                                .arg(top).arg(flick->height())));
+        QCOMPARE(verificationSpy.count(), 0);
+        QVERIFY(m_controller->verificationState().isEmpty());
+        QVERIFY(!m_controller->verificationActive());
+    }
+
+    void settingsUnconfirmedUnverifiedOffersSetupGuidance()
+    {
+        resetControllerState();
+        m_controller->cryptoBootstrap()->reset();
+        showPrivacySection();
+        exposeCryptoSettings();
+        QVariantMap snapshot = readySnapshot();
+        snapshot.insert(QStringLiteral("device_cross_signed"), false);
+        applyHealth(snapshot);
+        showPrivacySection();
+        exposeCryptoSettings();
+
+        auto *verifyAction = settingsItem(
+            QStringLiteral("recoveryCenterAction_deviceUnverified"));
+        QVERIFY2(verifyAction && verifyAction->isVisible(),
+                 "the recovery center did not show an action");
+        QCOMPARE(verifyAction->property("text").toString(),
+                 QStringLiteral("Finish cross-signing setup"));
+        auto *explanation = settingsItem(
+            QStringLiteral("recoveryCenterExplanation_deviceUnverified"));
+        QVERIFY(explanation);
+        QCOMPARE(explanation->property("text").toString(),
+                 QStringLiteral("Cross-signing setup has not finished, so this "
+                                "session cannot be verified yet. Finish the "
+                                "cross-signing setup first."));
+
+        QSignalSpy verificationSpy(
+            m_controller, &AppController::verificationStateChanged);
+        clickItem(verifyAction);
+        QTest::qWait(500);
+
+        auto *screen = settingsScreen();
+        auto *flick = settingsItem(QStringLiteral("settingsContentFlick"));
+        QCOMPARE(screen->property("section").toString(),
+                 QStringLiteral("privacy"));
+        QCOMPARE(screen->property("searchRevealAnchor").toString(),
+                 QStringLiteral("crossSigningSetupCard"));
+        auto *card = settingsItem(QStringLiteral("crossSigningSetupCard"));
+        QVERIFY(card && flick && card->isVisible());
+        const qreal top = itemTopInViewport(card);
+        QVERIFY2(top >= -1 && top < flick->height(),
+                 qPrintable(QStringLiteral("cross-signing setup sits %1px into "
+                                           "a %2px viewport")
+                                .arg(top).arg(flick->height())));
         QCOMPARE(verificationSpy.count(), 0);
         QVERIFY(m_controller->verificationState().isEmpty());
         QVERIFY(!m_controller->verificationActive());
