@@ -472,6 +472,7 @@ pub(crate) async fn export_selected_strict_to(
     .await
 }
 
+#[allow(dead_code)]
 async fn export_with(
     client: &matrix_sdk::Client,
     target: &Path,
