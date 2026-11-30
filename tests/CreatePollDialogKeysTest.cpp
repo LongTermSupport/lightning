@@ -342,14 +342,14 @@ private Q_SLOTS:
                                           Q_RETURN_ARG(QVariant, stillOpen)));
         QVERIFY2(!stillOpen.toBool(),
                  "the retargeted poll still considers its target current");
+        QTRY_VERIFY(!dialog->property("opened").toBool());
+        app->composer()->setText(QStringLiteral("new room draft"));
         QSignalSpy finished(app->composer(), SIGNAL(pollCreateFinished(bool)));
         QVERIFY(finished.isValid());
-        click(findVisual(content, QStringLiteral("createPollSubmitButton")));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "submit"));
         settle();
         QCOMPARE(finished.count(), 0);
-        QVERIFY2(dialog->property("opened").toBool(),
-                 "the retargeted poll was retired");
-        verifyPollKept();
+        QCOMPARE(app->composer()->text(), QStringLiteral("new room draft"));
         teardown();
     }
 
