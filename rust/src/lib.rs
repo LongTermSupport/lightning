@@ -14929,6 +14929,17 @@ fn replacement_admitted_against(
     edit_encryption: Option<&matrix_sdk::deserialized_responses::EncryptionInfo>,
     room_plain: bool,
 ) -> bool {
+    let Ok(value) = edit.deserialize_as::<serde_json::Value>() else { return false };
+    if value.get("type").and_then(serde_json::Value::as_str) != Some("m.room.encrypted") {
+        let Some(replacement) = crate::replacement::parse(&value) else { return false };
+        if !replacement
+            .new_content
+            .get("body")
+            .is_some_and(serde_json::Value::is_string)
+        {
+            return false;
+        }
+    }
     let Some(original) = original else { return edit_encryption.is_some() || room_plain };
     let field = |raw: &matrix_sdk::ruma::serde::Raw<_>, name: &str| {
         raw.get_field::<serde_json::Value>(name).ok().flatten()
