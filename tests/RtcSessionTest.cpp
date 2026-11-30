@@ -155,6 +155,9 @@ private Q_SLOTS:
     void aReplacedClientsLateReplyCannotBeDelivered();
     void oneRoomsFocusDoesNotDecideAnothers();
     void anEncryptedRoomRefusesWithoutMediaEncryption();
+    void aClosedStableSlotNeverConnects();
+    void anOpenStableSlotKeepsTheLaneJoinable();
+    void enablingRoomEncryptionReReadsTheLiveSession();
     void aSessionThatNamesAFocusIsJoinableWithoutDiscovery();
     void anExistingSessionsFocusOutranksOurOwnHomeserver();
     void mediaKeyTargetsAddressEveryOtherDeviceAndNotOurOwn();
@@ -726,6 +729,66 @@ void RtcSessionTest::anEncryptedRoomRefusesWithoutMediaEncryption()
     fresh.setMediaAvailable(true);
     QCOMPARE(fresh.joinBlockReason(kOther),
              QStringLiteral("media_encryption_unavailable"));
+}
+
+void RtcSessionTest::aClosedStableSlotNeverConnects()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+    makeJoinable(controller, client);
+
+    RtcSessionData data =
+        sessionFor(kRoom, {person(QStringLiteral("@a:example.org"),
+                                  QStringLiteral("D1"))});
+    data.slotPresent = true;
+    data.slotClosed = true;
+    controller.refresh(kRoom);
+    Q_EMIT client.rtcSessionReceived(client.lastSessionOp, data);
+
+    QCOMPARE(controller.joinBlock(kRoom),
+             RtcController::JoinBlock::SessionClosed);
+    QVERIFY(!controller.hasLiveSession(kRoom));
+}
+
+void RtcSessionTest::anOpenStableSlotKeepsTheLaneJoinable()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+    makeJoinable(controller, client);
+
+    RtcSessionData data =
+        sessionFor(kRoom, {person(QStringLiteral("@a:example.org"),
+                                  QStringLiteral("D1"))});
+    data.slotPresent = true;
+    controller.refresh(kRoom);
+    Q_EMIT client.rtcSessionReceived(client.lastSessionOp, data);
+
+    QCOMPARE(controller.joinBlock(kRoom), RtcController::JoinBlock::None);
+    QVERIFY(controller.hasLiveSession(kRoom));
+}
+
+void RtcSessionTest::enablingRoomEncryptionReReadsTheLiveSession()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+    controller.setRoomEncrypted(kRoom, false);
+    controller.refresh(kRoom);
+    Q_EMIT client.rtcSessionReceived(
+        client.lastSessionOp,
+        sessionFor(kRoom, {person(QStringLiteral("@a:example.org"),
+                                  QStringLiteral("D1"))}));
+    QCOMPARE(client.sessionReads.count(), 1);
+
+    controller.setRoomEncrypted(kRoom, true);
+    QCOMPARE(client.sessionReads.count(), 2);
+
+    RtcController unused;
+    unused.setClient(&client);
+    unused.setRoomEncrypted(kRoom, true);
+    QCOMPARE(client.sessionReads.count(), 2);
 }
 
 // Server-backed reads. The SFU only lists participants who authenticated as
