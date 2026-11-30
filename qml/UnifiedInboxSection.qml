@@ -18,6 +18,9 @@ ColumnLayout {
         && app.liveAccountsLabsAvailable === true && savedAccounts > 1
         && (!inbox || inbox.count === 0)
         && (app.liveAccountsActive !== true || app.liveAccountCount < 2)
+    readonly property bool liveAndEmpty: typeof app !== "undefined"
+        && app.liveAccountsActive === true && app.liveAccountCount >= 2
+        && savedAccounts > 1 && !!inbox && inbox.count === 0
     property int maxVisibleRows: 3
 
     signal entryOpened()
@@ -55,7 +58,8 @@ ColumnLayout {
             section.entryOpened()
     }
 
-    readonly property bool hasContent: (!!inbox && inbox.count > 0) || hintShown
+    readonly property bool hasContent: (!!inbox && inbox.count > 0)
+                                       || hintShown || liveAndEmpty
 
     RowLayout {
         Layout.fillWidth: true
@@ -84,11 +88,22 @@ ColumnLayout {
 
     Label {
         objectName: "unifiedInboxHeader"
-        visible: !!section.inbox && section.inbox.count > 0
+        visible: !!section.inbox
+                 && (section.inbox.count > 0 || section.liveAndEmpty)
         text: qsTr("From your other accounts")
         color: AppTheme.stormTextMuted
         font.pixelSize: AppTheme.textMeta
         font.weight: AppTheme.weightStrong
+    }
+
+    Label {
+        objectName: "unifiedInboxEmpty"
+        visible: section.liveAndEmpty
+        Layout.fillWidth: true
+        wrapMode: Text.WordWrap
+        color: AppTheme.stormTextMuted
+        font.pixelSize: AppTheme.textMeta
+        text: qsTr("No new activity from your other accounts yet. Mentions and messages there will show up here.")
     }
 
     ListView {

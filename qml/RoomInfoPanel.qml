@@ -157,6 +157,9 @@ Rectangle {
         memberMenu.canBan = app.roomInfo.canModerate(member.userId, "ban")
         memberMenu.canUnban = app.roomInfo.canModerate(member.userId, "unban")
         memberMenu.canRemoveRecent = memberProfile.canRemoveRecentFor(member.userId)
+        memberMenu.canMute = !member.isOwn
+        memberMenu.userMuted = memberMenu.canMute
+                              && app.settings.isSenderMuted(member.userId)
         memberMenu.popup(anchor, x, y)
     }
 
@@ -170,6 +173,8 @@ Rectangle {
         property bool canBan: false
         property bool canUnban: false
         property bool canRemoveRecent: false
+        property bool canMute: false
+        property bool userMuted: false
         contextLabel: member && member.userId
                       ? (member.displayName || member.userId) : ""
 
@@ -178,6 +183,29 @@ Rectangle {
             iconName: "person"
             text: qsTr("View profile")
             onTriggered: memberProfile.openFor(memberMenu.member, memberMenu.rowItem)
+        }
+        AppMenuItem {
+            objectName: "roomMemberMenuMute"
+            visible: memberMenu.canMute
+            text: memberMenu.userMuted
+                  ? qsTr("Unmute notifications from this user")
+                  : qsTr("Mute notifications from this user")
+            Accessible.description: memberMenu.userMuted
+                ? qsTr("Let %1 notify you again")
+                  .arg(memberMenu.contextLabel)
+                : qsTr("No notifications from %1, in every "
+                       + "room of this account")
+                  .arg(memberMenu.contextLabel)
+            iconName: memberMenu.userMuted ? "notifications"
+                                          : "notifications_off"
+            onTriggered: {
+                if (memberMenu.userMuted)
+                    app.settings.unmuteSender(memberMenu.member.userId)
+                else
+                    app.settings.muteSender(memberMenu.member.userId,
+                                            memberMenu.member.displayName
+                                            || memberMenu.member.userId)
+            }
         }
         AppMenuSeparator {
             visible: memberMenu.canKick || memberMenu.canBan
@@ -2192,9 +2220,7 @@ Rectangle {
                             enabled: widgetRow.openable
                             onClicked: {
                                 widgetSheet.returnFocusItem = this
-                                widgetSheet.openFor(
-                                    widgetRow.index,
-                                    app.widgets.rowAt(widgetRow.index))
+                                widgetSheet.openFor(widgetRow.index)
                             }
                         }
                     }

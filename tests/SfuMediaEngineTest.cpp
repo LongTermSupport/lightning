@@ -4902,7 +4902,7 @@ true,2147483,
             { SOURCE_DIR "/src/calls/SfuMediaEngine.cpp", 9 },
             { SOURCE_DIR "/src/calls/ShareAudioSources.cpp", 2 },
             { SOURCE_DIR "/src/calls/GstCallMediaBackend.cpp", 6 },
-            { SOURCE_DIR "/src/calls/AudioDeviceTester.cpp", 1 },
+            { SOURCE_DIR "/src/calls/AudioDeviceTester.cpp", 2 },
         };
 
         static const QRegularExpression queueElement(QStringLiteral(

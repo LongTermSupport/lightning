@@ -6,6 +6,8 @@
 
 #include <functional>
 
+#include <algorithm>
+
 #include <limits>
 
 #include <QGuiApplication>
@@ -570,10 +572,15 @@ private:
     static QList<TimelineEvent> textFixture(const QString &roomId, int count,
                                             const QString &prefix,
                                             const QString &body,
-                                            int baseSecondsAgo = 40000)
+                                            int baseSecondsAgo = 40000,
+                                            bool sameDate = false)
     {
-        const QDateTime base =
-            QDateTime::currentDateTimeUtc().addSecs(-baseSecondsAgo);
+        // Sender grouping compares dates; a wall-clock base can put events 3
+        // and 4 across midnight.
+        const QDateTime base = sameDate
+            ? QDateTime(QDateTime::currentDateTimeUtc().date().addDays(-1),
+                        QTime(12, 0), QTimeZone::UTC)
+            : QDateTime::currentDateTimeUtc().addSecs(-baseSecondsAgo);
         QList<TimelineEvent> events;
         for (int i = 0; i < count; ++i) {
             TimelineEvent e;
@@ -4334,6 +4341,102 @@ false);
                  "with a message selected, letters belong to the selection");
         QCOMPARE(composer->property("text").toString(), QString());
         QCOMPARE(realWarnings(warnings), QStringList{});
+    }
+
+    void clickingEmptyTimelineBackgroundPutsTheCaretInTheComposer()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller, 0).isEmpty());
+        const QString roomId = QStringLiteral("!general:mock.local");
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QQuickItem *root = paneWithEvents(controller, engine, window, roomId,
+                                          textFixture(roomId, 2, "bg", "hello"),
+                                          0, 700, &timeline);
+        QVERIFY(root != nullptr);
+        QVERIFY(timeline != nullptr);
+        auto *composer = root->findChild<QQuickItem *>(
+            QStringLiteral("composerInput"));
+        QVERIFY(composer != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(timeline->property("count").toInt(), 2,
+                                  kSignalTimeoutMs);
+
+        QList<QRectF> rows;
+        for (int row = 0; row < timeline->property("count").toInt(); ++row) {
+            QVariant itemValue;
+            QVERIFY(QMetaObject::invokeMethod(timeline, "itemAtViewRow",
+                                              Q_RETURN_ARG(QVariant, itemValue),
+                                              Q_ARG(QVariant, QVariant(row))));
+            auto *item = itemValue.value<QQuickItem *>();
+            QVERIFY(item != nullptr);
+            rows.append(item->mapRectToScene(
+                QRectF(0, 0, item->width(), item->height())));
+        }
+        const QRectF viewport = timeline->mapRectToScene(
+            QRectF(0, 0, timeline->width(), timeline->height()));
+        QPoint blank;
+        bool found = false;
+        for (int y = int(viewport.top()) + 4;
+             y < int(viewport.bottom()) - 4 && !found; y += 4) {
+            const QPointF scene(viewport.center().x(), y);
+            const bool onRow = std::any_of(
+                rows.cbegin(), rows.cend(),
+                [&scene](const QRectF &rect) { return rect.contains(scene); });
+            if (!onRow) {
+                blank = scene.toPoint();
+                found = true;
+            }
+        }
+        QVERIFY2(found, "the fixture has no empty timeline background");
+
+        QVERIFY(composer->setProperty("text", QStringLiteral("draft")));
+        QVERIFY(composer->setProperty("cursorPosition", 2));
+        timeline->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(timeline->hasActiveFocus(), kSignalTimeoutMs);
+
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, blank);
+        QTRY_VERIFY_WITH_TIMEOUT(composer->hasActiveFocus(), kSignalTimeoutMs);
+        QCOMPARE(composer->property("cursorPosition").toInt(), 2);
+        QTest::keyClick(&window, Qt::Key_X);
+        QCOMPARE(composer->property("text").toString(), QStringLiteral("drxaft"));
+    }
+
+    void clickingAMessageKeepsTheComposerUnfocused()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller, 0).isEmpty());
+        const QString roomId = QStringLiteral("!general:mock.local");
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QQuickItem *root = paneWithEvents(controller, engine, window, roomId,
+                                          textFixture(roomId, 2, "row", "hello"),
+                                          0, 700, &timeline);
+        QVERIFY(root != nullptr);
+        QVERIFY(timeline != nullptr);
+        auto *composer = root->findChild<QQuickItem *>(
+            QStringLiteral("composerInput"));
+        QVERIFY(composer != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(timeline->property("count").toInt(), 2,
+                                  kSignalTimeoutMs);
+
+        QVariant itemValue;
+        QVERIFY(QMetaObject::invokeMethod(timeline, "itemAtViewRow",
+                                          Q_RETURN_ARG(QVariant, itemValue),
+                                          Q_ARG(QVariant, QVariant(0))));
+        auto *row = itemValue.value<QQuickItem *>();
+        QVERIFY(row != nullptr);
+        QVERIFY(row->height() > 0);
+        const QPoint centre = row->mapToScene(QPointF(row->width() / 2,
+                                                      row->height() / 2)).toPoint();
+
+        timeline->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(timeline->hasActiveFocus(), kSignalTimeoutMs);
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, centre);
+        QTRY_VERIFY_WITH_TIMEOUT(timeline->hasActiveFocus(), kSignalTimeoutMs);
+        QVERIFY2(!composer->hasActiveFocus(),
+                 "a click on a message must not put the caret in the composer");
     }
 
     void ctrlGStepsTheFindResultsAndCtrlShiftGGoesBack()
@@ -8209,6 +8312,23 @@ kFilteredPages + 6);
         return rows;
     }
 
+    void theRowBandFixtureKeepsItsEventsOnOneDate()
+    {
+        const QString roomId = QStringLiteral("!general:mock.local");
+        const QDate yesterday =
+            QDateTime::currentDateTimeUtc().date().addDays(-1);
+        const QDateTime justBeforeMidnight(yesterday, QTime(23, 59),
+                                           QTimeZone::UTC);
+        const int baseSecondsAgo = static_cast<int>(
+            justBeforeMidnight.secsTo(QDateTime::currentDateTimeUtc()));
+        const auto events = textFixture(roomId, 6, QStringLiteral("date"),
+                                        QStringLiteral("date probe"),
+                                        baseSecondsAgo, true);
+        QCOMPARE(events.size(), 6);
+        for (const auto &event : events)
+            QCOMPARE(event.timestamp.date(), events.first().timestamp.date());
+    }
+
     void theBoundaryPixelBetweenTwoRowsBelongsToTheLowerRow_data()
     {
         QTest::addColumn<int>("layout");
@@ -8236,7 +8356,7 @@ kFilteredPages + 6);
 
         const QString roomId = QStringLiteral("!general:mock.local");
         auto events = textFixture(roomId, 6, QStringLiteral("edge"),
-                                  QStringLiteral("boundary"));
+                                  QStringLiteral("boundary"), 40000, true);
         if (group) {
             for (int i = 1; i < events.size(); i += 2) {
                 events[i].sender = QStringLiteral("@bob:mock.local");
@@ -8317,7 +8437,7 @@ kFilteredPages + 6);
 
         const QString roomId = QStringLiteral("!general:mock.local");
         auto events = textFixture(roomId, 6, QStringLiteral("hband"),
-                                  QStringLiteral("hover band"));
+                                  QStringLiteral("hover band"), 40000, true);
         if (group) {
             for (int i = 1; i < events.size(); i += 2) {
                 events[i].sender = QStringLiteral("@bob:mock.local");
@@ -8364,16 +8484,19 @@ kFilteredPages + 6);
         const int last = qCeil(top) + gap + 2;
         for (int y = first; y <= last; ++y) {
             QTest::mouseMove(&window, QPoint(x, y));
-            QCoreApplication::processEvents();
             const bool inLower = y >= top;
             const QString want = inLower ? lowerKey : upperKey;
-            const QString got = timeline->property("hoveredActionsKey").toString();
-            QVERIFY2(got == want && (!inLower || lowerHover->property("hovered").toBool()),
-                     qPrintable(QStringLiteral(
-                         "y=%1 (row top %2, gap %3): hovered key '%4', want '%5' "
-                         "(lower '%6' hovered=%7)")
-                         .arg(y).arg(top).arg(gap).arg(got, want, lowerKey)
-                         .arg(lowerHover->property("hovered").toBool())));
+            QTRY_VERIFY2_WITH_TIMEOUT(
+                timeline->property("hoveredActionsKey").toString() == want
+                    && (!inLower || lowerHover->property("hovered").toBool()),
+                qPrintable(QStringLiteral(
+                    "y=%1 (row top %2, gap %3): hovered key '%4', want '%5' "
+                    "(lower '%6' hovered=%7)")
+                    .arg(y).arg(top).arg(gap)
+                    .arg(timeline->property("hoveredActionsKey").toString(),
+                         want, lowerKey)
+                    .arg(lowerHover->property("hovered").toBool())),
+                1000);
         }
 
         // The hovered row is the row the gestures land on, at the boundary
@@ -10846,6 +10969,239 @@ false);
         QTest::qWait(60);
         QCOMPARE(search->source(), QStringLiteral("local"));
         QCOMPARE(hint->property("text").toString(), localHint);
+    }
+
+    void clickingASearchResultNotInTheLoadedTimelineShowsItInTheChat()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller,0).isEmpty());
+        const QString roomId = QStringLiteral("!general:mock.local");
+        const auto events = textFixture(roomId, 12, QStringLiteral("sr"),
+                                        QStringLiteral("recent body"));
+        TimelineEvent older;
+        older.eventId = QStringLiteral("$older-search-hit:mock.local");
+        older.itemId = QStringLiteral("uid-older-search-hit");
+        older.roomId = roomId;
+        older.sender = QStringLiteral("@alice:mock.local");
+        older.senderDisplayName = QStringLiteral("Alice");
+        older.body = QStringLiteral("needle zephyrine in an older message");
+        older.timestamp = events.first().timestamp.addSecs(-3600);
+        older.type = TimelineEvent::TextMessage;
+        older.status = TimelineEvent::Sent;
+
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QQuickItem *root = paneWithEvents(controller, engine, window, roomId,
+                                          events, 0, 600, &timeline);
+        QVERIFY(root != nullptr);
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        mock->setPaginationDelayForTest(0);
+        mock->mockSearchResults = { QVariantMap{
+            { QStringLiteral("eventId"), older.eventId },
+            { QStringLiteral("roomId"), roomId },
+            { QStringLiteral("sender"), older.sender },
+            { QStringLiteral("senderDisplayName"), older.senderDisplayName },
+            { QStringLiteral("body"), older.body },
+            { QStringLiteral("msgtype"), QStringLiteral("m.text") },
+            { QStringLiteral("timestampMs"),
+              older.timestamp.toMSecsSinceEpoch() },
+        } };
+
+        // Below 581 px the search takes the whole pane, so a jump it does not
+        // dismiss is a jump nobody sees.
+        window.resize(560, 640);
+        root->setSize(QSizeF(560, 640));
+        QCoreApplication::processEvents();
+        QTest::qWait(60);
+
+        auto *panel = root->findChild<QQuickItem *>(
+            QStringLiteral("roomSearchPanel"));
+        QVERIFY(panel != nullptr);
+        panel->setProperty("preferredSource", QStringLiteral("server"));
+        QVERIFY(QMetaObject::invokeMethod(root, "toggleSearchPanel"));
+        QTRY_VERIFY(panel->isVisible());
+        QTRY_COMPARE(controller.messageSearch()->source(),
+                     QStringLiteral("server"));
+        auto *roomColumn = root->findChild<QQuickItem *>(
+            QStringLiteral("roomColumn"));
+        QVERIFY(roomColumn != nullptr);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            !roomColumn->isVisible(),
+            "the fixture is wide enough for search to sit beside the timeline",
+            2000);
+
+        controller.messageSearch()->setQuery(QStringLiteral("zephyrine"));
+        controller.messageSearch()->search();
+        QTRY_COMPARE(controller.messageSearch()->rowCount({}), 1);
+        QCOMPARE(controller.timeline()->rowForStableId(older.eventId), -1);
+        // Re-arm history while the timeline is hidden behind the search pane,
+        // so the room's own fill cannot spend the pages before the jump.
+        mock->resetTimelineForTest(roomId, events, 8);
+        QCoreApplication::processEvents();
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.pagination()->busy(), 5000);
+        mock->setPaginationChunkForTest({ older });
+
+        auto *list = panel->findChild<QQuickItem *>(
+            QStringLiteral("roomSearchResultsList"));
+        QVERIFY(list != nullptr);
+        QQuickItem *row = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(list, "itemAtIndex",
+                                          Q_RETURN_ARG(QQuickItem *, row),
+                                          Q_ARG(int, 0)));
+        QVERIFY(row != nullptr);
+        QSignalSpy jumps(panel, SIGNAL(jumpToEventRequested(QString)));
+        const int landingsBefore =
+            timeline->property("diagNavigationLandings").toInt();
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier,
+                          row->mapToScene(QPointF(row->width() / 2,
+                                                 row->height() / 2)).toPoint());
+
+        QCOMPARE(jumps.count(), 1);
+        QCOMPARE(jumps.first().at(0).toString(), older.eventId);
+        QTRY_VERIFY2(!root->property("searchOpen").toBool(),
+                     "the search pane stayed over the message it was asked to show");
+        QTRY_VERIFY(roomColumn->isVisible());
+        const bool arrived = QTest::qWaitFor([&] {
+            return controller.timeline()->rowForStableId(older.eventId) >= 0;
+        }, 5000);
+        QVERIFY2(arrived,
+                 qPrintable(QStringLiteral(
+                     "jumps=%1 navigating=%2 message=%3 busy=%4 more=%5 "
+                     "paginate=%6 paginating=%7 failed=%8 context=%9 rows=%10")
+                     .arg(jumps.count())
+                     .arg(controller.pagination()->navigating())
+                     .arg(controller.pagination()->navigationMessage())
+                     .arg(controller.pagination()->busy())
+                     .arg(controller.pagination()->moreHistory())
+                     .arg(mock->canPaginate(roomId))
+                     .arg(mock->paginating(roomId))
+                     .arg(mock->paginationFailed(roomId))
+                     .arg(int(controller.eventContext()->state()))
+                     .arg(controller.timeline()->rowCount())));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("diagNavigationLandings").toInt()
+                > landingsBefore, 5000);
+
+        // The row's context menu offers the same jump.
+        QVERIFY(root->setProperty("searchOpen", true));
+        QTRY_VERIFY(panel->isVisible());
+        QTRY_COMPARE(controller.messageSearch()->rowCount({}), 1);
+        row = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(list, "itemAtIndex",
+                                          Q_RETURN_ARG(QQuickItem *, row),
+                                          Q_ARG(int, 0)));
+        QVERIFY(row != nullptr);
+        QTest::mouseClick(&window, Qt::RightButton, Qt::NoModifier,
+                          row->mapToScene(QPointF(row->width() / 2,
+                                                 row->height() / 2)).toPoint());
+        QObject *menu = row->findChild<QObject *>(
+            QStringLiteral("roomSearchResultMenu"));
+        QVERIFY2(menu, "the result row has no context menu");
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("opened").toBool(), 2000);
+        auto *viewInChat = menu->findChild<QObject *>(
+            QStringLiteral("roomSearchResultViewInChat"));
+        QVERIFY2(viewInChat, "the result has no View in chat item");
+        QCOMPARE(viewInChat->property("text").toString(),
+                 QStringLiteral("View in chat"));
+        QVERIFY(QMetaObject::invokeMethod(viewInChat, "triggered"));
+        QTRY_VERIFY2(!root->property("searchOpen").toBool(),
+                     "View in chat did not leave the search pane");
+    }
+
+    void aSearchResultClickKeepsTheBesidePaneOpen()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller,0).isEmpty());
+        const QString roomId = QStringLiteral("!general:mock.local");
+        const auto events = textFixture(roomId, 12, QStringLiteral("wide"),
+                                        QStringLiteral("body"));
+        const QString target = events.at(4).eventId;
+
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QQuickItem *root = paneWithEvents(controller, engine, window, roomId,
+                                          events, 0, 600, &timeline);
+        QVERIFY(root != nullptr);
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        mock->mockSearchResults = { QVariantMap{
+            { QStringLiteral("eventId"), target },
+            { QStringLiteral("roomId"), roomId },
+            { QStringLiteral("sender"), QStringLiteral("@alice:mock.local") },
+            { QStringLiteral("senderDisplayName"), QStringLiteral("Alice") },
+            { QStringLiteral("body"), QStringLiteral("needle zephyrine") },
+            { QStringLiteral("msgtype"), QStringLiteral("m.text") },
+            { QStringLiteral("timestampMs"), events.at(4).timestamp.toMSecsSinceEpoch() },
+        } };
+
+        window.resize(900, 640);
+        root->setSize(QSizeF(900, 640));
+        QCoreApplication::processEvents();
+        QTest::qWait(60);
+
+        auto *panel = root->findChild<QQuickItem *>(
+            QStringLiteral("roomSearchPanel"));
+        QVERIFY(panel != nullptr);
+        panel->setProperty("preferredSource", QStringLiteral("server"));
+        QVERIFY(QMetaObject::invokeMethod(root, "toggleSearchPanel"));
+        QTRY_VERIFY(panel->isVisible());
+        QTRY_COMPARE(controller.messageSearch()->source(),
+                     QStringLiteral("server"));
+        auto *roomColumn = root->findChild<QQuickItem *>(
+            QStringLiteral("roomColumn"));
+        QVERIFY(roomColumn != nullptr);
+        QVERIFY2(roomColumn->isVisible(),
+                 "the fixture is not wide enough for the beside layout");
+
+        controller.messageSearch()->setQuery(QStringLiteral("zephyrine"));
+        controller.messageSearch()->search();
+        QTRY_COMPARE(controller.messageSearch()->rowCount({}), 1);
+        QVERIFY(controller.timeline()->rowForStableId(target) >= 0);
+
+        auto *list = panel->findChild<QQuickItem *>(
+            QStringLiteral("roomSearchResultsList"));
+        QVERIFY(list != nullptr);
+        QQuickItem *row = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(list, "itemAtIndex",
+                                          Q_RETURN_ARG(QQuickItem *, row),
+                                          Q_ARG(int, 0)));
+        QVERIFY(row != nullptr);
+        QSignalSpy jumps(panel, SIGNAL(jumpToEventRequested(QString)));
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier,
+                          row->mapToScene(QPointF(row->width() / 2,
+                                                 row->height() / 2)).toPoint());
+
+        QCOMPARE(jumps.count(), 1);
+        QCOMPARE(jumps.first().at(0).toString(), target);
+        QTRY_COMPARE(controller.pagination()->highlightedEventId(), target);
+        QVERIFY2(root->property("searchOpen").toBool(),
+                 "a beside search pane was closed by a result click");
+        QVERIFY(panel->isVisible());
+
+        // View in chat from the row menu keeps the beside pane too.
+        row = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(list, "itemAtIndex",
+                                          Q_RETURN_ARG(QQuickItem *, row),
+                                          Q_ARG(int, 0)));
+        QVERIFY(row != nullptr);
+        QTest::mouseClick(&window, Qt::RightButton, Qt::NoModifier,
+                          row->mapToScene(QPointF(row->width() / 2,
+                                                 row->height() / 2)).toPoint());
+        QObject *menu = row->findChild<QObject *>(
+            QStringLiteral("roomSearchResultMenu"));
+        QVERIFY2(menu, "the result row has no context menu");
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("opened").toBool(), 2000);
+        auto *viewInChat = menu->findChild<QObject *>(
+            QStringLiteral("roomSearchResultViewInChat"));
+        QVERIFY2(viewInChat, "the result has no View in chat item");
+        QVERIFY(QMetaObject::invokeMethod(viewInChat, "triggered"));
+        QTRY_COMPARE(controller.pagination()->highlightedEventId(), target);
+        QVERIFY2(root->property("searchOpen").toBool(),
+                 "View in chat closed a beside search pane");
+        QVERIFY(panel->isVisible());
     }
 
     void indexingThisRoomReachesTheBackend()
@@ -14220,6 +14576,274 @@ private Q_SLOTS:
         }
     }
 
+    void aTimelinePaneBoundToASecondPaneShowsAndSendsToItsOwnRoom()
+    {
+        AppController controller(AppController::MockBackend);
+        const QString roomA = loginAndRoomIdAt(controller, 0);
+        QVERIFY(!roomA.isEmpty());
+        auto *rooms = controller.roomList();
+        QVERIFY(rooms->rowCount() > 1);
+        const QString roomB = rooms
+            ->data(rooms->index(1, 0), RoomListModel::RoomIdRole)
+            .toString();
+        QVERIFY(!roomB.isEmpty());
+        QVERIFY(roomA != roomB);
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+
+        controller.setCurrentRoomId(roomA);
+        mock->resetTimelineForTest(
+            roomA, textFixture(roomA, 3, QStringLiteral("paneA"),
+                               QStringLiteral("alpha")), 0);
+        ConversationPane *detached = controller.createDetachedPaneForTest();
+        QVERIFY(detached != nullptr);
+        QVERIFY(detached != controller.focusedPane());
+        detached->setTarget(roomB);
+        mock->resetTimelineForTest(
+            roomB, textFixture(roomB, 7, QStringLiteral("paneB"),
+                               QStringLiteral("beta")), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(detached->timeline()->rowCount() > 3, 5000);
+        QCOMPARE(detached->timeline()->roomId(), roomB);
+        QCOMPARE(controller.currentRoomId(), roomA);
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(
+            "import QtQuick\n"
+            "import MatrixClient\n"
+            "TimelinePane {}\n"), QUrl(QStringLiteral("qrc:/test/PaneTimelinePane.qml")));
+        QObject *created = component.createWithInitialProperties(
+            { { QStringLiteral("pane"),
+                QVariant::fromValue<QObject *>(detached) } },
+            engine.rootContext());
+        QVERIFY2(created != nullptr, qPrintable(component.errorString()));
+        auto *root = qobject_cast<QQuickItem *>(created);
+        QVERIFY(root != nullptr);
+        QCOMPARE(root->property("pane").value<QObject *>(),
+                 static_cast<QObject *>(detached));
+        QQuickWindow window;
+        window.resize(900, 620);
+        root->setParentItem(window.contentItem());
+        root->setSize(QSizeF(window.width(), window.height()));
+        window.show();
+        QTest::qWaitForWindowExposed(&window, 2000);
+
+        auto *timeline = root->findChild<QQuickItem *>(
+            QStringLiteral("timelineListView"));
+        QVERIFY(timeline != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("presentationReady").toBool(), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(timeline->property("count").toInt(),
+                                  detached->timeline()->rowCount(), 5000);
+        QCOMPARE(detached->timeline()->roomId(), roomB);
+        QCOMPARE(controller.currentRoomId(), roomA);
+
+        auto *composer = root->findChild<QQuickItem *>(
+            QStringLiteral("messageComposer"));
+        QVERIFY(composer != nullptr);
+        auto *input = composer->findChild<QQuickItem *>(
+            QStringLiteral("composerInput"));
+        QVERIFY(input != nullptr);
+        const QString focusedBefore = controller.composer()->text();
+        const QString draft = QStringLiteral("typed for the second pane");
+        input->setProperty("text", draft);
+        QTRY_COMPARE(detached->composer()->text(), draft);
+        QCOMPARE(controller.composer()->text(), focusedBefore);
+        QCOMPARE(controller.currentRoomId(), roomA);
+    }
+    void aSecondPaneOpensThreadsInItsOwnRoom()
+    {
+        AppController controller(AppController::MockBackend);
+        const QString roomA = loginAndRoomIdAt(controller, 0);
+        QVERIFY(!roomA.isEmpty());
+        auto *rooms = controller.roomList();
+        QVERIFY(rooms->rowCount() > 1);
+        const QString roomB = rooms
+            ->data(rooms->index(1, 0), RoomListModel::RoomIdRole)
+            .toString();
+        QVERIFY(!roomB.isEmpty());
+        QVERIFY(roomA != roomB);
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+
+        controller.setCurrentRoomId(roomA);
+        auto eventsA = textFixture(roomA, 5, QStringLiteral("threadA"),
+                                   QStringLiteral("alpha"));
+        const QString rootA = eventsA.at(0).eventId;
+        eventsA[0].isThreadRoot = true;
+        eventsA[1].threadRootId = rootA;
+        mock->resetTimelineForTest(roomA, eventsA, 0);
+        controller.thread()->openThread(roomA, rootA);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.thread()->state(),
+                                  ThreadController::Ready, kSignalTimeoutMs);
+        QCOMPARE(controller.thread()->rootEventId(), rootA);
+
+        ConversationPane *detached = controller.createDetachedPaneForTest();
+        QVERIFY(detached != nullptr);
+        detached->setTarget(roomB);
+        auto eventsB = textFixture(roomB, 5, QStringLiteral("threadB"),
+                                   QStringLiteral("beta"));
+        const QString rootB = eventsB.at(0).eventId;
+        eventsB[0].isThreadRoot = true;
+        eventsB[1].threadRootId = rootB;
+        mock->resetTimelineForTest(roomB, eventsB, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(detached->timeline()->rowCount() > 3, 5000);
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(
+            "import QtQuick\n"
+            "import MatrixClient\n"
+            "TimelinePane {}\n"),
+            QUrl(QStringLiteral("qrc:/test/PaneThreadPane.qml")));
+        QObject *created = component.createWithInitialProperties(
+            { { QStringLiteral("pane"),
+                QVariant::fromValue<QObject *>(detached) } },
+            engine.rootContext());
+        QVERIFY2(created != nullptr, qPrintable(component.errorString()));
+        auto *root = qobject_cast<QQuickItem *>(created);
+        QVERIFY(root != nullptr);
+        QQuickWindow window;
+        window.resize(900, 620);
+        root->setParentItem(window.contentItem());
+        root->setSize(QSizeF(window.width(), window.height()));
+        window.show();
+        QTest::qWaitForWindowExposed(&window, 2000);
+
+        auto *timeline = root->findChild<QQuickItem *>(
+            QStringLiteral("timelineListView"));
+        QVERIFY(timeline != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("presentationReady").toBool(), 5000);
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (row = itemAtViewRow(timeline, 0)) != nullptr, 5000);
+
+        const QString replyB = eventsB.at(1).eventId;
+        QVERIFY(QMetaObject::invokeMethod(row, "replyInThread",
+                                          Q_ARG(QVariant, replyB)));
+        QTRY_COMPARE_WITH_TIMEOUT(detached->thread()->state(),
+                                  ThreadController::Ready, kSignalTimeoutMs);
+        QCOMPARE(detached->thread()->roomId(), roomB);
+        QCOMPARE(detached->thread()->rootEventId(), rootB);
+        QVERIFY(controller.thread()->active());
+        QCOMPARE(controller.thread()->roomId(), roomA);
+        QCOMPARE(controller.thread()->rootEventId(), rootA);
+        QCOMPARE(controller.currentRoomId(), roomA);
+    }
+
+    void aFocusedHistoricalContextDoesNotDriveASecondPane()
+    {
+        AppController controller(AppController::MockBackend);
+        const QString roomA = loginAndRoomIdAt(controller, 0);
+        QVERIFY(!roomA.isEmpty());
+        auto *rooms = controller.roomList();
+        QVERIFY(rooms->rowCount() > 1);
+        const QString roomB = rooms
+            ->data(rooms->index(1, 0), RoomListModel::RoomIdRole)
+            .toString();
+        QVERIFY(!roomB.isEmpty());
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+
+        controller.setCurrentRoomId(roomA);
+        auto eventsA = textFixture(roomA, 5, QStringLiteral("ctxA"),
+                                   QStringLiteral("alpha"));
+        mock->resetTimelineForTest(roomA, eventsA, 0);
+        ConversationPane *detached = controller.createDetachedPaneForTest();
+        QVERIFY(detached != nullptr);
+        detached->setTarget(roomB);
+        auto eventsB = textFixture(roomB, 80, QStringLiteral("ctxB"),
+                                   QStringLiteral("beta"));
+        mock->resetTimelineForTest(roomB, eventsB, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(detached->timeline()->rowCount() > 20, 5000);
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(
+            "import QtQuick\n"
+            "import MatrixClient\n"
+            "TimelinePane {}\n"),
+            QUrl(QStringLiteral("qrc:/test/PaneContextPane.qml")));
+        QObject *created = component.createWithInitialProperties(
+            { { QStringLiteral("pane"),
+                QVariant::fromValue<QObject *>(detached) } },
+            engine.rootContext());
+        QVERIFY2(created != nullptr, qPrintable(component.errorString()));
+        auto *root = qobject_cast<QQuickItem *>(created);
+        QVERIFY(root != nullptr);
+        QQuickWindow window;
+        window.resize(900, 620);
+        root->setParentItem(window.contentItem());
+        root->setSize(QSizeF(window.width(), window.height()));
+        window.show();
+        QTest::qWaitForWindowExposed(&window, 2000);
+        window.requestActivate();
+
+        auto *timeline = root->findChild<QQuickItem *>(
+            QStringLiteral("timelineListView"));
+        auto *composer = root->findChild<QQuickItem *>(
+            QStringLiteral("messageComposer"));
+        QVERIFY(timeline != nullptr);
+        QVERIFY(composer != nullptr);
+        auto *input = composer->findChild<QQuickItem *>(
+            QStringLiteral("composerInput"));
+        QVERIFY(input != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("presentationReady").toBool(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("count").toInt() > 20, 5000);
+        timeline->forceActiveFocus();
+        QTRY_VERIFY(timeline->hasActiveFocus());
+
+        controller.roomInfo()->setRoomId(roomA);
+        controller.messageSearch()->setRoomId(roomA);
+        QVERIFY(QMetaObject::invokeMethod(root, "toggleRoomInfo"));
+        QVERIFY(QMetaObject::invokeMethod(root, "toggleSearchPanel"));
+        QTest::qWait(30);
+        QCOMPARE(controller.roomInfo()->roomId(), roomA);
+        QCOMPARE(controller.messageSearch()->roomId(), roomA);
+        QVERIFY2(!root->property("infoOpen").toBool(),
+                 "the second pane opened room info");
+        QVERIFY2(!root->property("searchOpen").toBool(),
+                 "the second pane opened room search");
+
+        double minY = 0.0;
+        double maxY = 0.0;
+        QVERIFY(wheelBounds(timeline, &minY, &maxY));
+        QVERIFY2(maxY > minY + 100.0, "the second pane is not scrollable");
+        QVERIFY(timeline->setProperty("stickToBottom", false));
+        timeline->setProperty("contentY", (minY + maxY) / 2.0);
+        QTest::qWait(60);
+        const double before = timeline->property("contentY").toDouble();
+
+        mock->setEventContextEnabled(true);
+        auto *context = controller.eventContext();
+        QVERIFY(context->open(roomA, eventsA.at(1).eventId));
+        QTRY_COMPARE(context->state(), ContextController::Ready);
+        QVERIFY(context->active());
+        QCOMPARE(root->property("isFocusedPane").toBool(), false);
+        QCOMPARE(root->property("focusedContextActive").toBool(), false);
+        auto *contextView = root->findChild<QQuickItem *>(
+            QStringLiteral("contextView"));
+        QVERIFY(contextView != nullptr);
+        QVERIFY2(!contextView->isVisible(),
+                 "a focused pane's context rendered in the second pane");
+
+        context->jumpToLatest();
+        QTest::qWait(150);
+        QVERIFY2(!timeline->property("stickToBottom").toBool(),
+                 "a focused context sent the second pane to the live edge");
+        QVERIFY2(qAbs(timeline->property("contentY").toDouble() - before) < 2.0,
+                 "a focused context scrolled the second pane");
+        QVERIFY2(timeline->hasActiveFocus(),
+                 "a focused context pulled keyboard focus from the second pane");
+        QVERIFY2(!input->hasActiveFocus(),
+                 "a focused context grabbed the second pane's composer");
+    }
 };
 
 int main(int argc, char *argv[])

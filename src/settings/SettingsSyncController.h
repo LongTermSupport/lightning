@@ -27,6 +27,8 @@ class SettingsSyncController : public QObject
     Q_PROPERTY(int pendingCount READ pendingCount NOTIFY changed)
     Q_PROPERTY(int choiceDiffering READ choiceDiffering NOTIFY changed)
     Q_PROPERTY(QStringList conflicts READ conflicts NOTIFY changed)
+    Q_PROPERTY(bool canUndoImport READ canUndoImport NOTIFY changed)
+    Q_PROPERTY(QStringList deviceProfiles READ deviceProfiles NOTIFY changed)
     // "" until "Turn off and remove" is used, then "pending", "confirmed" or "failed".
     Q_PROPERTY(QString removal READ removal NOTIFY changed)
 
@@ -46,19 +48,29 @@ public:
     int pendingCount() const { return int(m_state.pending.size()); }
     int choiceDiffering() const { return int(m_choiceDiffering); }
     QStringList conflicts() const { return m_conflicts; }
+    QStringList deviceProfiles() const;
     QString removal() const;
+    bool canUndoImport() const
+    {
+        return !m_undoSettings.isEmpty() || !m_undoShortcuts.isEmpty();
+    }
 
     Q_INVOKABLE void setSyncEnabled(bool on);
     Q_INVOKABLE void chooseAdoptServer();
     Q_INVOKABLE void chooseUploadMine();
     Q_INVOKABLE void removeFromServer();
     Q_INVOKABLE void acknowledgeConflicts();
+    Q_INVOKABLE bool undoLastImport();
 
     Q_INVOKABLE QString exportSettings(const QUrl &file);
     Q_INVOKABLE QVariantMap previewImport(const QUrl &file);
     Q_INVOKABLE QVariantMap applyImport();
     Q_INVOKABLE void cancelImport();
     Q_INVOKABLE QString labelFor(const QString &name) const;
+    Q_INVOKABLE QString saveDeviceProfile(const QString &name);
+    Q_INVOKABLE bool deleteDeviceProfile(const QString &name);
+    Q_INVOKABLE QVariantMap previewDeviceProfile(const QString &name);
+    Q_INVOKABLE QVariantMap applyDeviceProfile(const QString &name);
 
     void checkLocalNow();
     qint64 nowMs() const;
@@ -95,6 +107,9 @@ private:
     void loadState();
     void persistState();
     QString stateKey() const;
+    QString profileKey(const QString &name) const;
+    bool loadDeviceProfile(const QString &name, QVariantMap *values,
+                           QStringList *ignored, QString *error) const;
     QVariantMap localView() const;
     bool active() const
     {
@@ -148,4 +163,7 @@ private:
 
     bool m_haveImport = false;
     settingsport::ParseResult m_import;
+    // What applyImport changed, so the import can be undone once.
+    QVariantMap m_undoSettings;
+    QMap<QString, QString> m_undoShortcuts;
 };

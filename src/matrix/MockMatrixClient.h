@@ -158,6 +158,10 @@ public:
     QString openEventContextTimelineId() const { return m_openContextTimelineId; }
     void setHoldEventContext(bool hold) { m_holdEventContext = hold; }
     void deliverHeldEventContext();
+
+    // Ordered log of the room-scoped requests a test made the app issue.
+    void clearClientRequestLogForTest() { m_clientRequestLog.clear(); }
+    QStringList clientRequestLogForTest() const { return m_clientRequestLog; }
     static constexpr int kContextRadius = 2;
     void setEventContextRadius(int radius) { m_contextRadius = radius; }
     void sendThreadReplyTo(const QString &roomId,
@@ -183,7 +187,8 @@ public:
     bool supportsAttachmentSend() const override { return true; }
     quint64 sendThreadAttachment(const QString &roomId,
                                  const QString &rootEventId,
-                                 const QString &localPath, const QString &mime,
+                                 const QString &localPath,
+                                 const QString &filename, const QString &mime,
                                  const QString &caption, int width, int height,
                                  bool animated, qint64 durationMs,
                                  const QString &replyToEventId) override;
@@ -204,9 +209,9 @@ public:
                                       int height,
                                       const QString &replyToEventId) override;
     quint64 sendAttachment(const QString &roomId, const QString &localPath,
-                           const QString &mime, const QString &caption,
-                           int width, int height, bool animated,
-                           qint64 durationMs,
+                           const QString &filename, const QString &mime,
+                           const QString &caption, int width, int height,
+                           bool animated, qint64 durationMs,
                            const QString &replyToEventId) override;
     quint64 sendAttachmentBytes(const QString &roomId, const QByteArray &bytes,
                                 const QString &filename, const QString &mime,
@@ -661,6 +666,10 @@ public:
     quint64 lastDeleteOp = 0;
     QStringList lastDeletedDevices;
     QStringList joinedTargets;
+
+    void recordClientRequest(const char *name)
+    { m_clientRequestLog.append(QString::fromLatin1(name)); }
+    QStringList m_clientRequestLog;
 
     QHash<QString, QString> mockDisplayNames;
     QHash<QString, QString> mockAvatarUrls;

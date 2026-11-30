@@ -546,6 +546,7 @@ void MockMatrixClient::sendThreadReplyTo(const QString &roomId,
 
 quint64 MockMatrixClient::requestRoomMembers(const QString &roomId)
 {
+    recordClientRequest("requestRoomMembers");
     const quint64 op = ++m_opCounter;
     QVariantList members;
     for (const auto &room : m_rooms) {
@@ -578,6 +579,7 @@ quint64 MockMatrixClient::requestRoomOwnPermissions(const QString &roomId)
 {
     if (roomId.isEmpty())
         return 0;
+    recordClientRequest("requestRoomOwnPermissions");
     const quint64 op = ++m_opCounter;
     ++m_ownPermissionRequests;
     const QVariantMap facts = m_ownPermissionsForTest.value(roomId);
@@ -639,6 +641,7 @@ quint64 MockMatrixClient::requestPinnedMessages(const QString &roomId,
         }
     if (!known)
         return 0;
+    recordClientRequest("requestPinnedMessages");
     const quint64 op = ++m_opCounter;
     const QVariantMap snapshot = pinnedSnapshotFor(roomId);
     QTimer::singleShot(0, this, [this, op, roomId, snapshot] {
@@ -744,6 +747,7 @@ quint64 MockMatrixClient::appendThreadAttachment(const QString &roomId,
 quint64 MockMatrixClient::sendThreadAttachment(const QString &roomId,
                                                const QString &rootEventId,
                                                const QString &localPath,
+                                               const QString &filename,
                                                const QString &mime,
                                                const QString &caption,
                                                int width, int height,
@@ -760,8 +764,10 @@ quint64 MockMatrixClient::sendThreadAttachment(const QString &roomId,
             sent.open(QIODevice::ReadOnly) ? sent.readAll() : QByteArray();
     }
     return appendThreadAttachment(roomId, rootEventId,
-                                  QFileInfo(localPath).fileName(), mime,
-                                  replyToEventId);
+                                  filename.isEmpty()
+                                      ? QFileInfo(localPath).fileName()
+                                      : filename,
+                                  mime, replyToEventId);
 }
 
 quint64 MockMatrixClient::sendThreadAttachmentBytes(const QString &roomId,
@@ -828,6 +834,7 @@ quint64 MockMatrixClient::appendRoomAttachment(const QString &roomId,
 
 quint64 MockMatrixClient::sendAttachment(const QString &roomId,
                                          const QString &localPath,
+                                         const QString &filename,
                                          const QString &mime,
                                          const QString &caption,
                                          int width, int height, bool animated,
@@ -838,8 +845,11 @@ quint64 MockMatrixClient::sendAttachment(const QString &roomId,
     Q_UNUSED(durationMs);
     m_lastAttachmentCaption = caption;
     ++m_roomAttachmentCalls;
-    return appendRoomAttachment(roomId, QFileInfo(localPath).fileName(), mime,
-                                replyToEventId);
+    return appendRoomAttachment(roomId,
+                                filename.isEmpty()
+                                    ? QFileInfo(localPath).fileName()
+                                    : filename,
+                                mime, replyToEventId);
 }
 
 quint64 MockMatrixClient::sendThreadVoiceMessage(const QString &roomId,
@@ -944,6 +954,7 @@ void MockMatrixClient::openThread(const QString &roomId,
 
 void MockMatrixClient::closeThread()
 {
+    recordClientRequest("closeThread");
     if (m_openThreadTimelineId.isEmpty())
         return;
     m_timelines.remove(m_openThreadTimelineId);
@@ -1008,6 +1019,7 @@ void MockMatrixClient::deliverHeldEventContext()
 
 void MockMatrixClient::closeEventContext()
 {
+    recordClientRequest("closeEventContext");
     if (m_openContextTimelineId.isEmpty())
         return;
     ++m_eventContextCloses;
@@ -1080,6 +1092,7 @@ void MockMatrixClient::openThreadList(const QString &roomId)
 
 void MockMatrixClient::closeThreadList()
 {
+    recordClientRequest("closeThreadList");
     m_openThreadListRoom.clear();
 }
 
@@ -3287,6 +3300,7 @@ quint64 MockMatrixClient::roomBridges(const QString &roomId,
 {
     if (roomId.isEmpty())
         return 0;
+    recordClientRequest("roomBridges");
     bridgeReads.append({ roomId, allowNetwork });
     const quint64 op = ++m_opCounter;
     const QVariantList rows = mockRoomBridges.value(roomId);

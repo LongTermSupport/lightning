@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/ConversationController.h"
+#include "app/ConversationPane.h"
 #include "app/RoomDiscoveryController.h"
 #include "app/DraftStore.h"
 #include "app/ForwardController.h"
@@ -12,11 +13,13 @@
 #include "app/PasswordChangeController.h"
 #include "app/RoomKeyExportController.h"
 #include "models/MessageSearchController.h"
+#include "models/OfflinePackController.h"
 #include "models/RoomExport.h"
 #include "models/RoomExportController.h"
 #include "models/WidgetController.h"
 #include "app/RoomInfoController.h"
 #include "app/RoomBatchController.h"
+#include "app/OrganizationUndoController.h"
 #include "app/AutoMarkReadController.h"
 #include "app/SettingsManager.h"
 #include "app/CustomThemeStore.h"
@@ -32,6 +35,8 @@
 #include "crypto/CryptoBootstrapModel.h"
 #include "crypto/CryptoHealthModel.h"
 #include "crypto/CryptoManager.h"
+#include "crypto/TrustOnboarding.h"
+#include "privacy/PrivacyOverview.h"
 #include "crypto/QrImageProvider.h"
 #include "app/AboutController.h"
 #include "app/PolicyListController.h"
@@ -46,6 +51,7 @@
 #include "notifications/InviteNoticeTracker.h"
 #include "notifications/NotificationManager.h"
 #include "accounts/RevocationProofs.h"
+#include "accounts/WorkspacePresets.h"
 #include "models/AccountActivityModel.h"
 #include "models/AccountListModel.h"
 #include "models/UnifiedInboxModel.h"
@@ -93,11 +99,15 @@
 #include "models/DirectAvatarResolver.h"
 #include "models/RoomListModel.h"
 #include "models/SpaceChannelModel.h"
+#include "models/ScrollAnchorStore.h"
 #include "models/TimelineModel.h"
 #include "app/PinnedMessagesController.h"
 #include "app/SavedMessagesController.h"
 #include "app/RemindersController.h"
 #include "app/FollowUpController.h"
+#include "app/MeetingNotesController.h"
+#include "app/RoomKnowledgeController.h"
+#include "app/AutomationRules.h"
 #include "app/RoomUpgradeController.h"
 #include "app/OpenRoomPermissions.h"
 #include "models/TimelineScrollController.h"
@@ -113,6 +123,7 @@
 #include "calls/CallDeviceController.h"
 #include "calls/SfuCallController.h"
 #include "calls/CallSoundController.h"
+#include "presence/ActivityPause.h"
 #include "presence/PresenceManager.h"
 #include "presence/GameActivity.h"
 #include "presence/MusicActivity.h"
@@ -307,18 +318,28 @@ class AppController : public QObject
                NOTIFY liveAccountsActiveChanged)
     Q_PROPERTY(int liveAccountCount READ liveAccountCount
                NOTIFY liveAccountCountChanged)
+    Q_PROPERTY(bool liveAccountsMemoryPressure READ liveAccountsMemoryPressure
+               NOTIFY liveAccountsMemoryPressureChanged)
     Q_PROPERTY(int maxLiveAccounts READ maxLiveAccounts CONSTANT)
     Q_PROPERTY(int maxPinnedAccounts READ maxPinnedAccounts CONSTANT)
     Q_PROPERTY(RoomListModel* roomList READ roomList CONSTANT)
     Q_PROPERTY(RoomBatchController* roomBatch READ roomBatch CONSTANT)
+    Q_PROPERTY(OrganizationUndoController* organizationUndo READ organizationUndo CONSTANT)
     Q_PROPERTY(RoomListModel* allRooms READ allRooms CONSTANT)
     Q_PROPERTY(SpaceChannelModel* spaceChannels READ spaceChannels CONSTANT)
     Q_PROPERTY(WidgetController* widgets READ widgets CONSTANT)
     Q_PROPERTY(QuickSwitcherModel* quickSwitcher READ quickSwitcher CONSTANT)
-    Q_PROPERTY(TimelineModel* timeline READ timeline CONSTANT)
-    Q_PROPERTY(QAbstractItemModel* timelineView READ timelineView CONSTANT)
-    Q_PROPERTY(MessageComposer* composer READ composer CONSTANT)
-    Q_PROPERTY(QObject* richComposer READ richComposer CONSTANT)
+    Q_PROPERTY(ConversationPane* primaryPane READ primaryPane CONSTANT)
+    Q_PROPERTY(ConversationPane* focusedPane READ focusedPane
+                   NOTIFY focusedPaneChanged)
+    Q_PROPERTY(TimelineModel* timeline READ timeline
+                   NOTIFY focusedPaneChanged)
+    Q_PROPERTY(QAbstractItemModel* timelineView READ timelineView
+                   NOTIFY focusedPaneChanged)
+    Q_PROPERTY(MessageComposer* composer READ composer
+                   NOTIFY focusedPaneChanged)
+    Q_PROPERTY(QObject* richComposer READ richComposer
+                   NOTIFY focusedPaneChanged)
     Q_PROPERTY(QObject* spell READ spellChecker CONSTANT)
     // Whether a system tray exists; QML hides the tray settings otherwise.
     // NOT constant: a StatusNotifierWatcher (Linux tray host) can appear or
@@ -328,7 +349,7 @@ class AppController : public QObject
     Q_PROPERTY(QRect restorableWindowGeometry READ restorableWindowGeometry
                    CONSTANT)
     Q_PROPERTY(MentionSuggestionModel* mentionSuggestions READ mentionSuggestions
-                   CONSTANT)
+                   NOTIFY focusedPaneChanged)
     Q_PROPERTY(EmojiCatalog* emojiCatalog READ emojiCatalog CONSTANT)
     Q_PROPERTY(MediaManager* media READ media CONSTANT)
     Q_PROPERTY(CryptoManager* crypto READ crypto CONSTANT)
@@ -343,6 +364,8 @@ class AppController : public QObject
     Q_PROPERTY(QObject* scheduledSends READ scheduledSends CONSTANT)
     Q_PROPERTY(QObject* activity READ activity CONSTANT)
     Q_PROPERTY(QObject* mediaHistory READ mediaHistory CONSTANT)
+    // The account's private scratchpad; the panel is its only QML surface.
+    Q_PROPERTY(QObject* scratchpad READ scratchpad CONSTANT)
     Q_PROPERTY(CryptoBootstrapModel* cryptoBootstrap READ cryptoBootstrap CONSTANT)
     Q_PROPERTY(QVariantList sessionDevices READ sessionDevices NOTIFY sessionDevicesChanged)
     Q_PROPERTY(bool idleTrimBlocked MEMBER m_idleTrimBlocked)
@@ -363,21 +386,30 @@ class AppController : public QObject
     Q_PROPERTY(PresenceManager* presence READ presence CONSTANT)
     Q_PROPERTY(GameActivity* gameActivity READ gameActivity CONSTANT)
     Q_PROPERTY(MusicActivity* musicActivity READ musicActivity CONSTANT)
+    Q_PROPERTY(ActivityPause* activityPause READ activityPause CONSTANT)
+    Q_PROPERTY(PrivacyOverview* privacyOverview READ privacyOverview CONSTANT)
+    Q_PROPERTY(TrustOnboarding* trustOnboarding READ trustOnboarding CONSTANT)
+    Q_PROPERTY(WorkspacePresets* workspaces READ workspaces CONSTANT)
     Q_PROPERTY(CallController* calls READ calls CONSTANT)
     Q_PROPERTY(RtcController* rtc READ rtc CONSTANT)
     Q_PROPERTY(SfuCallController* groupCall READ groupCall CONSTANT)
     Q_PROPERTY(CallDeviceController* callDevices READ callDevices CONSTANT)
     Q_PROPERTY(CallSoundController* callSounds READ callSounds CONSTANT)
     Q_PROPERTY(AudioDeviceTester* audioTester READ audioTester CONSTANT)
-    Q_PROPERTY(PinnedMessagesController* pinned READ pinned CONSTANT)
+    Q_PROPERTY(PinnedMessagesController* pinned READ pinned
+                   NOTIFY focusedPaneChanged)
     Q_PROPERTY(SavedMessagesController* savedMessages READ savedMessages CONSTANT)
     Q_PROPERTY(RemindersController* reminders READ reminders CONSTANT)
     Q_PROPERTY(FollowUpController* followUps READ followUps CONSTANT)
+    Q_PROPERTY(MeetingNotesController* meetingNotes READ meetingNotes CONSTANT)
+    Q_PROPERTY(RoomKnowledgeController* roomKnowledge READ roomKnowledge CONSTANT)
+    Q_PROPERTY(AutomationRulesController* automation READ automation CONSTANT)
     Q_PROPERTY(bool quietHoursActive READ quietHoursActive NOTIFY quietHoursActiveChanged)
     Q_PROPERTY(RoomUpgradeController* roomUpgrade READ roomUpgrade CONSTANT)
     Q_PROPERTY(OpenRoomPermissions* openRoomPermissions
-                   READ openRoomPermissions CONSTANT)
-    Q_PROPERTY(ThreadController* thread READ thread CONSTANT)
+                   READ openRoomPermissions NOTIFY focusedPaneChanged)
+    Q_PROPERTY(ThreadController* thread READ thread
+                   NOTIFY focusedPaneChanged)
     Q_PROPERTY(ContextController* eventContext READ eventContext CONSTANT)
     Q_PROPERTY(ConversationController* conversations READ conversations CONSTANT)
     Q_PROPERTY(RoomDiscoveryController* discovery READ discovery CONSTANT)
@@ -386,6 +418,7 @@ class AppController : public QObject
     Q_PROPERTY(PasswordChangeController* passwordChange READ passwordChange CONSTANT)
     Q_PROPERTY(RoomKeyExportController* roomKeyExport READ roomKeyExport CONSTANT)
     Q_PROPERTY(RoomExportController* roomExport READ roomExport CONSTANT)
+    Q_PROPERTY(OfflinePackController* offlinePacks READ offlinePacks CONSTANT)
     Q_PROPERTY(ModerationController* moderation READ moderation CONSTANT)
     Q_PROPERTY(PushRulesController* pushRules READ pushRules CONSTANT)
     Q_PROPERTY(NotificationTroubleshooter* notificationTroubleshooter
@@ -408,8 +441,10 @@ class AppController : public QObject
     Q_PROPERTY(MediaPlaybackController* playback READ playback CONSTANT)
     Q_PROPERTY(VoicePlaybackController* voicePlayback READ voicePlayback
                    CONSTANT)
-    Q_PROPERTY(PaginationController* pagination READ pagination CONSTANT)
-    Q_PROPERTY(ReadReceiptCoordinator* readReceipts READ readReceipts CONSTANT)
+    Q_PROPERTY(PaginationController* pagination READ pagination
+                   NOTIFY focusedPaneChanged)
+    Q_PROPERTY(ReadReceiptCoordinator* readReceipts READ readReceipts
+                   NOTIFY focusedPaneChanged)
     Q_PROPERTY(LinkPreviewController* linkPreviews READ linkPreviews CONSTANT)
     Q_PROPERTY(GifSearchController* gif READ gif CONSTANT)
     Q_PROPERTY(GifSendController* gifSend READ gifSend CONSTANT)
@@ -419,8 +454,10 @@ class AppController : public QObject
 #else
     Q_PROPERTY(QObject* updateManager READ updateManager CONSTANT)
 #endif
-    Q_PROPERTY(TimelineScrollController* timelineScroll READ timelineScroll CONSTANT)
-    Q_PROPERTY(TimelineScrollController* threadScroll READ threadScroll CONSTANT)
+    Q_PROPERTY(TimelineScrollController* timelineScroll READ timelineScroll
+                   NOTIFY focusedPaneChanged)
+    Q_PROPERTY(TimelineScrollController* threadScroll READ threadScroll
+                   NOTIFY focusedPaneChanged)
 
 public:
     enum Screen {
@@ -569,22 +606,30 @@ public:
                                            const QString &eventId,
                                            const QString &threadRootId);
     int liveAccountCount() const { return m_liveAccountCount; }
+    bool liveAccountsMemoryPressure() const { return m_liveAccountsMemoryPressure; }
     int maxLiveAccounts() const;
     int maxPinnedAccounts() const;
     Q_INVOKABLE QString setAccountKeepRunning(const QString &userId, bool on);
     RoomListModel *roomList() const;
     RoomBatchController *roomBatch() const { return m_roomBatch.get(); }
+    OrganizationUndoController *organizationUndo() const { return m_organizationUndo.get(); }
     Q_INVOKABLE int currentKeyboardModifiers() const;
     RoomListModel *allRooms() const;
     SpaceChannelModel *spaceChannels() const;
     WidgetController *widgets() const { return m_widgets.get(); }
     QuickSwitcherModel *quickSwitcher() const;
-    TimelineModel *timeline() const;
-    QAbstractItemModel *timelineView() const;
-    MessageComposer *composer() const;
-    QObject *richComposer() const;
+    ConversationPane *primaryPane() const { return m_primaryPane.get(); }
+    ConversationPane *focusedPane() const { return m_primaryPane.get(); }
+    // Test-only: a second pane sharing the live client, settings and drafts.
+    Q_INVOKABLE ConversationPane *createDetachedPaneForTest();
+    TimelineModel *timeline() const { return focusedPane()->timeline(); }
+    QAbstractItemModel *timelineView() const
+    { return focusedPane()->timelineView(); }
+    MessageComposer *composer() const { return focusedPane()->composer(); }
+    QObject *richComposer() const { return focusedPane()->richComposer(); }
+    QObject *scratchpad() const;
     MentionSuggestionModel *mentionSuggestions() const
-    { return m_mentionSuggestions.get(); }
+    { return focusedPane()->mentionSuggestions(); }
     EmojiCatalog *emojiCatalog() const { return m_emojiCatalog.get(); }
     MediaManager *media() const;
     CryptoManager *crypto() const;
@@ -620,6 +665,10 @@ public:
     PresenceManager *presence() const;
     GameActivity *gameActivity() const;
     MusicActivity *musicActivity() const;
+    ActivityPause *activityPause() const;
+    PrivacyOverview *privacyOverview() const;
+    TrustOnboarding *trustOnboarding() const;
+    WorkspacePresets *workspaces() const;
     CallController *calls() const;
     Q_INVOKABLE bool startCall(const QString &roomId, bool withVideo = false);
     Q_INVOKABLE bool canStartCall(const QString &roomId) const;
@@ -645,7 +694,7 @@ private:
     void applyStrictDeviceTrust();
     void applyKeepMediaOnDevice();
     bool notificationActionIsForCurrentAccount(const QString &accountUserId);
-    void copyImageBytesToClipboard(const QString &mediaKey, bool ok,
+    void copyImageBytesToClipboard(const QList<quint64> &requestIds, bool ok,
                                    const QByteArray &bytes,
                                    const QString &category);
 
@@ -664,15 +713,19 @@ public:
     { m_liveAccountsQuitBudgetMs = ms; }
     void setParkedOpenTimeoutMsForTest(int ms) { m_parkedOpenTimeoutMs = ms; }
     bool hasParkedOpenForTest() const { return m_parkedOpen.has_value(); }
-    PinnedMessagesController *pinned() const { return m_pinned.get(); }
+    PinnedMessagesController *pinned() const { return focusedPane()->pinned(); }
     SavedMessagesController *savedMessages() const { return m_savedMessages.get(); }
     RemindersController *reminders() const { return m_reminders.get(); }
     FollowUpController *followUps() const { return m_followUps.get(); }
+    MeetingNotesController *meetingNotes() const { return m_meetingNotes.get(); }
+    RoomKnowledgeController *roomKnowledge() const
+    { return m_roomKnowledge.get(); }
+    AutomationRulesController *automation() const { return m_automation.get(); }
     bool quietHoursActive() const { return m_quietHoursActive; }
     RoomUpgradeController *roomUpgrade() const { return m_roomUpgrade.get(); }
     OpenRoomPermissions *openRoomPermissions() const
-    { return m_openRoomPermissions.get(); }
-    ThreadController *thread() const { return m_thread.get(); }
+    { return focusedPane()->openRoomPermissions(); }
+    ThreadController *thread() const { return focusedPane()->thread(); }
     ContextController *eventContext() const { return m_eventContext.get(); }
     ConversationController *conversations() const { return m_conversations.get(); }
     RoomDiscoveryController *discovery() const { return m_discovery.get(); }
@@ -687,6 +740,10 @@ public:
         return m_roomKeyExport.get();
     }
     RoomExportController *roomExport() const { return m_roomExport.get(); }
+    OfflinePackController *offlinePacks() const
+    {
+        return m_offlinePacks.get();
+    }
     ModerationController *moderation() const { return m_moderation.get(); }
     PushRulesController *pushRules() const { return m_pushRules.get(); }
     NotificationTroubleshooter *notificationTroubleshooter() const
@@ -736,8 +793,9 @@ public:
     }
     QString voicePrefetchKey() const { return m_voicePrefetchKey; }
     int voicePrefetchDropsForTest() const { return m_voicePrefetchDrops; }
-    PaginationController *pagination() const { return m_pagination.get(); }
-    ReadReceiptCoordinator *readReceipts() const { return m_readReceipts.get(); }
+    PaginationController *pagination() const { return focusedPane()->pagination(); }
+    ReadReceiptCoordinator *readReceipts() const
+    { return focusedPane()->readReceipts(); }
     LinkPreviewController *linkPreviews() const { return m_linkPreviews.get(); }
     GifSearchController *gif() const { return m_gif.get(); }
 #ifdef LIGHTNING_UPDATER_ENABLED
@@ -747,8 +805,10 @@ public:
 #endif
     GifSendController *gifSend() const { return m_gifSend.get(); }
     StickerPackManager *stickers() const { return m_stickers.get(); }
-    TimelineScrollController *timelineScroll() const { return m_timelineScroll.get(); }
-    TimelineScrollController *threadScroll() const { return m_threadScroll.get(); }
+    TimelineScrollController *timelineScroll() const
+    { return focusedPane()->timelineScroll(); }
+    TimelineScrollController *threadScroll() const
+    { return focusedPane()->threadScroll(); }
     SecretStore *secretStore() const { return m_secretStore.get(); }
 
 public Q_SLOTS:
@@ -768,6 +828,10 @@ public Q_SLOTS:
     QString userIdFromMatrixLink(const QString &link) const;
 
     void openSpaceHome(const QString &spaceId);
+    // Switches the Space selection and returns to the room last opened inside
+    // that Space (an empty id is Home/no Space, its own scope), falling back
+    // to openSpaceHome's behaviour when nothing joinable is remembered.
+    Q_INVOKABLE void openSpace(const QString &spaceId);
     Q_INVOKABLE void openLobby();
     Q_INVOKABLE bool navigateBack();
     Q_INVOKABLE bool navigateRoomBack();
@@ -905,7 +969,7 @@ public:
     { m_inputIdleMs = std::move(probe); }
     bool idleLiveTrimArmed() const { return m_idleLiveTrimTimer.isActive(); }
 
-    Q_INVOKABLE void copyImageToClipboard(const QString &mediaKey);
+    Q_INVOKABLE quint64 copyImageToClipboard(const QString &mediaKey);
     Q_INVOKABLE void starChatGif(const QString &mediaKey);
     Q_INVOKABLE bool isChatGifStarred(const QString &mediaKey) const;
     Q_INVOKABLE void unstarChatGif(const QString &mediaKey);
@@ -1002,6 +1066,7 @@ Q_SIGNALS:
     void accountSwitchingChanged();
     void liveAccountsActiveChanged();
     void liveAccountCountChanged();
+    void liveAccountsMemoryPressureChanged();
     void keyringUnavailableChanged();
     void ownDisplayNameStateChanged();
     void ownAvatarStateChanged();
@@ -1009,6 +1074,7 @@ Q_SIGNALS:
     void applicationQuitIntended();
     void ownDisplayNameSaved();
     void currentRoomIdChanged();
+    void focusedPaneChanged();
     void composerFocusRequested(const QString &roomId);
     void loggedInChanged();
     void quietHoursActiveChanged();
@@ -1040,7 +1106,7 @@ Q_SIGNALS:
     void sessionDevicesChanged();
     void activeRoomAtLatestChanged();
     void activeRoomHydratingChanged();
-    void copyImageFinished(bool ok, const QString &message);
+    void copyImageFinished(bool ok, const QString &message, quint64 requestId);
     void jumpToDateFinished(quint64 opId, bool ok, const QString &category);
     void notificationOpenRequested(const QString &roomId,
                                    const QString &eventId,
@@ -1177,6 +1243,7 @@ private:
     bool m_roomHistoryNavigating = false;
     QString m_restoreRoomId;
     int m_restoreWindowMs = 30000;
+    bool m_reopeningRestoredRoom = false;
     void armRestoreRoom(const QString &roomId);
     bool stepRoomHistory(bool forward);
     bool roomHistoryNavigationAllowed() const;
@@ -1296,6 +1363,7 @@ private:
     QElapsedTimer m_liveAccountsQuitTimer;
     int m_liveAccountsQuitBudgetMs = 15000;
     int m_liveAccountCount = 0;
+    bool m_liveAccountsMemoryPressure = false;
     QString m_liveAccountsForeground;
     quint64 m_liveSwitchTicket = 0;
     QString m_liveSwitchTarget;
@@ -1329,17 +1397,19 @@ private:
     std::unique_ptr<DirectAvatarResolver> m_directAvatars;
     std::unique_ptr<RoomListModel> m_roomList;
     std::unique_ptr<RoomBatchController> m_roomBatch;
+    std::unique_ptr<OrganizationUndoController> m_organizationUndo;
     std::unique_ptr<AutoMarkReadController> m_autoMarkRead;
     std::unique_ptr<RoomListModel> m_allRooms;
     std::unique_ptr<SpaceChannelModel> m_spaceChannels;
     std::unique_ptr<WidgetController> m_widgets;
     std::unique_ptr<QuickSwitcherModel> m_quickSwitcher;
-    std::unique_ptr<TimelineModel> m_timeline;
-    std::unique_ptr<ReverseListProxyModel> m_timelineView;
-    std::unique_ptr<MessageComposer> m_composer;
-    std::unique_ptr<class RichComposerBridge> m_richComposer;
+    // The anchor store outlives the pane: its PaginationController flushes it
+    // on destruction.
+    std::unique_ptr<ScrollAnchorStore> m_primaryAnchorStore;
+    std::unique_ptr<ConversationPane> m_primaryPane;
+    std::vector<std::unique_ptr<ConversationPane>> m_testPanes;
     std::unique_ptr<DraftStore> m_draftStore;
-    std::unique_ptr<MentionSuggestionModel> m_mentionSuggestions;
+    std::unique_ptr<class ScratchpadController> m_scratchpad;
     std::unique_ptr<EmojiCatalog> m_emojiCatalog;
     std::unique_ptr<NotificationManager> m_notifications;
     std::unique_ptr<MediaManager> m_media;
@@ -1388,6 +1458,10 @@ private:
     std::unique_ptr<PresenceManager> m_presence;
     std::unique_ptr<GameActivity> m_gameActivity;
     std::unique_ptr<MusicActivity> m_musicActivity;
+    std::unique_ptr<ActivityPause> m_activityPause;
+    std::unique_ptr<PrivacyOverview> m_privacyOverview;
+    std::unique_ptr<TrustOnboarding> m_trustOnboarding;
+    std::unique_ptr<WorkspacePresets> m_workspaces;
     std::unique_ptr<CallController> m_calls;
     int m_callGateRevision = 0;
     lightning::calls::LegacyFallbackArm m_legacyFallback;
@@ -1406,16 +1480,21 @@ private:
     QHash<QString, quint64> m_callNoticeGeneration;
     quint64 m_callNoticeSerial = 0;
     void noteRtcSessionForRing(const QString &roomId);
-    std::unique_ptr<PinnedMessagesController> m_pinned;
     std::unique_ptr<SavedMessagesController> m_savedMessages;
     std::unique_ptr<RemindersController> m_reminders;
     std::unique_ptr<FollowUpController> m_followUps;
+    std::unique_ptr<MeetingNotesController> m_meetingNotes;
+    std::unique_ptr<RoomKnowledgeController> m_roomKnowledge;
+    std::unique_ptr<AutomationRulesController> m_automation;
     QTimer m_quietHoursTimer;
     bool m_quietHoursActive = false;
+    struct {
+        bool valid = false;
+        bool roomListVisible = true;
+        bool railVisible = true;
+    } m_focusPanelsPrior;
     void refreshQuietHours();
     std::unique_ptr<RoomUpgradeController> m_roomUpgrade;
-    std::unique_ptr<OpenRoomPermissions> m_openRoomPermissions;
-    std::unique_ptr<ThreadController> m_thread;
     std::unique_ptr<ContextController> m_eventContext;
     std::unique_ptr<ConversationController> m_conversations;
     std::unique_ptr<RoomDiscoveryController> m_discovery;
@@ -1424,13 +1503,15 @@ private:
     std::unique_ptr<PasswordChangeController> m_passwordChange;
     std::unique_ptr<RoomKeyExportController> m_roomKeyExport;
     std::unique_ptr<RoomExportController> m_roomExport;
+    std::unique_ptr<OfflinePackController> m_offlinePacks;
     std::unique_ptr<ModerationController> m_moderation;
     std::unique_ptr<PushRulesController> m_pushRules;
     std::unique_ptr<NotificationTroubleshooter> m_notificationTroubleshooter;
     std::unique_ptr<ForwardController> m_forward;
     std::unique_ptr<BulkRedactionController> m_bulkRedaction;
     QSet<QString> m_pendingStarKeys;
-    QSet<QString> m_pendingCopyKeys;
+    QMultiHash<QString, quint64> m_pendingCopyRequests;
+    quint64 m_nextCopyRequestId = 0;
     std::unique_ptr<RoomInfoController> m_roomInfo;
     std::unique_ptr<SpaceModerationController> m_spaceModeration;
     std::unique_ptr<RoomClosureController> m_roomClosure;
@@ -1466,8 +1547,6 @@ private:
     bool m_voicePrefetchOwned = false;
     bool m_voicePrefetchQueued = false;
     int m_voicePrefetchDrops = 0;
-    std::unique_ptr<PaginationController> m_pagination;
-    std::unique_ptr<ReadReceiptCoordinator> m_readReceipts;
     std::unique_ptr<LinkPreviewController> m_linkPreviews;
     std::unique_ptr<MatrixGifTransport> m_gifTransport;
     std::unique_ptr<GifSearchController> m_gif;
@@ -1476,8 +1555,6 @@ private:
 #endif
     std::unique_ptr<GifSendController> m_gifSend;
     std::unique_ptr<StickerPackManager> m_stickers;
-    std::unique_ptr<TimelineScrollController> m_timelineScroll;
-    std::unique_ptr<TimelineScrollController> m_threadScroll;
 
     QrCodeStore m_qrCodeStore;
     std::unique_ptr<QrLoginController> m_qrLogin;

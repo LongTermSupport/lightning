@@ -34,6 +34,7 @@ struct NotificationContextInputs {
     bool initialSyncComplete = true;
     int soundMode = NotificationManager::SoundMentionsAndDirect;
     bool senderIsIgnored = false;
+    bool senderMuted = false;
     QString senderMemberName;
     QString senderProfileName;
 };

@@ -5,12 +5,17 @@
 #include "media/MediaPlaybackController.h"
 #include "media/QtAudioGate.h"
 
+#include <QAudioDecoder>
+#include <QAudioDevice>
 #include <QAudioOutput>
 #include <QImage>
 #include <QLoggingCategory>
+#include <QMediaDevices>
 #include <QMediaMetaData>
 #include <QMediaPlayer>
 #include <QUrl>
+
+#include <cmath>
 
 Q_LOGGING_CATEGORY(lcVoicePlayback, "matrix.media.voiceplayback")
 
@@ -37,6 +42,36 @@ const QString kFailed = QStringLiteral("failed");
 constexpr int kMaxClipInfo = 64;
 constexpr int kMaxTagLength = 200;
 
+// Listening-assistance analysis bounds. The clip is decoded once, in 20 ms
+// RMS blocks, and the walk stops after this many blocks so a long file
+// cannot cost unbounded CPU.
+constexpr int kAnalysisBlockMs = 20;
+constexpr int kAnalysisRate = 16000;
+constexpr int kAnalysisMaxBlocks = 30000;
+constexpr int kMinSilenceBlocks = 50;
+constexpr qint64 kMinSkipGainMs = 250;
+constexpr float kVoiceLevelTarget = 0.10f;
+constexpr float kLevelGainMin = 0.25f;
+constexpr float kLevelGainMax = 4.0f;
+constexpr float kSilenceFloor = 0.002f;
+constexpr float kSpeechFloor = 0.004f;
+
+QString deviceId(const QAudioDevice &device)
+{
+    return device.isNull() ? QString()
+                           : QString::fromUtf8(device.id());
+}
+
+QStringList presentOutputIds()
+{
+    QStringList ids;
+    const QList<QAudioDevice> outputs = QMediaDevices::audioOutputs();
+    ids.reserve(outputs.size());
+    for (const QAudioDevice &device : outputs)
+        ids.append(deviceId(device));
+    return ids;
+}
+
 QString cleanTag(const QVariant &value)
 {
     QString text = value.typeId() == QMetaType::QStringList
@@ -59,6 +94,11 @@ QString cleanTag(const QVariant &value)
 VoicePlaybackController::VoicePlaybackController(QObject *parent)
     : QObject(parent)
 {
+    m_silenceFlashTimer.setSingleShot(true);
+    connect(&m_silenceFlashTimer, &QTimer::timeout, this, [this] {
+        m_silenceFlash = false;
+        Q_EMIT silenceSkippedRecentlyChanged();
+    });
 }
 
 VoicePlaybackController::~VoicePlaybackController()
@@ -116,6 +156,13 @@ void VoicePlaybackController::setSettings(SettingsManager *settings)
                     applySettings();
                     if (m_isVoice)
                         Q_EMIT rateChanged();
+                });
+        connect(m_settings, &SettingsManager::voiceSkipSilenceChanged, this,
+                &VoicePlaybackController::maybeAnalyze);
+        connect(m_settings, &SettingsManager::voiceLevelVolumeChanged, this,
+                [this] {
+                    maybeAnalyze();
+                    applyVolumeGain();
                 });
     }
     applySettings();
@@ -182,6 +229,8 @@ QObject *VoicePlaybackController::visibleRow() const
 void VoicePlaybackController::clearSession()
 {
     stop();
+    m_resume.clear();
+    m_resumeOrder.clear();
     if (m_clipInfo.isEmpty())
         return;
     m_clipInfo.clear();
@@ -251,10 +300,17 @@ void VoicePlaybackController::ensurePlayer()
     m_output = std::make_unique<VoiceAudioOutput>();
     m_player = std::make_unique<QMediaPlayer>();
     m_player->setAudioOutput(m_output.get());
+    m_devices = std::make_unique<QMediaDevices>(this);
+    connect(m_devices.get(), &QMediaDevices::audioOutputsChanged, this,
+            &VoicePlaybackController::handleAudioOutputsChanged);
+    m_routeId = deviceId(m_output->device());
+    m_defaultRouteId = deviceId(QMediaDevices::defaultAudioOutput());
     connect(m_player.get(), &QMediaPlayer::playbackStateChanged, this,
             &VoicePlaybackController::playingChanged);
     connect(m_player.get(), &QMediaPlayer::positionChanged, this,
             &VoicePlaybackController::positionChanged);
+    connect(m_player.get(), &QMediaPlayer::positionChanged, this,
+            &VoicePlaybackController::maybeSkipSilence);
     connect(m_player.get(), &QMediaPlayer::durationChanged, this,
             &VoicePlaybackController::durationChanged);
     connect(m_player.get(), &QMediaPlayer::seekableChanged, this,
@@ -289,8 +345,18 @@ void VoicePlaybackController::applySettings()
 {
     if (m_player)
         m_player->setPlaybackRate(rate());
-    if (m_settings && m_output)
-        m_output->setVolume(float(m_settings->mediaVolume()));
+    if (m_output)
+        applyVolumeGain();
+}
+
+void VoicePlaybackController::applyVolumeGain()
+{
+    if (!m_output)
+        return;
+    const qreal base = m_settings ? m_settings->mediaVolume() : 1.0;
+    const qreal gain = m_isVoice && m_settings && m_settings->voiceLevelVolume()
+        ? m_levelGain : 1.0;
+    m_output->setVolume(float(qBound<qreal>(0.0, base * gain, 1.0)));
 }
 
 void VoicePlaybackController::play(const QString &eventId,
@@ -342,9 +408,12 @@ void VoicePlaybackController::play(const QString &eventId,
     m_roomName = meta.value(QStringLiteral("roomName")).toString();
     if (m_roomName.isEmpty() && m_roomNameResolver)
         m_roomName = m_roomNameResolver(roomId);
-    const qint64 startAt =
-        meta.value(QStringLiteral("startAtMs"), -1).toLongLong();
-    m_pendingSeekMs = startAt > 0 ? startAt : -1;
+    qint64 startAt = -1;
+    if (meta.contains(QStringLiteral("startAtMs")))
+        startAt = meta.value(QStringLiteral("startAtMs")).toLongLong();
+    else if (m_isVoice)
+        startAt = m_resume.value(eventId, -1);
+    m_pendingSeekMs = startAt >= 0 ? startAt : -1;
     m_upNext = carried;
     m_clipRate = 1.0;
     qCDebug(lcVoicePlayback) << "play; voice:" << m_isVoice;
@@ -388,6 +457,7 @@ void VoicePlaybackController::pause()
     dropWaitingStart();
     if (m_player && playing()) {
         m_player->pause();
+        rememberResumePosition();
         return;
     }
     if (active() && !m_loaded && m_fetchState == kFetching) {
@@ -400,6 +470,7 @@ void VoicePlaybackController::resume()
 {
     if (!active())
         return;
+    setPausedForDeviceLoss(false);
     setPausedForCall(false);
     if (!m_loaded) {
         if (m_fetchState != kFetching)
@@ -539,13 +610,243 @@ void VoicePlaybackController::pauseForCall()
 
 void VoicePlaybackController::resumeAfterCall()
 {
-    if (!m_pausedForCall)
+    // A device-loss privacy pause needs an explicit resume from the user;
+    // the end of a call must not start audio on the replacement route.
+    if (m_pausedForDeviceLoss || !m_pausedForCall)
         return;
     setPausedForCall(false);
     const QString owner = m_audibility ? m_audibility->audibleOwner()
                                        : QString();
     if (active() && !playing() && (owner.isEmpty() || owner == ownerKey()))
         resume();
+}
+
+void VoicePlaybackController::rememberResumePosition()
+{
+    if (!m_isVoice || m_eventId.isEmpty() || !m_player || !m_loaded)
+        return;
+    const qint64 pos = m_player->position();
+    const qint64 total = duration();
+    // A short clip's tail is proportionally smaller, so an interruption
+    // half-way through a voice note still resumes.
+    const qint64 endSlack =
+        qMin(kEndSlackMs, qMax<qint64>(500, total / 4));
+    if (total > 0 && pos > 0 && pos >= total - endSlack) {
+        forgetResumePosition(m_eventId);
+        return;
+    }
+    if (pos < kMinResumeMs) {
+        forgetResumePosition(m_eventId);
+        return;
+    }
+    const auto it = m_resume.constFind(m_eventId);
+    if (it != m_resume.cend() && it.value() == pos)
+        return;
+    if (it == m_resume.cend()) {
+        m_resumeOrder.append(m_eventId);
+        while (m_resumeOrder.size() > kMaxResumeEntries)
+            m_resume.remove(m_resumeOrder.takeFirst());
+    }
+    m_resume.insert(m_eventId, pos);
+}
+
+void VoicePlaybackController::forgetResumePosition(const QString &eventId)
+{
+    if (eventId.isEmpty() || !m_resume.remove(eventId))
+        return;
+    m_resumeOrder.removeAll(eventId);
+}
+
+void VoicePlaybackController::pauseForDeviceLoss()
+{
+    if (!active())
+        return;
+    const bool wasRunning = playing()
+        || (!m_loaded && m_fetchState == kFetching)
+        || m_gateWaiting;
+    pause();
+    if (!wasRunning)
+        return;
+    m_newRouteName = QMediaDevices::defaultAudioOutput().description();
+    setPausedForDeviceLoss(true);
+}
+
+void VoicePlaybackController::handleAudioOutputsChanged()
+{
+    const QStringList ids = presentOutputIds();
+    const QString nowDefault = deviceId(QMediaDevices::defaultAudioOutput());
+    const bool lost = !m_routeId.isEmpty() && !ids.contains(m_routeId);
+    const bool redefault = !m_defaultRouteId.isEmpty() && !nowDefault.isEmpty()
+        && nowDefault != m_defaultRouteId;
+    m_defaultRouteId = nowDefault;
+    if (m_output)
+        m_routeId = deviceId(m_output->device());
+    if (!lost && !redefault)
+        return;
+    qCInfo(lcVoicePlayback) << "audio output route changed; privacy pause";
+    if (m_settings && !m_settings->pauseOnDeviceLoss())
+        return;
+    pauseForDeviceLoss();
+}
+
+void VoicePlaybackController::setOutputRouteForTest(const QString &deviceId)
+{
+    m_routeId = deviceId;
+}
+
+void VoicePlaybackController::setPausedForDeviceLoss(bool paused)
+{
+    if (m_pausedForDeviceLoss == paused)
+        return;
+    m_pausedForDeviceLoss = paused;
+    if (!paused)
+        m_newRouteName.clear();
+    Q_EMIT pausedForDeviceLossChanged();
+}
+
+void VoicePlaybackController::maybeSkipSilence(qint64 positionMs)
+{
+    if (!m_settings || !m_settings->voiceSkipSilence() || !m_isVoice
+        || m_silences.isEmpty() || !playing()
+        || !m_player || !m_player->isSeekable())
+        return;
+    for (const auto &region : m_silences) {
+        if (positionMs < region.first || positionMs >= region.second)
+            continue;
+        // Too close to the gap's end: seeking there can re-enter the same
+        // region on the next position update.
+        if (region.second - positionMs < kMinSkipGainMs)
+            return;
+        const qint64 total = duration();
+        const qint64 target = total > 0
+            ? qMin(region.second, total - 1) : region.second;
+        qCDebug(lcVoicePlayback) << "skipping silence to" << target;
+        m_player->setPosition(target);
+        if (!m_silenceFlash) {
+            m_silenceFlash = true;
+            Q_EMIT silenceSkippedRecentlyChanged();
+        }
+        m_silenceFlashTimer.start(2500);
+        return;
+    }
+}
+
+void VoicePlaybackController::maybeAnalyze()
+{
+    stopAnalysis();
+    const bool wantSkip = m_settings && m_settings->voiceSkipSilence();
+    const bool wantLevel = m_settings && m_settings->voiceLevelVolume();
+    if (!m_isVoice || (!wantSkip && !wantLevel) || !m_player
+        || !m_player->source().isLocalFile())
+        return;
+    const quint64 tag = ++m_analysisTag;
+    m_analyzeSilence = wantSkip;
+    m_analyzeLevel = wantLevel;
+    m_analyzer = std::make_unique<QAudioDecoder>();
+    QAudioFormat format;
+    format.setChannelCount(1);
+    format.setSampleRate(kAnalysisRate);
+    format.setSampleFormat(QAudioFormat::Float);
+    m_analyzer->setAudioFormat(format);
+    m_analyzer->setSource(m_player->source());
+    const int samplesPerBlock = kAnalysisRate * kAnalysisBlockMs / 1000;
+    connect(m_analyzer.get(), &QAudioDecoder::bufferReady, this,
+            [this, tag, samplesPerBlock] {
+        if (tag != m_analysisTag)
+            return;
+        const QAudioBuffer buffer = m_analyzer->read();
+        // setAudioFormat() is only a request, and constData<T>() does no type
+        // check: reading non-float data as float would read out of bounds.
+        if (!buffer.isValid()
+            || buffer.format().sampleFormat() != QAudioFormat::Float
+            || buffer.format().channelCount() != 1) {
+            m_anFormatBad = true;
+            m_analyzer->stop();
+            return;
+        }
+        const auto *samples = buffer.constData<float>();
+        if (!samples)
+            return;
+        for (qsizetype i = 0; i < buffer.sampleCount(); ++i) {
+            m_anSq += double(samples[i]) * double(samples[i]);
+            if (++m_anN >= samplesPerBlock) {
+                m_anRms.append(float(std::sqrt(m_anSq / m_anN)));
+                m_anSq = 0.0;
+                m_anN = 0;
+                if (++m_anBlocks >= kAnalysisMaxBlocks) {
+                    m_analyzer->stop();
+                    return;
+                }
+            }
+        }
+    });
+    connect(m_analyzer.get(), &QAudioDecoder::finished, this,
+            [this, tag] { finishAnalysis(tag); });
+    connect(m_analyzer.get(),
+            qOverload<QAudioDecoder::Error>(&QAudioDecoder::error), this,
+            [this, tag](QAudioDecoder::Error) { finishAnalysis(tag); });
+    m_analyzer->start();
+}
+
+void VoicePlaybackController::stopAnalysis()
+{
+    ++m_analysisTag;
+    m_analyzer.reset();
+    m_analyzeSilence = false;
+    m_analyzeLevel = false;
+    m_anFormatBad = false;
+    m_anBlocks = 0;
+    m_anN = 0;
+    m_anSq = 0.0;
+    m_anRms.clear();
+    m_silences.clear();
+    m_levelGain = 1.0;
+}
+
+void VoicePlaybackController::finishAnalysis(quint64 tag)
+{
+    if (tag != m_analysisTag)
+        return;
+    m_analyzer.reset();
+    if (m_anFormatBad || m_anRms.isEmpty())
+        return;
+    double sum = 0.0;
+    for (float rms : std::as_const(m_anRms))
+        sum += rms;
+    const float mean = float(sum / m_anRms.size());
+    double speechSum = 0.0;
+    int speechN = 0;
+    for (float rms : std::as_const(m_anRms)) {
+        if (rms > 0.5f * mean) {
+            speechSum += rms;
+            ++speechN;
+        }
+    }
+    const float speech = speechN > 0 ? float(speechSum / speechN) : 0.0f;
+    if (m_analyzeLevel && speech > 0.0f)
+        m_levelGain = qBound(kLevelGainMin,
+                             kVoiceLevelTarget / qMax(speech, 0.0001f),
+                             kLevelGainMax);
+    if (m_analyzeSilence && speech > kSpeechFloor) {
+        const float threshold = qMax(kSilenceFloor, 0.15f * speech);
+        int runStart = -1;
+        for (int i = 0; i < m_anRms.size(); ++i) {
+            if (m_anRms[i] < threshold) {
+                if (runStart < 0)
+                    runStart = i;
+                continue;
+            }
+            if (runStart >= 0 && i - runStart >= kMinSilenceBlocks)
+                m_silences.append({ runStart * kAnalysisBlockMs,
+                                    i * kAnalysisBlockMs });
+            runStart = -1;
+        }
+        if (runStart >= 0 && m_anRms.size() - runStart >= kMinSilenceBlocks)
+            m_silences.append({ runStart * kAnalysisBlockMs,
+                                qint64(m_anRms.size()) * kAnalysisBlockMs });
+    }
+    if (m_analyzeLevel)
+        applyVolumeGain();
 }
 
 void VoicePlaybackController::reportRowVisible(QObject *row,
@@ -617,12 +918,19 @@ void VoicePlaybackController::stop()
     dropWaitingStart();
     const bool wasActive = active();
     const QString owner = ownerKey();
+    rememberResumePosition();
     if (m_player) {
         m_player->stop();
         m_player->setSource(QUrl());
     }
     unpin();
     cancelFetch();
+    stopAnalysis();
+    m_silenceFlashTimer.stop();
+    if (m_silenceFlash) {
+        m_silenceFlash = false;
+        Q_EMIT silenceSkippedRecentlyChanged();
+    }
     if (m_audibility && !owner.isEmpty())
         m_audibility->release(owner);
     setLoaded(false);
@@ -646,6 +954,7 @@ void VoicePlaybackController::stop()
     const bool hadRows = !m_visibleRows.isEmpty();
     m_visibleRows.clear();
     setPausedForCall(false);
+    setPausedForDeviceLoss(false);
     if (wasActive) {
         qCDebug(lcVoicePlayback) << "stopped";
         Q_EMIT currentChanged();
@@ -675,10 +984,15 @@ void VoicePlaybackController::handleRedaction(const QString &roomId,
         qCInfo(lcVoicePlayback) << "playing event was redacted; stopping";
         stop();
     }
+    forgetResumePosition(eventId);
 }
 
 void VoicePlaybackController::startOrFetch()
 {
+    // A pending start has no QAudioOutput yet; the route it would open is
+    // the system default now, and losing that device must still pause.
+    if (!m_output)
+        m_routeId = deviceId(QMediaDevices::defaultAudioOutput());
     QString url;
     if (m_testSourceResolver)
         url = m_testSourceResolver(m_mediaKey);
@@ -710,6 +1024,7 @@ void VoicePlaybackController::startSource(const QString &url)
         }
     }
     setLoaded(true);
+    maybeAnalyze();
     if (m_audibility)
         m_audibility->acquire(ownerKey());
     playGated();
@@ -855,6 +1170,7 @@ void VoicePlaybackController::onMediaStatus(int status)
                 return;
             const QVariantList queue = m_upNext;
             stop();
+            forgetResumePosition(finished);
             Q_EMIT clipFinished(finished, room, thread, voice, queue);
         }, Qt::QueuedConnection);
         return;

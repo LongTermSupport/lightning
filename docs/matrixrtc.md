@@ -1,10 +1,15 @@
 # MatrixRTC (modern Matrix calling)
 
-Status: **phase 1 (observation and discovery) and phase 2 (SFU signalling,
-membership publishing, media transport and call E2EE) are implemented, and
-calls carry audio, camera and screen share in both directions against
-Element** — live-confirmed on Linux 2026-08-24/25, and from a packaged
-**Windows** build 2026-08-27. This document records the exact wire Lightning
+Status: **the legacy lane — phase 1 (observation and discovery) and phase 2
+(SFU signalling, legacy membership publishing, media transport and call
+E2EE) — is implemented, and calls carry audio, camera and screen share in
+both directions against Element** — live-confirmed on Linux 2026-08-24/25,
+and from a packaged **Windows** build 2026-08-27. **Stable MatrixRTC is not
+implemented:** MSC4143, MSC4195, MSC4196 and MSC4354 are accepted, but
+Lightning publishes the obsolete MSC3401 membership and parses only the
+unstable MSC4143 aliases (matrix-sdk 0.18 has no sticky-event support), so
+stable support stays incomplete until the SDK seam, writer and live
+compatibility gates finish. This document records the exact wire Lightning
 speaks, what a homeserver has to provide, what is deliberately absent, and
 what has and has not been validated.
 
@@ -21,28 +26,45 @@ For the *legacy* 1:1 `m.call.*` lane (MSC2746, GStreamer `webrtcbin`, real
 audio), see `docs/voice-calls.md`. The two lanes coexist by design; §"Two
 lanes, one ring" below is the contract between them.
 
-## Why the wire is pinned to an implementation, not an MSC
+## Protocol status and why the wire is pinned to an implementation
 
-The MatrixRTC MSCs (4143 membership, 4075 notifications, 4310 declines, 4354
-sticky events) are **unmerged pull requests**, and the deployed behaviour is
-ahead of the drafts. Everything here was therefore read out of the reference
-implementation:
+The calling stack was **accepted in October 2026**: MSC4143 (MatrixRTC),
+MSC4195 (`m.livekit` transport) and MSC4196 (`m.call` application) merged on
+2026-10-21, and MSC4354 (sticky events) on 2026-10-20. Sticky events are in
+the specification's unstable branch; the MatrixRTC, LiveKit and `m.call`
+text is not in a released specification version, so v1.19 (current) contains
+none of the stable identifiers. MSC4075 (notifications) is still an open
+proposal; MSC4310 (decline) and MSC3401 (the legacy group-call form) are
+closed as obsolete.
+
+The accepted stable names are `m.rtc.member`, `m.rtc.slot`,
+`m.rtc.encryption_key`, `m.per_member`, `m.livekit`,
+`GET /_matrix/client/v1/rtc/transports` and
+`POST /_matrix/client/v1/rtc/livekit/get_token`. For membership, slots and
+transport, Lightning does not publish or read those names. It publishes, and
+parses, the deployed legacy `org.matrix.msc3401.call.member` state event; its
+MSC4143 parser accepts only the unstable `org.matrix.msc4143.*` aliases. That
+is a recorded SDK and implementation gap, never evidence of live
+compatibility with the stable protocol.
+
+The deployed legacy wire was read out of the reference implementation:
 
 * `matrix-js-sdk` `src/matrixrtc` @ **84fb28a** (2026-08-19)
 * `element-call` @ **b51a33c** (2026-08-21)
 
-When those move, re-read them before changing anything here. Do not "fix"
-this module against an MSC document.
+When those move, re-read them before changing the legacy lane. Do not infer
+stable-protocol support from behaviour observed here.
 
 ## The events Lightning speaks
 
 | Purpose | Event type | Direction |
 |---|---|---|
-| Membership (deployed form) | `org.matrix.msc3401.call.member` (state) | read |
-| Membership (next form) | `org.matrix.msc4143.rtc.member` (sticky) | parsed, not observable |
-| Session slot | `org.matrix.msc4143.rtc.slot` (state) | read |
+| Membership (deployed form) | `org.matrix.msc3401.call.member` (state) | read and publish |
+| Membership (accepted form) | `m.rtc.member` (sticky; Lightning parses only the unstable alias `org.matrix.msc4143.rtc.member`) | parsed, not observable |
+| Session slot (unstable form) | `org.matrix.msc4143.rtc.slot` (state) | read |
+| Session slot (accepted form) | `m.rtc.slot` (state) | not implemented |
 | Ring / announce | `org.matrix.msc4075.rtc.notification` | read (and the stable `m.rtc.notification`); sent on starting a call: `ring` in a 1:1 DM, `notification` elsewhere |
-| Decline | `org.matrix.msc4310.rtc.decline` | send (existing lane) |
+| Decline | `m.rtc.decline` (MSC4310 is obsolete; ruma types the stable form) | send (existing lane) |
 
 ### The notification type mattered, and ruma gets it wrong for interop
 
@@ -72,8 +94,11 @@ membership is dropped.
 Two normalisations are load-bearing:
 
 * `call_id: ""` is the room-wide call, and the newer vocabulary spells the
-  same thing `"ROOM"`. Both map to slot id `m.call#ROOM`, or the same call
-  read through the two formats looks like two calls.
+  same thing `"ROOM"`. Both map to the legacy slot id `m.call#ROOM`, or the
+  same call read through the two legacy formats looks like two calls. The
+  accepted MSC4196 application uses the distinct, lowercase `m.call#room`;
+  Lightning does not rewrite one spelling to the other, because the legacy
+  event type and the accepted sticky event type are different wire values.
 * The SFU participant identity is **derived, never invented**. A legacy
   `livekit_service_url` transport uses `"{sender}:{device_id}"`. A newer
   `url` transport uses unpadded standard-base64(sha256(canonical JSON
@@ -84,10 +109,12 @@ Two normalisations are load-bearing:
   both when resolving a peer. The content's `membershipID` is never matched
   directly; the hash always includes the envelope sender.
 
-The sticky (MSC4354) form is **parsed and tested but not observable**:
-matrix-sdk 0.18 has no sticky-event support at all. That is a recorded SDK
-gap, not a defect — the parser exists so the format cannot rot, and its dead
-code is marked with the reason.
+The sticky (MSC4354) form — `m.rtc.member` in the accepted text, wire alias
+`org.matrix.msc4143.rtc.member` — is **parsed and tested but not
+observable**: matrix-sdk 0.18 has no sticky-event support at all, and this
+parser accepts only the unstable alias. That is a recorded SDK gap, not a
+defect — the parser exists so the format cannot rot, and its dead code is
+marked with the reason. The stable form therefore has no live evidence.
 
 ### Expiry is what stops phantom participants
 
@@ -127,32 +154,29 @@ and not here.
 
 **Except a focus the user's OWN homeserver advertises (issue #64).** The guard
 exists because another participant picks the focus. When a resolved address
-is non-public, the `/sfu/get` step re-reads the account's own homeserver
-transports (`own_homeserver_transports`: the authenticated endpoint first,
-the public `.well-known` as legacy fallback); if the service URL is one of
-them, addresses of class `private`, `cgnat` or `ula` are accepted
-(split-horizon, a LAN or Tailscale deployment), and so is the LiveKit URL
-returned by a service that was itself accepted this way (a publicly resolving
-service gets no allowance for a LAN LiveKit host). Loopback, link-local
-(including 169.254.169.254) and every other class stay refused even there, and
-so do local-only names and private IP literals, which never pass discovery.
-ULA and CGNAT do include two cloud metadata endpoints (fd00:ec2::254,
-100.100.100.200), reachable only through a name the own server advertises.
-That server already holds the user's access token, so trusting its choice of
-SFU grants it nothing new; a focus seen only in other members' memberships
-gets no exception.
+is non-public, the `/sfu/get` step re-reads the account's own
+`.well-known/matrix/client` foci; if the service URL is one of them, addresses
+of class `private`, `cgnat` or `ula` are accepted (split-horizon, a LAN or
+Tailscale deployment), and so is the LiveKit URL returned by a service that
+was itself accepted this way (a publicly resolving service gets no allowance
+for a LAN LiveKit host). Loopback, link-local (including 169.254.169.254) and
+every other class stay refused even there, and so do local-only names and
+private IP literals, which never pass discovery. ULA and CGNAT do include two
+cloud metadata endpoints (fd00:ec2::254, 100.100.100.200), reachable only
+through a name the own server advertises. That
+server already holds the user's access token, so trusting its choice of SFU
+grants it nothing new; a focus seen only in other members' memberships gets no
+exception.
 
 The refusal is reported by its own category at both steps — `/sfu/get` used to
 collapse it into `invalid_transport` — and the address is logged only by CLASS
 (`sfu focus address refused stage= category= addressClass=
 lanAllowance=`), never the address. `lanAllowance` is `applied` when the host
-was judged under the own-homeserver allowance, `not_advertised` when the own
-homeserver's transports were read and do not name it, `unknown` when they
-could not be read, and `not_applied` at the signal step for a focus that
-resolved publicly at `/sfu/get`. The well-known is fetched by a client that
-refuses any non-https redirect hop and honours the account's proxy route; the
-authenticated endpoint uses the same route with the SDK token and an
-origin-locked redirect policy.
+was judged under the own-homeserver allowance, `not_advertised` when the
+well-known was read and does not name it, `unknown` when the well-known could
+not be read, and `not_applied` at the signal step for a focus that resolved
+publicly at `/sfu/get`. The well-known itself is fetched by a client that
+refuses any non-https redirect hop and honours the account's proxy route.
 A NAT64 `64:ff9b::/96`
 address is judged by the IPv4 address it embeds, so an IPv6-only network with
 DNS64 reaches a public focus; the local-use `64:ff9b:1::/48` is refused.
@@ -170,53 +194,47 @@ same person on a laptop and a phone is two real participants; collapsing by
 user would hide one. Facepiles dedup again, per *person*, because one human
 should show one face.
 
-## Transport discovery — discovered, never assumed
+## Transport discovery — a server capability, never assumed
 
 There is **no hardcoded SFU anywhere in Lightning**, and no dependency on
-`call.element.io` or any other hosted instance. Resolution order matches
-element-call's own:
+`call.element.io` or any other hosted instance. The legacy lane resolves in
+this order:
 
-1. The account's homeserver's authenticated transports endpoint
-   (`transports_endpoint` in `rust/src/rtc.rs`): stable
-   `GET /_matrix/client/v1/rtc/transports` answering `transports`, then the
-   unstable `/_matrix/client/unstable/org.matrix.msc4143/rtc/transports`
-   answering `rtc_transports`. A usable entry wins: `type: "livekit"` with a
-   `livekit_service_url` (the JWT service). An entry with only a `url`, such as
-   `m.livekit` naming the SFU websocket, cannot mint a token and is skipped.
-   That legacy `livekit` / `livekit_service_url` shape remains the
-   compatibility requirement until homeserver-mediated token minting exists.
-2. Otherwise the account's own server's `.well-known/matrix/client`
-   `org.matrix.msc4143.rtc_foci` (or `m.rtc_foci`), fetched without a token.
-   This is also the fallback when the endpoint offers no usable entry, so
-   deployments that still publish the legacy key keep working.
-3. Otherwise the focus the **existing participants advertise** in their own
+1. The account's own server's `.well-known/matrix/client`
+   `org.matrix.msc4143.rtc_foci` (or `m.rtc_foci`), fetched without a token
+   (`transports_endpoint` in `rust/src/rtc.rs`).
+2. Otherwise the focus the **existing participants advertise** in their own
    membership `foci_preferred`. This is what `focus_selection:
-   "oldest_membership"` means, and it is how every pre-endpoint deployment
-   works — it is what would let Lightning join a call Element started on a
-   server with no MSC4143 endpoint.
-4. Otherwise nothing. A user-configured URL is the intended fourth step and
+   "oldest_membership"` means, and it is how a pre-endpoint deployment works.
+3. Otherwise nothing. A user-configured URL is the intended third step and
    is **not implemented yet**.
+
+The accepted specification does not use that well-known for discovery.
+MSC4143 defines the authenticated, guest-accessible
+`GET /_matrix/client/v1/rtc/transports` (unstable form
+`/_matrix/client/unstable/org.matrix.msc4143/rtc/transports`, whose reference
+implementation answers with `rtc_transports`); MSC4195 defines the
+homeserver-mediated token endpoint
+`POST /_matrix/client/v1/rtc/livekit/get_token` and its federation twin.
+Whether a homeserver implements either is a **capability question answered
+by that server**, not a universal absence. Lightning does not call them: its
+legacy lane reads the well-known with its own bounded HTTPS client and uses
+the legacy `livekit_service_url` + `/sfu/get` OpenID flow.
+
+`ruma-client-api` 0.24.0 does ship `rtc::transports` behind its
+`unstable-msc4143` feature (and `LiveKitRtcTransport` behind
+`unstable-msc4195`). Lightning does not use that typed endpoint; doing so
+would be a separate change with its own review.
 
 Only `type: "livekit"` transports are understood, and a transport URL must be
 **`https:`** with a host; an `http:` SFU would downgrade the channel that
 carries call authorization. Unknown transport types are skipped rather than
 guessed at.
 
-The endpoint is called with the SDK's access token over a client built from
-the account's proxy route (`crate::route::client_for_builder`), because
-ruma-client-api 0.24 has no MSC4143 endpoint and defining one requires ruma's
-endpoint macros, which need `ruma` as a *direct* dependency. Same trade
-`banner.rs` already made for MSC4133. The access token is read from the SDK,
-used for those requests, and never logged, stored, enqueued, or returned.
-Redirects are followed only while they stay on the same https origin, so
-another origin or an `http` downgrade cannot supply transports. The public
-well-known is fetched by a separate https-only client that refuses any
-non-https redirect hop and sends no token.
-
-The two homeserver-owned sources — the authenticated endpoint and its public
-well-known — are the only ones trusted to name non-public infrastructure (the
-LAN allowance above). A focus seen only in other members' memberships gets no
-such allowance.
+The well-known request carries no access token. It allows at most five
+redirects, requires every hop to stay HTTPS, and enforces a bounded response
+size; its result is never logged, stored, enqueued, or returned as a raw
+server string.
 
 ### "No calling here" and "we could not check" are different facts
 
@@ -257,25 +275,24 @@ every real call.
 
 ## What is deliberately absent, and why
 
-**Lightning does not publish membership.** Advertising a joinable session
+**Phase 1 does not publish membership.** Advertising a joinable session
 without a media transport tells every other client in the room to open an SFU
 connection that can never complete — a lie on the wire, not a stub, and the
-same reason the legacy lane refuses to invite without an engine. There is no
-join/publish pipe in the FFI at all, so it cannot be reached by accident.
-`joinBlockReason()` therefore always has something to say today, and the Join
-button is disabled with that reason rather than being offered dead.
+same reason the legacy lane refuses to invite without an engine. There was no
+join/publish pipe in the FFI at all then, so it could not be reached by
+accident. Phase 2 adds the legacy state-event publisher below; this section
+records why phase 1 refused to fake one.
 
-Consequently absent in this phase: media of any kind over an SFU, media
+Consequently absent in phase 1: media of any kind over an SFU, media
 E2EE (`io.element.call.encryption_keys` key distribution), screen sharing,
-video, raise hand, call reactions, per-participant volume, and PiP. Those
-belong to the SFU transport, which is phase 2.
+video, raise hand, call reactions, per-participant volume, and PiP. Phase 2
+adds them over the legacy membership lane.
 
-The **notification send pipe is built but has no caller**
+The **notification send pipe is now wired to its phase-2 caller**
 (`rtc::send_notification` → `mx_rust_rtc_notify` → `MatrixClient::rtcNotify`
-→ `rtcSendFinished`). It is deliberately unwired: a ring announces a session
-a peer is expected to join, and Lightning publishes no membership to join.
-It is kept, tested at the content level, and documented as a phase-2 seam
-rather than deleted, because the ring is the first thing phase 2 needs.
+→ `rtcSendFinished`, called by `SfuCallController` when it publishes
+membership). Phase 1 kept it unwired because a ring announces a session a
+peer is expected to join, and phase 1 published no membership to join.
 
 ## Two lanes, one ring
 
@@ -462,26 +479,30 @@ Two presentation rules worth keeping:
 
 ## Server requirements
 
-For Lightning to report that calling is available, a homeserver needs:
+For the legacy lane to report that calling is available, a homeserver needs:
 
-* **A MatrixRTC transport**, advertised through
-  `/_matrix/client/v1/rtc/transports` (or its unstable spelling), the
-  `.well-known/matrix/client` legacy keys, or the existing participants'
-  `foci_preferred`. In practice that means a **LiveKit SFU** plus the
-  **LiveKit JWT service** (`livekit-jwt-service`) reachable over HTTPS.
-* The JWT service authorizes with a **Matrix OpenID token**
+* **A MatrixRTC transport**, advertised by the existing participants'
+  `foci_preferred` or by the account's own `.well-known/matrix/client`
+  `org.matrix.msc4143.rtc_foci`. The accepted specification instead defines
+  `GET /_matrix/client/v1/rtc/transports`; a server implementing only that
+  endpoint is a stable-lane server Lightning does not yet query. In practice
+  either means a **LiveKit SFU** plus a token service reachable over HTTPS.
+* The legacy token flow authorizes the SFU with a **Matrix OpenID token**
   (`POST {livekit_service_url}/sfu/get` with `{room, openid_token,
   device_id}` answering `{url, jwt}`), so the user's Matrix **access token
-  never leaves Lightning**. Phase 1 does not perform this exchange; it is
-  recorded here because it constrains the deployment.
-* Federation: the JWT service must be able to resolve the calling user's
-  homeserver to validate the OpenID token, so cross-server calls need the
-  usual federation reachability.
+  never leaves Lightning**. The accepted MSC4195 flow is different: the
+  client asks its homeserver (`POST
+  /_matrix/client/v1/rtc/livekit/get_token`, federating to the SFU's server
+  when needed). Lightning uses the legacy flow; the stable one is not
+  implemented.
+* Federation: the legacy token service must be able to resolve the calling
+  user's homeserver to validate the OpenID token, so cross-server calls need
+  the usual federation reachability.
 * Media: LiveKit needs its WebRTC UDP range reachable (plus TCP/TLS fallback
   if deployed), and `wss://` for its signalling.
-* MSC4140 delayed events are supported by ruma and are how a client's
-  membership is cleaned up if it dies; Lightning does not publish membership
-  yet and therefore does not use them yet.
+* MSC4140 delayed events (merged 2026-09-08) are how the legacy membership is
+  cleaned up if Lightning dies: the publisher schedules the delayed leave and
+  falls back to `expires` when the server refuses the delayed call.
 
 Nothing here is specific to any one deployment, and no vendor's server is a
 default.
@@ -524,12 +545,13 @@ default.
   audio controls cannot appear without an engine that really implements
   mute; verified to fail on a weakened gate.
 
-**NOT TESTED (live), all of it:** any real MatrixRTC interoperability with
-Element in either direction; any media over an SFU (there is none in this
-phase); the transport-discovery endpoint against a real homeserver that
-implements it; membership observation against a real Element-started call;
-the banner, tiles or control bar on a real desktop; mute and deafen against
-a real peer with audible audio; federation.
+**NOT TESTED (live), all of it** *(phase 1 snapshot; the phase-2 sections
+below supersede the call and media items)*: any real MatrixRTC
+interoperability with Element in either direction; any media over an SFU
+(there is none in this phase); the transport-discovery endpoint against a
+real homeserver that implements it; membership observation against a real
+Element-started call; the banner, tiles or control bar on a real desktop;
+mute and deafen against a real peer with audible audio; federation.
 
 Compilation and passing offscreen suites are not interoperability. Nothing in
 this document should be read as "calling works" — phase 1 makes Element's

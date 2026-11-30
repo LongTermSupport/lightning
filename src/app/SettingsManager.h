@@ -2,6 +2,7 @@
 
 #include "storage/AppDataPaths.h"
 
+#include <QByteArray>
 #include <QHash>
 #include <QMutex>
 #include <QObject>
@@ -125,6 +126,10 @@ class SettingsManager : public QObject
                    WRITE setQuietHoursAllowDirect NOTIFY quietHoursChanged)
     Q_PROPERTY(QStringList quietHoursRooms READ quietHoursRooms
                    NOTIFY quietHoursChanged)
+    // Per account, global across its rooms: senders whose messages never
+    // raise a notification or a sound. Rows are maps {userId, name}.
+    Q_PROPERTY(QVariantList mutedSenders READ mutedSenders
+                   NOTIFY mutedSendersChanged)
     Q_PROPERTY(bool callSoundsEnabled READ callSoundsEnabled
                    WRITE setCallSoundsEnabled NOTIFY callSoundSettingsChanged)
     Q_PROPERTY(bool callSoundsPresence READ callSoundsPresence
@@ -248,12 +253,21 @@ class SettingsManager : public QObject
     Q_PROPERTY(bool videoPrefetchEnabled READ videoPrefetchEnabled
                    WRITE setVideoPrefetchEnabled
                    NOTIFY videoPrefetchEnabledChanged)
+    Q_PROPERTY(bool lowBandwidthMedia READ lowBandwidthMedia
+                   WRITE setLowBandwidthMedia
+                   NOTIFY lowBandwidthMediaChanged)
     Q_PROPERTY(int videoPrefetchMaxMb READ videoPrefetchMaxMb
                    WRITE setVideoPrefetchMaxMb NOTIFY videoPrefetchMaxMbChanged)
     Q_PROPERTY(int videoPrefetchMinMb READ videoPrefetchMinMb CONSTANT)
     Q_PROPERTY(int spoilerBlurStrength READ spoilerBlurStrength
                    WRITE setSpoilerBlurStrength NOTIFY spoilerBlurStrengthChanged)
     Q_PROPERTY(int videoPrefetchLimitMb READ videoPrefetchLimitMb CONSTANT)
+    Q_PROPERTY(bool pauseOnDeviceLoss READ pauseOnDeviceLoss
+                   WRITE setPauseOnDeviceLoss NOTIFY pauseOnDeviceLossChanged)
+    Q_PROPERTY(bool voiceSkipSilence READ voiceSkipSilence
+                   WRITE setVoiceSkipSilence NOTIFY voiceSkipSilenceChanged)
+    Q_PROPERTY(bool voiceLevelVolume READ voiceLevelVolume
+                   WRITE setVoiceLevelVolume NOTIFY voiceLevelVolumeChanged)
     Q_PROPERTY(int gifSafeSearch READ gifSafeSearch WRITE setGifSafeSearch
                    NOTIFY gifSafeSearchChanged)
     Q_PROPERTY(bool storeRecentGifs READ storeRecentGifs
@@ -295,6 +309,10 @@ class SettingsManager : public QObject
                    NOTIFY imageViewerBlackBackgroundChanged)
     Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion
                    NOTIFY reducedMotionChanged)
+    Q_PROPERTY(bool focusMode READ focusMode WRITE setFocusMode
+                   NOTIFY focusModeChanged)
+    Q_PROPERTY(bool lowVision READ lowVision WRITE setLowVision
+                   NOTIFY lowVisionChanged)
 
     Q_PROPERTY(bool highContrast READ highContrast WRITE setHighContrast
                    NOTIFY highContrastChanged)
@@ -554,6 +572,13 @@ public:
     void setQuietHoursAllowDirect(bool on);
     QStringList quietHoursRooms() const;
     Q_INVOKABLE void setQuietHoursRoomAllowed(const QString &roomId, bool on);
+    QVariantList mutedSenders() const;
+    Q_INVOKABLE bool isSenderMuted(const QString &userId) const;
+    Q_INVOKABLE void muteSender(const QString &userId, const QString &name);
+    Q_INVOKABLE void unmuteSender(const QString &userId);
+    /// Any account's own mute list, also for non-active background accounts.
+    bool isSenderMutedFor(const QString &accountUserId,
+                          const QString &sender) const;
     bool ringForCalls() const;
     static constexpr int kDefaultCallSoundVolume = 70;
     static constexpr int kDefaultRingerVolume = 80;
@@ -627,6 +652,11 @@ public:
 
     QVariantMap roomDraft(const QString &draftKey) const;
     void setRoomDraft(const QString &draftKey, const QVariantMap &draft);
+
+    // The scratchpad's plain text, scoped to the active account like a room
+    // draft and refused (never stored) without one.
+    QString scratchpadText() const;
+    void setScratchpadText(const QString &text);
 
     Q_INVOKABLE QSize knownVideoDimensions(const QString &mediaKey) const;
     void setKnownVideoDimensions(const QString &mediaKey, int width,
@@ -744,6 +774,10 @@ public:
     void setVerificationWarningDismissed(bool v);
     QStringList dismissedSpaceBanners() const;
     Q_INVOKABLE void dismissSpaceBanner(const QString &spaceId);
+    Q_INVOKABLE QString spaceColour(const QString &spaceId) const;
+    Q_INVOKABLE void setSpaceColour(const QString &spaceId,
+                                    const QString &colour);
+    Q_INVOKABLE void clearSpaceColour(const QString &spaceId);
     void setSharePresence(bool v);
     void setPresenceDisplay(int mode);
     void setBackgroundIndexing(bool v);
@@ -754,6 +788,8 @@ public:
     bool storeRecentGifs() const;
     bool videoPrefetchEnabled() const;
     void setVideoPrefetchEnabled(bool v);
+    bool lowBandwidthMedia() const;
+    void setLowBandwidthMedia(bool v);
     int videoPrefetchMaxMb() const;
     void setVideoPrefetchMaxMb(int mb);
     // 0-100; how far a spoiler cover blurs its media.
@@ -762,6 +798,12 @@ public:
     static constexpr int videoPrefetchMinMb() { return 1; }
     static constexpr int videoPrefetchLimitMb() { return 100; }
     static constexpr int videoPrefetchDefaultMb() { return 8; }
+    bool pauseOnDeviceLoss() const;
+    void setPauseOnDeviceLoss(bool v);
+    bool voiceSkipSilence() const;
+    void setVoiceSkipSilence(bool v);
+    bool voiceLevelVolume() const;
+    void setVoiceLevelVolume(bool v);
     void setStoreRecentGifs(bool v);
     QString gifPreferredProvider() const;
     void setGifPreferredProvider(const QString &id);
@@ -877,6 +919,11 @@ public:
     void setMicrophoneGain(int percent);
 
     void setReducedMotion(bool v);
+    bool focusMode() const;
+    void setFocusMode(bool v);
+    bool lowVision() const;
+    void setLowVision(bool on);
+    QVariantMap lowVisionPrior() const;
 
     static constexpr int kClockFormatSystem = 0;
     static constexpr int kClockFormat12Hour = 1;
@@ -963,6 +1010,17 @@ public:
     void setIndexAllOfferAnswer(const QString &userId, const QString &answer);
     QString lastOpenedRoom(const QString &userId) const;
     void setLastOpenedRoom(const QString &userId, const QString &roomId);
+    QByteArray workspacesJson(const QString &userId) const;
+    bool setWorkspacesJson(const QString &userId, const QByteArray &json);
+    // The room last opened while one Space selection (scope) was active, kept
+    // per account in the account's own record. An empty scope is Home/no
+    // Space. Left or gone rooms are not scrubbed here; the restore re-checks
+    // membership. An empty id forgets the scope's entry.
+    QString lastOpenedRoomInScope(const QString &userId,
+                                  const QString &scopeId) const;
+    void setLastOpenedRoomInScope(const QString &userId,
+                                  const QString &scopeId,
+                                  const QString &roomId);
     QString accessTokenFor(const QString &userId) const;
     // Presence only, remembered once a read found a token: UI refreshes call
     // this on every accountsChanged and each keyring read can be a hardware
@@ -1112,6 +1170,7 @@ Q_SIGNALS:
     void notificationSoundVolumeChanged();
     void quietHoursChanged();
     void ringForCallsChanged();
+    void mutedSendersChanged();
     void callSoundSettingsChanged();
     void callDevicePreferenceChanged();
     void roomNotificationModeChanged(const QString &roomId);
@@ -1144,11 +1203,16 @@ Q_SIGNALS:
     void startInTrayChanged();
     void verificationWarningDismissedChanged();
     void dismissedSpaceBannersChanged();
+    void spaceColoursChanged();
     void gifAutoplayChanged();
     void gifSafeSearchChanged();
     void storeRecentGifsChanged();
     void videoPrefetchEnabledChanged();
     void videoPrefetchMaxMbChanged();
+    void pauseOnDeviceLossChanged();
+    void voiceSkipSilenceChanged();
+    void voiceLevelVolumeChanged();
+    void lowBandwidthMediaChanged();
     void spoilerBlurStrengthChanged();
     void gifPreferredProviderChanged();
     void showRoomActivityChanged();
@@ -1166,6 +1230,9 @@ Q_SIGNALS:
     void jumpToNewestOnSendChanged();
     void imageViewerBlackBackgroundChanged();
     void reducedMotionChanged();
+    void focusModeChanged();
+    void lowVisionChanged();
+    void lowVisionPriorChanged();
     void highContrastChanged();
     void underlineLinksChanged();
     void nameColorCorrectionChanged();
@@ -1225,6 +1292,10 @@ private:
     void migrateLegacySessionRecord();
     void migratePrefetchFromAnimation();
     void migrateComposerModeToMarkdown();
+    void applyLowBandwidthProfile();
+    void restoreLowBandwidthSnapshot();
+    void noteLowBandwidthChoice(const QString &key, const QVariant &value);
+    bool m_lowBandwidthApplying = false;
     QSet<QString> pendingSignInStorePaths();
     void dropPendingSignInsNaming(const QString &storePath);
     QString keyringInstallId();
@@ -1234,6 +1305,7 @@ private:
     void noteKeyringBackend(const QString &userId) const;
     mutable QSet<QString> m_keyringBackendChangeLogged;
     void forgetTokenPresence() const;
+    void forgetTokenPresenceFor(const QString &userId) const;
     mutable QMutex m_tokenPresentMutex;
     mutable QSet<QString> m_tokenPresent;
     QString keyringBackendForStore(const QString &userId) const;
@@ -1244,6 +1316,8 @@ private:
     LegacyAdoption adoptLegacyKeyringSession(
         const QString &userId, QHash<QString, QString> *legacyOut) const;
     QString readAccountSecret(const QString &userId, const char *key) const;
+    QString readAccountSecretFromStore(const QString &userId,
+                                       const char *key) const;
     QVariant appearanceValue(const char *globalKey,
                              const QVariant &fallback) const;
     void setAppearanceValue(const char *globalKey, const QVariant &value);

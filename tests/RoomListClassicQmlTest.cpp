@@ -13,12 +13,15 @@
 
 #include <QtTest/QtTest>
 
+#include <QColor>
 #include <QFile>
+#include <QMetaObject>
 #include <QFont>
 #include <QGuiApplication>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQmlExpression>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSet>
@@ -36,6 +39,7 @@
 #include "matrix/MockMatrixClient.h"
 #include "models/ActivityModel.h"
 #include "models/RoomListModel.h"
+#include "models/SpaceChannelModel.h"
 #include "spaces/SpaceManager.h"
 
 namespace {
@@ -122,6 +126,18 @@ class RoomListClassicQmlTest : public QObject
         QQuickWindow window;
         std::unique_ptr<QQuickItem> item;
     };
+
+    static bool setRowHover(Fixture &f, QQuickItem *row, bool on)
+    {
+        const QPoint at = on
+            ? row->mapToScene(QPointF(row->width() / 2, row->height() / 2))
+                  .toPoint()
+            : QPoint(2, 2);
+        QTest::mouseMove(&f.window, at);
+        return QTest::qWaitFor(
+            [row, on] { return row->property("hovered").toBool() == on; },
+            kTimeoutMs);
+    }
 
     bool load(Fixture &f, const char *qml, int w, int h)
     {
@@ -952,6 +968,138 @@ RoomListCompactPresenter { width: 64; height: 320 }
         QTest::keyClick(&f.window, Qt::Key_Down);
         QTRY_VERIFY_WITH_TIMEOUT(channels->property("currentIndex").toInt() >= 0,
                                  kTimeoutMs);
+    }
+
+    void theSpaceRowWearsItsStoredColourAndLosesItOnClear()
+    {
+        Fixture f;
+        QVERIFY(load(f, R"QML(
+import QtQuick
+import MatrixClient
+RoomListCompactPresenter { width: 64; height: 320 }
+)QML", 64, 320));
+        auto *settings = f.controller->settings();
+        const int savedLayout = settings->roomNavigationLayout();
+        const auto restoreLayout = qScopeGuard(
+            [settings, savedLayout] { settings->setRoomNavigationLayout(savedLayout); });
+        auto *spaceChannels = f.controller->spaceChannels();
+        const QString savedScope = spaceChannels->scopeSpaceId();
+        const auto restoreScope = qScopeGuard(
+            [spaceChannels, savedScope] {
+                spaceChannels->setScopeSpaceId(savedScope);
+            });
+        settings->setSecretStore(nullptr);
+        QVERIFY(settings->saveSession(QStringLiteral("https://mock.local"),
+                                      QStringLiteral("@alice:mock.local"),
+                                      QStringLiteral("MOCKDEV"),
+                                      QStringLiteral("token-fixture")));
+        auto *theme = f.engine.singletonInstance<QObject *>(
+            QStringLiteral("MatrixClient"), QStringLiteral("AppTheme"));
+        QVERIFY(theme);
+        const int savedMode = theme->property("mode").toInt();
+        const auto restoreMode = qScopeGuard(
+            [theme, savedMode] { theme->setProperty("mode", savedMode); });
+        theme->setProperty("mode", 1);
+
+        settings->setRoomNavigationLayout(1);
+        f.controller->spaceChannels()->setScopeSpaceId(
+            QStringLiteral("!space-team:mock.local"));
+
+        auto *channels = byName(f.item.get(),
+                                QStringLiteral("compactChannelsList"));
+        QVERIFY(channels);
+        QTRY_VERIFY_WITH_TIMEOUT(channels->isVisible()
+                                     && channels->property("count").toInt() > 0,
+                                 kTimeoutMs);
+
+        auto rowFor = [&](const QString &roomId) -> QQuickItem * {
+            QList<QQuickItem *> items;
+            visualTree(channels, items);
+            for (QQuickItem *item : items) {
+                if (item->objectName() == QLatin1String("compactRoomRow")
+                    && item->property("rowId").toString() == roomId)
+                    return item;
+            }
+            return nullptr;
+        };
+        QQuickItem *spaceRow = nullptr;
+        auto themePlate = [&](const QString &key) {
+            QQmlExpression expression(
+                qmlContext(f.item.get()), f.item.get(),
+                QStringLiteral("AppTheme.spaceColourFor(\"%1\")").arg(key));
+            return expression.evaluate().value<QColor>();
+        };
+
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (spaceRow = rowFor(QStringLiteral("!space-team:mock.local")))
+                != nullptr,
+            kTimeoutMs);
+        QVERIFY(spaceRow->property("spaceHeader").toBool());
+        QVERIFY(spaceRow->property("spaceColour").toString().isEmpty());
+        auto *spaceDivider = byName(spaceRow, QStringLiteral("compactSpaceDivider"));
+        QVERIFY(spaceDivider);
+        QVERIFY(spaceDivider->isVisible());
+        auto *spacePlate = byName(spaceRow, QStringLiteral("compactRoomPlate"));
+        QVERIFY(spacePlate);
+        const QColor defaultPlate = spacePlate->property("color").value<QColor>();
+        QVERIFY(defaultPlate.alpha() > 0);
+        QVERIFY(setRowHover(f, spaceRow, true));
+        QCOMPARE(spacePlate->property("color").value<QColor>().name(),
+                 defaultPlate.name());
+        QVERIFY(setRowHover(f, spaceRow, false));
+
+        const QString stored = QStringLiteral("accent");
+        QVERIFY2(QMetaObject::invokeMethod(
+                     settings, "setSpaceColour",
+                     Q_ARG(QString, QStringLiteral("!space-team:mock.local")),
+                     Q_ARG(QString, stored)),
+                 "SettingsManager has no setSpaceColour");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            spacePlate->property("color").value<QColor>().name(),
+            themePlate(stored).name(), kTimeoutMs);
+        QCOMPARE(spaceRow->property("spaceColour").toString(), stored);
+        const QColor lightPlate = spacePlate->property("color").value<QColor>();
+        QVERIFY(setRowHover(f, spaceRow, true));
+        QCOMPARE(spacePlate->property("color").value<QColor>().name(),
+                 themePlate(stored).name());
+        QVERIFY(setRowHover(f, spaceRow, false));
+
+        theme->setProperty("mode", 2);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            spacePlate->property("color").value<QColor>().name(),
+            themePlate(stored).name(), kTimeoutMs);
+        QVERIFY(lightPlate.name()
+                != spacePlate->property("color").value<QColor>().name());
+
+        QQuickItem *roomRow = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (roomRow = rowFor(QStringLiteral("!general:mock.local"))) != nullptr,
+            kTimeoutMs);
+        QVERIFY(!roomRow->property("spaceHeader").toBool());
+        QCOMPARE(roomRow->property("spaceColour").toString(), QString());
+        auto *roomDivider = byName(roomRow, QStringLiteral("compactSpaceDivider"));
+        QVERIFY(roomDivider);
+        QVERIFY(!roomDivider->isVisible());
+        auto *roomPlate = byName(roomRow, QStringLiteral("compactRoomPlate"));
+        QVERIFY(roomPlate);
+        QCOMPARE(roomPlate->property("color").value<QColor>().alpha(), 0);
+
+        QVERIFY2(QMetaObject::invokeMethod(
+                     settings, "clearSpaceColour",
+                     Q_ARG(QString, QStringLiteral("!space-team:mock.local"))),
+                 "SettingsManager has no clearSpaceColour");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            spaceRow->property("spaceColour").toString().isEmpty(), kTimeoutMs);
+        theme->setProperty("mode", 1);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            spacePlate->property("color").value<QColor>().name(),
+            defaultPlate.name(), kTimeoutMs);
+        QCOMPARE(spacePlate->property("color").value<QColor>().alpha(),
+                 defaultPlate.alpha());
+        QVERIFY(setRowHover(f, spaceRow, true));
+        QCOMPARE(spacePlate->property("color").value<QColor>().name(),
+                 defaultPlate.name());
+        QVERIFY(setRowHover(f, spaceRow, false));
     }
 
     void compactPanelKeepsItsControlsInsideTheSavedWidth()

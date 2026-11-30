@@ -1,6 +1,7 @@
 #include "media/ImageMetadata.h"
 #include "matrix/RoomUnreadRule.h"
 #include "app/SettingsManager.h"
+#include "WorkspaceSet.h"
 
 #include "i18n/TimeLocale.h"
 
@@ -97,8 +98,13 @@ constexpr auto kGifAutoplay         = "gif/autoplay";
 constexpr auto kGifSafeSearch       = "gif/safeSearch";
 constexpr auto kGifStoreRecent      = "gif/storeRecent";
 constexpr auto kVideoPrefetchEnabled = "media/videoPrefetchEnabled";
+constexpr auto kLowBandwidthMedia = "media/lowBandwidthMedia";
+constexpr auto kLowBandwidthMediaSnapshot = "media/lowBandwidthMediaSnapshot";
 constexpr auto kPrefetchDecoupledMarker = "media/prefetchDecoupledFromAnimation";
 constexpr auto kVideoPrefetchMaxMb  = "media/videoPrefetchMaxMb";
+constexpr auto kPauseOnDeviceLoss   = "media/pauseOnDeviceLoss";
+constexpr auto kVoiceSkipSilence    = "media/voiceSkipSilence";
+constexpr auto kVoiceLevelVolume    = "media/voiceLevelVolume";
 constexpr auto kSpoilerBlurStrength = "media/spoilerBlurStrength";
 constexpr int kSpoilerBlurDefault = 70;
 constexpr auto kGifProvider         = "gif/provider";
@@ -120,6 +126,9 @@ constexpr auto kLargeEmoji          = "timeline/largeEmoji";
 constexpr auto kJumpToNewestOnSend  = "timeline/jumpToNewestOnSend";
 constexpr auto kImageViewerBlackBackground = "ui/imageViewerBlackBackground";
 constexpr auto kReducedMotion       = "ui/reducedMotion";
+constexpr auto kFocusMode           = "ui/focusMode";
+constexpr auto kLowVision           = "ui/lowVision";
+constexpr auto kLowVisionPrior      = "ui/lowVisionPrior";
 constexpr auto kHighContrast        = "ui/highContrast";
 constexpr auto kUnderlineLinks      = "ui/underlineLinks";
 constexpr auto kNameColorCorrection = "ui/nameColorCorrection";
@@ -136,6 +145,12 @@ constexpr auto kShowSelectionReturn = "ui/showSelectionOnReturn";
 constexpr auto kDisableCursorBlink  = "ui/disableCursorBlink";
 constexpr auto kShowProfileColors   = "ui/showProfileColors";
 constexpr auto kShowBridgeBadges    = "ui/showBridgeBadges";
+constexpr auto kSpaceColours        = "spaces/colours";
+const QStringList kSpaceColourKeys = {
+    QStringLiteral("accent"), QStringLiteral("success"),
+    QStringLiteral("warning"), QStringLiteral("danger"),
+    QStringLiteral("link"), QStringLiteral("neutral"),
+};
 constexpr auto kCompactRoomList     = "ui/compactRoomList";
 constexpr auto kHiddenComposerButtons = "ui/hiddenComposerButtons";
 constexpr auto kClockFormat         = "ui/clockFormat";
@@ -177,6 +192,8 @@ constexpr auto kAccountSyncToken    = "syncToken";
 constexpr auto kAccountStoreSlug    = "storeSlug";
 constexpr auto kAccountIndexAllOffer = "indexAllOffer";
 constexpr auto kAccountLastRoom = "lastRoom";
+constexpr auto kAccountWorkspaces = "workspaces";
+constexpr auto kAccountLastRooms = "lastRoomByScope";
 constexpr auto kAccountKeepRunning  = "keepRunning";
 constexpr auto kAccountLastLiveAt   = "lastLiveAt";
 constexpr auto kAccountNetworkRoute = "networkRoute";
@@ -660,6 +677,76 @@ void SettingsManager::setLastOpenedRoom(const QString &userId,
     m_store->sync();
 }
 
+QByteArray SettingsManager::workspacesJson(const QString &userId) const
+{
+    const QString slug = slugForSavedAccount(userId);
+    if (slug.isEmpty())
+        return {};
+    return m_store->value(accountKey(slug, kAccountWorkspaces)).toByteArray();
+}
+
+bool SettingsManager::setWorkspacesJson(const QString &userId,
+                                        const QByteArray &json)
+{
+    const QString slug = slugForSavedAccount(userId);
+    if (slug.isEmpty() || json.isEmpty()
+        || json.size() > lightning::WorkspaceSet::kMaxJsonBytes) {
+        return false;
+    }
+    const QString key = accountKey(slug, kAccountWorkspaces);
+    if (m_store->value(key).toByteArray() == json)
+        return true;
+    const QVariant previous = m_store->value(key);
+    const bool hadPrevious = m_store->contains(key);
+    m_store->setValue(key, json);
+    m_store->sync();
+    if (m_store->status() != QSettings::NoError) {
+        if (hadPrevious)
+            m_store->setValue(key, previous);
+        else
+            m_store->remove(key);
+        return false;
+    }
+    return true;
+}
+
+QString SettingsManager::lastOpenedRoomInScope(const QString &userId,
+                                               const QString &scopeId) const
+{
+    const QString slug = slugForSavedAccount(userId);
+    if (slug.isEmpty())
+        return {};
+    return m_store->value(accountKey(slug, kAccountLastRooms))
+        .toMap()
+        .value(scopeId)
+        .toString();
+}
+
+void SettingsManager::setLastOpenedRoomInScope(const QString &userId,
+                                               const QString &scopeId,
+                                               const QString &roomId)
+{
+    const QString slug = slugForSavedAccount(userId);
+    if (slug.isEmpty())
+        return;
+    const QString key = accountKey(slug, kAccountLastRooms);
+    QVariantMap rooms = m_store->value(key).toMap();
+    if (roomId.isEmpty()) {
+        if (!rooms.contains(scopeId))
+            return;
+        rooms.remove(scopeId);
+    } else {
+        if (rooms.value(scopeId).toString() == roomId)
+            return;
+        rooms.insert(scopeId, roomId);
+    }
+    if (rooms.isEmpty())
+        m_store->remove(key);
+    else
+        m_store->setValue(key, rooms);
+    m_store->sync();
+}
+
 QVariantMap SettingsManager::accountRecord(const QString &userId) const
 {
     const QString slug = slugForSavedAccount(userId);
@@ -685,6 +772,15 @@ void SettingsManager::forgetTokenPresence() const
 {
     const QMutexLocker lock(&m_tokenPresentMutex);
     m_tokenPresent.clear();
+}
+
+void SettingsManager::forgetTokenPresenceFor(const QString &userId) const
+{
+    const QString uid = userId.trimmed();
+    if (uid.isEmpty())
+        return;
+    const QMutexLocker lock(&m_tokenPresentMutex);
+    m_tokenPresent.remove(uid);
 }
 
 QString SettingsManager::accessTokenFor(const QString &userId) const
@@ -758,6 +854,9 @@ void SettingsManager::setActiveAccountUserId(const QString &userId)
     Q_EMIT uiFontChanged();
     Q_EMIT monoFontChanged();
     Q_EMIT reducedMotionChanged();
+    Q_EMIT focusModeChanged();
+    Q_EMIT lowVisionChanged();
+    Q_EMIT lowVisionPriorChanged();
     Q_EMIT highContrastChanged();
     Q_EMIT underlineLinksChanged();
     Q_EMIT nameColorCorrectionChanged();
@@ -785,6 +884,8 @@ void SettingsManager::setActiveAccountUserId(const QString &userId)
     Q_EMIT microphoneGainChanged();
     Q_EMIT verificationWarningDismissedChanged();
     Q_EMIT dismissedSpaceBannersChanged();
+    Q_EMIT mutedSendersChanged();
+    Q_EMIT spaceColoursChanged();
 }
 
 void SettingsManager::updateAccountProfile(const QString &userId,
@@ -1111,7 +1212,7 @@ bool SettingsManager::declineAdoptedKeyringItems(const QString &userId,
         return false;
     markKeyringItems(slug, kKeyringItemsDeclined);
     const bool cleared = m_secretStore->clearAccountSecrets(uid);
-    forgetTokenPresence();
+    forgetTokenPresenceFor(uid);
     if (!cleared)
         qCWarning(lcSettings) << "keyring: could not remove this install's copy "
                                  "of another install's sign-in"
@@ -1239,6 +1340,25 @@ SettingsManager::LegacyAdoption SettingsManager::adoptLegacyKeyringSession(
 
 QString SettingsManager::readAccountSecret(const QString &userId,
                                            const char *key) const
+{
+    const QString uid = userId.trimmed();
+    if (uid.isEmpty() || !m_secretStore)
+        return {};
+    const QString value = readAccountSecretFromStore(uid, key);
+    // A remembered presence must not outlive a read the backend could not
+    // answer (lock/unavailable) or a readable store that no longer holds the
+    // token. Only this account is dropped: another account's keyring route may
+    // still answer.
+    if (m_secretStore->lastReadFailed()
+        || (value.isEmpty()
+            && QLatin1String(key) == QLatin1String(kSecretAccessToken))) {
+        forgetTokenPresenceFor(uid);
+    }
+    return value;
+}
+
+QString SettingsManager::readAccountSecretFromStore(const QString &userId,
+                                                    const char *key) const
 {
     if (!m_secretStore)
         return {};
@@ -2605,6 +2725,87 @@ void SettingsManager::setQuietHoursRoomAllowed(const QString &roomId, bool on)
     Q_EMIT quietHoursChanged();
 }
 
+namespace {
+QString mutedSendersKey(const QString &slug)
+{
+    return QLatin1String(kAccountsGroup) + QLatin1Char('/') + slug
+        + QStringLiteral("/notifications/muted-senders");
+}
+}
+
+QVariantList SettingsManager::mutedSenders() const
+{
+    const QString slug = slugForAccountScope(activeAccountUserId());
+    if (slug.isEmpty())
+        return {};
+    return m_store->value(mutedSendersKey(slug)).toList();
+}
+
+bool SettingsManager::isSenderMutedFor(const QString &accountUserId,
+                                       const QString &sender) const
+{
+    if (sender.isEmpty())
+        return false;
+    const QString slug = slugForAccountScope(accountUserId);
+    if (slug.isEmpty())
+        return false;
+    const QVariantList rows = m_store->value(mutedSendersKey(slug)).toList();
+    for (const QVariant &row : rows) {
+        if (row.toMap().value(QStringLiteral("userId")).toString() == sender)
+            return true;
+    }
+    return false;
+}
+
+bool SettingsManager::isSenderMuted(const QString &userId) const
+{
+    return isSenderMutedFor(activeAccountUserId(), userId);
+}
+
+void SettingsManager::muteSender(const QString &userId, const QString &name)
+{
+    const QString uid = userId.trimmed();
+    const QString slug = slugForAccountScope(activeAccountUserId());
+    if (slug.isEmpty() || uid.isEmpty())
+        return;
+    if (isSenderMutedFor(activeAccountUserId(), uid))
+        return;
+    QVariantList rows = m_store->value(mutedSendersKey(slug)).toList();
+    QVariantMap row;
+    row.insert(QStringLiteral("userId"), uid);
+    const QString trimmedName = name.trimmed();
+    if (!trimmedName.isEmpty() && trimmedName != uid)
+        row.insert(QStringLiteral("name"), trimmedName);
+    rows.append(row);
+    m_store->setValue(mutedSendersKey(slug), rows);
+    Q_EMIT mutedSendersChanged();
+}
+
+void SettingsManager::unmuteSender(const QString &userId)
+{
+    const QString uid = userId.trimmed();
+    const QString slug = slugForAccountScope(activeAccountUserId());
+    if (slug.isEmpty() || uid.isEmpty())
+        return;
+    QVariantList rows = m_store->value(mutedSendersKey(slug)).toList();
+    bool removed = false;
+    for (int i = 0; i < rows.size(); ++i) {
+        if (rows.at(i).toMap().value(QStringLiteral("userId")).toString()
+            != uid)
+            continue;
+        rows.removeAt(i);
+        --i;
+        removed = true;
+    }
+    if (!removed)
+        return;
+    if (rows.isEmpty())
+        m_store->remove(mutedSendersKey(slug));
+    else
+        m_store->setValue(mutedSendersKey(slug), rows);
+    Q_EMIT mutedSendersChanged();
+}
+
 bool SettingsManager::ringForCalls() const
 {
     return m_store->value(QStringLiteral("notifications/ringForCalls"), true)
@@ -3166,6 +3367,28 @@ void SettingsManager::setRoomDraft(const QString &draftKey,
     m_store->setValue(indexKey, index);
 }
 
+QString SettingsManager::scratchpadText() const
+{
+    const QString slug = activeAccountSlugCached();
+    if (slug.isEmpty())
+        return {};
+    return m_store
+        ->value(accountKey(slug, "scratchpad/text"))
+        .toString();
+}
+
+void SettingsManager::setScratchpadText(const QString &text)
+{
+    const QString slug = activeAccountSlugCached();
+    if (slug.isEmpty())
+        return;
+    const QString key = accountKey(slug, "scratchpad/text");
+    if (text.isEmpty())
+        m_store->remove(key);
+    else
+        m_store->setValue(key, text);
+}
+
 QSize SettingsManager::knownVideoDimensions(const QString &mediaKey) const
 {
     if (mediaKey.isEmpty())
@@ -3508,6 +3731,7 @@ void SettingsManager::setAutoLoadLinkPreviews(bool v)
     if (autoLoadLinkPreviews() == v)
         return;
     m_store->setValue(kPreviewsUnencrypted, v);
+    noteLowBandwidthChoice(QStringLiteral("autoLoadLinkPreviews"), v);
     Q_EMIT autoLoadLinkPreviewsChanged();
 }
 
@@ -3534,6 +3758,7 @@ void SettingsManager::setAnimateGifPreviews(bool v)
     if (animateGifPreviews() == v)
         return;
     m_store->setValue(kPreviewsAnimateGifs, v);
+    noteLowBandwidthChoice(QStringLiteral("animateGifPreviews"), v);
     Q_EMIT animateGifPreviewsChanged();
 }
 
@@ -3547,6 +3772,7 @@ void SettingsManager::setShowLinkMediaInline(bool v)
     if (showLinkMediaInline() == v)
         return;
     m_store->setValue(kPreviewsInlineMedia, v);
+    noteLowBandwidthChoice(QStringLiteral("showLinkMediaInline"), v);
     Q_EMIT showLinkMediaInlineChanged();
 }
 
@@ -4097,6 +4323,48 @@ void SettingsManager::dismissSpaceBanner(const QString &spaceId)
     Q_EMIT dismissedSpaceBannersChanged();
 }
 
+QString SettingsManager::spaceColour(const QString &spaceId) const
+{
+    const QString slug = slugForSavedAccount(activeAccountUserId());
+    if (slug.isEmpty() || spaceId.isEmpty())
+        return {};
+    const QString key = m_store->value(accountKey(slug, kSpaceColours))
+        .toMap()
+        .value(spaceId)
+        .toString();
+    return kSpaceColourKeys.contains(key) ? key : QString();
+}
+
+void SettingsManager::setSpaceColour(const QString &spaceId,
+                                     const QString &key)
+{
+    const QString slug = slugForSavedAccount(activeAccountUserId());
+    if (slug.isEmpty() || !spaceId.startsWith(QLatin1Char('!'))
+        || !kSpaceColourKeys.contains(key))
+        return;
+    QVariantMap colours =
+        m_store->value(accountKey(slug, kSpaceColours)).toMap();
+    if (colours.value(spaceId).toString() == key)
+        return;
+    colours.insert(spaceId, key);
+    m_store->setValue(accountKey(slug, kSpaceColours), colours);
+    Q_EMIT spaceColoursChanged();
+}
+
+void SettingsManager::clearSpaceColour(const QString &spaceId)
+{
+    const QString slug = slugForSavedAccount(activeAccountUserId());
+    if (slug.isEmpty())
+        return;
+    QVariantMap colours =
+        m_store->value(accountKey(slug, kSpaceColours)).toMap();
+    if (!colours.contains(spaceId))
+        return;
+    colours.remove(spaceId);
+    m_store->setValue(accountKey(slug, kSpaceColours), colours);
+    Q_EMIT spaceColoursChanged();
+}
+
 qreal SettingsManager::mediaVolume() const
 {
     bool ok = false;
@@ -4253,6 +4521,7 @@ void SettingsManager::setGifAutoplay(int mode)
     if (m_store->value(kGifAutoplay).isValid() && gifAutoplay() == clamped)
         return;
     m_store->setValue(kGifAutoplay, clamped);
+    noteLowBandwidthChoice(QStringLiteral("gifAutoplay"), clamped);
     Q_EMIT gifAutoplayChanged();
 }
 
@@ -4294,7 +4563,110 @@ void SettingsManager::setVideoPrefetchEnabled(bool v)
     if (videoPrefetchEnabled() == v)
         return;
     m_store->setValue(kVideoPrefetchEnabled, v);
+    noteLowBandwidthChoice(QStringLiteral("videoPrefetchEnabled"), v);
     Q_EMIT videoPrefetchEnabledChanged();
+}
+
+bool SettingsManager::pauseOnDeviceLoss() const
+{
+    return m_store->value(kPauseOnDeviceLoss, true).toBool();
+}
+
+void SettingsManager::setPauseOnDeviceLoss(bool v)
+{
+    if (pauseOnDeviceLoss() == v)
+        return;
+    m_store->setValue(kPauseOnDeviceLoss, v);
+    Q_EMIT pauseOnDeviceLossChanged();
+}
+
+bool SettingsManager::voiceSkipSilence() const
+{
+    return m_store->value(kVoiceSkipSilence, false).toBool();
+}
+
+void SettingsManager::setVoiceSkipSilence(bool v)
+{
+    if (voiceSkipSilence() == v)
+        return;
+    m_store->setValue(kVoiceSkipSilence, v);
+    Q_EMIT voiceSkipSilenceChanged();
+}
+
+bool SettingsManager::voiceLevelVolume() const
+{
+    return m_store->value(kVoiceLevelVolume, false).toBool();
+}
+
+void SettingsManager::setVoiceLevelVolume(bool v)
+{
+    if (voiceLevelVolume() == v)
+        return;
+    m_store->setValue(kVoiceLevelVolume, v);
+    Q_EMIT voiceLevelVolumeChanged();
+}
+
+bool SettingsManager::lowBandwidthMedia() const
+{
+    return m_store->value(kLowBandwidthMedia, false).toBool();
+}
+
+void SettingsManager::setLowBandwidthMedia(bool on)
+{
+    if (lowBandwidthMedia() == on)
+        return;
+    m_store->setValue(kLowBandwidthMedia, on);
+    if (on) {
+        QVariantMap snapshot;
+        snapshot.insert(QStringLiteral("autoLoadLinkPreviews"), autoLoadLinkPreviews());
+        snapshot.insert(QStringLiteral("showLinkMediaInline"), showLinkMediaInline());
+        snapshot.insert(QStringLiteral("animateGifPreviews"), animateGifPreviews());
+        snapshot.insert(QStringLiteral("gifAutoplay"), gifAutoplay());
+        snapshot.insert(QStringLiteral("videoPrefetchEnabled"), videoPrefetchEnabled());
+        m_store->setValue(kLowBandwidthMediaSnapshot, snapshot);
+        applyLowBandwidthProfile();
+    } else {
+        restoreLowBandwidthSnapshot();
+        m_store->remove(kLowBandwidthMediaSnapshot);
+    }
+    Q_EMIT lowBandwidthMediaChanged();
+}
+
+void SettingsManager::applyLowBandwidthProfile()
+{
+    m_lowBandwidthApplying = true;
+    setAutoLoadLinkPreviews(false);
+    setShowLinkMediaInline(false);
+    setAnimateGifPreviews(false);
+    setGifAutoplay(2);
+    setVideoPrefetchEnabled(false);
+    m_lowBandwidthApplying = false;
+}
+
+void SettingsManager::restoreLowBandwidthSnapshot()
+{
+    const QVariantMap snapshot = m_store->value(kLowBandwidthMediaSnapshot).toMap();
+    m_lowBandwidthApplying = true;
+    if (snapshot.contains(QStringLiteral("autoLoadLinkPreviews")))
+        setAutoLoadLinkPreviews(snapshot.value(QStringLiteral("autoLoadLinkPreviews")).toBool());
+    if (snapshot.contains(QStringLiteral("showLinkMediaInline")))
+        setShowLinkMediaInline(snapshot.value(QStringLiteral("showLinkMediaInline")).toBool());
+    if (snapshot.contains(QStringLiteral("animateGifPreviews")))
+        setAnimateGifPreviews(snapshot.value(QStringLiteral("animateGifPreviews")).toBool());
+    if (snapshot.contains(QStringLiteral("gifAutoplay")))
+        setGifAutoplay(snapshot.value(QStringLiteral("gifAutoplay")).toInt());
+    if (snapshot.contains(QStringLiteral("videoPrefetchEnabled")))
+        setVideoPrefetchEnabled(snapshot.value(QStringLiteral("videoPrefetchEnabled")).toBool());
+    m_lowBandwidthApplying = false;
+}
+
+void SettingsManager::noteLowBandwidthChoice(const QString &key, const QVariant &value)
+{
+    if (m_lowBandwidthApplying || !lowBandwidthMedia())
+        return;
+    QVariantMap snapshot = m_store->value(kLowBandwidthMediaSnapshot).toMap();
+    snapshot.insert(key, value);
+    m_store->setValue(kLowBandwidthMediaSnapshot, snapshot);
 }
 
 int SettingsManager::videoPrefetchMaxMb() const
@@ -4612,6 +4984,57 @@ void SettingsManager::setReducedMotion(bool v)
         return;
     setAppearanceValue(kReducedMotion, v);
     Q_EMIT reducedMotionChanged();
+}
+
+bool SettingsManager::focusMode() const
+{
+    return appearanceValue(kFocusMode, false).toBool();
+}
+
+void SettingsManager::setFocusMode(bool v)
+{
+    if (focusMode() == v)
+        return;
+    setAppearanceValue(kFocusMode, v);
+    Q_EMIT focusModeChanged();
+}
+
+bool SettingsManager::lowVision() const
+{
+    return appearanceValue(kLowVision, false).toBool();
+}
+
+void SettingsManager::setLowVision(bool on)
+{
+    if (lowVision() == on)
+        return;
+    if (on) {
+        const QVariantMap prior{
+            { QStringLiteral("textScale"), textScale() },
+            { QStringLiteral("highContrast"), highContrast() },
+            { QStringLiteral("underlineLinks"), underlineLinks() },
+        };
+        setAppearanceValue(kLowVisionPrior, prior);
+        setTextScale(kMaxTextScale);
+        setHighContrast(true);
+        setUnderlineLinks(true);
+    } else {
+        const QVariantMap prior = lowVisionPrior();
+        setTextScale(prior.value(QStringLiteral("textScale"), 100).toInt());
+        setHighContrast(
+            prior.value(QStringLiteral("highContrast"), false).toBool());
+        setUnderlineLinks(
+            prior.value(QStringLiteral("underlineLinks"), false).toBool());
+        setAppearanceValue(kLowVisionPrior, QVariantMap());
+    }
+    setAppearanceValue(kLowVision, on);
+    Q_EMIT lowVisionChanged();
+    Q_EMIT lowVisionPriorChanged();
+}
+
+QVariantMap SettingsManager::lowVisionPrior() const
+{
+    return appearanceValue(kLowVisionPrior, QVariantMap()).toMap();
 }
 
 bool SettingsManager::highContrast() const
@@ -5792,7 +6215,8 @@ bool SettingsManager::clearSessionForAccount(const QString &uid,
         }
         secretsCleared = m_secretStore->clearAccountSecrets(recordUserId)
                          && sharedCopyCleared;
-        forgetTokenPresence();
+        forgetTokenPresenceFor(recordUserId);
+        forgetTokenPresenceFor(target);
         m_keyringBackendBeingCleared = {};
         if (!secretsCleared) {
             qCWarning(lcSettings)

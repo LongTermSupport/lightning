@@ -7,33 +7,35 @@ import "VimEditing.js" as VimEditing
 
 Rectangle {
     id: panel
+    property ConversationPane pane: app.focusedPane
     AttachmentImageEditDialog { id: threadImageEditor }
+    AttachmentRenameDialog { id: threadRenameDialog }
     property bool composerExpanded: false
     // Forum view state: this panel only, never stored or shared; a room change clears it.
     property string forumSort: "activity"
     property string forumFilter: "all"
     property string forumTag: ""
     readonly property var forumThreads:
-        app.thread.forumList(app.thread.threadList, forumSort, forumFilter, forumTag)
-    readonly property var forumTagList: app.thread.forumTags(app.thread.threadList)
+        pane.thread.forumList(pane.thread.threadList, forumSort, forumFilter, forumTag)
+    readonly property var forumTagList: pane.thread.forumTags(pane.thread.threadList)
     readonly property bool forumNarrowed: forumFilter !== "all" || forumTag !== ""
     property string threadSearchQuery: ""
     readonly property bool openPostFactsAreOurs:
-        !!app.openRoomPermissions
-        && app.openRoomPermissions.roomId === panel.panelRoomId
-        && app.openRoomPermissions.sendKnown === true
+        !!pane.openRoomPermissions
+        && pane.openRoomPermissions.roomId === panel.panelRoomId
+        && pane.openRoomPermissions.sendKnown === true
     readonly property bool roomInfoPostFactsAreOurs:
         app.roomInfo.roomId === panel.panelRoomId
     readonly property var threadPostFacts: openPostFactsAreOurs
-        ? app.openRoomPermissions
+        ? pane.openRoomPermissions
         : (roomInfoPostFactsAreOurs ? app.roomInfo : null)
     readonly property bool threadPostBlocked:
         (app.roomUpgrade.upgraded === true
-         && panel.panelRoomId === app.currentRoomId)
+         && panel.panelRoomId === pane.roomId)
         || (!!threadPostFacts && threadPostFacts.canSendMessages === false)
     readonly property string threadPostBlockedReason: {
         if (app.roomUpgrade.upgraded === true
-                && panel.panelRoomId === app.currentRoomId)
+                && panel.panelRoomId === pane.roomId)
             return qsTr("This room has been replaced.")
         var why = threadPostFacts ? threadPostFacts.sendBlockedReason : ""
         return (typeof why === "string" && why.length > 0)
@@ -47,21 +49,21 @@ Rectangle {
     readonly property bool vimEnabled: !!app.settings
                                        && app.settings.vimComposer === true
     readonly property bool vimNormal: panel.vimEnabled
-                                      && app.composer.threadVim.normal
-    onVimEnabledChanged: if (!panel.vimEnabled) app.composer.threadVim.enterInsert()
+                                      && pane.composer.threadVim.normal
+    onVimEnabledChanged: if (!panel.vimEnabled) pane.composer.threadVim.enterInsert()
     readonly property bool vimEscapeIsOurs: panel.vimEnabled
-        && (!panel.vimNormal || app.composer.threadVim.pending.length > 0)
+        && (!panel.vimNormal || pane.composer.threadVim.pending.length > 0)
     function vimKey(event, editor) {
         if (!panel.vimNormal)
             return false
-        var step = VimEditing.selectionStepAction(app.composer.threadVim, event)
+        var step = VimEditing.selectionStepAction(pane.composer.threadVim, event)
         if (step !== "") {
             replyList.outlineWithoutFocus = true
             replyList.runNavigationAction(step)
             event.accepted = true
             return true
         }
-        var r = VimEditing.handleKey(app.composer.threadVim, event, editor,
+        var r = VimEditing.handleKey(pane.composer.threadVim, event, editor,
                                      editor === threadRichInput)
         if (!r)
             return false
@@ -87,16 +89,16 @@ Rectangle {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         z: 100
-        timelineModel: app.thread.model
+        timelineModel: pane.thread.model
     }
 
     signal closeRequested()
     property bool inMainView: false
     function traceLayout() {
-        if (!replyList || !app.thread || !app.thread.traceEnabled
+        if (!replyList || !pane.thread || !pane.thread.traceEnabled
             || !app.settings)
             return
-        app.thread.tracePresentation(app.settings.layoutPreset, inMainView,
+        pane.thread.tracePresentation(app.settings.layoutPreset, inMainView,
                                      visible, Math.round(replyList.width),
                                      Math.round(replyList.height),
                                      Math.round(replyList.contentY))
@@ -113,7 +115,7 @@ Rectangle {
     property var saveMedia: function(mediaKey, filename, mime, ask) {}
 
     property var rootData: ({})
-    function refreshRoot() { rootData = app.thread.rootInfo() }
+    function refreshRoot() { rootData = pane.thread.rootInfo() }
     readonly property bool rootCollapsed: app.settings.threadRootCollapsed === true
     // A long root grows to this, then scrolls: it must never be cut off unreadable.
     readonly property real rootBodyMaxHeight:
@@ -138,7 +140,7 @@ Rectangle {
     signal openInRoomRequested(string eventId)
     function openRootLink(link) {
         if (link === "spoiler:toggle") {
-            app.thread.model.toggleSpoilers(rootData.eventId || "")
+            pane.thread.model.toggleSpoilers(rootData.eventId || "")
             return
         }
         if (link.indexOf("copycode:") === 0) {
@@ -179,7 +181,7 @@ Rectangle {
     }
 
     readonly property string panelRoomId:
-        app.thread.active ? app.thread.roomId : app.currentRoomId
+        pane.thread.active ? pane.thread.roomId : pane.roomId
     /// The panel's room, re-read when the room list changes: findRoom() is a
     /// Q_INVOKABLE, so a binding calling it would keep its first answer. Matters
     /// for roomEncrypted, which picks the link-preview wording and auto-load
@@ -231,8 +233,8 @@ Rectangle {
 
     property var savedScrollPositions: ({})
     function saveThreadScrollPosition() {
-        var key = app.thread.model.roomId
-        if (key === "" || !app.thread.active)
+        var key = pane.thread.model.roomId
+        if (key === "" || !pane.thread.active)
             return
         var positions = savedScrollPositions
         positions[key] = { contentY: replyList.contentY,
@@ -240,7 +242,7 @@ Rectangle {
         savedScrollPositions = positions
     }
     function restoreThreadScrollPosition() {
-        var key = app.thread.model.roomId
+        var key = pane.thread.model.roomId
         var saved = savedScrollPositions[key]
         replyList.landedSinceRestore = false
         if (saved === undefined) {
@@ -266,7 +268,7 @@ Rectangle {
     }
 
     Connections {
-        target: app.thread
+        target: pane.thread
         function onStateChanged() {
             panel.threadSearchQuery = ""
             threadSearchField.text = ""
@@ -274,21 +276,21 @@ Rectangle {
             panel.refreshRoot()
             threadMentionPopup.tokenActive = false
             threadMentionPopup.close()
-            app.threadScroll.cancel()
+            pane.threadScroll.cancel()
             replyList.newestSeenId = ""
             replyList.unseenReplies = 0
-            if (app.thread.state === ThreadController.Ready) {
+            if (pane.thread.state === ThreadController.Ready) {
                 replyList.noteNewestReply()
                 panel.restoreThreadScrollPosition()
                 Qt.callLater(function() {
-                    if (app.thread.active)
+                    if (pane.thread.active)
                         panel.activeThreadEditor().forceActiveFocus()
                 })
             }
         }
     }
     Connections {
-        target: app.thread.model
+        target: pane.thread.model
         function onCountChanged() {
             panel.refreshRoot()
             replyList.noteNewestReply()
@@ -296,9 +298,9 @@ Rectangle {
         }
     }
     Binding {
-        target: app.thread
+        target: pane.thread
         property: "viewerAtLatest"
-        value: app.thread.active && panel.visible
+        value: pane.thread.active && panel.visible
                && panel.Window.active === true && replyList.followLatest
     }
     property bool _focusListPending: false
@@ -309,11 +311,11 @@ Rectangle {
         onTriggered: panel._focusListPending = false
     }
     Connections {
-        target: app.thread
+        target: pane.thread
         function onListStateChanged() {
-            if (!app.thread.listLoading && threadListView.count === 0)
+            if (!pane.thread.listLoading && threadListView.count === 0)
                 panel._focusListPending = false
-            if (app.thread.listOpen && !app.thread.active) {
+            if (pane.thread.listOpen && !pane.thread.active) {
                 if (!panel._focusListPending && !panel._listWasOpen)
                     panel._focusListPending = true
                 panel._listWasOpen = true
@@ -324,10 +326,10 @@ Rectangle {
             }
         }
         function onStateChanged() {
-            if (app.thread.active) {
+            if (pane.thread.active) {
                 panel._listWasOpen = false
                 panel._focusListPending = false
-            } else if (app.thread.listOpen && !panel._listWasOpen) {
+            } else if (pane.thread.listOpen && !panel._listWasOpen) {
                 panel._listWasOpen = true
                 panel._focusListPending = true
                 Qt.callLater(panel.focusFirstThreadRow)
@@ -338,7 +340,7 @@ Rectangle {
     function focusFirstThreadRow() {
         if (!panel._focusListPending)
             return
-        if (!panel.visible || app.thread.active || !app.thread.listOpen) {
+        if (!panel.visible || pane.thread.active || !pane.thread.listOpen) {
             panel._focusListPending = false
             return
         }
@@ -350,23 +352,23 @@ Rectangle {
     }
 
     Connections {
-        target: app.thread
+        target: pane.thread
         function onReplyStateChanged() {
-            if (app.thread.active && app.thread.inReply)
+            if (pane.thread.active && pane.thread.inReply)
                 Qt.callLater(function () {
                     panel.activeThreadEditor().forceActiveFocus()
                 })
         }
     }
     Connections {
-        target: app.thread
+        target: pane.thread
         // The root card is a snapshot. Late decryption, edits, redactions and
         // profile resolution arrive as in-place changes with no row-count
         // change, so the controller signals them explicitly.
         function onRootInfoChanged() { panel.refreshRoot() }
     }
     Connections {
-        target: app.thread
+        target: pane.thread
         function onNavigationTargetLocated(row) {
             replyList.positionAtNavigationRow(row)
         }
@@ -394,15 +396,15 @@ Rectangle {
                 + (backToListButton.visible ? backToListButton.implicitWidth + AppTheme.headerActionSpacing : 0)
                 + threadGlyph.implicitWidth + threadTitle.implicitWidth
                 + 3 * AppTheme.headerActionSpacing
-                + (app.thread.followSupported ? followButton.implicitWidth + AppTheme.headerActionSpacing : 0)
+                + (pane.thread.followSupported ? followButton.implicitWidth + AppTheme.headerActionSpacing : 0)
                 + 2 * (AppTheme.headerActionSize + AppTheme.headerActionSpacing)
-            readonly property bool foldActions: app.thread.active
+            readonly property bool foldActions: pane.thread.active
                                                 && width < inlineWidth
             IconButton {
                 id: backToRoomButton
                 objectName: "threadBackToRoomButton"
-                visible: panel.inMainView && app.thread.active
-                         && !app.thread.listOpen
+                visible: panel.inMainView && pane.thread.active
+                         && !pane.thread.listOpen
                 iconName: "arrow_back"
                 iconSize: 18
                 Accessible.name: qsTr("Back to the room")
@@ -414,11 +416,11 @@ Rectangle {
             IconButton {
                 id: backToListButton
                 objectName: "threadBackToListButton"
-                visible: app.thread.active && app.thread.listOpen
+                visible: pane.thread.active && pane.thread.listOpen
                 iconName: "arrow_back"
                 iconSize: 18
                 Accessible.name: qsTr("Back to threads")
-                onClicked: app.thread.close()
+                onClicked: pane.thread.close()
             }
             Icon {
                 id: threadGlyph
@@ -429,7 +431,7 @@ Rectangle {
             Label {
                 id: threadTitle
                 elide: Label.ElideRight
-                text: app.thread.active ? qsTr("Thread") : qsTr("Threads")
+                text: pane.thread.active ? qsTr("Thread") : qsTr("Threads")
                 color: AppTheme.textPrimary
                 font.pixelSize: AppTheme.textTitle
                 font.weight: AppTheme.weightBold
@@ -449,35 +451,35 @@ Rectangle {
             AppButton {
                 id: followButton
                 objectName: "threadFollowButton"
-                visible: app.thread.active && app.thread.followSupported
+                visible: pane.thread.active && pane.thread.followSupported
                          && !threadHeader.foldActions
-                enabled: !app.thread.followBusy
+                enabled: !pane.thread.followBusy
                 size: "sm"
                 minWidth: 0
-                text: app.thread.followed ? qsTr("Unfollow")
+                text: pane.thread.followed ? qsTr("Unfollow")
                                           : qsTr("Follow")
-                ToolTip.text: app.thread.followed
+                ToolTip.text: pane.thread.followed
                               ? qsTr("Stop following this thread")
                               : qsTr("Follow this thread")
                 ToolTip.visible: hovered
                 ToolTip.delay: 500
-                onClicked: app.thread.setFollowed(!app.thread.followed)
+                onClicked: pane.thread.setFollowed(!pane.thread.followed)
             }
             IconButton {
                 objectName: "threadMarkReadButton"
-                visible: app.thread.active && !threadHeader.foldActions
+                visible: pane.thread.active && !threadHeader.foldActions
                 iconName: "done_all"
                 iconSize: 18
                 Accessible.name: qsTr("Mark this thread read")
                 ToolTip.text: Accessible.name
                 ToolTip.visible: hovered
                 ToolTip.delay: 500
-                onClicked: app.thread.markReadNow()
+                onClicked: pane.thread.markReadNow()
             }
             IconButton {
                 id: placementButton
                 objectName: "threadPlacementButton"
-                visible: app.thread.active && !threadHeader.foldActions
+                visible: pane.thread.active && !threadHeader.foldActions
                 iconName: panel.inMainView ? "close_fullscreen"
                                            : "open_in_full"
                 iconSize: 18
@@ -508,16 +510,16 @@ Rectangle {
                     objectName: "threadHeaderOverflowMenu"
                     AppMenuItem {
                         objectName: "threadFollowButtonItem"
-                        visible: app.thread.followSupported
-                        enabled: !app.thread.followBusy
+                        visible: pane.thread.followSupported
+                        enabled: !pane.thread.followBusy
                         text: followButton.text
-                        onTriggered: app.thread.setFollowed(!app.thread.followed)
+                        onTriggered: pane.thread.setFollowed(!pane.thread.followed)
                     }
                     AppMenuItem {
                         objectName: "threadMarkReadButtonItem"
                         iconName: "done_all"
                         text: qsTr("Mark this thread read")
-                        onTriggered: app.thread.markReadNow()
+                        onTriggered: pane.thread.markReadNow()
                     }
                     AppMenuItem {
                         objectName: "threadPlacementButtonItem"
@@ -534,12 +536,12 @@ Rectangle {
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            visible: !app.thread.active && app.thread.listOpen
+            visible: !pane.thread.active && pane.thread.listOpen
 
             Column {
                 anchors.centerIn: parent
                 spacing: AppTheme.spacingS
-                visible: app.thread.listLoading && threadListView.count === 0
+                visible: pane.thread.listLoading && threadListView.count === 0
                 AppBusyIndicator {
                     size: 22
                     running: visible
@@ -554,20 +556,20 @@ Rectangle {
             ColumnLayout {
                 anchors.centerIn: parent
                 width: Math.min(parent.width - AppTheme.spacing24 * 2, 260)
-                visible: !app.thread.listLoading && threadListView.count === 0
+                visible: !pane.thread.listLoading && threadListView.count === 0
                 spacing: AppTheme.spacing8
                 Icon {
                     Layout.alignment: Qt.AlignHCenter
-                    name: app.thread.listFailed ? "error" : "forum"
+                    name: pane.thread.listFailed ? "error" : "forum"
                     size: 28
                     color: AppTheme.textDisabled
                 }
                 Label {
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
-                    text: app.thread.listFailed
+                    text: pane.thread.listFailed
                           ? qsTr("Threads could not be loaded.")
-                          : panel.forumNarrowed && app.thread.threadList.length > 0
+                          : panel.forumNarrowed && pane.thread.threadList.length > 0
                             ? qsTr("No threads match this filter.")
                             : qsTr("No threads in this room yet.")
                     color: AppTheme.textSecondary
@@ -578,7 +580,7 @@ Rectangle {
                 Label {
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
-                    visible: !app.thread.listFailed
+                    visible: !pane.thread.listFailed
                     text: qsTr("Reply in a thread from a message's menu to "
                                + "start one.")
                     color: AppTheme.textMuted
@@ -603,7 +605,7 @@ Rectangle {
                     width: threadListView.width
                     padding: AppTheme.spacing8
                     spacing: AppTheme.spacing6
-                    visible: app.thread.threadList.length > 0
+                    visible: pane.thread.threadList.length > 0
                     height: visible ? implicitHeight : 0
                     AppComboBox {
                         objectName: "forumSortBox"
@@ -664,8 +666,8 @@ Rectangle {
                     readonly property bool rowUnread: modelData.unread === true
 
                     function open() {
-                        app.showThread(app.currentRoomId,
-                                       modelData.rootEventId || "")
+                        pane.thread.openThread(pane.roomId,
+                                               modelData.rootEventId || "")
                     }
 
                     activeFocusOnTab: true
@@ -814,17 +816,17 @@ Rectangle {
                 }
                 footer: Item {
                     width: threadListView.width
-                    height: !app.thread.listEndReached
+                    height: !pane.thread.listEndReached
                             ? AppTheme.buttonHeightSm + AppTheme.spacing12 : 0
                     AppButton {
                         anchors.centerIn: parent
-                        visible: !app.thread.listEndReached
-                        enabled: !app.thread.listLoading
+                        visible: !pane.thread.listEndReached
+                        enabled: !pane.thread.listLoading
                         kind: "ghost"
                         size: "sm"
-                        text: app.thread.listLoading
+                        text: pane.thread.listLoading
                               ? qsTr("Loading…") : qsTr("Load more threads")
-                        onClicked: app.thread.paginateList()
+                        onClicked: pane.thread.paginateList()
                     }
                 }
                 ScrollBar.vertical: AppScrollBar { policy: ScrollBar.AsNeeded }
@@ -837,14 +839,14 @@ Rectangle {
             Layout.leftMargin: AppTheme.spacing12
             Layout.rightMargin: AppTheme.spacing12
             Layout.topMargin: AppTheme.spacing12
-            visible: app.thread.active
-                     && app.thread.state !== ThreadController.Failed
+            visible: pane.thread.active
+                     && pane.thread.state !== ThreadController.Failed
             implicitHeight: rootColumn.implicitHeight + AppTheme.spacing12 * 2
             clip: true
             radius: AppTheme.radiusLg
             readonly property bool navigationHighlighted:
-                app.thread.navigationHighlightEventId !== ""
-                && app.thread.navigationHighlightEventId
+                pane.thread.navigationHighlightEventId !== ""
+                && pane.thread.navigationHighlightEventId
                    === (panel.rootData.eventId || "")
             // Colour, not width: animating the border width nudged the card's
             // content.
@@ -1097,6 +1099,8 @@ Rectangle {
                         objectName: "threadRootBody"
                         readOnly: true
                         selectByMouse: !panel.rootHasHiddenSpoiler
+                        // Read-only TextEdit defaults this off; without it Shift+arrows cannot select.
+                        selectByKeyboard: !panel.rootHasHiddenSpoiler
                         selectionColor: AppTheme.textSelection
                         selectedTextColor: AppTheme.text
                         textFormat: panel.rootIsPlaceholder ? Text.PlainText
@@ -1159,9 +1163,9 @@ Rectangle {
             Layout.rightMargin: AppTheme.spacing16
             Layout.topMargin: AppTheme.spacing8
             Layout.bottomMargin: AppTheme.spacing4
-            visible: app.thread.active
-                     && app.thread.state === ThreadController.Ready
-                     && app.thread.replyCount > 0
+            visible: pane.thread.active
+                     && pane.thread.state === ThreadController.Ready
+                     && pane.thread.replyCount > 0
             spacing: AppTheme.spacing8
             Rectangle {
                 Layout.fillWidth: true
@@ -1170,8 +1174,8 @@ Rectangle {
             }
             Label {
                 objectName: "threadReplyCountLabel"
-                readonly property int replies: app.thread.exactReplyCount >= 0
-                    ? app.thread.replyCount : -1
+                readonly property int replies: pane.thread.exactReplyCount >= 0
+                    ? pane.thread.replyCount : -1
                 text: replies >= 0
                     ? qsTr("%n reply(s)", "replies in the open thread", replies)
                     : qsTr("Replies")
@@ -1189,12 +1193,12 @@ Rectangle {
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            visible: app.thread.active
+            visible: pane.thread.active
 
             Column {
                 anchors.centerIn: parent
                 spacing: AppTheme.spacingS
-                visible: app.thread.state === ThreadController.Opening
+                visible: pane.thread.state === ThreadController.Opening
                 AppBusyIndicator {
                     size: 22
                     running: visible
@@ -1210,12 +1214,12 @@ Rectangle {
             Column {
                 anchors.centerIn: parent
                 spacing: AppTheme.spacingS
-                visible: app.thread.state === ThreadController.Failed
+                visible: pane.thread.state === ThreadController.Failed
                 width: parent.width - AppTheme.spacingM * 4
                 Label {
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
-                    text: app.thread.failureCategory === "unknown_root"
+                    text: pane.thread.failureCategory === "unknown_root"
                           ? qsTr("This thread's first message is no longer available.")
                           : qsTr("The thread could not be loaded.")
                     color: AppTheme.textSecondary
@@ -1231,8 +1235,8 @@ Rectangle {
                     size: "sm"
                     minWidth: 0
                     text: qsTr("Retry")
-                    onClicked: app.thread.openThread(app.thread.roomId,
-                                                     app.thread.rootEventId)
+                    onClicked: pane.thread.openThread(pane.thread.roomId,
+                                                     pane.thread.rootEventId)
                 }
             }
 
@@ -1244,7 +1248,7 @@ Rectangle {
                 anchors.right: parent.right
                 anchors.leftMargin: AppTheme.spacing12
                 anchors.rightMargin: AppTheme.spacing12
-                visible: app.thread.state === ThreadController.Ready
+                visible: pane.thread.state === ThreadController.Ready
                 AppTextField {
                     id: threadSearchField
                     objectName: "threadReplySearchField"
@@ -1268,7 +1272,7 @@ Rectangle {
 
             Label {
                 anchors.centerIn: parent
-                visible: app.thread.state === ThreadController.Ready
+                visible: pane.thread.state === ThreadController.Ready
                          && replyList.count <= 1
                 text: qsTr("No replies yet. Start the conversation below.")
                 color: AppTheme.textMuted
@@ -1278,10 +1282,10 @@ Rectangle {
             ListView {
                 id: replyList
                 objectName: "threadReplyList"
-                onWidthChanged: if (app.thread.traceEnabled)
+                onWidthChanged: if (pane.thread.traceEnabled)
                                     layoutTraceDebounce.restart()
                 onHeightChanged: {
-                    if (app.thread.traceEnabled)
+                    if (pane.thread.traceEnabled)
                         layoutTraceDebounce.restart()
                     // A banner opening below the list shrinks it from the
                     // bottom; a reader at the end stays at the end.
@@ -1292,17 +1296,17 @@ Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                visible: app.thread.state === ThreadController.Ready
+                visible: pane.thread.state === ThreadController.Ready
                 clip: true
                 spacing: 0
-                model: app.thread.model
+                model: pane.thread.model
                 topMargin: AppTheme.spacingS
                 bottomMargin: AppTheme.spacingS
                 leftMargin: AppTheme.spacing12
                 rightMargin: AppTheme.spacing12
 
-                property var timelineModel: app.thread.model
-                property string suppressRootEventId: app.thread.rootEventId
+                property var timelineModel: pane.thread.model
+                property string suppressRootEventId: pane.thread.rootEventId
                 property string threadSearchQuery: panel.threadSearchQuery
                 property bool readOnlyContext: panel.threadPostBlocked
                 property bool threadContext: true
@@ -1352,9 +1356,9 @@ Rectangle {
                     threadSenderProfile.openFor(member, anchor)
                 }
                 property string navigationHighlightEventId:
-                    app.thread.navigationHighlightEventId
+                    pane.thread.navigationHighlightEventId
                 property var navigateToEvent: function(eventId) {
-                    app.thread.navigateToEvent(eventId || "")
+                    pane.thread.navigateToEvent(eventId || "")
                 }
                 property bool landedSinceRestore: false
                 function positionAtNavigationRow(row) {
@@ -1362,7 +1366,7 @@ Rectangle {
                         return
                     landedSinceRestore = true
                     followLatest = false
-                    app.threadScroll.cancel()
+                    pane.threadScroll.cancel()
                     anchorStableId = ""
                     positionViewAtIndex(row, ListView.Center)
                     followLatest = atBottomEdge()
@@ -1381,9 +1385,9 @@ Rectangle {
                     followLatest = towardsOlder === true ? contentY >= wheelMaxY() - 0.5
                                                          : atBottomEdge()
                     if (followLatest)
-                        app.thread.markRead()
+                        pane.thread.markRead()
                     if (contentY - originY < height * 0.5)
-                        app.thread.model.requestOlder()
+                        pane.thread.model.requestOlder()
                     panel.saveThreadScrollPosition()
                 }
                 WheelHandler {
@@ -1397,16 +1401,16 @@ Rectangle {
                         if (maxY <= minY
                                 && (event.angleDelta.y > 0
                                     || event.pixelDelta.y > 0))
-                            app.thread.model.requestOlder()
+                            pane.thread.model.requestOlder()
                         var continuousSource = event.phase !== Qt.NoScrollPhase
                         if (event.pixelDelta.y !== 0
                                 || (continuousSource && event.angleDelta.y !== 0)) {
-                            app.threadScroll.cancel()
+                            pane.threadScroll.cancel()
                             var upward = event.pixelDelta.y > 0
                                     || (continuousSource && event.angleDelta.y > 0)
                             if (upward)
                                 replyList.followLatest = false
-                            replyList.contentY = app.threadScroll.pixelTargetY(
+                            replyList.contentY = pane.threadScroll.pixelTargetY(
                                 event.pixelDelta.y, replyList.contentY,
                                 minY, maxY)
                             replyList.afterWheelSettled(upward)
@@ -1414,7 +1418,7 @@ Rectangle {
                             replyList.wheelTowardsOlder = event.angleDelta.y > 0
                             if (event.angleDelta.y > 0)
                                 replyList.followLatest = false
-                            app.threadScroll.wheelNotch(
+                            pane.threadScroll.wheelNotch(
                                 event.angleDelta.y, replyList.contentY,
                                 minY, maxY, replyList.height)
                         }
@@ -1422,20 +1426,20 @@ Rectangle {
                     }
                 }
                 Connections {
-                    target: app.threadScroll
+                    target: pane.threadScroll
                     function onWheelPositionChanged(y) {
                         var lo = replyList.wheelMinY()
                         var hi = replyList.wheelMaxY()
                         var clamped = y < lo ? lo : (y > hi ? hi : y)
                         replyList.contentY = clamped
                         if (clamped !== y)
-                            app.threadScroll.notifyBoundReached(clamped)
+                            pane.threadScroll.notifyBoundReached(clamped)
                     }
                     function onWheelMotionSettled() {
                         replyList.afterWheelSettled(replyList.wheelTowardsOlder)
                     }
                 }
-                Component.onDestruction: app.threadScroll.cancel()
+                Component.onDestruction: pane.threadScroll.cancel()
 
                 function keyboardPage(direction) {
                     var lo = wheelMinY()
@@ -1443,11 +1447,11 @@ Rectangle {
                     var target = contentY + direction * height * 0.9
                     target = target < lo ? lo : (target > hi ? hi : target)
                     wheelTowardsOlder = direction < 0
-                    app.threadScroll.animateTo(target, contentY, lo, hi, height)
+                    pane.threadScroll.animateTo(target, contentY, lo, hi, height)
                     if (direction < 0) {
                         followLatest = false
                         if (hi <= lo)
-                            app.thread.model.requestOlder()
+                            pane.thread.model.requestOlder()
                     }
                 }
                 function runKeyAction(actionId) {
@@ -1455,13 +1459,13 @@ Rectangle {
                     case "timeline.pageUp":      keyboardPage(-1); return true
                     case "timeline.pageDown":    keyboardPage(1); return true
                     case "timeline.jumpToStart":
-                        app.threadScroll.cancel()
+                        pane.threadScroll.cancel()
                         followLatest = false
                         contentY = wheelMinY()
                         afterWheelSettled()
                         return true
                     case "timeline.jumpToEnd":
-                        app.threadScroll.cancel()
+                        pane.threadScroll.cancel()
                         contentY = wheelMaxY()
                         afterWheelSettled()
                         return true
@@ -1492,11 +1496,11 @@ Rectangle {
                     contentY = Math.max(lo, Math.min(hi, contentY + dy))
                     followLatest = atBottomEdge()
                     if (contentY - originY < height * 0.5)
-                        app.thread.model.requestOlder()
+                        pane.thread.model.requestOlder()
                 }
                 readonly property var messageRangeIds:
                     rangeAnchorEventId !== "" && selectedEventId !== ""
-                    ? app.thread.model.messageIdsBetween(rangeAnchorEventId,
+                    ? pane.thread.model.messageIdsBetween(rangeAnchorEventId,
                                                          selectedEventId)
                     : []
                 function setRangeEnd(move) {
@@ -1530,13 +1534,13 @@ Rectangle {
                     var item = row >= 0 ? itemAtIndex(row) : null
                     if (!item || item.height <= 0 || !item.replyEligible)
                         return ""
-                    return app.thread.model.eventIdAt(row)
+                    return pane.thread.model.eventIdAt(row)
                 }
                 function rowForEvent(eventId) {
                     if (eventId === "")
                         return -1
                     for (var row = 0; row < count; ++row)
-                        if (app.thread.model.eventIdAt(row) === eventId)
+                        if (pane.thread.model.eventIdAt(row) === eventId)
                             return row
                     return -1
                 }
@@ -1570,8 +1574,8 @@ Rectangle {
                             return true
                         }
                     }
-                    if (direction < 0 && app.thread.model.canPaginate)
-                        app.thread.model.requestOlder()
+                    if (direction < 0 && pane.thread.model.canPaginate)
+                        pane.thread.model.requestOlder()
                     return false
                 }
                 function enterMessageSelection(latest) {
@@ -1616,7 +1620,7 @@ Rectangle {
                         if (navigableEventAt(rowForEvent(selectedEventId)) === ""
                                 || panel.threadPostBlocked)
                             return true
-                        app.thread.beginReply(selectedEventId)
+                        pane.thread.beginReply(selectedEventId)
                         panel.focusComposer()
                         break
                     case "timeline.deleteMessage":
@@ -1685,7 +1689,7 @@ Rectangle {
                             break
                         }
                     }
-                    anchorStableId = app.thread.model.stableIdAt(row)
+                    anchorStableId = pane.thread.model.stableIdAt(row)
                     anchorOffset = it ? (contentY - it.y) : 0
                     anchorContentHeight = contentHeight
                     anchorItemY = it ? it.y : 0
@@ -1696,14 +1700,14 @@ Rectangle {
                         return
                     }
                     var beforeY = contentY
-                    var gliding = app.threadScroll.motionActive
-                    var newRow = app.thread.model.rowForStableId(anchorStableId)
+                    var gliding = pane.threadScroll.motionActive
+                    var newRow = pane.thread.model.rowForStableId(anchorStableId)
                     if (newRow < 0) {
                         var delta = contentHeight - anchorContentHeight
                         if (delta > 0) {
                             contentY += delta
                             if (gliding)
-                                app.threadScroll.translateActiveMotion(delta)
+                                pane.threadScroll.translateActiveMotion(delta)
                         }
                         anchorStableId = ""
                         return
@@ -1714,21 +1718,21 @@ Rectangle {
                         var shift = it.y - anchorItemY
                         contentY = beforeY + shift
                         if (gliding)
-                            app.threadScroll.translateActiveMotion(shift)
+                            pane.threadScroll.translateActiveMotion(shift)
                     } else {
                         contentY = beforeY
                     }
                     anchorStableId = ""
                 }
                 Connections {
-                    target: app.thread.model
+                    target: pane.thread.model
                     property bool wasPaginating: false
                     function onPaginationChanged() {
-                        var busy = app.thread.model.paginating
+                        var busy = pane.thread.model.paginating
                         if (busy && !wasPaginating && !replyList.followLatest)
                             replyList.captureAnchor()
                         if (wasPaginating && !busy) {
-                            if (app.thread.model.paginationFailed)
+                            if (pane.thread.model.paginationFailed)
                                 replyList.anchorStableId = ""
                             else
                                 Qt.callLater(replyList.restoreCapturedAnchor)
@@ -1750,23 +1754,23 @@ Rectangle {
                             if (replyList.followLatest)
                                 replyList.positionViewAtEnd()
                         })
-                        app.thread.markRead()
+                        pane.thread.markRead()
                     }
                 }
                 onMovementEnded: {
                     followLatest = atBottomEdge()
                     if (followLatest)
-                        app.thread.markRead()
+                        pane.thread.markRead()
                     if (contentY - originY < height * 0.5)
-                        app.thread.model.requestOlder()
+                        pane.thread.model.requestOlder()
                     panel.saveThreadScrollPosition()
                 }
                 Component.onCompleted: scrollToEndDeferredIfFollowing()
                 property int unseenReplies: 0
                 property string newestSeenId: ""
                 function noteNewestReply() {
-                    var n = app.thread.model.count
-                    var id = n > 0 ? app.thread.model.stableIdAt(n - 1) : ""
+                    var n = pane.thread.model.count
+                    var id = n > 0 ? pane.thread.model.stableIdAt(n - 1) : ""
                     if (followLatest || newestSeenId === "") {
                         newestSeenId = id
                         unseenReplies = 0
@@ -1774,7 +1778,7 @@ Rectangle {
                     }
                     if (id === "" || id === newestSeenId)
                         return
-                    var seenRow = app.thread.model.rowForStableId(newestSeenId)
+                    var seenRow = pane.thread.model.rowForStableId(newestSeenId)
                     unseenReplies += seenRow >= 0 ? Math.max(1, n - 1 - seenRow) : 1
                     newestSeenId = id
                 }
@@ -1788,7 +1792,7 @@ Rectangle {
                                    >= originY + previous - bottomFollowSlack
                     if (!followLatest || !wasAtEnd || count <= 0 || moving
                             || dragging || flicking
-                            || app.threadScroll.motionActive)
+                            || pane.threadScroll.motionActive)
                         return
                     queueEndPin()
                 }
@@ -1799,7 +1803,7 @@ Rectangle {
                     Qt.callLater(function() {
                         replyList.endPinQueued = false
                         if (replyList.followLatest && !replyList.moving
-                                && !app.threadScroll.motionActive)
+                                && !pane.threadScroll.motionActive)
                             replyList.pinToEnd()
                     })
                 }
@@ -1836,7 +1840,7 @@ Rectangle {
                     repeat: true
                     onTriggered: {
                         if (!replyList.followLatest || replyList.moving
-                                || app.threadScroll.motionActive
+                                || pane.threadScroll.motionActive
                                 || replyList.count <= 0) {
                             stop()
                             return
@@ -1856,6 +1860,7 @@ Rectangle {
                 }
 
                 delegate: MessageDelegate {
+                    pane: panel.pane
                     width: {
                         var available = ListView.view
                                       ? ListView.view.width
@@ -1866,11 +1871,11 @@ Rectangle {
 
                 header: Item {
                     width: replyList.width
-                    height: app.thread.model.paginating ? 28 : 0
+                    height: pane.thread.model.paginating ? 28 : 0
                     Row {
                         anchors.centerIn: parent
                         spacing: 6
-                        visible: app.thread.model.paginating
+                        visible: pane.thread.model.paginating
                         AppBusyIndicator {
                             size: 14
                             running: visible
@@ -1890,7 +1895,7 @@ Rectangle {
                     policy: ScrollBar.AsNeeded
                     onPressedChanged: {
                         if (pressed)
-                            app.threadScroll.cancel()
+                            pane.threadScroll.cancel()
                         else
                             replyList.afterWheelSettled()
                     }
@@ -1900,7 +1905,7 @@ Rectangle {
                         replyList.followLatest = replyList.atBottomEdge()
                         if (replyList.contentY - replyList.originY
                                 < replyList.height * 0.5)
-                            app.thread.model.requestOlder()
+                            pane.thread.model.requestOlder()
                     }
                 }
             }
@@ -1911,7 +1916,7 @@ Rectangle {
                 anchors.fill: replyList
                 enabled: replyList.visible && !app.forward.selecting
                          && app.bulkRedaction.selecting !== true
-                model: app.thread.model
+                model: pane.thread.model
                 takeFocus: replyList.takeSelectionFocus
                 rowAt: replyList.dragRowAt
                 itemForRow: function(row) { return replyList.itemAtIndex(row) }
@@ -1941,10 +1946,10 @@ Rectangle {
                 ToolTip.visible: hovered
                 ToolTip.delay: 500
                 onClicked: {
-                    app.threadScroll.cancel()
+                    pane.threadScroll.cancel()
                     replyList.followLatest = true
                     replyList.positionViewAtEnd()
-                    app.thread.markRead()
+                    pane.thread.markRead()
                     panel.saveThreadScrollPosition()
                 }
                 Rectangle {
@@ -1994,13 +1999,13 @@ Rectangle {
                 objectName: "threadMiddleClickScroller"
                 anchors.fill: parent
                 z: threadMiddleClickScroller.latched ? 30 : 2
-                visible: app.thread.state === ThreadController.Ready
+                visible: pane.thread.state === ThreadController.Ready
                 view: replyList
                 minYFunc: function() { return replyList.wheelMinY() }
                 maxYFunc: function() { return replyList.wheelMaxY() }
                 onActiveChanged: {
                     if (active) {
-                        app.threadScroll.cancel()
+                        pane.threadScroll.cancel()
                         replyList.followLatest = false
                     } else {
                         replyList.afterWheelSettled()
@@ -2009,10 +2014,10 @@ Rectangle {
                 onScrolled: {
                     if (replyList.contentY - replyList.originY
                             < replyList.height * 0.5)
-                        app.thread.model.requestOlder()
+                        pane.thread.model.requestOlder()
                 }
                 Connections {
-                    target: app.thread
+                    target: pane.thread
                     function onStateChanged() {
                         threadMiddleClickScroller.stop("thread")
                     }
@@ -2021,13 +2026,13 @@ Rectangle {
 
             Label {
                 objectName: "threadNavigationNotice"
-                visible: app.thread.navigationMessage.length > 0
+                visible: pane.thread.navigationMessage.length > 0
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: AppTheme.spacing12
                 width: Math.min(implicitWidth,
                                 parent.width - AppTheme.spacing12 * 2)
-                text: app.thread.navigationMessage
+                text: pane.thread.navigationMessage
                 color: AppTheme.textMuted
                 font.pixelSize: AppTheme.textMeta
                 wrapMode: Text.Wrap
@@ -2049,7 +2054,7 @@ Rectangle {
         Item {
             id: threadReplyBanner
             objectName: "threadReplyBanner"
-            visible: app.thread.inReply
+            visible: pane.thread.inReply
             Layout.fillWidth: true
             Layout.leftMargin: AppTheme.spacing12 + 4
             Layout.rightMargin: AppTheme.spacing12
@@ -2057,18 +2062,18 @@ Rectangle {
             implicitHeight: threadReplyLayout.implicitHeight
 
             readonly property bool jumpable:
-                (app.thread.replyToEventId || "").length > 0
+                (pane.thread.replyToEventId || "").length > 0
             readonly property string bodyText:
-                panel.previewLine(app.thread.replyToPreview)
+                panel.previewLine(pane.thread.replyToPreview)
             function jumpToTarget() {
                 if (threadReplyBanner.jumpable)
-                    app.thread.navigateToEvent(app.thread.replyToEventId)
+                    pane.thread.navigateToEvent(pane.thread.replyToEventId)
             }
 
             activeFocusOnTab: visible && jumpable
             Accessible.role: Accessible.Button
             Accessible.name: qsTr("Replying to %1").arg(
-                                 app.thread.replyToSender)
+                                 pane.thread.replyToSender)
                              + (bodyText.length > 0 ? ": " + bodyText : "")
             Accessible.onPressAction: threadReplyBanner.jumpToTarget()
             Keys.onReturnPressed: threadReplyBanner.jumpToTarget()
@@ -2116,7 +2121,7 @@ Rectangle {
                     Label {
                         Layout.fillWidth: true
                         text: qsTr("Replying to %1")
-                                  .arg(app.thread.replyToSender
+                                  .arg(pane.thread.replyToSender
                                        || qsTr("someone"))
                         textFormat: Text.PlainText
                         color: AppTheme.textPrimary
@@ -2147,7 +2152,7 @@ Rectangle {
                     ToolTip.text: Accessible.name
                     ToolTip.visible: hovered
                     ToolTip.delay: 500
-                    onClicked: app.thread.cancelReply()
+                    onClicked: pane.thread.cancelReply()
                 }
             }
         }
@@ -2156,21 +2161,21 @@ Rectangle {
             objectName: "threadPostingBlockedReason"
             Layout.fillWidth: true
             Layout.margins: AppTheme.spacing12
-            visible: app.thread.active && panel.threadPostBlocked
+            visible: pane.thread.active && panel.threadPostBlocked
             text: panel.threadPostBlockedReason
             color: AppTheme.textMuted
             wrapMode: Text.WordWrap
         }
         Item {
             Layout.fillWidth: true
-            visible: app.thread.active && !panel.threadPostBlocked
+            visible: pane.thread.active && !panel.threadPostBlocked
             implicitHeight: threadComposerCol.implicitHeight
                             + AppTheme.spacing12
 
             DropArea {
                 id: threadDropArea
                 anchors.fill: parent
-                enabled: app.thread.attachmentsSupported
+                enabled: pane.thread.attachmentsSupported
                          && !panel.threadPostBlocked
                 keys: ["text/uri-list", "application/vnd.portal.filetransfer",
                        "application/vnd.portal.files"]
@@ -2186,7 +2191,7 @@ Rectangle {
                 onDropped: (drop) => {
                     var key = portalKey(drop)
                     if (!drop.hasUrls && key === "") return
-                    app.thread.addDroppedAttachments(
+                    pane.thread.addDroppedAttachments(
                         drop.hasUrls ? drop.urls : [], key)
                     drop.accept(Qt.CopyAction)
                 }
@@ -2221,11 +2226,11 @@ Rectangle {
                 }
 
                 Flow {
-                    visible: app.thread.hasAttachments
+                    visible: pane.thread.hasAttachments
                     Layout.fillWidth: true
                     spacing: AppTheme.spacingXS
                     Repeater {
-                        model: app.thread.attachments
+                        model: pane.thread.attachments
                         Rectangle {
                             radius: AppTheme.radiusSm
                             color: AppTheme.cardElevated
@@ -2280,6 +2285,21 @@ Rectangle {
                                     }
                                 }
                                 IconButton {
+                                    visible: model.state !== "dispatching"
+                                             && model.state !== "sent"
+                                    implicitWidth: 20; implicitHeight: 20
+                                    radius: AppTheme.radiusSm
+                                    iconName: "edit_square"
+                                    iconSize: 14
+                                    Accessible.name: qsTr("Rename %1").arg(model.fileName)
+                                    ToolTip.text: Accessible.name
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 500
+                                    onClicked: threadRenameDialog.openFor(
+                                                   app.thread.attachments, index,
+                                                   model.fileName)
+                                }
+                                IconButton {
                                     visible: model.isImage && model.state !== "dispatching"
                                              && model.state !== "sent"
                                              && model.previewSource
@@ -2289,7 +2309,7 @@ Rectangle {
                                     iconName: "edit_square"
                                     iconSize: 14
                                     Accessible.name: qsTr("Edit image %1").arg(model.fileName)
-                                    onClicked: threadImageEditor.openFor(app.thread.attachments, index)
+                                    onClicked: threadImageEditor.openFor(pane.thread.attachments, index)
                                 }
                                 IconButton {
                                     objectName: "threadSpoilerToggle"
@@ -2309,7 +2329,7 @@ Rectangle {
                                                   ? qsTr("Marked as spoiler") : qsTr("Mark as spoiler")
                                     ToolTip.visible: hovered
                                     ToolTip.delay: 500
-                                    onClicked: app.thread.attachments.setSpoilerAt(
+                                    onClicked: pane.thread.attachments.setSpoilerAt(
                                                    index, model.spoiler !== true)
                                 }
                                 IconButton {
@@ -2322,8 +2342,8 @@ Rectangle {
                                     Accessible.name:
                                         qsTr("Retry sending %1").arg(model.fileName)
                                     onClicked: {
-                                        app.thread.attachments.retryAt(index)
-                                        app.thread.sendText("")
+                                        pane.thread.attachments.retryAt(index)
+                                        pane.thread.sendText("")
                                     }
                                 }
                                 IconButton {
@@ -2334,7 +2354,7 @@ Rectangle {
                                     iconSize: 13
                                     Accessible.name:
                                         qsTr("Remove attachment %1").arg(model.fileName)
-                                    onClicked: app.thread.attachments.removeAt(index)
+                                    onClicked: pane.thread.attachments.removeAt(index)
                                 }
                             }
                         }
@@ -2366,7 +2386,7 @@ Rectangle {
                         anchors.topMargin: AppTheme.spacing8
                         anchors.leftMargin: AppTheme.spacing12
                         normal: panel.vimNormal
-                        pending: app.composer.threadVim.pending
+                        pending: pane.composer.threadVim.pending
                     }
 
                     RowLayout {
@@ -2387,15 +2407,15 @@ Rectangle {
                             radius: AppTheme.radiusControl
                             iconName: "add_circle"
                             iconSize: 18
-                            enabled: app.thread.attachmentsSupported
-                            Accessible.name: app.thread.attachmentsSupported && app.thread.pollsSupported()
+                            enabled: pane.thread.attachmentsSupported
+                            Accessible.name: pane.thread.attachmentsSupported && pane.thread.pollsSupported()
                                              ? qsTr("Attach files or create a poll")
                                              : qsTr("Attach files")
                             ToolTip.text: qsTr("Attach")
                             ToolTip.visible: hovered && !threadAttachMenu.visible
                             ToolTip.delay: 500
                             onClicked: {
-                                if (app.thread.pollsSupported())
+                                if (pane.thread.pollsSupported())
                                     threadAttachMenu.open()
                                 else
                                     threadAttachDialog.open()
@@ -2437,8 +2457,8 @@ Rectangle {
                             flickableDirection: Flickable.VerticalFlick
                             ScrollBar.vertical: AppScrollBar { thin: true }
                             ToolTip.visible: panel.richMode
-                                             && app.thread.commandError.length > 0
-                            ToolTip.text: app.thread.commandError + " "
+                                             && pane.thread.commandError.length > 0
+                            ToolTip.text: pane.thread.commandError + " "
                                           + qsTr("Press Enter again to send it as a message.")
 
                             TextArea.flickable: TextArea {
@@ -2466,6 +2486,9 @@ Rectangle {
                                         color: Qt.alpha(AppTheme.danger, 0.85)
                                     }
                                 }
+                                ParagraphDirection {
+                                    document: threadRichInput.textDocument
+                                }
                                 MouseArea {
                                     anchors.fill: parent
                                     acceptedButtons: Qt.RightButton
@@ -2483,7 +2506,7 @@ Rectangle {
                                 placeholderTextColor: AppTheme.placeholderInk
                                 inputMethodHints: Qt.ImhNone
                                 wrapMode: TextArea.Wrap
-                                enabled: app.thread.state === ThreadController.Ready
+                                enabled: pane.thread.state === ThreadController.Ready
                             rightPadding: panel.editorCornerReserve
                                 background: Rectangle { color: "transparent" }
                                 color: AppTheme.text
@@ -2497,8 +2520,8 @@ Rectangle {
                                     }
                                     threadRichAutocorrect.edited()
                                     panel.richSyncing = true
-                                    app.thread.text =
-                                        app.richComposer.toMarkdown(textDocument)
+                                    pane.thread.text =
+                                        pane.richComposer.toMarkdown(textDocument)
                                     panel.richSyncing = false
                                     panel.updateThreadRichMentionState()
                                     panel.threadEmojiPopupDismissed = false
@@ -2524,7 +2547,7 @@ Rectangle {
                                         event.accepted = true
                                     if (event.key === Qt.Key_Escape
                                             && event.modifiers === Qt.NoModifier
-                                            && (app.thread.inReply || panel.vimEscapeIsOurs
+                                            && (pane.thread.inReply || panel.vimEscapeIsOurs
                                                 || threadMentionPopup.visible
                                                 || threadEmojiPopup.visible))
                                         event.accepted = true
@@ -2606,15 +2629,15 @@ Rectangle {
                                         panel.sendComposerText()
                                         event.accepted = true
                                     } else if (event.key === Qt.Key_Escape) {
-                                        if (app.thread.inReply)
-                                            app.thread.cancelReply()
+                                        if (pane.thread.inReply)
+                                            pane.thread.cancelReply()
                                         else if (panel.vimEnabled && !panel.vimNormal)
-                                            VimEditing.enterNormal(app.composer.threadVim, threadRichInput)
+                                            VimEditing.enterNormal(pane.composer.threadVim, threadRichInput)
                                         else
                                             panel.closeRequested()
                                         event.accepted = true
                                     } else if (event.matches(StandardKey.Paste)
-                                               && app.thread.pasteFromClipboard()) {
+                                               && pane.thread.pasteFromClipboard()) {
                                         event.accepted = true
                                     }
                                 }
@@ -2626,8 +2649,8 @@ Rectangle {
                             onContentYChanged: threadSpellTimer.restart()
                             Layout.fillWidth: true
                             ToolTip.visible: !panel.richMode
-                                             && app.thread.commandError.length > 0
-                            ToolTip.text: app.thread.commandError + " "
+                                             && pane.thread.commandError.length > 0
+                            ToolTip.text: pane.thread.commandError + " "
                                           + qsTr("Press Enter again to send it as a message.")
                             Layout.maximumHeight: ComposerBehavior.editorHeight(
                                 panel.composerExpanded, AppTheme.scaled(140),
@@ -2650,15 +2673,15 @@ Rectangle {
                             placeholderTextColor: AppTheme.placeholderInk
                             inputMethodHints: Qt.ImhNone
                             wrapMode: TextArea.Wrap
-                            enabled: app.thread.state === ThreadController.Ready
+                            enabled: pane.thread.state === ThreadController.Ready
                             rightPadding: panel.editorCornerReserve
                             background: Rectangle { color: "transparent" }
                             color: AppTheme.text
                             font.pixelSize: AppTheme.scaled(13)
-                            text: app.thread.text
+                            text: pane.thread.text
                             onTextChanged: {
-                                if (app.thread.text !== text)
-                                    app.thread.text = text
+                                if (pane.thread.text !== text)
+                                    pane.thread.text = text
                                 panel.updateThreadMentionState()
                                 threadPlainAutocorrect.edited()
                                 threadSpellTimer.restart()
@@ -2697,6 +2720,9 @@ Rectangle {
                                 }
                             }
 
+                            ParagraphDirection {
+                                document: threadComposerInput.textDocument
+                            }
                             MouseArea {
                                 anchors.fill: parent
                                 acceptedButtons: Qt.RightButton
@@ -2783,7 +2809,7 @@ Rectangle {
                                     objectName: "threadComposerPasteItem"
                                     text: qsTr("Paste")
                                     onTriggered: {
-                                        if (!app.thread.pasteFromClipboard())
+                                        if (!pane.thread.pasteFromClipboard())
                                             panel.activeThreadEditor().paste()
                                     }
                                 }
@@ -2809,7 +2835,7 @@ Rectangle {
                                     event.accepted = true
                                 if (event.key === Qt.Key_Escape
                                         && event.modifiers === Qt.NoModifier
-                                        && (app.thread.inReply || panel.vimEscapeIsOurs
+                                        && (pane.thread.inReply || panel.vimEscapeIsOurs
                                             || threadMentionPopup.visible
                                             || threadEmojiPopup.visible))
                                     event.accepted = true
@@ -2891,21 +2917,21 @@ Rectangle {
                                     panel.sendComposerText()
                                     event.accepted = true
                                 } else if (event.key === Qt.Key_Escape) {
-                                    if (app.thread.inReply)
-                                        app.thread.cancelReply()
+                                    if (pane.thread.inReply)
+                                        pane.thread.cancelReply()
                                     else if (panel.vimEnabled && !panel.vimNormal)
-                                        VimEditing.enterNormal(app.composer.threadVim, threadComposerInput)
+                                        VimEditing.enterNormal(pane.composer.threadVim, threadComposerInput)
                                     else
                                         panel.closeRequested()
                                     event.accepted = true
                                 } else if (event.matches(StandardKey.Paste)
-                                           && app.thread.pasteFromClipboard()) {
+                                           && pane.thread.pasteFromClipboard()) {
                                     event.accepted = true
                                 } else if ((event.key === Qt.Key_Backspace
                                             || event.key === Qt.Key_Delete)
                                            && threadComposerInput.selectionStart
                                               === threadComposerInput.selectionEnd) {
-                                    var ranges = app.thread.mentionRanges
+                                    var ranges = pane.thread.mentionRanges
                                     for (var i = 0; i < ranges.length; ++i) {
                                         var r = ranges[i]
                                         var hit = event.key === Qt.Key_Backspace
@@ -2943,7 +2969,7 @@ Rectangle {
                             iconName: "mood"
                             iconSize: 18
                             visible: panel.composerButtonShown("emoji")
-                            enabled: app.thread.state === ThreadController.Ready
+                            enabled: pane.thread.state === ThreadController.Ready
                             Accessible.name: qsTr("Insert emoji")
                             onClicked: {
                                 threadEmojiPicker.anchorItem = threadMiniComposer
@@ -2959,7 +2985,7 @@ Rectangle {
                             iconName: "gif_box"
                             iconSize: 18
                             visible: panel.composerButtonShown("media")
-                            enabled: app.thread.state === ThreadController.Ready
+                            enabled: pane.thread.state === ThreadController.Ready
                                      && (app.gif.available
                                          || app.stickers.available)
                             Accessible.name: qsTr("Insert a GIF or sticker")
@@ -2983,8 +3009,8 @@ Rectangle {
                             iconSize: 18
                             visible: !panel.voiceActive
                                      && panel.composerButtonShown("voice")
-                            enabled: app.thread.state === ThreadController.Ready
-                                     && app.thread.attachmentsSupported
+                            enabled: pane.thread.state === ThreadController.Ready
+                                     && pane.thread.attachmentsSupported
                             Accessible.name: qsTr("Record a voice message")
                             ToolTip.text: qsTr("Record a voice message")
                             ToolTip.visible: hovered
@@ -3143,9 +3169,9 @@ Rectangle {
                             fill: true
                             iconName: "send"
                             iconSize: 16
-                            enabled: app.thread.state === ThreadController.Ready
-                                     && (app.thread.text.trim().length > 0
-                                         || app.thread.hasAttachments)
+                            enabled: pane.thread.state === ThreadController.Ready
+                                     && (pane.thread.text.trim().length > 0
+                                         || pane.thread.hasAttachments)
                             Accessible.name: qsTr("Send thread reply")
                             ToolTip.text: qsTr("Send")
                             ToolTip.visible: hovered
@@ -3187,7 +3213,8 @@ Rectangle {
     CreatePollDialog {
         id: threadCreatePollDialog
         objectName: "threadCreatePollDialog"
-        target: app.thread
+        pane: panel.pane
+        target: panel.pane.thread
     }
 
     NativeFileDialog {
@@ -3199,7 +3226,7 @@ Rectangle {
         onAccepted: {
             if (panel.threadPostBlocked) return
             for (var i = 0; i < selectedFiles.length; ++i)
-                app.thread.addAttachment(selectedFiles[i])
+                pane.thread.addAttachment(selectedFiles[i])
         }
     }
 
@@ -3210,7 +3237,7 @@ Rectangle {
         onTriggered: panel.attachmentNotice = ""
     }
     Connections {
-        target: app.thread
+        target: pane.thread
         function onAttachmentRejected(reason) {
             panel.attachmentNotice = reason
             threadNoticeTimer.restart()
@@ -3219,9 +3246,9 @@ Rectangle {
 
     readonly property bool voiceActive: app.voiceOwner === "thread"
     Connections {
-        target: app.thread
+        target: pane.thread
         function onStateChanged() {
-            if (app.thread.state === ThreadController.Ready)
+            if (pane.thread.state === ThreadController.Ready)
                 return
             if (panel.voiceActive)
                 app.cancelVoiceRecording()
@@ -3230,8 +3257,8 @@ Rectangle {
         }
     }
     Connections {
-        target: app
-        function onCurrentRoomIdChanged() {
+        target: pane
+        function onTargetChanged() {
             if (panel.voiceActive)
                 app.cancelVoiceRecording()
             panel.voiceWantsPreview = false
@@ -3254,7 +3281,29 @@ Rectangle {
                                        waveform: waveform }
                 return
             }
-            app.thread.sendVoiceMessage(filePath, mime, durationMs, waveform)
+            pane.thread.sendVoiceMessage(filePath, mime, durationMs, waveform)
+        }
+        function onRecovered(filePath, mime, durationMs, waveform, reason) {
+            app.endVoiceRecording()
+            if (panel.threadPostBlocked) {
+                app.discardPreparedVoice(filePath)
+                return
+            }
+            panel.voiceWantsPreview = false
+            panel.discardPendingVoice()
+            panel.pendingVoice = { filePath: filePath, mime: mime,
+                                   durationMs: durationMs,
+                                   waveform: waveform }
+            panel.attachmentNotice = reason === "disconnect"
+                ? qsTr("The microphone was disconnected. The recording was kept — review it below.")
+                : qsTr("The recording reached the maximum length and was kept — review it below.")
+            threadNoticeTimer.restart()
+        }
+        function onCapApproaching() {
+            panel.attachmentNotice =
+                qsTr("Approaching the %1-minute recording limit; the recording will stop and be kept for review.")
+                    .arg(Math.round(app.voiceRecorder.maxDurationMs / 60000))
+            threadNoticeTimer.restart()
         }
         function onFailed(message) {
             app.endVoiceRecording()
@@ -3271,7 +3320,7 @@ Rectangle {
             return
         var v = panel.pendingVoice
         panel.pendingVoice = null
-        app.thread.sendVoiceMessage(v.filePath, v.mime, v.durationMs,
+        pane.thread.sendVoiceMessage(v.filePath, v.mime, v.durationMs,
                                     v.waveform)
     }
     function discardPendingVoice() {
@@ -3314,7 +3363,7 @@ Rectangle {
     }
     function acceptThreadEmoji(entry) {
         var editor = panel.activeThreadEditor()
-        panel.applyThreadEmojiEdit(editor, app.composer.emojiCompletionEdit(
+        panel.applyThreadEmojiEdit(editor, pane.composer.emojiCompletionEdit(
             editor.getText(0, editor.length), editor.cursorPosition, entry))
         threadEmojiPopup.close()
     }
@@ -3323,7 +3372,7 @@ Rectangle {
         if (panel.threadEmojiAutoConverting || panel.richSyncing)
             return
         var text = editor.getText(0, editor.length)
-        var edit = app.composer.shortcodeAutoConvertEdit(text, editor.cursorPosition)
+        var edit = pane.composer.shortcodeAutoConvertEdit(text, editor.cursorPosition)
         if (panel.applyThreadEmojiEdit(editor, edit))
             panel.threadEmojiUndo = {
                 start: edit.start, emoji: edit.replacement, cursor: edit.cursor,
@@ -3339,7 +3388,7 @@ Rectangle {
                 || editor.cursorPosition !== u.cursor
                 || editor.getText(u.start, u.start + u.emoji.length) !== u.emoji)
             return false
-        app.composer.keepShortcodeLiteral(u.original.slice(1, -1))
+        pane.composer.keepShortcodeLiteral(u.original.slice(1, -1))
         panel.applyThreadEmojiEdit(editor, {
             start: u.start, length: u.emoji.length, replacement: u.original,
             cursor: u.start + u.original.length + 1
@@ -3350,12 +3399,12 @@ Rectangle {
     function updateThreadEmojiState() {
         var editor = panel.activeThreadEditor()
         if (threadMentionPopup.visible || !editor || !editor.activeFocus
-                || !app.thread.active || panel.threadEmojiPopupDismissed
+                || !pane.thread.active || panel.threadEmojiPopupDismissed
                 || panel.vimNormal) {
             threadEmojiPopup.close()
             return
         }
-        var comps = app.composer.emojiCompletionsForText(
+        var comps = pane.composer.emojiCompletionsForText(
             editor.getText(0, editor.length), editor.cursorPosition)
         if (comps.length > 0) {
             threadEmojiPopup.completions = comps
@@ -3391,7 +3440,7 @@ Rectangle {
     property int threadMentionTokenStart: -1
     MentionPopup {
         id: threadMentionPopup
-        suggestions: app.mentionSuggestions
+        suggestions: pane.mentionSuggestions
         onChosen: (userId, displayName) =>
             panel.insertThreadMention(userId, displayName)
         onVisibleChanged: panel.refreshThreadMentionHighlight()
@@ -3407,18 +3456,18 @@ Rectangle {
             return
         panel.lastThreadMentionScanText = threadComposerInput.text
         panel.lastThreadMentionScanCursor = threadComposerInput.cursorPosition
-        if (!app.thread.active || panel.vimNormal) {
+        if (!pane.thread.active || panel.vimNormal) {
             threadMentionPopup.tokenActive = false
             threadMentionPopup.close()
             panel.refreshThreadMentionHighlight()
             return
         }
-        var tok = app.thread.mentionTokenAt(threadComposerInput.text,
+        var tok = pane.thread.mentionTokenAt(threadComposerInput.text,
                                             threadComposerInput.cursorPosition)
         if (tok && tok.active === true) {
             panel.threadMentionTokenStart = tok.start
-            app.mentionSuggestions.roomId = app.thread.roomId
-            app.mentionSuggestions.query = tok.query
+            pane.mentionSuggestions.roomId = pane.thread.roomId
+            pane.mentionSuggestions.query = tok.query
             threadMentionPopup.query = tok.query
             var p = threadInputFlick.mapToItem(Overlay.overlay, 0, 0)
             threadMentionPopup.anchorInputTop = Qt.point(p.x, p.y)
@@ -3436,7 +3485,7 @@ Rectangle {
     property var threadMentionHighlightRanges: []
     function refreshThreadMentionHighlight() {
         var ranges = []
-        var live = app.thread.mentionRanges
+        var live = pane.thread.mentionRanges
         for (var k = 0; k < live.length; ++k)
             ranges.push({ start: live[k].start, length: live[k].length })
         var current = panel.threadMentionHighlightRanges
@@ -3455,7 +3504,7 @@ Rectangle {
         panel.threadMentionHighlightRanges = ranges
     }
     Connections {
-        target: app.thread
+        target: pane.thread
         function onMentionRangesChanged() {
             panel.refreshThreadMentionHighlight()
         }
@@ -3475,8 +3524,8 @@ Rectangle {
     property bool threadRichBlank: true
     function refreshThreadRichBlank() {
         panel.threadRichBlank =
-            !app.richComposer
-            || app.richComposer.documentIsBlank(threadRichInput.textDocument)
+            !pane.richComposer
+            || pane.richComposer.documentIsBlank(threadRichInput.textDocument)
     }
 
     function forwardTimelineKey(actionId) {
@@ -3507,10 +3556,10 @@ Rectangle {
         return panel.richMode ? threadRichInput : threadComposerInput
     }
     readonly property bool composerFocusable:
-        app.thread.state === ThreadController.Ready
+        pane.thread.state === ThreadController.Ready
         && panel.activeThreadEditor().enabled
     readonly property bool selectionFocusable:
-        app.thread.state === ThreadController.Ready && replyList.visible
+        pane.thread.state === ThreadController.Ready && replyList.visible
         && replyList.count > 0
     function focusComposer() {
         if (!panel.composerFocusable)
@@ -3530,8 +3579,8 @@ Rectangle {
     }
     function threadSpellSkipRanges() {
         if (panel.richMode)
-            return app.richComposer.spellSkipRanges(threadRichInput.textDocument)
-        return app.thread.mentionRanges
+            return pane.richComposer.spellSkipRanges(threadRichInput.textDocument)
+        return pane.thread.mentionRanges
     }
     readonly property bool threadAutocorrectActive: panel.threadSpellActive
                                                     && app.spell.autocorrectEnabled
@@ -3541,7 +3590,7 @@ Rectangle {
         editor: threadComposerInput
         active: panel.threadAutocorrectActive && !panel.richMode
         textFn: function () { return threadComposerInput.text }
-        skipFn: function () { return app.thread.mentionRanges }
+        skipFn: function () { return pane.thread.mentionRanges }
     }
     SpellAutocorrect {
         id: threadRichAutocorrect
@@ -3552,10 +3601,10 @@ Rectangle {
             return threadRichInput.getText(0, threadRichInput.length)
         }
         skipFn: function () {
-            return app.richComposer.spellSkipRanges(threadRichInput.textDocument)
+            return pane.richComposer.spellSkipRanges(threadRichInput.textDocument)
         }
         replaceFn: function (start, length, text) {
-            app.richComposer.replaceRange(threadRichInput.textDocument, start,
+            pane.richComposer.replaceRange(threadRichInput.textDocument, start,
                                           length, text)
         }
     }
@@ -3606,7 +3655,7 @@ Rectangle {
         var ranges = app.spell.misspelledRanges(
             threadComposerInput.text,
             threadComposerInput.cursorPosition,
-            app.thread.mentionRanges, w.from, w.to)
+            pane.thread.mentionRanges, w.from, w.to)
         panel.threadSpellUnderlines =
             panel.threadSpellUnderlineRects(threadComposerInput, ranges)
     }
@@ -3664,7 +3713,7 @@ Rectangle {
             return
         var at = panel.threadSpellMenuStart
         if (panel.richMode) {
-            app.richComposer.replaceRange(threadRichInput.textDocument, at,
+            pane.richComposer.replaceRange(threadRichInput.textDocument, at,
                                           panel.threadSpellMenuLength, replacement)
             threadRichInput.cursorPosition = at + replacement.length
             threadRichInput.forceActiveFocus()
@@ -3693,28 +3742,28 @@ Rectangle {
             panel.insertThreadRichMention(userId, displayName)
             return
         }
-        var newCursor = app.thread.insertMention(
+        var newCursor = pane.thread.insertMention(
             userId, displayName, panel.threadMentionTokenStart,
             threadComposerInput.cursorPosition)
-        if (threadComposerInput.text !== app.thread.text)
-            threadComposerInput.text = app.thread.text
+        if (threadComposerInput.text !== pane.thread.text)
+            threadComposerInput.text = pane.thread.text
         threadComposerInput.cursorPosition = newCursor
         threadMentionPopup.close()
         threadComposerInput.forceActiveFocus()
     }
     Connections {
-        target: app.thread
+        target: pane.thread
         function onTextChanged() {
-            if (threadComposerInput.text !== app.thread.text)
-                threadComposerInput.text = app.thread.text
+            if (threadComposerInput.text !== pane.thread.text)
+                threadComposerInput.text = pane.thread.text
             if (!panel.richMode || panel.richSyncing)
                 return
-            var current = app.richComposer.toMarkdown(threadRichInput.textDocument)
-            if (current.trim() === app.thread.text.trim())
+            var current = pane.richComposer.toMarkdown(threadRichInput.textDocument)
+            if (current.trim() === pane.thread.text.trim())
                 return
             panel.richSyncing = true
-            app.richComposer.loadMarkdown(threadRichInput.textDocument,
-                                          app.thread.text)
+            pane.richComposer.loadMarkdown(threadRichInput.textDocument,
+                                          pane.thread.text)
             panel.richSyncing = false
         }
     }
@@ -3737,20 +3786,21 @@ Rectangle {
         onToneOpened: replyList.claimTransientInteraction("tone")
         onToneClosed: replyList.releaseTransientInteraction("tone", "picker")
         onEmojiChosen: (emoji) => {
-            // Through the thread model, never app.composer: the room timeline
+            // Through the thread model, never pane.composer: the room timeline
             // hides threaded events, so the reaction would be a no-op there.
             // The model passes its composite id, decomposed before the FFI.
             if (targetEventId !== "")
-                app.thread.model.toggleReaction(targetEventId, emoji)
+                pane.thread.model.toggleReaction(targetEventId, emoji)
         }
     }
     MemberProfilePopover {
         id: threadSenderProfile
+        pane: panel.pane
         parent: Overlay.overlay
     }
     Connections {
-        target: app
-        function onCurrentRoomIdChanged() {
+        target: pane
+        function onTargetChanged() {
             threadReactionPicker.close()
             threadSenderProfile.close()
             threadMentionPopup.tokenActive = false
@@ -3809,9 +3859,9 @@ Rectangle {
 
     function onThreadGifPicked(result) {
         if (panel.threadPostBlocked) return
-        app.gifSend.sendToThread(app.thread.roomId, app.thread.rootEventId,
-                                 result, app.thread.replyToEventId)
-        app.thread.cancelReply()
+        app.gifSend.sendToThread(pane.thread.roomId, pane.thread.rootEventId,
+                                 result, pane.thread.replyToEventId)
+        pane.thread.cancelReply()
     }
 
     StickerPicker {
@@ -3827,7 +3877,7 @@ Rectangle {
 
     function onThreadStickerPicked(image) {
         if (panel.threadPostBlocked) return
-        app.stickers.sendToThread(app.thread.roomId, app.thread.rootEventId,
+        app.stickers.sendToThread(pane.thread.roomId, pane.thread.rootEventId,
                                   image)
     }
 
@@ -3838,12 +3888,12 @@ Rectangle {
         }
         if (format === "underline")
             return
-        var result = app.composer.toggleFormat(format,
+        var result = pane.composer.toggleFormat(format,
                                                threadComposerInput.text,
                                                threadComposerInput.selectionStart,
                                                threadComposerInput.selectionEnd)
         threadComposerInput.text = result.text
-        app.thread.text = result.text
+        pane.thread.text = result.text
         threadComposerInput.select(result.selectionStart, result.selectionEnd)
         threadComposerInput.forceActiveFocus()
     }
@@ -3864,19 +3914,19 @@ Rectangle {
             threadSpellTimer.restart()
         if (panel.richMode) {
             panel.richSyncing = true
-            if (app.thread.text !== panel.richTextAtLeave)
-                app.richComposer.loadMarkdownLines(threadRichInput.textDocument,
-                                                   app.thread.text)
+            if (pane.thread.text !== panel.richTextAtLeave)
+                pane.richComposer.loadMarkdownLines(threadRichInput.textDocument,
+                                                   pane.thread.text)
             panel.richSyncing = false
             threadMentionPopup.tokenActive = false
             threadMentionPopup.close()
             Qt.callLater(function () { threadRichInput.forceActiveFocus() })
         } else {
-            if (app.richComposer.toMarkdown(threadRichInput.textDocument).trim()
-                    === app.thread.text.trim())
-                app.thread.text = app.richComposer.markdownForPlainBox(
+            if (pane.richComposer.toMarkdown(threadRichInput.textDocument).trim()
+                    === pane.thread.text.trim())
+                pane.thread.text = pane.richComposer.markdownForPlainBox(
                     threadRichInput.textDocument)
-            panel.richTextAtLeave = app.thread.text
+            panel.richTextAtLeave = pane.thread.text
             threadMentionPopup.tokenActive = false
             threadMentionPopup.close()
             Qt.callLater(function () { threadComposerInput.forceActiveFocus() })
@@ -3884,16 +3934,16 @@ Rectangle {
     }
     readonly property int editLastThreadScanRows: 200
     function editLastOwnThreadMessage() {
-        if (app.thread.state !== ThreadController.Ready
-                || app.thread.hasAttachments || app.composer.isEditing
-                || app.composer.text.length > 0)
+        if (pane.thread.state !== ThreadController.Ready
+                || pane.thread.hasAttachments || pane.composer.isEditing
+                || pane.composer.text.length > 0)
             return false
         var empty = panel.richMode
             ? threadRichInput.getText(0, threadRichInput.length).trim().length === 0
             : threadComposerInput.text.length === 0
         if (!empty)
             return false
-        var m = app.thread.model
+        var m = pane.thread.model
         if (!m)
             return false
         var oldest = Math.max(0, m.count - panel.editLastThreadScanRows)
@@ -3901,28 +3951,28 @@ Rectangle {
             var id = m.eventIdAt(row)
             if (id === "" || !m.canEditEvent(id))
                 continue
-            app.composer.beginEdit(id, m.visibleTextForEvent(id),
+            pane.composer.beginEdit(id, m.visibleTextForEvent(id),
                                    m.sanitizedHtmlForEvent(id), m.roomId)
             return true
         }
         return false
     }
     function sendComposerText() {
-        if (app.thread.state !== ThreadController.Ready
+        if (pane.thread.state !== ThreadController.Ready
                 || panel.threadPostBlocked)
             return
         if (panel.richMode) {
             var plain = threadRichInput.getText(0, threadRichInput.length).trim()
-            if (plain.length === 0 && !app.thread.hasAttachments)
+            if (plain.length === 0 && !pane.thread.hasAttachments)
                 return
-            if (app.thread.commandError.length > 0
+            if (pane.thread.commandError.length > 0
                     && panel.commandErrorText === plain) {
-                app.thread.sendTextBypassingCommands(plain)
+                pane.thread.sendTextBypassingCommands(plain)
             } else {
-                app.richComposer.sendDocumentToThread(threadRichInput.textDocument)
+                pane.richComposer.sendDocumentToThread(threadRichInput.textDocument)
             }
-            panel.commandErrorText = app.thread.commandError.length > 0 ? plain : ""
-            if (app.thread.commandError.length === 0) {
+            panel.commandErrorText = pane.thread.commandError.length > 0 ? plain : ""
+            if (pane.thread.commandError.length === 0) {
                 panel.composerExpanded = false
                 replyList.followLatest = true
                 replyList.scrollToEndDeferredIfFollowing()
@@ -3930,13 +3980,13 @@ Rectangle {
             return
         }
         var body = threadComposerInput.text.trim()
-        if (body.length === 0 && !app.thread.hasAttachments)
+        if (body.length === 0 && !pane.thread.hasAttachments)
             return
-        if (app.thread.commandError.length > 0 && panel.commandErrorText === body)
-            app.thread.sendTextBypassingCommands(body)
+        if (pane.thread.commandError.length > 0 && panel.commandErrorText === body)
+            pane.thread.sendTextBypassingCommands(body)
         else
-            app.thread.sendText(body)
-        if (app.thread.commandError.length > 0) {
+            pane.thread.sendText(body)
+        if (pane.thread.commandError.length > 0) {
             panel.commandErrorText = body
             return
         }
@@ -3951,15 +4001,15 @@ Rectangle {
         if (format === "link") {
             var selected = threadRichInput.selectedText
             if (selected.length > 0
-                    && app.richComposer.isSafeLinkTarget(selected))
+                    && pane.richComposer.isSafeLinkTarget(selected))
                 argument = selected
-            else if (!app.richComposer.formatState(
+            else if (!pane.richComposer.formatState(
                          threadRichInput.textDocument,
                          threadRichInput.selectionStart,
                          threadRichInput.selectionEnd)["link"])
                 return
         }
-        app.richComposer.toggleFormat(threadRichInput.textDocument,
+        pane.richComposer.toggleFormat(threadRichInput.textDocument,
                                       threadRichInput.selectionStart,
                                       threadRichInput.selectionEnd, format,
                                       argument)
@@ -3982,17 +4032,17 @@ Rectangle {
     function updateThreadRichMentionState() {
         if (!panel.richMode)
             return
-        if (!app.thread.active || panel.vimNormal) {
+        if (!pane.thread.active || panel.vimNormal) {
             threadMentionPopup.tokenActive = false
             threadMentionPopup.close()
             return
         }
         var plain = threadRichInput.getText(0, threadRichInput.length)
-        var tok = app.thread.mentionTokenAt(plain, threadRichInput.cursorPosition)
+        var tok = pane.thread.mentionTokenAt(plain, threadRichInput.cursorPosition)
         if (tok && tok.active === true) {
             panel.threadMentionTokenStart = tok.start
-            app.mentionSuggestions.roomId = app.thread.roomId
-            app.mentionSuggestions.query = tok.query
+            pane.mentionSuggestions.roomId = pane.thread.roomId
+            pane.mentionSuggestions.query = tok.query
             threadMentionPopup.query = tok.query
             var p = threadRichFlick.mapToItem(Overlay.overlay, 0, 0)
             threadMentionPopup.anchorInputTop = Qt.point(p.x, p.y)

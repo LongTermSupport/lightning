@@ -540,6 +540,18 @@ char *mx_rust_export_room_keys(void *client,
                                const char *passphrase,
                                unsigned long long op_id);
 
+/* Room-key export limited to `room_ids_json` (a JSON array of room IDs,
+ * duplicates ignored). The set is captured before the SDK walk starts, so a
+ * later selection change cannot widen it. An empty array is refused with
+ * "error: empty_selection" instead of exporting every session; a malformed
+ * array or room ID is "error: invalid_room_ids". The file format, events and
+ * correlation are the same as mx_rust_export_room_keys. */
+char *mx_rust_export_room_keys_scoped(void *client,
+                                      const char *file_path,
+                                      const char *passphrase,
+                                      const char *room_ids_json,
+                                      unsigned long long op_id);
+
 /*
  * Live SDK timeline (v0.5.7). Rust owns a persistent matrix-sdk-ui Timeline
  * for the currently open room (single active subscription). All functions
@@ -2308,6 +2320,11 @@ char *mx_rust_remove_room_from_space(void *client,
 char *mx_rust_timeline_send_attachment(void *client,
                                        const char *room_id,
                                        const char *local_path,
+                                       /* The name the room sees; "" sends
+                                        * under the path's own name. A name
+                                        * different from the path's is read
+                                        * from the file and sent as data. */
+                                       const char *filename,
                                        const char *mime,
                                        const char *caption,
                                        unsigned long long width,
@@ -2334,6 +2351,7 @@ char *mx_rust_timeline_send_attachment(void *client,
 char *mx_rust_timeline_send_video(void *client,
                                   const char *room_id,
                                   const char *local_path,
+                                  const char *filename,
                                   const char *mime,
                                   const char *caption,
                                   unsigned long long width,
@@ -2466,6 +2484,7 @@ char *mx_rust_thread_send_attachment(void *client,
                                      const char *room_id,
                                      const char *root_event_id,
                                      const char *local_path,
+                                     const char *filename,
                                      const char *mime,
                                      const char *caption,
                                      unsigned long long width,
@@ -2482,6 +2501,7 @@ char *mx_rust_thread_send_video(void *client,
                                 const char *room_id,
                                 const char *root_event_id,
                                 const char *local_path,
+                                const char *filename,
                                 const char *mime,
                                 const char *caption,
                                 unsigned long long width,

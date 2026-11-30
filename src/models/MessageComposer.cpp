@@ -254,8 +254,49 @@ void MessageComposer::setClient(MatrixClient *client)
             Q_EMIT roomIdChanged();
             updateCanSend();
         });
+        connect(m_client, &MatrixClient::eventRedacted, this,
+                &MessageComposer::onEventRedacted);
+        // A redaction may also arrive as an in-place rewrite of the same id.
+        connect(m_client, &MatrixClient::eventChangedAt, this,
+                [this](const QString &, int, const TimelineEvent &event) {
+                    if (event.redacted)
+                        dropRemovedTarget(event.eventId);
+                });
     }
     updateCanSend();
+}
+
+void MessageComposer::onEventRedacted(const QString &roomId,
+                                      const QString &eventId)
+{
+    if (eventId.isEmpty() || roomId != m_roomId)
+        return;
+    dropRemovedTarget(eventId);
+}
+
+void MessageComposer::dropRemovedTarget(const QString &eventId)
+{
+    if (eventId.isEmpty())
+        return;
+    if (m_editingEventId == eventId) {
+        // Cancelling restores the pre-edit draft, so the redacted text is not
+        // left in the editor either. That draft may itself reply to the
+        // removed event; the checks below run on the restored state.
+        cancelReplyOrEdit();
+    }
+    if (m_replyingToEventId == eventId) {
+        m_replyingToEventId.clear();
+        m_replyingToSender.clear();
+        m_replyingToPreview.clear();
+        m_replyingToMediaKey.clear();
+        Q_EMIT replyStateChanged();
+        // The durable draft must not keep the removed excerpt.
+        saveDraftNow();
+    }
+    if (m_threadRootId == eventId && !m_threadPreview.isEmpty()) {
+        m_threadPreview.clear();
+        Q_EMIT threadStateChanged();
+    }
 }
 
 bool MessageComposer::attachmentsSupported() const
@@ -588,14 +629,15 @@ void MessageComposer::dispatchEntry(AttachmentQueueModel::Entry &entry,
                 entry.width, entry.height, entry.replyToEventId);
         else if (entry.isVideo)
             opId = m_client->sendThreadVideo(
-                roomId, root, entry.localPath, entry.mime, caption,
-                entry.width, entry.height, entry.durationMs, entry.poster,
-                entry.posterWidth, entry.posterHeight, entry.replyToEventId);
+                roomId, root, entry.localPath, AttachmentQueueModel::outgoingName(entry, sendPath),
+                entry.mime, caption, entry.width, entry.height,
+                entry.durationMs, entry.poster, entry.posterWidth,
+                entry.posterHeight, entry.replyToEventId);
         else
             opId = m_client->sendThreadAttachment(
-                roomId, root, sendPath, entry.mime, caption, entry.width,
-                entry.height, entry.animated, entry.durationMs,
-                entry.replyToEventId);
+                roomId, root, sendPath, AttachmentQueueModel::outgoingName(entry, sendPath),
+                entry.mime, caption, entry.width, entry.height,
+                entry.animated, entry.durationMs, entry.replyToEventId);
     } else if (entry.localPath.isEmpty() && !caption.isEmpty()
                && !entry.replyToEventId.isEmpty()) {
         opId = m_client->sendCaptionedAttachmentBytes(
@@ -611,7 +653,8 @@ void MessageComposer::dispatchEntry(AttachmentQueueModel::Entry &entry,
                                              entry.width, entry.height,
                                              entry.replyToEventId);
     } else if (entry.isVideo) {
-        opId = m_client->sendVideo(roomId, entry.localPath, entry.mime,
+        opId = m_client->sendVideo(roomId, entry.localPath,
+                                   AttachmentQueueModel::outgoingName(entry, sendPath), entry.mime,
                                    caption, entry.width, entry.height,
                                    entry.durationMs, entry.poster,
                                    entry.posterWidth, entry.posterHeight,
@@ -620,6 +663,7 @@ void MessageComposer::dispatchEntry(AttachmentQueueModel::Entry &entry,
         opId = 0;
     } else {
         opId = m_client->sendAttachment(roomId, sendPath,
+                                        AttachmentQueueModel::outgoingName(entry, sendPath),
                                         entry.mime, caption, entry.width,
                                         entry.height, entry.animated,
                                         entry.durationMs,

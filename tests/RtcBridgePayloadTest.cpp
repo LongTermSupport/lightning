@@ -109,6 +109,64 @@ private slots:
 #endif
     }
 
+    void widgetRowsKeepTheirStateKeyAcrossTheBridge()
+    {
+#ifndef ENABLE_RUST_SDK_BACKEND
+        QSKIP("needs the Rust backend");
+#else
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy spy(&client, &MatrixClient::roomWidgetsReceived);
+        QJsonArray discloses{ QStringLiteral("connection") };
+        QJsonObject first;
+        first.insert(QStringLiteral("id"), QStringLiteral("bounded-id"));
+        first.insert(QStringLiteral("stateKey"), QStringLiteral("state-key-one"));
+        first.insert(QStringLiteral("creator"), QStringLiteral("@a:example.org"));
+        first.insert(QStringLiteral("kind"), QStringLiteral("jitsi"));
+        first.insert(QStringLiteral("name"), QStringLiteral("Standup"));
+        first.insert(QStringLiteral("url"), QStringLiteral("https://ok.example/a"));
+        first.insert(QStringLiteral("refusal"), QString());
+        first.insert(QStringLiteral("discloses"), discloses);
+        QJsonObject second = first;
+        second.insert(QStringLiteral("stateKey"), QStringLiteral("state-key-two"));
+        QJsonArray widgets;
+        widgets.append(first);
+        widgets.append(second);
+        QJsonObject event;
+        event.insert(QStringLiteral("type"), QStringLiteral("room_widgets"));
+        event.insert(QStringLiteral("op_id"), 13);
+        event.insert(QStringLiteral("room_id"), QStringLiteral("!r:example.org"));
+        event.insert(QStringLiteral("ok"), true);
+        event.insert(QStringLiteral("can_manage"), true);
+        event.insert(QStringLiteral("widgets"), widgets);
+        client.handleRustEventForTest(event);
+        QCOMPARE(spy.count(), 1);
+        const QList<QVariant> args = spy.takeFirst();
+        QCOMPARE(args.at(0).toULongLong(), 13ULL);
+        QCOMPARE(args.at(1).toString(), QStringLiteral("!r:example.org"));
+        QCOMPARE(args.at(2).toBool(), true);
+        QCOMPARE(args.at(3).toBool(), true);
+        const QVariantList rows = args.at(4).toList();
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(rows.at(0).toMap().value(QStringLiteral("id")).toString(),
+                 QStringLiteral("bounded-id"));
+        QCOMPARE(rows.at(1).toMap().value(QStringLiteral("id")).toString(),
+                 QStringLiteral("bounded-id"));
+        QCOMPARE(rows.at(0).toMap().value(QStringLiteral("stateKey")).toString(),
+                 QStringLiteral("state-key-one"));
+        QCOMPARE(rows.at(1).toMap().value(QStringLiteral("stateKey")).toString(),
+                 QStringLiteral("state-key-two"));
+        QCOMPARE(rows.at(0).toMap().value(QStringLiteral("url")).toString(),
+                 QStringLiteral("https://ok.example/a"));
+        QCOMPARE(rows.at(1).toMap().value(QStringLiteral("url")).toString(),
+                 QStringLiteral("https://ok.example/a"));
+        QCOMPARE(rows.at(0).toMap().value(QStringLiteral("discloses")).toStringList(),
+                 QStringList{ QStringLiteral("connection") });
+        QCOMPARE(rows.at(1).toMap().value(QStringLiteral("discloses")).toStringList(),
+                 QStringList{ QStringLiteral("connection") });
+#endif
+    }
+
     void theSendRedactAndMembershipAnswersSurviveTheBridge()
     {
 #ifndef ENABLE_RUST_SDK_BACKEND

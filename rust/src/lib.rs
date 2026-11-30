@@ -1,4 +1,8 @@
 
+// The send tasks' generator layouts recurse past the default 128 when they
+// hold the resolved attachment source beside the SDK's send futures.
+#![recursion_limit = "256"]
+
 use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
     ffi::{c_char, c_uchar, CStr, CString},
@@ -131,6 +135,7 @@ mod route;
 mod roomaction;
 mod roomexport;
 mod rtc;
+mod sticky;
 mod aboutinfo;
 mod serveradmin;
 mod sfu;
@@ -167,6 +172,8 @@ struct RustClient {
     store_path: PathBuf,
     serial: u64,
     custody: Arc<labs::CustodyFacts>,
+    /// Captured once here; a setting change is visible only to the next handle.
+    trust: labs::TrustPolicy,
     bg: Option<Arc<bgsession::BgState>>,
     account_state_forgotten: AtomicBool,
     bridge_id: u64,
@@ -274,10 +281,15 @@ impl RustClient {
             .build()
             .map_err(|err| format!("failed to create shared Tokio runtime: {err}"))?;
         let index_all = Arc::new(indexall::Control::new(&store_path));
+        let trust = match profile {
+            Some(profile) => labs::TrustPolicy::from_background_profile(profile.strict_trust),
+            None => labs::TrustPolicy::from_setting(STRICT_DEVICE_TRUST.load(Ordering::SeqCst)),
+        };
         Ok(Self {
             store_path,
             serial: labs::next_handle_serial(),
             custody: Arc::new(labs::CustodyFacts::default()),
+            trust,
             bg: None,
             account_state_forgotten: AtomicBool::new(false),
             bridge_id: recovery::next_bridge_id(),
@@ -353,18 +365,22 @@ impl RustClient {
     }
 
     fn open_context(&self) -> Option<Arc<labs::OpenContext>> {
-        if !labs::store_guards_active() {
-            return None;
-        }
         let profile = self.bg.as_ref().map(|bg| &bg.profile);
         Some(Arc::new(labs::OpenContext {
             serial: self.serial,
             require_account: profile.map(|p| (p.user_id.clone(), p.device_id.clone())),
             low_memory_sqlite: profile.is_some_and(|p| p.low_memory_sqlite),
             request_limits: profile.map(|p| (p.retry_limit, p.max_retry_time_ms)),
-            strict_trust: profile.map(|p| p.strict_trust),
+            trust: self.trust,
             refusal: Mutex::new(None),
         }))
+    }
+
+    /// Call media keys are to-device events, so they use the captured policy
+    /// directly instead of a live setting the built client cannot follow.
+    pub(crate) fn call_key_recipient_strategy(&self)
+        -> matrix_sdk_base::crypto::CollectStrategy {
+        self.trust.room_key_recipient_strategy()
     }
 
     fn op_thread_name(&self) -> Option<String> {
@@ -1408,6 +1424,7 @@ pub unsafe extern "C" fn mx_rust_restore(
         let background_restore = open_context
             .as_ref()
             .is_some_and(|context| context.require_account.is_some());
+        let handle_profile = bridge.bg.as_ref().map(|bg| bg.handle_profile());
         spawn_session_thread(bridge.op_thread_name(), move || {
             let runtime_events = Arc::clone(&events);
             run_async_on(shared_runtime, runtime_events, "restore",
@@ -1449,15 +1466,18 @@ pub unsafe extern "C" fn mx_rust_restore(
                         if let Ok(mut guard) = client_slot.lock() {
                             *guard = Some(client);
                         }
-                        enqueue(
-                            &events,
-                            switchtrace::with_restore_trace(json!({
-                                "type": "login_ok",
-                                "homeserver": homeserver,
-                                "user_id": user_id,
-                                "device_id": device_id,
-                            })),
-                        );
+                        let mut restored = switchtrace::with_restore_trace(json!({
+                            "type": "login_ok",
+                            "homeserver": homeserver,
+                            "user_id": user_id,
+                            "device_id": device_id,
+                        }));
+                        if let (Some(profile), Some(map)) =
+                            (handle_profile, restored.as_object_mut())
+                        {
+                            map.insert("handle_profile".to_owned(), profile);
+                        }
+                        enqueue(&events, restored);
                     }
                     Err(err) => enqueue(
                         &events,
@@ -5648,12 +5668,15 @@ pub unsafe extern "C" fn mx_rust_backup_action(
             let encryption = client.encryption();
             let recovery = encryption.recovery();
             let backups = encryption.backups();
+            let mut before_change = false;
             let result: Result<Option<String>, String> = match action.as_str() {
-                "enable" => recovery
-                    .enable()
-                    .await
-                    .map(Some)
-                    .map_err(|e| e.to_string()),
+                "enable" => match recovery.enable().await {
+                    Ok(key) => Ok(Some(key)),
+                    Err(err) => {
+                        before_change = crate::recovery::setup_failed_before_change(&err);
+                        Err(err.to_string())
+                    }
+                },
                 "create_backup" => recovery
                     .enable_backup()
                     .await
@@ -5680,7 +5703,7 @@ pub unsafe extern "C" fn mx_rust_backup_action(
                 return;
             }
             if let Some(marker) = marker {
-                marker.finish();
+                marker.finish_on(result.is_ok() || before_change);
             }
             match result {
                 Ok(key) => enqueue(
@@ -5786,6 +5809,7 @@ pub unsafe extern "C" fn mx_rust_list_devices(ptr: *mut c_void) -> *mut c_char {
         };
         let events = Arc::clone(&bridge.events);
         let lifecycle = bridge.timelines.lifecycle();
+        let trust = bridge.trust;
         bridge.spawn_room_action(async move {
             let own_device_id =
                 client.device_id().map(|d| d.to_string()).unwrap_or_default();
@@ -5808,6 +5832,7 @@ pub unsafe extern "C" fn mx_rust_list_devices(ptr: *mut c_void) -> *mut c_char {
                 let device_id = device.device_id.to_string();
                 let mut verified = false;
                 let mut cross_signed = false;
+                let mut cross_signing_trusted = false;
                 let mut has_crypto_identity = false;
                 if let Some(uid) = &user_id {
                     if let Ok(Some(crypto_device)) = client
@@ -5818,9 +5843,19 @@ pub unsafe extern "C" fn mx_rust_list_devices(ptr: *mut c_void) -> *mut c_char {
                         has_crypto_identity = true;
                         verified = crypto_device.is_verified();
                         cross_signed = crypto_device.is_cross_signed_by_owner();
+                        cross_signing_trusted =
+                            crypto_device.is_verified_with_cross_signing();
                     }
                 }
                 let is_current = device.device_id == own_device_id;
+                let facts = recovery::session_row_facts(
+                    is_current,
+                    has_crypto_identity,
+                    verified,
+                    cross_signed,
+                    cross_signing_trusted,
+                    trust.strict(),
+                );
                 devices.push(json!({
                     "device_id": device_id,
                     "display_name": device.display_name.unwrap_or_default(),
@@ -5836,6 +5871,9 @@ pub unsafe extern "C" fn mx_rust_list_devices(ptr: *mut c_void) -> *mut c_char {
                     "trusted": recovery::session_row_trusted(
                         is_current, verified, cross_signed,
                     ),
+                    "verification_state": facts.verification,
+                    "cross_signing_state": facts.cross_signing,
+                    "policy_inclusion_state": facts.policy_inclusion,
                 }));
             }
             enqueue(&events, json!({
@@ -8569,6 +8607,7 @@ pub unsafe extern "C" fn mx_rust_local_search(
                 "msgtype": hit.msgtype,
                 "timestamp_ms": hit.ts,
                 "filename": hit.filename,
+                "edit_id": hit.edit_id,
             }))
             .collect();
         enqueue(&bridge.events, json!({
@@ -10102,6 +10141,7 @@ pub unsafe extern "C" fn mx_rust_timeline_send_attachment(
     ptr: *mut c_void,
     room_id: *const c_char,
     local_path: *const c_char,
+    filename: *const c_char,
     mime: *const c_char,
     caption: *const c_char,
     width: u64,
@@ -10116,12 +10156,14 @@ pub unsafe extern "C" fn mx_rust_timeline_send_attachment(
         let in_reply_to = unsafe { reply_target_arg(in_reply_to) }?;
         let room_id = unsafe { cstr_arg(room_id) }?;
         let local_path = unsafe { cstr_arg(local_path) }?;
+        let filename = unsafe { cstr_arg(filename) }?;
         let mime = unsafe { cstr_arg(mime) }?;
         let caption = unsafe { cstr_arg(caption) }?;
         rooms::send_attachment_path(
             bridge,
             room_id,
             local_path,
+            filename,
             mime,
             caption,
             width,
@@ -10140,6 +10182,7 @@ pub unsafe extern "C" fn mx_rust_timeline_send_video(
     ptr: *mut c_void,
     room_id: *const c_char,
     local_path: *const c_char,
+    filename: *const c_char,
     mime: *const c_char,
     caption: *const c_char,
     width: u64,
@@ -10157,12 +10200,13 @@ pub unsafe extern "C" fn mx_rust_timeline_send_video(
         let in_reply_to = unsafe { reply_target_arg(in_reply_to) }?;
         let room_id = unsafe { cstr_arg(room_id) }?;
         let local_path = unsafe { cstr_arg(local_path) }?;
+        let filename = unsafe { cstr_arg(filename) }?;
         let mime = unsafe { cstr_arg(mime) }?;
         let caption = unsafe { cstr_arg(caption) }?;
         let poster = unsafe { poster_arg(thumb_data, thumb_len, thumb_width, thumb_height) };
         rooms::send_video_path(
-            bridge, room_id, local_path, mime, caption, width, height,
-            duration_ms, poster, in_reply_to, op_id,
+            bridge, room_id, local_path, filename, mime, caption, width,
+            height, duration_ms, poster, in_reply_to, op_id,
         )
         .map(|_| String::new())
     })
@@ -10332,6 +10376,7 @@ pub unsafe extern "C" fn mx_rust_thread_send_video(
     room_id: *const c_char,
     root_event_id: *const c_char,
     local_path: *const c_char,
+    filename: *const c_char,
     mime: *const c_char,
     caption: *const c_char,
     width: u64,
@@ -10350,12 +10395,13 @@ pub unsafe extern "C" fn mx_rust_thread_send_video(
         let room_id = unsafe { cstr_arg(room_id) }?;
         let root = unsafe { cstr_arg(root_event_id) }?;
         let local_path = unsafe { cstr_arg(local_path) }?;
+        let filename = unsafe { cstr_arg(filename) }?;
         let mime = unsafe { cstr_arg(mime) }?;
         let caption = unsafe { cstr_arg(caption) }?;
         let poster = unsafe { poster_arg(thumb_data, thumb_len, thumb_width, thumb_height) };
         rooms::send_thread_video_path(
-            bridge, room_id, root, local_path, mime, caption, width, height,
-            duration_ms, poster, in_reply_to, op_id,
+            bridge, room_id, root, local_path, filename, mime, caption,
+            width, height, duration_ms, poster, in_reply_to, op_id,
         )
         .map(|_| String::new())
     })
@@ -10473,6 +10519,7 @@ pub unsafe extern "C" fn mx_rust_thread_send_attachment(
     room_id: *const c_char,
     root_event_id: *const c_char,
     local_path: *const c_char,
+    filename: *const c_char,
     mime: *const c_char,
     caption: *const c_char,
     width: u64,
@@ -10488,11 +10535,12 @@ pub unsafe extern "C" fn mx_rust_thread_send_attachment(
         let room_id = unsafe { cstr_arg(room_id) }?;
         let root = unsafe { cstr_arg(root_event_id) }?;
         let local_path = unsafe { cstr_arg(local_path) }?;
+        let filename = unsafe { cstr_arg(filename) }?;
         let mime = unsafe { cstr_arg(mime) }?;
         let caption = unsafe { cstr_arg(caption) }?;
         rooms::send_thread_attachment_path(
-            bridge, room_id, root, local_path, mime, caption, width, height,
-            animated != 0, duration_ms, in_reply_to, op_id,
+            bridge, room_id, root, local_path, filename, mime, caption,
+            width, height, animated != 0, duration_ms, in_reply_to, op_id,
         )
         .map(|_| String::new())
     })
@@ -10877,6 +10925,7 @@ pub unsafe extern "C" fn mx_rust_bg_promote(ptr: *mut c_void) -> *mut c_char {
             "user_id": user_id,
             "device_id": device_id,
             "adopted": true,
+            "handle_profile": bg.handle_profile(),
         }));
         Ok(String::new())
     })
@@ -10946,11 +10995,26 @@ pub unsafe extern "C" fn mx_rust_free_cstring(ptr: *mut c_char) {
 
 static STRICT_DEVICE_TRUST: AtomicBool = AtomicBool::new(false);
 
+/// The setting for handles built after this call. A live handle keeps the
+/// policy it captured; its report marks the difference as a pending change.
 #[no_mangle]
 pub unsafe extern "C" fn mx_rust_set_strict_device_trust(enabled: c_int) -> *mut c_char {
     ffi_string(|| {
         STRICT_DEVICE_TRUST.store(enabled != 0, Ordering::SeqCst);
         Ok(String::new())
+    })
+}
+
+/// The strict-trust policy this handle captured at construction, with the
+/// sending/receiving strategies and whether a rebuild would change it.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_trust_policy(ptr: *mut c_void) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        Ok(bridge
+            .trust
+            .report(STRICT_DEVICE_TRUST.load(Ordering::SeqCst))
+            .to_string())
     })
 }
 
@@ -11150,11 +11214,39 @@ async fn build_client_with(
     build_client_full(homeserver, store_path, store_path).await
 }
 
+#[cfg(test)]
+mod build_count {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    static COUNTS: Mutex<Option<HashMap<PathBuf, usize>>> = Mutex::new(None);
+
+    pub(crate) fn note(path: &Path) {
+        let mut guard = COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+        *guard
+            .get_or_insert_with(HashMap::new)
+            .entry(path.to_path_buf())
+            .or_insert(0) += 1;
+    }
+
+    pub(crate) fn count(path: &Path) -> usize {
+        COUNTS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(|counts| counts.get(path).copied())
+            .unwrap_or(0)
+    }
+}
+
 async fn build_client_full(
     homeserver: HomeserverInput<'_>,
     store_path: &Path,
     route_of: &Path,
 ) -> Result<Client, String> {
+    #[cfg(test)]
+    build_count::note(store_path);
     let encryption_settings = encryption_settings();
     // Threading support puts m.thread events into per-thread event-cache
     // chunks, without which thread timelines open empty; it also makes unread
@@ -11212,14 +11304,15 @@ async fn build_client_full(
     // `is_from_verified_device_or_allowed_type`) does not include
     // `io.element.call.encryption_keys`. With this on, call media keys from
     // non-cross-signed devices are refused while their room keys are accepted,
-    // making such calls one-way silent. That is correct (we never promote
+    // and `rtc::send_media_key` withholds our own call key from those devices
+    // too, making such calls one-way silent. That is correct (we never promote
     // trust), but any user-facing copy for this setting must say so. The
     // `m.room.encrypted` to-device counter in install_event_handlers is what
     // makes it observable.
-    // Labs: a Background handle builds with ITS strict-trust snapshot and
-    // bounded SDK retries, so the SDK's own 15-minute retry cannot hide an
-    // outage from the scheduler (design §3.2.11, R2-M1). Every other build
-    // reads the global exactly as before.
+    // Labs: a Background handle builds with bounded SDK retries, so the SDK's
+    // own 15-minute retry cannot hide an outage from the scheduler (design
+    // §3.2.11, R2-M1). Every handle builds with the strict-trust policy it
+    // captured at construction.
     let labs_context = labs::open_context();
     if let Some((retry_limit, max_retry_ms)) =
         labs_context.as_ref().and_then(|context| context.request_limits)
@@ -11230,18 +11323,19 @@ async fn build_client_full(
                 .max_retry_time(std::time::Duration::from_millis(max_retry_ms)),
         );
     }
-    let strict_trust = labs_context
+    // The handle captured this at construction; only an unscoped discovery
+    // client reads the setting now, and it owns no persistent session.
+    let trust = labs_context
         .as_ref()
-        .and_then(|context| context.strict_trust)
-        .unwrap_or_else(|| STRICT_DEVICE_TRUST.load(Ordering::SeqCst));
-    if strict_trust {
+        .map(|context| context.trust)
+        .unwrap_or_else(|| {
+            labs::TrustPolicy::from_setting(STRICT_DEVICE_TRUST.load(Ordering::SeqCst))
+        });
+    if trust.strict() {
         builder = builder
-            .with_room_key_recipient_strategy(
-                matrix_sdk_base::crypto::CollectStrategy::IdentityBasedStrategy,
-            )
+            .with_room_key_recipient_strategy(trust.room_key_recipient_strategy())
             .with_decryption_settings(matrix_sdk_base::crypto::DecryptionSettings {
-                sender_device_trust_requirement:
-                    matrix_sdk_base::crypto::TrustRequirement::CrossSignedOrLegacy,
+                sender_device_trust_requirement: trust.sender_device_trust_requirement(),
             });
     }
     if let Some(http) = route::client_for(route_of).map_err(str::to_owned)? {
@@ -14204,16 +14298,16 @@ fn spawn_preview_looks(
     }
     let now_ms = backfill.now_ms();
     let scanned = client.joined_rooms().into_iter().filter(|room| {
-        scan
-            && {
-                let latest = room.latest_event();
-                matches!(latest, matrix_sdk_base::latest_event::LatestEventValue::None)
-                    || latest_sender_ignored(room, &latest)
-            }
-            && !matches!(
-                previewbackfill::remembered(room.own_user_id(), room.room_id()),
-                Some(previewbackfill::Remembered::Message(..))
-            )
+        if !scan {
+            return false;
+        }
+        let latest = room.latest_event();
+        let remembered = previewbackfill::remembered(room.own_user_id(), room.room_id());
+        // An undecryptable newest event is never the SDK latest, so its due retry needs its own admission.
+        (matches!(latest, matrix_sdk_base::latest_event::LatestEventValue::None)
+            || latest_sender_ignored(room, &latest)
+            || matches!(remembered, Some(previewbackfill::Remembered::Undecryptable(..))))
+            && !matches!(remembered, Some(previewbackfill::Remembered::Message(..)))
     });
     let candidates: Vec<OwnedRoomId> = forced
         .iter()
@@ -14929,6 +15023,13 @@ fn replacement_admitted_against(
     edit_encryption: Option<&matrix_sdk::deserialized_responses::EncryptionInfo>,
     room_plain: bool,
 ) -> bool {
+    let Ok(value) = edit.deserialize_as::<serde_json::Value>() else { return false };
+    if value.get("type").and_then(serde_json::Value::as_str) != Some("m.room.encrypted") {
+        let Some(replacement) = crate::replacement::parse(&value) else { return false };
+        if !crate::replacement::complete_message(replacement.new_content) {
+            return false;
+        }
+    }
     let Some(original) = original else { return edit_encryption.is_some() || room_plain };
     let field = |raw: &matrix_sdk::ruma::serde::Raw<_>, name: &str| {
         raw.get_field::<serde_json::Value>(name).ok().flatten()
@@ -17769,6 +17870,88 @@ mod latest_event_preview_tests {
             .expect("valid fixture event"),
         ));
         assert_eq!(latest_event_preview_text(&value), "");
+    }
+
+    #[test]
+    fn a_redaction_marker_hides_a_body_the_server_left_in_place() {
+        let value = LatestEventValue::Remote(RemoteLatestEventValue::from_plaintext(
+            Raw::from_json_string(
+                json!({
+                    "content": { "msgtype": "m.text", "body": "never meant to stay" },
+                    "type": "m.room.message",
+                    "event_id": "$preview-redacted",
+                    "origin_server_ts": 42,
+                    "sender": "@alice:example.org",
+                    "unsigned": { "redacted_because": {
+                        "type": "m.room.redaction", "event_id": "$r",
+                        "sender": "@alice:example.org", "origin_server_ts": 43,
+                        "content": { "redacts": "$preview-redacted" },
+                    }},
+                })
+                .to_string(),
+            )
+            .expect("valid fixture event"),
+        ));
+        assert_eq!(latest_event_preview_text(&value), "");
+    }
+
+    #[test]
+    fn notification_previews_match_the_shared_corpus() {
+        use super::room_preview_line;
+        use crate::derived_fixtures::{scenarios, ORIGINAL, ROOM};
+        use matrix_sdk::deserialized_responses::TimelineEvent;
+        use serde_json::Value;
+
+        let raw = |value: &Value| {
+            Raw::from_json_string(value.to_string()).expect("corpus event is raw JSON")
+        };
+        for case in scenarios() {
+            let Some(want) = &case.notification else { continue };
+            let Some(original) = &case.original else { continue };
+            let original_event = TimelineEvent::from_plaintext(raw(original));
+            let mut best: Option<(&Value, (u64, String))> = None;
+            for edit in case.edits.iter().filter(|edit| edit["room_id"] == ROOM) {
+                let Some(event_id) = edit["event_id"].as_str().filter(|id| !id.is_empty()) else {
+                    continue;
+                };
+                if edit["sender"].as_str().is_none()
+                    || edit
+                        .pointer("/content/m.relates_to/rel_type")
+                        .and_then(Value::as_str)
+                        != Some("m.replace")
+                    || edit
+                        .pointer("/content/m.relates_to/event_id")
+                        .and_then(Value::as_str)
+                        != Some(ORIGINAL)
+                {
+                    continue;
+                }
+                if !super::replacement_admitted_against(
+                    Some(&original_event),
+                    &raw(edit),
+                    None,
+                    false,
+                ) {
+                    continue;
+                }
+                let key = (
+                    edit["origin_server_ts"].as_u64().unwrap_or(0),
+                    event_id.to_owned(),
+                );
+                if best.as_ref().is_none_or(|(_, held)| key > *held) {
+                    best = Some((edit, key));
+                }
+            }
+            let latest = best.map(|(edit, _)| edit).unwrap_or(original);
+            let value =
+                LatestEventValue::Remote(RemoteLatestEventValue::from_plaintext(raw(latest)));
+            assert_eq!(
+                super::preview_english(&room_preview_line(&value, Some(&original_event), false)),
+                *want,
+                "{}",
+                case.name
+            );
+        }
     }
 
     #[test]
@@ -20760,11 +20943,16 @@ mod labs_tests {
     const DEVICE: &str = "LABSDEVICE";
 
     fn profile(user: &str, device: &str) -> CString {
+        profile_with_trust(user, device, false)
+    }
+
+    fn profile_with_trust(user: &str, device: &str, strict_trust: bool) -> CString {
         CString::new(
             json!({
                 "v": 1, "slot": "t1",
                 "require_account": {"user_id": user, "device_id": device},
-                "strict_trust": false, "receipt_privacy": 2, "index_all_hold": 4294967295u64,
+                "strict_trust": strict_trust, "receipt_privacy": 2,
+                "index_all_hold": 4294967295u64,
                 "floor_ms": 0, "local_rule_rooms": [], "max_blocking_threads": 8,
                 "sqlite": "low_memory", "retry_limit": 1, "max_retry_time_ms": 5000,
                 "watch_cap": 200
@@ -21029,13 +21217,38 @@ mod labs_tests {
             let mut status = super::MxRustBgStatus::default();
             assert_eq!(super::mx_rust_bg_poll(background, &mut status), 0, "a refusal changed the mode");
 
+            let builds_before_restore = super::build_count::count(&store.0);
             restore(background, &homeserver);
             let mut seen = Vec::new();
-            wait_for(background, &mut seen, "background login_ok", |v| {
+            let background_ok = wait_for(background, &mut seen, "background login_ok", |v| {
                 assert_ne!(v["type"], "login_failed", "{v}");
                 v["type"] == "login_ok"
             });
             assert_eq!(storeclose::any_held_path(&store.0), 1);
+            let builds_after_restore = super::build_count::count(&store.0);
+            assert_eq!(
+                builds_after_restore,
+                builds_before_restore + 1,
+                "a background restore built the SDK client once"
+            );
+            let before = background_ok
+                .get("handle_profile")
+                .cloned()
+                .unwrap_or_else(|| panic!("no handle_profile in {background_ok}"));
+            assert_eq!(before["source"], "background");
+            assert_eq!(before["adopted"], false);
+            assert_eq!(before["strict_trust"], false);
+            assert_eq!(before["receipt_privacy"], 2);
+            assert_eq!(before["index_all_hold"], 4294967295u64);
+            assert_eq!(before["watch_cap"], 200);
+            assert_eq!(before["sqlite_low_memory"], true);
+            assert_eq!(before["max_blocking_threads"], 8);
+            assert_eq!(before["retry_limit"], 1);
+            assert_eq!(before["max_retry_time_ms"], 5000);
+            let before_text = before.to_string();
+            for secret in [USER, DEVICE, "t1", "localhost", "local_rule_rooms", "floor_ms"] {
+                assert!(!before_text.contains(secret), "{secret} leaked in {before_text}");
+            }
 
             assert_eq!(take(super::mx_rust_bg_promote(background)), "");
             let mut promoted = Vec::new();
@@ -21045,6 +21258,13 @@ mod labs_tests {
             assert_eq!(adopted["adopted"], true, "{adopted}");
             assert_eq!(adopted["user_id"], USER, "{adopted}");
             assert!(adopted.get("access_token").is_none() && adopted.get("refresh_token").is_none());
+            let after = adopted
+                .get("handle_profile")
+                .cloned()
+                .unwrap_or_else(|| panic!("no adopted handle_profile in {adopted}"));
+            let mut expected = before.clone();
+            expected["adopted"] = json!(true);
+            assert_eq!(after, expected, "promotion changed the proven build profile");
             assert_eq!(storeclose::any_held_path(&store.0), 1, "a second open of the store");
             assert_eq!(super::mx_rust_bg_poll(background, &mut status), -1, "still Background");
             assert_eq!(take(super::mx_rust_set_receipt_privacy(background, 1)), "");
@@ -21053,6 +21273,11 @@ mod labs_tests {
             wait_for(background, &mut promoted, "foreground syncing", |v| {
                 v["type"] == "status" && v["state"] == "syncing"
             });
+            assert_eq!(
+                super::build_count::count(&store.0),
+                builds_after_restore,
+                "promotion rebuilt the SDK client"
+            );
             let report = retire(background);
             assert!(report.starts_with("store_closed=true "), "{report}");
             assert_eq!(storeclose::any_held_path(&store.0), 0);
@@ -21293,6 +21518,236 @@ mod labs_tests {
         }
         bgsession::unregister(&background, &commands);
         labs::disable_for_test();
+    }
+
+    fn set_strict_trust(enabled: bool) {
+        assert_eq!(
+            unsafe { take(super::mx_rust_set_strict_device_trust(if enabled { 1 } else { 0 })) },
+            "",
+            "the setting command was refused"
+        );
+    }
+
+    /// Runs a setting-mutating test in its own process: the strict-trust
+    /// setting is process-global, and a sibling test must never observe it.
+    fn run_isolated(test: &str) -> bool {
+        const CHILD: &str = "LIGHTNING_STRICT_TRUST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            return false;
+        }
+        let name = format!("labs_tests::{test}");
+        let out = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args(["--exact", &name, "--test-threads=1"])
+            .env(CHILD, "1")
+            .output()
+            .expect("isolated strict-trust test runs");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "{name}: {stdout}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        true
+    }
+
+    fn policy_for(handle: *mut c_void) -> Value {
+        let raw = unsafe { take(super::mx_rust_trust_policy(handle)) };
+        assert!(!raw.starts_with("error:"), "{raw}");
+        serde_json::from_str(&raw).expect("policy JSON")
+    }
+
+    #[test]
+    fn strict_trust_off_keeps_the_sdk_defaults() {
+        let policy = labs::TrustPolicy::from_setting(false);
+        assert!(!policy.strict());
+        assert_eq!(
+            policy.room_key_recipient_strategy(),
+            matrix_sdk_base::crypto::CollectStrategy::AllDevices
+        );
+        assert!(matches!(
+            policy.sender_device_trust_requirement(),
+            matrix_sdk_base::crypto::TrustRequirement::Untrusted
+        ));
+        let report = policy.report(false);
+        assert_eq!(report["strict"], false);
+        assert_eq!(report["source"], "foreground_setting");
+        assert_eq!(report["room_key_recipients"], "all_devices");
+        assert_eq!(report["sender_device_trust"], "untrusted");
+        assert_eq!(report["pending_change"], false);
+    }
+
+    #[test]
+    fn strict_trust_on_selects_identity_based_sending_and_cross_signed_or_legacy_receiving() {
+        let policy = labs::TrustPolicy::from_setting(true);
+        assert!(policy.strict());
+        assert_eq!(
+            policy.room_key_recipient_strategy(),
+            matrix_sdk_base::crypto::CollectStrategy::IdentityBasedStrategy
+        );
+        assert!(matches!(
+            policy.sender_device_trust_requirement(),
+            matrix_sdk_base::crypto::TrustRequirement::CrossSignedOrLegacy
+        ));
+        let report = policy.report(true);
+        assert_eq!(report["strict"], true);
+        assert_eq!(report["source"], "foreground_setting");
+        assert_eq!(report["room_key_recipients"], "identity_based");
+        assert_eq!(report["sender_device_trust"], "cross_signed_or_legacy");
+        assert_eq!(report["pending_change"], false);
+    }
+
+    #[test]
+    fn strict_trust_setting_changes_after_build_are_pending_not_applied() {
+        if run_isolated("strict_trust_setting_changes_after_build_are_pending_not_applied") {
+            return;
+        }
+        let _labs = labs_off();
+        let store = StoreDir::new("strict-pending");
+        let fresh_store = StoreDir::new("strict-pending-fresh");
+        unsafe {
+            set_strict_trust(false);
+            let handle = super::mx_rust_create(store.c().as_ptr());
+            assert!(!handle.is_null());
+            let before = policy_for(handle);
+            assert_eq!(before["strict"], false);
+            assert_eq!(before["pending_change"], false);
+
+            set_strict_trust(true);
+            let after = policy_for(handle);
+            assert_eq!(after["strict"], false, "the live handle changed invisibly");
+            assert_eq!(after["configured_strict"], true);
+            assert_eq!(after["pending_change"], true);
+
+            let newer = super::mx_rust_create(fresh_store.c().as_ptr());
+            assert!(!newer.is_null());
+            let fresh = policy_for(newer);
+            assert_eq!(fresh["strict"], true);
+            assert_eq!(fresh["pending_change"], false);
+
+            super::mx_rust_destroy(handle);
+            super::mx_rust_destroy(newer);
+            set_strict_trust(false);
+        }
+    }
+
+    #[test]
+    fn strict_trust_background_profile_overrides_the_setting_and_survives_promotion() {
+        if run_isolated(
+            "strict_trust_background_profile_overrides_the_setting_and_survives_promotion",
+        ) {
+            return;
+        }
+        let _labs = labs_on();
+        let homeserver = serve();
+        let store = StoreDir::new("strict-background");
+        unsafe {
+            set_strict_trust(false);
+            let foreground = super::mx_rust_create(store.c().as_ptr());
+            restore(foreground, &homeserver);
+            let mut fg_seen = Vec::new();
+            wait_for(foreground, &mut fg_seen, "foreground login_ok", |v| {
+                assert_ne!(v["type"], "login_failed", "{v}");
+                v["type"] == "login_ok"
+            });
+            let report = retire(foreground);
+            assert!(report.starts_with("store_closed=true "), "{report}");
+
+            let handle = super::mx_rust_create_background(
+                store.c().as_ptr(),
+                profile_with_trust(USER, DEVICE, true).as_ptr(),
+            );
+            assert!(!handle.is_null(), "a background handle was refused");
+            let before = policy_for(handle);
+            assert_eq!(before["strict"], true);
+            assert_eq!(before["source"], "background_profile");
+            assert_eq!(before["room_key_recipients"], "identity_based");
+            assert_eq!(before["sender_device_trust"], "cross_signed_or_legacy");
+            assert_eq!(before["configured_strict"], false);
+            assert_eq!(before["pending_change"], true);
+
+            restore(handle, &homeserver);
+            let mut seen = Vec::new();
+            wait_for(handle, &mut seen, "login_ok", |v| {
+                assert_ne!(v["type"], "login_failed", "{v}");
+                v["type"] == "login_ok"
+            });
+            assert_eq!(take(super::mx_rust_bg_promote(handle)), "");
+            assert_eq!(policy_for(handle), before, "promotion changed the policy");
+            let _ = retire(handle);
+        }
+    }
+
+    #[test]
+    fn strict_trust_off_snapshot_survives_a_setting_change_before_the_client_builds() {
+        if run_isolated(
+            "strict_trust_off_snapshot_survives_a_setting_change_before_the_client_builds",
+        ) {
+            return;
+        }
+        let _labs = labs_off();
+        let homeserver = serve();
+        let store = StoreDir::new("strict-off-snapshot");
+        unsafe {
+            set_strict_trust(false);
+            let handle = super::mx_rust_create(store.c().as_ptr());
+            assert!(!handle.is_null());
+            set_strict_trust(true);
+            restore(handle, &homeserver);
+            let mut seen = Vec::new();
+            wait_for(handle, &mut seen, "login_ok", |v| {
+                assert_ne!(v["type"], "login_failed", "{v}");
+                v["type"] == "login_ok"
+            });
+            let bridge = super::bridge(handle).expect("handle");
+            let client = bridge.client.lock().expect("client slot");
+            let settings = client.as_ref().expect("built client").decryption_settings();
+            assert!(
+                matches!(
+                    settings.sender_device_trust_requirement,
+                    matrix_sdk_base::crypto::TrustRequirement::Untrusted
+                ),
+                "the handle captured strict off, so the later setting must not reach its build"
+            );
+            drop(client);
+            set_strict_trust(false);
+            let _ = retire(handle);
+        }
+    }
+
+    #[test]
+    fn strict_trust_on_snapshot_survives_a_setting_change_before_the_client_builds() {
+        if run_isolated(
+            "strict_trust_on_snapshot_survives_a_setting_change_before_the_client_builds",
+        ) {
+            return;
+        }
+        let _labs = labs_off();
+        let homeserver = serve();
+        let store = StoreDir::new("strict-on-snapshot");
+        unsafe {
+            set_strict_trust(true);
+            let handle = super::mx_rust_create(store.c().as_ptr());
+            assert!(!handle.is_null());
+            set_strict_trust(false);
+            restore(handle, &homeserver);
+            let mut seen = Vec::new();
+            wait_for(handle, &mut seen, "login_ok", |v| {
+                assert_ne!(v["type"], "login_failed", "{v}");
+                v["type"] == "login_ok"
+            });
+            let bridge = super::bridge(handle).expect("handle");
+            let client = bridge.client.lock().expect("client slot");
+            let settings = client.as_ref().expect("built client").decryption_settings();
+            assert!(
+                matches!(
+                    settings.sender_device_trust_requirement,
+                    matrix_sdk_base::crypto::TrustRequirement::CrossSignedOrLegacy
+                ),
+                "the handle captured strict on, so the later setting must not reach its build"
+            );
+            drop(client);
+            let _ = retire(handle);
+        }
     }
 }
 
@@ -21709,6 +22164,311 @@ mod modern_sync_auth_tests {
 }
 
 #[cfg(test)]
+mod sync_probe_selection_tests {
+    use super::{
+        indexall, run_authoritative_sync, syncnotify, timeline, warm_rooms, SyncMode,
+        VerificationLive,
+    };
+    use std::collections::VecDeque;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::path::Path;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::thread;
+    use std::time::Duration;
+
+    use matrix_sdk::{
+        authentication::matrix::MatrixSession,
+        ruma::{OwnedDeviceId, OwnedUserId},
+        store::RoomLoadSettings,
+        Client, SessionMeta, SessionTokens,
+    };
+
+    fn read_request(stream: &mut TcpStream) -> (String, String) {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let head_end = loop {
+            let n = stream.read(&mut chunk).unwrap_or(0);
+            if n == 0 {
+                return (String::new(), String::new());
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos + 4;
+            }
+        };
+        let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
+        let length = head
+            .lines()
+            .find_map(|line| {
+                line.to_ascii_lowercase()
+                    .strip_prefix("content-length:")
+                    .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+            })
+            .unwrap_or(0);
+        while buf.len() < head_end + length {
+            let n = stream.read(&mut chunk).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+        }
+        let body = String::from_utf8_lossy(&buf[head_end..]).to_string();
+        (head.lines().next().unwrap_or("").to_owned(), body)
+    }
+
+    fn respond(stream: &mut TcpStream, status: &str, payload: &str) {
+        let response = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
+             Connection: close\r\nContent-Length: {}\r\n\r\n{}",
+            payload.len(),
+            payload
+        );
+        let _ = stream.write_all(response.as_bytes());
+        let _ = stream.flush();
+    }
+
+    #[derive(Clone, Copy)]
+    enum Versions {
+        Supported,
+        Absent,
+        TransientThenAbsent { transient: usize },
+    }
+
+    #[derive(Default)]
+    struct Seen {
+        versions_requests: AtomicUsize,
+        classic_syncs: AtomicUsize,
+        sliding_syncs: AtomicUsize,
+    }
+
+    const SUPPORTED_VERSIONS: &str =
+        r#"{"versions":["v1.1","v1.11"],"unstable_features":{"org.matrix.simplified_msc3575":true}}"#;
+
+    fn serve(versions: Versions, refuse_sliding: bool, seen: Arc<Seen>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("addr");
+        let (ready_tx, ready_rx) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = ready_tx.send(());
+            let pos = Arc::new(AtomicUsize::new(0));
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let seen = Arc::clone(&seen);
+                let pos = Arc::clone(&pos);
+                thread::spawn(move || {
+                    let (line, _) = read_request(&mut stream);
+                    let target = line.split_whitespace().nth(1).unwrap_or("");
+                    let path = target.split_once('?').map_or(target, |(p, _)| p).to_owned();
+                    if path.starts_with("/_matrix/client/versions") {
+                        let n = seen.versions_requests.fetch_add(1, Ordering::SeqCst) + 1;
+                        match versions {
+                            Versions::Supported => respond(&mut stream, "200 OK",
+                                                           SUPPORTED_VERSIONS),
+                            Versions::Absent => respond(&mut stream, "200 OK",
+                                r#"{"versions":["v1.1","v1.11"],"unstable_features":{}}"#),
+                            Versions::TransientThenAbsent { transient } => {
+                                if n <= transient {
+                                    respond(&mut stream, "503 Service Unavailable",
+                                            r#"{"errcode":"M_UNKNOWN","error":"gateway"}"#);
+                                } else {
+                                    respond(&mut stream, "200 OK",
+                                        r#"{"versions":["v1.1","v1.11"],"unstable_features":{}}"#);
+                                }
+                            }
+                        }
+                    } else if path == "/_matrix/client/v3/sync" {
+                        let n = seen.classic_syncs.fetch_add(1, Ordering::SeqCst) + 1;
+                        respond(&mut stream, "200 OK", &format!(r#"{{"next_batch":"s{n}"}}"#));
+                    } else if path.contains("simplified_msc3575/sync") {
+                        seen.sliding_syncs.fetch_add(1, Ordering::SeqCst);
+                        if refuse_sliding {
+                            respond(&mut stream, "404 Not Found",
+                                r#"{"errcode":"M_UNRECOGNIZED","error":"no sliding sync here"}"#);
+                        } else {
+                            thread::sleep(Duration::from_millis(50));
+                            let n = pos.fetch_add(1, Ordering::SeqCst) + 1;
+                            respond(&mut stream, "200 OK", &format!(r#"{{"pos":"{n}"}}"#));
+                        }
+                    } else if path.contains("/keys/upload") {
+                        respond(&mut stream, "200 OK",
+                                r#"{"one_time_key_counts":{"signed_curve25519":50}}"#);
+                    } else if path.contains("/keys/query") {
+                        respond(&mut stream, "200 OK", r#"{"device_keys":{},"failures":{}}"#);
+                    } else {
+                        respond(&mut stream, "200 OK", "{}");
+                    }
+                });
+            }
+        });
+        ready_rx.recv().expect("listener thread started");
+        format!("{}:{}", addr.ip(), addr.port())
+    }
+
+    async fn restored_client(addr: &str) -> Client {
+        let client = matrix_sdk::Client::builder()
+            .homeserver_url(format!("http://{addr}"))
+            .build()
+            .await
+            .expect("client");
+        let session = MatrixSession {
+            meta: SessionMeta {
+                user_id: OwnedUserId::try_from("@me:example.org").expect("user id"),
+                device_id: OwnedDeviceId::from("TESTDEVICE"),
+            },
+            tokens: SessionTokens {
+                access_token: "probe-token".to_owned(),
+                refresh_token: None,
+            },
+        };
+        client
+            .matrix_auth()
+            .restore_session(session, RoomLoadSettings::default())
+            .await
+            .expect("restore");
+        client
+    }
+
+    fn drain(events: &Arc<Mutex<VecDeque<String>>>) -> Vec<serde_json::Value> {
+        events.lock().unwrap().iter().map(|e| serde_json::from_str(e).unwrap()).collect()
+    }
+
+    #[derive(Clone, Copy)]
+    enum Want {
+        ClassicServed,
+        ClassicServedAfterModern,
+        ModernSelected,
+    }
+
+    fn reached(events: &[serde_json::Value], seen: &Seen, want: Want) -> bool {
+        let mode = |m: &str| {
+            events.iter().any(|v| v["type"] == "room_list_mode" && v["mode"] == m)
+        };
+        match want {
+            Want::ClassicServed => {
+                mode("classic_fallback") && seen.classic_syncs.load(Ordering::SeqCst) >= 1
+            }
+            Want::ClassicServedAfterModern => {
+                mode("classic_fallback")
+                    && seen.classic_syncs.load(Ordering::SeqCst) >= 1
+                    && seen.sliding_syncs.load(Ordering::SeqCst) >= 1
+            }
+            Want::ModernSelected => {
+                mode("sliding_sync") && seen.sliding_syncs.load(Ordering::SeqCst) >= 1
+            }
+        }
+    }
+
+    fn run(versions: Versions, refuse_sliding: bool, want: Want, deadline: Duration)
+        -> (Vec<serde_json::Value>, SyncMode, Arc<Seen>)
+    {
+        let seen = Arc::new(Seen::default());
+        let addr = serve(versions, refuse_sliding, Arc::clone(&seen));
+        let events: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let sync_mode = Arc::new(Mutex::new(SyncMode::Probing));
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            let client = restored_client(&addr).await;
+            let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+            let watched = Arc::clone(&events);
+            let watched_seen = Arc::clone(&seen);
+            let watcher = async move {
+                let end = tokio::time::Instant::now() + deadline;
+                while tokio::time::Instant::now() < end {
+                    if reached(&drain(&watched), &watched_seen, want) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                let _ = cancel_tx.send(());
+            };
+            let verification_live: VerificationLive = Arc::new(|| false);
+            let timelines = Arc::new(timeline::TimelineRegistry::new(Arc::clone(&events)));
+            tokio::join!(
+                run_authoritative_sync(
+                    client,
+                    Arc::clone(&events),
+                    Arc::new(Mutex::new(None)),
+                    Arc::new(indexall::Control::new(Path::new(""))),
+                    Arc::new(AtomicBool::new(false)),
+                    Arc::clone(&sync_mode),
+                    Arc::new(Mutex::new(None)),
+                    Arc::new(Mutex::new(None)),
+                    Arc::new(Mutex::new(Default::default())),
+                    timelines,
+                    Arc::new(AtomicBool::new(false)),
+                    verification_live,
+                    Arc::new(syncnotify::SyncNotify::default()),
+                    cancel_rx,
+                ),
+                watcher
+            );
+        });
+        let mode = *sync_mode.lock().unwrap();
+        (drain(&events), mode, seen)
+    }
+
+    #[test]
+    fn an_absent_capability_selects_classic_sync() {
+        let (events, mode, seen) =
+            run(Versions::Absent, false, Want::ClassicServed, Duration::from_secs(40));
+        assert_eq!(seen.versions_requests.load(Ordering::SeqCst), 1, "{events:?}");
+        assert!(seen.classic_syncs.load(Ordering::SeqCst) >= 1, "{events:?}");
+        assert_eq!(seen.sliding_syncs.load(Ordering::SeqCst), 0,
+                   "a server without the capability was asked for sliding sync: {events:?}");
+        assert_eq!(mode, SyncMode::ClassicSyncFallback, "{events:?}");
+    }
+
+    #[test]
+    fn an_advertised_capability_selects_modern_sync() {
+        let (events, mode, seen) =
+            run(Versions::Supported, false, Want::ModernSelected, Duration::from_secs(40));
+        assert_eq!(seen.versions_requests.load(Ordering::SeqCst), 1, "{events:?}");
+        assert_eq!(mode, SyncMode::SlidingSync, "{events:?}");
+        assert!(seen.sliding_syncs.load(Ordering::SeqCst) >= 1,
+                "the modern sync endpoint was never used: {events:?}");
+        assert_eq!(seen.classic_syncs.load(Ordering::SeqCst), 0,
+                   "a supported server also ran classic sync: {events:?}");
+    }
+
+    #[test]
+    fn an_unsupported_modern_endpoint_falls_back_to_classic_sync() {
+        let (events, mode, seen) = run(
+            Versions::Supported,
+            true,
+            Want::ClassicServedAfterModern,
+            Duration::from_secs(40),
+        );
+        assert!(seen.sliding_syncs.load(Ordering::SeqCst) >= 1,
+                "the modern endpoint was never tried: {events:?}");
+        assert!(seen.classic_syncs.load(Ordering::SeqCst) >= 1,
+                "classic sync never ran after the refusal: {events:?}");
+        assert_eq!(mode, SyncMode::ClassicSyncFallback, "{events:?}");
+        assert!(events.iter().any(|v| v["type"] == "room_list_mode"
+                                      && v["mode"] == "classic_fallback"
+                                      && v["reason"] == "unsupported"), "{events:?}");
+    }
+
+    #[test]
+    fn a_temporary_probe_failure_is_retried_until_the_capability_answers() {
+        let (events, mode, seen) = run(
+            Versions::TransientThenAbsent { transient: 2 },
+            false,
+            Want::ClassicServed,
+            Duration::from_secs(40),
+        );
+        assert!(seen.versions_requests.load(Ordering::SeqCst) >= 3,
+                "a 503 was not retried before the capability answer: {events:?}");
+        assert_eq!(mode, SyncMode::ClassicSyncFallback, "{events:?}");
+        assert!(seen.classic_syncs.load(Ordering::SeqCst) >= 1, "{events:?}");
+    }
+}
+
+#[cfg(test)]
 mod warm_room_expiry_tests {
     use super::modern_sync_auth_tests::{read_request, respond};
     use super::{run_modern_sync, warm_rooms, SyncMode};
@@ -22117,6 +22877,20 @@ mod utd_recovery_tests {
             signed.is_verified(),
             signed.is_cross_signed_by_owner(),
         ));
+        let signed_facts = super::recovery::session_row_facts(
+            false,
+            true,
+            signed.is_verified(),
+            signed.is_cross_signed_by_owner(),
+            signed.is_verified_with_cross_signing(),
+            true,
+        );
+        assert_eq!(signed_facts.verification, "unverified");
+        assert_eq!(signed_facts.cross_signing, "cross_signed");
+        assert_eq!(
+            signed_facts.policy_inclusion, "excluded",
+            "a signature under an identity this session has not verified is not strict-trust inclusion"
+        );
 
         add_own_device(&client, true).await;
         let sas_only = encryption
@@ -22130,6 +22904,20 @@ mod utd_recovery_tests {
             sas_only.is_verified(),
             sas_only.is_cross_signed_by_owner(),
         ));
+        let sas_facts = super::recovery::session_row_facts(
+            false,
+            true,
+            sas_only.is_verified(),
+            sas_only.is_cross_signed_by_owner(),
+            sas_only.is_verified_with_cross_signing(),
+            true,
+        );
+        assert_eq!(sas_facts.verification, "verified");
+        assert_eq!(sas_facts.cross_signing, "not_cross_signed");
+        assert_eq!(
+            sas_facts.policy_inclusion, "excluded",
+            "SAS-only verification must not imply strict cross-signing inclusion"
+        );
     }
 
     #[test]
@@ -22547,7 +23335,276 @@ mod ignore_preview_wiring_tests {
 }
 
 #[cfg(test)]
+mod utd_preview_relook_tests {
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+
+    use matrix_sdk::deserialized_responses::{
+        TimelineEvent, UnableToDecryptInfo, UnableToDecryptReason,
+    };
+    use matrix_sdk::linked_chunk::{ChunkIdentifier, LinkedChunkId, Position, Update};
+    use matrix_sdk::ruma::events::AnySyncTimelineEvent;
+    use matrix_sdk::ruma::serde::Raw;
+    use matrix_sdk::ruma::{
+        event_id, owned_device_id, room_id, OwnedEventId, OwnedRoomId, OwnedUserId,
+    };
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk_base::event_cache::store::EventCacheStore;
+    use matrix_sdk_base::latest_event::LatestEventValue;
+    use serde_json::json;
+
+    use super::{finish_preview_look, spawn_preview_looks};
+    use crate::previewbackfill::{
+        remembered, Backfill, Outcome, Remembered, RunGuard, UNDECRYPTABLE_RELOOK_MS,
+    };
+
+    async fn client_as(server: &MatrixMockServer, user: &str) -> matrix_sdk::Client {
+        let user: OwnedUserId = user.try_into().unwrap();
+        server
+            .client_builder()
+            .logged_in_with_token("token".into(), user, owned_device_id!("DEVICE"))
+            .build()
+            .await
+    }
+
+    fn raw(value: serde_json::Value) -> Raw<AnySyncTimelineEvent> {
+        Raw::from_json_string(value.to_string()).unwrap()
+    }
+
+    fn message(ts: u64, id: &str) -> TimelineEvent {
+        TimelineEvent::from_plaintext(raw(json!({
+            "type": "m.room.message", "event_id": id, "sender": "@a:localhost",
+            "origin_server_ts": ts,
+            "content": { "msgtype": "m.text", "body": "older and readable" }
+        })))
+    }
+
+    fn utd(ts: u64, id: &str) -> TimelineEvent {
+        TimelineEvent::from_utd(
+            raw(json!({
+                "type": "m.room.encrypted", "event_id": id, "sender": "@a:localhost",
+                "origin_server_ts": ts,
+                "content": {
+                    "algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "x",
+                    "sender_key": "k", "device_id": "D", "session_id": "s"
+                }
+            })),
+            UnableToDecryptInfo {
+                session_id: Some("s".into()),
+                reason: UnableToDecryptReason::MissingMegolmSession { withheld_code: None },
+            },
+        )
+    }
+
+    async fn cache_events(client: &matrix_sdk::Client, room: &OwnedRoomId, items: Vec<TimelineEvent>) {
+        client.event_cache().subscribe().unwrap();
+        client
+            .event_cache_store()
+            .lock()
+            .await
+            .unwrap()
+            .as_clean()
+            .expect("a memory event cache lock")
+            .handle_linked_chunk_updates(
+                LinkedChunkId::Room(room),
+                vec![
+                    Update::NewItemsChunk {
+                        previous: None,
+                        new: ChunkIdentifier::new(0),
+                        next: None,
+                    },
+                    Update::PushItems {
+                        at: Position::new(ChunkIdentifier::new(0), 0),
+                        items,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+    }
+
+    fn drain(events: &Arc<Mutex<VecDeque<String>>>) -> Vec<serde_json::Value> {
+        events
+            .lock()
+            .unwrap()
+            .drain(..)
+            .map(|raw| serde_json::from_str(&raw).unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn the_sdk_latest_event_is_none_for_a_lone_undecryptable_message() {
+        let server = MatrixMockServer::new().await;
+        let client = client_as(&server, "@utd-alone:localhost").await;
+        let id: OwnedRoomId = room_id!("!utd-alone:localhost").to_owned();
+        cache_events(&client, &id, vec![utd(200, "$utd-alone:localhost")]).await;
+        let room = server.sync_joined_room(&client, &id).await;
+
+        let mut events = client
+            .latest_events()
+            .await
+            .listen_and_subscribe_to_room(&id)
+            .await
+            .unwrap()
+            .expect("the joined room is registered");
+        for _ in 0..100 {
+            if matches!(room.latest_event(), LatestEventValue::Remote(_)) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            matches!(events.next_now().await, LatestEventValue::None),
+            "a newest encrypted event is not an SDK latest event"
+        );
+        assert!(matches!(room.latest_event(), LatestEventValue::None));
+
+        let (cache, _drop_handles) = room.event_cache().await.unwrap();
+        let stored = cache
+            .find_event(event_id!("$utd-alone:localhost"))
+            .await
+            .unwrap()
+            .expect("the newest event is in the cache");
+        assert!(stored.kind.is_utd(), "no session key, so it stays undecryptable");
+        assert_eq!(
+            stored.raw().get_field::<String>("type").unwrap().as_deref(),
+            Some("m.room.encrypted")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_utd_newest_message_beside_an_older_preview_is_relooked_once_due() {
+        let server = MatrixMockServer::new().await;
+        let client = client_as(&server, "@utd-older:localhost").await;
+        let id: OwnedRoomId = room_id!("!utd-older:localhost").to_owned();
+        cache_events(
+            &client,
+            &id,
+            vec![message(100, "$older:localhost"), utd(200, "$utd-older:localhost")],
+        )
+        .await;
+        let room = server.sync_joined_room(&client, &id).await;
+
+        let mut events = client
+            .latest_events()
+            .await
+            .listen_and_subscribe_to_room(&id)
+            .await
+            .unwrap()
+            .expect("the joined room is registered");
+        for _ in 0..100 {
+            if matches!(room.latest_event(), LatestEventValue::Remote(_)) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        let latest = events.next_now().await;
+        assert!(
+            matches!(&latest, LatestEventValue::Remote(event)
+                if event.event_id() == Some(event_id!("$older:localhost").to_owned())),
+            "the SDK skips the encrypted newest event: {latest:?}"
+        );
+        assert!(
+            matches!(room.latest_event(), LatestEventValue::Remote(event)
+                if event.event_id() == Some(event_id!("$older:localhost").to_owned())),
+            "the room payload sees the older event as its latest: {:?}",
+            room.latest_event()
+        );
+
+        let run = RunGuard::new(client.user_id().unwrap().to_owned());
+        let utd_id: OwnedEventId = "$utd-older:localhost".try_into().unwrap();
+        run.remember(&id, Remembered::Undecryptable(200, Some(utd_id.clone())));
+        let mut backfill = Backfill::default();
+        assert_eq!(backfill.pick([id.clone()], 0, 0), vec![id.clone()]);
+        backfill.finish(&id, &Outcome::Undecryptable(200, Some(utd_id)), 0);
+
+        let mut tasks = tokio::task::JoinSet::new();
+        let mut forced = Vec::new();
+        backfill.set_now_ms(UNDECRYPTABLE_RELOOK_MS - 1);
+        spawn_preview_looks(&client, Some(&run), &mut backfill, &mut tasks, &mut forced, true);
+        assert!(tasks.is_empty(), "not before the relook interval");
+        backfill.set_now_ms(UNDECRYPTABLE_RELOOK_MS);
+        spawn_preview_looks(&client, Some(&run), &mut backfill, &mut tasks, &mut forced, true);
+        assert_eq!(
+            tasks.len(),
+            1,
+            "the due relook is selected even though the SDK latest is the older message"
+        );
+        tasks.abort_all();
+        drop(run);
+    }
+
+    #[tokio::test]
+    async fn an_undecryptable_preview_relooks_once_due_and_settles_only_after_decryption() {
+        let server = MatrixMockServer::new().await;
+        let client = client_as(&server, "@utd-relook:localhost").await;
+        let id: OwnedRoomId = room_id!("!utd-relook:localhost").to_owned();
+        let room = server.sync_joined_room(&client, &id).await;
+        assert!(matches!(room.latest_event(), LatestEventValue::None));
+
+        let own: OwnedUserId = client.user_id().unwrap().to_owned();
+        let run = RunGuard::new(own.clone());
+        let utd_id: OwnedEventId = "$utd-relook:localhost".try_into().unwrap();
+        let mut backfill = Backfill::default();
+        let first = Arc::new(Mutex::new(VecDeque::new()));
+        assert_eq!(backfill.pick([id.clone()], 0, 0), vec![id.clone()]);
+        let generation = backfill.generation();
+        finish_preview_look(
+            &first,
+            Some(&run),
+            &mut backfill,
+            (id.clone(), generation, Outcome::Undecryptable(50, Some(utd_id.clone()))),
+        );
+        let sent = drain(&first);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["undecryptable"], true);
+        assert_eq!(sent[0]["preview"], "", "no plaintext crosses before a key arrives");
+        assert_eq!(
+            remembered(&own, &id),
+            Some(Remembered::Undecryptable(50, Some(utd_id)))
+        );
+
+        let mut tasks = tokio::task::JoinSet::new();
+        let mut forced = Vec::new();
+        backfill.set_now_ms(UNDECRYPTABLE_RELOOK_MS - 1);
+        spawn_preview_looks(&client, Some(&run), &mut backfill, &mut tasks, &mut forced, true);
+        assert!(tasks.is_empty(), "not before the interval");
+        backfill.set_now_ms(UNDECRYPTABLE_RELOOK_MS);
+        spawn_preview_looks(&client, Some(&run), &mut backfill, &mut tasks, &mut forced, true);
+        assert_eq!(tasks.len(), 1, "one due relook");
+        spawn_preview_looks(&client, Some(&run), &mut backfill, &mut tasks, &mut forced, true);
+        assert_eq!(tasks.len(), 1, "a duplicate tick starts no second look");
+        tasks.abort_all();
+        backfill.clear_in_flight();
+
+        let second = Arc::new(Mutex::new(VecDeque::new()));
+        let generation = backfill.generation();
+        finish_preview_look(
+            &second,
+            Some(&run),
+            &mut backfill,
+            (id.clone(), generation, Outcome::Found("now readable".into(), 50, None)),
+        );
+        let sent = drain(&second);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["preview"], "now readable");
+        assert_eq!(sent[0]["undecryptable"], false);
+        assert!(backfill.is_done(&id), "a decrypted retry retires the room");
+
+        let mut later = tokio::task::JoinSet::new();
+        backfill.set_now_ms(UNDECRYPTABLE_RELOOK_MS * 2);
+        spawn_preview_looks(&client, Some(&run), &mut backfill, &mut later, &mut forced, true);
+        assert!(later.is_empty(), "a retired room is not looked at again");
+        later.abort_all();
+        drop(run);
+    }
+}
+
+#[cfg(test)]
 mod forged_edit_tests;
+
+#[cfg(test)]
+mod send_queue_characterization_tests;
 
 #[cfg(test)]
 mod event_cache_burst_tests;
