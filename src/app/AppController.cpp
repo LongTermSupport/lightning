@@ -4403,19 +4403,19 @@ void AppController::enableCallMediaEngine()
                 });
         connect(engine, &GstCallMediaBackend::cameraSelectionApplied, this,
                 [this, cameraSwitch](const QString &, quint64 serial) {
-                    cameraSwitch->legacyPending = false;
-                    if (m_callDevices)
-                        m_callDevices->noteCameraSwitchApplied(
+                    if (m_callDevices
+                        && m_callDevices->noteCameraSwitchApplied(
                             serial, cameraSwitch->value,
-                            m_callDevices->activeCameraId());
+                            m_callDevices->activeCameraId()))
+                        cameraSwitch->legacyPending = false;
                 });
         connect(engine, &GstCallMediaBackend::cameraSelectionFailed, this,
                 [this, cameraSwitch](const QString &, quint64 serial,
                                      const QString &category) {
-                    cameraSwitch->legacyPending = false;
-                    if (m_callDevices)
-                        m_callDevices->noteCameraSwitchFailed(
-                            serial, cameraSwitch->value, category);
+                    if (m_callDevices
+                        && m_callDevices->noteCameraSwitchFailed(
+                            serial, cameraSwitch->value, category))
+                        cameraSwitch->legacyPending = false;
                 });
         connect(m_calls.get(), &CallController::stateChanged, this,
                 [this, cameraSwitch] {
