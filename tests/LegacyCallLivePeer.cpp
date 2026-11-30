@@ -865,6 +865,7 @@ int runSelfTest(const QString &requested)
         timer.start();
         ScenarioOutcome outcome;
         QString preserved;
+        QTemporaryDir directory;
         if (name == QLatin1String("missing-env")) {
             ScenarioConfig unused;
             QString reason;
@@ -874,7 +875,6 @@ int runSelfTest(const QString &requested)
             outcome.error = reason;
             outcome.elapsedMs = timer.elapsed();
         } else {
-            QTemporaryDir directory;
             if (!directory.isValid()) {
                 std::fprintf(stderr, "FAIL %s: no temporary directory\n",
                              qUtf8Printable(name));
