@@ -252,6 +252,7 @@ public:
                  const QString &threadRootId,
                  const QString &pollStartEventId) override;
     quint64 endPollInBackground(const QString &roomId,
+                                const QString &threadRootId,
                                 const QString &pollStartEventId,
                                 const QString &transactionId) override;
     QVariantMap pollVoters(const QString &roomId,

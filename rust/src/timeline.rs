@@ -1807,6 +1807,7 @@ impl TimelineRegistry {
         runtime: &tokio::runtime::Runtime,
         client: Client,
         room_id: String,
+        thread_root_id: String,
         poll_start_event_id: String,
         transaction_id: String,
         op_id: u64,
@@ -1824,9 +1825,10 @@ impl TimelineRegistry {
         let content = AnyMessageLikeEventContent::UnstablePollEnd(
             UnstablePollEndEventContent::new("The poll has ended.", poll_start),
         );
-        let lane = send_lane_key(&room_id, "");
+        let lane = send_lane_key(&room_id, &thread_root_id);
         let events = Arc::clone(&self.events);
         let room_id = room_id.clone();
+        let thread_root_id = thread_root_id.clone();
         let poll_id = poll_start_event_id.clone();
         let txn = transaction_id;
         self.spawn_ordered(runtime, lane, async move {
@@ -1841,6 +1843,7 @@ impl TimelineRegistry {
                     "type": "poll_end_background_result",
                     "op_id": op_id,
                     "room_id": room_id,
+                    "thread_root_id": thread_root_id,
                     "event_id": poll_id,
                     "ok": ok,
                 }),

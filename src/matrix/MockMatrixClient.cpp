@@ -2848,6 +2848,7 @@ void MockMatrixClient::endPoll(const QString &roomId,
 }
 
 quint64 MockMatrixClient::endPollInBackground(const QString &roomId,
+                                              const QString &threadRootId,
                                               const QString &pollStartEventId,
                                               const QString &transactionId)
 {
@@ -2856,6 +2857,7 @@ quint64 MockMatrixClient::endPollInBackground(const QString &roomId,
     const quint64 op = ++m_mediaOpCounter;
     m_lastPollEndOp = op;
     m_lastPollEndTxn = transactionId;
+    m_lastPollEndThread = threadRootId;
     ++m_pollBackgroundEnds;
     if (m_deferPollEndInBackground) {
         m_pendingPollEnds.append({op, roomId, pollStartEventId, true});

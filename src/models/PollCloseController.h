@@ -26,13 +26,14 @@ public:
 
     int revision() const { return m_revision; }
 
-    Q_INVOKABLE void schedule(const QString &roomId, const QString &eventId,
-                              qint64 closeAtMs);
+    Q_INVOKABLE void schedule(const QString &roomId, const QString &threadRootId,
+                              const QString &eventId, qint64 closeAtMs);
     Q_INVOKABLE void remove(const QString &roomId, const QString &eventId);
     // Resolved to the local echo whose question matches, after the send queue
     // accepts the poll. Memory only; nothing is persisted without an event id.
-    Q_INVOKABLE void schedulePending(const QString &roomId, const QString &question,
-                                     qint64 closeAtMs);
+    Q_INVOKABLE void schedulePending(const QString &roomId,
+                                     const QString &threadRootId,
+                                     const QString &question, qint64 closeAtMs);
     Q_INVOKABLE qint64 closeAt(const QString &roomId, const QString &eventId) const;
     Q_INVOKABLE QVariantList entries() const;
 
@@ -45,6 +46,7 @@ Q_SIGNALS:
 private:
     struct Entry {
         QString roomId;
+        QString threadRootId;
         QString eventId;
         qint64 closeAtMs = 0;
         QString dispatchId;
@@ -63,13 +65,18 @@ private:
     QList<Entry> m_entries;
     struct Pending {
         QString roomId;
+        QString threadRootId;
         QString question;
         qint64 closeAtMs = 0;
         QString userId;
+        QString transactionId;
+        bool sawEcho = false;
     };
     QList<Pending> m_pending;
-    QHash<quint64, QString> m_dispatchOps;
+    struct Dispatch { QString key; quint64 generation = 0; };
+    QHash<quint64, Dispatch> m_dispatchOps;
     QTimer *m_timer = nullptr;
     qint64 m_nowForTest = 0;
     int m_revision = 0;
+    quint64 m_generation = 0;
 };

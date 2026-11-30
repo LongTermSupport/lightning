@@ -3735,6 +3735,7 @@ void RustSdkMatrixClient::endPoll(const QString &roomId,
 }
 
 quint64 RustSdkMatrixClient::endPollInBackground(const QString &roomId,
+                                                 const QString &threadRootId,
                                                  const QString &pollStartEventId,
                                                  const QString &transactionId)
 {
@@ -3743,11 +3744,12 @@ quint64 RustSdkMatrixClient::endPollInBackground(const QString &roomId,
         return 0;
     const quint64 op = nextOpId();
     const QByteArray roomBytes = roomId.toUtf8();
+    const QByteArray threadBytes = threadRootId.toUtf8();
     const QByteArray eventBytes = pollStartEventId.toUtf8();
     const QByteArray txnBytes = transactionId.toUtf8();
     const QString result = takeRustString(mx_rust_poll_end_in_background(
-        m_rustHandle, roomBytes.constData(), eventBytes.constData(),
-        txnBytes.constData(), op));
+        m_rustHandle, roomBytes.constData(), threadBytes.constData(),
+        eventBytes.constData(), txnBytes.constData(), op));
     if (!result.isEmpty()) {
         qCWarning(lcRust) << "background poll end rejected";
         return 0;

@@ -74,6 +74,7 @@ Dialog {
         sendFailed = false
         pendingCloseAtMs = 0
         pendingQuestion = ""
+        pendingThreadRoot = ""
     }
     function answerTexts() {
         var texts = []
@@ -182,6 +183,7 @@ Dialog {
     property bool sendFailed: false
     property real pendingCloseAtMs: 0
     property string pendingQuestion: ""
+    property string pendingThreadRoot: ""
     function submit() {
         if (!formValid || sending) return
         if (dateMode) {
@@ -205,6 +207,7 @@ Dialog {
         if (!sendFailed) {
             pendingCloseAtMs = closeSwitch.checked ? closeMs() : 0
             pendingQuestion = submittedQuestion()
+            pendingThreadRoot = root.target.rootEventId || ""
         }
     }
     Connections {
@@ -216,6 +219,7 @@ Dialog {
                 if (root.pendingCloseAtMs > 0 && root.target
                         && root.target.roomId)
                     app.pollClose.schedulePending(root.target.roomId,
+                                                  root.pendingThreadRoot,
                                                   root.pendingQuestion,
                                                   root.pendingCloseAtMs)
                 root.close()

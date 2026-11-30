@@ -6196,6 +6196,7 @@ pub unsafe extern "C" fn mx_rust_timeline_poll_end(
 pub unsafe extern "C" fn mx_rust_poll_end_in_background(
     ptr: *mut c_void,
     room_id: *const c_char,
+    thread_root_id: *const c_char,
     poll_start_event_id: *const c_char,
     transaction_id: *const c_char,
     op_id: u64,
@@ -6203,6 +6204,7 @@ pub unsafe extern "C" fn mx_rust_poll_end_in_background(
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
         let room_id = unsafe { cstr_arg(room_id) }?;
+        let thread_root = unsafe { thread_root_arg(thread_root_id) }?;
         let poll_start = unsafe { cstr_arg(poll_start_event_id) }?;
         let transaction_id = unsafe { cstr_arg(transaction_id) }?;
         let Some(client) = bridge.client.lock().ok().and_then(|g| g.clone()) else {
@@ -6211,8 +6213,8 @@ pub unsafe extern "C" fn mx_rust_poll_end_in_background(
         bridge
             .timelines
             .end_poll_in_background(
-                &bridge.runtime, client, room_id, poll_start,
-                transaction_id, op_id,
+                &bridge.runtime, client, room_id, thread_root,
+                poll_start, transaction_id, op_id,
             )
             .map(|_| String::new())
     })

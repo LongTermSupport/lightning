@@ -352,8 +352,10 @@ public:
     QString lastPollEndTransactionForTest() const { return m_lastPollEndTxn; }
     quint64 lastPollEndOpForTest() const { return m_lastPollEndOp; }
     quint64 endPollInBackground(const QString &roomId,
+                                const QString &threadRootId,
                                 const QString &pollStartEventId,
                                 const QString &transactionId) override;
+    QString lastPollEndThreadForTest() const { return m_lastPollEndThread; }
     void finishPollEndInBackgroundForTest(quint64 opId, bool ok);
     void endPoll(const QString &roomId, const QString &threadRootId,
                  const QString &pollStartEventId) override;
@@ -421,6 +423,7 @@ private:
     bool m_backgroundPollEndFails = false;
     bool m_deferPollEndInBackground = false;
     QString m_lastPollEndTxn;
+    QString m_lastPollEndThread;
     quint64 m_lastPollEndOp = 0;
     struct PendingPollEnd {
         quint64 opId = 0;

@@ -364,10 +364,12 @@ public:
     // is answered by pollEndBackgroundFinished; the transaction id makes a
     // retry of the same dispatch idempotent.
     virtual quint64 endPollInBackground(const QString &roomId,
+                                        const QString &threadRootId,
                                         const QString &pollStartEventId,
                                         const QString &transactionId)
     {
         Q_UNUSED(roomId);
+        Q_UNUSED(threadRootId);
         Q_UNUSED(pollStartEventId);
         Q_UNUSED(transactionId);
         return 0;

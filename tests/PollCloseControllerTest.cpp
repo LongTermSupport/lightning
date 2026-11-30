@@ -92,7 +92,7 @@ private Q_SLOTS:
     void aDuePollIsEndedExactlyOnceAndRemoved()
     {
         setup();
-        m_close->schedule(kRoom, kEvent, m_now - 1);
+        m_close->schedule(kRoom, QString(), kEvent, m_now - 1);
         m_close->checkNowForTest();
         settle();
         QCOMPARE(m_client->pollEndsForTest(), 1);
@@ -106,7 +106,7 @@ private Q_SLOTS:
     {
         setup();
         m_client->resetTimelineForTest(kRoom, {pollEvent(true)}, 0);
-        m_close->schedule(kRoom, kEvent, m_now - 1);
+        m_close->schedule(kRoom, QString(), kEvent, m_now - 1);
         m_close->checkNowForTest();
         QCOMPARE(m_client->pollEndsForTest(), 0);
         QVERIFY(m_close->entries().isEmpty());
@@ -116,13 +116,13 @@ private Q_SLOTS:
     void aRedactedPollOrALeftRoomRemovesTheEntry()
     {
         setup();
-        m_close->schedule(kRoom, kEvent, m_now + 1000);
+        m_close->schedule(kRoom, QString(), kEvent, m_now + 1000);
         m_client->resetTimelineForTest(kRoom, {pollEvent(false, true)}, 0);
         m_client->appendEventForTest(kRoom, pollEvent(false, true));
         QVERIFY(m_close->entries().isEmpty());
 
         m_client->appendEventForTest(kRoom, pollEvent());
-        m_close->schedule(kRoom, kEvent, m_now + 1000);
+        m_close->schedule(kRoom, QString(), kEvent, m_now + 1000);
         m_client->setRoomMembershipForTest(kRoom, RoomInfo::Left);
         QVERIFY(m_close->entries().isEmpty());
         QCOMPARE(m_client->pollEndsForTest(), 0);
@@ -133,12 +133,16 @@ private Q_SLOTS:
     {
         setup();
         m_client->setCurrentUserIdForTest(kUser);
-        m_close->schedulePending(kRoom, QStringLiteral("When?"), m_now + 1000);
+        m_close->schedulePending(kRoom, QString(), QStringLiteral("When?"), m_now + 1000);
         TimelineEvent echo = pollEvent();
         echo.eventId.clear();
+        echo.status = TimelineEvent::Sending;
+        echo.transactionId = QStringLiteral("t1");
         m_client->resetTimelineForTest(kRoom, {}, 0);
         m_client->appendEventPreservingIdForTest(kRoom, echo);
-        m_client->changeEventAtForTest(kRoom, 0, pollEvent());
+        TimelineEvent changed = pollEvent();
+        changed.transactionId = QStringLiteral("t1");
+        m_client->changeEventAtForTest(kRoom, 0, changed);
         QCOMPARE(m_close->entries().size(), 1);
         QCOMPARE(m_close->closeAt(kRoom, kEvent), m_now + 1000);
         QVERIFY(!m_settings->pollCloseSchedule(kUser).isEmpty());
@@ -148,7 +152,7 @@ private Q_SLOTS:
     void aScheduleSurvivesRestartWithAnEmptyRoomMirror()
     {
         setup();
-        m_close->schedule(kRoom, kEvent, m_now + 1000);
+        m_close->schedule(kRoom, QString(), kEvent, m_now + 1000);
         m_client->resetTimelineForTest(kRoom, {}, 0);
         m_client->setRoomMembershipForTest(kRoom, RoomInfo::Joined);
         QCOMPARE(m_close->entries().size(), 1);
@@ -165,7 +169,7 @@ private Q_SLOTS:
     void aDuePollEndsInTheBackgroundWhenTheMirrorIsEmpty()
     {
         setup();
-        m_close->schedule(kRoom, kEvent, m_now - 1);
+        m_close->schedule(kRoom, QString(), kEvent, m_now - 1);
         m_client->resetTimelineForTest(kRoom, {}, 0);
         m_close->checkNowForTest();
         settle();
@@ -178,7 +182,7 @@ private Q_SLOTS:
     void anObservedEndRemovesTheEntryWithoutSending()
     {
         setup();
-        m_close->schedule(kRoom, kEvent, m_now + 1000);
+        m_close->schedule(kRoom, QString(), kEvent, m_now + 1000);
         m_client->appendEventForTest(kRoom, pollEvent(true));
         QVERIFY(m_close->entries().isEmpty());
         QCOMPARE(m_client->pollEndsForTest(), 0);
@@ -189,20 +193,26 @@ private Q_SLOTS:
     {
         setup();
         m_client->setCurrentUserIdForTest(kUser);
-        m_close->schedulePending(kRoom, QStringLiteral("When?"), m_now + 1000);
-        m_close->schedulePending(kRoom, QStringLiteral("When?"), m_now + 2000);
+        m_close->schedulePending(kRoom, QString(), QStringLiteral("When?"), m_now + 1000);
+        m_close->schedulePending(kRoom, QString(), QStringLiteral("When?"), m_now + 2000);
         m_client->resetTimelineForTest(kRoom, {}, 0);
         TimelineEvent echo = pollEvent();
         echo.eventId.clear();
+        echo.status = TimelineEvent::Sending;
+        echo.transactionId = QStringLiteral("t1");
         m_client->appendEventPreservingIdForTest(kRoom, echo);
         TimelineEvent first = pollEvent();
         first.eventId = QStringLiteral("$first:test.local");
+        first.transactionId = QStringLiteral("t1");
         m_client->changeEventAtForTest(kRoom, 0, first);
         TimelineEvent echo2 = pollEvent();
         echo2.eventId.clear();
+        echo2.status = TimelineEvent::Sending;
+        echo2.transactionId = QStringLiteral("t2");
         m_client->appendEventPreservingIdForTest(kRoom, echo2);
         TimelineEvent second = pollEvent();
         second.eventId = QStringLiteral("$second:test.local");
+        second.transactionId = QStringLiteral("t2");
         m_client->changeEventAtForTest(kRoom, 1, second);
         QCOMPARE(m_close->closeAt(kRoom, first.eventId), m_now + 1000);
         QCOMPARE(m_close->closeAt(kRoom, second.eventId), m_now + 2000);
@@ -213,7 +223,7 @@ private Q_SLOTS:
     {
         setup();
         m_client->setCurrentUserIdForTest(kUser);
-        m_close->schedulePending(kRoom, QStringLiteral("When?"), m_now + 1000);
+        m_close->schedulePending(kRoom, QString(), QStringLiteral("When?"), m_now + 1000);
         const QString bob = QStringLiteral("@bob:test.local");
         m_client->setCurrentUserIdForTest(bob);
         m_close->setActiveUser(bob);
@@ -221,10 +231,13 @@ private Q_SLOTS:
         TimelineEvent echo = pollEvent();
         echo.eventId.clear();
         echo.sender = bob;
+        echo.status = TimelineEvent::Sending;
+        echo.transactionId = QStringLiteral("tb");
         m_client->resetTimelineForTest(kRoom, {}, 0);
         m_client->appendEventPreservingIdForTest(kRoom, echo);
         TimelineEvent done = pollEvent();
         done.sender = bob;
+        done.transactionId = QStringLiteral("tb");
         m_client->changeEventAtForTest(kRoom, 0, done);
         QVERIFY(m_close->entries().isEmpty());
         teardown();
@@ -233,7 +246,7 @@ private Q_SLOTS:
     void aRefusedBackgroundEndKeepsTheEntryAndRetries()
     {
         setup();
-        m_close->schedule(kRoom, kEvent, m_now - 1);
+        m_close->schedule(kRoom, QString(), kEvent, m_now - 1);
         m_client->setEndPollInBackgroundResultForTest(false);
         m_close->checkNowForTest();
         QCOMPARE(m_client->pollBackgroundEndsForTest(), 0);
@@ -251,12 +264,16 @@ private Q_SLOTS:
     {
         setup();
         m_client->setCurrentUserIdForTest(kUser);
-        m_close->schedulePending(kRoom, QStringLiteral("When?"), m_now - 1);
+        m_close->schedulePending(kRoom, QString(), QStringLiteral("When?"), m_now - 1);
         TimelineEvent echo = pollEvent();
         echo.eventId.clear();
+        echo.status = TimelineEvent::Sending;
+        echo.transactionId = QStringLiteral("td");
         m_client->resetTimelineForTest(kRoom, {}, 0);
         m_client->appendEventPreservingIdForTest(kRoom, echo);
-        m_client->changeEventAtForTest(kRoom, 0, pollEvent());
+        TimelineEvent changed = pollEvent();
+        changed.transactionId = QStringLiteral("td");
+        m_client->changeEventAtForTest(kRoom, 0, changed);
         QCOMPARE(m_close->entries().size(), 1);
         m_close->checkNowForTest();
         settle();
@@ -268,10 +285,88 @@ private Q_SLOTS:
         teardown();
     }
 
+    void aPreviouslySentIdenticalPollDoesNotTakeThePendingClose()
+    {
+        setup();
+        m_client->setCurrentUserIdForTest(kUser);
+        m_close->schedulePending(kRoom, QString(), QStringLiteral("When?"),
+                                 m_now + 1000);
+        TimelineEvent old = pollEvent();
+        old.eventId = QStringLiteral("$old:test.local");
+        old.status = TimelineEvent::Sent;
+        old.transactionId = QStringLiteral("old");
+        m_client->resetTimelineForTest(kRoom, {}, 0);
+        m_client->appendEventForTest(kRoom, old);
+        QCOMPARE(m_close->closeAt(kRoom, old.eventId), qint64(0));
+        TimelineEvent echo = pollEvent();
+        echo.eventId.clear();
+        echo.status = TimelineEvent::Sending;
+        echo.transactionId = QStringLiteral("new");
+        m_client->appendEventPreservingIdForTest(kRoom, echo);
+        TimelineEvent fresh = pollEvent();
+        fresh.eventId = QStringLiteral("$new:test.local");
+        fresh.transactionId = QStringLiteral("new");
+        m_client->changeEventAtForTest(kRoom, 1, fresh);
+        QCOMPARE(m_close->closeAt(kRoom, fresh.eventId), m_now + 1000);
+        QCOMPARE(m_close->closeAt(kRoom, old.eventId), qint64(0));
+        teardown();
+    }
+
+    void aStaleCompletionCannotRemoveANewDispatch()
+    {
+        setup();
+        m_close->schedule(kRoom, QString(), kEvent, m_now - 1);
+        m_client->deferPollEndInBackgroundForTest(true);
+        m_close->checkNowForTest();
+        const quint64 staleOp = m_client->lastPollEndOpForTest();
+        QVERIFY(staleOp != 0);
+        const QString bob = QStringLiteral("@bob:test.local");
+        m_close->setActiveUser(bob);
+        m_client->setCurrentUserIdForTest(kUser);
+        m_close->setActiveUser(kUser);
+        QCOMPARE(m_close->entries().size(), 1);
+        m_client->deferPollEndInBackgroundForTest(true);
+        m_close->checkNowForTest();
+        const quint64 freshOp = m_client->lastPollEndOpForTest();
+        QVERIFY(freshOp != 0 && freshOp != staleOp);
+        m_client->finishPollEndInBackgroundForTest(staleOp, true);
+        settle();
+        QCOMPARE(m_close->entries().size(), 1);
+        m_client->finishPollEndInBackgroundForTest(freshOp, true);
+        settle();
+        QVERIFY(m_close->entries().isEmpty());
+        teardown();
+    }
+
+    void aThreadedCloseKeepsItsRootAndRetryIdentity()
+    {
+        setup();
+        const QString root = QStringLiteral("$thread:test.local");
+        m_close->schedule(kRoom, root, kEvent, m_now - 1);
+        m_client->deferPollEndInBackgroundForTest(true);
+        m_close->checkNowForTest();
+        const QString dispatch = m_client->lastPollEndTransactionForTest();
+        QCOMPARE(m_client->lastPollEndThreadForTest(), root);
+        const quint64 op = m_client->lastPollEndOpForTest();
+        m_client->finishPollEndInBackgroundForTest(op, false);
+        settle();
+        QCOMPARE(m_close->entries().size(), 1);
+        m_close->setActiveUser(QStringLiteral("@reload:test.local"));
+        m_close->setActiveUser(kUser);
+        QCOMPARE(m_close->entries().size(), 1);
+        m_client->deferPollEndInBackgroundForTest(false);
+        m_close->checkNowForTest();
+        settle();
+        QCOMPARE(m_client->lastPollEndTransactionForTest(), dispatch);
+        QCOMPARE(m_client->lastPollEndThreadForTest(), root);
+        QVERIFY(m_close->entries().isEmpty());
+        teardown();
+    }
+
     void aDeferredFailureKeepsTheDispatchAndRetriesWithIt()
     {
         setup();
-        m_close->schedule(kRoom, kEvent, m_now - 1);
+        m_close->schedule(kRoom, QString(), kEvent, m_now - 1);
         m_client->deferPollEndInBackgroundForTest(true);
         m_close->checkNowForTest();
         const quint64 op = m_client->lastPollEndOpForTest();
@@ -292,7 +387,7 @@ private Q_SLOTS:
     void aRestartKeepsTheDispatchIdentityForRetry()
     {
         setup();
-        m_close->schedule(kRoom, kEvent, m_now - 1);
+        m_close->schedule(kRoom, QString(), kEvent, m_now - 1);
         m_client->deferPollEndInBackgroundForTest(true);
         m_close->checkNowForTest();
         const QString dispatch = m_client->lastPollEndTransactionForTest();
@@ -315,7 +410,7 @@ private Q_SLOTS:
     void aRestartRearmsThePersistedSchedule()
     {
         setup();
-        m_close->schedule(kRoom, kEvent, m_now - 1);
+        m_close->schedule(kRoom, QString(), kEvent, m_now - 1);
         m_close.reset();
         m_close = std::make_unique<PollCloseController>();
         m_close->setClient(m_client.get());
@@ -332,7 +427,7 @@ private Q_SLOTS:
     void accountRemovalDeletesTheScheduleKey()
     {
         setup();
-        m_close->schedule(kRoom, kEvent, m_now + 1000);
+        m_close->schedule(kRoom, QString(), kEvent, m_now + 1000);
         QVERIFY(!m_settings->pollCloseSchedule(kUser).isEmpty());
         QVERIFY(m_settings->clearSessionForAccount(kUser));
         QVERIFY(m_settings->pollCloseSchedule(kUser).isEmpty());
