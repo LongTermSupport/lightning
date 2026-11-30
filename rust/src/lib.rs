@@ -3653,7 +3653,6 @@ fn classify_verification_error(err: &matrix_sdk::Error) -> VerificationFailureCa
 fn classify_verification_http_error(
     http: &matrix_sdk::HttpError,
 ) -> VerificationFailureCategory {
-    use matrix_sdk::ruma::api::error::FromHttpResponseError;
     use matrix_sdk::HttpError;
 
     if let Some(api) = http.as_client_api_error() {
@@ -3670,14 +3669,8 @@ fn classify_verification_http_error(
         }
         HttpError::Reqwest(_) => VerificationFailureCategory::Network,
         HttpError::Cached(inner) => classify_verification_http_error(inner),
-        HttpError::Api(api) => match &**api {
-            FromHttpResponseError::Http(status)
-                if matches!(status.as_u16(), 404 | 405) =>
-            {
-                VerificationFailureCategory::Unsupported
-            }
-            _ => VerificationFailureCategory::Unknown,
-        },
+        // Non-client-API HTTP/API failures are not transport failures.
+        HttpError::Api(_) => VerificationFailureCategory::Unknown,
         _ => VerificationFailureCategory::Unknown,
     }
 }
@@ -23255,15 +23248,6 @@ mod verification_failure_categories {
         )))
     }
 
-    fn http_status_error(status: u16) -> matrix_sdk::Error {
-        use matrix_sdk::ruma::api::error::FromHttpResponseError;
-        matrix_sdk::Error::Http(Box::new(matrix_sdk::HttpError::from(
-            FromHttpResponseError::Http(
-                matrix_sdk::reqwest::StatusCode::from_u16(status).expect("status"),
-            ),
-        )))
-    }
-
     fn into_http_error() -> matrix_sdk::Error {
         use matrix_sdk::ruma::api::error::IntoHttpError;
         matrix_sdk::Error::Http(Box::new(matrix_sdk::HttpError::IntoHttp(
@@ -23284,8 +23268,6 @@ mod verification_failure_categories {
                 client_api_error(403, ErrorKind::Forbidden),
                 VerificationFailureCategory::Unknown,
             ),
-            (http_status_error(405), VerificationFailureCategory::Unsupported),
-            (http_status_error(500), VerificationFailureCategory::Unknown),
             (into_http_error(), VerificationFailureCategory::Unknown),
             (
                 secret_error("SECRET_SENTINEL"),
