@@ -3957,13 +3957,21 @@ impl MediaKeyAdmissionTable {
         let bound_lanes = current.clone();
         self.members.insert(room_id.to_owned(), current);
         if authoritative {
-            // A queued key from a member the authoritative snapshot removed is
-            // material for that member only and must not survive the departure.
+            // Only a member this table had already bound and the snapshot
+            // removed loses its queued keys; a sender never bound yet may be a
+            // key that simply predates its membership in the same store read.
             self.quarantine.retain(|key| {
-                key.room_id != room_id
-                    || bound_lanes
-                        .get(&(key.sender.clone(), key.device_id.clone()))
-                        .is_some_and(|member| member.lane == key.envelope.lane())
+                if key.room_id != room_id {
+                    return true;
+                }
+                let lane = key.envelope.lane();
+                let was_bound = previous
+                    .get(&(key.sender.clone(), key.device_id.clone()))
+                    .is_some_and(|member| member.lane == lane);
+                let still_bound = bound_lanes
+                    .get(&(key.sender.clone(), key.device_id.clone()))
+                    .is_some_and(|member| member.lane == lane);
+                !was_bound || still_bound
             });
         }
 
@@ -5231,11 +5239,72 @@ mod tests {
             MediaKeyAdmission::Install(_)
         ));
         table.sync_members(1, room, Vec::new(), true, 4_000);
+        assert_eq!(table.quarantined_len(4_000), 0);
         assert_eq!(
             match table.admit(
                 1,
                 legacy_media_key(room, None, "DEV", 6),
                 olm_origin("@a:x", "DEV", true),
+                5_000,
+            ) {
+                MediaKeyAdmission::Reject(reason) => reason,
+                other => panic!("expected rejection, got {other:?}"),
+            },
+            "member has left"
+        );
+    }
+
+    #[test]
+    fn an_early_key_survives_an_authoritative_snapshot_that_predates_the_join() {
+        let mut table = MediaKeyAdmissionTable::default();
+        let room = "!r:x";
+        assert!(matches!(
+            table.admit(
+                1,
+                legacy_media_key(room, None, "DEVB", 0),
+                olm_origin("@b:x", "DEVB", true),
+                1_000,
+            ),
+            MediaKeyAdmission::Quarantine
+        ));
+        let joined = table.sync_members(
+            1,
+            room,
+            vec![bound_media_member(room, "@a:x", "DEVA", None)],
+            true,
+            2_000,
+        );
+        assert!(joined.is_empty());
+        assert_eq!(table.quarantined_len(2_000), 1);
+
+        let released = table.sync_members(
+            1,
+            room,
+            vec![
+                bound_media_member(room, "@a:x", "DEVA", None),
+                bound_media_member(room, "@b:x", "DEVB", None),
+            ],
+            true,
+            3_000,
+        );
+        assert_eq!(released.len(), 1);
+        assert_eq!(released[0].sender, "@b:x");
+        assert_eq!(released[0].device_id, "DEVB");
+
+        let after = table.sync_members(
+            1,
+            room,
+            vec![bound_media_member(room, "@a:x", "DEVA", None)],
+            true,
+            4_000,
+        );
+        assert!(after.is_empty());
+        assert_eq!(table.quarantined_len(4_000), 0);
+        assert_eq!(
+            match table.admit(
+                1,
+                legacy_media_key(room, None, "DEVB", 1),
+                olm_origin("@b:x", "DEVB", true),
                 5_000,
             ) {
                 MediaKeyAdmission::Reject(reason) => reason,
