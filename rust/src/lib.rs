@@ -23034,12 +23034,12 @@ mod utd_preview_relook_tests {
         let latest = events.next_now().await;
         assert!(
             matches!(&latest, LatestEventValue::Remote(event)
-                if event.event_id() == Some(event_id!("$older:localhost"))),
+                if event.event_id() == Some(event_id!("$older:localhost").to_owned())),
             "the SDK skips the encrypted newest event: {latest:?}"
         );
         assert!(
             matches!(room.latest_event(), LatestEventValue::Remote(event)
-                if event.event_id() == Some(event_id!("$older:localhost"))),
+                if event.event_id() == Some(event_id!("$older:localhost").to_owned())),
             "the room payload sees the older event as its latest: {:?}",
             room.latest_event()
         );
