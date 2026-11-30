@@ -23039,5 +23039,18 @@ mod keyimport_ffi_tests {
             event["category"], "unsupported_work_factor",
             "an over-budget file must be rejected by the preflight, not the SDK: {event}"
         );
+
+        while bridge.import_active.load(Ordering::SeqCst)
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        // The sqlite pool finishes its shutdown with spawn_blocking, so the
+        // client must be dropped inside a runtime.
+        let client = bridge.client.lock().unwrap().take();
+        if let Some(client) = client {
+            bridge.runtime.block_on(async move { drop(client) });
+        }
     }
 }
