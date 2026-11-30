@@ -238,8 +238,8 @@ bool isControlHeader(const QString &code, qsizetype closeParen)
         || word == QLatin1String("else");
 }
 
-// A statement may follow a braced block, a semicolon, a label, or an unbraced
-// control header such as `if (ready)` or `else`.
+// A statement may follow a braced block, a semicolon, or an unbraced control
+// header such as `if (ready)` or `else`.
 bool isStatementStart(const QString &code, qsizetype i)
 {
     qsizetype k = i - 1;
@@ -252,8 +252,6 @@ bool isStatementStart(const QString &code, qsizetype i)
         return true;
     if (prev == QLatin1Char(')'))
         return isControlHeader(code, k);
-    if (prev == QLatin1Char(':'))
-        return true;
     if (prev.isLetter() || prev == QLatin1Char('_')) {
         qsizetype t = k;
         QString word;
