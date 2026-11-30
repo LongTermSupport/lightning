@@ -781,14 +781,20 @@ private:
     struct SfuIdentityBinding {
         QString userId;
         QString deviceId;
+        bool conflicted = false;
     };
     QHash<QString, SfuIdentityBinding> m_sfuIdentityBindings;
     QSet<QString> m_membershipGapRings;
+    QTimer m_membershipGapRereadTimer;
+    bool m_membershipGapRereadRequested = false;
     void rememberSfuIdentityBindings();
     void reconcileMembershipGapRings();
     bool bindingForIdentity(const QString &identity, QString &userId,
                             QString &deviceId) const;
     bool noteMembershipGap(const QString &userId, const QString &deviceId);
+    void requestServerMembershipRead();
+    void retryServerMembershipRead();
+    void resetMembershipGapReread();
     void clearIdentityReconciliationState();
     QPointer<ScreenCastPortal> m_portal;
     QPointer<CameraPortal> m_cameraPortal;

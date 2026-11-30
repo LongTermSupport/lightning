@@ -221,6 +221,9 @@ SfuCallController::SfuCallController(QObject *parent) : QObject(parent)
     });
     m_joinKeyGraceMs = kJoinKeyGraceMs;
     m_keyClock.start();
+    m_membershipGapRereadTimer.setSingleShot(true);
+    connect(&m_membershipGapRereadTimer, &QTimer::timeout, this,
+            &SfuCallController::retryServerMembershipRead);
 
     m_reconnectFirstBackoffMs = kReconnectFirstBackoffMs;
     m_reconnectMaxBackoffMs = kReconnectMaxBackoffMs;
@@ -3504,7 +3507,9 @@ void SfuCallController::pruneDepartedInboundRings()
         ++pruned;
     }
     if (newGap)
-        m_rtc->refreshFromServer(m_roomId);
+        requestServerMembershipRead();
+    else if (m_membershipGapRings.isEmpty())
+        resetMembershipGapReread();
     if (pruned > 0)
         qCInfo(lcSfuCall) << "media key rings of departed senders retired count="
                           << pruned;
@@ -3777,7 +3782,7 @@ bool SfuCallController::bindingForIdentity(const QString &identity,
                                            QString &deviceId) const
 {
     const auto it = m_sfuIdentityBindings.constFind(identity);
-    if (it == m_sfuIdentityBindings.cend())
+    if (it == m_sfuIdentityBindings.cend() || it->conflicted)
         return false;
     userId = it->userId;
     deviceId = it->deviceId;
@@ -3800,10 +3805,21 @@ void SfuCallController::rememberSfuIdentityBindings()
         const QString userId = person.value(QStringLiteral("userId")).toString();
         const QString deviceId =
             person.value(QStringLiteral("deviceId")).toString();
-        if (userId.isEmpty() || deviceId.isEmpty())
+        if (!userId.isEmpty() && !deviceId.isEmpty()) {
+            m_sfuIdentityBindings.insert(
+                identity, SfuIdentityBinding{userId, deviceId, false});
             continue;
-        m_sfuIdentityBindings.insert(identity,
-                                     SfuIdentityBinding{userId, deviceId});
+        }
+        const auto existing = m_sfuIdentityBindings.find(identity);
+        if (existing == m_sfuIdentityBindings.end() || existing->conflicted)
+            continue;
+        // The member device is still in the snapshot but no longer maps to
+        // this identity uniquely: treat it as a conflict, not as absence.
+        if (!m_rtc->rtcIdentityFor(m_roomId, existing->userId,
+                                   existing->deviceId)
+                 .isEmpty()) {
+            existing->conflicted = true;
+        }
     }
     for (auto it = m_sfuIdentityBindings.begin();
          it != m_sfuIdentityBindings.end();) {
@@ -3829,6 +3845,8 @@ void SfuCallController::reconcileMembershipGapRings()
             ++it;
         }
     }
+    if (m_membershipGapRings.isEmpty())
+        resetMembershipGapReread();
 }
 
 bool SfuCallController::noteMembershipGap(const QString &userId,
@@ -3845,10 +3863,49 @@ bool SfuCallController::noteMembershipGap(const QString &userId,
     return true;
 }
 
+void SfuCallController::requestServerMembershipRead()
+{
+    if (!m_rtc || m_roomId.isEmpty())
+        return;
+    const bool hasGap = !m_membershipGapRings.isEmpty();
+    if (hasGap && m_membershipGapRereadRequested)
+        return;
+    const qint64 remaining =
+        m_rtc->serverReadCooldownRemainingMs(m_roomId);
+    if (remaining > 0) {
+        if (hasGap) {
+            m_membershipGapRereadRequested = true;
+            if (!m_membershipGapRereadTimer.isActive())
+                m_membershipGapRereadTimer.start(int(remaining + 1));
+        }
+        return;
+    }
+    if (hasGap)
+        m_membershipGapRereadRequested = true;
+    m_rtc->refreshFromServer(m_roomId);
+}
+
+void SfuCallController::retryServerMembershipRead()
+{
+    if (m_membershipGapRings.isEmpty()) {
+        resetMembershipGapReread();
+        return;
+    }
+    m_membershipGapRereadRequested = false;
+    requestServerMembershipRead();
+}
+
+void SfuCallController::resetMembershipGapReread()
+{
+    m_membershipGapRereadTimer.stop();
+    m_membershipGapRereadRequested = false;
+}
+
 void SfuCallController::clearIdentityReconciliationState()
 {
     m_sfuIdentityBindings.clear();
     m_membershipGapRings.clear();
+    resetMembershipGapReread();
 }
 
 void SfuCallController::noteParticipantIdentities()
@@ -3875,13 +3932,20 @@ void SfuCallController::noteParticipantIdentities()
         keyed.insert(it->userId + QLatin1Char(':') + it->deviceId);
         const QString rtcIdentity =
             m_rtc->rtcIdentityFor(m_roomId, it->userId, it->deviceId);
-        if (!rtcIdentity.isEmpty())
-            keyed.insert(rtcIdentity);
+        if (!rtcIdentity.isEmpty()) {
+            const auto conflict =
+                m_sfuIdentityBindings.constFind(rtcIdentity);
+            if (conflict == m_sfuIdentityBindings.cend()
+                || !conflict->conflicted) {
+                keyed.insert(rtcIdentity);
+            }
+        }
         for (auto binding = m_sfuIdentityBindings.cbegin();
              binding != m_sfuIdentityBindings.cend(); ++binding) {
-            if (binding->userId == it->userId
-                && binding->deviceId == it->deviceId)
+            if (!binding->conflicted && binding->userId == it->userId
+                && binding->deviceId == it->deviceId) {
                 keyed.insert(binding.key());
+            }
         }
     }
     QHash<SfuMediaEngine *, QSet<QString>> live;
@@ -3906,12 +3970,37 @@ void SfuCallController::noteParticipantIdentities()
         }
         if (!receiver)
             continue;
+        const QVariantMap person =
+            m_rtc->participantForIdentity(m_roomId, identity);
+        bool conflicted = false;
+        if (person.isEmpty()) {
+            const auto binding = m_sfuIdentityBindings.constFind(identity);
+            if (binding != m_sfuIdentityBindings.cend()) {
+                conflicted = binding->conflicted;
+            } else {
+                for (auto ring = m_inboundRingKeys.cbegin();
+                     ring != m_inboundRingKeys.cend(); ++ring) {
+                    if (ring->userId + QLatin1Char(':') + ring->deviceId
+                            == identity
+                        && !m_rtc->rtcIdentityFor(m_roomId, ring->userId,
+                                                  ring->deviceId)
+                                .isEmpty()) {
+                        conflicted = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (conflicted) {
+            // A conflicting current identity must not use a cached ring or
+            // leave an alias behind for a fresh stream id.
+            keyed.remove(identity);
+            continue;
+        }
         receiver->noteParticipantIdentity(rawSid, identity);
         QSet<QString> &names = live[receiver];
         names.insert(rawSid);
         names.insert(identity);
-        const QVariantMap person =
-            m_rtc->participantForIdentity(m_roomId, identity);
         QString userId = person.value(QStringLiteral("userId")).toString();
         QString deviceId = person.value(QStringLiteral("deviceId")).toString();
         if (userId.isEmpty() || deviceId.isEmpty()) {
@@ -3946,7 +4035,7 @@ void SfuCallController::noteParticipantIdentities()
         rereadWanted = true;
     }
     if (rereadWanted)
-        m_rtc->refreshFromServer(m_roomId);
+        requestServerMembershipRead();
     // Stream ids change on every reconnect; without this the aliases of
     // departed streams and senders accumulate for the whole call.
     m_engine->retainReceiveNames(QSet<QString>(keyed).unite(live.value(m_engine.data())));
@@ -4026,7 +4115,7 @@ void SfuCallController::distributeKeyIfNeeded()
                               << "keyWithheld=" << keyWithheld;
         }
         if (sfuPeers > 0 || keyWithheld)
-            m_rtc->refreshFromServer(m_roomId);
+            requestServerMembershipRead();
     } else {
         m_unaddressableLogged = -1;
     }

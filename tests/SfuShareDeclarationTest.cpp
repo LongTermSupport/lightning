@@ -855,6 +855,95 @@ private slots:
                  "an ambiguous identity bound a ring to one of two devices");
     }
 
+    void aConflictingIdentityCannotUseEitherCachedRing()
+    {
+        KeyedCall f;
+        const QString user = QStringLiteral("@amb:x");
+        const QString aDev = QStringLiteral("A");
+        const QString bDev = QStringLiteral("B");
+        const QString identity = QStringLiteral("CONFLICT");
+
+        const auto addMember = [&user, &identity](RtcSessionData &session,
+                                                  const QString &device) {
+            RtcParticipant member;
+            member.userId = user;
+            member.deviceId = device;
+            member.rtcIdentity = identity;
+            member.hashedRtcIdentity = identity;
+            member.intent = QStringLiteral("audio");
+            member.membershipEventId = QStringLiteral("$m") + identity + device;
+            member.wireFormat = QStringLiteral("rtc");
+            session.participants.append(member);
+        };
+        RtcSessionData unique;
+        unique.roomId = f.room;
+        unique.source = QStringLiteral("server");
+        addMember(unique, aDev);
+        f.rtc.refresh(f.room);
+        f.deliverSession(unique);
+        f.key(user, aDev, 0);
+        f.key(user, bDev, 1);
+        f.call.ingestParticipantsForTest(
+            {sfuRow(identity, QStringLiteral("PA_first"))});
+        QVERIFY2(f.engine.recvCryptorFor(QStringLiteral("PA_first"))->hasKey(0),
+                 "the uniquely bound stream did not use its ring");
+
+        RtcSessionData conflict;
+        conflict.roomId = f.room;
+        conflict.source = QStringLiteral("server");
+        addMember(conflict, aDev);
+        addMember(conflict, bDev);
+        f.rtc.refresh(f.room);
+        f.deliverSession(conflict);
+        f.call.ingestParticipantsForTest(
+            {sfuRow(identity, QStringLiteral("PA_fresh"))});
+
+        QVERIFY2(!f.engine.recvCryptorFor(QStringLiteral("PA_first"))->hasKey(0),
+                 "the stale alias survived a conflicting identity");
+        const auto fresh =
+            f.engine.recvCryptorFor(QStringLiteral("PA_fresh"));
+        QVERIFY2(!fresh->hasKey(0) && !fresh->hasKey(1),
+                 "a fresh stream id used one of the conflicting rings");
+        QVERIFY(f.engine.recvCryptorFor(ringOf(user, aDev))->hasKey(0));
+        QVERIFY(f.engine.recvCryptorFor(ringOf(user, bDev))->hasKey(1));
+    }
+
+    void aGapRereadIsDeliveredOnceAfterCooldown()
+    {
+        KeyedCall f;
+        f.call.setInboundRingGraceMsForTest(0);
+        f.rtc.setServerReadCooldownMsForTest(60);
+        const QString anchor = QStringLiteral("@anchor:x");
+        const QString target = QStringLiteral("@gap:x");
+        const QString targetDev = QStringLiteral("GDEV");
+
+        // One prior authoritative read starts the room cooldown.
+        f.call.ingestParticipantsForTest(
+            {sfuRow(QStringLiteral("UNMATCHED"), QStringLiteral("PA_other"))});
+        const int readsAfterPrior = f.client.reads;
+        QCOMPARE(readsAfterPrior, 1);
+        f.members({{anchor, QStringLiteral("ADEV")}});
+        QCOMPARE(f.client.reads, readsAfterPrior);
+
+        // The gap starts inside the cooldown, so its reread is deferred.
+        f.key(target, targetDev, 0);
+        f.call.ingestParticipantsForTest(
+            {sfuRow(target + QLatin1Char(':') + targetDev,
+                    QStringLiteral("PA_gap"))});
+        QCOMPARE(f.client.reads, readsAfterPrior);
+
+        QTest::qWait(120);
+        QCOMPARE(f.client.reads, readsAfterPrior + 1);
+
+        // Still unresolved: no further requests, even after another update.
+        QTest::qWait(120);
+        f.call.ingestParticipantsForTest(
+            {sfuRow(target + QLatin1Char(':') + targetDev,
+                    QStringLiteral("PA_gap2"))});
+        QCOMPARE(f.client.reads, readsAfterPrior + 1);
+        QVERIFY(f.engine.recvCryptorFor(ringOf(target, targetDev))->hasKey(0));
+    }
+
     void teardownDropsRetainedRings()
     {
         KeyedCall f;
