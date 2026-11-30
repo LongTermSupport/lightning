@@ -732,7 +732,7 @@ private:
     static QString keyTargetDevice(const KeyTarget &target);
     static QString mediaKeyRingName(const QString &userId,
                                     const QString &deviceId);
-    void noteParticipantIdentities(bool reconcileDepartures = true);
+    void noteParticipantIdentities(const QString &justArrivedRing = {});
     void applyRaisedHand(const QString &reactionEventId,
                          const QString &identity);
     void applyCallReaction(const QString &identity, const QString &emoji);
@@ -814,7 +814,7 @@ private:
     QHash<QString, InboundRing> m_inboundRingKeys;
     QElapsedTimer m_ringClock;
     qint64 m_inboundRingGraceMs = kParkedKeyTtlMs;
-    void pruneDepartedInboundRings();
+    void pruneDepartedInboundRings(const QString &justArrivedRing = {});
     void replayInboundKeys(SfuMediaEngine *engine) const;
     // SFU identity -> authenticated member device, remembered for this call so
     // a membership gap can still match a present SFU participant.

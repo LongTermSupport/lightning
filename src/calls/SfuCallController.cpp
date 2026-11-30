@@ -3447,7 +3447,7 @@ void SfuCallController::onMediaKeyReceived(const QString &roomId,
     }
     // Its own arrival pass must not retire a ring whose membership or SFU row
     // may still be in flight.
-    noteParticipantIdentities(false);
+    noteParticipantIdentities(ringName);
 #else
     Q_UNUSED(sender);
     Q_UNUSED(claimedDeviceId);
@@ -3455,7 +3455,8 @@ void SfuCallController::onMediaKeyReceived(const QString &roomId,
 #endif
 }
 
-void SfuCallController::pruneDepartedInboundRings()
+void SfuCallController::pruneDepartedInboundRings(
+    const QString &justArrivedRing)
 {
     if (!m_rtc || !m_ringClock.isValid())
         return;
@@ -3500,8 +3501,10 @@ void SfuCallController::pruneDepartedInboundRings()
             !m_rtc->rtcIdentityFor(m_roomId, it->userId, it->deviceId)
                  .isEmpty()
             || m_rtc->hasMembershipDevice(m_roomId, it->userId, it->deviceId);
-        // The grace covers a key that arrives before its sender's membership.
-        if (now - it->lastKeyMs < m_inboundRingGraceMs) {
+        // The grace covers a key that arrives before its sender's membership;
+        // its own arrival pass must not retire it before that data arrives.
+        if (now - it->lastKeyMs < m_inboundRingGraceMs
+            || ring == justArrivedRing) {
             if (!membershipPresent && membershipKnown
                 && !inSfu(it->userId, it->deviceId)) {
                 const qint64 deadline = it->lastKeyMs + m_inboundRingGraceMs;
@@ -3959,14 +3962,14 @@ void SfuCallController::clearIdentityReconciliationState()
     m_inboundRingGraceDeadlineMs = -1;
 }
 
-void SfuCallController::noteParticipantIdentities(bool reconcileDepartures)
+void SfuCallController::noteParticipantIdentities(
+    const QString &justArrivedRing)
 {
 #ifdef HAVE_LIGHTNING_WEBRTC
     if (m_engine.isNull() || !m_rtc)
         return;
     rememberSfuIdentityBindings();
-    if (reconcileDepartures)
-        pruneDepartedInboundRings();
+    pruneDepartedInboundRings(justArrivedRing);
     QVariantList allRows;
     for (const QVariantMap &row : std::as_const(m_publisherParticipants))
         allRows.append(row);
@@ -4099,7 +4102,7 @@ void SfuCallController::noteParticipantIdentities(bool reconcileDepartures)
         qCInfo(lcSfuCall) << "media key rings keyed=" << m_inboundRingKeys.size()
                           << "parked=" << m_parkedKeys.size();
 #else
-    Q_UNUSED(reconcileDepartures);
+    Q_UNUSED(justArrivedRing);
 #endif
 }
 
