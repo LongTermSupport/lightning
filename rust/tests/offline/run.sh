@@ -77,6 +77,11 @@ CARGO_HOME="$main_home" cargo vendor --offline --locked \
     fail "cargo vendor --offline --locked"
 grep -q '^directory = ' "$work/vendor-config.toml" ||
     fail "cargo vendor printed no source replacement"
+automerge_vendor=$(find "$work/vendor" -mindepth 1 -maxdepth 1 -type d -name 'automerge' -print -quit)
+[ -n "$automerge_vendor" ] ||
+    automerge_vendor=$(find "$work/vendor" -mindepth 1 -maxdepth 1 -type d -name 'automerge-*' -print -quit)
+[ -n "$automerge_vendor" ] || fail "cargo vendor produced no automerge source"
+automerge_dir=$(basename "$automerge_vendor")
 
 run_vendored() { # vendor home target log
     local vendor=$1 home=$2 target=$3 log=$4
@@ -103,7 +108,7 @@ say "offline smoke: 3 passed with vendored sources, fresh CARGO_HOME, --offline 
 
 # 3. Negative controls: Cargo, not the fixture network, must reject the source.
 cp -a "$work/vendor" "$work/vendor-missing"
-rm -rf "$work/vendor-missing/automerge-0.12.0"
+rm -rf "$work/vendor-missing/$automerge_dir"
 if run_vendored "$work/vendor-missing" "$work/home-missing" \
     "$work/target-missing" "$work/missing.log"; then
     fail "cargo accepted a vendor tree without the Automerge source"
@@ -113,7 +118,7 @@ grep -qi 'automerge' "$work/missing.log" ||
 say "negative: removing the Automerge source makes Cargo fail"
 
 cp -a "$work/vendor" "$work/vendor-bad"
-checksum_file="$work/vendor-bad/automerge-0.12.0/.cargo-checksum.json"
+checksum_file="$work/vendor-bad/$automerge_dir/.cargo-checksum.json"
 sed -E -i 's/"package": ?"[0-9a-f]{64}"/"package":"0000000000000000000000000000000000000000000000000000000000000000"/' \
     "$checksum_file"
 grep -q '0000000000000000' "$checksum_file" ||
