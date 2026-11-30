@@ -1466,6 +1466,9 @@ void MediaBridge::shedOptionalInflight()
                 static_cast<unsigned long long>(victim));
         if (m_client)
             m_client->cancelMediaFetch(victim);
+        Pending queued = request;
+        queued.dispatchedAtMs = 0;
+        m_queue.enqueue(queued);
         --total;
         if (request.priority >= 2)
             --heavy;
@@ -1522,6 +1525,8 @@ void MediaBridge::dispatch(const Pending &request)
     }
     Pending tracked = request;
     tracked.dispatchedAtMs = m_failureClock.elapsed();
+    if (tracked.enqueuedAtMs == 0)
+        tracked.enqueuedAtMs = tracked.dispatchedAtMs;
     quint64 opId = 0;
     if (tracked.isMxc
         && tracked.cacheKey.startsWith(QLatin1String("motion:")))

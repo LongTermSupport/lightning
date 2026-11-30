@@ -138,6 +138,14 @@ public:
 
 const QString kMxc = QStringLiteral("mxc://example.org/avatar1");
 
+int fetchCountFor(const FakeClient &client, const QString &key)
+{
+    int count = 0;
+    for (const FakeClient::Fetch &fetch : client.fetches)
+        count += fetch.key == key ? 1 : 0;
+    return count;
+}
+
 // A stored JPEG (64x32 by default), red h/2 square top-left on blue, carrying EXIF orientation 6.
 QByteArray orientation6Jpeg(int w = 64, int h = 32)
 {
@@ -2531,6 +2539,14 @@ private Q_SLOTS:
         bridge.setAdmissionLimits(6, 4, false);
         QCOMPARE(client.cancels.size(), 2);
         QCOMPARE(bridge.inflightCountForTest(), 3);
+        QStringList shedKeys;
+        for (const quint64 op : std::as_const(client.cancels)) {
+            for (const FakeClient::Fetch &fetch : std::as_const(client.fetches)) {
+                if (fetch.opId == op)
+                    shedKeys.append(fetch.key);
+            }
+        }
+        QCOMPARE(shedKeys.size(), 2);
 
         bridge.mediaSource(QStringLiteral("$visible"), QStringLiteral("full"));
         QCOMPARE(client.fetches.size(), 6);
@@ -2543,6 +2559,17 @@ private Q_SLOTS:
         QCOMPARE(client.fetches.size(), 7);
         QCOMPARE(client.fetches.last().key, QStringLiteral("$save"));
         QCOMPARE(bridge.inflightCountForTest(), 5);
+
+        for (const FakeClient::Fetch &fetch : std::as_const(client.fetches)) {
+            if (fetch.key == QStringLiteral("$visible")) {
+                client.succeed(fetch.opId, QByteArray("img"));
+                break;
+            }
+        }
+        bridge.setAdmissionLimits(8, 6, true);
+        QCOMPARE(bridge.queuedCountForTest(), 0);
+        for (const QString &key : std::as_const(shedKeys))
+            QCOMPARE(fetchCountFor(client, key), 2);
     }
 
     void idleToCallShedsThumbnailsForASave()
@@ -2559,6 +2586,14 @@ private Q_SLOTS:
         bridge.setAdmissionLimits(6, 4, false);
         QCOMPARE(client.cancels.size(), 2);
         QCOMPARE(bridge.inflightCountForTest(), 5);
+        QStringList shedKeys;
+        for (const quint64 op : std::as_const(client.cancels)) {
+            for (const FakeClient::Fetch &fetch : std::as_const(client.fetches)) {
+                if (fetch.opId == op)
+                    shedKeys.append(fetch.key);
+            }
+        }
+        QCOMPARE(shedKeys.size(), 2);
 
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -2567,6 +2602,105 @@ private Q_SLOTS:
         QCOMPARE(client.fetches.size(), 8);
         QCOMPARE(client.fetches.last().key, QStringLiteral("$save"));
         QCOMPARE(bridge.inflightCountForTest(), 6);
+
+        client.succeed(client.fetches.last().opId, QByteArray("saved"));
+        bridge.setAdmissionLimits(8, 6, true);
+        QCOMPARE(bridge.queuedCountForTest(), 0);
+        for (const QString &key : std::as_const(shedKeys))
+            QCOMPARE(fetchCountFor(client, key), 2);
+    }
+
+    void aScrollGestureLosesNoInflightMedia()
+    {
+        FakeClient client;
+        MediaBridge bridge;
+        bridge.setClient(&client);
+        bridge.setAdmissionLimits(9, 7, true);
+        QStringList keys;
+        for (int i = 0; i < 8; ++i) {
+            const QString key = QStringLiteral("$media%1").arg(i);
+            keys.append(key);
+            bridge.mediaSource(key, QStringLiteral("thumb"));
+        }
+        QCOMPARE(client.fetches.size(), 8);
+        QCOMPARE(bridge.inflightCountForTest(), 8);
+        QList<quint64> originalOps;
+        for (const FakeClient::Fetch &fetch : std::as_const(client.fetches))
+            originalOps.append(fetch.opId);
+
+        bridge.setAdmissionLimits(7, 5, false);
+        QCOMPARE(client.cancels.size(), 2);
+        QCOMPARE(bridge.inflightCountForTest(), 6);
+        QCOMPARE(bridge.queuedCountForTest(), 2);
+
+        QStringList shedKeys;
+        for (const quint64 op : std::as_const(client.cancels)) {
+            for (const FakeClient::Fetch &fetch : std::as_const(client.fetches)) {
+                if (fetch.opId == op)
+                    shedKeys.append(fetch.key);
+            }
+        }
+        QCOMPARE(shedKeys.size(), 2);
+
+        const qint64 staleBefore = bridge.healthSnapshot()
+                                       .value(QStringLiteral("droppedStale"))
+                                       .toLongLong();
+        client.succeed(client.cancels.first(), QByteArray("late"));
+        QCOMPARE(bridge.healthSnapshot()
+                     .value(QStringLiteral("droppedStale")).toLongLong(),
+                 staleBefore + 1);
+
+        bridge.setAdmissionLimits(8, 6, true);
+        QCOMPARE(bridge.queuedCountForTest(), 1);
+
+        quint64 refetchedOp = 0;
+        for (const FakeClient::Fetch &fetch : std::as_const(client.fetches)) {
+            if (!originalOps.contains(fetch.opId)
+                && !client.cancels.contains(fetch.opId)) {
+                refetchedOp = fetch.opId;
+                break;
+            }
+        }
+        QVERIFY(refetchedOp != 0);
+        client.succeed(refetchedOp, QByteArray("img"));
+        QCOMPARE(bridge.queuedCountForTest(), 0);
+
+        for (const QString &key : std::as_const(keys))
+            QVERIFY2(fetchCountFor(client, key) >= 1, qPrintable(key));
+        for (const QString &key : std::as_const(shedKeys))
+            QCOMPARE(fetchCountFor(client, key), 2);
+        for (const QString &key : std::as_const(keys))
+            QVERIFY2(fetchCountFor(client, key) <= 2, qPrintable(key));
+    }
+
+    void aShedPosterPrefetchIsFetchedAgainAndExtracted()
+    {
+        FakeClient client;
+        MediaBridge bridge;
+        bridge.setClient(&client);
+        bridge.videoPosterSource(QStringLiteral("$video"), 2 * 1024 * 1024);
+        QCOMPARE(client.fetches.size(), 1);
+        QCOMPARE(bridge.healthSnapshot()
+                     .value(QStringLiteral("wantedPosters")).toInt(), 1);
+
+        bridge.setAdmissionLimits(1, 1, false);
+        QCOMPARE(client.cancels.size(), 1);
+        QCOMPARE(bridge.healthSnapshot()
+                     .value(QStringLiteral("wantedPosters")).toInt(), 1);
+        QCOMPARE(bridge.queuedCountForTest(), 1);
+
+        bridge.setAdmissionLimits(8, 6, true);
+        QCOMPARE(client.fetches.size(), 2);
+        QCOMPARE(fetchCountFor(client, QStringLiteral("$video")), 2);
+
+        QSignalSpy ready(&bridge, &MediaBridge::playableMediaReady);
+        QByteArray mp4(12000, 'p');
+        mp4.replace(4, 4, "ftyp");
+        client.succeed(client.fetches.last().opId, mp4,
+                       QStringLiteral("video/mp4"));
+        QVERIFY(waitForPlayableCount(ready, 1));
+        QTRY_COMPARE(bridge.healthSnapshot()
+                         .value(QStringLiteral("wantedPosters")).toInt(), 0);
     }
 
     void automaticPosterWaitsBehindVisibleMedia()
