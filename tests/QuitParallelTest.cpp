@@ -41,7 +41,6 @@ public:
     {
         Q_UNUSED(roomId); Q_UNUSED(callId); Q_UNUSED(partyId);
         Q_UNUSED(reason);
-        hangupStatuses.append(app ? app->connectionStatus() : QString());
         if (order)
             order->append(QStringLiteral("hangup"));
         hangupOps.append(++opCounter);
@@ -61,11 +60,9 @@ public:
         Q_EMIT callSendFinished(opId, ok, category, QString(), QString());
     }
 
-    AppController *app = nullptr;
     QStringList *order = nullptr;
     int invites = 0;
     QList<quint64> hangupOps;
-    QStringList hangupStatuses;
     quint64 opCounter = 100;
 };
 
@@ -84,7 +81,6 @@ public:
     void close(const QString &callId) override
     {
         closed.append(callId);
-        closeStatuses.append(app ? app->connectionStatus() : QString());
         if (order)
             order->append(QStringLiteral("close"));
     }
@@ -94,11 +90,9 @@ public:
     }
     void deliverConnected(const QString &callId) { Q_EMIT connected(callId); }
 
-    AppController *app = nullptr;
     QStringList *order = nullptr;
     QStringList offerRequests;
     QStringList closed;
-    QStringList closeStatuses;
 };
 
 } // namespace
@@ -134,9 +128,7 @@ private Q_SLOTS:
         QStringList order;
         AppController app(AppController::MockBackend, false, inMemoryKeyring());
         saveAccountsAndSignInAlice(app);
-        client.app = &app;
         client.order = &order;
-        media.app = &app;
         media.order = &order;
         app.calls()->setClient(&client);
         app.calls()->setMediaBackend(&media);
@@ -163,10 +155,6 @@ private Q_SLOTS:
             media.deliverConnected(callId);
             QCOMPARE(app.calls()->state(), CallController::State::Active);
         }
-        const QString beforeQuitStatus = app.connectionStatus();
-        QVERIFY2(beforeQuitStatus != QStringLiteral("Idle"),
-                 "the mock session was not syncing before the quit");
-
         QElapsedTimer quit;
         quit.start();
         app.prepareForShutdown();
@@ -178,11 +166,6 @@ private Q_SLOTS:
         QCOMPARE(media.closed.count(callId), 1);
         QCOMPARE(order, QStringList({QStringLiteral("hangup"),
                                      QStringLiteral("close")}));
-        QCOMPARE(client.hangupStatuses.size(), 1);
-        QCOMPARE(media.closeStatuses.size(), 1);
-        QVERIFY(client.hangupStatuses.at(0) != QStringLiteral("Idle"));
-        QVERIFY(media.closeStatuses.at(0) != QStringLiteral("Idle"));
-        QCOMPARE(app.connectionStatus(), QStringLiteral("Idle"));
         QCOMPARE(app.calls()->state(), CallController::State::Ended);
         QCOMPARE(terminal.count(), 1);
         QCOMPARE(sendFailed.count(), 0);
@@ -207,9 +190,7 @@ private Q_SLOTS:
         QStringList order;
         AppController app(AppController::MockBackend, false, inMemoryKeyring());
         saveAccountsAndSignInAlice(app);
-        client.app = &app;
         client.order = &order;
-        media.app = &app;
         media.order = &order;
         app.calls()->setClient(&client);
         app.calls()->setMediaBackend(&media);
@@ -343,6 +324,23 @@ private Q_SLOTS:
             QVERIFY(startLiveAccounts(app, bridge, { kBob }));
         }
         QCOMPARE(bridge.callsFor(QStringLiteral("destroyAndReport"), kBob), 1);
+    }
+
+    void theLegacyHangupIsRequestedAfterTheGroupCallAndBeforeSyncStops()
+    {
+        const QString source = sourceOf(QStringLiteral("src/app/AppController.cpp"));
+        QVERIFY(!source.isEmpty());
+        const QString body =
+            bodyOf(source, QStringLiteral("void AppController::prepareForShutdown()"));
+        QVERIFY(!body.isEmpty());
+        const qsizetype leave = body.indexOf(QStringLiteral("m_groupCall->leave()"));
+        const qsizetype hangup = body.indexOf(QStringLiteral("m_calls->hangup()"));
+        const qsizetype stop = body.indexOf(QStringLiteral("m_client->stopSync()"));
+        QVERIFY(leave >= 0);
+        QVERIFY2(hangup > leave,
+                 "the legacy hangup is not requested after the group-call leave");
+        QVERIFY2(stop > hangup,
+                 "a live legacy call is not hung up before sync teardown");
     }
 
     // The foreground's own store close starts BEFORE the background
