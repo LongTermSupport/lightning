@@ -1280,6 +1280,7 @@ set(APP_QML_FILES
     qml/ChannelNavRow.qml
     # A Space IS a Matrix room: this is the room-settings backend behind a
     # Space-shaped surface, reached from the rail's menu.
+    qml/SpaceColourDialog.qml
     qml/SpaceMemberActionDialog.qml
     qml/SpaceMemberChip.qml
     qml/SpaceSettingsDialog.qml

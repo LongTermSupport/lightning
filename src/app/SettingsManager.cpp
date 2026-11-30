@@ -145,6 +145,12 @@ constexpr auto kShowSelectionReturn = "ui/showSelectionOnReturn";
 constexpr auto kDisableCursorBlink  = "ui/disableCursorBlink";
 constexpr auto kShowProfileColors   = "ui/showProfileColors";
 constexpr auto kShowBridgeBadges    = "ui/showBridgeBadges";
+constexpr auto kSpaceColours        = "spaces/colours";
+const QStringList kSpaceColourKeys = {
+    QStringLiteral("accent"), QStringLiteral("success"),
+    QStringLiteral("warning"), QStringLiteral("danger"),
+    QStringLiteral("link"), QStringLiteral("neutral"),
+};
 constexpr auto kCompactRoomList     = "ui/compactRoomList";
 constexpr auto kHiddenComposerButtons = "ui/hiddenComposerButtons";
 constexpr auto kClockFormat         = "ui/clockFormat";
@@ -879,6 +885,7 @@ void SettingsManager::setActiveAccountUserId(const QString &userId)
     Q_EMIT verificationWarningDismissedChanged();
     Q_EMIT dismissedSpaceBannersChanged();
     Q_EMIT mutedSendersChanged();
+    Q_EMIT spaceColoursChanged();
 }
 
 void SettingsManager::updateAccountProfile(const QString &userId,
@@ -4314,6 +4321,48 @@ void SettingsManager::dismissSpaceBanner(const QString &spaceId)
     ids.append(spaceId);
     m_store->setValue(accountKey(slug, kAccountDismissedSpaceBanners), ids);
     Q_EMIT dismissedSpaceBannersChanged();
+}
+
+QString SettingsManager::spaceColour(const QString &spaceId) const
+{
+    const QString slug = slugForSavedAccount(activeAccountUserId());
+    if (slug.isEmpty() || spaceId.isEmpty())
+        return {};
+    const QString key = m_store->value(accountKey(slug, kSpaceColours))
+        .toMap()
+        .value(spaceId)
+        .toString();
+    return kSpaceColourKeys.contains(key) ? key : QString();
+}
+
+void SettingsManager::setSpaceColour(const QString &spaceId,
+                                     const QString &key)
+{
+    const QString slug = slugForSavedAccount(activeAccountUserId());
+    if (slug.isEmpty() || !spaceId.startsWith(QLatin1Char('!'))
+        || !kSpaceColourKeys.contains(key))
+        return;
+    QVariantMap colours =
+        m_store->value(accountKey(slug, kSpaceColours)).toMap();
+    if (colours.value(spaceId).toString() == key)
+        return;
+    colours.insert(spaceId, key);
+    m_store->setValue(accountKey(slug, kSpaceColours), colours);
+    Q_EMIT spaceColoursChanged();
+}
+
+void SettingsManager::clearSpaceColour(const QString &spaceId)
+{
+    const QString slug = slugForSavedAccount(activeAccountUserId());
+    if (slug.isEmpty())
+        return;
+    QVariantMap colours =
+        m_store->value(accountKey(slug, kSpaceColours)).toMap();
+    if (!colours.contains(spaceId))
+        return;
+    colours.remove(spaceId);
+    m_store->setValue(accountKey(slug, kSpaceColours), colours);
+    Q_EMIT spaceColoursChanged();
 }
 
 qreal SettingsManager::mediaVolume() const
