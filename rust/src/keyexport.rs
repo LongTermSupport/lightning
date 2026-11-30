@@ -4,7 +4,7 @@ use std::io;
 use std::os::raw::c_char;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 
@@ -69,17 +69,67 @@ impl Drop for ActiveGuard {
 /// never on drop: a drop can happen while the SDK's blocking write still runs.
 enum WriteTarget {
     Staging(PathBuf),
+    Private(PrivateStage),
     Direct { created: bool },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum StagingPolicy {
-    /// Stand-alone exports: private staging when possible, otherwise the target.
-    AllowDirectFallback,
-    /// Backup output: private staging or a categorized failure, never the target.
-    Strict,
+/// Where an export is allowed to stage before publication.
+enum Staging {
+    /// Stand-alone exports: a private sibling file, with the old direct fallback.
+    Fallback,
+    /// Backup output: a caller-owned private directory; never the destination.
+    Private(PathBuf),
     #[cfg(test)]
     Direct,
+}
+
+struct PrivateStage {
+    dir: PathBuf,
+    file: PathBuf,
+    #[cfg(unix)]
+    dir_id: (u64, u64),
+    #[cfg(unix)]
+    file_id: (u64, u64),
+}
+
+#[derive(Default)]
+struct CancelGate {
+    state: Mutex<CancelState>,
+}
+
+#[derive(Default)]
+struct CancelState {
+    cancelled: bool,
+    publishing: bool,
+}
+
+impl CancelGate {
+    fn cancel(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+        if !state.publishing {
+            state.cancelled = true;
+        }
+    }
+
+    fn claim_publish(&self) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+        if state.cancelled {
+            return false;
+        }
+        state.publishing = true;
+        true
+    }
+}
+
+struct StrictWaiter {
+    gate: Arc<CancelGate>,
+    task: tokio::task::JoinHandle<Result<usize, &'static str>>,
+}
+
+impl Drop for StrictWaiter {
+    fn drop(&mut self) {
+        self.gate.cancel();
+    }
 }
 
 fn staging_path(target: &Path) -> Option<PathBuf> {
@@ -93,6 +143,123 @@ fn staging_path(target: &Path) -> Option<PathBuf> {
     leaf.push(name);
     leaf.push(format!(".partial-{}-{}", std::process::id(), nanos));
     Some(parent.join(leaf))
+}
+
+fn staging_file_path(target: &Path, dir: &Path) -> Result<PathBuf, &'static str> {
+    let name = target.file_name().ok_or("invalid_path")?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut leaf = OsString::from(".");
+    leaf.push(name);
+    leaf.push(format!(".partial-{}-{}", std::process::id(), nanos));
+    Ok(dir.join(leaf))
+}
+
+#[cfg(unix)]
+fn verify_private_dir(dir: &Path) -> Result<(u64, u64), &'static str> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let meta = std::fs::symlink_metadata(dir).map_err(|err| io_category(&err))?;
+    if !meta.file_type().is_dir() {
+        return Err("invalid_path");
+    }
+    let mode = meta.permissions().mode() & 0o777;
+    if mode & 0o077 != 0 || mode & 0o700 != 0o700 {
+        return Err("permission_denied");
+    }
+    Ok((meta.dev(), meta.ino()))
+}
+
+#[cfg(unix)]
+fn verify_dir_id(dir: &Path, expected: (u64, u64)) -> Result<(), &'static str> {
+    if verify_private_dir(dir)? != expected {
+        return Err("permission_denied");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn verify_stage_file(path: &Path) -> Result<(u64, u64), &'static str> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let meta = std::fs::symlink_metadata(path).map_err(|err| io_category(&err))?;
+    if !meta.file_type().is_file() {
+        return Err("invalid_path");
+    }
+    if meta.permissions().mode() & 0o777 != 0o600 {
+        return Err("permission_denied");
+    }
+    Ok((meta.dev(), meta.ino()))
+}
+
+#[cfg(unix)]
+fn verify_file_id(path: &Path, expected: (u64, u64)) -> Result<(), &'static str> {
+    if verify_stage_file(path)? != expected {
+        return Err("permission_denied");
+    }
+    Ok(())
+}
+
+impl PrivateStage {
+    fn prepare<C>(target: &Path, dir: &Path, create: C) -> Result<Self, &'static str>
+    where
+        C: FnOnce(&Path) -> io::Result<()>,
+    {
+        #[cfg(unix)]
+        {
+            let dir_id = verify_private_dir(dir)?;
+            let file = staging_file_path(target, dir)?;
+            create(&file).map_err(|err| io_category(&err))?;
+            let file_id = match verify_stage_file(&file) {
+                Ok(id) => id,
+                Err(category) => {
+                    let _ = std::fs::remove_file(&file);
+                    return Err(category);
+                }
+            };
+            if let Err(category) = verify_dir_id(dir, dir_id) {
+                let _ = std::fs::remove_file(&file);
+                return Err(category);
+            }
+            return Ok(Self {
+                dir: dir.to_path_buf(),
+                file,
+                dir_id,
+                file_id,
+            });
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (target, dir, create);
+            Err("unsupported")
+        }
+    }
+
+    fn verify(&self) -> Result<(), &'static str> {
+        #[cfg(unix)]
+        {
+            verify_dir_id(&self.dir, self.dir_id)?;
+            verify_file_id(&self.file, self.file_id)?;
+            return Ok(());
+        }
+        #[cfg(not(unix))]
+        {
+            Err("unsupported")
+        }
+    }
+
+    fn remove(&self) {
+        #[cfg(unix)]
+        if verify_dir_id(&self.dir, self.dir_id).is_ok()
+            && verify_file_id(&self.file, self.file_id).is_ok()
+        {
+            let _ = std::fs::remove_file(&self.file);
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (&self.dir, &self.file);
+        }
+    }
 }
 
 /// Create the staging file empty and private. `create_new` refuses an
@@ -113,6 +280,14 @@ fn sync_file(path: &Path) {
     if let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) {
         let _ = file.sync_all();
     }
+}
+
+fn sync_file_checked(path: &Path) -> Result<(), &'static str> {
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .map_err(|err| io_category(&err))?;
+    file.sync_all().map_err(|err| io_category(&err))
 }
 
 fn sync_parent(path: &Path) {
@@ -153,6 +328,31 @@ fn sdk_category(err: &matrix_sdk::Error) -> &'static str {
     }
 }
 
+async fn write_with_sdk(
+    client: matrix_sdk::Client,
+    path: PathBuf,
+    passphrase: &str,
+    scope: ExportScope,
+    on_collected: impl Fn(usize) + Send + Sync,
+) -> Result<usize, &'static str> {
+    let collected = AtomicUsize::new(0);
+    client
+        .encryption()
+        .export_room_keys(path, passphrase, |session| {
+            if !scope.includes(session.room_id()) {
+                return false;
+            }
+            let n = collected.fetch_add(1, Ordering::Relaxed) + 1;
+            if n % PROGRESS_EVERY == 0 {
+                on_collected(n);
+            }
+            true
+        })
+        .await
+        .map(|()| collected.load(Ordering::Relaxed))
+        .map_err(|err| sdk_category(&err))
+}
+
 fn precheck(target: &Path, passphrase: &str) -> Result<(), &'static str> {
     if passphrase.is_empty() {
         return Err("empty_passphrase");
@@ -179,14 +379,13 @@ pub(crate) async fn export_to(
     on_collected: impl Fn(usize) + Send + Sync,
     keep: impl Fn() -> bool,
 ) -> Result<usize, &'static str> {
-    export_scoped_with(
+    export_with(
         client,
         target,
         passphrase,
-        &ExportScope::AllRooms,
         on_collected,
         keep,
-        StagingPolicy::AllowDirectFallback,
+        Staging::Fallback,
     )
     .await
 }
@@ -206,26 +405,35 @@ pub(crate) async fn export_selected_to(
         &scope,
         on_collected,
         keep,
-        StagingPolicy::AllowDirectFallback,
+        Staging::Fallback,
     )
     .await
 }
 
+/// Backup output: `staging_dir` must be an owner-only directory on the target's
+/// filesystem; a staging, flush or cancel failure never publishes or truncates.
 #[allow(dead_code)]
 pub(crate) async fn export_strict_to(
     client: &matrix_sdk::Client,
     target: &Path,
+    staging_dir: &Path,
     passphrase: &str,
-    on_collected: impl Fn(usize) + Send + Sync,
-    keep: impl Fn() -> bool,
+    on_collected: impl Fn(usize) + Send + Sync + 'static,
+    keep: impl Fn() -> bool + Send + Sync + 'static,
 ) -> Result<usize, &'static str> {
-    export_with(
-        client,
-        target,
-        passphrase,
-        on_collected,
+    precheck(target, passphrase)?;
+    let client = client.clone();
+    let passphrase = Secret(passphrase.to_owned());
+    let staging_dir = staging_dir.to_path_buf();
+    export_strict_with(
+        target.to_path_buf(),
+        staging_dir,
+        create_private,
+        sync_file_checked,
         keep,
-        StagingPolicy::Strict,
+        move |path| async move {
+            write_with_sdk(client, path, &passphrase.0, ExportScope::AllRooms, on_collected).await
+        },
     )
     .await
 }
@@ -234,19 +442,25 @@ pub(crate) async fn export_strict_to(
 pub(crate) async fn export_selected_strict_to(
     client: &matrix_sdk::Client,
     target: &Path,
+    staging_dir: &Path,
     passphrase: &str,
     scope: ExportScope,
-    on_collected: impl Fn(usize) + Send + Sync,
-    keep: impl Fn() -> bool,
+    on_collected: impl Fn(usize) + Send + Sync + 'static,
+    keep: impl Fn() -> bool + Send + Sync + 'static,
 ) -> Result<usize, &'static str> {
-    export_scoped_with(
-        client,
-        target,
-        passphrase,
-        &scope,
-        on_collected,
+    precheck(target, passphrase)?;
+    let client = client.clone();
+    let passphrase = Secret(passphrase.to_owned());
+    let staging_dir = staging_dir.to_path_buf();
+    export_strict_with(
+        target.to_path_buf(),
+        staging_dir,
+        create_private,
+        sync_file_checked,
         keep,
-        StagingPolicy::Strict,
+        move |path| async move {
+            write_with_sdk(client, path, &passphrase.0, scope, on_collected).await
+        },
     )
     .await
 }
@@ -257,7 +471,7 @@ async fn export_with(
     passphrase: &str,
     on_collected: impl Fn(usize) + Send + Sync,
     keep: impl Fn() -> bool,
-    policy: StagingPolicy,
+    staging: Staging,
 ) -> Result<usize, &'static str> {
     export_scoped_with(
         client,
@@ -266,7 +480,7 @@ async fn export_with(
         &ExportScope::AllRooms,
         on_collected,
         keep,
-        policy,
+        staging,
     )
     .await
 }
@@ -278,72 +492,72 @@ async fn export_scoped_with(
     scope: &ExportScope,
     on_collected: impl Fn(usize) + Send + Sync,
     keep: impl Fn() -> bool,
-    policy: StagingPolicy,
+    staging: Staging,
 ) -> Result<usize, &'static str> {
     precheck(target, passphrase)?;
-
-    let collected = AtomicUsize::new(0);
+    let scope = scope.clone();
     run_export(
         target,
-        policy,
+        staging,
         create_private,
         keep,
-        move |path| async move {
-            client
-                .encryption()
-                .export_room_keys(path, passphrase, |session| {
-                    if !scope.includes(session.room_id()) {
-                        return false;
-                    }
-                    let n = collected.fetch_add(1, Ordering::Relaxed) + 1;
-                    if n % PROGRESS_EVERY == 0 {
-                        on_collected(n);
-                    }
-                    true
-                })
-                .await
-                .map(|()| collected.load(Ordering::Relaxed))
-                .map_err(|err| sdk_category(&err))
+        None,
+        |path| {
+            sync_file(path);
+            Ok::<(), &'static str>(())
         },
+        move |path| write_with_sdk(client.clone(), path, passphrase, scope, on_collected),
     )
     .await
 }
 
-async fn run_export<C, W, F>(
+fn direct_target(target: &Path) -> (PathBuf, WriteTarget) {
+    let created = create_private(target).is_ok();
+    (target.to_path_buf(), WriteTarget::Direct { created })
+}
+
+async fn run_export<C, W, F, FL>(
     target: &Path,
-    policy: StagingPolicy,
+    staging: Staging,
     create: C,
     keep: impl Fn() -> bool,
+    cancel: Option<&CancelGate>,
+    flush: FL,
     write: W,
 ) -> Result<usize, &'static str>
 where
     C: FnOnce(&Path) -> io::Result<()>,
     W: FnOnce(PathBuf) -> F,
     F: std::future::Future<Output = Result<usize, &'static str>>,
+    FL: FnOnce(&Path) -> Result<(), &'static str>,
 {
-    let staging = match policy {
-        StagingPolicy::AllowDirectFallback => create_staging(target, create).ok(),
-        StagingPolicy::Strict => Some(create_staging(target, create)?),
-        #[cfg(test)]
-        StagingPolicy::Direct => None,
-    };
     let (write_path, how) = match staging {
-        Some(path) => (path.clone(), WriteTarget::Staging(path)),
-        None => {
-            let created = create_private(target).is_ok();
-            (target.to_path_buf(), WriteTarget::Direct { created })
+        Staging::Fallback => match create_staging(target, create).ok() {
+            Some(path) => (path.clone(), WriteTarget::Staging(path)),
+            None => direct_target(target),
+        },
+        Staging::Private(dir) => {
+            let stage = PrivateStage::prepare(target, &dir, create)?;
+            (stage.file.clone(), WriteTarget::Private(stage))
         }
+        #[cfg(test)]
+        Staging::Direct => direct_target(target),
     };
 
     let result = write(write_path).await;
-    let wanted = keep();
     match (result, how) {
+        (Ok(exported), WriteTarget::Private(stage)) => {
+            publish_strict(target, stage, exported, keep, cancel, flush)
+        }
         (Ok(exported), WriteTarget::Staging(path)) => {
-            if !wanted {
+            if !keep() {
                 let _ = std::fs::remove_file(&path);
                 return Err("cancelled");
             }
-            sync_file(&path);
+            if let Err(category) = flush(&path) {
+                let _ = std::fs::remove_file(&path);
+                return Err(category);
+            }
             if let Err(err) = std::fs::rename(&path, target) {
                 let _ = std::fs::remove_file(&path);
                 return Err(io_category(&err));
@@ -352,7 +566,7 @@ where
             Ok(exported)
         }
         (Ok(exported), WriteTarget::Direct { created }) => {
-            if !wanted {
+            if !keep() {
                 if created {
                     let _ = std::fs::remove_file(target);
                 }
@@ -360,6 +574,10 @@ where
             }
             sync_file(target);
             Ok(exported)
+        }
+        (Err(category), WriteTarget::Private(stage)) => {
+            stage.remove();
+            Err(category)
         }
         (Err(category), WriteTarget::Staging(path)) => {
             let _ = std::fs::remove_file(&path);
@@ -377,6 +595,105 @@ where
             })
         }
     }
+}
+
+fn publish_strict<FL>(
+    target: &Path,
+    stage: PrivateStage,
+    exported: usize,
+    keep: impl Fn() -> bool,
+    cancel: Option<&CancelGate>,
+    flush: FL,
+) -> Result<usize, &'static str>
+where
+    FL: FnOnce(&Path) -> Result<(), &'static str>,
+{
+    stage.verify()?;
+    if let Err(category) = flush(&stage.file) {
+        stage.remove();
+        return Err(category);
+    }
+    if let Err(category) = stage.verify() {
+        stage.remove();
+        return Err(category);
+    }
+    if !keep() || cancel.map_or(false, |gate| !gate.claim_publish()) {
+        stage.remove();
+        return Err("cancelled");
+    }
+    if let Err(err) = std::fs::rename(&stage.file, target) {
+        stage.remove();
+        return Err(io_category(&err));
+    }
+    sync_parent(target);
+    Ok(exported)
+}
+
+fn spawn_strict<K, W, F, FL, C>(
+    runtime: &tokio::runtime::Handle,
+    target: PathBuf,
+    staging_dir: PathBuf,
+    create: C,
+    flush: FL,
+    keep: K,
+    cancel: Arc<CancelGate>,
+    write: W,
+) -> tokio::task::JoinHandle<Result<usize, &'static str>>
+where
+    C: FnOnce(&Path) -> io::Result<()> + Send + 'static,
+    FL: FnOnce(&Path) -> Result<(), &'static str> + Send + 'static,
+    K: Fn() -> bool + Send + Sync + 'static,
+    W: FnOnce(PathBuf) -> F + Send + 'static,
+    F: std::future::Future<Output = Result<usize, &'static str>> + Send + 'static,
+{
+    runtime.spawn(async move {
+        run_export(
+            &target,
+            Staging::Private(staging_dir),
+            create,
+            keep,
+            Some(&cancel),
+            flush,
+            write,
+        )
+        .await
+    })
+}
+
+/// The strict writer owns staging until the SDK writer has joined, even when the
+/// awaited caller is cancelled; a dropped waiter also cancels publication.
+async fn export_strict_with<K, W, F, FL, C>(
+    target: PathBuf,
+    staging_dir: PathBuf,
+    create: C,
+    flush: FL,
+    keep: K,
+    write: W,
+) -> Result<usize, &'static str>
+where
+    C: FnOnce(&Path) -> io::Result<()> + Send + 'static,
+    FL: FnOnce(&Path) -> Result<(), &'static str> + Send + 'static,
+    K: Fn() -> bool + Send + Sync + 'static,
+    W: FnOnce(PathBuf) -> F + Send + 'static,
+    F: std::future::Future<Output = Result<usize, &'static str>> + Send + 'static,
+{
+    let gate = Arc::new(CancelGate::default());
+    let mut waiter = StrictWaiter {
+        gate: Arc::clone(&gate),
+        task: spawn_strict(
+            &tokio::runtime::Handle::current(),
+            target,
+            staging_dir,
+            create,
+            flush,
+            keep,
+            gate,
+            write,
+        ),
+    };
+    std::future::poll_fn(|cx| std::future::Future::poll(std::pin::Pin::new(&mut waiter.task), cx))
+        .await
+        .unwrap_or(Err("write_failed"))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -779,20 +1096,57 @@ mod tests {
         hasher.finish()
     }
 
+    #[cfg(unix)]
+    fn private_staging_dir(scratch: &Scratch) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch.0.join("stage");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        dir
+    }
+
+    #[cfg(unix)]
+    fn strict_owner(
+        target: PathBuf,
+        stage_dir: PathBuf,
+        wanted: Arc<AtomicBool>,
+        flush: impl FnOnce(&Path) -> Result<(), &'static str> + Send + 'static,
+        started: tokio::sync::oneshot::Sender<()>,
+        release: tokio::sync::oneshot::Receiver<()>,
+    ) -> impl std::future::Future<Output = Result<usize, &'static str>> + Send {
+        export_strict_with(
+            target,
+            stage_dir,
+            create_private,
+            flush,
+            move || wanted.load(Ordering::SeqCst),
+            |path| async move {
+                std::fs::write(&path, "staged export").unwrap();
+                let _ = started.send(());
+                let _ = release.await;
+                Ok::<usize, &'static str>(1)
+            },
+        )
+    }
+
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_strict_export_that_cannot_stage_leaves_an_existing_target_alone() {
         let scratch = Scratch::new("strict-refuse");
         let target = scratch.0.join("keys.txt");
         std::fs::write(&target, "previous export").unwrap();
         let before = digest(&target);
+        let stage_dir = private_staging_dir(&scratch);
         let writer_ran = Arc::new(AtomicBool::new(false));
         let writer_ran_in = Arc::clone(&writer_ran);
 
         let outcome = run_export(
             &target,
-            StagingPolicy::Strict,
+            Staging::Private(stage_dir.clone()),
             |_| Err(io::Error::from(io::ErrorKind::PermissionDenied)),
             || true,
+            None,
+            |_| Ok::<(), &'static str>(()),
             move |_| {
                 writer_ran_in.store(true, Ordering::SeqCst);
                 async { Ok::<usize, &'static str>(1) }
@@ -807,7 +1161,84 @@ mod tests {
         );
         assert_eq!(digest(&target), before);
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "previous export");
-        assert!(partial_files(&scratch.0).is_empty());
+        assert!(partial_files(&stage_dir).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_strict_export_refuses_an_unprotected_stage_before_the_writer_runs() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = Scratch::new("strict-unprotected");
+        let target = scratch.0.join("keys.txt");
+        std::fs::write(&target, "previous export").unwrap();
+        let before = digest(&target);
+        let stage_dir = scratch.0.join("stage");
+        std::fs::create_dir(&stage_dir).unwrap();
+        std::fs::set_permissions(&stage_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let created = Arc::new(AtomicBool::new(false));
+        let created_in = Arc::clone(&created);
+        let writer_ran = Arc::new(AtomicBool::new(false));
+        let writer_ran_in = Arc::clone(&writer_ran);
+
+        let outcome = run_export(
+            &target,
+            Staging::Private(stage_dir.clone()),
+            move |_| {
+                created_in.store(true, Ordering::SeqCst);
+                Err(io::Error::from(io::ErrorKind::PermissionDenied))
+            },
+            || true,
+            None,
+            |_| Ok::<(), &'static str>(()),
+            move |_| {
+                writer_ran_in.store(true, Ordering::SeqCst);
+                async { Ok::<usize, &'static str>(1) }
+            },
+        )
+        .await;
+
+        assert_eq!(outcome, Err("permission_denied"));
+        assert!(
+            !created.load(Ordering::SeqCst),
+            "the stage file is never created"
+        );
+        assert!(!writer_ran.load(Ordering::SeqCst));
+        assert_eq!(digest(&target), before);
+        assert!(partial_files(&stage_dir).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_strict_export_refuses_a_substituted_stage_before_the_writer_runs() {
+        let scratch = Scratch::new("strict-substituted");
+        let target = scratch.0.join("keys.txt");
+        std::fs::write(&target, "previous export").unwrap();
+        let before = digest(&target);
+        let stage_dir = private_staging_dir(&scratch);
+        let writer_ran = Arc::new(AtomicBool::new(false));
+        let writer_ran_in = Arc::clone(&writer_ran);
+
+        let outcome = run_export(
+            &target,
+            Staging::Private(stage_dir.clone()),
+            |path| std::os::unix::fs::symlink("planted", path),
+            || true,
+            None,
+            |_| Ok::<(), &'static str>(()),
+            move |_| {
+                writer_ran_in.store(true, Ordering::SeqCst);
+                async { Ok::<usize, &'static str>(1) }
+            },
+        )
+        .await;
+
+        assert_eq!(outcome, Err("invalid_path"));
+        assert!(!writer_ran.load(Ordering::SeqCst));
+        assert_eq!(digest(&target), before);
+        assert!(
+            partial_files(&stage_dir).is_empty(),
+            "the planted symlink is removed"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -818,9 +1249,11 @@ mod tests {
 
         let outcome = run_export(
             &target,
-            StagingPolicy::AllowDirectFallback,
+            Staging::Fallback,
             |_| Err(io::Error::from(io::ErrorKind::PermissionDenied)),
             || true,
+            None,
+            |_| Ok::<(), &'static str>(()),
             |path| async move {
                 std::fs::write(&path, "fresh export").unwrap();
                 Ok::<usize, &'static str>(1)
@@ -833,47 +1266,188 @@ mod tests {
         assert!(partial_files(&scratch.0).is_empty());
     }
 
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn cancellation_keeps_staging_until_the_writer_stops_then_removes_it() {
         let scratch = Scratch::new("slow-cancel");
         let target = scratch.0.join("keys.txt");
         std::fs::write(&target, "previous export").unwrap();
         let before = digest(&target);
-        let dir = scratch.0.clone();
+        let stage_dir = private_staging_dir(&scratch);
+        let wanted = Arc::new(AtomicBool::new(true));
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let (release_tx, release_rx) = tokio::sync::oneshot::channel();
 
-        let task = tokio::spawn(async move {
-            run_export(
-                &target,
-                StagingPolicy::Strict,
-                create_private,
-                || false,
-                |path| async move {
-                    std::fs::write(&path, "staged export").unwrap();
-                    let _ = started_tx.send(());
-                    let _ = release_rx.await;
-                    Ok::<usize, &'static str>(1)
-                },
-            )
-            .await
-        });
+        let waiter = tokio::spawn(strict_owner(
+            target.clone(),
+            stage_dir.clone(),
+            Arc::clone(&wanted),
+            |_| Ok::<(), &'static str>(()),
+            started_tx,
+            release_rx,
+        ));
 
         started_rx.await.expect("the writer has started");
-        assert_eq!(digest(&dir.join("keys.txt")), before);
+        assert!(wanted.load(Ordering::SeqCst), "wanted is true at the start");
+        assert_eq!(digest(&target), before);
         assert_eq!(
-            partial_files(&dir).len(),
+            partial_files(&stage_dir).len(),
             1,
             "staging must persist while the writer owns it"
         );
 
+        wanted.store(false, Ordering::SeqCst);
+        assert_eq!(
+            partial_files(&stage_dir).len(),
+            1,
+            "a cancelled waiter must not delete staging under the writer"
+        );
         release_tx.send(()).unwrap();
-        assert_eq!(task.await.unwrap(), Err("cancelled"));
-        assert_eq!(digest(&dir.join("keys.txt")), before);
+        assert_eq!(waiter.await.unwrap(), Err("cancelled"));
+        assert_eq!(digest(&target), before);
         assert!(
-            partial_files(&dir).is_empty(),
+            partial_files(&stage_dir).is_empty(),
             "staging is removed once the writer has returned"
         );
+        assert!(
+            stage_dir.exists(),
+            "the caller-owned staging directory is kept"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_aborted_waiter_leaves_the_strict_writer_owner_to_clean_up() {
+        let scratch = Scratch::new("abort-strict");
+        let target = scratch.0.join("keys.txt");
+        std::fs::write(&target, "previous export").unwrap();
+        let before = digest(&target);
+        let stage_dir = private_staging_dir(&scratch);
+        let wanted = Arc::new(AtomicBool::new(true));
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+
+        let waiter = tokio::spawn(strict_owner(
+            target.clone(),
+            stage_dir.clone(),
+            Arc::clone(&wanted),
+            |_| Ok::<(), &'static str>(()),
+            started_tx,
+            release_rx,
+        ));
+        started_rx.await.expect("the writer has started");
+        assert_eq!(digest(&target), before);
+        assert_eq!(partial_files(&stage_dir).len(), 1);
+
+        waiter.abort();
+        let _ = waiter.await;
+        assert!(
+            wanted.load(Ordering::SeqCst),
+            "the external lifecycle predicate is untouched"
+        );
+        assert_eq!(
+            partial_files(&stage_dir).len(),
+            1,
+            "the detached owner still holds staging after the waiter is aborted"
+        );
+        assert_eq!(digest(&target), before);
+
+        release_tx.send(()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !partial_files(&stage_dir).is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the detached owner did not remove staging after the writer exited"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            digest(&target),
+            before,
+            "a cancelled export never publishes"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn an_aborted_waiter_during_flush_cancels_publication() {
+        let scratch = Scratch::new("abort-flush");
+        let target = scratch.0.join("keys.txt");
+        std::fs::write(&target, "previous export").unwrap();
+        let before = digest(&target);
+        let stage_dir = private_staging_dir(&scratch);
+        let wanted = Arc::new(AtomicBool::new(true));
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let flush_barrier = Arc::clone(&barrier);
+        let (flush_started_tx, flush_started_rx) = tokio::sync::oneshot::channel();
+
+        let waiter = tokio::spawn(export_strict_with(
+            target.clone(),
+            stage_dir.clone(),
+            create_private,
+            move |_path: &Path| {
+                let _ = flush_started_tx.send(());
+                flush_barrier.wait();
+                Ok(())
+            },
+            {
+                let wanted = Arc::clone(&wanted);
+                move || wanted.load(Ordering::SeqCst)
+            },
+            |path| async move {
+                std::fs::write(&path, "staged export").unwrap();
+                Ok::<usize, &'static str>(1)
+            },
+        ));
+
+        flush_started_rx.await.expect("the flush has started");
+        assert!(wanted.load(Ordering::SeqCst), "external keep is still true");
+        assert_eq!(partial_files(&stage_dir).len(), 1);
+        assert_eq!(digest(&target), before);
+
+        waiter.abort();
+        let _ = waiter.await;
+        assert!(wanted.load(Ordering::SeqCst));
+        barrier.wait();
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !partial_files(&stage_dir).is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "staging was not removed after the held flush"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(digest(&target), before, "a dropped waiter never publishes");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_strict_flush_error_removes_staging_without_publishing() {
+        let scratch = Scratch::new("strict-flush-error");
+        let target = scratch.0.join("keys.txt");
+        std::fs::write(&target, "previous export").unwrap();
+        let before = digest(&target);
+        let stage_dir = private_staging_dir(&scratch);
+
+        let outcome = export_strict_with(
+            target.clone(),
+            stage_dir.clone(),
+            create_private,
+            |_| Err("disk_full"),
+            || true,
+            |path| async move {
+                std::fs::write(&path, "staged export").unwrap();
+                Ok::<usize, &'static str>(1)
+            },
+        )
+        .await;
+
+        assert_eq!(outcome, Err("disk_full"));
+        assert_eq!(digest(&target), before);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "previous export");
+        assert!(partial_files(&stage_dir).is_empty());
+        assert!(stage_dir.exists(), "only owned staging is removed");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -952,16 +1526,9 @@ mod tests {
         let source = client_on_store(&scratch.0.join("source"), "SOURCE").await;
         encrypted_message(&source, room_id!("!a:example.org"), "x").await;
         let file = scratch.0.join("keys.txt");
-        let exported = export_with(
-            &source,
-            &file,
-            "pass",
-            |_| {},
-            || true,
-            StagingPolicy::Direct,
-        )
-        .await
-        .expect("export");
+        let exported = export_with(&source, &file, "pass", |_| {}, || true, Staging::Direct)
+            .await
+            .expect("export");
         assert_eq!(exported, 1);
         let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
