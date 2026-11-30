@@ -10148,7 +10148,7 @@ mod gallery_tests {
         AnySyncTimelineEvent,
     };
     use matrix_sdk::ruma::room_version_rules::RoomVersionRules;
-    use serde_json::Value;
+    use serde_json::{json, Value};
 
     const MXC_A: &str = "mxc://sable.example/aaaaaaaaaaaaaaaaaaaa";
     const MXC_B: &str = "mxc://sable.example/bbbbbbbbbbbbbbbbbbbb";
@@ -10664,7 +10664,7 @@ mod thread_utd_tests {
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use matrix_sdk_base::RequestedRequiredStates;
     use matrix_sdk_ui::timeline::{TimelineBuilder, TimelineFocus};
-    use serde_json::Value;
+    use serde_json::{json, Value};
     use std::collections::{HashMap, VecDeque};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -11447,7 +11447,7 @@ mod hidden_event_tests {
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use matrix_sdk_base::RequestedRequiredStates;
     use matrix_sdk_ui::timeline::{Timeline, TimelineBuilder, TimelineFocus};
-    use serde_json::Value;
+    use serde_json::{json, Value};
     use std::collections::{HashMap, VecDeque};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
