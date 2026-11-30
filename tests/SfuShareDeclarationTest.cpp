@@ -686,7 +686,7 @@ private slots:
         f.engine.stop();
     }
 
-    void aMissingDecoderAndAnUnsupportedShapeHaveDifferentReasons()
+    void aPolicyFilteredCodecDoesNotClaimAMissingDecoder()
     {
         const auto restore = qScopeGuard(
             [] { qunsetenv("LIGHTNING_RECEIVE_VIDEO_CODEC"); });
@@ -694,6 +694,13 @@ private slots:
                  {QByteArrayLiteral("rtpvp8depay"),
                   QByteArrayLiteral("vp8dec")}).isEmpty())
             QSKIP("no VP8 receive chain to stand in for a present decoder");
+        bool h264Factories = false;
+        for (const auto &codec :
+             SfuMediaEngine::receivableVideoCodecsForReason(true))
+            h264Factories = h264Factories
+                || codec.encoding == QLatin1String("H264");
+        if (!h264Factories)
+            QSKIP("no H.264 factories to hide behind the VP8-only override");
         KeyedCall f;
         qputenv("LIGHTNING_RECEIVE_VIDEO_CODEC", "vp8");
 
@@ -717,7 +724,7 @@ private slots:
             &f.call, "unsupportedVideoReason", Qt::DirectConnection,
             Q_RETURN_ARG(QString, reason),
             Q_ARG(QString, QStringLiteral("TR_h264"))));
-        QCOMPARE(reason, QStringLiteral("missing_plugin"));
+        QCOMPARE(reason, QStringLiteral("unsupported_codec"));
 
         qunsetenv("LIGHTNING_RECEIVE_VIDEO_CODEC");
         QVariantMap screen;
@@ -746,6 +753,11 @@ private slots:
             QSKIP("no VP8 receive chain to stand in for a present decoder");
         KeyedCall f;
         qputenv("LIGHTNING_RECEIVE_VIDEO_CODEC", "vp8");
+        bool h264Factories = false;
+        for (const auto &codec :
+             SfuMediaEngine::receivableVideoCodecsForReason(true))
+            h264Factories = h264Factories
+                || codec.encoding == QLatin1String("H264");
         WarningCapture warnings;
 
         QVariantMap camera;
@@ -762,8 +774,14 @@ private slots:
         f.call.ingestParticipantsForTest({person});
 
         const QString log = warnings.text();
-        QVERIFY2(log.contains(QStringLiteral("reason= \"missing_plugin\"")),
+        const QString expected = h264Factories
+            ? QStringLiteral("unsupported_codec")
+            : QStringLiteral("missing_plugin");
+        QVERIFY2(log.contains(QStringLiteral("reason= \"%1\"").arg(expected)),
                  qPrintable(log));
+        if (h264Factories)
+            QVERIFY2(!log.contains(QStringLiteral("missing_plugin")),
+                     qPrintable(log));
         QVERIFY2(log.contains(QStringLiteral("encrypted= true")),
                  qPrintable(log));
         QVERIFY2(!log.contains(QStringLiteral("v=0")),

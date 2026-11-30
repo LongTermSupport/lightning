@@ -3648,7 +3648,11 @@ QString SfuCallController::unsupportedVideoCodec(const QString &trackKey) const
     for (const auto &codec :
          SfuMediaEngine::receivableVideoCodecs(m_roomEncrypted))
         receivable << codec.encoding;
-    return lightning::calls::unsupportedVideo(mimes, receivable,
+    QStringList available;
+    for (const auto &codec :
+         SfuMediaEngine::receivableVideoCodecsForReason(m_roomEncrypted))
+        available << codec.encoding;
+    return lightning::calls::unsupportedVideo(mimes, receivable, available,
                                               m_roomEncrypted).codec;
 #else
     Q_UNUSED(trackKey);
@@ -3666,7 +3670,11 @@ QString SfuCallController::unsupportedVideoReason(const QString &trackKey) const
     for (const auto &codec :
          SfuMediaEngine::receivableVideoCodecs(m_roomEncrypted))
         receivable << codec.encoding;
-    return lightning::calls::unsupportedVideo(mimes, receivable,
+    QStringList available;
+    for (const auto &codec :
+         SfuMediaEngine::receivableVideoCodecsForReason(m_roomEncrypted))
+        available << codec.encoding;
+    return lightning::calls::unsupportedVideo(mimes, receivable, available,
                                               m_roomEncrypted).reason;
 #else
     Q_UNUSED(trackKey);
