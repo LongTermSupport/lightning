@@ -58,6 +58,23 @@ unsigned int GstCallMediaBackend::microphoneRtpMtuForTest() const
 
 namespace {
 
+QString cameraSwitchCategory(const QString &category)
+{
+    if (category == QLatin1String("camera_busy")
+        || category == QLatin1String("camera_resource"))
+        return QStringLiteral("busy");
+    if (category == QLatin1String("camera_unavailable"))
+        return QStringLiteral("unplugged");
+    if (category == QLatin1String("not_allowed")
+        || category == QLatin1String("denied")
+        || category == QLatin1String("camera_not_allowed"))
+        return QStringLiteral("denied");
+    if (category == QLatin1String("timeout")
+        || category == QLatin1String("camera_timeout"))
+        return QStringLiteral("timeout");
+    return QStringLiteral("start_failed");
+}
+
 // GStreamer calls back on its own threads; marshalled lambdas must never run
 // against a destroyed backend. The queued invocation uses the backend as
 // receiver, so anything in flight when it dies is dropped by Qt.
@@ -405,6 +422,7 @@ bool insideBinNamed(GstObject *element, std::initializer_list<const char *> pref
 struct CameraStart {
     GstCallMediaBackend *backend = nullptr;
     quintptr token = 0;
+    quint64 serial = 0;
 };
 
 void cameraStartAsync(GstElement *front, gpointer data)
@@ -418,16 +436,12 @@ void cameraStartAsync(GstElement *front, gpointer data)
         gst_object_unref(parent);
     }
     GST_STATE_UNLOCK(front);
-    if (!ok) {
-        GstCallMediaBackend *backend = ctx->backend;
-        const quintptr token = ctx->token;
-        marshal(backend, [backend, token] {
-            QMetaObject::invokeMethod(
-                backend, "handleCameraLost", Qt::DirectConnection,
-                Q_ARG(quintptr, token),
-                Q_ARG(QString, QStringLiteral("camera_failed")));
-        });
-    }
+    GstCallMediaBackend *backend = ctx->backend;
+    const quintptr token = ctx->token;
+    const quint64 serial = ctx->serial;
+    marshal(backend, [backend, token, serial, ok] {
+        backend->noteCameraFrontStarted(token, serial, ok);
+    });
 }
 
 void cameraStartFree(gpointer data)
@@ -1335,32 +1349,32 @@ bool GstCallMediaBackend::startCameraLocked()
         Q_EMIT cameraAccessNeeded(m_session.callId);
         return true;
     }
-    if (!plan.refusal.isEmpty()) {
+    const auto fail = [this](const QString &category) {
+        const quint64 serial = std::exchange(m_session.cameraSwitchSerial, 0);
         m_session.cameraWanted = false;
-        Q_EMIT cameraFailed(m_session.callId, plan.refusal);
+        Q_EMIT cameraFailed(m_session.callId, category);
+        if (serial != 0)
+            Q_EMIT cameraSelectionFailed(m_session.callId, serial,
+                                         cameraSwitchCategory(category));
         return false;
-    }
+    };
+    if (!plan.refusal.isEmpty())
+        return fail(plan.refusal);
     GstElement *front = buildCameraFront(plan);
-    if (!front) {
-        m_session.cameraWanted = false;
-        Q_EMIT cameraFailed(m_session.callId,
-                            QStringLiteral("camera_failed"));
-        return false;
-    }
+    if (!front)
+        return fail(QStringLiteral("camera_failed"));
     if (!gst_bin_add(GST_BIN(m_session.pipeline), front)
         || !gst_element_link(front, m_session.camInput)) {
         if (GST_OBJECT_PARENT(front))
             gst_bin_remove(GST_BIN(m_session.pipeline), front);
-        m_session.cameraWanted = false;
-        Q_EMIT cameraFailed(m_session.callId,
-                            QStringLiteral("camera_failed"));
-        return false;
+        return fail(QStringLiteral("camera_failed"));
     }
     m_session.camFront = front;
     gst_element_set_locked_state(front, TRUE);
     gst_element_call_async(
         front, cameraStartAsync,
-        new CameraStart{this, reinterpret_cast<quintptr>(m_session.pipeline)},
+        new CameraStart{this, reinterpret_cast<quintptr>(m_session.pipeline),
+                        m_session.cameraSwitchSerial},
         cameraStartFree);
     qCInfo(lcCallMedia) << "camera started";
     return true;
@@ -1381,6 +1395,20 @@ void GstCallMediaBackend::stopCameraLocked()
     stopRemovedFrontAsync(GST_BIN(m_session.pipeline), front);
     closePortalFdLocked();
     qCInfo(lcCallMedia) << "camera stopped";
+}
+
+void GstCallMediaBackend::cameraSelectionChanged(const QString &callId,
+                                                 quint64 serial)
+{
+    if (!m_sessionActive || m_session.callId != callId || serial == 0)
+        return;
+    // With the camera off, or no video chain yet, the resolver reads the new
+    // choice when the camera is enabled; there is no renegotiation here.
+    if (!m_session.cameraWanted || !m_session.camInput || !m_session.pipeline)
+        return;
+    stopCameraLocked();
+    m_session.cameraSwitchSerial = serial;
+    startCameraLocked();
 }
 
 void GstCallMediaBackend::closePortalFdLocked()
@@ -1404,8 +1432,12 @@ void GstCallMediaBackend::providePortalCamera(const QString &callId, int fd)
         return;
     }
     if (fd < 0) {
+        const quint64 serial = std::exchange(m_session.cameraSwitchSerial, 0);
         m_session.cameraWanted = false;
         Q_EMIT cameraFailed(callId, QStringLiteral("camera_unavailable"));
+        if (serial != 0)
+            Q_EMIT cameraSelectionFailed(callId, serial,
+                                         QStringLiteral("start_failed"));
         return;
     }
     closePortalFdLocked();
@@ -1419,6 +1451,7 @@ void GstCallMediaBackend::setCameraEnabled(const QString &callId, bool on)
         return;
     m_session.cameraWanted = on;
     if (!on) {
+        m_session.cameraSwitchSerial = 0;
         stopCameraLocked();
         return;
     }
@@ -1620,6 +1653,28 @@ bool GstCallMediaBackend::remoteFrameWanted(int padSerial)
     return now - m_lastNewestPadFrameMs.load() > kNewestPadQuietMs;
 }
 
+void GstCallMediaBackend::noteCameraFrontStarted(quintptr token, quint64 serial,
+                                                 bool ok)
+{
+    if (!tokenMatchesLiveSession(token))
+        return;
+    if (serial == 0) {
+        if (!ok)
+            handleCameraLost(token, QStringLiteral("camera_failed"));
+        return;
+    }
+    if (serial != m_session.cameraSwitchSerial)
+        return;
+    m_session.cameraSwitchSerial = 0;
+    if (ok) {
+        Q_EMIT cameraSelectionApplied(m_session.callId, serial);
+        return;
+    }
+    handleCameraLost(token, QStringLiteral("camera_failed"));
+    Q_EMIT cameraSelectionFailed(m_session.callId, serial,
+                                 QStringLiteral("start_failed"));
+}
+
 void GstCallMediaBackend::handleCameraLost(quintptr token,
                                            const QString &category)
 {
@@ -1636,11 +1691,20 @@ void GstCallMediaBackend::handleCameraLost(quintptr token,
         }
         return;
     }
-    if (!m_session.camFront && !m_session.cameraWanted)
+    if (!m_session.camFront && !m_session.cameraWanted) {
+        const quint64 serial = std::exchange(m_session.cameraSwitchSerial, 0);
+        if (serial != 0)
+            Q_EMIT cameraSelectionFailed(m_session.callId, serial,
+                                         cameraSwitchCategory(category));
         return;
+    }
+    const quint64 serial = std::exchange(m_session.cameraSwitchSerial, 0);
     stopCameraLocked();
     m_session.cameraWanted = false;
     Q_EMIT cameraFailed(m_session.callId, category);
+    if (serial != 0)
+        Q_EMIT cameraSelectionFailed(m_session.callId, serial,
+                                     cameraSwitchCategory(category));
 }
 
 void GstCallMediaBackend::addRemoteCandidate(const QString &callId,
