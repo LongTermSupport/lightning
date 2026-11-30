@@ -354,8 +354,11 @@ desktop.
 
 Credentials and configuration are read from `LIGHTNING_LIVE_*` in the
 environment or, when `LIGHTNING_LIVE_ENV_FILE` names one, from a
-`KEY=VALUE` text file (`#` comments allowed) that must not be group- or
-world-readable. Both accounts are needed:
+`KEY=VALUE` text file (`#` comments allowed) that must be a private regular
+file: not group- or world-readable, not a FIFO or other special file, and at
+most 64 KiB. A non-regular or oversized file is refused before it is opened
+(so a FIFO cannot block the driver) with fixed error text. Both accounts are
+needed:
 `LIGHTNING_LIVE_HOMESERVER`, `LIGHTNING_LIVE_ROOM`,
 `LIGHTNING_LIVE_USER`, `LIGHTNING_LIVE_PASSWORD`, `LIGHTNING_LIVE_STORE`,
 and the `_B` forms of the last three for the answering account. The two
@@ -365,8 +368,13 @@ absent, or an existing empty directory. A path
 that holds another account's data, a non-empty directory or an alias of the
 other store is refused with the skip exit and is never deleted.
 `LIGHTNING_LIVE_USER_B` is the caller's invite target, so both user values
-should be full Matrix IDs in a room both accounts have joined. `LIGHTNING_LIVE_PEER_BIN` (or the driver's first
-argument) names the peer executable. Values are put only into each peer's
+must be full `@user:server` Matrix IDs in a room both accounts have joined.
+The driver captures the caller's room and call ID and requires the answerer's
+ring, both active reports and the answerer's teardown to carry that same
+room/call and the other configured sender. Reported IDs are used only inside
+the harness correlation and are never copied into the printed result or error
+text. `LIGHTNING_LIVE_PEER_BIN` (or the driver's first argument) names the
+peer executable. Values are put only into each peer's
 environment; they are never placed on a command line or printed, and a
 malformed helper line is reported by its peer label rather than content.
 `LIGHTNING_LIVE_TIMEOUT_MS` (default 120000, capped at 230000 so the 240 s

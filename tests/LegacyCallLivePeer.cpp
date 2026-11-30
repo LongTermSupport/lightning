@@ -38,6 +38,10 @@
 #include <QStringList>
 #include <QTemporaryDir>
 
+#if defined(Q_OS_UNIX)
+#include <sys/stat.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -57,6 +61,8 @@ constexpr int kHarnessSkip = 77;
 
 // CallController::EndReason::RemoteHangup, as the peer reports it in JSON.
 constexpr int kRemoteHangup = 2;
+
+constexpr qint64 kMaxEnvFileBytes = 64 * 1024;
 
 // Values may be credentials: nothing here is ever printed.
 struct ScenarioConfig {
@@ -197,6 +203,7 @@ public:
     {
         return int(m_numbers.value(key, 0.0));
     }
+    QString text(const QString &key) const { return m_strings.value(key); }
     double peak() const { return m_numbers.value(QStringLiteral("peak"), 0.0); }
     QString label() const { return m_label; }
 
@@ -240,6 +247,8 @@ private:
         for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
             if (it.value().isDouble())
                 m_numbers.insert(it.key(), it.value().toDouble());
+            else if (it.value().isString())
+                m_strings.insert(it.key(), it.value().toString());
         }
     }
 
@@ -248,6 +257,7 @@ private:
     QByteArray m_buffer;
     QSet<QString> m_events;
     QHash<QString, double> m_numbers;
+    QHash<QString, QString> m_strings;
     int m_state = -1;
 };
 
@@ -283,6 +293,15 @@ bool readEnvFile(const QString &path, QHash<QString, QString> *values,
         *error = QStringLiteral("env file is not readable");
         return false;
     }
+    // Opening a FIFO blocks until a writer appears; ordinary files do not.
+    if (!info.isFile()) {
+        *error = QStringLiteral("env file is not a regular file");
+        return false;
+    }
+    if (info.size() < 0 || info.size() > kMaxEnvFileBytes) {
+        *error = QStringLiteral("env file is too large");
+        return false;
+    }
     const auto risky = QFileDevice::ReadGroup | QFileDevice::WriteGroup
         | QFileDevice::ReadOther | QFileDevice::WriteOther;
     if ((info.permissions() & risky) != QFileDevice::Permissions()) {
@@ -294,8 +313,15 @@ bool readEnvFile(const QString &path, QHash<QString, QString> *values,
         *error = QStringLiteral("env file is not readable");
         return false;
     }
+    qint64 total = 0;
     while (!file.atEnd()) {
-        const QString line = QString::fromUtf8(file.readLine()).trimmed();
+        const QByteArray raw = file.readLine();
+        total += raw.size();
+        if (total > kMaxEnvFileBytes) {
+            *error = QStringLiteral("env file is too large");
+            return false;
+        }
+        const QString line = QString::fromUtf8(raw).trimmed();
         if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
             continue;
         const int eq = line.indexOf(QLatin1Char('='));
@@ -533,8 +559,18 @@ ScenarioOutcome runScenario(const ScenarioConfig &config)
     if (a.saw(QStringLiteral("call:refused"))
         || !a.saw(QStringLiteral("call:ok")))
         return fail(QStringLiteral("call refused"));
+    const QString room = a.text(QStringLiteral("room"));
+    const QString callId = a.text(QStringLiteral("call"));
+    if (room != config.room || callId.isEmpty())
+        return fail(QStringLiteral("A did not report its call in the configured "
+                                   "room"));
     if (!b.waitFor([&] { return b.state() == 2; }, &deadline, &error))
         return fail(error);
+    if (b.text(QStringLiteral("room")) != room
+        || b.text(QStringLiteral("call")) != callId
+        || b.text(QStringLiteral("sender")) != config.userA)
+        return fail(QStringLiteral("B did not ring for A's call in the "
+                                   "configured room"));
 
     if (!b.send(QStringLiteral("answer")))
         return fail(QStringLiteral("B: cannot send answer"));
@@ -552,6 +588,13 @@ ScenarioOutcome runScenario(const ScenarioConfig &config)
         return fail(QStringLiteral("A: call did not become active"));
     if (!b.waitFor([&] { return b.state() == 4; }, &deadline, &error))
         return fail(QStringLiteral("B: call did not become active"));
+    if (a.text(QStringLiteral("room")) != room
+        || a.text(QStringLiteral("call")) != callId
+        || a.text(QStringLiteral("sender")) != config.userB
+        || b.text(QStringLiteral("room")) != room
+        || b.text(QStringLiteral("call")) != callId
+        || b.text(QStringLiteral("sender")) != config.userA)
+        return fail(QStringLiteral("the active call does not match A's call"));
 
     QElapsedTimer hold;
     hold.start();
@@ -572,6 +615,11 @@ ScenarioOutcome runScenario(const ScenarioConfig &config)
                 return fail(child->label()
                             + QStringLiteral(": left the call during the media "
                                              "sample"));
+            if (child->text(QStringLiteral("room")) != room
+                || child->text(QStringLiteral("call")) != callId)
+                return fail(child->label()
+                            + QStringLiteral(": reported a different call "
+                                             "during the media sample"));
         }
     }
     if (deadline.hasExpired())
@@ -606,9 +654,16 @@ ScenarioOutcome runScenario(const ScenarioConfig &config)
         return fail(QStringLiteral("hangup refused"));
     if (!b.waitFor([&] { return ended(b); }, &deadline, &error))
         return fail(QStringLiteral("B did not observe the hangup: ") + error);
+    if (b.text(QStringLiteral("room")) != room
+        || b.text(QStringLiteral("call")) != callId
+        || b.text(QStringLiteral("sender")) != config.userA)
+        return fail(QStringLiteral("B's teardown did not match A's call"));
     if (!a.waitFor([&] { return ended(a); }, &deadline, &error))
         return fail(QStringLiteral("A did not reach a terminated state: ")
                     + error);
+    if (a.text(QStringLiteral("room")) != room
+        || a.text(QStringLiteral("call")) != callId)
+        return fail(QStringLiteral("A's teardown did not match its call"));
     if (b.number(QStringLiteral("end")) != kRemoteHangup)
         return fail(QStringLiteral("B did not observe a remote hangup"));
 
@@ -646,24 +701,14 @@ void emitLine(const QJsonObject &object)
     std::fflush(stdout);
 }
 
-void emitState(int state, bool counters, int end = 0)
-{
-    QJsonObject object;
-    object.insert(QStringLiteral("event"), QStringLiteral("state"));
-    object.insert(QStringLiteral("state"), state);
-    object.insert(QStringLiteral("end"), end);
-    if (counters) {
-        object.insert(QStringLiteral("audioPackets"), 12);
-        object.insert(QStringLiteral("peak"), 0.25);
-        object.insert(QStringLiteral("videoFrames"), 3);
-        object.insert(QStringLiteral("sentFrames"), 3);
-    }
-    emitLine(object);
-}
-
 QString remoteEndedMarker(const QString &directory)
 {
     return directory + QStringLiteral("/remote-ended");
+}
+
+QString callIdMarker(const QString &directory)
+{
+    return directory + QStringLiteral("/call-id");
 }
 
 int runFakeChild(const QString &mode, const QString &directory,
@@ -682,33 +727,88 @@ int runFakeChild(const QString &mode, const QString &directory,
     const bool malformed = mode == QLatin1String("malformed");
     const bool refused = mode == QLatin1String("refused");
     const bool stuck = mode == QLatin1String("stuck");
+    const bool unrelated = mode == QLatin1String("unrelated-call");
     const bool ignoreQuit = stuck || mode == QLatin1String("ignore-quit");
+    const QString room =
+        QString::fromLocal8Bit(qgetenv("LIGHTNING_LIVE_ROOM"));
+    const QString sender =
+        QString::fromLocal8Bit(qgetenv("LIGHTNING_LIVE_PEER"));
+
+    const auto readCallId = [&]() -> QString {
+        QFile file(callIdMarker(directory));
+        if (!file.open(QIODevice::ReadOnly))
+            return QString();
+        return QString::fromUtf8(file.readAll()).trimmed();
+    };
+    const auto currentCall = [&]() -> QString {
+        if (unrelated && role == QLatin1String("B"))
+            return QStringLiteral("call-b");
+        return readCallId();
+    };
+    const auto emitReport = [&](const QString &event, int state,
+                                bool counters, int end = 0,
+                                const QString &call = QString()) {
+        QJsonObject object;
+        object.insert(QStringLiteral("event"), event);
+        object.insert(QStringLiteral("room"), room);
+        object.insert(QStringLiteral("call"),
+                      call.isEmpty() ? currentCall() : call);
+        object.insert(QStringLiteral("sender"), sender);
+        object.insert(QStringLiteral("state"), state);
+        object.insert(QStringLiteral("end"), end);
+        if (counters) {
+            object.insert(QStringLiteral("audioPackets"), 12);
+            object.insert(QStringLiteral("peak"), 0.25);
+            object.insert(QStringLiteral("videoFrames"), 3);
+            object.insert(QStringLiteral("sentFrames"), 3);
+        }
+        emitLine(object);
+    };
+
     if (malformed) {
         std::fwrite("not-json\n", 1, 9, stdout);
         std::fflush(stdout);
     } else if (!silent) {
-        emitLine(QJsonObject{{QStringLiteral("event"), QStringLiteral("ready")}});
-        emitState(2, false);
+        emitReport(QStringLiteral("ready"), 0, false);
     }
 
     std::atomic<bool> stopWatcher{false};
     std::thread watcher;
-    const auto watchRemoteEnd = [&] {
-        if (directory.isEmpty() || stuck)
-            return;
+    if (!silent && !malformed && role == QLatin1String("B")) {
         watcher = std::thread([&] {
+            QString call;
+            if (unrelated) {
+                call = QStringLiteral("call-b");
+            } else {
+                while (!stopWatcher.load() && call.isEmpty()) {
+                    call = readCallId();
+                    if (call.isEmpty())
+                        std::this_thread::sleep_for(
+                            std::chrono::milliseconds(20));
+                }
+            }
+            if (stopWatcher.load())
+                return;
+            emitReport(QStringLiteral("state"), 2, false, 0, call);
+            if (stuck)
+                return;
+            if (unrelated) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                emitReport(QStringLiteral("state"), 4, true, 0, call);
+            }
             while (!stopWatcher.load()) {
                 if (QFile::exists(remoteEndedMarker(directory))) {
-                    emitState(5, true,
-                              mode == QLatin1String("local-end")
-                                  ? 1
-                                  : kRemoteHangup);
+                    emitReport(QStringLiteral("state"), 5, true,
+                               mode == QLatin1String("local-end")
+                                   ? 1
+                                   : kRemoteHangup,
+                               call);
                     return;
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
             }
         });
-    };
+    }
     const auto stopWatching = [&] {
         stopWatcher.store(true);
         if (watcher.joinable())
@@ -728,22 +828,21 @@ int runFakeChild(const QString &mode, const QString &directory,
         }
         if (command == QLatin1String("call")) {
             if (refused) {
-                emitLine(QJsonObject{{QStringLiteral("event"),
-                                      QStringLiteral("call:refused")}});
+                emitReport(QStringLiteral("call:refused"), 1, false);
                 continue;
             }
-            emitLine(QJsonObject{{QStringLiteral("event"),
-                                  QStringLiteral("call:ok")}});
-            emitState(4, true);
+            if (!directory.isEmpty()) {
+                QFile idFile(callIdMarker(directory));
+                if (idFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                    idFile.write("call-a");
+                    idFile.close();
+                }
+            }
+            emitReport(QStringLiteral("call:ok"), 4, true);
         } else if (command == QLatin1String("answer")) {
-            emitLine(QJsonObject{{QStringLiteral("event"),
-                                  QStringLiteral("answer:ok")}});
-            emitState(4, true);
-            watchRemoteEnd();
+            emitReport(QStringLiteral("answer:ok"), 4, true);
         } else if (command == QLatin1String("hangup")) {
-            emitLine(QJsonObject{{QStringLiteral("event"),
-                                  QStringLiteral("hangup:ok")}});
-            emitState(5, true, 1);
+            emitReport(QStringLiteral("hangup:ok"), 5, true, 1);
             if (!directory.isEmpty()) {
                 QFile marker(remoteEndedMarker(directory));
                 if (marker.open(QIODevice::WriteOnly | QIODevice::Truncate))
@@ -808,6 +907,8 @@ QString modeFor(const QString &name)
         return QStringLiteral("local-end");
     if (name == QLatin1String("exit-budget"))
         return QStringLiteral("slow-exit");
+    if (name == QLatin1String("unrelated-call"))
+        return QStringLiteral("unrelated-call");
     return QStringLiteral("ready");
 }
 
@@ -822,6 +923,21 @@ bool expect(const QString &name, const ScenarioOutcome &outcome,
         }
         if (!outcome.error.contains(QStringLiteral("missing environment"))) {
             *why = QStringLiteral("expected the missing variable names");
+            return false;
+        }
+        return true;
+    }
+    if (name == QLatin1String("env-nonregular")) {
+        if (outcome.code != kHarnessSkip) {
+            *why = QStringLiteral("expected skip");
+            return false;
+        }
+        if (!outcome.error.contains(QStringLiteral("not a regular file"))) {
+            *why = QStringLiteral("expected the non-regular-file refusal");
+            return false;
+        }
+        if (outcome.elapsedMs >= 2000) {
+            *why = QStringLiteral("non-regular env file did not fail bounded");
             return false;
         }
         return true;
@@ -892,6 +1008,11 @@ bool expect(const QString &name, const ScenarioOutcome &outcome,
         *why = QStringLiteral("expected the second exit wait to be bounded");
         return false;
     }
+    if (name == QLatin1String("unrelated-call")
+        && !outcome.error.contains(QStringLiteral("ring for A's call"))) {
+        *why = QStringLiteral("expected the unrelated call to be refused");
+        return false;
+    }
     if (name == QLatin1String("readiness-timeout")
         && !outcome.error.contains(QStringLiteral("timeout"))) {
         *why = QStringLiteral("expected a readiness timeout");
@@ -922,7 +1043,8 @@ int runSelfTest(const QString &requested)
         QStringLiteral("readiness-timeout"), QStringLiteral("malformed-output"),
         QStringLiteral("failed-call"),       QStringLiteral("stuck-peer"),
         QStringLiteral("unclean-exit"),      QStringLiteral("local-end"),
-        QStringLiteral("exit-budget"),       QStringLiteral("success"),
+        QStringLiteral("exit-budget"),       QStringLiteral("env-nonregular"),
+        QStringLiteral("unrelated-call"),    QStringLiteral("success"),
     };
     if (!requested.isEmpty() && !names.contains(requested)) {
         std::fprintf(stderr, "unknown case\n");
@@ -945,6 +1067,22 @@ int runSelfTest(const QString &requested)
             QString reason;
             const int rc = loadScenarioConfig(
                 QStringList(), QProcessEnvironment(), &unused, &reason);
+            outcome.code = rc;
+            outcome.error = reason;
+            outcome.elapsedMs = timer.elapsed();
+        } else if (name == QLatin1String("env-nonregular")) {
+            const QString path = directory.path() + QStringLiteral("/env");
+#if defined(Q_OS_UNIX)
+            ::mkfifo(QFile::encodeName(path).constData(), 0600);
+#else
+            QDir().mkpath(path);
+#endif
+            QProcessEnvironment env;
+            env.insert(QStringLiteral("LIGHTNING_LIVE_ENV_FILE"), path);
+            ScenarioConfig unused;
+            QString reason;
+            const int rc = loadScenarioConfig(
+                QStringList(), env, &unused, &reason);
             outcome.code = rc;
             outcome.error = reason;
             outcome.elapsedMs = timer.elapsed();
@@ -1111,9 +1249,22 @@ int main(int argc, char **argv)
     QString room = env("LIGHTNING_LIVE_ROOM");
     QString peer = env("LIGHTNING_LIVE_PEER");
 
+    // CallController clears the session at Ended; keep the identity it had.
+    QString lastRoom;
+    QString lastCall;
+    QString lastSender;
     const auto report = [&](const QString &event) {
+        if (!calls.activeRoomId().isEmpty())
+            lastRoom = calls.activeRoomId();
+        if (!calls.activeCallId().isEmpty())
+            lastCall = calls.activeCallId();
+        if (!calls.activeSenderId().isEmpty())
+            lastSender = calls.activeSenderId();
         QJsonObject line;
         line.insert(QStringLiteral("event"), event);
+        line.insert(QStringLiteral("room"), lastRoom);
+        line.insert(QStringLiteral("call"), lastCall);
+        line.insert(QStringLiteral("sender"), lastSender);
         line.insert(QStringLiteral("state"), calls.stateInt());
         line.insert(QStringLiteral("end"),
                     static_cast<int>(calls.endReason()));
