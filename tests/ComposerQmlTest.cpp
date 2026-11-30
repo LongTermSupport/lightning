@@ -948,7 +948,11 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(picker, "insertSnippet"));
         QTRY_VERIFY(composer->text().contains(QStringLiteral("//me waves")));
 
-        composer->setText(composer->text() + QStringLiteral(" edited"));
+        auto *rich = item("composerRichInput");
+        QVERIFY(rich);
+        const int end = rich->property("length").toInt();
+        QVERIFY(QMetaObject::invokeMethod(rich, "insert", Q_ARG(int, end),
+                                          Q_ARG(QString, QStringLiteral(" edited"))));
         QTRY_VERIFY(composer->text().endsWith(QStringLiteral("me waves edited")));
         const QString room = QStringLiteral("!general:mock.local");
         QTRY_VERIFY(drafts->load(room).value(QStringLiteral("text")).toString()

@@ -92,6 +92,20 @@ QString DraftStore::historyKey(const QString &draftKey)
     return draftKey + kHistorySeparator + QStringLiteral("history");
 }
 
+QVariantList DraftStore::loadHistoryRaw(const QString &draftKey) const
+{
+    if (m_memory.contains(draftKey))
+        return m_history.value(draftKey);
+    const auto it = m_history.constFind(draftKey);
+    if (it != m_history.constEnd())
+        return it.value();
+    if (!m_settings)
+        return {};
+    return m_settings->roomDraft(historyKey(draftKey))
+        .value(QStringLiteral("versions"))
+        .toList();
+}
+
 QVariantList DraftStore::loadHistory(const QString &draftKey) const
 {
     // A memory-only draft's revisions stay memory-only with it.
@@ -173,7 +187,7 @@ void DraftStore::saveInternal(const QString &draftKey,
     }
     const bool persist = persistAllowed(realRoomId);
     const QVariantMap old = load(draftKey);
-    QVariantList history = loadHistory(draftKey);
+    QVariantList history = loadHistoryRaw(draftKey);
     const QVariantMap content = contentOf(draft);
     if (!old.isEmpty() && contentOf(old) != content) {
         history.prepend(versionOf(old, old.value(QStringLiteral("updatedAt"))

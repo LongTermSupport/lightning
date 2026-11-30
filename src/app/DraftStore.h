@@ -72,6 +72,7 @@ private:
     bool persistAllowed(const QString &realRoomId) const;
     bool roomKnownEncrypted(const QString &realRoomId) const;
     QVariantList loadHistory(const QString &draftKey) const;
+    QVariantList loadHistoryRaw(const QString &draftKey) const;
     void saveHistory(const QString &draftKey, const QString &realRoomId,
                      const QVariantList &history);
     static QVariantMap contentOf(const QVariantMap &draft);
