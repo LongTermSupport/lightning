@@ -473,7 +473,6 @@ pub unsafe extern "C" fn mx_rust_account_data_listing(
 
 const CLIENT_COUNT_CAP: usize = 64;
 const CLIENT_NAME_CAP: usize = 80;
-const USER_CLIENTS_QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) fn clean_client_name(name: &str) -> String {
     name.chars().filter(|c| !c.is_control()).take(CLIENT_NAME_CAP).collect::<String>().trim().to_owned()
@@ -490,40 +489,9 @@ pub(crate) fn user_clients(
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
     bridge.spawn_room_action(async move {
-        let own_user = client.user_id().map(|u| u.to_owned());
-        let own_device = client.device_id().map(|d| d.to_owned());
-        let is_own_user = own_user.as_ref() == Some(&uid);
-
-        // One key query for the requested profile only; the SDK keeps the
-        // room's other members out of this path.
-        let queried = tokio::time::timeout(
-            USER_CLIENTS_QUERY_TIMEOUT,
-            client.encryption().request_user_identity(&uid),
-        )
-        .await
-        .map(|result| result.is_ok())
-        .unwrap_or(false);
-
-        let identity = client.encryption().get_user_identity(&uid).await.ok().flatten();
-        let mut identity_facts = json!({ "known": identity.is_some() });
-        if let Some(identity) = &identity {
-            // Kept separate: local/SAS trust, owner cross-signing and a past
-            // verification are different SDK predicates, not one badge.
-            identity_facts["verified"] = json!(identity.is_verified());
-            identity_facts["previously_verified"] =
-                json!(identity.was_previously_verified());
-            identity_facts["verification_violation"] =
-                json!(identity.has_verification_violation());
-        }
-
         let mut event = json!({
             "type": "user_clients", "op_id": op_id, "lifecycle": lifecycle,
-            "user_id": user_id,
-            "account_user_id": own_user.map(|u| u.to_string()).unwrap_or_default(),
-            "is_own_user": is_own_user,
-            "identity_query": if queried { "ready" } else { "failed" },
-            "identity": identity_facts,
-            "ok": false, "devices": [],
+            "user_id": user_id, "ok": false, "devices": [],
         });
         if let Ok(devices) = client.encryption().get_user_devices(&uid).await {
             let mut rows: Vec<Value> = devices
@@ -532,14 +500,6 @@ pub(crate) fn user_clients(
                     json!({
                         "device_id": d.device_id().as_str(),
                         "name": d.display_name().map(clean_client_name).unwrap_or_default(),
-                        "known": true,
-                        "is_current": is_own_user
-                            && own_device.as_ref().map(|id| id.as_str())
-                                == Some(d.device_id().as_str()),
-                        "verified": d.is_verified(),
-                        "cross_signed": d.is_cross_signed_by_owner(),
-                        "verified_with_cross_signing":
-                            d.is_verified_with_cross_signing(),
                     })
                 })
                 .collect();
