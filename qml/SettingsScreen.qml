@@ -52,6 +52,16 @@ Item {
     property bool storedMediaClearing: false
     property string storedMediaStatus: ""
     property var storedMediaClearOp: 0
+    property string storedMediaClearAccount: ""
+    property string storedMediaClearSession: ""
+
+    function abandonStoredMediaClear() {
+        root.storedMediaClearOp = 0
+        root.storedMediaClearAccount = ""
+        root.storedMediaClearSession = ""
+        root.storedMediaClearing = false
+        root.storedMediaStatus = ""
+    }
 
     // FontManager, or null. `fonts` is a context property from main.cpp that
     // several suites do not install, and `visible: false` does not stop
@@ -7088,6 +7098,10 @@ Item {
                                     enabled: !root.storedMediaClearing
                                     onClicked: {
                                         root.storedMediaStatus = ""
+                                        root.storedMediaClearAccount =
+                                            app.accounts.activeUserId
+                                        root.storedMediaClearSession =
+                                            app.sessionDeviceId
                                         root.storedMediaClearOp =
                                             app.clearStoredMedia()
                                         root.storedMediaClearing =
@@ -7128,7 +7142,16 @@ Item {
                                     function onStoredMediaCleared(opId, ok, files, bytes, outcome) {
                                         if (opId !== root.storedMediaClearOp)
                                             return
+                                        if (root.storedMediaClearAccount
+                                                !== app.accounts.activeUserId
+                                                || root.storedMediaClearSession
+                                                !== app.sessionDeviceId) {
+                                            root.abandonStoredMediaClear()
+                                            return
+                                        }
                                         root.storedMediaClearOp = 0
+                                        root.storedMediaClearAccount = ""
+                                        root.storedMediaClearSession = ""
                                         root.storedMediaClearing = false
                                         if (!ok || outcome === "clean_failed"
                                                 || outcome === "policy_restore_failed")
@@ -7142,26 +7165,41 @@ Item {
                                                 "No kept media needed removing. "
                                                 + "Attachments that have not been "
                                                 + "uploaded were kept.")
-                                        else if (outcome === "clean_unverified")
-                                            root.storedMediaStatus = qsTr(
-                                                "Cleaning finished. This build "
-                                                + "cannot verify how much media "
-                                                + "was removed. Attachments that "
-                                                + "have not been uploaded were "
-                                                + "kept.")
-                                        else if (files > 0)
+                                        else if (outcome === "cleaned" && files > 0)
                                             root.storedMediaStatus = qsTr(
                                                 "Kept media removed, including "
                                                 + "%1 of large files. "
                                                 + "Attachments that have not been "
                                                 + "uploaded were kept.")
                                                 .arg(root.formatBytes(bytes))
-                                        else
+                                        else if (outcome === "cleaned")
                                             root.storedMediaStatus = qsTr(
                                                 "Kept media removed. It downloads "
                                                 + "again when you open it. "
                                                 + "Attachments that have not been "
                                                 + "uploaded were kept.")
+                                        else
+                                            root.storedMediaStatus = qsTr(
+                                                "Cleaning finished. This build "
+                                                + "cannot verify how much media "
+                                                + "was removed. Attachments that "
+                                                + "have not been uploaded were "
+                                                + "kept.")
+                                    }
+                                    function onSecurityStateChanged() {
+                                        if (root.storedMediaClearOp !== 0
+                                                && root.storedMediaClearSession
+                                                !== app.sessionDeviceId)
+                                            root.abandonStoredMediaClear()
+                                    }
+                                }
+                                Connections {
+                                    target: app.accounts
+                                    function onActiveUserIdChanged() {
+                                        if (root.storedMediaClearOp !== 0
+                                                && root.storedMediaClearAccount
+                                                !== app.accounts.activeUserId)
+                                            root.abandonStoredMediaClear()
                                     }
                                 }
 

@@ -403,6 +403,17 @@ AppController::AppController(Backend backend, bool screenshotDemo,
             this, &AppController::refreshTrayState);
     connect(m_accounts.get(), &AccountManager::accountsChanged,
             this, &AppController::refreshTrayAccountLabel);
+    connect(m_accounts.get(), &AccountManager::activeUserIdChanged, this, [this] {
+        const QString current =
+            m_settings ? m_settings->activeAccountUserId() : QString();
+        for (auto it = m_mediaClearRequests.begin();
+             it != m_mediaClearRequests.end();) {
+            if (it->accountUserId != current)
+                it = m_mediaClearRequests.erase(it);
+            else
+                ++it;
+        }
+    });
     connect(this, &AppController::trayAvailableChanged,
             this, &AppController::applyTrayState);
     refreshTrayState();
@@ -2755,6 +2766,8 @@ true, ringSeconds, acceptOffered,
             m_client->fetchUserProfile(uid);
         Q_EMIT ownDisplayNameSaved();
     });
+    connect(m_client.get(), &MatrixClient::loggedOut, this,
+            [this] { m_mediaClearRequests.clear(); });
     connect(m_client.get(), &MatrixClient::loggedOut, this,
             &AppController::retireOwnDisplayNameWrite);
     connect(m_client.get(), &MatrixClient::loggedOut, this,

@@ -550,6 +550,7 @@ private slots:
             {"cleaned", true, 3, "Kept media removed", true},
             {"nothing_to_clean", true, 0, "No kept media needed removing", false},
             {"clean_unverified", true, 0, "cannot verify how much media", false},
+            {"unknown_outcome", true, 0, "cannot verify how much media", false},
             {"clean_failed", false, 0, "could not be removed", false},
             {"policy_restore_failed", false, 0, "could not be removed", false},
         };
@@ -585,7 +586,7 @@ private slots:
             QTRY_COMPARE(button->property("enabled").toBool(), true);
             ++checked;
         }
-        QCOMPARE(checked, 5);
+        QCOMPARE(checked, 6);
 
         // A completion for an account that is no longer active must not finish it.
         const QString originalAccount = m_controller->accounts()->activeUserId();
@@ -600,16 +601,20 @@ private slots:
         QVERIFY(stale != 0);
         m_controller->accounts()->setActiveUser(otherAccount);
         QVERIFY(m_controller->accounts()->activeUserId() != originalAccount);
+        // The pending clear must not leave the button stuck disabled.
+        QTRY_COMPARE(button->property("enabled").toBool(), true);
+        QCOMPARE(status->property("text").toString(), QString());
         Q_EMIT mock->storedMediaCleared(stale, true, 0, 0,
                                         QStringLiteral("nothing_to_clean"));
         QCoreApplication::processEvents();
         QCOMPARE(status->property("text").toString(), QString());
-        QTRY_COMPARE(button->property("enabled").toBool(), false);
+        QCOMPARE(button->property("enabled").toBool(), true);
         m_controller->accounts()->setActiveUser(originalAccount);
         QCOMPARE(m_controller->accounts()->activeUserId(), originalAccount);
 
         // The next request for the restored account still completes.
         mock->mediaClearOp = 0;
+        QVERIFY(button->property("enabled").toBool());
         QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
         const quint64 fresh = mock->mediaClearOp;
         QVERIFY(fresh != 0);
