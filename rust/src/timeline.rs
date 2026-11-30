@@ -8004,6 +8004,7 @@ mod tests {
     async fn send_refusal_persisted_ambiguous_wedge_keeps_its_recorded_cause() {
         use matrix_sdk::ruma::room_id;
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use serde_json::json;
 
         let server = MatrixMockServer::new().await;
         let client = server.client_builder().build().await;
