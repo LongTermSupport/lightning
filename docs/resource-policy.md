@@ -30,7 +30,7 @@ protocol callback or on the GUI thread.
 | Video posters | `VideoPosterExtractor` worker thread | one active, FIFO queue | `cancel(tag)` drops queued or stops the active job (6 s timeout) | one video decode + JPEG encode | `healthSnapshot().wantedPosters` |
 | Image send prep | `AttachmentQueueModel` on `QThreadPool::globalInstance()` | default pool thread count; one job per image >= 1 MiB | atomic flag checked before the stripped copy is written; the read/strip itself is not interrupted | one image read/strip/write | deferred entry state, no byte progress |
 | Image edit render | `AttachmentQueueModel::renderImageEdit`; inline below 1 MiB input and 1 megapixel, otherwise on the global thread pool | default pool thread count; one render per request, an older render is not stopped | none mid-render: `Entry::editRequest` names the current request, a newer render or `cancelImageEdit` sets it to 0, and `applyImageEdit` discards the late result and deletes its file | one crop/rotate/mirror/annotate render (<= 64 MiB input, 4096 px output edge) | `{pending, request}`, then `imageEditRendered` |
-| Folder archive | `AttachmentQueueModel::reviewFolder` and `createFolderArchive` on the global thread pool | one scan at a time; one zip job at a time | scan polls the shared atomic flag per directory entry; the zip checks it only before `writeZip` and before publishing, so a cancel during the write is observed only when the finished result is dropped | one folder scan (256 entries, 8 levels, 16 MiB review caps) or one zip write | `folderReviewed`, `archiveCreated`; no byte progress |
+| Folder archive | `AttachmentQueueModel::reviewFolder` and `createFolderArchive` on the global thread pool | one scan at a time; `m_buildingArchive` suppresses a second ZIP launch for the current review | scan polls the shared atomic flag per directory entry; the zip checks it only before `writeZip` and before publishing, so a cancel during the write is observed only when the finished result is dropped; `cancelFolderReview` clears the guard at once, so a replacement can start while the old worker exits | one folder scan (256 entries, 8 levels, 16 MiB review caps) or one zip write | `folderReviewed`, `archiveCreated`; no byte progress |
 | Room export | `mx_rust_room_export_start` task on the SDK runtime | one task per export op, 100-event pages | `mx_rust_room_export_cancel` aborts the task; session lifecycle also stops it | one page of 100 events | `room_export_page`: rows/scanned totals, stop reason |
 | Thumbnail fetch | `MediaBridge::mediaSource(mediaKey, "thumb" or "list_thumb")` on the same queue; priority 1, full media priority 2 | part of the 8/6 ceilings | interest sets per cache key; `cancelPlayable`/`cancelPrefetch` call `abortFetch` when the last holder releases | one media object into the LRU cache, keyed by kind and requested edge | `healthSnapshot()` queue/inflight/cache counters |
 | Thumbnail decode | `MediaImageProvider::requestImage` reads `MediaBridge::bytesForDecode` | Qt image-loading thread for `asynchronous: true` images; no queue of its own | none in the provider; a cache miss returns empty and the element re-resolves after a cache fill or eviction error | one decode, <= 4096 px edge and 64 MiB preview budget | `decodeMisses` health counter; `stalltrace` category `image-decode` only on the GUI thread |
@@ -50,6 +50,15 @@ sets the flag and clears the review, so a running scan stops per entry, but a
 running `writeZip` runs to completion and its result is dropped. That is the
 only ZIP cancellation point after the job starts; neither stage reports
 byte-level progress.
+
+`m_buildingArchive` is only a launch guard for the current review: while it is
+true, `createFolderArchive` returns without starting another ZIP.
+`cancelFolderReview` clears it immediately, so a replacement scan or ZIP can
+start before the cancelled worker has returned; the normal completion path
+clears it only after the write has finished. Resource accounting must
+therefore treat the worker's actual completion as the release boundary, not
+the flag reset: the cancelled ZIP still holds a thread-pool slot until its
+lambda returns, even though its result will be discarded.
 
 MediaBridge fetches thumbnail bytes; it does not decode them. The fetch queue
 admits the request as priority 1 (thumbnail) or 2 (full media) and coalesces by
