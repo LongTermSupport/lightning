@@ -66,12 +66,9 @@ public:
     static constexpr int kMaxEntries = 100;
     // Real invalidations outlive the bridge's pending-UTD window (2048), so an
     // ordinary row eviction cannot push one out. Cap-evicted rows have their
-    // own set. All three are per account and cleared when it leaves Running.
+    // own set. All are per account and cleared when it leaves Running.
     static constexpr int kMaxInvalidatedPerAccount = 2048;
     static constexpr int kMaxEvictedPerAccount = 2048;
-    // A shown placeholder that was removed still suppresses its decryption
-    // until that decryption arrives or the host retires.
-    static constexpr int kMaxPendingSuppressionsPerAccount = 2048;
 
     explicit UnifiedInboxModel(AccountActivityModel *activity);
 
@@ -101,6 +98,10 @@ public:
     // A decryption that has arrived cannot arrive again: finish its pending
     // suppression even when the event is rejected or skipped.
     void decryptionConsumed(const QString &uid, const QString &eventId);
+    // The producing host's UTD entry exists or has expired. Suppression is
+    // keyed to that lifetime, not to when the model removes the row.
+    void pendingDecryptionArrived(const QString &uid, const QString &eventId);
+    void pendingDecryptionRetired(const QString &uid, const QString &eventId);
     // Remove the placeholder this decryption completed without turning that
     // removal into a suppression for a decryption that already arrived.
     void dropDecryptedEvent(const QString &uid, const QString &eventId);
@@ -119,14 +120,15 @@ private:
     bool wasInvalidated(const QString &uid, const QString &eventId) const;
     void rememberEvicted(const QString &uid, const QString &eventId);
     bool wasEvicted(const QString &uid, const QString &eventId) const;
-    void rememberPending(const QString &uid, const QString &eventId);
-    void forgetPending(const QString &uid, const QString &eventId);
-    bool wasPending(const QString &uid, const QString &eventId) const;
+    void rememberSuppressed(const QString &uid, const QString &eventId);
+    bool wasSuppressed(const QString &uid, const QString &eventId) const;
+    bool wasProducerPending(const QString &uid, const QString &eventId) const;
 
     AccountActivityModel *m_activity;
     std::function<quint64(const QString &)> m_epochOf;
     QList<Entry> m_entries;
     QHash<QString, QStringList> m_invalidated;
     QHash<QString, QStringList> m_evicted;
-    QHash<QString, QStringList> m_pending;
+    QHash<QString, QSet<QString>> m_producerPending;
+    QHash<QString, QSet<QString>> m_suppress;
 };

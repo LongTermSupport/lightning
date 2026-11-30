@@ -564,9 +564,13 @@ void BackgroundSessionHost::rememberPendingDecryption(const QString &eventId)
         return;
     m_pendingDecryption.insert(eventId);
     m_pendingDecryptionOrder.append(eventId);
+    if (m_deps.inbox)
+        m_deps.inbox->pendingDecryptionArrived(m_identity.userId, eventId);
     while (m_pendingDecryptionOrder.size() > kMaxPendingDecryptionUtds) {
         const QString oldest = m_pendingDecryptionOrder.takeFirst();
         m_pendingDecryption.remove(oldest);
+        if (m_deps.inbox)
+            m_deps.inbox->pendingDecryptionRetired(m_identity.userId, oldest);
     }
 }
 
