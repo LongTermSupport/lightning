@@ -432,7 +432,14 @@ pub(crate) async fn export_strict_to(
         sync_file_checked,
         keep,
         move |path| async move {
-            write_with_sdk(client, path, &passphrase.0, ExportScope::AllRooms, on_collected).await
+            write_with_sdk(
+                client,
+                path,
+                &passphrase.0,
+                ExportScope::AllRooms,
+                on_collected,
+            )
+            .await
         },
     )
     .await
@@ -718,17 +725,31 @@ where
     runtime.spawn(async move {
         let outcome = match staging {
             Staging::Fallback => {
-                export_selected_to(&client, &target, &passphrase.0, scope,
-                                   on_collected, keep).await
+                export_selected_to(&client, &target, &passphrase.0, scope, on_collected, keep).await
             }
             Staging::Private(dir) => {
-                export_selected_strict_to(&client, &target, &dir, &passphrase.0,
-                                          scope, on_collected, keep).await
+                export_selected_strict_to(
+                    &client,
+                    &target,
+                    &dir,
+                    &passphrase.0,
+                    scope,
+                    on_collected,
+                    keep,
+                )
+                .await
             }
             #[cfg(test)]
             Staging::Direct => {
-                export_with(&client, &target, &passphrase.0, on_collected, keep,
-                            Staging::Direct).await
+                export_with(
+                    &client,
+                    &target,
+                    &passphrase.0,
+                    on_collected,
+                    keep,
+                    Staging::Direct,
+                )
+                .await
             }
         };
         drop(passphrase);
@@ -772,8 +793,14 @@ fn start_export(
     passphrase: Secret,
     op_id: u64,
 ) -> Result<(), String> {
-    start_export_scoped(handle, target, passphrase, op_id, ExportScope::AllRooms,
-                        Staging::Fallback)
+    start_export_scoped(
+        handle,
+        target,
+        passphrase,
+        op_id,
+        ExportScope::AllRooms,
+        Staging::Fallback,
+    )
 }
 
 fn start_export_scoped(
@@ -842,10 +869,15 @@ pub unsafe extern "C" fn mx_rust_export_room_keys_strict(
         let handle = unsafe { bridge(ptr)? };
         let file_path = unsafe { cstr_arg(file_path) }?;
         let staging_dir = unsafe { cstr_arg(staging_dir) }?;
-        start_export_scoped(handle, PathBuf::from(file_path), passphrase, op_id,
-                            ExportScope::AllRooms,
-                            Staging::Private(PathBuf::from(staging_dir)))
-            .map(|_| String::new())
+        start_export_scoped(
+            handle,
+            PathBuf::from(file_path),
+            passphrase,
+            op_id,
+            ExportScope::AllRooms,
+            Staging::Private(PathBuf::from(staging_dir)),
+        )
+        .map(|_| String::new())
     })
 }
 
@@ -865,9 +897,15 @@ pub unsafe extern "C" fn mx_rust_export_room_keys_scoped_strict(
         let staging_dir = unsafe { cstr_arg(staging_dir) }?;
         let room_ids = unsafe { cstr_arg(room_ids_json) }?;
         let scope = ExportScope::selected(&room_ids)?;
-        start_export_scoped(handle, PathBuf::from(file_path), passphrase, op_id, scope,
-                            Staging::Private(PathBuf::from(staging_dir)))
-            .map(|_| String::new())
+        start_export_scoped(
+            handle,
+            PathBuf::from(file_path),
+            passphrase,
+            op_id,
+            scope,
+            Staging::Private(PathBuf::from(staging_dir)),
+        )
+        .map(|_| String::new())
     })
 }
 
@@ -885,9 +923,15 @@ pub unsafe extern "C" fn mx_rust_export_room_keys_scoped(
         let file_path = unsafe { cstr_arg(file_path) }?;
         let room_ids = unsafe { cstr_arg(room_ids_json) }?;
         let scope = ExportScope::selected(&room_ids)?;
-        start_export_scoped(handle, PathBuf::from(file_path), passphrase, op_id, scope,
-                            Staging::Fallback)
-            .map(|_| String::new())
+        start_export_scoped(
+            handle,
+            PathBuf::from(file_path),
+            passphrase,
+            op_id,
+            scope,
+            Staging::Fallback,
+        )
+        .map(|_| String::new())
     })
 }
 
