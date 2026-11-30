@@ -25,7 +25,7 @@ bool saneTime(qint64 ms)
 bool MessageExpiryStore::pathAllowed(const QString &cleanPath) const
 {
     if (!m_enforceAccountRoot)
-        return true;
+        return false;
     if (m_accountRoot.isEmpty() || !QDir::isAbsolutePath(m_accountRoot))
         return false;
     return cleanPath == m_accountRoot + QLatin1Char('/') + kStoreFile;
@@ -35,6 +35,10 @@ bool MessageExpiryStore::open(const QString &filePath)
 {
     close();
     m_openStatus = ExpiryOpenStatus::NotOpened;
+    if (m_accountUserId.isEmpty() || !m_enforceAccountRoot) {
+        m_openStatus = ExpiryOpenStatus::Unbound;
+        return false;
+    }
     if (filePath.isEmpty()) {
         m_openStatus = ExpiryOpenStatus::PathRejected;
         return false;
@@ -94,6 +98,10 @@ bool MessageExpiryStore::open(const QString &filePath)
                                 && existing.eventId == job.eventId;
                         });
         if (duplicate) {
+            ++m_droppedRecords;
+            continue;
+        }
+        if (m_jobs.size() >= kMaxJobs) {
             ++m_droppedRecords;
             continue;
         }
@@ -161,11 +169,23 @@ bool MessageExpiryStore::decodeJob(const QJsonObject &object, ExpiryJob *job) co
         return false;
     decoded.lastCategory =
         object.value(QStringLiteral("lastCategory")).toString();
-    const double opId =
-        object.value(QStringLiteral("requestOpId")).toDouble(0);
-    if (opId < 0)
+    const QJsonValue opValue =
+        object.value(QStringLiteral("requestOpId"));
+    quint64 opId = 0;
+    if (opValue.isString()) {
+        bool ok = false;
+        opId = opValue.toString().toULongLong(&ok);
+        if (!ok)
+            return false;
+    } else if (opValue.isDouble()) {
+        const double value = opValue.toDouble(-1);
+        if (value < 0)
+            return false;
+        opId = quint64(value);
+    } else {
         return false;
-    decoded.requestOpId = quint64(opId);
+    }
+    decoded.requestOpId = opId;
 
     *job = decoded;
     return true;
@@ -293,7 +313,7 @@ bool MessageExpiryStore::write()
             { QStringLiteral("nextRetryUtcMs"), double(job.nextRetryUtcMs) },
             { QStringLiteral("attempts"), job.attempts },
             { QStringLiteral("lastCategory"), job.lastCategory },
-            { QStringLiteral("requestOpId"), double(job.requestOpId) },
+            { QStringLiteral("requestOpId"), QString::number(job.requestOpId) },
         });
     }
     const QJsonObject root{
@@ -309,6 +329,10 @@ bool MessageExpiryStore::write()
     if (!file.open(QIODevice::WriteOnly))
         return false;
     if (file.write(bytes) != bytes.size()) {
+        file.cancelWriting();
+        return false;
+    }
+    if (m_commitFailureForTest) {
         file.cancelWriting();
         return false;
     }

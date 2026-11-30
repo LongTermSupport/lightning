@@ -42,6 +42,7 @@ enum class ExpiryOpenStatus {
     UnsupportedVersion,
     Corrupt,
     PathRejected,
+    Unbound,
 };
 
 class MessageExpiryStore
@@ -62,8 +63,8 @@ public:
     bool remove(const QString &jobId);
     static bool removeStore(const QString &filePath);
 
+    // open() requires the recorded account user id and root; both must be set.
     void setAccountUserId(const QString &userId) { m_accountUserId = userId; }
-    // Optional: when set, open() accepts only this recorded root's store file.
     void setAccountRoot(const QString &accountRootDir);
 
     ExpiryOpenStatus openStatus() const { return m_openStatus; }
@@ -71,6 +72,7 @@ public:
     QString filePath() const { return m_path; }
 
     void setWriteFailureForTest(bool fail) { m_writeFailureForTest = fail; }
+    void setCommitFailureForTest(bool fail) { m_commitFailureForTest = fail; }
 
 private:
     bool pathAllowed(const QString &cleanPath) const;
@@ -84,6 +86,7 @@ private:
     QString m_accountRoot;
     bool m_enforceAccountRoot = false;
     bool m_writeFailureForTest = false;
+    bool m_commitFailureForTest = false;
     ExpiryOpenStatus m_openStatus = ExpiryOpenStatus::NotOpened;
     int m_droppedRecords = 0;
 };

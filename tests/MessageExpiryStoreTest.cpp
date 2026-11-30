@@ -86,7 +86,7 @@ private Q_SLOTS:
         job.nextRetryUtcMs = kNow + 90'000;
         job.attempts = 2;
         job.lastCategory = QStringLiteral("rate_limit");
-        job.requestOpId = 77;
+        job.requestOpId = (quint64(1) << 53) + 1;
         QCOMPARE(store.schedule(job), ScheduleResult::Ok);
         QCOMPARE(store.jobs().size(), 1);
         QCOMPARE(store.jobs().first().jobId, job.jobId);
@@ -194,6 +194,33 @@ private Q_SLOTS:
                  QStringLiteral("job-%1").arg(MessageExpiryStore::kMaxJobs - 1));
     }
 
+    void loadingMoreThanTheQueueCapDropsTheExcess()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        const QString path = matrix::app_data::messageExpiryFile(root);
+        QJsonArray records;
+        for (int i = 0; i <= MessageExpiryStore::kMaxJobs; ++i)
+            records.append(jobJson(makeJob(i)));
+        const QJsonObject document{
+            { QStringLiteral("version"), MessageExpiryStore::kSchemaVersion },
+            { QStringLiteral("jobs"), records },
+        };
+        QVERIFY(writeFile(path,
+                          QJsonDocument(document).toJson(QJsonDocument::Compact)));
+
+        MessageExpiryStore store;
+        store.setAccountUserId(kAccount);
+        store.setAccountRoot(root);
+        QVERIFY(store.open(path));
+        QCOMPARE(store.jobs().size(), MessageExpiryStore::kMaxJobs);
+        QCOMPARE(store.droppedRecords(), 1);
+        QCOMPARE(store.jobs().constFirst().jobId, QStringLiteral("job-0"));
+        QCOMPARE(store.jobs().constLast().jobId,
+                 QStringLiteral("job-%1").arg(MessageExpiryStore::kMaxJobs - 1));
+    }
+
     void invalidIdsTimesAndAccountsAreRefused()
     {
         QTemporaryDir dir;
@@ -253,7 +280,7 @@ private Q_SLOTS:
         QVERIFY(!QFile::exists(path));
     }
 
-    void aFailedWriteLeavesTheOldFileAndMemoryUntouched()
+    void aFailedCommitLeavesTheOldFileAndMemoryUntouched()
     {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -267,7 +294,7 @@ private Q_SLOTS:
         const QByteArray oldBytes = readFile(path);
         QVERIFY(!oldBytes.isEmpty());
 
-        store.setWriteFailureForTest(true);
+        store.setCommitFailureForTest(true);
         QCOMPARE(store.schedule(makeJob(2)), ScheduleResult::PersistFailed);
         QCOMPARE(store.jobs().size(), 1);
         QCOMPARE(store.jobs().first().jobId, QStringLiteral("job-1"));
@@ -362,32 +389,37 @@ private Q_SLOTS:
                  ExpiryJob::State::OutcomeUnknown);
     }
 
-    void noMessageBodyIsPersisted()
+    void onlyTheAllowlistedMetadataKeysArePersisted()
     {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const QString root = dir.filePath(QStringLiteral("account"));
         const QString path = matrix::app_data::messageExpiryFile(root);
-        const QByteArray body =
-            QByteArrayLiteral("PRIVATE-BODY-MUST-NOT-REACH-DISK");
+        const QString body =
+            QStringLiteral("PRIVATE-BODY-MUST-NOT-REACH-DISK");
         MessageExpiryStore store;
         store.setAccountUserId(kAccount);
         store.setAccountRoot(root);
         QVERIFY(store.open(path));
         ExpiryJob job = makeJob(1);
-        job.lastCategory = QStringLiteral("unavailable");
+        job.jobId = body;
+        job.roomId = QStringLiteral("!room:") + body;
+        job.eventId = QStringLiteral("$event:") + body;
+        job.threadRootId = QStringLiteral("$") + body;
+        job.lastCategory = body;
         QCOMPARE(store.schedule(job), ScheduleResult::Ok);
         store.close();
 
         const QByteArray bytes = readFile(path);
         QVERIFY(!bytes.isEmpty());
-        QVERIFY(!bytes.contains(body));
         const QJsonObject rootObject =
             QJsonDocument::fromJson(bytes).object();
         const QJsonObject stored =
             rootObject.value(QStringLiteral("jobs")).toArray().at(0).toObject();
         QStringList keys = stored.keys();
         keys.sort();
+        // Every string field carries the body; the record key allowlist is
+        // the privacy contract.
         QCOMPARE(keys,
                  (QStringList{
                      QStringLiteral("accountUserId"),
@@ -485,6 +517,47 @@ private Q_SLOTS:
         QVERIFY(store.jobs().isEmpty());
         QVERIFY(!QFile::exists(outside));
         QVERIFY(store.open(matrix::app_data::messageExpiryFile(root)));
+    }
+
+    void messageExpiryPathAcceptsRedundantSeparatorsButNotTraversal()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        const QString expected = root + QStringLiteral("/message-expiry.json");
+        QCOMPARE(matrix::app_data::messageExpiryFile(root + QStringLiteral("/")),
+                 expected);
+        QCOMPARE(matrix::app_data::messageExpiryFile(root + QStringLiteral("//")),
+                 expected);
+        QVERIFY(matrix::app_data::messageExpiryFile(
+                    root + QStringLiteral("/../outside")).isEmpty());
+        const QString native = QDir::toNativeSeparators(root);
+        QCOMPARE(matrix::app_data::messageExpiryFile(
+                     native + QDir::separator()),
+                 expected);
+    }
+
+    void anUnboundStoreRefusesToOpen()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        const QString path = matrix::app_data::messageExpiryFile(root);
+
+        MessageExpiryStore store;
+        QVERIFY(!store.open(path));
+        QCOMPARE(store.openStatus(), ExpiryOpenStatus::Unbound);
+        QVERIFY(store.jobs().isEmpty());
+        QCOMPARE(store.schedule(makeJob(1)), ScheduleResult::PersistFailed);
+
+        store.setAccountUserId(kAccount);
+        QVERIFY(!store.open(path));
+        QCOMPARE(store.openStatus(), ExpiryOpenStatus::Unbound);
+
+        store.setAccountRoot(root);
+        QVERIFY(store.open(path));
+        QCOMPARE(store.openStatus(), ExpiryOpenStatus::NotFound);
+        QCOMPARE(store.schedule(makeJob(1)), ScheduleResult::Ok);
     }
 
     void removeStoreDeletesOnlyThatFile()

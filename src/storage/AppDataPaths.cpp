@@ -341,8 +341,12 @@ QString messageExpiryFile(const QString &accountRootDir)
 {
     if (accountRootDir.trimmed().isEmpty())
         return {};
-    const QString clean = QDir::cleanPath(accountRootDir);
-    if (clean != accountRootDir || !QDir::isAbsolutePath(clean))
+    const QString native = QDir::fromNativeSeparators(accountRootDir);
+    if (native.split(QLatin1Char('/'), Qt::SkipEmptyParts)
+            .contains(QStringLiteral("..")))
+        return {};
+    const QString clean = QDir::cleanPath(native);
+    if (clean.isEmpty() || !QDir::isAbsolutePath(clean))
         return {};
     return clean + QLatin1String("/message-expiry.json");
 }
