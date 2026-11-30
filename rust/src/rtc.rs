@@ -880,18 +880,19 @@ mod transports_endpoint {
             .map_err(|_| DiscoveryError::invalid())
     }
 
-    async fn discovery_path(client: &Client) -> Result<DiscoveryPath, DiscoveryError> {
+    async fn discovery_paths(client: &Client) -> Result<Vec<DiscoveryPath>, DiscoveryError> {
         let features = client
             .unstable_features()
             .await
             .map_err(|err| sdk_error(&err))?;
+        let mut paths = Vec::new();
         if features.contains(&FeatureFlag::from("org.matrix.msc4143.stable")) {
-            Ok(DiscoveryPath::Stable)
-        } else if features.contains(&FeatureFlag::from("org.matrix.msc4143")) {
-            Ok(DiscoveryPath::Unstable)
-        } else {
-            Ok(DiscoveryPath::Legacy)
+            paths.push(DiscoveryPath::Stable);
         }
+        if features.contains(&FeatureFlag::from("org.matrix.msc4143")) {
+            paths.push(DiscoveryPath::Unstable);
+        }
+        Ok(paths)
     }
 
     fn sdk_error(err: &matrix_sdk::HttpError) -> DiscoveryError {
@@ -907,22 +908,20 @@ mod transports_endpoint {
     fn endpoint_at(
         base: &url::Url,
         path: DiscoveryPath,
-    ) -> Result<Option<(String, DiscoveryPath)>, DiscoveryError> {
-        let Some(segments) = path.segments() else {
-            return Ok(None);
-        };
+    ) -> Result<(String, DiscoveryPath), DiscoveryError> {
+        let segments = path.segments().ok_or_else(DiscoveryError::invalid)?;
         let mut url = base.clone();
         url.path_segments_mut()
             .map_err(|_| DiscoveryError::invalid())?
             .pop_if_empty()
             .extend(segments);
-        Ok(Some((url.to_string(), path)))
+        Ok((url.to_string(), path))
     }
 
-    fn homeserver_endpoint(
+    fn homeserver_endpoints(
         client: &Client,
-        path: DiscoveryPath,
-    ) -> Result<Option<(String, DiscoveryPath)>, DiscoveryError> {
+        paths: &[DiscoveryPath],
+    ) -> Result<Vec<(String, DiscoveryPath)>, DiscoveryError> {
         let base = client.homeserver();
         if base.scheme() != "https"
             || !base.username().is_empty()
@@ -932,7 +931,10 @@ mod transports_endpoint {
         {
             return Err(DiscoveryError::invalid());
         }
-        endpoint_at(&base, path)
+        paths
+            .iter()
+            .map(|&path| endpoint_at(&base, path))
+            .collect()
     }
 
     #[cfg(test)]
@@ -946,12 +948,15 @@ mod transports_endpoint {
         store_path: &std::path::Path,
         timeout: std::time::Duration,
     ) -> Result<Answer, DiscoveryError> {
-        let path = discovery_path(client).await?;
+        let paths = discovery_paths(client).await?;
         let token = client.access_token();
 
         #[cfg(test)]
         if let Some(base) = test_base(client) {
-            let endpoint = endpoint_at(&base, path)?;
+            let endpoints = paths
+                .iter()
+                .map(|&path| endpoint_at(&base, path))
+                .collect::<Result<Vec<_>, _>>()?;
             let well_known = vec![
                 base.join("/.well-known/matrix/client")
                     .map_err(|_| DiscoveryError::invalid())?
@@ -966,7 +971,7 @@ mod transports_endpoint {
                 .build()
                 .map_err(|_| DiscoveryError::invalid())?;
             return discover(
-                endpoint,
+                &endpoints,
                 token.as_deref(),
                 &http,
                 &http,
@@ -976,7 +981,7 @@ mod transports_endpoint {
             .await;
         }
 
-        let endpoint = homeserver_endpoint(client, path)?;
+        let endpoints = homeserver_endpoints(client, &paths)?;
         let (well_known, fallback) =
             endpoints(client).map_err(|_| DiscoveryError::invalid())?;
         let mut well_known = vec![well_known];
@@ -987,7 +992,7 @@ mod transports_endpoint {
         let well_known_http =
             http_client(store_path).map_err(|_| DiscoveryError::invalid())?;
         discover(
-            endpoint,
+            &endpoints,
             token.as_deref(),
             &endpoint_http,
             &well_known_http,
@@ -998,17 +1003,19 @@ mod transports_endpoint {
     }
 
     async fn discover(
-        endpoint: Option<(String, DiscoveryPath)>,
+        endpoints: &[(String, DiscoveryPath)],
         bearer: Option<&str>,
         endpoint_http: &reqwest::Client,
         well_known_http: &reqwest::Client,
         well_known_urls: &[String],
         timeout: std::time::Duration,
     ) -> Result<Answer, DiscoveryError> {
-        if let Some((url, path)) = endpoint {
-            match fetch(endpoint_http, &url, path, bearer, timeout).await {
-                Ok(fetched) if fetched.succeeded() => return Ok(fetched.into_answer()),
-                Ok(fetched) if fetched.is_absent() => {}
+        for (url, path) in endpoints {
+            match fetch(endpoint_http, url, *path, bearer, timeout).await {
+                Ok(fetched) if fetched.succeeded() => {
+                    return Ok(fetched.into_answer())
+                }
+                Ok(fetched) if fetched.is_absent() => continue,
                 Ok(fetched) => return Err(fetched.failure()),
                 Err(err) => return Err(err),
             }
@@ -6035,6 +6042,144 @@ mod tests {
         assert!(!requested(&server, STABLE_PATH));
         assert!(requested(&server, UNSTABLE_PATH));
         assert!(!requested(&server, WELL_KNOWN_PATH));
+    }
+
+    #[tokio::test]
+    async fn both_capabilities_use_stable_then_unstable_on_unsupported() {
+        let versions = versions_body(
+            r#"{"org.matrix.msc4143.stable":true,"org.matrix.msc4143":true}"#,
+        );
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (
+                STABLE_PATH,
+                RequestReply::status(400, r#"{"errcode":"M_UNRECOGNIZED"}"#),
+            ),
+            (UNSTABLE_PATH, RequestReply::ok(UNSTABLE_TRANSPORT)),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+            (
+                WELL_KNOWN_FALLBACK_PATH,
+                RequestReply::ok(WELL_KNOWN_TRANSPORT),
+            ),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("the advertised unstable endpoint must answer");
+        assert_eq!(service_urls(&answer), vec!["https://sfu.example.org"]);
+        assert!(requested(&server, STABLE_PATH));
+        assert!(requested(&server, UNSTABLE_PATH));
+        assert!(!requested(&server, WELL_KNOWN_PATH));
+        assert!(!requested(&server, WELL_KNOWN_FALLBACK_PATH));
+        for path in [STABLE_PATH, UNSTABLE_PATH] {
+            assert!(head_for(&server, path)
+                .to_ascii_lowercase()
+                .contains("authorization: bearer test-token"));
+        }
+    }
+
+    #[tokio::test]
+    async fn both_capabilities_fall_through_to_the_well_known_when_both_endpoints_are_unsupported() {
+        let versions = versions_body(
+            r#"{"org.matrix.msc4143.stable":true,"org.matrix.msc4143":true}"#,
+        );
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (
+                STABLE_PATH,
+                RequestReply::status(400, r#"{"errcode":"M_UNRECOGNIZED"}"#),
+            ),
+            (
+                UNSTABLE_PATH,
+                RequestReply::status(404, r#"{"errcode":"M_UNRECOGNIZED"}"#),
+            ),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+            (
+                WELL_KNOWN_FALLBACK_PATH,
+                RequestReply::ok(WELL_KNOWN_TRANSPORT),
+            ),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("the well-known must answer after both endpoints are unsupported");
+        assert_eq!(service_urls(&answer), vec!["https://legacy.example.org"]);
+        assert!(requested(&server, STABLE_PATH));
+        assert!(requested(&server, UNSTABLE_PATH));
+        assert!(requested(&server, WELL_KNOWN_PATH));
+        assert!(!requested(&server, WELL_KNOWN_FALLBACK_PATH));
+    }
+
+    #[tokio::test]
+    async fn both_capabilities_keep_terminal_failures_from_reaching_unstable() {
+        for (label, primary, empty_ok) in [
+            ("empty", RequestReply::ok(r#"{"transports":[]}"#), true),
+            (
+                "unauthorized",
+                RequestReply::status(401, r#"{"errcode":"M_UNKNOWN_TOKEN"}"#),
+                false,
+            ),
+            (
+                "forbidden",
+                RequestReply::status(403, r#"{"errcode":"M_FORBIDDEN"}"#),
+                false,
+            ),
+            (
+                "rate_limited",
+                RequestReply::status(429, r#"{"errcode":"M_LIMIT_EXCEEDED"}"#),
+                false,
+            ),
+            ("malformed", RequestReply::ok("not json"), false),
+            ("network", RequestReply::close(), false),
+        ] {
+            let versions = versions_body(
+                r#"{"org.matrix.msc4143.stable":true,"org.matrix.msc4143":true}"#,
+            );
+            let server = discovery_server(vec![
+                (VERSIONS_PATH, RequestReply::ok(&versions)),
+                (STABLE_PATH, primary),
+                (UNSTABLE_PATH, RequestReply::ok(UNSTABLE_TRANSPORT)),
+                (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+                (
+                    WELL_KNOWN_FALLBACK_PATH,
+                    RequestReply::ok(WELL_KNOWN_TRANSPORT),
+                ),
+            ]);
+            let client = discovery_client(&server).await;
+            let result = super::transports_endpoint::get(
+                &client,
+                std::path::Path::new(""),
+                std::time::Duration::from_secs(2),
+            )
+            .await;
+            assert!(requested(&server, STABLE_PATH));
+            assert!(
+                !requested(&server, UNSTABLE_PATH),
+                "{label} reached the unstable endpoint"
+            );
+            assert!(
+                !requested(&server, WELL_KNOWN_PATH),
+                "{label} reached the well-known"
+            );
+            assert!(
+                !requested(&server, WELL_KNOWN_FALLBACK_PATH),
+                "{label} reached the secondary well-known"
+            );
+            if empty_ok {
+                assert!(result.is_ok(), "an empty stable answer is terminal");
+                assert!(result.unwrap().transports.is_empty());
+            } else {
+                assert!(result.is_err(), "{label} is terminal");
+            }
+        }
     }
 
     #[tokio::test]
