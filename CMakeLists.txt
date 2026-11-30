@@ -995,6 +995,8 @@ set(APP_SOURCES
     src/crypto/BackupController.cpp
     src/backup/BackupManifest.h
     src/backup/BackupManifest.cpp
+    src/backup/BackupFile.h
+    src/backup/BackupFile.cpp
     src/backup/PortableBackupController.h
     src/backup/PortableBackupController.cpp
     src/backup/RecoveryBundleExportController.h
