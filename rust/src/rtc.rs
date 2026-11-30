@@ -9,7 +9,7 @@ use matrix_sdk::event_handler::EventHandlerDropGuard;
 use matrix_sdk::ruma::events::macros::EventContent;
 use matrix_sdk::ruma::events::relation::Reference;
 use matrix_sdk::ruma::events::{Mentions, StateEventType};
-use matrix_sdk::ruma::{EventId, MilliSecondsSinceUnixEpoch, OwnedEventId};
+use matrix_sdk::ruma::{EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedServerName};
 use matrix_sdk_base::crypto::CollectStrategy;
 use matrix_sdk::config::RequestConfig;
 use matrix_sdk::ruma::api::client::state::get_state_events;
@@ -32,6 +32,7 @@ pub(crate) const EV_NOTIFICATION_UNSTABLE: &str =
 const APPLICATION_CALL: &str = "m.call";
 
 const SLOT_ID_ROOM: &str = "ROOM";
+const SLOT_ID_STABLE_ROOM: &str = "m.call#room";
 
 const DEFAULT_EXPIRE_MS: u64 = 4 * 60 * 60 * 1000;
 /// Ceiling on how far past the envelope's origin_server_ts a membership may
@@ -62,8 +63,7 @@ const SERVER_ESCALATION_COOLDOWN_MAX_MS: u64 = 300_000;
 const RING_ESCALATION_WINDOW_MS: u64 = 3 * 60 * 1000;
 const MAX_ROOM_MARKS: usize = 256;
 const MAX_TRANSPORTS: usize = 8;
-#[allow(dead_code)]
-const MAX_VERSIONS: usize = 8;
+const MAX_STABLE_CONTENT_BYTES: usize = 16 * 1024;
 
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_DISCOVERY_BODY: usize = 64 * 1024;
@@ -82,7 +82,22 @@ fn sane_string(value: Option<&serde_json::Value>, max: usize) -> Option<String> 
     sane(value?.as_str()?, max).map(ToOwned::to_owned)
 }
 
+fn sane_server_name(value: &str) -> Option<String> {
+    let name = sane(value, MAX_WIRE_LEN)?;
+    OwnedServerName::try_from(name)
+        .ok()
+        .map(|name| name.as_str().to_owned())
+}
+
 fn sane_https_url(value: &str) -> Option<String> {
+    sane_secure_url(value, "https")
+}
+
+fn sane_websocket_url(value: &str) -> Option<String> {
+    sane_secure_url(value, "wss")
+}
+
+fn sane_secure_url(value: &str, scheme: &str) -> Option<String> {
     let trimmed = sane(value, MAX_URL_LEN)?;
     // `Url::parse` drops surrounding whitespace, and we advertise this string
     // as written, so refuse it rather than publish a spelling nobody matches.
@@ -90,14 +105,14 @@ fn sane_https_url(value: &str) -> Option<String> {
         return None;
     }
     let parsed = url::Url::parse(trimmed).ok()?;
-    if parsed.scheme() != "https" {
+    if parsed.scheme() != scheme {
         return None;
     }
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return None;
     }
-    // This is an endpoint base. Appending /get_token or /sfu/get must
-    // extend the path, never a query or fragment (including empty ?/#).
+    // This is an endpoint base. Appending a token path must extend the path,
+    // never a query or fragment (including empty ?/#).
     if parsed.query().is_some() || parsed.fragment().is_some() {
         return None;
     }
@@ -572,71 +587,239 @@ pub(crate) fn parse_session_membership(
     })
 }
 
+/// Protocol of a parsed RTC membership. The supported unstable alias normalises
+/// to `Stable4143` because its content is identical to the stable schema.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum RtcProtocol {
+    #[allow(dead_code)]
+    Legacy3401,
+    Stable4143,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MembershipAction {
+    Join,
+    Leave,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CallIntent {
+    Audio,
+    Video,
+}
+
+/// Device identity established by SDK decryption of the membership event.
+/// Content-supplied device fields are claims and never populate this.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AuthenticatedDevice {
+    pub user_id: String,
+    pub device_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RtcTransport {
+    /// MSC4195 `m.livekit` transport.
+    Livekit { url: String, server_name: Option<String> },
+    /// Legacy Element Call service URL, kept only for compatibility.
+    LegacyServiceUrl(LivekitTransport),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StableCallMembership {
+    pub protocol: RtcProtocol,
+    pub sender: String,
+    pub member_id: String,
+    pub slot_id: String,
+    pub action: MembershipAction,
+    pub intent: Option<CallIntent>,
+    pub transports: Vec<RtcTransport>,
+    pub sticky_key: String,
+    pub authenticated: Option<AuthenticatedDevice>,
+}
+
+impl StableCallMembership {
+    /// A device named in content is not authentication, so an unresolved or
+    /// mismatched SDK device leaves the member ineligible for media keys.
+    #[allow(dead_code)]
+    pub(crate) fn eligible_for_key_distribution(&self) -> bool {
+        self.action == MembershipAction::Join && self.authenticated.is_some()
+    }
+}
+
+struct BoundedJsonWriter {
+    written: usize,
+}
+
+impl std::io::Write for BoundedJsonWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let total = self.written.saturating_add(bytes.len());
+        if total > MAX_STABLE_CONTENT_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "membership content exceeds bound",
+            ));
+        }
+        self.written = total;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn stable_content_within_bound(content: &serde_json::Value) -> bool {
+    let mut writer = BoundedJsonWriter { written: 0 };
+    serde_json::to_writer(&mut writer, content).is_ok()
+}
+
+fn same_transport(left: &RtcTransport, right: &RtcTransport) -> bool {
+    match (left, right) {
+        (
+            RtcTransport::Livekit {
+                url: left_url,
+                server_name: left_server,
+            },
+            RtcTransport::Livekit {
+                url: right_url,
+                server_name: right_server,
+            },
+        ) => left_url == right_url && left_server == right_server,
+        (
+            RtcTransport::LegacyServiceUrl(left),
+            RtcTransport::LegacyServiceUrl(right),
+        ) => {
+            same_focus_url(&left.service_url, &right.service_url)
+                && left.alias == right.alias
+        }
+        _ => false,
+    }
+}
+
+fn stable_transports(value: Option<&serde_json::Value>) -> Option<Vec<RtcTransport>> {
+    let Some(value) = value else {
+        return Some(Vec::new());
+    };
+    let object = value.as_object()?;
+    let mut transports = Vec::new();
+    if let Some(published) = object.get("published") {
+        let array = published.as_array()?;
+        if array.len() > MAX_TRANSPORTS {
+            return None;
+        }
+        for entry in array {
+            let object = entry.as_object()?;
+            let kind = sane_string(object.get("type"), MAX_WIRE_LEN)?;
+            let transport = match kind.as_str() {
+                "m.livekit" => {
+                    let url = sane_websocket_url(object.get("url")?.as_str()?)?;
+                    let server_name = match object.get("server_name") {
+                        Some(value) => Some(sane_server_name(value.as_str()?)?),
+                        None => None,
+                    };
+                    RtcTransport::Livekit { url, server_name }
+                }
+                "livekit" => {
+                    RtcTransport::LegacyServiceUrl(parse_transport(entry)?)
+                }
+                _ => continue,
+            };
+            if !transports
+                .iter()
+                .any(|existing| same_transport(existing, &transport))
+            {
+                transports.push(transport);
+            }
+        }
+    }
+    if let Some(can_subscribe) = object.get("can_subscribe") {
+        let array = can_subscribe.as_array()?;
+        if array.len() > MAX_TRANSPORTS {
+            return None;
+        }
+        for entry in array {
+            sane(entry.as_str()?, MAX_WIRE_LEN)?;
+        }
+    }
+    Some(transports)
+}
+
+/// Parses an `m.rtc.member` join or leave. `authenticated` comes from SDK
+/// decryption metadata; nothing in `content` can establish device identity.
 #[allow(dead_code)]
-pub(crate) fn parse_rtc_membership(
+pub(crate) fn parse_stable_call_membership(
     content: &serde_json::Value,
     sender: &str,
-    event_ts: u64,
-) -> Option<RtcMember> {
+    authenticated: Option<AuthenticatedDevice>,
+) -> Option<StableCallMembership> {
+    if !stable_content_within_bound(content) {
+        return None;
+    }
     let object = content.as_object()?;
-
-    let application = object.get("application")?.as_object()?;
-    let app_type = sane_string(application.get("type"), MAX_WIRE_LEN)?;
-    if app_type.contains('#') {
-        return None;
-    }
-
+    let sender = sane(sender, MAX_WIRE_LEN)?.to_owned();
     let slot_id = sane_string(object.get("slot_id"), MAX_WIRE_LEN)?;
-    let (slot_app, slot_rest) = slot_id.split_once('#')?;
-    if slot_app != app_type || slot_rest.contains('#') {
+    if slot_id != SLOT_ID_STABLE_ROOM {
         return None;
     }
-
     let member = object.get("member")?.as_object()?;
-    let user_id = sane_string(member.get("user_id"), MAX_WIRE_LEN)?;
-    // Forgery guard — see module docs.
-    if user_id != sender {
-        return None;
-    }
-    let device_id = sane_string(member.get("device_id"), MAX_WIRE_LEN)?;
     let member_id = sane_string(member.get("id"), MAX_WIRE_LEN)?;
-
-    let transports = object.get("transports")?.as_object()?;
-    transports.get("published")?.as_array()?;
-    let foci = parse_transport_list(transports.get("published"));
-
-    let versions = object.get("versions")?.as_array()?;
-    if versions.len() > MAX_VERSIONS
-        || !versions.iter().all(|value| value.is_string())
-    {
+    let action = match member.get("membership")?.as_str()? {
+        "join" => MembershipAction::Join,
+        "leave" => MembershipAction::Leave,
+        _ => return None,
+    };
+    if let (Some(stable), Some(unstable)) = (
+        object.get("sticky_key"),
+        object.get("msc4354_sticky_key"),
+    ) {
+        if stable != unstable {
+            return None;
+        }
+    }
+    let sticky_key = sane(
+        object
+            .get("sticky_key")
+            .or_else(|| object.get("msc4354_sticky_key"))?
+            .as_str()?,
+        MAX_WIRE_LEN,
+    )?;
+    if sticky_key != member_id {
         return None;
     }
-
-    let sticky = object
-        .get("sticky_key")
-        .or_else(|| object.get("msc4354_sticky_key"))
-        .and_then(|value| value.as_str())?;
-    if sane(sticky, MAX_WIRE_LEN).is_none() {
-        return None;
-    }
-
-    Some(RtcMember {
-        rtc_identity: rtc_identity_hash(&user_id, &member_id),
-        hashed_rtc_identity: None,
-        user_id,
-        device_id,
+    let (intent, transports) = match action {
+        MembershipAction::Leave => (None, Vec::new()),
+        MembershipAction::Join => {
+            let application = object.get("application")?.as_object()?;
+            if sane_string(application.get("type"), MAX_WIRE_LEN)? != APPLICATION_CALL {
+                return None;
+            }
+            let intent = match application.get("intent") {
+                Some(value) => match value.as_str() {
+                    Some("m.audio") => Some(CallIntent::Audio),
+                    Some("m.video") => Some(CallIntent::Video),
+                    _ => return None,
+                },
+                None => None,
+            };
+            let transports = stable_transports(object.get("transports"))?;
+            (intent, transports)
+        }
+    };
+    let authenticated = authenticated.filter(|auth| {
+        auth.user_id == sender
+            && sane(&auth.user_id, MAX_WIRE_LEN).is_some()
+            && sane(&auth.device_id, MAX_WIRE_LEN).is_some()
+    });
+    Some(StableCallMembership {
+        protocol: RtcProtocol::Stable4143,
+        sender,
+        member_id,
         slot_id,
-        intent: intent_str(application.get("m.call.intent")),
-        created_ts: event_ts,
-        // Sticky memberships are retracted, never aged out (the reference gives no
-        // expiry); a 4 h fallback would drop live participants.
-        expires_at_ms: u64::MAX,
-        foci,
-        focus_selection: FocusSelection::MultiSfu,
-        kind: MembershipKind::Rtc,
-        display_name: String::new(),
-        avatar_mxc: String::new(),
-        event_id: String::new(),
+        action,
+        intent,
+        transports,
+        sticky_key: sticky_key.to_owned(),
+        authenticated,
     })
 }
 
@@ -4812,73 +4995,239 @@ mod tests {
         assert!(select_focus(&[]).is_none());
     }
 
-    fn rtc_content() -> serde_json::Value {
+    fn stable_membership_content() -> serde_json::Value {
         json!({
-            "slot_id": "m.call#ROOM",
-            "member": { "user_id": "@a:x", "device_id": "DEVICE", "id": "member-1" },
-            "application": { "type": "m.call" },
+            "slot_id": "m.call#room",
+            "member": { "id": "member-1", "membership": "join" },
+            "application": { "type": "m.call", "intent": "m.video" },
             "transports": {
                 "published": [
-                    { "type": "livekit", "livekit_service_url": "https://sfu.example.org" }
+                    { "type": "m.livekit", "url": "wss://livekit.example.com",
+                      "server_name": "example.com" }
                 ],
-                "can_subscribe": ["livekit"]
+                "can_subscribe": ["m.livekit"]
             },
-            "versions": ["1"],
-            "sticky_key": "abc"
+            "sticky_key": "member-1"
+        })
+    }
+
+    fn authenticated_device(user_id: &str, device: &str) -> Option<AuthenticatedDevice> {
+        Some(AuthenticatedDevice {
+            user_id: user_id.to_owned(),
+            device_id: device.to_owned(),
         })
     }
 
     #[test]
     fn parses_a_sticky_rtc_membership() {
-        let member =
-            parse_rtc_membership(&rtc_content(), "@a:x", 500).expect("valid");
-        assert_eq!(member.slot_id, "m.call#ROOM");
-        assert_eq!(member.kind, MembershipKind::Rtc);
-        assert_eq!(member.rtc_identity,
-                   rtc_identity_hash("@a:x", "member-1"));
-        assert_eq!(member.hashed_rtc_identity, None);
-        assert_eq!(member.foci.len(), 1);
+        let member = parse_stable_call_membership(
+            &stable_membership_content(),
+            "@a:x",
+            authenticated_device("@a:x", "DEVICE"),
+        )
+        .expect("valid");
+        assert_eq!(member.protocol, RtcProtocol::Stable4143);
+        assert_eq!(member.sender, "@a:x");
+        assert_eq!(member.member_id, "member-1");
+        assert_eq!(member.slot_id, "m.call#room");
+        assert_eq!(member.action, MembershipAction::Join);
+        assert_eq!(member.intent, Some(CallIntent::Video));
+        assert_eq!(member.sticky_key, "member-1");
+        assert_eq!(
+            member.transports,
+            vec![RtcTransport::Livekit {
+                url: "wss://livekit.example.com".to_owned(),
+                server_name: Some("example.com".to_owned()),
+            }]
+        );
+        assert_eq!(
+            member.authenticated.as_ref().map(|auth| auth.device_id.as_str()),
+            Some("DEVICE")
+        );
+        assert!(member.eligible_for_key_distribution());
+    }
+
+    #[test]
+    fn stable_livekit_transport_keeps_its_schema_fields() {
+        let mut content = stable_membership_content();
+        content["transports"]["published"] = json!([
+            { "type": "m.livekit", "url": "wss://livekit.example.com/rtc" }
+        ]);
+        let member = parse_stable_call_membership(&content, "@a:x", None)
+            .expect("a livekit transport without server_name parses");
+        assert_eq!(
+            member.transports,
+            vec![RtcTransport::Livekit {
+                url: "wss://livekit.example.com/rtc".to_owned(),
+                server_name: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn legacy_service_url_is_the_compatibility_transport_variant() {
+        let mut content = stable_membership_content();
+        content["transports"]["published"] = json!([
+            { "type": "livekit", "livekit_service_url": "https://sfu.example.org" }
+        ]);
+        let member = parse_stable_call_membership(&content, "@a:x", None)
+            .expect("the legacy service URL still parses");
+        assert_eq!(
+            member.transports,
+            vec![RtcTransport::LegacyServiceUrl(LivekitTransport {
+                service_url: "https://sfu.example.org".to_owned(),
+                alias: None,
+            })]
+        );
     }
 
     #[test]
     fn sticky_membership_for_another_user_is_forgery() {
-        assert!(parse_rtc_membership(&rtc_content(), "@attacker:x", 500).is_none());
+        let mut content = stable_membership_content();
+        content["member"]["user_id"] = json!("@attacker:x");
+        let member = parse_stable_call_membership(&content, "@a:x", None)
+            .expect("the envelope sender is the identity");
+        assert_eq!(member.sender, "@a:x");
+        assert_ne!(member.sender, "@attacker:x");
+        assert!(member.authenticated.is_none());
     }
 
     #[test]
     fn sticky_slot_id_must_name_its_application() {
-        let mut content = rtc_content();
-        content["slot_id"] = json!("m.other#ROOM");
-        assert!(parse_rtc_membership(&content, "@a:x", 500).is_none());
+        let mut content = stable_membership_content();
+        content["application"]["type"] = json!("m.other");
+        assert!(parse_stable_call_membership(&content, "@a:x", None).is_none());
+        let mut wrong_slot = stable_membership_content();
+        wrong_slot["slot_id"] = json!("m.call#ROOM");
+        assert!(
+            parse_stable_call_membership(&wrong_slot, "@a:x", None).is_none(),
+            "the stable parser must not adopt the legacy slot spelling"
+        );
     }
 
     #[test]
     fn sticky_slot_id_with_two_separators_is_refused() {
-        let mut content = rtc_content();
+        let mut content = stable_membership_content();
         content["slot_id"] = json!("m.call#a#b");
-        assert!(parse_rtc_membership(&content, "@a:x", 500).is_none());
+        assert!(parse_stable_call_membership(&content, "@a:x", None).is_none());
     }
 
     #[test]
     fn sticky_membership_without_a_sticky_key_is_refused() {
-        let mut content = rtc_content();
+        let mut content = stable_membership_content();
         content.as_object_mut().unwrap().remove("sticky_key");
-        assert!(parse_rtc_membership(&content, "@a:x", 500).is_none());
-        let mut prefixed = rtc_content();
+        assert!(parse_stable_call_membership(&content, "@a:x", None).is_none());
+        let mut prefixed = stable_membership_content();
         let object = prefixed.as_object_mut().unwrap();
         object.remove("sticky_key");
-        object.insert("msc4354_sticky_key".to_owned(), json!("abc"));
-        assert!(parse_rtc_membership(&prefixed, "@a:x", 500).is_some());
+        object.insert("msc4354_sticky_key".to_owned(), json!("member-1"));
+        let member = parse_stable_call_membership(&prefixed, "@a:x", None)
+            .expect("the unstable sticky key alias parses");
+        assert_eq!(member.sticky_key, "member-1");
     }
 
     #[test]
-    fn sticky_membership_needs_transports_and_versions() {
-        for missing in ["transports", "versions"] {
-            let mut content = rtc_content();
-            content.as_object_mut().unwrap().remove(missing);
+    fn sticky_membership_rejects_a_mismatched_sticky_key() {
+        let mut content = stable_membership_content();
+        content["sticky_key"] = json!("another-member");
+        assert!(parse_stable_call_membership(&content, "@a:x", None).is_none());
+    }
+
+    #[test]
+    fn conflicting_sticky_key_aliases_are_refused() {
+        let mut conflict = stable_membership_content();
+        conflict["msc4354_sticky_key"] = json!("member-2");
+        assert!(parse_stable_call_membership(&conflict, "@a:x", None).is_none());
+        let mut agreeing = stable_membership_content();
+        agreeing["msc4354_sticky_key"] = json!("member-1");
+        assert!(parse_stable_call_membership(&agreeing, "@a:x", None).is_some());
+    }
+
+    #[test]
+    fn sticky_membership_needs_no_draft_fields() {
+        let mut content = json!({
+            "slot_id": "m.call#room",
+            "member": { "id": "member-1", "membership": "join" },
+            "application": { "type": "m.call" },
+            "sticky_key": "member-1"
+        });
+        let member = parse_stable_call_membership(&content, "@a:x", None)
+            .expect("a minimal join parses");
+        assert_eq!(member.intent, None);
+        assert!(member.transports.is_empty());
+        content["member"]["user_id"] = json!("@a:x");
+        content["member"]["device_id"] = json!("DRAFTDEV");
+        content["versions"] = json!(["1"]);
+        let member = parse_stable_call_membership(&content, "@a:x", None)
+            .expect("draft extras do not gate a stable membership");
+        assert!(member.authenticated.is_none());
+        assert!(!member.eligible_for_key_distribution());
+    }
+
+    #[test]
+    fn stable_leave_parses_without_application_or_transports() {
+        let content = json!({
+            "slot_id": "m.call#room",
+            "member": { "id": "member-1", "membership": "leave" },
+            "leave_reason": { "code": "leave" },
+            "sticky_key": "member-1"
+        });
+        let member = parse_stable_call_membership(
+            &content,
+            "@a:x",
+            authenticated_device("@a:x", "DEVICE"),
+        )
+        .expect("a leave parses");
+        assert_eq!(member.action, MembershipAction::Leave);
+        assert_eq!(member.intent, None);
+        assert!(member.transports.is_empty());
+        assert!(!member.eligible_for_key_distribution());
+    }
+
+    #[test]
+    fn stable_membership_rejects_malformed_content() {
+        let mut wrong_membership = stable_membership_content();
+        wrong_membership["member"]["membership"] = json!("joined");
+        assert!(parse_stable_call_membership(&wrong_membership, "@a:x", None).is_none());
+        let mut missing_id = stable_membership_content();
+        missing_id["member"].as_object_mut().unwrap().remove("id");
+        assert!(parse_stable_call_membership(&missing_id, "@a:x", None).is_none());
+        let mut control = stable_membership_content();
+        control["member"]["id"] = json!("bad\u{0}id");
+        control["sticky_key"] = json!("bad\u{0}id");
+        assert!(parse_stable_call_membership(&control, "@a:x", None).is_none());
+        let mut missing_application = stable_membership_content();
+        missing_application.as_object_mut().unwrap().remove("application");
+        assert!(parse_stable_call_membership(&missing_application, "@a:x", None).is_none());
+    }
+
+    #[test]
+    fn stable_membership_intent_is_m_audio_or_m_video() {
+        let mut audio = stable_membership_content();
+        audio["application"]["intent"] = json!("m.audio");
+        assert_eq!(
+            parse_stable_call_membership(&audio, "@a:x", None).map(|member| member.intent),
+            Some(Some(CallIntent::Audio))
+        );
+        let mut video = stable_membership_content();
+        video["application"]["intent"] = json!("m.video");
+        assert_eq!(
+            parse_stable_call_membership(&video, "@a:x", None).map(|member| member.intent),
+            Some(Some(CallIntent::Video))
+        );
+        let mut missing = stable_membership_content();
+        missing["application"].as_object_mut().unwrap().remove("intent");
+        assert_eq!(
+            parse_stable_call_membership(&missing, "@a:x", None).map(|member| member.intent),
+            Some(None)
+        );
+        for bad in [json!("audio"), json!("video"), json!("m.screen"), json!(null),
+                    json!(true), json!({ "type": "m.audio" })] {
+            let mut content = stable_membership_content();
+            content["application"]["intent"] = bad.clone();
             assert!(
-                parse_rtc_membership(&content, "@a:x", 500).is_none(),
-                "membership without {missing} must be refused"
+                parse_stable_call_membership(&content, "@a:x", None).is_none(),
+                "intent {bad} must be refused"
             );
         }
     }
@@ -5253,6 +5602,122 @@ mod tests {
             code(&withheld, "ZGLCFWEPCY"),
             Some(WithheldCode::Unverified)
         );
+    }
+
+    #[test]
+    fn stable_membership_bounds_strings_arrays_and_content() {
+        let mut long_id = stable_membership_content();
+        long_id["member"]["id"] = json!("x".repeat(MAX_WIRE_LEN + 1));
+        long_id["sticky_key"] = long_id["member"]["id"].clone();
+        assert!(parse_stable_call_membership(&long_id, "@a:x", None).is_none());
+
+        let mut too_many = stable_membership_content();
+        let published: Vec<serde_json::Value> = (0..=MAX_TRANSPORTS)
+            .map(|_| json!({
+                "type": "livekit",
+                "livekit_service_url": "https://sfu.example.org"
+            }))
+            .collect();
+        too_many["transports"]["published"] = json!(published);
+        assert!(parse_stable_call_membership(&too_many, "@a:x", None).is_none());
+
+        let mut too_large = stable_membership_content();
+        too_large["padding"] = json!("x".repeat(MAX_STABLE_CONTENT_BYTES));
+        assert!(parse_stable_call_membership(&too_large, "@a:x", None).is_none());
+
+        let base = stable_membership_content();
+        let base_len = serde_json::to_vec(&base).expect("fixture serializes").len();
+        let padding_len = MAX_STABLE_CONTENT_BYTES
+            .checked_sub(base_len + 13)
+            .expect("fixture leaves room for the boundary padding");
+        let mut exact = base.clone();
+        exact["padding"] = json!("x".repeat(padding_len));
+        assert_eq!(
+            serde_json::to_vec(&exact).expect("boundary serializes").len(),
+            MAX_STABLE_CONTENT_BYTES
+        );
+        assert!(parse_stable_call_membership(&exact, "@a:x", None).is_some());
+        exact["padding"] = json!("x".repeat(padding_len + 1));
+        assert!(parse_stable_call_membership(&exact, "@a:x", None).is_none());
+    }
+
+    #[test]
+    fn stable_membership_rejects_invalid_transports() {
+        let mut malformed = stable_membership_content();
+        malformed["transports"]["published"] = json!({ "not": "an array" });
+        assert!(parse_stable_call_membership(&malformed, "@a:x", None).is_none());
+        for published in [
+            json!([{ "type": "m.livekit", "url": "ws://livekit.example.com" }]),
+            json!([{ "type": "m.livekit", "url": "https://livekit.example.com" }]),
+            json!([{ "type": "m.livekit",
+                     "url": "wss://user:pw@livekit.example.com" }]),
+            json!([{ "type": "m.livekit" }]),
+            json!([{ "type": "m.livekit", "url": "wss://livekit.example.com",
+                     "server_name": "bad name" }]),
+        ] {
+            let mut content = stable_membership_content();
+            content["transports"]["published"] = published.clone();
+            assert!(
+                parse_stable_call_membership(&content, "@a:x", None).is_none(),
+                "invalid livekit transport {published} must be refused"
+            );
+        }
+        let mut bad_url = stable_membership_content();
+        bad_url["transports"]["published"] = json!([
+            { "type": "livekit", "livekit_service_url": "http://sfu.example.org" }
+        ]);
+        assert!(parse_stable_call_membership(&bad_url, "@a:x", None).is_none());
+        let mut unknown = stable_membership_content();
+        unknown["transports"]["published"] = json!([{ "type": "m.other" }]);
+        let member = parse_stable_call_membership(&unknown, "@a:x", None)
+            .expect("an unsupported transport type does not invalidate a member");
+        assert!(member.transports.is_empty());
+    }
+
+    #[test]
+    fn content_device_claims_never_authenticate_a_member() {
+        let mut content = stable_membership_content();
+        content["member"]["user_id"] = json!("@victim:x");
+        content["member"]["device_id"] = json!("FORGED");
+        let member = parse_stable_call_membership(
+            &content,
+            "@a:x",
+            authenticated_device("@a:x", "REAL"),
+        )
+        .expect("valid membership");
+        assert_eq!(member.sender, "@a:x");
+        assert_eq!(
+            member.authenticated.as_ref().map(|auth| auth.device_id.as_str()),
+            Some("REAL")
+        );
+        assert!(member.eligible_for_key_distribution());
+        let unauth = parse_stable_call_membership(&content, "@a:x", None)
+            .expect("membership still parses");
+        assert!(unauth.authenticated.is_none());
+        assert!(!unauth.eligible_for_key_distribution());
+    }
+
+    #[test]
+    fn key_eligibility_requires_known_encryption_metadata() {
+        let content = stable_membership_content();
+        let unknown = parse_stable_call_membership(&content, "@a:x", None)
+            .expect("unknown metadata does not erase a member");
+        assert!(!unknown.eligible_for_key_distribution());
+        let wrong_sender = parse_stable_call_membership(
+            &content,
+            "@a:x",
+            authenticated_device("@b:x", "DEVICE"),
+        )
+        .expect("valid membership");
+        assert!(wrong_sender.authenticated.is_none());
+        assert!(!wrong_sender.eligible_for_key_distribution());
+        let known = parse_stable_call_membership(
+            &content,
+            "@a:x",
+            authenticated_device("@a:x", "DEVICE"),
+        )
+        .expect("valid membership");
+        assert!(known.eligible_for_key_distribution());
     }
 
     #[test]
