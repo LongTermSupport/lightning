@@ -7844,19 +7844,15 @@ void RustSdkMatrixClient::handleEventRedacted(const QJsonObject &event,
     const QString redacts = event.value(QStringLiteral("redacts")).toString();
     if (roomId.isEmpty() || redacts.isEmpty())
         return;
+    // A signing-out session must not touch the next account's state.
+    if (!m_lifecycle.acceptsActive(accountGeneration))
+        return;
     m_undecryptableSeen.take(redacts);
 
     const bool liveTimeline = m_timelineTracker.activeRoom() == roomId
         || m_timelineTracker.requestedRoom() == roomId;
-    if (liveTimeline) {
-        const auto mirrorIt = m_timelines.constFind(roomId);
-        if (mirrorIt != m_timelines.cend()) {
-            for (const auto &row : *mirrorIt) {
-                if (row.eventId == redacts)
-                    return;
-            }
-        }
-    } else {
+    // An open row is the SDK's to rewrite; the semantic signal is still ours.
+    if (!liveTimeline) {
         bool found = false;
         auto mirrorIt = m_timelines.find(roomId);
         if (mirrorIt != m_timelines.end()) {
