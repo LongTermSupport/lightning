@@ -1269,6 +1269,43 @@ private Q_SLOTS:
         QCOMPARE(health.count(), 1);
     }
 
+    void aHealthObserverThatReplacesTheCallCannotRetargetTheOldNotification()
+    {
+        const QString callId = QStringLiteral("health-reentrant");
+        const QString replacementId = QStringLiteral("health-replacement");
+        GstCallMediaBackend engine;
+        engine.setTestToneMode(true);
+        QSignalSpy connected(&engine, &CallMediaBackend::connected);
+        QStringList laterHealth;
+        bool replaced = false;
+        QObject guard;
+        QObject::connect(&engine, &CallMediaBackend::transportHealthChanged,
+                         &guard,
+                         [&](const QString &, TransportHealth state) {
+                             if (state != TransportHealth::Connected
+                                 || replaced)
+                                 return;
+                             replaced = true;
+                             engine.close(callId);
+                             engine.createOffer(replacementId);
+                         });
+        QObject::connect(&engine, &CallMediaBackend::transportHealthChanged,
+                         &guard,
+                         [&](const QString &observed, TransportHealth) {
+                             laterHealth.append(observed);
+                         });
+        engine.createOffer(callId);
+        const quintptr token = engine.mediaTokenForTest();
+        QVERIFY(token != 0);
+        engine.reportConnectionStateForTest(
+            token,
+            static_cast<int>(GST_WEBRTC_PEER_CONNECTION_STATE_CONNECTED));
+        QCOMPARE(laterHealth, QStringList{ callId });
+        QCOMPARE(connected.count(), 0);
+        QVERIFY(engine.mediaTokenForTest() != 0);
+        engine.close(replacementId);
+    }
+
     void silentAudioAndAMutedMicrophoneNeverLookDisconnected()
     {
         const QString callId = QStringLiteral("silent-stats");
