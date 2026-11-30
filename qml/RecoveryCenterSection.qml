@@ -92,6 +92,7 @@ ColumnLayout {
 
             RowLayout {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 spacing: AppTheme.spacing8
                 Label {
                     Layout.fillWidth: true
@@ -117,6 +118,7 @@ ColumnLayout {
 
             Label {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 wrapMode: Text.WordWrap
                 lineHeight: AppTheme.lineHeightBody
                 lineHeightMode: Text.ProportionalHeight
@@ -142,12 +144,14 @@ ColumnLayout {
                     required property var observedAt
 
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     spacing: AppTheme.spacing4
                     Accessible.role: Accessible.Grouping
                     Accessible.name: issueRow.label
 
                     RowLayout {
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         spacing: AppTheme.spacing8
                         Label {
                             objectName: "recoveryCenterLabel_" + issueRow.issueId
@@ -175,6 +179,7 @@ ColumnLayout {
                     Label {
                         objectName: "recoveryCenterExplanation_" + issueRow.issueId
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         wrapMode: Text.WordWrap
                         lineHeight: AppTheme.lineHeightBody
                         lineHeightMode: Text.ProportionalHeight
@@ -187,6 +192,7 @@ ColumnLayout {
                     }
                     RowLayout {
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         spacing: AppTheme.spacing8
                         Label {
                             objectName: "recoveryCenterChecked_" + issueRow.issueId
