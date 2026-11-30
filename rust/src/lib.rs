@@ -22203,6 +22203,7 @@ mod utd_recovery_tests {
     use matrix_sdk::ruma::api::client::to_device::send_event_to_device::v3::Response as ToDeviceResponse;
     use matrix_sdk::ruma::events::{AnyMessageLikeEventContent, AnyToDeviceEvent, ToDeviceEventType};
     use matrix_sdk::ruma::serde::Raw;
+    use matrix_sdk::ruma::to_device::DeviceIdOrAllDevices;
     use matrix_sdk::ruma::{
         device_id, room_id, OwnedDeviceId, OwnedRoomId, OwnedUserId, RoomId, TransactionId, UserId,
     };
@@ -22216,8 +22217,9 @@ mod utd_recovery_tests {
     };
     use matrix_sdk_base::crypto::types::requests::AnyOutgoingRequest;
     use matrix_sdk_base::crypto::{
-        Account, DecryptionSettings, DeviceData, EncryptionSettings, EncryptionSyncChanges,
-        LocalTrust, OlmMachine, RoomEventDecryptionResult, TrustRequirement,
+        Account, CollectStrategy, DecryptionSettings, DeviceData, EncryptionSettings,
+        EncryptionSyncChanges, LocalTrust, OlmMachine, RoomEventDecryptionResult,
+        TrustRequirement,
     };
     use matrix_sdk_base::RequestedRequiredStates;
     use serde_json::json;
@@ -22794,7 +22796,7 @@ mod utd_recovery_tests {
     async fn outgoing_contents(
         machine: &ForwardingMachine,
         event_type: ToDeviceEventType,
-    ) -> Vec<(OwnedUserId, serde_json::Value)> {
+    ) -> Vec<(OwnedUserId, Option<OwnedDeviceId>, serde_json::Value)> {
         let mut contents = Vec::new();
         for request in machine.machine.outgoing_requests().await.expect("outgoing requests") {
             let AnyOutgoingRequest::ToDeviceRequest(request) = request.request() else {
@@ -22804,26 +22806,39 @@ mod utd_recovery_tests {
                 continue;
             }
             for (user_id, devices) in &request.messages {
-                for content in devices.values() {
-                    contents.push((user_id.clone(), raw_value(content)));
+                for (device, content) in devices {
+                    let device = match device {
+                        DeviceIdOrAllDevices::DeviceId(device) => Some(device.clone()),
+                        DeviceIdOrAllDevices::AllDevices => None,
+                    };
+                    contents.push((user_id.clone(), device, raw_value(content)));
                 }
             }
         }
         contents
     }
 
-    async fn active_key_requests(machine: &ForwardingMachine) -> Vec<serde_json::Value> {
+    async fn active_key_request_entries(
+        machine: &ForwardingMachine,
+    ) -> Vec<(OwnedUserId, Option<OwnedDeviceId>, serde_json::Value)> {
         outgoing_contents(machine, ToDeviceEventType::RoomKeyRequest)
             .await
             .into_iter()
-            .map(|(_, content)| content)
-            .filter(|content| content["action"].as_str() == Some("request"))
+            .filter(|(_, _, content)| content["action"].as_str() == Some("request"))
+            .collect()
+    }
+
+    async fn active_key_requests(machine: &ForwardingMachine) -> Vec<serde_json::Value> {
+        active_key_request_entries(machine)
+            .await
+            .into_iter()
+            .map(|(_, _, content)| content)
             .collect()
     }
 
     async fn forwarded_key_events(
         machine: &ForwardingMachine,
-    ) -> Vec<(OwnedUserId, serde_json::Value)> {
+    ) -> Vec<(OwnedUserId, Option<OwnedDeviceId>, serde_json::Value)> {
         outgoing_contents(machine, ToDeviceEventType::RoomEncrypted).await
     }
 
@@ -22873,6 +22888,25 @@ mod utd_recovery_tests {
             .await
             .expect("advanced olm session stored");
         encrypted_to_device_event(&sender.user_id, &content)
+    }
+
+    async fn forward_raw(
+        sender: &ForwardingMachine,
+        receiver: &ForwardingMachine,
+        event_type: &str,
+        content: &serde_json::Value,
+    ) -> Raw<AnyToDeviceEvent> {
+        let device = sender
+            .machine
+            .get_device(&receiver.user_id, &receiver.device_id, None)
+            .await
+            .expect("store")
+            .expect("receiver device");
+        let encrypted = device
+            .encrypt_event_raw(event_type, content, CollectStrategy::AllDevices)
+            .await
+            .expect("to-device content encrypted");
+        encrypted_to_device_event(&sender.user_id, &encrypted)
     }
 
     const FORWARD_ROOM: &str = "!forwarding:example.org";
@@ -23184,8 +23218,9 @@ mod utd_recovery_tests {
         deliver(&alice, vec![request]).await;
         let answers = forwarded_key_events(&alice).await;
         assert_eq!(answers.len(), 1, "the shared device's request is answered");
-        let (recipient, answer) = &answers[0];
+        let (recipient, device, answer) = &answers[0];
         assert_eq!(recipient, &bob.user_id);
+        assert_eq!(device.as_ref(), Some(&bob.device_id));
         let forwarded = encrypted_to_device_value(&alice.user_id, answer);
         let processed = deliver(&bob, vec![forwarded]).await;
         assert!(
@@ -23239,18 +23274,37 @@ mod utd_recovery_tests {
             decrypt(&carol, &sentinel_event, &room).await,
             Err(UnableToDecryptReason::MissingMegolmSession { .. })
         ));
+        link_olm(&alice, &bob).await;
+        link_olm(&alice, &carol).await;
         for requester in [&bob, &carol] {
-            let requests = active_key_requests(requester).await;
+            let requests = active_key_request_entries(requester).await;
             assert_eq!(requests.len(), 1);
-            assert_eq!(request_session_id(&requests[0]), session_id);
-            let request =
-                plain_to_device_event(&requester.user_id, "m.room_key_request", &requests[0]);
-            deliver(&alice, vec![request]).await;
+            let (request_recipient, request_device, request) = &requests[0];
+            assert_eq!(request_recipient, &requester.user_id);
+            assert!(request_device.is_none(), "key requests are sent to all own devices");
+            assert_eq!(request_session_id(request), session_id);
+            assert_eq!(request["body"]["room_id"].as_str(), Some(FORWARD_ROOM));
+            let event =
+                plain_to_device_event(&requester.user_id, "m.room_key_request", request);
+            deliver(&alice, vec![event]).await;
             assert!(
                 forwarded_key_events(&alice).await.is_empty(),
                 "a session that was never shared must not be sent to {}",
                 requester.user_id
             );
+            assert!(
+                requester
+                    .store
+                    .get_inbound_group_session(&room, &session_id)
+                    .await
+                    .expect("store")
+                    .is_none(),
+                "an unshared requester must not import the session"
+            );
+            assert!(matches!(
+                decrypt(requester, &sentinel_event, &room).await,
+                Err(UnableToDecryptReason::MissingMegolmSession { .. })
+            ));
         }
         assert!(matches!(
             decrypt(&bob, &sentinel_event, &room).await,
@@ -23263,12 +23317,74 @@ mod utd_recovery_tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn answering_an_unshared_verified_own_device_receives_the_full_session() {
+        let room = OwnedRoomId::try_from(FORWARD_ROOM).expect("room id");
+        let alice = ForwardingMachine::new("@alice:example.org", "ALICEDEVICE").await;
+        let bob = ForwardingMachine::new("@alice:example.org", "BOBDEVICE").await;
+        alice.learn(&bob, true).await;
+        bob.learn(&alice, true).await;
+        link_olm(&alice, &bob).await;
+        share_key(&alice, &room, &[]).await;
+        let sentinel = alice
+            .machine
+            .encrypt_room_event_raw(&room, "m.room.message", &message_content("sentinel"))
+            .await
+            .expect("encrypt");
+        let sentinel_event = room_event(&alice.user_id, "$sentinel", &sentinel.content);
+        let session_id =
+            raw_value(&sentinel.content)["session_id"].as_str().expect("session id").to_owned();
+
+        assert!(matches!(
+            decrypt(&bob, &sentinel_event, &room).await,
+            Err(UnableToDecryptReason::MissingMegolmSession { .. })
+        ));
+        let requests = active_key_request_entries(&bob).await;
+        assert_eq!(requests.len(), 1);
+        let (request_recipient, request_device, request) = &requests[0];
+        assert_eq!(request_recipient, &bob.user_id);
+        assert!(request_device.is_none());
+        assert_eq!(request_session_id(request), session_id);
+        let event = plain_to_device_event(&bob.user_id, "m.room_key_request", request);
+        deliver(&alice, vec![event]).await;
+        let answers = forwarded_key_events(&alice).await;
+        assert_eq!(answers.len(), 1, "an unshared own verified device is answered in full");
+        let (recipient, device, answer) = &answers[0];
+        assert_eq!(recipient, &bob.user_id);
+        assert_eq!(device.as_ref(), Some(&bob.device_id));
+        let forwarded = encrypted_to_device_value(&alice.user_id, answer);
+        let processed = deliver(&bob, vec![forwarded]).await;
+        assert!(
+            matches!(processed.as_slice(), [ProcessedToDeviceEvent::Decrypted { .. }]),
+            "the answer decrypted as an encrypted to-device event"
+        );
+        let imported = bob
+            .store
+            .get_inbound_group_session(&room, &session_id)
+            .await
+            .expect("store")
+            .expect("imported session");
+        assert_eq!(imported.first_known_index(), 0);
+        assert_eq!(
+            decrypt(&bob, &sentinel_event, &room).await.expect("decrypted"),
+            "sentinel"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn answering_an_other_users_shared_device_is_answered_and_their_sdk_refuses_the_forward() {
         let room = OwnedRoomId::try_from(FORWARD_ROOM).expect("room id");
         let alice = ForwardingMachine::new("@alice:example.org", "ALICEDEVICE").await;
         let bob = ForwardingMachine::new("@bob:example.org", "BOBDEVICE").await;
         alice.learn(&bob, false).await;
-        bob.learn(&alice, false).await;
+        bob.learn(&alice, true).await;
+        let sender = bob
+            .machine
+            .get_device(&alice.user_id, &alice.device_id, None)
+            .await
+            .expect("store")
+            .expect("sender device");
+        assert!(sender.is_verified(), "fixture: the other user's sender is trusted");
+        assert_ne!(sender.user_id(), bob.user_id(), "fixture: the sender is another user");
         bob.own_device("BOBPHONE").await;
         link_olm(&alice, &bob).await;
 
@@ -23287,16 +23403,21 @@ mod utd_recovery_tests {
             decrypt(&bob, &sentinel_event, &room).await,
             Err(UnableToDecryptReason::MissingMegolmSession { .. })
         ));
-        let requests = active_key_requests(&bob).await;
+        let requests = active_key_request_entries(&bob).await;
         assert_eq!(requests.len(), 1);
-        assert_eq!(request_session_id(&requests[0]), session_id);
-        assert_eq!(requests[0]["requesting_device_id"].as_str(), Some(bob.device_id.as_str()));
-        let request = plain_to_device_event(&bob.user_id, "m.room_key_request", &requests[0]);
-        deliver(&alice, vec![request]).await;
+        let (request_recipient, request_device, request) = &requests[0];
+        assert_eq!(request_recipient, &bob.user_id);
+        assert!(request_device.is_none());
+        assert_eq!(request_session_id(request), session_id);
+        assert_eq!(request["body"]["room_id"].as_str(), Some(FORWARD_ROOM));
+        assert_eq!(request["requesting_device_id"].as_str(), Some(bob.device_id.as_str()));
+        let event = plain_to_device_event(&bob.user_id, "m.room_key_request", request);
+        deliver(&alice, vec![event]).await;
         let answers = forwarded_key_events(&alice).await;
         assert_eq!(answers.len(), 1, "the previously shared other user is answered");
-        let (recipient, answer) = &answers[0];
+        let (recipient, device, answer) = &answers[0];
         assert_eq!(recipient, &bob.user_id);
+        assert_eq!(device.as_ref(), Some(&bob.device_id));
         let forwarded = encrypted_to_device_value(&alice.user_id, answer);
         let processed = deliver(&bob, vec![forwarded]).await;
         let decrypted = match processed.as_slice() {
@@ -23313,6 +23434,66 @@ mod utd_recovery_tests {
             decrypt(&bob, &sentinel_event, &room).await,
             Err(UnableToDecryptReason::MissingMegolmSession { .. })
         ));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_malformed_forwarded_key_is_denied_while_a_valid_request_is_outstanding() {
+        let room = OwnedRoomId::try_from(FORWARD_ROOM).expect("room id");
+        let alice = ForwardingMachine::new("@alice:example.org", "ALICEDEVICE").await;
+        let bob = ForwardingMachine::new("@alice:example.org", "BOBDEVICE").await;
+        alice.learn(&bob, true).await;
+        bob.learn(&alice, true).await;
+        link_olm(&bob, &alice).await;
+        let (outbound, _) = room_session(&bob, &room).await;
+        let sentinel = encrypt(&outbound, "sentinel").await;
+        let event = room_event(&bob.user_id, "$sentinel", &sentinel);
+        let session_id = outbound.session_id().to_owned();
+
+        assert!(matches!(
+            decrypt(&alice, &event, &room).await,
+            Err(UnableToDecryptReason::MissingMegolmSession { .. })
+        ));
+        let requests = active_key_request_entries(&alice).await;
+        assert_eq!(requests.len(), 1);
+        let (request_recipient, _, request) = &requests[0];
+        assert_eq!(request_recipient, &alice.user_id);
+        assert_eq!(request_session_id(request), session_id);
+        assert_eq!(request["body"]["room_id"].as_str(), Some(FORWARD_ROOM));
+
+        let keys = bob.machine.identity_keys();
+        let malformed = json!({
+            "algorithm": "m.megolm.v1.aes-sha2",
+            "room_id": FORWARD_ROOM,
+            "session_id": session_id,
+            "session_key": "AAAA",
+            "sender_key": keys.curve25519.to_base64(),
+            "sender_claimed_keys": { "ed25519": keys.ed25519.to_base64() },
+            "forwarding_curve25519_key_chain": [],
+        });
+        let forwarded =
+            forward_raw(&bob, &alice, "m.forwarded_room_key", &malformed).await;
+        let processed = deliver(&alice, vec![forwarded]).await;
+        assert!(matches!(
+            processed.as_slice(),
+            [ProcessedToDeviceEvent::Decrypted { .. }]
+                | [ProcessedToDeviceEvent::UnableToDecrypt { .. }]
+        ));
+        assert!(
+            alice
+                .store
+                .get_inbound_group_session(&room, &session_id)
+                .await
+                .expect("store")
+                .is_none(),
+            "a malformed forwarded key must not be imported"
+        );
+        assert!(matches!(
+            decrypt(&alice, &event, &room).await,
+            Err(UnableToDecryptReason::MissingMegolmSession { .. })
+        ));
+        let still = active_key_request_entries(&alice).await;
+        assert_eq!(still.len(), 1, "the malformed key does not consume the request");
+        assert_eq!(request_session_id(&still[0].2), session_id);
     }
 }
 
