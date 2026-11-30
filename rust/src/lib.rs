@@ -135,6 +135,7 @@ mod route;
 mod roomaction;
 mod roomexport;
 mod rtc;
+mod sticky;
 mod aboutinfo;
 mod serveradmin;
 mod sfu;
