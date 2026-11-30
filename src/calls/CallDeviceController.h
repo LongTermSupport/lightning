@@ -37,6 +37,8 @@ class CallDeviceController : public QObject
                    NOTIFY cameraSwitchChanged)
     Q_PROPERTY(QString appliedCameraId READ appliedCameraId
                    NOTIFY cameraSwitchChanged)
+    Q_PROPERTY(QString requestedCameraId READ requestedCameraId
+                   NOTIFY cameraSwitchChanged)
     Q_PROPERTY(QString cameraSwitchFailure READ cameraSwitchFailure
                    NOTIFY cameraSwitchChanged)
     Q_PROPERTY(bool microphonePinned READ microphonePinned WRITE setMicrophonePinned NOTIFY selectionChanged)
@@ -81,6 +83,7 @@ public:
 
     QString cameraSwitchPhase() const;
     QString appliedCameraId() const;
+    QString requestedCameraId() const;
     QString cameraSwitchFailure() const;
     Q_INVOKABLE QString cameraSwitchFailureText() const;
 

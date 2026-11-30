@@ -310,6 +310,11 @@ QString CallDeviceController::appliedCameraId() const
     return m_cameraSwitch.appliedId();
 }
 
+QString CallDeviceController::requestedCameraId() const
+{
+    return m_cameraSwitch.requestedId();
+}
+
 QString CallDeviceController::cameraSwitchFailure() const
 {
     return m_cameraSwitch.failure();
