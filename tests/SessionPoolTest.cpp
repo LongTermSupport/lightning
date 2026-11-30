@@ -11,6 +11,7 @@
 #include "app/SettingsManager.h"
 #include "auth/AccountManager.h"
 #include "models/AccountActivityModel.h"
+#include "notifications/NotificationManager.h"
 #include "storage/AppDataPaths.h"
 #include "support/CountingSecretStore.h"
 #include "support/FakeRustBridge.h"
@@ -129,7 +130,7 @@ private Q_SLOTS:
 
 private:
     void saveAccount(const QString &uid, const QString &token = QString());
-    std::unique_ptr<SessionPool> makePool();
+    std::unique_ptr<SessionPool> makePool(NotificationManager *notifications = nullptr);
     FakeHandle *handleFor(const QString &uid) const;
     QString storePathOf(const QString &uid) const;
     int handlesForStore(const QString &uid) const;
@@ -214,7 +215,7 @@ void SessionPoolTest::saveAccount(const QString &uid, const QString &token)
     m_store.discountReads(uid, m_store.reads(uid) - readsBefore);
 }
 
-std::unique_ptr<SessionPool> SessionPoolTest::makePool()
+std::unique_ptr<SessionPool> SessionPoolTest::makePool(NotificationManager *notifications)
 {
     SessionPool::Deps deps;
     deps.settings = m_settings.get();
@@ -222,6 +223,7 @@ std::unique_ptr<SessionPool> SessionPoolTest::makePool()
     deps.activity = m_activity.get();
     deps.proofs = m_proofs.get();
     deps.registry = m_registry.get();
+    deps.notifications = notifications;
     deps.api = m_fake.get();
     deps.guiSecretStore = &m_store;
     deps.secretStoreFactory = [this]() -> std::unique_ptr<SecretStore> {
@@ -1667,7 +1669,12 @@ void SessionPoolTest::aPinnedOutgoingForegroundAccountRestartsInTheBackground()
     saveAccount(b);
     m_settings->setKeepRunningFor(a, true);
     m_settings->setKeepRunningFor(b, true);
-    auto pool = makePool();
+    NotificationManager notifications;
+    notifications.setBalloonWithdrawableForTest(false);
+    notifications.setTrayShowsForTest(true);
+    notifications.setAccountUserId(b);
+    notifications.setLiveAccountsMode(true);
+    auto pool = makePool(&notifications);
     pool->setForegroundUserId(a);
     startPool(*pool);
     pool->noteForegroundInitialSyncDone();
@@ -1729,8 +1736,16 @@ void SessionPoolTest::aPinnedOutgoingForegroundAccountRestartsInTheBackground()
                                                 QStringLiteral("push")},
                                                {QStringLiteral("room_name"),
                                                 QStringLiteral("Fixture room")}}}});
+    const int traysBefore = notifications.trayAttemptsForTest();
     drain(*pool);
     QCOMPARE(host->notifyEventsForTest(), 1);
+    QCOMPARE(notifications.trayAttemptsForTest(), traysBefore + 1);
+    const QVariantMap payload = notifications.lastTrayPayloadForTest();
+    QCOMPARE(payload.value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$after-resume"));
+    QCOMPARE(payload.value(QStringLiteral("accountUserId")).toString(), a);
+    QVERIFY2(payload.value(QStringLiteral("accountUserId")).toString() != b,
+             "the resumed account's event was notified as the active account");
     pool->shutdownAsync([] {});
 }
 
