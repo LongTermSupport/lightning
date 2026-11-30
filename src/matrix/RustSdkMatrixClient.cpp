@@ -779,7 +779,8 @@ void RustSdkMatrixClient::refreshMediaKeepState()
     else if (opened == QLatin1String("migration_pending") || opened == QLatin1String("legacy"))
         state = QStringLiteral("keptExceptEncryptedPendingUpload");
     else if (opened == QLatin1String("key_mismatch_preserved")
-             || opened == QLatin1String("unreadable_preserved"))
+             || opened == QLatin1String("unreadable_preserved")
+             || opened == QLatin1String("layout_blocked"))
         state = QStringLiteral("notKeptStore");
     else if (opened == QLatin1String("memory")
              || opened == QLatin1String("temporarily_unavailable"))

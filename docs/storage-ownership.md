@@ -11,14 +11,14 @@ it loses user data, not a re-download.
 |---|---|---|---|---|---|---|
 | `matrix-sdk-state.sqlite3` (+`-wal`, `-shm`), including `send_queue_events` and `dependent_send_queue_events` | matrix-sdk-sqlite through `mediastore::open_account_stores` | none (no store cipher) | SDK close only; no periodic delete | yes: unsent request content and queue metadata, but no attachment bytes | yes | `rust/src/mediastore.rs:open_account_stores` |
 | `matrix-sdk-crypto.sqlite3` (+`-wal`, `-shm`) | matrix-sdk-sqlite through `mediastore::open_account_stores` | none (SDK's own at-rest format) | SDK close only; no periodic delete | yes: Olm account and Megolm sessions cannot be fetched again | yes | `rust/src/mediastore.rs:open_account_stores` |
-| `cache/` and `cache/CACHEDIR.TAG` | `cachelayout::create_cache_dir` | none | A tag-aware backup or cleaner may delete the whole tree; `cachelayout` removes it only when a failed migration left it empty | mixed: yes only through the media store it contains | yes | `rust/src/cachelayout.rs:create_cache_dir` |
+| `cache/` and `cache/CACHEDIR.TAG` | `cachelayout::create_cache_dir` | none | A tag-aware backup or cleaner may delete the whole tree; `cachelayout` removes it only when a failed migration left it empty | no: only the event cache and re-fetchable kept media files; the media store is outside it | yes | `rust/src/cachelayout.rs:create_cache_dir` |
 | `cache/matrix-sdk-event-cache.sqlite3` (+`-wal`, `-shm`, `-journal`) | matrix-sdk-sqlite, placed by `cachelayout` | none | `cachelayout::migrate_event_cache` drops damaged or stale copies; the SDK event-cache clear; account removal | no: refetched from the homeserver (encrypted rooms need the crypto store) | yes | `rust/src/cachelayout.rs:migrate_event_cache` |
-| `cache/lightning-media-store/`: `matrix-sdk-media.sqlite3` (+`-wal`, `-shm`) and `lightning-key-id` | `mediastore::ensure_marked` and matrix-sdk-sqlite | the C++ `mediaStoreKey` secret (32 bytes, per account), handed over by `mx_rust_set_media_store_key` | SDK `clean()` under the retention policy (pinned rows survive); preserved in place when the key is missing, unreadable or belongs to another key; account removal. Never a directory delete by `cachelayout` or `mediastore::prepare` | mixed: yes for an attachment the send queue has not uploaded, no for received media | yes | `rust/src/mediastore.rs:prepare`, `src/matrix/MediaStoreKey.cpp:resolve` |
+| `lightning-media-store/`: `matrix-sdk-media.sqlite3` (+`-wal`, `-shm`) and `lightning-key-id` | `mediastore::ensure_marked` and matrix-sdk-sqlite | the C++ `mediaStoreKey` secret (32 bytes, per account), handed over by `mx_rust_set_media_store_key` | SDK `clean()` under the retention policy (pinned rows survive); preserved in place when the key is missing, unreadable or belongs to another key; account removal. `cachelayout::migrate_media_out_of_cache` moves an older `cache/lightning-media-store/` here with one rename and never deletes a copy | mixed: yes for an attachment the send queue has not uploaded, no for received media | yes | `rust/src/cachelayout.rs:migrate_media_out_of_cache`, `rust/src/mediastore.rs:prepare`, `src/matrix/MediaStoreKey.cpp:resolve` |
 | `cache/lightning-media-files/` | `mediafiles::write` | none (plaintext; never from an encrypted room) | `mediafiles::trim` on every open (60 days unused, 1 GiB total); `rooms::clear_kept_media` through `mediafiles::clear`; account removal | no: refetched from the homeserver | yes | `rust/src/mediafiles.rs:write` |
 | Legacy plaintext `matrix-sdk-media.sqlite3` (+`-wal`, `-shm`) in the store directory | the old SDK media store | none | `mediastore::legacy_state`: kept and used while it holds a pinned row, whatever its `last_access`; removed only when it is a readable idle store with no pinned row; damaged files and lone sidecars are preserved; account removal | mixed: yes while it holds a pin for an unuploaded attachment | yes | `rust/src/mediastore.rs:legacy_state`, `rust/src/mediastore.rs:plan` |
 | `lightning-search.sqlite3` (+`-wal`, `-shm`) | `localsearch` | none | rebuilt from the local timeline; account removal | no: derived from events the client already has | yes | `rust/src/localsearch.rs:INDEX_FILE` |
 | `lightning-index-all.json` | `indexall` | none | progress file, rewritten; account removal | no | yes | `rust/src/indexall.rs:PROGRESS_FILE` |
-| `lightning-homeserver-url`, `lightning-store-layout` | `lib.rs`, `cachelayout::write_atomically` | none | overwritten as needed; account removal | no | yes | `rust/src/lib.rs:resolved_homeserver_path`, `rust/src/cachelayout.rs:write_atomically` |
+| `lightning-homeserver-url`, `lightning-store-layout` | `lib.rs`, `cachelayout::write_atomically` | none | written atomically; `lightning-store-layout` is `durable-media-v2` after the media-store move, otherwise an older value or absent; account removal | no | yes | `rust/src/lib.rs:resolved_homeserver_path`, `rust/src/cachelayout.rs:write_atomically` |
 
 ## Temporary preparation and scratch files
 
@@ -34,20 +34,51 @@ and leaves nothing when cancelled.
 
 ## Recorded exposure
 
-- A fresh install places `lightning-media-store/` beneath `cache/`, whose
-  `CACHEDIR.TAG` body says everything there is fetched again when needed. For
-  a pinned unsent attachment that is false. The placement fixture
-  `cachelayout::tests::rel_s01::media_store_currently_lives_under_disposable_cache`
-  records it; REL-S03 inverts it.
+- `lightning-media-store/` now sits in the account store directory, outside
+  `cache/`; the placement fixture
+  `cachelayout::tests::rel_s03::media_store_lives_outside_disposable_cache`
+  records it. Installs migrated by an older build keep it beneath `cache/`
+  until the reverse move in `cachelayout` finishes.
 - The ordinary SDK clean (`matrix-sdk-sqlite` `media_store.rs`, `clean_inner`)
   deletes only rows with `ignore_policy IS FALSE`, so the zero-size policy in
   `rooms::clear_kept_media` preserves pinned rows. The fixture
   `mediastore::tests::rel_s01::queued_attachment_pin_survives_sdk_clean` records
   that, and that an unpinned row is evicted.
 - A tag-aware cleaner that deletes `cache/` as a tree, or a user deleting that
-  directory, can remove the only copy of a pinned attachment. No such loss was
-  reproduced; the two fixtures above assert placement and SDK-clean behaviour,
-  not a deletion by an external tool.
+  directory, no longer removes the media store. No such loss was reproduced;
+  the fixtures assert placement and SDK-clean behaviour, not a deletion by an
+  external tool.
+
+## Layout marker and downgrade
+
+`lightning-store-layout` holds `durable-media-v2` once the media store is
+outside `cache/`. `split-cache-v1`, or no marker, marks an older layout: the
+media store is moved out of `cache/` with one directory rename at the next
+start, before any store opens, under the profile and store ownership lock. A
+failed rename leaves the old location authoritative and is retried at the next
+start; nothing is deleted.
+
+If both `lightning-media-store/` and `cache/lightning-media-store/` exist,
+the layout is ambiguous: both copies are kept, neither is opened, and
+`mx_rust_media_store_state` reports `layout_blocked`. The state repeats until
+the copies are reconciled. A layout marker names a version; it is not proof
+that either directory owns this store, so even `durable-media-v2` does not
+break the tie.
+
+A marker this build does not understand, or one it cannot read, is also
+blocked: nothing is migrated or rewritten and the existing copies stay where
+they are. A cache directory or media path whose existence cannot be read is
+treated the same way: no competing store is created and neither location is
+moved or deleted. A media path that exists but is not a directory (a symlink,
+a file or another special file) is not used: both locations are preserved and
+the media store reports `layout_blocked`.
+
+An older binary does not know this layout. Its own migration moves
+`lightning-media-store/` back beneath `cache/` and rewrites the marker to
+`split-cache-v1`, so the store is in the disposable tree again until the next
+start of a version that knows `durable-media-v2` moves it out. If a downgrade
+leaves both locations, the newer version reports `layout_blocked` and deletes
+neither copy.
 
 ## Media-store preservation decisions
 
@@ -76,7 +107,8 @@ open likewise keeps the bytes and falls back to memory. A readable pinned store
 still opens as `migration_pending` so its upload can finish.
 
 The state strings `ready` (`encrypted_admits`/`encrypted`), `migration_pending`,
-`temporarily_unavailable`, `key_mismatch_preserved` and `unreadable_preserved`
-are returned by `mx_rust_media_store_state` and carry no path or key material.
+`temporarily_unavailable`, `key_mismatch_preserved`, `unreadable_preserved` and
+`layout_blocked` are returned by `mx_rust_media_store_state` and carry no path
+or key material.
 A preserved store stays in place for the key it belongs to: restoring that key
 makes it readable again. Until then media is kept in memory, not re-keyed.

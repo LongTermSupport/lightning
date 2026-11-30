@@ -8,12 +8,13 @@
 //! as `sqlite_store(path, None)` opened it, all of that sat on disk unencrypted.
 //!
 //! Here the media store is opened on its own, in `lightning-media-store/`
-//! inside the account's cache directory (cachelayout.rs), with a 32-byte
-//! key that C++ keeps in the OS keyring (src/matrix/MediaStoreKey.cpp) and
-//! hands over per handle (`mx_rust_set_media_store_key`). Only the media
-//! store: the state, event-cache and crypto stores open with no key as they
-//! always did, because one secret over the crypto store would strand every
-//! existing install's account pickle (docs/security-audit-2026-09-02.md).
+//! beside the durable stores in the account store directory (cachelayout.rs),
+//! with a 32-byte key that C++ keeps in the OS keyring
+//! (src/matrix/MediaStoreKey.cpp) and hands over per handle
+//! (`mx_rust_set_media_store_key`). Only the media store: the state,
+//! event-cache and crypto stores open with no key as they always did, because
+//! one secret over the crypto store would strand every existing install's
+//! account pickle (docs/security-audit-2026-09-02.md).
 //!
 //! Without a key this session (keyring locked or unreadable, a first sign-in,
 //! a key that could not be written) the media store is in memory: nothing is
@@ -23,6 +24,10 @@
 //! would lose that attachment. Nothing deletes such a store on age: a pinned
 //! row nobody has touched for ABANDONED_AFTER is still only copy. A file that
 //! is not a readable database is preserved in place.
+//!
+//! If both the account-store and cache locations hold a media store and
+//! cachelayout's marker does not prove which owns it, neither is opened: both
+//! are preserved and the session keeps media in memory.
 //!
 //! A key that no longer matches the store on disk (its record was deleted,
 //! so C++ made a new one) cannot open it. The store is preserved in place for
@@ -64,6 +69,7 @@ pub(crate) enum Active {
     TemporarilyUnavailable,
     KeyMismatchPreserved,
     UnreadablePreserved,
+    LayoutBlocked,
 }
 
 impl Active {
@@ -84,6 +90,7 @@ impl Active {
             Active::TemporarilyUnavailable => "temporarily_unavailable",
             Active::KeyMismatchPreserved => "key_mismatch_preserved",
             Active::UnreadablePreserved => "unreadable_preserved",
+            Active::LayoutBlocked => "layout_blocked",
         }
     }
 }
@@ -434,10 +441,16 @@ enum Prepared {
     TemporarilyUnavailable,
     KeyMismatchPreserved,
     UnreadablePreserved,
+    LayoutBlocked,
 }
 
-fn prepare(store_path: &Path, media_parent: &Path, key: Option<&[u8; 32]>) -> Prepared {
-    prepare_in(store_path, media_parent, key, preserve_caches_for_audit())
+fn prepare(
+    store_path: &Path,
+    media_parent: &Path,
+    key: Option<&[u8; 32]>,
+    media_blocked: bool,
+) -> Prepared {
+    prepare_in(store_path, media_parent, key, media_blocked, preserve_caches_for_audit())
 }
 
 pub(crate) fn preserve_caches_for_audit() -> bool {
@@ -451,19 +464,29 @@ fn prepare_preserving_caches(
     key: Option<&[u8; 32]>,
     preserve_caches: bool,
 ) -> Prepared {
-    prepare_in(store_path, store_path, key, preserve_caches)
+    prepare_in(store_path, store_path, key, false, preserve_caches)
 }
 
 fn prepare_in(
     store_path: &Path,
     media_parent: &Path,
     key: Option<&[u8; 32]>,
+    media_blocked: bool,
     preserve_caches: bool,
 ) -> Prepared {
     // Serialised: a restore whose first build timed out starts a second while
     // the first one's blocking half may still be running.
     static PREPARE: Mutex<()> = Mutex::new(());
     let _serial = PREPARE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    if media_blocked {
+        eprintln!(
+            "lightning: media store: its location is ambiguous or could not be \
+             read; any existing copies are preserved and media is kept in \
+             memory only"
+        );
+        return Prepared::LayoutBlocked;
+    }
 
     let legacy = legacy_state(store_path, SystemTime::now());
     let dir = media_parent.join(DIR_NAME);
@@ -550,12 +573,13 @@ pub(crate) async fn open_media(
     store_path: &Path,
     plain: &SqliteStoreConfig,
 ) -> Result<(OpenedMedia, Active), String> {
-    open_media_in(store_path, store_path, plain).await
+    open_media_in(store_path, store_path, false, plain).await
 }
 
 pub(crate) async fn open_media_in(
     store_path: &Path,
     media_parent: &Path,
+    media_blocked: bool,
     plain: &SqliteStoreConfig,
 ) -> Result<(OpenedMedia, Active), String> {
     let (key, admits_encrypted) = key_for(store_path);
@@ -564,7 +588,7 @@ pub(crate) async fn open_media_in(
         let parent = media_parent.to_path_buf();
         let key = key.clone();
         tokio::task::spawn_blocking(move || {
-            prepare(&path, &parent, key.as_ref().map(|key| &key.0))
+            prepare(&path, &parent, key.as_ref().map(|key| &key.0), media_blocked)
         })
         .await
         .unwrap_or(Prepared::Memory)
@@ -618,6 +642,7 @@ pub(crate) async fn open_media_in(
         (Prepared::UnreadablePreserved, _) => {
             (OpenedMedia::Memory, Active::UnreadablePreserved)
         }
+        (Prepared::LayoutBlocked, _) => (OpenedMedia::Memory, Active::LayoutBlocked),
         _ => (OpenedMedia::Memory, Active::Memory),
     };
     Ok(opened)
@@ -670,7 +695,8 @@ pub(crate) async fn open_account_stores_with(
     if let Some((user_id, device_id)) = &required {
         crypto_account_precheck(&crypto, user_id, device_id).await?;
     }
-    let (media, active) = open_media_in(store_path, &placement.media_store, &config).await?;
+    let (media, active) =
+        open_media_in(store_path, &placement.media_store, placement.media_blocked, &config).await?;
     record_active(store_path, active);
     let kept = placement.kept_files.join(crate::mediafiles::DIR_NAME);
     let _ = tokio::task::spawn_blocking(move || {
@@ -1133,6 +1159,7 @@ mod tests {
                 .add_media_content(&request(URI), MARKER.to_vec(), IgnoreMediaRetentionPolicy::Yes)
                 .await
                 .unwrap();
+            media.close().await.unwrap();
         }
         let dir = store.0.join(DIR_NAME);
         let key_id_before = fs::read(dir.join(KEY_ID_FILE)).unwrap();
@@ -1259,6 +1286,30 @@ mod tests {
         forget(14, &store.0);
     }
 
+    #[tokio::test]
+    async fn rel_s03_a_conflicting_media_layout_is_reported_as_blocked_and_preserves_both() {
+        let store = Store::new("layout-blocked");
+        set_key(19, &store.0, Some(KeyBytes(KEY_A)), true);
+        let root = store.0.join(DIR_NAME);
+        let cache = store.0.join(crate::cachelayout::CACHE_DIR).join(DIR_NAME);
+        for dir in [&root, &cache] {
+            ensure_marked(dir, &KEY_A).unwrap();
+            fs::write(dir.join(MEDIA_DB), MARKER).unwrap();
+        }
+        let root_before = fs::read(root.join(MEDIA_DB)).unwrap();
+        let cache_before = fs::read(cache.join(MEDIA_DB)).unwrap();
+
+        let (config, probe) = open_in(&store.0, None).await.expect("open");
+        assert_eq!(active(&store.0), Active::LayoutBlocked);
+        assert_eq!(active(&store.0).state_name(), "layout_blocked");
+        drop((config, probe));
+
+        assert!(root.is_dir() && cache.is_dir(), "a media store was deleted");
+        assert_eq!(fs::read(root.join(MEDIA_DB)).unwrap(), root_before);
+        assert_eq!(fs::read(cache.join(MEDIA_DB)).unwrap(), cache_before);
+        forget(19, &store.0);
+    }
+
     fn context(serial: u64, require: Option<(&str, &str)>) -> Arc<crate::labs::OpenContext> {
         Arc::new(crate::labs::OpenContext {
             serial,
@@ -1309,7 +1360,7 @@ mod tests {
         assert_eq!(ctx.refusal(), Some(crate::labs::REFUSAL_CRYPTO_MISSING), "{err}");
         assert!(!err.contains("crypto_account_missing"), "a marker in the text: {err}");
         assert!(entries(&store.0).is_empty(), "the refused open created {:?}", entries(&store.0));
-        assert!(!crate::cachelayout::recorded_split(&store.0));
+        assert!(!crate::cachelayout::recorded_durable(&store.0));
         fs::write(store.0.join(CRYPTO_DATABASE_NAME), b"").unwrap();
         let ctx = context(501, Some(("@u:hs", "DEV")));
         open_in(&store.0, Some(Arc::clone(&ctx))).await.err().unwrap();
@@ -1375,7 +1426,7 @@ mod tests {
         open_in(&store.0, Some(Arc::clone(&ctx))).await.err().unwrap();
         assert_eq!(ctx.refusal(), Some(crate::labs::REFUSAL_STORE_IN_USE));
         assert!(entries(&store.0).is_empty(), "{:?}", entries(&store.0));
-        assert!(!crate::cachelayout::recorded_split(&store.0), "cachelayout ran for the loser");
+        assert!(!crate::cachelayout::recorded_durable(&store.0), "cachelayout ran for the loser");
         let (config, mut probe) = open_in(&store.0, Some(context(601, None))).await.expect("holder");
         drop(held);
         let id = crate::storeclose::path_id(&store.0).unwrap();
