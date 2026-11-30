@@ -35,7 +35,12 @@
 #include <utility>
 
 #if defined(Q_OS_UNIX)
+#include <fcntl.h>
+#include <stdio.h>
 #include <unistd.h>
+#if defined(Q_OS_LINUX)
+#include <sys/syscall.h>
+#endif
 #elif defined(Q_OS_WIN)
 #include <windows.h>
 #endif
@@ -2480,7 +2485,7 @@ struct SaveWriteResult
 
 enum class SavePublish { Done, NameTaken, Unsupported, Failed };
 
-SavePublish publishSaveNoReplace(const QString &tempPath, const QString &target)
+SavePublish publishSaveByRename(const QString &tempPath, const QString &target)
 {
 #if defined(Q_OS_WIN)
     if (::MoveFileW(reinterpret_cast<LPCWSTR>(tempPath.utf16()),
@@ -2490,6 +2495,47 @@ SavePublish publishSaveNoReplace(const QString &tempPath, const QString &target)
     if (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS)
         return SavePublish::NameTaken;
     return SavePublish::Failed;
+#elif defined(Q_OS_LINUX) && defined(SYS_renameat2)
+    const QByteArray from = QFile::encodeName(tempPath);
+    const QByteArray to = QFile::encodeName(target);
+#ifdef RENAME_NOREPLACE
+    constexpr unsigned noReplace = RENAME_NOREPLACE;
+#else
+    constexpr unsigned noReplace = 1u;
+#endif
+    if (::syscall(SYS_renameat2, AT_FDCWD, from.constData(), AT_FDCWD,
+                  to.constData(), noReplace)
+        == 0)
+        return SavePublish::Done;
+    if (errno == EEXIST)
+        return SavePublish::NameTaken;
+    if (errno == EINVAL || errno == ENOSYS || errno == ENOTSUP
+        || errno == EOPNOTSUPP)
+        return SavePublish::Unsupported;
+    return SavePublish::Failed;
+#elif defined(Q_OS_DARWIN) && defined(RENAME_EXCL)
+    if (::renameatx_np(AT_FDCWD, QFile::encodeName(tempPath).constData(),
+                       AT_FDCWD, QFile::encodeName(target).constData(),
+                       RENAME_EXCL)
+        == 0)
+        return SavePublish::Done;
+    if (errno == EEXIST)
+        return SavePublish::NameTaken;
+    return SavePublish::Unsupported;
+#else
+    return SavePublish::Unsupported;
+#endif
+}
+
+SavePublish publishSaveNoReplace(const QString &tempPath, const QString &target,
+                                 bool forceRename, bool unavailable)
+{
+    if (unavailable)
+        return SavePublish::Unsupported;
+    if (forceRename)
+        return publishSaveByRename(tempPath, target);
+#if defined(Q_OS_WIN)
+    return publishSaveByRename(tempPath, target);
 #else
     // A hard link is an atomic create-if-absent; there is no copy fallback,
     // which could publish through a symlink or leave a partial destination.
@@ -2499,7 +2545,7 @@ SavePublish publishSaveNoReplace(const QString &tempPath, const QString &target)
     if (errno == EEXIST)
         return SavePublish::NameTaken;
     if (errno == EPERM || errno == EOPNOTSUPP)
-        return SavePublish::Unsupported;
+        return publishSaveByRename(tempPath, target);
     return SavePublish::Failed;
 #endif
 }
@@ -2507,6 +2553,7 @@ SavePublish publishSaveNoReplace(const QString &tempPath, const QString &target)
 SaveWriteResult writeSaveFileNoReplace(const QDir &parent, const QString &leaf,
                                        const QByteArray &bytes,
                                        const std::function<void()> &publishHook,
+                                       bool forceRename, bool unavailable,
                                        const std::atomic<bool> &cancelled)
 {
     const auto result = [](Outcome outcome, const QString &path = {}) {
@@ -2514,9 +2561,11 @@ SaveWriteResult writeSaveFileNoReplace(const QDir &parent, const QString &leaf,
     };
     if (cancelled.load())
         return result(Outcome::Cancelled);
+    // Independent of the leaf: a valid long UTF-8 name would otherwise make
+    // the staging name exceed NAME_MAX while the destination itself fits.
     const QString tempPath = parent.filePath(
-        QStringLiteral(".%1.%2.part")
-            .arg(leaf, QUuid::createUuid().toString(QUuid::WithoutBraces)));
+        QStringLiteral(".lightning-save-%1.part")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces)));
     QFile temp(tempPath);
     if (!temp.open(QIODevice::WriteOnly | QIODevice::NewOnly))
         return result(Outcome::NotWritable);
@@ -2546,7 +2595,8 @@ SaveWriteResult writeSaveFileNoReplace(const QDir &parent, const QString &leaf,
             QFile::remove(tempPath);
             return result(Outcome::Cancelled);
         }
-        const SavePublish published = publishSaveNoReplace(tempPath, candidate);
+        const SavePublish published =
+            publishSaveNoReplace(tempPath, candidate, forceRename, unavailable);
         if (published == SavePublish::Done) {
             QFile::remove(tempPath);
             savenaming::markAsDownloaded(candidate);
@@ -2564,6 +2614,7 @@ SaveWriteResult writeSaveFileNoReplace(const QDir &parent, const QString &leaf,
 SaveWriteResult writeSaveFileBlocking(const QString &folder, const QString &leaf,
                                       const QByteArray &bytes,
                                       const std::function<void()> &publishHook,
+                                      bool forceRename, bool unavailable,
                                       const std::atomic<bool> &cancelled)
 {
     stalltrace::noteGuiWork("media-save", bytes.size());
@@ -2574,7 +2625,7 @@ SaveWriteResult writeSaveFileBlocking(const QString &folder, const QString &leaf
     // Publication never replaces: a target that exists at this point, even the
     // one the user approved, may have been swapped, so it gets a sibling.
     return writeSaveFileNoReplace(QDir(parentPath), leaf, bytes, publishHook,
-                                  cancelled);
+                                  forceRename, unavailable, cancelled);
 }
 
 }
@@ -2598,11 +2649,14 @@ void MediaBridge::writeSaveFile(const QUrl &destination, const QByteArray &bytes
     QPointer<MediaBridge> self(this);
     QThreadPool::globalInstance()->start(
         [self, folder, leaf, bytes, cancelled, serial,
-         hook = m_saveWriteHook, publishHook = m_savePublishHook] {
+         hook = m_saveWriteHook, publishHook = m_savePublishHook,
+         forceRename = m_saveForceRenamePublish,
+         unavailable = m_savePublishUnavailable] {
             if (hook)
                 hook();
             const SaveWriteResult result = writeSaveFileBlocking(
-                folder, leaf, bytes, publishHook, *cancelled);
+                folder, leaf, bytes, publishHook, forceRename, unavailable,
+                *cancelled);
             if (!self)
                 return;
             QMetaObject::invokeMethod(

@@ -3328,6 +3328,91 @@ private Q_SLOTS:
                  QStringList());
     }
 
+    void saveAsVeryLongUtf8NameUsesAShortStagingName()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString leaf = QString(80, QChar(0x4E2D)) + QStringLiteral(".png");
+        const QByteArray utf8 = leaf.toUtf8();
+        QVERIFY(utf8.size() > 200);
+        QVERIFY(utf8.size() <= 255);
+        const QString target = dir.filePath(leaf);
+        FakeClient client;
+        MediaBridge bridge;
+        bridge.setClient(&client);
+        QSignalSpy saved(&bridge, &MediaBridge::saveFinished);
+        QSignalSpy completed(&bridge, &MediaBridge::saveCompleted);
+
+        bridge.saveAs(QStringLiteral("$file"), QUrl::fromLocalFile(target));
+        QCOMPARE(client.fetches.size(), 1);
+        client.succeed(client.fetches.at(0).opId, QByteArray("payload"),
+                       QStringLiteral("image/png"));
+        QTRY_COMPARE(saved.count(), 1);
+        QCOMPARE(saved.at(0).at(0).toBool(), true);
+        QCOMPARE(completed.count(), 1);
+        QCOMPARE(completed.at(0).at(1).toString(), target);
+        QFile written(target);
+        QVERIFY(written.open(QIODevice::ReadOnly));
+        QCOMPARE(written.readAll(), QByteArray("payload"));
+        QCOMPARE(QDir(dir.path()).entryList(QDir::AllEntries | QDir::Hidden
+                                            | QDir::NoDotAndDotDot),
+                 QStringList{leaf});
+    }
+
+    void savePublicationFallsBackToAtomicRenameWithoutHardLinks()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        FakeClient client;
+        MediaBridge bridge;
+        bridge.setClient(&client);
+        bridge.setSaveForceRenamePublishForTest(true);
+        QSignalSpy saved(&bridge, &MediaBridge::saveFinished);
+        QSignalSpy completed(&bridge, &MediaBridge::saveCompleted);
+        const QString target = dir.filePath(QStringLiteral("fallback.bin"));
+
+        bridge.saveAs(QStringLiteral("$file"), QUrl::fromLocalFile(target));
+        QCOMPARE(client.fetches.size(), 1);
+        client.succeed(client.fetches.at(0).opId, QByteArray("payload"),
+                       QStringLiteral("application/octet-stream"));
+        QTRY_COMPARE(saved.count(), 1);
+        QCOMPARE(saved.at(0).at(0).toBool(), true);
+        QCOMPARE(completed.count(), 1);
+        QCOMPARE(completed.at(0).at(1).toString(), target);
+        QFile written(target);
+        QVERIFY(written.open(QIODevice::ReadOnly));
+        QCOMPARE(written.readAll(), QByteArray("payload"));
+        QCOMPARE(QDir(dir.path()).entryList(QDir::AllEntries | QDir::Hidden
+                                            | QDir::NoDotAndDotDot),
+                 QStringList{QStringLiteral("fallback.bin")});
+    }
+
+    void savePublicationWithoutAnAtomicPrimitiveCleansUp()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        FakeClient client;
+        MediaBridge bridge;
+        bridge.setClient(&client);
+        bridge.setSavePublishUnavailableForTest(true);
+        QSignalSpy saved(&bridge, &MediaBridge::saveFinished);
+        QSignalSpy completed(&bridge, &MediaBridge::saveCompleted);
+
+        bridge.saveAs(QStringLiteral("$file"),
+                      QUrl::fromLocalFile(dir.filePath(QStringLiteral("unsafe.bin"))));
+        QCOMPARE(client.fetches.size(), 1);
+        client.succeed(client.fetches.at(0).opId, QByteArray("payload"),
+                       QStringLiteral("application/octet-stream"));
+        QTRY_COMPARE(saved.count(), 1);
+        QCOMPARE(saved.at(0).at(0).toBool(), false);
+        QCOMPARE(saved.at(0).at(1).toString(),
+                 QStringLiteral("The destination is not writable."));
+        QCOMPARE(completed.count(), 0);
+        QCOMPARE(QDir(dir.path()).entryList(QDir::AllEntries | QDir::Hidden
+                                            | QDir::NoDotAndDotDot),
+                 QStringList());
+    }
+
     void clearingTheSessionDropsTheSaveList()
     {
         QTemporaryDir dir;

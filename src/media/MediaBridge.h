@@ -149,6 +149,12 @@ public:
     // the destination is published.
     void setSavePublishHookForTest(std::function<void()> hook)
     { m_savePublishHook = std::move(hook); }
+    // Forces publication through the no-replace rename fallback, or reports
+    // that the platform offers no atomic primitive at all.
+    void setSaveForceRenamePublishForTest(bool force)
+    { m_saveForceRenamePublish = force; }
+    void setSavePublishUnavailableForTest(bool unavailable)
+    { m_savePublishUnavailable = unavailable; }
     qint64 pendingPlayableWriteBytes() const;
 
     Q_INVOKABLE void pinPlayable(const QString &mediaKey);
@@ -430,6 +436,8 @@ private:
     quint64 m_nextSaveWrite = 1;
     std::function<void()> m_saveWriteHook;
     std::function<void()> m_savePublishHook;
+    bool m_saveForceRenamePublish = false;
+    bool m_savePublishUnavailable = false;
     void removeActiveSave(const QString &mediaKey);
 
     struct PendingPlayableWrite {

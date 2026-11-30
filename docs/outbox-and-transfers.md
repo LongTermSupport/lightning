@@ -86,10 +86,14 @@ the download from the beginning." and Retry makes a new fetch from the start.
 A Save As never replaces an existing file, including the one the dialog
 offered to replace: it may have been swapped while the bytes were fetched or
 staged. The save is published under a free numbered sibling instead. Publication
-uses an atomic create-if-absent primitive (hard link, or a no-replace move on
-Windows) with no copy fallback; a destination without one fails rather than
-risk a partial or symlink-followed write. The staged plaintext sibling is
-owner-only and removed on every handled failure or cancellation path. A save
+uses an atomic create-if-absent primitive: a hard link where available, else
+a no-replace rename (`renameat2(RENAME_NOREPLACE)`/`renameatx_np(RENAME_EXCL)`)
+or a no-replace move on Windows, with no copy fallback; a destination without
+any of them fails rather than risk a partial or symlink-followed write. The
+staged plaintext sibling has a short name independent of the destination (a
+valid long UTF-8 name must not make staging exceed NAME_MAX), lives in the
+chosen directory, is owner-only and is removed on every handled failure or
+cancellation path. A save
 dialog answered after a session or account change is dropped before any item,
 fetch or settings write; pending descriptors are stored only under the account
 that started them, and are restored after an account switch's cache clearing
