@@ -4228,7 +4228,7 @@ SfuCallController *AppController::groupCall() const
     return m_groupCall.get();
 }
 
-CallCaptionController *AppController::callCaptions()
+QObject *AppController::callCaptions()
 {
     if (!m_callCaptions) {
         m_callCaptions = std::make_unique<CallCaptionController>(this);

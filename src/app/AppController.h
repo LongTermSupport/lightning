@@ -641,7 +641,7 @@ public:
     int callGateRevision() const { return m_callGateRevision; }
     RtcController *rtc() const;
     SfuCallController *groupCall() const;
-    CallCaptionController *callCaptions();
+    QObject *callCaptions();
     CallDeviceController *callDevices() const;
     CallSoundController *callSounds() const;
     AudioDeviceTester *audioTester() const;
