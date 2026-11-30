@@ -965,11 +965,13 @@ mod tests {
         fn dir_bytes(dir: &Path) -> BTreeMap<String, Vec<u8>> {
             let mut all = BTreeMap::new();
             for entry in fs::read_dir(dir).unwrap().flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                // A closed SQLite store removes its sidecars on its own schedule.
+                if name.ends_with("-wal") || name.ends_with("-shm") || name.ends_with("-journal") {
+                    continue;
+                }
                 if entry.file_type().unwrap().is_file() {
-                    all.insert(
-                        entry.file_name().to_string_lossy().into_owned(),
-                        fs::read(entry.path()).unwrap(),
-                    );
+                    all.insert(name, fs::read(entry.path()).unwrap());
                 }
             }
             all
