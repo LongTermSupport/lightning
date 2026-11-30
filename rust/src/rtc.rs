@@ -6830,7 +6830,7 @@ mod tests {
         bridge
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_membership_publish_to_an_unjoined_room_is_refused_with_its_op() {
         let bridge = call_key_bridge(false).await;
         let lifecycle = bridge.timelines.lifecycle();
