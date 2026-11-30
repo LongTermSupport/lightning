@@ -581,6 +581,7 @@ void SessionPoolTest::clearingMemoryPressureAdmitsEachPendingHostOnce()
     pool->admitNowForTest();
     QCoreApplication::processEvents();
     QVERIFY(pool->admissionPressure());
+    QTest::qWait(200);
     QCOMPARE(m_fake->calls(QStringLiteral("createBackground")), 0);
     QCOMPARE(m_store.readsForKey(a, accessKey), 0);
     QCOMPARE(m_store.readsForKey(b, accessKey), 0);
