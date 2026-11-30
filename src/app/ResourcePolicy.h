@@ -24,11 +24,13 @@ enum class AiAdmissionReason {
     InvalidSource,
     InvalidRequest,
     CallActive,
+    InteractionActive,
     SlotBusy,
     InteractiveActive,
     PreparedByteBudget,
     LowResource,
     CancellingLowerPriority,
+    Interrupted,
     StopUnconfirmed,
 };
 
@@ -168,6 +170,9 @@ private:
     void requireAiRetry(const AiWorkRequest &requester, quint64 targetJobId);
     void clearAiRetryTarget(quint64 jobId);
     void removeAiRetry(const AiWorkRequest &request);
+    int findAiInterruption(const AiWorkRequest &request) const;
+    void noteAiInterruption(const AiWorkRequest &interrupted);
+    AiAdmission aiInterruptionDecision() const;
     quint32 holdBits() const;
     Limits compute() const;
     void refresh();
@@ -191,6 +196,7 @@ private:
     AiPreemption m_aiPreemption;
     bool m_aiPreemptionActive = false;
     QList<AiRetry> m_aiRetries;
+    QList<AiWorkRequest> m_aiInterruptions;
 };
 
 }

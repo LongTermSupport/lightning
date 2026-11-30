@@ -34,6 +34,8 @@ QString aiAdmissionReasonId(AiAdmissionReason reason)
         return QStringLiteral("invalid_request");
     case AiAdmissionReason::CallActive:
         return QStringLiteral("call_active");
+    case AiAdmissionReason::InteractionActive:
+        return QStringLiteral("interaction_active");
     case AiAdmissionReason::SlotBusy:
         return QStringLiteral("slot_busy");
     case AiAdmissionReason::InteractiveActive:
@@ -44,6 +46,8 @@ QString aiAdmissionReasonId(AiAdmissionReason reason)
         return QStringLiteral("low_resource");
     case AiAdmissionReason::CancellingLowerPriority:
         return QStringLiteral("cancelling_lower_priority");
+    case AiAdmissionReason::Interrupted:
+        return QStringLiteral("interrupted");
     case AiAdmissionReason::StopUnconfirmed:
         return QStringLiteral("stop_unconfirmed");
     }
@@ -143,6 +147,7 @@ void ResourcePolicy::setAiEnabled(bool enabled)
     if (!enabled) {
         m_aiPreemptionActive = false;
         m_aiRetries.clear();
+        m_aiInterruptions.clear();
     }
 }
 
@@ -199,6 +204,31 @@ void ResourcePolicy::removeAiRetry(const AiWorkRequest &request)
     const int index = findAiRetry(request);
     if (index >= 0)
         m_aiRetries.removeAt(index);
+}
+
+int ResourcePolicy::findAiInterruption(const AiWorkRequest &request) const
+{
+    for (int i = 0; i < m_aiInterruptions.size(); ++i) {
+        if (sameAiRequester(request, m_aiInterruptions.at(i)))
+            return i;
+    }
+    return -1;
+}
+
+void ResourcePolicy::noteAiInterruption(const AiWorkRequest &interrupted)
+{
+    const int index = findAiInterruption(interrupted);
+    if (index >= 0) {
+        m_aiInterruptions[index] = interrupted;
+        return;
+    }
+    m_aiInterruptions.append(interrupted);
+}
+
+AiAdmission ResourcePolicy::aiInterruptionDecision() const
+{
+    return admission(AiAdmissionState::Busy, AiAdmissionReason::Interrupted,
+                     true);
 }
 
 AiAdmission ResourcePolicy::aiRetryDecision(const AiRetry &retry) const
@@ -271,6 +301,13 @@ AiAdmission ResourcePolicy::requestAiWork(const AiWorkRequest &request,
                         AiAdmissionReason::InvalidRequest);
     }
 
+    const int interruptionIndex = findAiInterruption(request);
+    if (interruptionIndex >= 0) {
+        if (!request.explicitRetry)
+            return aiInterruptionDecision();
+        m_aiInterruptions.removeAt(interruptionIndex);
+    }
+
     const bool interactive = ai::workOriginIsInteractive(request.origin);
 
     if (m_aiPreemptionActive) {
@@ -339,6 +376,9 @@ AiAdmission ResourcePolicy::requestAiWork(const AiWorkRequest &request,
         if (m_callActive)
             return admission(AiAdmissionState::Hold,
                              AiAdmissionReason::CallActive);
+        if ((holdBits() & HoldInteraction) != 0)
+            return admission(AiAdmissionState::Hold,
+                             AiAdmissionReason::InteractionActive);
         if (m_lowResourceMode)
             return admission(AiAdmissionState::Hold,
                              AiAdmissionReason::LowResource);
@@ -373,6 +413,13 @@ AiAdmission ResourcePolicy::requestAiWork(const AiWorkRequest &request,
         m_aiPreemption.startedMs = monotonicMs;
         m_aiPreemption.releasedMs = 0;
         m_aiPreemption.requester = request;
+        AiWorkRequest interrupted;
+        interrupted.jobId = m_aiHeavyJobId;
+        interrupted.accountId = holder.accountId;
+        interrupted.sessionGeneration = holder.sessionGeneration;
+        interrupted.origin = holder.origin;
+        interrupted.preparedBytes = holder.preparedBytes;
+        noteAiInterruption(interrupted);
         AiAdmission decision = admission(
             AiAdmissionState::Hold,
             AiAdmissionReason::CancellingLowerPriority);

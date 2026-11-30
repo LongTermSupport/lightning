@@ -2574,8 +2574,6 @@ if(BUILD_TESTING)
     set_tests_properties(resource-policy PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-    # One heavyweight local-AI slot and one prepared-byte budget, shared by
-    # every account and capability; typed WorkOrigin inputs only.
     qt_add_executable(ai-admission-policy-test
         tests/AiAdmissionPolicyTest.cpp
         src/app/ResourcePolicy.h
