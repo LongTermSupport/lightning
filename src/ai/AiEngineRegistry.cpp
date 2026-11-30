@@ -157,6 +157,16 @@ void AiEngineRegistry::ensureHello(const QString &engineId,
         return;
     }
 
+    startHello(engineId);
+}
+
+void AiEngineRegistry::startHello(const QString &engineId)
+{
+    auto it = m_engines.find(engineId);
+    if (it == m_engines.end())
+        return;
+
+    const QFileInfo file(it->path);
     const quint64 serial = ++m_helloSerial;
     m_inFlight.insert(engineId, InFlightHello{serial, it->path, file.size(),
                                               file.lastModified()});
@@ -173,8 +183,13 @@ void AiEngineRegistry::ensureHello(const QString &engineId,
                 [this, engineId, runtime](bool ok, const QJsonObject &hello) {
                     finishHello(engineId, m_runtimeSerial.value(runtime), ok, hello);
                 });
+        connect(runtime, &QObject::destroyed, this, [this, runtime] {
+            m_connections.remove(runtime);
+            m_runtimeSerial.remove(runtime);
+        });
     }
     m_runtimeSerial.insert(runtime, serial);
+    runtime->restart();
     runtime->hello();
 }
 
@@ -198,8 +213,10 @@ void AiEngineRegistry::finishHello(const QString &engineId, quint64 serial, bool
 
     const QFileInfo file(it->path);
     if (inFlight.path != it->path || inFlight.size != file.size()
-        || inFlight.modified != file.lastModified())
+        || inFlight.modified != file.lastModified()) {
+        startHello(engineId);
         return;
+    }
 
     m_inFlight.remove(engineId);
     if (ok)

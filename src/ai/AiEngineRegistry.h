@@ -61,6 +61,7 @@ private:
     };
 
     QStringList searchDirectories() const;
+    void startHello(const QString &engineId);
     void finishHello(const QString &engineId, quint64 serial, bool ok,
                      const QJsonObject &hello);
 

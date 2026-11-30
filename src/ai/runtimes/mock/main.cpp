@@ -61,6 +61,10 @@ public:
 
     bool load(const QString &modelPath, Capability, int, QString *errorId) override
     {
+        if (modelPath.contains(QLatin1String("loadhang"))) {
+            for (;;)
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
         if (modelPath.isEmpty() || modelPath.contains(QLatin1String("missing"))) {
             if (errorId)
                 *errorId = QStringLiteral("model_missing");

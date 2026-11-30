@@ -2,8 +2,10 @@
 #include "ai/AiRuntimeClient.h"
 #include "ai/AiTypes.h"
 
+#include <QFileInfo>
 #include <QJsonObject>
 #include <QPair>
+#include <QSet>
 #include <QSignalSpy>
 #include <QtTest>
 
@@ -39,6 +41,8 @@ public:
         }
         if (loadOk)
             m_loadedModel = modelPath;
+        else
+            m_loadedModel.clear();
         emit loadFinished(id, loadOk, loadError);
         return id;
     }
@@ -77,6 +81,8 @@ public:
         const auto pending = pendingLoads.takeFirst();
         if (ok)
             m_loadedModel = pending.second;
+        else
+            m_loadedModel.clear();
         emit loadFinished(pending.first, ok, errorId);
     }
 
@@ -129,6 +135,11 @@ public:
 };
 
 namespace {
+
+QString mockRuntimePath()
+{
+    return QString::fromUtf8(AI_MOCK_RUNTIME);
+}
 
 JobRequest makeRequest(Capability capability, const QString &roomId,
                        const QStringList &eventIds)
@@ -184,11 +195,13 @@ private Q_SLOTS:
     void cancelAllEmptiesEverything();
     void loadsTheModelBeforeTheFirstRun();
     void loadFailureFinishesTheJob();
+    void loadTimeoutClearsLoadingAndRetries();
     void reloadsAfterTheProcessExits();
     void switchingModelReloads();
     void lateSuccessAfterInvalidationIsFenced();
     void latePartialAndSuccessAfterCancelAreFenced();
     void queuedWorkSurvivesRuntimeReplacement();
+    void queuedWorkSurvivesAFactoryReplacement();
 };
 
 void AiJobManagerTest::initTestCase()
@@ -389,6 +402,26 @@ void AiJobManagerTest::loadFailureFinishesTheJob()
     QVERIFY(factory.runtime.runs.isEmpty());
 }
 
+void AiJobManagerTest::loadTimeoutClearsLoadingAndRetries()
+{
+    AiFakeFactory factory;
+    factory.runtime.loadOk = false;
+    factory.runtime.loadError = QStringLiteral("timeout");
+    AiJobManager manager(&factory, resolved);
+    manager.setCapabilityEnabled(Capability::Transcription, true);
+    QSignalSpy finished(&manager, &AiJobManager::jobFinished);
+
+    manager.submit(makeRequest(Capability::Transcription));
+    QCOMPARE(finished.count(), 1);
+    QVERIFY(takeResult(finished).error == ErrorCode::Timeout);
+    QVERIFY(factory.runtime.runs.isEmpty());
+
+    factory.runtime.loadOk = true;
+    manager.submit(makeRequest(Capability::Transcription));
+    QCOMPARE(factory.runtime.loadCalls, 2);
+    QCOMPARE(factory.runtime.runs.size(), 1);
+}
+
 void AiJobManagerTest::reloadsAfterTheProcessExits()
 {
     AiFakeFactory factory;
@@ -420,15 +453,28 @@ void AiJobManagerTest::switchingModelReloads()
     });
     manager.setCapabilityEnabled(Capability::Transcription, true);
 
+    QSignalSpy finished(&manager, &AiJobManager::jobFinished);
     const quint64 first = manager.submit(makeRequest(Capability::Transcription));
     QCOMPARE(factory.runtime.loadPaths.last(), QStringLiteral("/models/a"));
     factory.runtime.finish(first);
+    QCOMPARE(finished.count(), 1);
+    QVERIFY(takeResult(finished).error == ErrorCode::None);
 
     model = QStringLiteral("/models/b");
+    factory.runtime.loadOk = false;
+    factory.runtime.loadError = QStringLiteral("model_missing");
+    manager.submit(makeRequest(Capability::Transcription));
+    QCOMPARE(finished.count(), 1);
+    QVERIFY(takeResult(finished).error == ErrorCode::ModelMissing);
+    QCOMPARE(factory.runtime.loadCalls, 2);
+    QCOMPARE(factory.runtime.runs.size(), 1);
+
+    model = QStringLiteral("/models/a");
+    factory.runtime.loadOk = true;
     manager.submit(makeRequest(Capability::Transcription));
 
-    QCOMPARE(factory.runtime.loadCalls, 2);
-    QCOMPARE(factory.runtime.loadPaths.last(), QStringLiteral("/models/b"));
+    QCOMPARE(factory.runtime.loadCalls, 3);
+    QCOMPARE(factory.runtime.loadPaths.last(), QStringLiteral("/models/a"));
     QCOMPARE(factory.runtime.runs.size(), 2);
 }
 
@@ -501,6 +547,52 @@ void AiJobManagerTest::queuedWorkSurvivesRuntimeReplacement()
     firstRuntime.finish(running);
     QCOMPARE(firstRuntime.runs.size(), 2);
     QCOMPARE(firstRuntime.runs.at(1).first, queued);
+}
+
+void AiJobManagerTest::queuedWorkSurvivesAFactoryReplacement()
+{
+    const QFileInfo mock(QString::fromUtf8(AI_MOCK_RUNTIME));
+    const QString alternatePath =
+        mock.absolutePath() + QStringLiteral("/./") + mock.fileName();
+    QVERIFY(alternatePath != mockRuntimePath());
+    QString enginePath = mockRuntimePath();
+
+    lightning::ai::ProcessRuntimeFactory runtimes;
+    AiJobManager manager(&runtimes, [&enginePath](Capability capability) {
+        EngineInfo info;
+        info.id = QStringLiteral("mock");
+        info.path = enginePath;
+        info.installed = true;
+        info.capabilities = {capability};
+        return std::make_optional(
+            std::make_pair(info, QStringLiteral("/models/mock")));
+    });
+    manager.setCapabilityEnabled(Capability::Transcription, true);
+    QSignalSpy finished(&manager, &AiJobManager::jobFinished);
+
+    const quint64 first = manager.submit(makeRequest(
+        Capability::Transcription, QStringLiteral("!r:example.org"),
+        {QStringLiteral("$one")}));
+    const quint64 second = manager.submit(makeRequest(
+        Capability::Transcription, QStringLiteral("!r:example.org"),
+        {QStringLiteral("$two")}));
+
+    enginePath = alternatePath;
+    const quint64 third = manager.submit(makeRequest(
+        Capability::Transcription, QStringLiteral("!r:example.org"),
+        {QStringLiteral("$three")}));
+
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 3, 30000);
+
+    QSet<quint64> ids;
+    for (int i = 0; i < finished.count(); ++i) {
+        const JobResult result = finished.at(i).at(0).value<JobResult>();
+        QVERIFY(result.error == ErrorCode::None);
+        ids.insert(result.jobId);
+    }
+    QVERIFY(ids.contains(first));
+    QVERIFY(ids.contains(second));
+    QVERIFY(ids.contains(third));
 }
 
 QTEST_GUILESS_MAIN(AiJobManagerTest)

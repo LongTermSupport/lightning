@@ -1980,6 +1980,9 @@ if(BUILD_TESTING)
 
         qt_add_executable(ai-job-manager-test tests/AiJobManagerTest.cpp)
         target_include_directories(ai-job-manager-test PRIVATE src)
+        target_compile_definitions(ai-job-manager-test PRIVATE
+            AI_MOCK_RUNTIME="$<TARGET_FILE:lightning-ai-mock>")
+        add_dependencies(ai-job-manager-test lightning-ai-mock)
         target_link_libraries(ai-job-manager-test
             PRIVATE lightning-app-testlib Qt6::Test)
         add_test(NAME ai-job-manager COMMAND ai-job-manager-test)

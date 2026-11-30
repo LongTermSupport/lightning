@@ -103,6 +103,8 @@ void AiJobManager::connectRuntime(AiRuntime *runtime)
             });
     connect(runtime, &AiRuntime::exited, this,
             [this, runtime] { onRuntimeExited(runtime); });
+    connect(runtime, &QObject::destroyed, this,
+            [this, runtime](QObject *) { onRuntimeDestroyed(runtime); });
 }
 
 void AiJobManager::startJob(quint64 jobId)
@@ -181,6 +183,36 @@ void AiJobManager::onRuntimeExited(AiRuntime *runtime)
     QList<quint64> lost;
     for (auto it = m_jobs.constBegin(); it != m_jobs.constEnd(); ++it) {
         if (it->runtime == runtime && m_running.value(runtime) != it->id)
+            lost.append(it->id);
+    }
+    for (const quint64 id : lost) {
+        auto it = m_jobs.find(id);
+        if (it == m_jobs.end())
+            continue;
+        const Job job = it.value();
+        m_queue.removeOne(id);
+        m_jobs.erase(it);
+
+        JobResult result;
+        result.jobId = job.id;
+        result.capability = job.request.capability;
+        result.source = job.request.source;
+        result.error = ErrorCode::RuntimeCrashed;
+        emit jobFinished(result);
+    }
+    schedule();
+}
+
+void AiJobManager::onRuntimeDestroyed(AiRuntime *runtime)
+{
+    m_connected.remove(runtime);
+    m_loading.remove(runtime);
+    m_loadingJob.remove(runtime);
+    m_running.remove(runtime);
+
+    QList<quint64> lost;
+    for (auto it = m_jobs.constBegin(); it != m_jobs.constEnd(); ++it) {
+        if (it->runtime == runtime)
             lost.append(it->id);
     }
     for (const quint64 id : lost) {

@@ -79,6 +79,7 @@ private Q_SLOTS:
     void childEnvironmentCarriesOnlyTheAllowlist();
     void loadTracksTheSelectedModel();
     void loadFailureLeavesNoLoadedModel();
+    void loadTimeoutClearsLoadingAndNextJobWorks();
     void idleUnloadClearsTheLoadedModel();
     void latePartialAndSuccessAfterCancelAreFenced();
     void staleCancelDoesNotCancelTheRunningJob();
@@ -306,14 +307,47 @@ void AiRuntimeClientTest::loadTracksTheSelectedModel()
 void AiRuntimeClientTest::loadFailureLeavesNoLoadedModel()
 {
     AiRuntimeClient client(kMockRuntime);
-    QSignalSpy loaded(&client, &AiRuntime::loadFinished);
 
+    QSignalSpy firstLoad(&client, &AiRuntime::loadFinished);
+    client.load(QStringLiteral("/models/a.gguf"), Capability::Transcription, 0);
+    QVERIFY(firstLoad.wait(15000));
+    QVERIFY(firstLoad.takeFirst().at(1).toBool());
+    QCOMPARE(client.loadedModel(), QStringLiteral("/models/a.gguf"));
+
+    QSignalSpy failedLoad(&client, &AiRuntime::loadFinished);
     client.load(QStringLiteral("/models/missing.gguf"), Capability::Transcription, 0);
-    QVERIFY(loaded.wait(15000));
-    const QList<QVariant> arguments = loaded.takeFirst();
+    QVERIFY(failedLoad.wait(15000));
+    const QList<QVariant> arguments = failedLoad.takeFirst();
     QVERIFY(!arguments.at(1).toBool());
     QCOMPARE(arguments.at(2).toString(), QStringLiteral("model_missing"));
     QVERIFY(client.loadedModel().isEmpty());
+
+    QSignalSpy reload(&client, &AiRuntime::loadFinished);
+    client.load(QStringLiteral("/models/a.gguf"), Capability::Transcription, 0);
+    QVERIFY(reload.wait(15000));
+    QVERIFY(reload.takeFirst().at(1).toBool());
+    QCOMPARE(client.loadedModel(), QStringLiteral("/models/a.gguf"));
+}
+
+void AiRuntimeClientTest::loadTimeoutClearsLoadingAndNextJobWorks()
+{
+    AiRuntimeClient client(kMockRuntime);
+    client.setWatchdogTimeoutForTest(300);
+    QSignalSpy loaded(&client, &AiRuntime::loadFinished);
+
+    client.load(QStringLiteral("/models/loadhang.gguf"), Capability::Transcription, 0);
+    QVERIFY(loaded.wait(10000));
+    const QList<QVariant> arguments = loaded.takeFirst();
+    QVERIFY(!arguments.at(1).toBool());
+    QCOMPARE(arguments.at(2).toString(), QStringLiteral("timeout"));
+    QVERIFY(client.loadedModel().isEmpty());
+
+    const int spawns = client.spawnCount();
+    QSignalSpy finished(&client, &AiRuntime::jobFinished);
+    client.run(70, transcriptionRequest());
+    QVERIFY(finished.wait(15000));
+    QVERIFY(takeResult(finished).error == ErrorCode::None);
+    QCOMPARE(client.spawnCount(), spawns + 1);
 }
 
 void AiRuntimeClientTest::idleUnloadClearsTheLoadedModel()

@@ -59,6 +59,7 @@ private:
     void onLoadFinished(AiRuntime *runtime, bool ok, const QString &errorId);
     void onRuntimeFinished(AiRuntime *runtime, const JobResult &result);
     void onRuntimeExited(AiRuntime *runtime);
+    void onRuntimeDestroyed(AiRuntime *runtime);
     void dropQueued(quint64 jobId);
     static bool matchesEvent(const Job &job, const QString &roomId,
                              const QString &eventId);

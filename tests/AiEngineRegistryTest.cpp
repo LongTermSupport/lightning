@@ -25,29 +25,55 @@ public:
     void hello() override
     {
         ++helloCalls;
+        if (replayCached && !cachedReply.isEmpty()) {
+            if (autoHello)
+                emit helloFinished(true, cachedReply);
+            return;
+        }
+        cachedReply = replyFor(version, capabilities);
+        replayCached = true;
         if (autoHello)
-            completeHello();
+            emit helloFinished(true, cachedReply);
     }
 
-    QJsonObject replyFor(const QString &version,
+    void restart() override
+    {
+        ++restarts;
+        replayCached = false;
+        cachedReply = {};
+    }
+
+    QJsonObject replyFor(const QString &engineVersion,
                          const QStringList &capabilityIds) const
     {
         QJsonObject info;
         info.insert(QStringLiteral("protocol"), 1);
         info.insert(QStringLiteral("engine"), QStringLiteral("fake"));
-        info.insert(QStringLiteral("engineVersion"), version);
-        QJsonArray capabilities;
+        info.insert(QStringLiteral("engineVersion"), engineVersion);
+        QJsonArray caps;
         for (const QString &id : capabilityIds)
-            capabilities.append(id);
-        info.insert(QStringLiteral("capabilities"), capabilities);
+            caps.append(id);
+        info.insert(QStringLiteral("capabilities"), caps);
         info.insert(QStringLiteral("modelFormats"), QJsonArray{QStringLiteral("mock")});
         return info;
     }
 
-    void completeHello(const QString &version = QStringLiteral("1.0.0"),
-                       const QStringList &capabilityIds = QStringList{QStringLiteral("transcription")})
+    void completeHello(const QString &engineVersion = QString(),
+                       const QStringList &capabilityIds = QStringList{})
     {
-        emit helloFinished(true, replyFor(version, capabilityIds));
+        const QString replyVersion = engineVersion.isEmpty() ? version : engineVersion;
+        const QStringList replyCapabilities =
+            capabilityIds.isEmpty() ? capabilities : capabilityIds;
+        cachedReply = replyFor(replyVersion, replyCapabilities);
+        replayCached = true;
+        emit helloFinished(true, cachedReply);
+    }
+
+    void completeCachedHello()
+    {
+        if (cachedReply.isEmpty())
+            cachedReply = replyFor(version, capabilities);
+        emit helloFinished(true, cachedReply);
     }
 
     quint64 probe(const QString &, Capability) override { return 0; }
@@ -56,8 +82,13 @@ public:
     void cancel(quint64) override {}
     void shutdown() override {}
 
+    QString version = QStringLiteral("1.0.0");
+    QStringList capabilities = {QStringLiteral("transcription")};
+    QJsonObject cachedReply;
     int helloCalls = 0;
+    int restarts = 0;
     bool autoHello = true;
+    bool replayCached = false;
 };
 
 class AiRegistryFakeFactory : public AiRuntimeFactory
@@ -100,6 +131,8 @@ private Q_SLOTS:
     void refreshNeverSpawns();
     void ensureHelloIsLazyAndCached();
     void staleHelloFromAReplacedRuntimeIsIgnored();
+    void sameRuntimeIsRestartedWhenTheFingerprintChanges();
+    void midFlightFingerprintChangeReissuesTheProbe();
 };
 
 void AiEngineRegistryTest::cleanup()
@@ -264,6 +297,77 @@ void AiEngineRegistryTest::staleHelloFromAReplacedRuntimeIsIgnored()
 
     firstRuntime.completeHello(QStringLiteral("1.0"));
     QCOMPARE(registry.engine(QStringLiteral("foo"))->version, QStringLiteral("2.0"));
+}
+
+void AiEngineRegistryTest::sameRuntimeIsRestartedWhenTheFingerprintChanges()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("lightning-ai-foo"));
+    QVERIFY(writeFile(path));
+
+    AiRegistryFakeRuntime runtime;
+    runtime.version = QStringLiteral("1.0.0");
+    AiRegistryFakeFactory factory;
+    factory.sequence = {&runtime};
+    AiEngineRegistry registry(&factory);
+    registry.setSearchDirectoriesForTest({directory.path()});
+    registry.refresh();
+
+    QString firstVersion;
+    registry.ensureHello(QStringLiteral("foo"),
+                         [&](const EngineInfo &info) { firstVersion = info.version; });
+    QCOMPARE(firstVersion, QStringLiteral("1.0.0"));
+    QCOMPARE(factory.calls, 1);
+    const int restartsAfterFirst = runtime.restarts;
+
+    QVERIFY(writeFile(path, QByteArrayLiteral("changed-size")));
+    registry.refresh();
+    runtime.version = QStringLiteral("2.0.0");
+
+    QString secondVersion;
+    registry.ensureHello(QStringLiteral("foo"),
+                         [&](const EngineInfo &info) { secondVersion = info.version; });
+
+    QCOMPARE(secondVersion, QStringLiteral("2.0.0"));
+    QVERIFY(runtime.restarts > restartsAfterFirst);
+    QCOMPARE(registry.engine(QStringLiteral("foo"))->version,
+             QStringLiteral("2.0.0"));
+}
+
+void AiEngineRegistryTest::midFlightFingerprintChangeReissuesTheProbe()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("lightning-ai-foo"));
+    QVERIFY(writeFile(path));
+
+    AiRegistryFakeRuntime runtime;
+    runtime.version = QStringLiteral("1.0.0");
+    runtime.autoHello = false;
+    AiRegistryFakeFactory factory;
+    factory.sequence = {&runtime};
+    AiEngineRegistry registry(&factory);
+    registry.setSearchDirectoriesForTest({directory.path()});
+    registry.refresh();
+
+    QString answeredVersion;
+    registry.ensureHello(QStringLiteral("foo"),
+                         [&](const EngineInfo &info) {
+                             answeredVersion = info.version;
+                         });
+    QVERIFY(answeredVersion.isEmpty());
+
+    QVERIFY(writeFile(path, QByteArrayLiteral("changed-size")));
+    registry.refresh();
+    runtime.version = QStringLiteral("2.0.0");
+    runtime.autoHello = true;
+
+    runtime.completeCachedHello();
+
+    QCOMPARE(answeredVersion, QStringLiteral("2.0.0"));
+    QCOMPARE(registry.engine(QStringLiteral("foo"))->version,
+             QStringLiteral("2.0.0"));
 }
 
 QTEST_GUILESS_MAIN(AiEngineRegistryTest)

@@ -35,6 +35,7 @@ public:
     virtual int spawnCount() const { return 0; }
     virtual QString loadedModel() const { return {}; }
     virtual bool isRunning() const { return false; }
+    virtual void restart() {}
 
 signals:
     void helloFinished(bool ok, const QJsonObject &hello);
@@ -69,6 +70,7 @@ public:
     void cancel(quint64 jobId) override;
     void shutdown() override;
     void shutdownNow();
+    void restart() override;
 
     int spawnCount() const override;
     QString loadedModel() const override { return shouldDefer() ? QString() : m_loadedModel; }
@@ -85,6 +87,7 @@ private:
 
     struct RequestState {
         RequestKind kind = RequestKind::Hello;
+        Capability capability = Capability::Transcription;
         int generation = 0;
     };
 
@@ -98,12 +101,14 @@ private:
     struct DeferredFrame {
         QByteArray bytes;
         quint64 runJobId = 0;
+        quint64 loadWatchId = 0;
     };
 
     void startIfNeeded();
     void sendFrame(const QJsonObject &header, const QByteArray &payload = {});
     bool shouldDefer() const;
-    void queueFrame(const QByteArray &frame, quint64 runJobId = 0);
+    void queueFrame(const QByteArray &frame, quint64 runJobId = 0,
+                    quint64 loadWatchId = 0);
     void dispatchDeferred();
     void flushOutbox();
     void onReadyRead();
@@ -112,6 +117,7 @@ private:
     void onProcessStopped();
     void finishJob(quint64 jobId, JobResult result);
     void startWatchdog(quint64 jobId, int generation);
+    void startLoadWatchdog(quint64 requestId, int generation);
     void touchIdle();
     void onIdleTimeout();
     int watchdogMs(Capability capability) const;
