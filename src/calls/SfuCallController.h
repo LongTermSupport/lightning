@@ -431,6 +431,12 @@ public:
         Q_EMIT shareAudioCapabilityChanged();
         Q_EMIT shareAudioStatusChanged();
     }
+    void setShareAudioSupportedForTest(bool on)
+    {
+        m_shareAudioSupportedForTest = on ? 1 : 0;
+        Q_EMIT shareAudioCapabilityChanged();
+        Q_EMIT shareAudioStatusChanged();
+    }
     int shareAudioRebuildsForTest() const { return m_shareAudioRebuilds; }
     void setScreenSharingForTest(bool on)
     {

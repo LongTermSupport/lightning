@@ -3255,11 +3255,13 @@ void SfuCallController::onEnginePublishFailed(const QString &cid,
         noticeCategory = cameraNoticeCategory(category, viaPortal,
                                               m_cameraPortalReportedCamera);
     } else if (cid == m_screenCid) {
+        unpublishTrack(m_screenCid);
+        if (!m_shareAudioCid.isEmpty()) {
+            unpublishTrack(m_shareAudioCid);
+            m_shareAudioCid.clear();
+        }
         m_screenSharing = false;
         clearScreenSharePaused();
-        unpublishTrack(m_screenCid);
-        if (!m_shareAudioCid.isEmpty())
-            unpublishTrack(m_shareAudioCid);
         shareAudioShareEnded();
         if (m_portal)
             m_portal->cancel();
@@ -4960,7 +4962,7 @@ void SfuCallController::publishShareAudioTrack()
     if (!m_screenSharing || !m_shareAudioCid.isEmpty() || m_engine.isNull()
         || !m_client || !sfuSessionLive())
         return;
-    if (m_shareAudioMode == 0 || !SfuMediaEngine::shareAudioAvailable())
+    if (m_shareAudioMode == 0 || !shareAudioSupported())
         return;
     if (m_shareAudioMode == 2 && !shareAudioCanChooseApps())
         return;
@@ -5000,7 +5002,7 @@ void SfuCallController::applyShareAudioToRunningShare()
     selection.keys = m_shareAudioApps;
     if (!selection.capturesAnything()
         || (m_shareAudioMode == 2 && !shareAudioCanChooseApps())
-        || !SfuMediaEngine::shareAudioAvailable()) {
+        || !shareAudioSupported()) {
         if (!m_shareAudioCid.isEmpty()) {
             qCInfo(lcSfuCall) << "screen share audio withdrawn mid-share";
             unpublishTrack(m_shareAudioCid);

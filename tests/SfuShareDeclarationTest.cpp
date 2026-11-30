@@ -230,6 +230,31 @@ private slots:
         engine.stop();
     }
 
+    void aPausedBackupShareClosesItsBackupGateAtPublication()
+    {
+        if (!standInAvailable())
+            QSKIP("no software H.264 encoder to stand in for the hardware");
+        useHardware(true);
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        engine.start();
+        QList<bool> backupGates;
+        QObject::connect(&engine, &SfuMediaEngine::shareTrackReady, &engine,
+            [&](const QString &, const QString &backupCid) {
+                if (!backupCid.isEmpty())
+                    backupGates.append(
+                        engine.shareBackupVideoGateClosedForTest());
+            });
+        engine.setScreenShareVideoPaused(true);
+        engine.publishVideo(QStringLiteral("cid-paused-backup"), true, 0, -1,
+                            0x1234, {}, std::nullopt);
+        QVERIFY2(!backupGates.isEmpty(), "no backup was published");
+        for (bool closed : std::as_const(backupGates))
+            QVERIFY2(closed,
+                     "the paused backup reached its encoder with the gate open");
+        engine.stop();
+    }
+
     void aClosedSourceNoticeIsWithdrawnByTheNextShareOrAStop_data()
     {
         QTest::addColumn<bool>("byStop");
@@ -650,8 +675,11 @@ private slots:
         SfuCallController call;
         SfuMediaEngine engine;
         engine.setTestSourceMode(true);
+        engine.setShareAudioCaptureForTest({});
         call.setClient(&client);
         call.setMediaEngine(&engine);
+        call.setShareAudioSupportedForTest(true);
+        call.setShareAudioEnabled(true);
         call.setReconnectTimingForTest(1, 5000, 20000);
         call.beginMembershipPublishForTest(QStringLiteral("!reconnect:x"),
                                            QStringLiteral("https://sfu:x"));
@@ -678,15 +706,31 @@ private slots:
                 if (observe)
                     pausedSeenByUi.append(call.screenSharePaused());
             });
+        QList<bool> audioMutedSeen;
+        bool observeAudio = false;
+        QObject::connect(&call, &SfuCallController::shareAudioStatusChanged,
+            &call, [&] {
+                if (observeAudio)
+                    audioMutedSeen.append(engine.shareAudioMuted());
+            });
         observe = true;
         Q_EMIT client.sfuStateChanged(QStringLiteral("reconnecting"),
                                       QStringLiteral("server_leave"));
         QCOMPARE(call.state(), SfuCallController::State::Reconnecting);
         QTRY_COMPARE(client.connectCalls, 1);
+        observeAudio = true;
         Q_EMIT client.sfuStateChanged(QStringLiteral("signalling"), QString());
         Q_EMIT client.sfuJoined(QStringLiteral("me"), {}, {}, QByteArray());
 
         QVERIFY2(call.screenSharing(), "the reusable share was not republished");
+        QVERIFY2(!call.shareAudioCidForTest().isEmpty(),
+                 "the republished share did not restart its share audio");
+        QVERIFY2(!audioMutedSeen.isEmpty(),
+                 "no share-audio status was observed during the republish");
+        for (bool muted : std::as_const(audioMutedSeen))
+            QVERIFY2(muted,
+                     "republished share audio started audible while paused");
+        QVERIFY(engine.shareAudioMuted());
         QVERIFY2(!gatesAtPublication.isEmpty(),
                  "the share was never published after the reconnect");
         for (bool closed : std::as_const(gatesAtPublication))
@@ -705,6 +749,7 @@ private slots:
         call.setScreenSharePaused(false);
         QVERIFY(!call.screenSharePaused());
         QVERIFY(!engine.shareVideoGateClosedForTest());
+        QVERIFY(!engine.shareAudioMuted());
         call.stopScreenShare();
         engine.stop();
     }

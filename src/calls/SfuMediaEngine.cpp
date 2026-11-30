@@ -7474,6 +7474,20 @@ bool SfuMediaEngine::shareVideoGateClosedForTest() const
     return drop == TRUE;
 }
 
+bool SfuMediaEngine::shareBackupVideoGateClosedForTest() const
+{
+    const QString backupCid = m_shareBackups.value(m_shareEncoderCid);
+    GstElement *bin = m_publishedBins.value(backupCid, nullptr);
+    GstElement *valve = bin ? gst_bin_get_by_name(GST_BIN(bin), "backupvalve")
+                            : nullptr;
+    if (!valve)
+        return false;
+    gboolean drop = FALSE;
+    g_object_get(valve, "drop", &drop, nullptr);
+    gst_object_unref(valve);
+    return drop == TRUE;
+}
+
 void SfuMediaEngine::setMicrophoneGain(int percent)
 {
     const int clamped = percent < 0 ? 0 : (percent > 200 ? 200 : percent);

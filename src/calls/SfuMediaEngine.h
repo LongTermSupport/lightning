@@ -412,6 +412,7 @@ public:
     }
     /// Whether the published screen share's local video gate is dropping.
     bool shareVideoGateClosedForTest() const;
+    bool shareBackupVideoGateClosedForTest() const;
     // False when the bin carries no gate.
     static bool probeGateOpenForTest(GstElement *bin);
 
