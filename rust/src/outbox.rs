@@ -209,7 +209,7 @@ impl Outbox {
         let mut read = read_rows(client).await;
         after_read().await;
         self.apply_read(read);
-        if self.drain_buffered(client, &mut updates).await {
+        if self.drain_buffered(&mut updates).await {
             read = read_rows(client).await;
             self.apply_read(read);
         }
@@ -419,7 +419,6 @@ impl Outbox {
 
     async fn drain_buffered(
         &self,
-        client: &Client,
         updates: &mut tokio::sync::broadcast::Receiver<SendQueueUpdate>,
     ) -> bool {
         loop {
@@ -510,19 +509,19 @@ impl Outbox {
             return ActionOutcome::NotFound;
         };
         let Some(room) = crate::rooms::joined_room(client, room_id).ok() else {
-            return self.missing_outcome(parsed, txn);
+            return self.missing_outcome(&parsed, txn);
         };
         let Some((_, handle)) = Self::action_handle(&room, txn).await else {
-            return self.missing_outcome(parsed, txn);
+            return self.missing_outcome(&parsed, txn);
         };
         room.send_queue().set_enabled(true);
         match handle.unwedge().await {
             Ok(()) => {
-                self.mark(parsed, txn, State::Queued);
+                self.mark(&parsed, txn, State::Queued);
                 ActionOutcome::Retried
             }
             Err(_) => {
-                self.mark(parsed, txn, State::Unknown);
+                self.mark(&parsed, txn, State::Unknown);
                 ActionOutcome::Unknown
             }
         }
@@ -541,23 +540,23 @@ impl Outbox {
             return ActionOutcome::NotFound;
         };
         let Some(room) = crate::rooms::joined_room(client, room_id).ok() else {
-            return self.missing_outcome(parsed, txn);
+            return self.missing_outcome(&parsed, txn);
         };
         let Some((owned_txn, handle)) = Self::action_handle(&room, txn).await else {
-            return self.missing_outcome(parsed, txn);
+            return self.missing_outcome(&parsed, txn);
         };
-        self.mark(parsed, txn, State::Cancelling);
+        self.mark(&parsed, txn, State::Cancelling);
         match crate::sendrecovery::cancel_unsent(&room, handle, &owned_txn, wait).await {
             crate::sendrecovery::CancelOutcome::Aborted => {
-                self.remove(parsed, txn);
+                self.remove(&parsed, txn);
                 ActionOutcome::Removed
             }
             crate::sendrecovery::CancelOutcome::TooLate(_) => {
-                self.mark_sent(parsed, txn);
+                self.mark_sent(&parsed, txn);
                 ActionOutcome::TooLate
             }
             crate::sendrecovery::CancelOutcome::Failed => {
-                self.mark(parsed, txn, State::Unknown);
+                self.mark(&parsed, txn, State::Unknown);
                 ActionOutcome::Unknown
             }
         }
@@ -794,7 +793,7 @@ pub(crate) fn start(
         let mut updates = client.send_queue().subscribe();
         let read = read_rows(&client).await;
         outbox.apply_read(read);
-        let lagged = outbox.drain_buffered(&client, &mut updates).await;
+        let lagged = outbox.drain_buffered(&mut updates).await;
         if lagged {
             let read = read_rows(&client).await;
             outbox.apply_read(read);
