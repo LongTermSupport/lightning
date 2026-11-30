@@ -8313,6 +8313,9 @@ if(BUILD_TESTING)
     target_compile_definitions(backup-file-test PRIVATE LIGHTNING_BACKUP_TEST)
     target_link_libraries(backup-file-test PRIVATE
         Qt6::Core Qt6::Gui Qt6::Test)
+    if(WIN32)
+        target_link_libraries(backup-file-test PRIVATE advapi32)
+    endif()
     add_test(NAME backup-file COMMAND backup-file-test)
     set_tests_properties(backup-file PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

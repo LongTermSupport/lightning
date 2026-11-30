@@ -39,6 +39,10 @@ struct WriteRequest {
     // SDK's strict staging route; path is already inside private staging.
     std::function<bool(const QString &path, QString *error)> writeKeys;
     std::function<bool()> keepGoing;
+#ifdef LIGHTNING_BACKUP_TEST
+    // Runs after staging and checks, immediately before publication.
+    std::function<void()> beforePublish;
+#endif
 };
 
 struct WriteResult {
@@ -52,7 +56,7 @@ WriteResult writeBundle(const WriteRequest &request);
 
 #ifdef LIGHTNING_BACKUP_TEST
 namespace testing {
-enum class Fault { None, DiskFull, Flush, Rename };
+enum class Fault { None, DiskFull, Flush, Rename, Permissions };
 void setFault(Fault fault);
 }
 #endif

@@ -7,14 +7,24 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QSaveFile>
 #include <QTemporaryDir>
+#include <QTemporaryFile>
+
+#include <string>
+#include <utility>
+#include <vector>
 
 #ifdef Q_OS_UNIX
 #include <cerrno>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
+
+#ifdef Q_OS_WIN
+#include <aclapi.h>
+#include <io.h>
+#include <windows.h>
 #endif
 
 namespace backup {
@@ -26,6 +36,19 @@ constexpr auto kStagingPrefix = ".lightning-backup-";
 #ifdef LIGHTNING_BACKUP_TEST
 testing::Fault g_fault = testing::Fault::None;
 #endif
+
+struct DirectoryIdentity
+{
+    bool valid = false;
+#ifdef Q_OS_WIN
+    DWORD volume = 0;
+    DWORD indexHigh = 0;
+    DWORD indexLow = 0;
+#else
+    quint64 device = 0;
+    quint64 inode = 0;
+#endif
+};
 
 const QString &manifestName()
 {
@@ -50,35 +73,165 @@ bool cancelled(const WriteRequest &request)
     return request.keepGoing && !request.keepGoing();
 }
 
-QFileDevice::Permissions ownerOnly()
+#ifdef Q_OS_WIN
+bool currentUserSid(std::vector<BYTE> *storage, PSID *sid)
 {
-    return QFileDevice::ReadOwner | QFileDevice::WriteOwner;
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return false;
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER) {
+        CloseHandle(token);
+        return false;
+    }
+    storage->resize(size);
+    const bool ok = GetTokenInformation(token, TokenUser, storage->data(), size, &size) != 0;
+    CloseHandle(token);
+    if (!ok)
+        return false;
+    *sid = reinterpret_cast<TOKEN_USER *>(storage->data())->User.Sid;
+    return true;
 }
 
-bool privateDirectory(const QString &path)
+bool applyOwnerOnlyAcl(HANDLE handle)
 {
-    if (!QFile::setPermissions(path, ownerOnly() | QFileDevice::ExeOwner))
+    std::vector<BYTE> storage;
+    PSID sid = nullptr;
+    if (!currentUserSid(&storage, &sid))
         return false;
+
+    EXPLICIT_ACCESSW access{};
+    access.grfAccessPermissions = GENERIC_ALL;
+    access.grfAccessMode = SET_ACCESS;
+    access.grfInheritance = NO_INHERITANCE;
+    access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    access.Trustee.TrusteeType = TRUSTEE_IS_USER;
+    access.Trustee.ptstrName = reinterpret_cast<LPWSTR>(sid);
+
+    PACL acl = nullptr;
+    if (SetEntriesInAclW(1, &access, nullptr, &acl) != ERROR_SUCCESS)
+        return false;
+
+    SECURITY_DESCRIPTOR descriptor{};
+    const bool described = InitializeSecurityDescriptor(&descriptor, SECURITY_DESCRIPTOR_REVISION)
+        && SetSecurityDescriptorDacl(&descriptor, TRUE, acl, FALSE)
+        && SetSecurityDescriptorOwner(&descriptor, sid, FALSE);
+    const DWORD result = described
+        ? SetSecurityInfo(handle, SE_FILE_OBJECT,
+                          OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
+                              | PROTECTED_DACL_SECURITY_INFORMATION,
+                          sid, nullptr, acl, nullptr)
+        : ERROR_INVALID_PARAMETER;
+    LocalFree(acl);
+    return result == ERROR_SUCCESS;
+}
+
+bool verifyOwnerOnlyAcl(HANDLE handle)
+{
+    std::vector<BYTE> storage;
+    PSID sid = nullptr;
+    if (!currentUserSid(&storage, &sid))
+        return false;
+
+    PSID owner = nullptr;
+    PACL dacl = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (GetSecurityInfo(handle, SE_FILE_OBJECT,
+                        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr,
+                        &dacl, nullptr, &descriptor)
+        != ERROR_SUCCESS)
+        return false;
+
+    bool ok = owner && EqualSid(owner, sid) && dacl && dacl->AceCount == 1;
+    if (ok) {
+        LPVOID raw = nullptr;
+        ok = GetAce(dacl, 0, &raw) != 0;
+        if (ok) {
+            const auto *ace = static_cast<const ACCESS_ALLOWED_ACE *>(raw);
+            ok = ace->Header.AceType == ACCESS_ALLOWED_ACE_TYPE
+                && EqualSid(reinterpret_cast<PSID>(
+                                const_cast<DWORD *>(&ace->SidStart)),
+                            sid);
+        }
+    }
+    LocalFree(descriptor);
+    return ok;
+}
+#endif
+
+bool applyPrivatePermissions(const QString &path, bool directory)
+{
+#ifdef Q_OS_UNIX
+    const mode_t mode = directory ? 0700 : 0600;
+    if (::chmod(QFile::encodeName(path).constData(), mode) != 0)
+        return false;
+    struct stat st;
+    if (::stat(QFile::encodeName(path).constData(), &st) != 0)
+        return false;
+    return st.st_uid == ::geteuid() && (st.st_mode & 0777) == mode;
+#elif defined(Q_OS_WIN)
+    const std::wstring wide = path.toStdWString();
+    const DWORD flags = directory ? FILE_FLAG_BACKUP_SEMANTICS : 0;
+    HANDLE handle = CreateFileW(wide.c_str(),
+                                READ_CONTROL | FILE_READ_ATTRIBUTES | WRITE_DAC | WRITE_OWNER,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                OPEN_EXISTING, flags, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+        return false;
+    const bool ok = applyOwnerOnlyAcl(handle) && verifyOwnerOnlyAcl(handle);
+    CloseHandle(handle);
+    return ok;
+#else
+    const auto permissions = directory
+        ? (QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner)
+        : (QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    return QFile::setPermissions(path, permissions);
+#endif
+}
+
+bool directoryIdentity(const QString &path, DirectoryIdentity *identity)
+{
 #ifdef Q_OS_UNIX
     struct stat st;
     if (::stat(QFile::encodeName(path).constData(), &st) != 0)
         return false;
-    return st.st_uid == ::geteuid() && (st.st_mode & 0777) == 0700;
-#else
+    identity->device = quint64(st.st_dev);
+    identity->inode = quint64(st.st_ino);
+    identity->valid = true;
     return true;
+#elif defined(Q_OS_WIN)
+    const std::wstring wide = path.toStdWString();
+    HANDLE handle = CreateFileW(wide.c_str(), FILE_READ_ATTRIBUTES,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+        return false;
+    BY_HANDLE_FILE_INFORMATION info{};
+    const bool ok = GetFileInformationByHandle(handle, &info) != 0;
+    CloseHandle(handle);
+    if (!ok)
+        return false;
+    identity->volume = info.dwVolumeSerialNumber;
+    identity->indexHigh = info.nFileIndexHigh;
+    identity->indexLow = info.nFileIndexLow;
+    identity->valid = true;
+    return true;
+#else
+    Q_UNUSED(path);
+    Q_UNUSED(identity);
+    return false;
 #endif
 }
 
-void syncParent(const QString &path)
+bool sameIdentity(const DirectoryIdentity &a, const DirectoryIdentity &b)
 {
-#ifdef Q_OS_UNIX
-    const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY);
-    if (fd >= 0) {
-        ::fsync(fd);
-        ::close(fd);
-    }
+    if (!a.valid || !b.valid)
+        return false;
+#ifdef Q_OS_WIN
+    return a.volume == b.volume && a.indexHigh == b.indexHigh && a.indexLow == b.indexLow;
 #else
-    Q_UNUSED(path);
+    return a.device == b.device && a.inode == b.inode;
 #endif
 }
 
@@ -94,12 +247,29 @@ bool writeAll(QIODevice &device, const QByteArray &bytes)
     return true;
 }
 
+void syncParent(const QString &path)
+{
+#ifdef Q_OS_UNIX
+    const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY);
+    if (fd >= 0) {
+        ::fsync(fd);
+        ::close(fd);
+    }
+#else
+    Q_UNUSED(path);
+#endif
+}
+
 bool writeStagedFile(const QString &path, const QByteArray &bytes)
 {
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly))
         return false;
-    file.setPermissions(ownerOnly());
+    if (!applyPrivatePermissions(path, false)) {
+        file.close();
+        QFile::remove(path);
+        return false;
+    }
     const bool ok = writeAll(file, bytes) && file.flush();
     file.close();
     if (!ok) {
@@ -138,18 +308,15 @@ bool removeStagingContents(const QString &directory)
     return ok;
 }
 
-bool removeStaging(const QString &directory)
+bool removeStaging(const QString &directory, const DirectoryIdentity &identity)
 {
     if (directory.isEmpty())
         return true;
-    const QFileInfo info(directory);
-    if (info.isSymLink())
-        return QFile::remove(directory);
-    if (!info.exists())
-        return true;
+    DirectoryIdentity current;
+    if (!directoryIdentity(directory, &current) || !sameIdentity(identity, current))
+        return false;
     if (!removeStagingContents(directory))
         return false;
-    // Only an empty directory we created is ours; unknown entries stay.
     return QDir().rmdir(directory);
 }
 
@@ -291,9 +458,155 @@ bool strictZipCheck(const QByteArray &zip)
     return hasKeys && hasSettings == !settingsBytes.isEmpty();
 }
 
-WriteResult fail(WriteResult result, const QString &staging)
+bool replaceFile(const QString &from, const QString &to)
 {
-    if (!staging.isEmpty() && !removeStaging(staging))
+#ifdef Q_OS_WIN
+    const std::wstring wideFrom = from.toStdWString();
+    const std::wstring wideTo = to.toStdWString();
+    return MoveFileExW(wideFrom.c_str(), wideTo.c_str(),
+                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+        != 0;
+#else
+    return ::rename(QFile::encodeName(from).constData(), QFile::encodeName(to).constData()) == 0;
+#endif
+}
+
+bool exclusivePublish(const QString &from, const QString &to, WriteStatus *status)
+{
+#ifdef Q_OS_WIN
+    const std::wstring wideFrom = from.toStdWString();
+    const std::wstring wideTo = to.toStdWString();
+    if (MoveFileExW(wideFrom.c_str(), wideTo.c_str(), MOVEFILE_WRITE_THROUGH) != 0)
+        return true;
+    const DWORD error = GetLastError();
+    *status = (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS)
+        ? WriteStatus::TargetExists
+        : WriteStatus::RenameFailed;
+    return false;
+#elif defined(Q_OS_UNIX)
+    if (::link(QFile::encodeName(from).constData(), QFile::encodeName(to).constData()) != 0) {
+        *status = errno == EEXIST ? WriteStatus::TargetExists : WriteStatus::RenameFailed;
+        return false;
+    }
+    if (::unlink(QFile::encodeName(from).constData()) != 0)
+        QFile::remove(from);
+    return true;
+#else
+    if (QFileInfo::exists(to)) {
+        *status = WriteStatus::TargetExists;
+        return false;
+    }
+    if (!QFile::rename(from, to)) {
+        *status = WriteStatus::RenameFailed;
+        return false;
+    }
+    return true;
+#endif
+}
+
+class AtomicDestination
+{
+public:
+    AtomicDestination(QString target, bool overwrite)
+        : m_target(std::move(target))
+        , m_overwrite(overwrite)
+    {
+    }
+    ~AtomicDestination() { cancel(); }
+    AtomicDestination(const AtomicDestination &) = delete;
+    AtomicDestination &operator=(const AtomicDestination &) = delete;
+
+    bool open()
+    {
+        const QFileInfo target(m_target);
+        m_parent = target.absolutePath();
+        const QString base = target.fileName();
+        m_file.setFileTemplate(
+            QDir(m_parent).filePath(QStringLiteral(".%1.tmp-XXXXXX").arg(base)));
+        m_file.setAutoRemove(false);
+        if (!m_file.open()) {
+            m_error = QStringLiteral("open");
+            return false;
+        }
+        m_open = true;
+        m_temp = m_file.fileName();
+#ifdef LIGHTNING_BACKUP_TEST
+        if (g_fault == testing::Fault::Permissions) {
+            m_error = QStringLiteral("permissions");
+            cancel();
+            return false;
+        }
+#endif
+        if (!applyPrivatePermissions(m_temp, false)) {
+            m_error = QStringLiteral("permissions");
+            cancel();
+            return false;
+        }
+        return true;
+    }
+
+    const QString &error() const { return m_error; }
+
+    bool write(const QByteArray &bytes) { return writeAll(m_file, bytes); }
+
+    bool flush()
+    {
+        if (!m_file.flush())
+            return false;
+#ifdef Q_OS_UNIX
+        return ::fsync(m_file.handle()) == 0;
+#elif defined(Q_OS_WIN)
+        return FlushFileBuffers(reinterpret_cast<HANDLE>(_get_osfhandle(m_file.handle()))) != 0;
+#else
+        return true;
+#endif
+    }
+
+    bool publish(WriteStatus *status)
+    {
+        if (!m_open)
+            return false;
+        m_file.close();
+        bool ok = false;
+        if (m_overwrite) {
+            ok = replaceFile(m_temp, m_target);
+            if (!ok)
+                *status = WriteStatus::RenameFailed;
+        } else {
+            ok = exclusivePublish(m_temp, m_target, status);
+        }
+        if (ok) {
+            m_published = true;
+            syncParent(m_parent);
+        }
+        return ok;
+    }
+
+    void cancel()
+    {
+        if (m_file.isOpen())
+            m_file.close();
+        if (m_open && !m_published && !m_temp.isEmpty())
+            QFile::remove(m_temp);
+        m_open = false;
+        m_published = false;
+        m_temp.clear();
+    }
+
+private:
+    QString m_target;
+    QString m_parent;
+    QString m_temp;
+    QString m_error;
+    QTemporaryFile m_file;
+    bool m_overwrite = false;
+    bool m_open = false;
+    bool m_published = false;
+};
+
+WriteResult fail(WriteResult result, const QString &staging, const DirectoryIdentity &identity)
+{
+    if (!staging.isEmpty() && !removeStaging(staging, identity))
         result.cleanupFailed = true;
     return result;
 }
@@ -355,49 +668,63 @@ WriteResult writeBundle(const WriteRequest &request)
     }
     stagingDir.setAutoRemove(false);
     const QString staging = stagingDir.path();
-    if (!privateDirectory(staging)) {
+    DirectoryIdentity identity;
+    if (!directoryIdentity(staging, &identity)) {
+        result.status = WriteStatus::StagingFailed;
+        result.error = QStringLiteral("staging_identity");
+        return result;
+    }
+    if (!applyPrivatePermissions(staging, true)) {
         result.status = WriteStatus::StagingFailed;
         result.error = QStringLiteral("staging_permissions");
-        return fail(result, staging);
+        return fail(result, staging, identity);
     }
 
     const QString keyPath = QDir(staging).filePath(keysName());
     QString writerError;
     if (!request.writeKeys(keyPath, &writerError))
-        return fail({ WriteStatus::KeyExportFailed, QStringLiteral("key_export") }, staging);
+        return fail({ WriteStatus::KeyExportFailed, QStringLiteral("key_export") }, staging,
+                    identity);
     if (cancelled(request))
-        return fail({ WriteStatus::WriteFailed, QStringLiteral("cancelled") }, staging);
+        return fail({ WriteStatus::WriteFailed, QStringLiteral("cancelled") }, staging, identity);
 
     const QFileInfo keyInfo(keyPath);
     if (keyInfo.isSymLink() || !keyInfo.isFile())
-        return fail({ WriteStatus::KeyExportFailed, QStringLiteral("key_export") }, staging);
-    QFile::setPermissions(keyPath, ownerOnly());
+        return fail({ WriteStatus::KeyExportFailed, QStringLiteral("key_export") }, staging,
+                    identity);
+    if (!applyPrivatePermissions(keyPath, false))
+        return fail({ WriteStatus::KeyExportFailed, QStringLiteral("key_permissions") }, staging,
+                    identity);
     bool readOk = false;
     const QByteArray keys = readStagedFile(keyPath, &readOk);
     if (!readOk || keys.isEmpty() || keys.size() > kMaxKeyExportBytes)
-        return fail({ WriteStatus::KeyExportFailed, QStringLiteral("key_export") }, staging);
+        return fail({ WriteStatus::KeyExportFailed, QStringLiteral("key_export") }, staging,
+                    identity);
 
     if (!request.settings.isEmpty()) {
         const QString path = QDir(staging).filePath(settingsName());
         if (!writeStagedFile(path, request.settings))
             return fail({ WriteStatus::SettingsRejected, QStringLiteral("settings_write") },
-                        staging);
+                        staging, identity);
     }
 
     QByteArray manifest;
     if (!buildManifestBytes(request, keys, request.settings, &manifest))
-        return fail({ WriteStatus::ManifestFailed, QStringLiteral("manifest") }, staging);
+        return fail({ WriteStatus::ManifestFailed, QStringLiteral("manifest") }, staging, identity);
     const QString manifestPath = QDir(staging).filePath(manifestName());
     if (!writeStagedFile(manifestPath, manifest))
-        return fail({ WriteStatus::ManifestFailed, QStringLiteral("manifest_write") }, staging);
+        return fail({ WriteStatus::ManifestFailed, QStringLiteral("manifest_write") }, staging,
+                    identity);
 
     readOk = false;
     const QByteArray storedManifest = readStagedFile(manifestPath, &readOk);
     if (!readOk || storedManifest != manifest)
-        return fail({ WriteStatus::ManifestFailed, QStringLiteral("manifest_read") }, staging);
+        return fail({ WriteStatus::ManifestFailed, QStringLiteral("manifest_read") }, staging,
+                    identity);
     const ParseResult parsed = parseManifest(storedManifest);
     if (!parsed.ok)
-        return fail({ WriteStatus::ManifestFailed, QStringLiteral("manifest_invalid") }, staging);
+        return fail({ WriteStatus::ManifestFailed, QStringLiteral("manifest_invalid") }, staging,
+                    identity);
     for (const Entry &entry : parsed.manifest.entries) {
         QByteArray data;
         if (entry.name == keysName()) {
@@ -407,14 +734,14 @@ WriteResult writeBundle(const WriteRequest &request)
             data = readStagedFile(QDir(staging).filePath(settingsName()), &settingsOk);
             if (!settingsOk)
                 return fail({ WriteStatus::SettingsRejected, QStringLiteral("settings_read") },
-                            staging);
+                            staging, identity);
         } else {
-            return fail({ WriteStatus::ManifestFailed, QStringLiteral("manifest_entry") },
-                        staging);
+            return fail({ WriteStatus::ManifestFailed, QStringLiteral("manifest_entry") }, staging,
+                        identity);
         }
         if (!entryMatches(entry, data))
             return fail({ WriteStatus::ManifestFailed, QStringLiteral("manifest_digest") },
-                        staging);
+                        staging, identity);
     }
 
     QList<lightning::logexport::ZipEntry> entries;
@@ -424,69 +751,71 @@ WriteResult writeBundle(const WriteRequest &request)
         entries.append({ settingsName(), request.settings });
     const QByteArray zip = lightning::logexport::writeZip(entries, QDateTime::currentDateTimeUtc());
     if (zip.isEmpty() || zip.size() > kMaxBundleBytes)
-        return fail({ WriteStatus::WriteFailed, QStringLiteral("bundle_too_large") }, staging);
+        return fail({ WriteStatus::WriteFailed, QStringLiteral("bundle_too_large") }, staging,
+                    identity);
 
     if (cancelled(request))
-        return fail({ WriteStatus::WriteFailed, QStringLiteral("cancelled") }, staging);
+        return fail({ WriteStatus::WriteFailed, QStringLiteral("cancelled") }, staging, identity);
     if (!strictZipCheck(zip))
-        return fail({ WriteStatus::ManifestFailed, QStringLiteral("bundle_invalid") }, staging);
+        return fail({ WriteStatus::ManifestFailed, QStringLiteral("bundle_invalid") }, staging,
+                    identity);
 
-    QSaveFile out(request.targetPath);
-    out.setDirectWriteFallback(false);
-    if (!out.open(QIODevice::WriteOnly))
-        return fail({ WriteStatus::WriteFailed, QStringLiteral("open") }, staging);
-    out.setPermissions(ownerOnly());
-
+    AtomicDestination destination(request.targetPath, request.overwrite);
+    if (!destination.open())
+        return fail({ WriteStatus::WriteFailed, destination.error() }, staging, identity);
 #ifdef LIGHTNING_BACKUP_TEST
     if (g_fault == testing::Fault::DiskFull) {
-        out.write(zip.left(zip.size() / 2));
-        out.cancelWriting();
-        return fail({ WriteStatus::WriteFailed, QStringLiteral("disk_full") }, staging);
+        destination.write(zip.left(zip.size() / 2));
+        destination.cancel();
+        return fail({ WriteStatus::WriteFailed, QStringLiteral("disk_full") }, staging, identity);
     }
 #endif
-    if (!writeAll(out, zip)) {
-        out.cancelWriting();
-        return fail({ WriteStatus::WriteFailed, QStringLiteral("write") }, staging);
+    if (!destination.write(zip)) {
+        destination.cancel();
+        return fail({ WriteStatus::WriteFailed, QStringLiteral("write") }, staging, identity);
     }
     if (cancelled(request)) {
-        out.cancelWriting();
-        return fail({ WriteStatus::WriteFailed, QStringLiteral("cancelled") }, staging);
+        destination.cancel();
+        return fail({ WriteStatus::WriteFailed, QStringLiteral("cancelled") }, staging, identity);
     }
-    if (!out.flush()) {
-        out.cancelWriting();
-        return fail({ WriteStatus::FlushFailed, QStringLiteral("flush") }, staging);
+    if (!destination.flush()) {
+        destination.cancel();
+        return fail({ WriteStatus::FlushFailed, QStringLiteral("flush") }, staging, identity);
     }
 #ifdef LIGHTNING_BACKUP_TEST
     if (g_fault == testing::Fault::Flush) {
-        out.cancelWriting();
-        return fail({ WriteStatus::FlushFailed, QStringLiteral("flush") }, staging);
+        destination.cancel();
+        return fail({ WriteStatus::FlushFailed, QStringLiteral("flush") }, staging, identity);
     }
     if (g_fault == testing::Fault::Rename) {
-        out.cancelWriting();
-        return fail({ WriteStatus::RenameFailed, QStringLiteral("rename") }, staging);
+        destination.cancel();
+        return fail({ WriteStatus::RenameFailed, QStringLiteral("rename") }, staging, identity);
     }
+    if (request.beforePublish)
+        request.beforePublish();
 #endif
     const QFileInfo arriving(request.targetPath);
     if (arriving.isSymLink()) {
-        out.cancelWriting();
-        return fail({ WriteStatus::SymlinkRefused, QStringLiteral("symlink_target") }, staging);
+        destination.cancel();
+        return fail({ WriteStatus::SymlinkRefused, QStringLiteral("symlink_target") }, staging,
+                    identity);
     }
-    if (!request.overwrite && arriving.exists()) {
-        out.cancelWriting();
-        return fail({ WriteStatus::TargetExists, QStringLiteral("target_exists") }, staging);
+    WriteStatus publishStatus = WriteStatus::RenameFailed;
+    if (!destination.publish(&publishStatus)) {
+        destination.cancel();
+        result.status = publishStatus;
+        result.error = publishStatus == WriteStatus::TargetExists
+            ? QStringLiteral("target_exists")
+            : QStringLiteral("rename");
+        if (publishStatus == WriteStatus::TargetExists)
+            result.targetExisted = true;
+        return fail(result, staging, identity);
     }
-    if (!out.commit()) {
-        out.cancelWriting();
-        return fail({ WriteStatus::RenameFailed, QStringLiteral("rename") }, staging);
-    }
-
-    QFile::setPermissions(request.targetPath, ownerOnly());
-    syncParent(parent);
 
     WriteResult done;
     done.status = WriteStatus::Ok;
     done.targetExisted = targetExisted;
-    if (!removeStaging(staging))
+    if (!removeStaging(staging, identity))
         done.cleanupFailed = true;
     return done;
 }
