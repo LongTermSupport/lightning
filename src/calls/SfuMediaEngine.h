@@ -39,6 +39,7 @@ typedef struct _GstWebRTCRTPTransceiver GstWebRTCRTPTransceiver;
 
 namespace calls::noise { class EchoReference; }
 class CallFrameCryptor;
+class CaptionAudioMixer;
 class SfuVideoRouter;
 namespace lightning::calls {
 struct CaptureClockHold;
@@ -230,6 +231,12 @@ public:
     void setTestSourceMode(bool on) { m_testSources = on; }
     bool testSourceMode() const { return m_testSources; }
 
+    /// Caption audio is decoded remote audio only, and only while the tap is
+    /// enabled; the mixer is owned by the caller and shared across the call.
+    void setCaptionMixer(std::shared_ptr<CaptionAudioMixer> mixer);
+    void setCaptionTapEnabled(bool enabled);
+    bool captionTapEnabled() const;
+
     /// Start a session. Tears down any previous one; the generation bump
     /// invalidates in-flight callbacks. Media keys are kept: they belong to
     /// the call, and a peer's key can arrive while we are still joining
@@ -324,7 +331,8 @@ public:
                                        bool testSink, QString *error,
                                        const QString &pulseClientName = QString(),
                                        const OutputSink *speaker = nullptr,
-                                       const QString &videoCodec = QString());
+                                       const QString &videoCodec = QString(),
+                                       bool captionTap = false);
     /// What this runtime can decode, VP8 first. VP9 is answered only on an
     /// encrypted call: livekit-client publishes a VP8 backup by default when
     /// it does not encrypt, and that backup is what an unencrypted call should get.
@@ -437,6 +445,15 @@ public:
                 return it->bin;
         }
         return nullptr;
+    }
+    quint64 captionSamplesForTest() const { return m_captionSamples.load(); }
+    quint64 captionSamplesAfterDisableForTest() const
+    {
+        return m_captionLateSamples.load();
+    }
+    int captionTrackRemovalsForTest() const
+    {
+        return m_captionTrackRemovals.load();
     }
     static bool audioLevelExtensionAvailable();
     static constexpr int kAudioLevelExtId = 1;
@@ -905,6 +922,22 @@ private:
     QString m_shareEncoderCid;
     std::shared_ptr<calls::noise::EchoReference> echoReference() const;
     std::shared_ptr<calls::noise::EchoReference> m_echoReference;
+    struct CaptionTapState {
+        std::atomic<bool> live{true};
+        quint64 generation = 0;
+        QString trackKey;
+        // Shared by the callback and detach, so no sample outlives its track.
+        QMutex mutex;
+    };
+    mutable QMutex m_captionMutex;
+    std::shared_ptr<CaptionAudioMixer> m_captionMixer;
+    bool m_captionTapEnabled = false;
+    /// Generations grow: a re-added track outranks a removed tap's late samples.
+    std::atomic<quint64> m_captionGeneration{0};
+    std::atomic<quint64> m_captionSamples{0};
+    std::atomic<quint64> m_captionLateSamples{0};
+    std::atomic<quint64> m_captionTrackRemovals{0};
+    QHash<GstElement *, std::shared_ptr<CaptionTapState>> m_captionTaps;
     std::atomic<bool> m_echoCancel{false};
     bool m_micEchoAfterStart = false;
     bool m_echoGivenUp = false;
@@ -1066,6 +1099,11 @@ private:
     static int subscriberJitterbufferCount(GstElement *webrtc);
     int receiveBinCount() const;
     void teardownReceiveBin(const ReceiveBin &entry, bool announce = true);
+    bool captionTapActive() const;
+    void attachCaptionTap(GstElement *bin, const QString &trackKey);
+    void detachCaptionTap(GstElement *bin, const QString &trackKey);
+    void detachAllCaptionTaps();
+    void rebuildAudioBinsForCaptionTap();
     bool attachReceiveChain(GstElement *pipeline, GstPad *srcPad,
                             const QString &streamId, const QString &trackKey,
                             const QString &mediaKind, GstElement **binOut,
