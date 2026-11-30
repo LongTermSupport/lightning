@@ -1,7 +1,9 @@
 #pragma once
 
 #include <QObject>
+#include <QSet>
 #include <QString>
+#include <QVariantList>
 
 class CryptoManager : public QObject
 {
@@ -36,9 +38,25 @@ public:
     Q_INVOKABLE bool isDeviceVerified(const QString &userId, const QString &deviceId) const;
     Q_INVOKABLE bool isRoomEncrypted(const QString &roomId) const;
 
+    // Own-device handoff trust. True only for a device the account owner
+    // cross-signed in the latest successful SDK device list of the current
+    // account generation. Never derived from isDeviceVerified or the display
+    // `trusted` flag; Rust rechecks before each control message.
+    Q_INVOKABLE bool isOwnDeviceHandoffEligible(const QString &deviceId) const;
+
+    // Arms the cache for the next SDK device-list answer. Retirement or an
+    // identity change disarms it, so a late answer from the old session cannot
+    // grant eligibility.
+    void noteOwnDeviceTrustListRequest();
+    void applyOwnDeviceTrustList(bool ok, const QVariantList &devices);
+    void clearOwnDeviceTrust();
+
 Q_SIGNALS:
     void backendChanged();
 
 private:
     QString m_backendName;
+    QSet<QString> m_handoffEligibleDevices;
+    quint64 m_trustGeneration = 1;
+    quint64 m_pendingListGeneration = 0;
 };

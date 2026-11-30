@@ -2871,6 +2871,7 @@ true, ringSeconds, acceptOffered,
                 m_ownDeviceKeyTimer.start();
             // Start a fresh crypto epoch for the new session, then capture it
             // at dispatch so a logout before the answer arrives rejects it.
+            m_crypto->clearOwnDeviceTrust();
             m_cryptoHealth->resetForNewGeneration();
             m_cryptoQueryGeneration = m_cryptoHealth->generation();
             rust->queryCryptoHealth();
@@ -2917,6 +2918,7 @@ true, ringSeconds, acceptOffered,
         });
         connect(rust, &RustSdkMatrixClient::deviceListUpdated,
                 this, [this](bool ok, const QVariantList &devices) {
+            m_crypto->applyOwnDeviceTrustList(ok, devices);
             QVariantList sorted = devices;
             std::sort(sorted.begin(), sorted.end(),
                       [](const QVariant &a, const QVariant &b) {
@@ -3003,6 +3005,7 @@ true, ringSeconds, acceptOffered,
             m_sessionDeviceId.clear();
             m_ownIdentityAvailable = false;
             m_crossSigningAvailable = false;
+            m_crypto->clearOwnDeviceTrust();
             m_ownDeviceKeyTimer.stop();
             const bool wasBroken = m_ownDeviceKeyWatch.broken();
             m_ownDeviceKeyWatch.reset();
@@ -3166,6 +3169,8 @@ true, ringSeconds, acceptOffered,
                              bool hasMaster,
                              bool hasSelf,
                              bool hasUser) {
+            // Any own identity or device update makes an earlier list stale.
+            m_crypto->clearOwnDeviceTrust();
             m_sessionDeviceId = deviceId;
             m_ownIdentityAvailable = ownIdentityAvailable;
             m_crossSigningAvailable = hasMaster || hasSelf || hasUser
@@ -3187,6 +3192,8 @@ true, ringSeconds, acceptOffered,
                     matrix::crypto::KeyAgreement::Unknown);
                 return;
             }
+            if (!matchesServer)
+                m_crypto->clearOwnDeviceTrust();
             applyOwnDeviceKeyAgreement(
                 matchesServer ? matrix::crypto::KeyAgreement::Matches
                               : matrix::crypto::KeyAgreement::Mismatch);
@@ -6346,6 +6353,7 @@ void AppController::refreshSessionDevices()
             m_sessionDevicesLoading = true;
             m_sessionDevicesFailed = false;
             Q_EMIT sessionDevicesChanged();
+            m_crypto->noteOwnDeviceTrustListRequest();
             rust->requestDeviceList();
             return;
         }
@@ -7313,6 +7321,7 @@ void AppController::clearCrossAccountCaches()
     m_sessionDevicesLoading = false;
     m_sessionDevicesFailed = false;
     Q_EMIT sessionDevicesChanged();
+    m_crypto->clearOwnDeviceTrust();
     retireOwnDisplayNameWrite();
     retireOwnAvatarWrite();
     m_verificationFlowId.clear();

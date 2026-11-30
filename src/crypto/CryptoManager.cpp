@@ -91,3 +91,44 @@ bool CryptoManager::isRoomEncrypted(const QString &) const
 {
     return false;
 }
+
+bool CryptoManager::isOwnDeviceHandoffEligible(const QString &deviceId) const
+{
+    return !deviceId.isEmpty() && m_handoffEligibleDevices.contains(deviceId);
+}
+
+void CryptoManager::noteOwnDeviceTrustListRequest()
+{
+    if (m_pendingListGeneration == 0)
+        m_pendingListGeneration = m_trustGeneration;
+}
+
+void CryptoManager::applyOwnDeviceTrustList(bool ok, const QVariantList &devices)
+{
+    if (m_pendingListGeneration != m_trustGeneration)
+        return;
+    m_pendingListGeneration = 0;
+    m_handoffEligibleDevices.clear();
+    if (!ok)
+        return;
+    for (const QVariant &value : devices) {
+        const QVariantMap row = value.toMap();
+        // A row without SDK crypto identity cannot carry an owner signature,
+        // and `verified`/`trusted` are display facts, not owner cross-signing.
+        if (!row.value(QStringLiteral("hasCryptoIdentity")).toBool())
+            continue;
+        if (!row.value(QStringLiteral("crossSigned")).toBool())
+            continue;
+        const QString deviceId =
+            row.value(QStringLiteral("deviceId")).toString();
+        if (!deviceId.isEmpty())
+            m_handoffEligibleDevices.insert(deviceId);
+    }
+}
+
+void CryptoManager::clearOwnDeviceTrust()
+{
+    ++m_trustGeneration;
+    m_pendingListGeneration = 0;
+    m_handoffEligibleDevices.clear();
+}
