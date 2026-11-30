@@ -5309,10 +5309,19 @@ fn start_identity_subscription(
     let registry = Arc::clone(&bridge.identities);
     let events = Arc::clone(&bridge.events);
     let task_room_id = room_id.clone();
+    let client = client.clone();
     let handle = bridge.runtime.spawn(async move {
         match room.subscribe_to_identity_status_changes().await {
             Ok(stream) => {
-                identities::drive(registry, events, task_room_id, generation, stream).await;
+                identities::drive(
+                    registry,
+                    events,
+                    Some(&client),
+                    task_room_id,
+                    generation,
+                    stream,
+                )
+                .await;
             }
             Err(_) => {
                 registry.publish_failed(
@@ -5474,6 +5483,54 @@ pub unsafe extern "C" fn mx_rust_timeline_view_close(
             apply_room_subscription(bridge);
         }
         Ok(String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_identity_pin(
+    ptr: *mut c_void,
+    user_id: *const c_char,
+    expected_fingerprint: *const c_char,
+    expected_lifecycle: u64,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let user_id = unsafe { cstr_arg(user_id) }?;
+        let expected_fingerprint = unsafe { cstr_arg(expected_fingerprint) }?;
+        identities::start(
+            bridge,
+            identities::Action::Pin,
+            user_id,
+            expected_fingerprint,
+            expected_lifecycle,
+            op_id,
+        )
+        .map(|_| String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_identity_withdraw_verification(
+    ptr: *mut c_void,
+    user_id: *const c_char,
+    expected_fingerprint: *const c_char,
+    expected_lifecycle: u64,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let user_id = unsafe { cstr_arg(user_id) }?;
+        let expected_fingerprint = unsafe { cstr_arg(expected_fingerprint) }?;
+        identities::start(
+            bridge,
+            identities::Action::WithdrawVerification,
+            user_id,
+            expected_fingerprint,
+            expected_lifecycle,
+            op_id,
+        )
+        .map(|_| String::new())
     })
 }
 
