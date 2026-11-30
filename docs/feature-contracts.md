@@ -1317,9 +1317,10 @@ portable key backups remain parked.
 The readiness group inside that section reports only what this installation
 observes: session verification, backup existence and usability (separate
 values), local-key upload counts, a known other verified session and a
-recovery-key reminder, each with the time of its accepted observation. Upload
-counts are reported only when the observed reply proves the counts; an
-ambiguous zero stays `Unknown` rather than "nothing to back up". Its `readinessResultType` is always
+recovery-key reminder, each with the time of its accepted observation. The
+backup progress reply carries the bridge's explicit count-observed fact: a
+genuine idle/done `0/0` reads "Nothing to back up", while a failed or
+unanswered count read stays `Unknown`. Its `readinessResultType` is always
 `readinessObserved`; `savedKeyChecked` (not implemented) and
 `freshDeviceRestoreExercised` (the parked fresh-device harness) are separate
 result types, and no string or property may present readiness as a restore.

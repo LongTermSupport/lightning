@@ -31,8 +31,34 @@ ColumnLayout {
             return ""
         return app.settings.clockTimeFormat || ""
     }
+    readonly property bool recoverySupported: {
+        if (typeof app === "undefined" || !app || !app.cryptoHealth)
+            return true
+        return app.cryptoHealth.cryptoSupported === true
+    }
+    readonly property string crossSigningSetup: {
+        if (typeof app === "undefined" || !app || !app.cryptoHealth)
+            return ""
+        return app.cryptoHealth.crossSigningSetup || ""
+    }
+    readonly property bool crossSigningGuidanceAvailable:
+        root.crossSigningSetup === "not_set_up"
+        || root.crossSigningSetup === "unconfirmed"
+    readonly property bool verificationControlAvailable: {
+        if (typeof app === "undefined" || !app || !app.cryptoHealth)
+            return true
+        if (root.crossSigningGuidanceAvailable)
+            return false
+        if (app.verificationActive === true)
+            return false
+        if (typeof app.verificationState === "string"
+                && app.verificationState !== "")
+            return false
+        if (app.sessionTrustState === "Verified")
+            return false
+        return true
+    }
     readonly property var actionTargets: ({
-        "openVerification": { section: "sessions", anchor: "sessionsTrustCard" },
         "openRecoveryKeyEntry": { section: "privacy", anchor: "recoveryEntry" },
         "openBackupSetup": { section: "sessions", anchor: "backupManagementCard" },
         "openBackupProgress": { section: "sessions", anchor: "backupManagementCard" },
@@ -53,8 +79,14 @@ ColumnLayout {
     signal navigateRequested(string section, string anchor)
 
     function refresh() {
-        if (root.center)
+        if (root.recoverySupported && root.center)
             root.center.refresh()
+    }
+    function actionAvailable(actionId) {
+        if (actionId === "openVerification")
+            return root.verificationControlAvailable
+                   || root.crossSigningGuidanceAvailable
+        return true
     }
     function severityTone(severity) {
         return severity === "critical" ? "danger"
@@ -74,7 +106,10 @@ ColumnLayout {
     }
     function actionText(actionId) {
         if (actionId === "refresh") return qsTr("Check again")
-        if (actionId === "openVerification") return qsTr("Verify this session")
+        if (actionId === "openVerification")
+            return root.verificationControlAvailable
+                   ? qsTr("Verify this session")
+                   : qsTr("Set up cross-signing")
         if (actionId === "openRecoveryKeyEntry") return qsTr("Use recovery key")
         if (actionId === "openBackupSetup") return qsTr("Set up key backup")
         if (actionId === "openBackupProgress") return qsTr("View backup progress")
@@ -109,13 +144,22 @@ ColumnLayout {
             root.refresh()
             return
         }
+        if (actionId === "openVerification") {
+            if (root.verificationControlAvailable) {
+                root.navigateRequested("sessions", "sessionsTrustCard")
+            } else if (root.crossSigningGuidanceAvailable) {
+                root.navigateRequested("privacy", "crossSigningSetupCard")
+            }
+            return
+        }
         var target = root.actionTargets[actionId]
         if (target)
             root.navigateRequested(target.section, target.anchor)
     }
 
-    Component.onCompleted: if (visible) root.refresh()
-    onVisibleChanged: if (visible && root.center && !root.center.refreshing)
+    Component.onCompleted: if (visible && root.recoverySupported) root.refresh()
+    onVisibleChanged: if (visible && root.recoverySupported
+                          && root.center && !root.center.refreshing)
                           root.refresh()
 
     SettingsCard {
@@ -147,6 +191,8 @@ ColumnLayout {
                             + 2 * AppTheme.buttonPaddingHSm)
                     storm: true
                     size: "sm"
+                    visible: root.recoverySupported
+                    enabled: root.recoverySupported
                     text: root.center && root.center.refreshing
                           ? qsTr("Checking…")
                           : qsTr("Check again")
@@ -277,6 +323,7 @@ ColumnLayout {
                             storm: true
                             size: "sm"
                             visible: issueRow.actionId.length > 0
+                                     && root.actionAvailable(issueRow.actionId)
                             text: actionMetrics.text
                             Accessible.name: text
                             onClicked: root.activate(issueRow.actionId)
@@ -397,13 +444,23 @@ ColumnLayout {
 
                 AppButton {
                     objectName: "recoveryReadinessGuide"
-                    Layout.minimumWidth: implicitWidth
+                    Layout.minimumWidth: Math.max(
+                        AppTheme.buttonMinWidth,
+                        Math.ceil(guideMetrics.advanceWidth) + 1
+                            + 2 * AppTheme.buttonPaddingHSm)
                     storm: true
                     size: "sm"
-                    text: root.guideOpen ? qsTr("Hide how to test recovery")
-                                         : qsTr("How to test recovery")
+                    text: guideMetrics.text
                     Accessible.name: text
                     onClicked: root.guideOpen = !root.guideOpen
+                    TextMetrics {
+                        id: guideMetrics
+                        font.family: AppTheme.menuFont
+                        font.pixelSize: AppTheme.textMeta
+                        font.weight: AppTheme.weightStrong
+                        text: root.guideOpen ? qsTr("Hide how to test recovery")
+                                             : qsTr("How to test recovery")
+                    }
                 }
 
                 Label {
