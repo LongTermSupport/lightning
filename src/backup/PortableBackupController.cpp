@@ -169,14 +169,20 @@ bool parseBundleZip(const QByteArray &zip, backup::Manifest *manifest,
 PortableBackupImportAdapter::PortableBackupImportAdapter(QObject *parent)
     : PortableBackupKeyImporter(parent)
 {
+    m_reconcile.setInterval(250);
+    connect(&m_reconcile, &QTimer::timeout, this,
+            &PortableBackupImportAdapter::reconcile);
 }
 
 PortableBackupImportAdapter::~PortableBackupImportAdapter() = default;
 
-void PortableBackupImportAdapter::setBackend(CanStart canStart, Start start)
+void PortableBackupImportAdapter::setBackend(CanStart canStart, Start start,
+                                             Active active, Recover recover)
 {
     m_canStart = std::move(canStart);
     m_start = std::move(start);
+    m_active = std::move(active);
+    m_recover = std::move(recover);
 }
 
 bool PortableBackupImportAdapter::canImport() const
@@ -184,11 +190,12 @@ bool PortableBackupImportAdapter::canImport() const
     return m_op == 0 && m_canStart && m_canStart();
 }
 
-bool PortableBackupImportAdapter::startImport(quint64 opId,
+bool PortableBackupImportAdapter::startCrypto(quint64 controllerOp,
                                               const QByteArray &encryptedKeys,
-                                              const QString &passphrase)
+                                              const QString &passphrase,
+                                              bool authenticateOnly)
 {
-    if (opId == 0 || m_op != 0 || !m_canStart || !m_canStart())
+    if (controllerOp == 0 || m_op != 0 || !m_canStart || !m_canStart())
         return false;
     if (!m_staging || !m_staging->isValid()) {
         m_staging = std::make_unique<QTemporaryDir>(
@@ -210,16 +217,35 @@ bool PortableBackupImportAdapter::startImport(quint64 opId,
         return false;
     }
 
-    m_op = opId;
+    const quint64 internal = ++m_nextOp;
+    m_op = internal;
+    m_controllerOp = controllerOp;
+    m_authenticateOnly = authenticateOnly;
     m_opGeneration = m_generation;
-    m_stagingOp = opId;
-    if (!m_start || !m_start(path, passphrase)) {
+    m_stagingOp = internal;
+    if (!m_start || !m_start(internal, path, passphrase, authenticateOnly)) {
         m_op = 0;
+        m_controllerOp = 0;
         m_stagingOp = 0;
         m_staging.reset();
         return false;
     }
+    m_reconcile.start();
     return true;
+}
+
+bool PortableBackupImportAdapter::startImport(quint64 opId,
+                                              const QByteArray &encryptedKeys,
+                                              const QString &passphrase)
+{
+    return startCrypto(opId, encryptedKeys, passphrase, false);
+}
+
+bool PortableBackupImportAdapter::startAuthenticate(quint64 opId,
+                                                    const QByteArray &encryptedKeys,
+                                                    const QString &passphrase)
+{
+    return startCrypto(opId, encryptedKeys, passphrase, true);
 }
 
 quint64 PortableBackupImportAdapter::startStandaloneImport(
@@ -228,68 +254,185 @@ quint64 PortableBackupImportAdapter::startStandaloneImport(
     if (path.isEmpty() || m_op != 0 || !m_canStart || !m_canStart()
         || !m_start)
         return 0;
-    const quint64 op = ++m_nextOp;
-    m_op = op;
+    const quint64 internal = ++m_nextOp;
+    m_op = internal;
+    m_controllerOp = 0;
+    m_authenticateOnly = false;
     m_opGeneration = m_generation;
-    if (!m_start(path, passphrase)) {
+    if (!m_start(internal, path, passphrase, false)) {
         m_op = 0;
         return 0;
     }
-    return op;
+    m_reconcile.start();
+    return internal;
 }
 
 void PortableBackupImportAdapter::retire()
 {
     if (m_op != 0 && m_stagingOp == m_op && m_staging)
-        m_retiredStaging.push_back(std::move(m_staging));
+        m_retiredStaging.emplace_back(m_op, std::move(m_staging));
     m_op = 0;
+    m_controllerOp = 0;
     m_stagingOp = 0;
     m_opGeneration = 0;
+    m_reconcile.stop();
     ++m_generation;
 }
 
-void PortableBackupImportAdapter::backendStarted()
+void PortableBackupImportAdapter::cleanupStaging(quint64 opId)
 {
-    if (m_op == 0)
-        return;
-    Q_EMIT started(m_op);
+    if (m_stagingOp == opId) {
+        m_staging.reset();
+        m_stagingOp = 0;
+    }
+    for (auto it = m_retiredStaging.begin(); it != m_retiredStaging.end();) {
+        if (it->first == opId)
+            it = m_retiredStaging.erase(it);
+        else
+            ++it;
+    }
 }
 
-void PortableBackupImportAdapter::backendProgress(int imported, int total)
+void PortableBackupImportAdapter::emitTerminal(
+    quint64 emitOp, bool ok, bool authentication, int imported, int total,
+    int affectedRooms, const QStringList &roomIds, const QString &category)
 {
-    if (m_op == 0)
+    if (emitOp == 0)
         return;
-    Q_EMIT progress(m_op, imported, total);
+    if (authentication) {
+        if (ok)
+            Q_EMIT authenticated(emitOp);
+        else
+            Q_EMIT authenticationFailed(emitOp, category);
+        return;
+    }
+    if (ok)
+        Q_EMIT finished(emitOp, imported, total, affectedRooms, roomIds);
+    else
+        Q_EMIT failed(emitOp, category);
 }
 
-void PortableBackupImportAdapter::backendFinished(int imported, int total,
-                                                  int affectedRooms,
+void PortableBackupImportAdapter::settleTerminal(
+    quint64 opId, const PortableBackupImportTerminal &terminal)
+{
+    if (opId == 0)
+        return;
+    if (opId != m_op || m_op == 0) {
+        // A retired operation's terminal proves its reader has stopped, but it
+        // must not touch the current operation.
+        for (auto it = m_retiredStaging.begin(); it != m_retiredStaging.end();) {
+            if (it->first == opId)
+                it = m_retiredStaging.erase(it);
+            else
+                ++it;
+        }
+        return;
+    }
+    const quint64 controllerOp = m_controllerOp;
+    const quint64 emitOp = controllerOp != 0 ? controllerOp : opId;
+    cleanupStaging(opId);
+    m_op = 0;
+    m_controllerOp = 0;
+    m_authenticateOnly = false;
+    m_opGeneration = 0;
+    m_reconcile.stop();
+    emitTerminal(emitOp, terminal.ok, terminal.authentication,
+                 terminal.imported, terminal.total, terminal.affectedRooms,
+                 terminal.roomIds, terminal.category);
+}
+
+void PortableBackupImportAdapter::backendStarted(quint64 opId)
+{
+    if (m_op == 0 || opId != m_op)
+        return;
+    const quint64 emitOp = m_controllerOp != 0 ? m_controllerOp : m_op;
+    Q_EMIT started(emitOp);
+}
+
+void PortableBackupImportAdapter::backendProgress(quint64 opId, int imported,
+                                                  int total)
+{
+    if (m_op == 0 || opId != m_op)
+        return;
+    const quint64 emitOp = m_controllerOp != 0 ? m_controllerOp : m_op;
+    Q_EMIT progress(emitOp, imported, total);
+}
+
+void PortableBackupImportAdapter::backendFinished(quint64 opId, int imported,
+                                                  int total, int affectedRooms,
                                                   const QStringList &roomIds)
 {
-    if (m_op == 0)
-        return;
-    const quint64 op = m_op;
-    if (m_stagingOp == op) {
-        m_staging.reset();
-        m_stagingOp = 0;
-    }
-    m_op = 0;
-    m_opGeneration = 0;
-    Q_EMIT finished(op, imported, total, affectedRooms, roomIds);
+    PortableBackupImportTerminal terminal;
+    terminal.valid = true;
+    terminal.ok = true;
+    terminal.imported = imported;
+    terminal.total = total;
+    terminal.affectedRooms = affectedRooms;
+    terminal.roomIds = roomIds;
+    settleTerminal(opId, terminal);
 }
 
-void PortableBackupImportAdapter::backendFailed(const QString &category)
+void PortableBackupImportAdapter::backendFailed(quint64 opId,
+                                                const QString &category)
 {
-    if (m_op == 0)
+    PortableBackupImportTerminal terminal;
+    terminal.valid = true;
+    terminal.ok = false;
+    terminal.category = category;
+    settleTerminal(opId, terminal);
+}
+
+void PortableBackupImportAdapter::backendAuthFinished(quint64 opId)
+{
+    PortableBackupImportTerminal terminal;
+    terminal.valid = true;
+    terminal.ok = true;
+    terminal.authentication = true;
+    settleTerminal(opId, terminal);
+}
+
+void PortableBackupImportAdapter::backendAuthFailed(quint64 opId,
+                                                    const QString &category)
+{
+    PortableBackupImportTerminal terminal;
+    terminal.valid = true;
+    terminal.ok = false;
+    terminal.authentication = true;
+    terminal.category = category;
+    settleTerminal(opId, terminal);
+}
+
+void PortableBackupImportAdapter::reconcile()
+{
+    if (m_op == 0) {
+        m_reconcile.stop();
         return;
-    const quint64 op = m_op;
-    if (m_stagingOp == op) {
-        m_staging.reset();
-        m_stagingOp = 0;
     }
-    m_op = 0;
-    m_opGeneration = 0;
-    Q_EMIT failed(op, category);
+    if (m_recover) {
+        const PortableBackupImportTerminal terminal = m_recover(m_op);
+        if (terminal.valid) {
+            settleTerminal(m_op, terminal);
+            return;
+        }
+    }
+    if (m_active && !m_active()) {
+        PortableBackupImportTerminal terminal;
+        terminal.valid = true;
+        terminal.ok = false;
+        terminal.authentication = m_authenticateOnly;
+        terminal.category = QStringLiteral("terminal_lost");
+        settleTerminal(m_op, terminal);
+        return;
+    }
+    for (auto it = m_retiredStaging.begin(); it != m_retiredStaging.end();) {
+        if (!m_recover)
+            break;
+        const PortableBackupImportTerminal terminal = m_recover(it->first);
+        if (terminal.valid)
+            it = m_retiredStaging.erase(it);
+        else
+            ++it;
+    }
 }
 
 PortableBackupController::PortableBackupController(QObject *parent)
@@ -316,6 +459,10 @@ void PortableBackupController::setImporter(PortableBackupKeyImporter *importer)
                 &PortableBackupController::onImportFinished);
         connect(m_importer, &PortableBackupKeyImporter::failed, this,
                 &PortableBackupController::onImportFailed);
+        connect(m_importer, &PortableBackupKeyImporter::authenticated, this,
+                &PortableBackupController::onAuthenticated);
+        connect(m_importer, &PortableBackupKeyImporter::authenticationFailed, this,
+                &PortableBackupController::onAuthenticationFailed);
     }
 }
 
@@ -470,6 +617,15 @@ bool PortableBackupController::confirm(const QString &passphrase, bool importKey
         Q_EMIT changed();
         return false;
     }
+    if (applySettings && !importKeys && passphrase.isEmpty()) {
+        m_settingsState = QStringLiteral("failed");
+        m_settingsMessage =
+            tr("Enter the key-file passphrase to authenticate the bundle.");
+        m_state = QStringLiteral("failed");
+        m_message = m_settingsMessage;
+        Q_EMIT changed();
+        return false;
+    }
     if (importKeys && (!m_importer || !m_importer->canImport())) {
         m_keyState = QStringLiteral("failed");
         m_keyMessage = m_importer ? tr("Room-key import is not available here.")
@@ -485,6 +641,7 @@ bool PortableBackupController::confirm(const QString &passphrase, bool importKey
     m_runGeneration = m_generation;
     m_keySettled = !importKeys;
     m_keyDetached = false;
+    m_settingsDetached = false;
     m_keyImported = 0;
     m_keyTotal = 0;
     m_keyAffected = 0;
@@ -493,8 +650,9 @@ bool PortableBackupController::confirm(const QString &passphrase, bool importKey
     m_message.clear();
     m_keyState = importKeys ? QStringLiteral("importing")
                             : QStringLiteral("skipped");
-    m_settingsState = applySettings ? QStringLiteral("none")
-                                    : QStringLiteral("skipped");
+    m_settingsState = applySettings
+        ? (importKeys ? QStringLiteral("none") : QStringLiteral("authenticating"))
+        : QStringLiteral("skipped");
 
     if (importKeys) {
         m_state = QStringLiteral("importing");
@@ -516,8 +674,21 @@ bool PortableBackupController::confirm(const QString &passphrase, bool importKey
         return true;
     }
 
-    m_state = QStringLiteral("applying_settings");
-    applySettingsNow();
+    m_state = QStringLiteral("authenticating");
+    m_timeout.start(m_timeout.interval() > 0 ? m_timeout.interval()
+                                             : kDefaultTimeoutMs);
+    if (!m_importer || !m_importer->startAuthenticate(m_keyOp, m_keyBytes,
+                                                       passphrase)) {
+        m_timeout.stop();
+        m_settingsState = QStringLiteral("skipped");
+        m_settingsMessage =
+            tr("The key file could not be authenticated, so portable settings "
+               "were not changed.");
+        m_state = QStringLiteral("failed");
+        m_message = m_settingsMessage;
+        Q_EMIT changed();
+        return false;
+    }
     Q_EMIT changed();
     return true;
 }
@@ -537,12 +708,22 @@ void PortableBackupController::cancel()
         Q_EMIT changed();
         return;
     }
+    if (m_settingsState == QLatin1String("authenticating")) {
+        m_timeout.stop();
+        m_settingsDetached = true;
+        m_settingsState = QStringLiteral("skipped");
+        m_state = QStringLiteral("canceled");
+        m_message = tr("Restoring was canceled. Authentication may still "
+                       "finish; portable settings were not changed.");
+        Q_EMIT changed();
+        return;
+    }
     clear();
 }
 
 void PortableBackupController::clear()
 {
-    if (m_keyState == QLatin1String("importing") && !m_keySettled) {
+    if (busy()) {
         cancel();
         return;
     }
@@ -711,8 +892,57 @@ void PortableBackupController::onImportFailed(quint64 opId,
     Q_EMIT changed();
 }
 
+void PortableBackupController::onAuthenticated(quint64 opId)
+{
+    if (opId != m_keyOp || m_settingsState != QLatin1String("authenticating"))
+        return;
+    m_timeout.stop();
+    if (m_settingsDetached) {
+        m_settingsState = QStringLiteral("skipped");
+        Q_EMIT changed();
+        return;
+    }
+    m_settingsState = QStringLiteral("none");
+    applySettingsNow();
+    Q_EMIT changed();
+}
+
+void PortableBackupController::onAuthenticationFailed(quint64 opId,
+                                                      const QString &category)
+{
+    if (opId != m_keyOp || m_settingsState != QLatin1String("authenticating"))
+        return;
+    m_timeout.stop();
+    if (m_settingsDetached) {
+        m_settingsState = QStringLiteral("skipped");
+        Q_EMIT changed();
+        return;
+    }
+    m_settingsState = QStringLiteral("skipped");
+    m_settingsMessage = category == QLatin1String("bad_passphrase")
+        ? tr("The passphrase is incorrect, so portable settings were not changed.")
+        : category == QLatin1String("terminal_lost")
+            ? tr("Authentication did not report a result, so portable settings "
+                 "were not changed.")
+            : tr("The key file could not be authenticated, so portable settings "
+                 "were not changed.");
+    m_state = QStringLiteral("failed");
+    m_message = m_settingsMessage;
+    Q_EMIT changed();
+}
+
 void PortableBackupController::onTimeout()
 {
+    if (m_settingsState == QLatin1String("authenticating")) {
+        m_settingsDetached = true;
+        m_settingsState = QStringLiteral("skipped");
+        m_state = QStringLiteral("timed_out");
+        m_message = tr("Authentication did not finish in time. Its outcome is "
+                       "unknown until it completes; it will not be retried and "
+                       "portable settings were not changed.");
+        Q_EMIT changed();
+        return;
+    }
     if (m_keyState != QLatin1String("importing") || m_keySettled)
         return;
     m_keyDetached = true;
@@ -745,6 +975,7 @@ void PortableBackupController::resetState()
     m_runGeneration = 0;
     m_keySettled = true;
     m_keyDetached = false;
+    m_settingsDetached = false;
     m_keyImported = 0;
     m_keyTotal = 0;
     m_keyAffected = 0;

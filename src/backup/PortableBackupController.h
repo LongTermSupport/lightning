@@ -13,6 +13,7 @@
 
 #include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 
 class SettingsManager;
@@ -33,6 +34,15 @@ public:
     // accepted the request and the signals below will settle it.
     virtual bool startImport(quint64 opId, const QByteArray &encryptedKeys,
                              const QString &passphrase) = 0;
+    // Authenticates the same bytes through the SDK without importing them.
+    virtual bool startAuthenticate(quint64 opId, const QByteArray &encryptedKeys,
+                                   const QString &passphrase)
+    {
+        Q_UNUSED(opId);
+        Q_UNUSED(encryptedKeys);
+        Q_UNUSED(passphrase);
+        return false;
+    }
 
 Q_SIGNALS:
     void started(quint64 opId);
@@ -40,6 +50,20 @@ Q_SIGNALS:
     void finished(quint64 opId, int imported, int total, int affectedRooms,
                   const QStringList &roomIds);
     void failed(quint64 opId, const QString &category);
+    void authenticated(quint64 opId);
+    void authenticationFailed(quint64 opId, const QString &category);
+};
+
+struct PortableBackupImportTerminal
+{
+    bool valid = false;
+    bool ok = false;
+    bool authentication = false;
+    int imported = 0;
+    int total = 0;
+    int affectedRooms = 0;
+    QStringList roomIds;
+    QString category;
 };
 
 // Serialises the single SDK import slot. The bridge's terminal events carry no
@@ -51,17 +75,23 @@ class PortableBackupImportAdapter : public PortableBackupKeyImporter
     Q_OBJECT
 public:
     using CanStart = std::function<bool()>;
-    using Start = std::function<bool(const QString &path,
-                                     const QString &passphrase)>;
+    using Start = std::function<bool(quint64 opId, const QString &path,
+                                     const QString &passphrase,
+                                     bool authenticateOnly)>;
+    using Active = std::function<bool()>;
+    using Recover = std::function<PortableBackupImportTerminal(quint64 opId)>;
 
     explicit PortableBackupImportAdapter(QObject *parent = nullptr);
     ~PortableBackupImportAdapter() override;
 
-    void setBackend(CanStart canStart, Start start);
+    void setBackend(CanStart canStart, Start start, Active active = {},
+                    Recover recover = {});
 
     bool canImport() const override;
     bool startImport(quint64 opId, const QByteArray &encryptedKeys,
                      const QString &passphrase) override;
+    bool startAuthenticate(quint64 opId, const QByteArray &encryptedKeys,
+                           const QString &passphrase) override;
     // The standalone route shares the same slot so its terminal event cannot
     // be mistaken for a portable import that starts afterwards.
     quint64 startStandaloneImport(const QString &path, const QString &passphrase);
@@ -74,22 +104,40 @@ public:
     quint64 generation() const { return m_generation; }
 
 public Q_SLOTS:
-    void backendStarted();
-    void backendProgress(int imported, int total);
-    void backendFinished(int imported, int total, int affectedRooms,
+    void backendStarted(quint64 opId);
+    void backendProgress(quint64 opId, int imported, int total);
+    void backendFinished(quint64 opId, int imported, int total, int affectedRooms,
                          const QStringList &roomIds);
-    void backendFailed(const QString &category);
+    void backendFailed(quint64 opId, const QString &category);
+    void backendAuthFinished(quint64 opId);
+    void backendAuthFailed(quint64 opId, const QString &category);
+
+private Q_SLOTS:
+    void reconcile();
 
 private:
+    bool startCrypto(quint64 controllerOp, const QByteArray &encryptedKeys,
+                     const QString &passphrase, bool authenticateOnly);
+    void settleTerminal(quint64 opId, const PortableBackupImportTerminal &terminal);
+    void emitTerminal(quint64 controllerOp, bool ok, bool authentication,
+                      int imported, int total, int affectedRooms,
+                      const QStringList &roomIds, const QString &category);
+    void cleanupStaging(quint64 opId);
+
     CanStart m_canStart;
     Start m_start;
+    Active m_active;
+    Recover m_recover;
     quint64 m_nextOp = 0;
     quint64 m_op = 0;
+    quint64 m_controllerOp = 0;
+    bool m_authenticateOnly = false;
     quint64 m_stagingOp = 0;
     quint64 m_generation = 1;
     quint64 m_opGeneration = 0;
+    QTimer m_reconcile;
     std::unique_ptr<QTemporaryDir> m_staging;
-    std::vector<std::unique_ptr<QTemporaryDir>> m_retiredStaging;
+    std::vector<std::pair<quint64, std::unique_ptr<QTemporaryDir>>> m_retiredStaging;
 };
 
 class PortableBackupController : public QObject
@@ -147,7 +195,11 @@ public:
     int keyImported() const { return m_keyImported; }
     int keyTotal() const { return m_keyTotal; }
     int keyAffectedRooms() const { return m_keyAffected; }
-    bool busy() const { return m_keyState == QLatin1String("importing"); }
+    bool busy() const
+    {
+        return m_keyState == QLatin1String("importing")
+            || m_settingsState == QLatin1String("authenticating");
+    }
 
     // Loads and validates the whole bounded bundle. Preview is readable
     // without the passphrase; only the room-key member is encrypted.
@@ -170,6 +222,8 @@ private Q_SLOTS:
     void onImportFinished(quint64 opId, int imported, int total,
                           int affectedRooms, const QStringList &roomIds);
     void onImportFailed(quint64 opId, const QString &category);
+    void onAuthenticated(quint64 opId);
+    void onAuthenticationFailed(quint64 opId, const QString &category);
     void onTimeout();
 
 private:
@@ -210,6 +264,7 @@ private:
     QString m_runAccountId;
     bool m_keySettled = true;
     bool m_keyDetached = false;
+    bool m_settingsDetached = false;
     int m_keyImported = 0;
     int m_keyTotal = 0;
     int m_keyAffected = 0;

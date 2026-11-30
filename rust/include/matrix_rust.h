@@ -513,6 +513,21 @@ char *mx_rust_import_room_keys(void *client,
                                const char *file_path,
                                const char *passphrase);
 
+/* Same import slot, with a caller-provided operation id included in every
+ * room_key_import_* event and in the durable terminal record. When
+ * authenticate_only is nonzero the SDK decrypts and authenticates the same
+ * bytes without importing them, emitting room_key_auth_* events instead. */
+char *mx_rust_import_room_keys_op(void *client,
+                                  const char *file_path,
+                                  const char *passphrase,
+                                  unsigned long long op_id,
+                                  int authenticate_only);
+
+/* Last terminal record for op_id as JSON, or an empty string. The bounded
+ * event queue may drop a terminal; this record is the reconciliation route. */
+char *mx_rust_import_room_key_terminal(void *client,
+                                       unsigned long long op_id);
+
 /* 0 = no import active, 1 = one in progress. Used by the C++ side to
  * gate sign-out and duplicate imports. Read-only. */
 int mx_rust_room_key_import_active(void *client);
