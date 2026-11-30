@@ -3409,10 +3409,9 @@ void SfuCallController::onMediaKeyReceived(const QString &roomId,
         pruneDepartedInboundRings();
     if (!m_inboundRingKeys.contains(ringName)
         && m_inboundRingKeys.size() >= kMaxParticipants) {
-        qCWarning(lcSfuCall) << "media key refused: every one of"
-                             << kMaxParticipants
-                             << "key rings belongs to a current or recent "
-                                "sender";
+        qCWarning(lcSfuCall) << "media key refused category=ring_capacity"
+                             << "rings=" << m_inboundRingKeys.size()
+                             << "held by current or recent senders";
         return;
     }
     if (!m_ringClock.isValid())
@@ -3493,9 +3492,12 @@ void SfuCallController::pruneDepartedInboundRings()
     int pruned = 0;
     for (auto it = m_inboundRingKeys.begin(); it != m_inboundRingKeys.end();) {
         const QString ring = it.key();
+        // A row for this device with missing identity metadata still proves
+        // presence; its absence is not proof that the sender departed.
         const bool membershipPresent =
             !m_rtc->rtcIdentityFor(m_roomId, it->userId, it->deviceId)
-                 .isEmpty();
+                 .isEmpty()
+            || m_rtc->hasMembershipDevice(m_roomId, it->userId, it->deviceId);
         // The grace covers a key that arrives before its sender's membership.
         if (now - it->lastKeyMs < m_inboundRingGraceMs) {
             if (!membershipPresent && membershipKnown
