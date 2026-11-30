@@ -1911,8 +1911,8 @@ Item {
         invite.lifetimeMs = 60000;
         invite.originServerTs = QDateTime::currentMSecsSinceEpoch();
         mock->emitCallSignalForTest(invite);
-        QCOMPARE(controller.calls()->state(),
-                 CallController::State::Ringing);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.calls()->state(),
+                                  CallController::State::Ringing, 3000);
         QCOMPARE(root->property("live").toBool(), false);
 
         QCOMPARE(root->property("callRoomId").toString(), kLegacyCallRoom);
@@ -1955,8 +1955,8 @@ Item {
         invite.lifetimeMs = 60000;
         invite.originServerTs = QDateTime::currentMSecsSinceEpoch();
         mock->emitCallSignalForTest(invite);
-        QCOMPARE(controller.calls()->state(),
-                 CallController::State::Ringing);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.calls()->state(),
+                                  CallController::State::Ringing, 3000);
         QTRY_COMPARE_WITH_TIMEOUT(root->property("shouldShow").toBool(),
                                   true, 3000);
 
@@ -2005,8 +2005,8 @@ Item {
         invite.lifetimeMs = 60000;
         invite.originServerTs = QDateTime::currentMSecsSinceEpoch();
         mock->emitCallSignalForTest(invite);
-        QCOMPARE(controller.calls()->state(),
-                 CallController::State::Ringing);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.calls()->state(),
+                                  CallController::State::Ringing, 3000);
         QVERIFY(!controller.calls()->rtcRing());
         settle();
         QCOMPARE(root->property("rtcRing").toBool(), false);
@@ -2027,8 +2027,8 @@ Item {
         notify.senderTs = QDateTime::currentMSecsSinceEpoch();
         notify.originServerTs = notify.senderTs;
         mock->emitCallSignalForTest(notify);
-        QCOMPARE(controller.calls()->state(),
-                 CallController::State::Ringing);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.calls()->state(),
+                                  CallController::State::Ringing, 3000);
         QVERIFY(controller.calls()->rtcRing());
         settle();
         QCOMPARE(root->property("rtcRing").toBool(), true);
@@ -2036,8 +2036,8 @@ Item {
         QVERIFY2(!controller.calls()->answer(),
                  "the legacy answer path claims to accept an RTC ring");
 
-        QCOMPARE(controller.calls()->state(),
-                 CallController::State::Ringing);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.calls()->state(),
+                                  CallController::State::Ringing, 3000);
         QTRY_COMPARE_WITH_TIMEOUT(root->property("shouldShow").toBool(),
                                   true, 3000);
     }

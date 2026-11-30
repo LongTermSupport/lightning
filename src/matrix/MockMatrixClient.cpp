@@ -572,7 +572,9 @@ quint64 MockMatrixClient::requestRoomMembers(const QString &roomId)
     snapshot.insert(QStringLiteral("truncated"), false);
     snapshot.insert(QStringLiteral("joinedCount"), members.size());
     snapshot.insert(QStringLiteral("members"), members);
-    Q_EMIT roomMembersReceived(op, roomId, snapshot);
+    QTimer::singleShot(0, this, [this, op, roomId, snapshot] {
+        Q_EMIT roomMembersReceived(op, roomId, snapshot);
+    });
     return op;
 }
 
