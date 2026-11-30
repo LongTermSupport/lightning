@@ -167,10 +167,14 @@ private Q_SLOTS:
         auto *root = qobject_cast<QQuickItem *>(rootObject);
         QVERIFY2(root, qPrintable(warnings.join(QLatin1Char('\n'))));
 
-        auto *recovery = findNamed(root, QStringLiteral("settingsSyncRecovery"));
-        auto *status = findNamed(root, QStringLiteral("settingsSyncRecoveryStatus"));
-        auto *retry = findNamed(root, QStringLiteral("settingsSyncRecoveryRetry"));
-        auto *removal = findNamed(root, QStringLiteral("settingsSyncRemovalStatus"));
+        auto *recovery = qobject_cast<QQuickItem *>(
+            findNamed(root, QStringLiteral("settingsSyncRecovery")));
+        auto *status = qobject_cast<QQuickItem *>(
+            findNamed(root, QStringLiteral("settingsSyncRecoveryStatus")));
+        auto *retry = qobject_cast<QQuickItem *>(
+            findNamed(root, QStringLiteral("settingsSyncRecoveryRetry")));
+        auto *removal = qobject_cast<QQuickItem *>(
+            findNamed(root, QStringLiteral("settingsSyncRemovalStatus")));
         QVERIFY(recovery && status && retry && removal);
         QVERIFY(!recovery->isVisible());
         QVERIFY(!removal->isVisible());
