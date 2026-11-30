@@ -13130,6 +13130,10 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
                 { QStringLiteral("refusal"),
                   row.value(QStringLiteral("refusal")).toString() },
                 { QStringLiteral("discloses"), discloses },
+                { QStringLiteral("adapted"),
+                  row.value(QStringLiteral("adapted")).toBool(false) },
+                { QStringLiteral("originalOrigin"),
+                  row.value(QStringLiteral("originalOrigin")).toString() },
             });
         }
         Q_EMIT roomWidgetsReceived(opId(), event.value(QStringLiteral("room_id")).toString(),

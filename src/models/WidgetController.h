@@ -34,6 +34,8 @@ public:
         OpenableRole,
         StateKeyRole,
         RemovableRole,
+        AdaptedRole,
+        OriginalOriginRole,
     };
     Q_ENUM(Roles)
 

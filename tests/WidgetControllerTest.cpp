@@ -277,12 +277,82 @@ private Q_SLOTS:
         WidgetController model;
         for (const char *reason : { "not_https", "has_userinfo",
                                     "templated_authority", "no_host",
-                                    "not_a_url" }) {
+                                    "not_a_url", "jitsi_wrapper_unsupported" }) {
             const QString text = model.refusalText(QLatin1String(reason));
             QVERIFY2(!text.isEmpty(), reason);
             QVERIFY2(!text.contains(QLatin1String(reason)), reason);
         }
+        const QString wrapper =
+            model.refusalText(QStringLiteral("jitsi_wrapper_unsupported"));
+        QVERIFY2(wrapper.contains(QStringLiteral("Element")), qPrintable(wrapper));
         QVERIFY(!model.refusalText(QStringLiteral("something-new")).isEmpty());
+    }
+
+    void anAdaptedWrapperOffersTheDirectMeetingAtItsOwnOrigin()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        QVariantMap adapted = widget(
+            QStringLiteral("w1"), QStringLiteral("https://meet.example/Standup"));
+        adapted.insert(QStringLiteral("adapted"), true);
+        adapted.insert(QStringLiteral("originalOrigin"),
+                       QStringLiteral("https://app.element.io"));
+        client.mockWidgets = { adapted };
+        WidgetController model;
+        model.setClient(&client);
+        model.setRoomId(QStringLiteral("!r:mock.local"));
+        QVERIFY(reload(model, 1, QStringLiteral("w1")));
+        QList<QUrl> opened;
+        installOpener(model, [&](const QUrl &url) {
+            opened.append(url);
+            return true;
+        }, 0);
+
+        const QVariantMap prepared = prepare(model, 0);
+        QCOMPARE(prepared.value(QStringLiteral("origin")).toString(),
+                 QStringLiteral("https://meet.example"));
+        QCOMPARE(prepared.value(QStringLiteral("adapted")).toBool(), true);
+        QCOMPARE(prepared.value(QStringLiteral("originalOrigin")).toString(),
+                 QStringLiteral("https://app.element.io"));
+        const QString notice =
+            prepared.value(QStringLiteral("adaptedNotice")).toString();
+        QVERIFY2(notice.contains(QStringLiteral("https://meet.example")),
+                 qPrintable(notice));
+
+        const QString ticket = prepared.value(QStringLiteral("ticket")).toString();
+        QVERIFY(!ticket.isEmpty());
+        QCOMPARE(confirm(model, ticket), QStringLiteral("opened"));
+        QCOMPARE(opened.size(), 1);
+        QCOMPARE(opened.first(), QUrl(QStringLiteral("https://meet.example/Standup")));
+    }
+
+    void anUnsupportedWrapperIsRefusedAndNeverLaunched()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        client.mockWidgets = {
+            widget(QStringLiteral("w1"),
+                   QStringLiteral("https://app.element.io/jitsi.html#conferenceId=x"),
+                   QStringLiteral("jitsi_wrapper_unsupported")),
+        };
+        WidgetController model;
+        model.setClient(&client);
+        model.setRoomId(QStringLiteral("!r:mock.local"));
+        QVERIFY(reload(model, 1, QStringLiteral("w1")));
+        QList<QUrl> opened;
+        installOpener(model, [&](const QUrl &url) {
+            opened.append(url);
+            return true;
+        }, 0);
+
+        const QVariantMap prepared = prepare(model, 0);
+        QCOMPARE(prepared.value(QStringLiteral("openable")).toBool(), false);
+        QCOMPARE(prepared.value(QStringLiteral("refusal")).toString(),
+                 QStringLiteral("jitsi_wrapper_unsupported"));
+        const QString ticket = prepared.value(QStringLiteral("ticket")).toString();
+        QVERIFY(!ticket.isEmpty());
+        QCOMPARE(confirm(model, ticket), QStringLiteral("refused"));
+        QCOMPARE(opened.size(), 0);
     }
 
     void aBackendWithoutWidgetsIsAbsentRatherThanEmpty()

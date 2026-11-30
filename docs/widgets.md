@@ -76,9 +76,11 @@ widget this client would refuse to open must not be published.
   "Lightning will not open this" and "this room has no widgets" the same
   observable — the failure shape §16 records over and over.
 
-Opening goes through `WidgetController::openWidget(row)` — **by row, never by
-address**. No QML path, present or future, can hand the desktop a URL that did
-not come from the model's own validated list, and the row's URL is re-checked
+Opening goes through `WidgetController::prepareOpen(row)` and then
+`confirmOpen(ticket)` — **by row, never by address**. No QML path, present or
+future, can hand the desktop a URL that did not come from the model's own
+validated list; the confirmation re-checks the room, generation, stable widget
+id, URL and disclosures against the reviewed record, and the URL is checked
 against `lightning::urls::isOpenableExternally` on the way out.
 
 ## Why not embedded
@@ -168,12 +170,22 @@ Worth stating plainly rather than discovering:
   so a `data` key sharing a prefix with a longer name silently eats it. A
   widget relying on `data` templating will open with those variables
   unsubstituted.
-* **An Element-authored Jitsi widget may not work.** Element replaces the
-  widget URL at render time with its own local `jitsi.html#` wrapper and puts
-  the conference details in the fragment. The URL actually stored in room
-  state varies by Element version, and where it points at a wrapper Lightning
-  cannot serve, opening it in a browser will not produce a call. A widget whose
-  stored URL is a real meeting address works.
+* **A narrow Jitsi adapter covers Element's wrapper.** A `jitsi` / `m.jitsi`
+  widget whose stored URL is Element's wrapper shape — a path ending
+  `jitsi.html`, or a `#conferenceId=` / `#confId=` fragment — is offered a
+  direct meeting address built only from `data.domain` and a non-empty
+  `data.conferenceId`. The domain must be a bare host with an optional
+  1–65535 port, is IDNA-normalised through the same URL parser, and the
+  conference id is percent-encoded as one path segment. The candidate passes
+  the same https/no-userinfo/control-character gate as every other widget;
+  the sheet shows the final origin and says the meeting opens directly. No
+  other `data` key is read: no JWT, OpenID, `isAudioOnly` or arbitrary
+  parameter is extracted, and room state is not rewritten.
+* **Wrapper shapes without usable metadata stay unsupported.** A wrapper with
+  no valid `domain`/`conferenceId` is refused as `jitsi_wrapper_unsupported`
+  and tells the user to ask for a direct meeting link or add one. Unrecognised
+  or authentication-required wrappers are not adapted. A widget whose stored
+  URL is a real meeting address is opened unchanged.
 * **No postMessage API**, so no widget can read the timeline, send on the
   user's behalf, stay on screen, request capabilities, or use OpenID. That is
   the trade named at the top of this document.
