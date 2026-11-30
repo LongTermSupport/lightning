@@ -1873,6 +1873,7 @@ mod tests {
 
     #[test]
     fn a_stale_settlement_cannot_remove_a_newer_attempt() {
+        use RecoveryReconciliation::NoChange;
         let store = test_store("stale-settle");
         let first =
             SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
@@ -1901,6 +1902,7 @@ mod tests {
 
     #[test]
     fn a_settlement_revalidates_the_running_attempt_and_lifecycle() {
+        use RecoveryReconciliation::NoChange;
         let store = test_store("settle-guard");
         let running =
             SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
