@@ -1111,12 +1111,14 @@ private:
         QString category;
         QString text;
         bool video = false;
+        quint64 permissionRevision = 0;
     };
     static constexpr int kCallResultRoomCap = 64;
     void recordCallResult(quint64 accountGeneration, quint64 callGeneration,
                           const QString &roomId,
                           CallController::EndReason reason, bool wasActive,
                           const QString &category, bool video);
+    bool dispatchLegacyCall(const QString &roomId, bool withVideo);
     QString callResultText(CallController::EndReason reason,
                            const QString &category, bool wasActive) const;
     static QString finiteCallCategory(const QString &category);
@@ -1445,6 +1447,7 @@ private:
     QList<QString> m_callResultOrder;
     quint64 m_callResultRevision = 0;
     quint64 m_callResultAccountGeneration = 0;
+    quint64 m_permissionRevision = 0;
     QString m_pendingSendCategory;
     QString m_pendingSendRoom;
     QString m_mediaFailureRoom;

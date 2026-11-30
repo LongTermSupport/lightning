@@ -6297,6 +6297,23 @@ Item {
         QVERIFY2(!callResultFor(app, other, &called)
                       .value(QStringLiteral("text")).toString().isEmpty(),
                  "a new attempt in one room cleared another room's result");
+        client.finishLastSend(false, QStringLiteral("network"));
+
+        // A refused overlapping request must send nothing and leave the
+        // target room's existing video result untouched.
+        QVERIFY(app.startCall(dm, true));
+        client.finishLastSend(false, QStringLiteral("network"));
+        QCOMPARE(callResultFor(app, dm, &called)
+                     .value(QStringLiteral("video")).toBool(),
+                 true);
+        QVERIFY(app.calls()->placeCallWithOffer(dm, QStringLiteral("v=0 sdp")));
+        const int invitesBeforeOverlap = client.invites;
+        QVERIFY(!app.startCall(dm, true));
+        QCOMPARE(client.invites, invitesBeforeOverlap);
+        const QVariantMap preserved = callResultFor(app, dm, &called);
+        QVERIFY2(!preserved.value(QStringLiteral("text")).toString().isEmpty(),
+                 "a refused overlapping request cleared that room's result");
+        QCOMPARE(preserved.value(QStringLiteral("video")).toBool(), true);
         app.calls()->hangup();
         app.settings()->setCallFormat(QStringLiteral("auto"));
     }
@@ -6363,6 +6380,8 @@ Item {
         app.settings()->setCallFormat(QStringLiteral("legacy"));
 
         const QString dm = QStringLiteral("!dm-bob:mock.local");
+        app.openRoom(dm);
+        settle();
         QVERIFY(app.startCall(dm, false));
         client.finishLastSend(false, QStringLiteral("network"));
         QCOMPARE(client.invites, 1);
@@ -6397,6 +6416,34 @@ Item {
         QVERIFY(invokeBool(app, "redialCall", dm, &redialed));
         QVERIFY(redialed);
         QCOMPARE(client.invites, 2);
+        app.calls()->hangup();
+
+        // A forbidden send produces its notice but never invites a retry
+        // until the room's permission facts are revalidated.
+        QSignalSpy reported(&app, &AppController::errorReported);
+        QVERIFY(app.startCall(dm, false));
+        client.finishLastSend(false, QStringLiteral("forbidden"));
+        QCOMPARE(client.invites, 3);
+        QCOMPARE(reported.count(), 0);
+        bool called = false;
+        QCOMPARE(callResultFor(app, dm, &called)
+                     .value(QStringLiteral("category")).toString(),
+                 QStringLiteral("forbidden"));
+        QVERIFY(called);
+        QVERIFY(invokeBool(app, "canRedialCall", dm, &allowed));
+        QVERIFY2(!allowed, "redial was offered after a forbidden send");
+        QVERIFY(invokeBool(app, "redialCall", dm, &redialed));
+        QVERIFY2(!redialed, "redial ran after a forbidden send");
+        QCOMPARE(client.invites, 3);
+
+        mock->setOwnPermissionsForTest(
+            dm, {{QStringLiteral("canSendMessages"), true}});
+        settle();
+        QVERIFY(invokeBool(app, "canRedialCall", dm, &allowed));
+        QVERIFY2(allowed, "redial stayed blocked after permission returned");
+        QVERIFY(invokeBool(app, "redialCall", dm, &redialed));
+        QVERIFY(redialed);
+        QCOMPARE(client.invites, 4);
         app.calls()->hangup();
         app.settings()->setCallFormat(QStringLiteral("auto"));
     }
@@ -6476,14 +6523,24 @@ Item {
 
         const QString dm = QStringLiteral("!dm-bob:mock.local");
         const QString other = QStringLiteral("!call-other:example.org");
+        recordSendFailure(app, client, other);
         QVERIFY(app.startCall(dm, true));
-        client.finishLastSend(false, QStringLiteral("network"));
+
+        // The outstanding video attempt must survive a refused overlapping
+        // request, which must also send nothing.
+        const int invitesBeforeOverlap = client.invites;
+        QVERIFY(!app.startCall(dm, false));
+        QCOMPARE(client.invites, invitesBeforeOverlap);
         bool called = false;
+        QVERIFY2(!callResultFor(app, other, &called)
+                      .value(QStringLiteral("text")).toString().isEmpty(),
+                 "the refused request clobbered another room's result");
+
+        client.finishLastSend(false, QStringLiteral("network"));
         const QVariantMap first = callResultFor(app, dm, &called);
         QVERIFY2(called, "AppController has no per-room call result notice");
         QCOMPARE(first.value(QStringLiteral("video")).toBool(), true);
 
-        recordSendFailure(app, client, other);
         const QVariantMap second = callResultFor(app, other, &called);
         QVERIFY(called);
         QCOMPARE(second.value(QStringLiteral("video")).toBool(), false);
@@ -6625,6 +6682,18 @@ Item {
 
         app.calls()->setMediaBackend(&media);
         QTRY_VERIFY_WITH_TIMEOUT(redial->isVisible(), 3000);
+
+        // A refused send hides Redial until the room's permission is
+        // revalidated; the control must re-evaluate on that change.
+        QVERIFY(app.startCall(dm, false));
+        client.finishLastSend(false, QStringLiteral("forbidden"));
+        QTRY_VERIFY_WITH_TIMEOUT(notice()->isVisible(), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!redial->isVisible(), 3000);
+        auto *mock = app.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        mock->setOwnPermissionsForTest(
+            dm, {{QStringLiteral("canSendMessages"), true}});
+        QTRY_VERIFY_WITH_TIMEOUT(redial->isVisible(), 3000);
         app.settings()->setCallFormat(QStringLiteral("auto"));
     }
 
@@ -6641,6 +6710,11 @@ Item {
                  "the notice does not read the room's call result");
         QVERIFY2(pane.contains(QStringLiteral("app.callResultRevision")),
                  "the notice cannot re-evaluate when a result changes");
+        QVERIFY2(pane.contains(QStringLiteral("app.openRoomPermissions")),
+                 "the Redial control does not follow the send permission");
+        QVERIFY2(pane.contains(QStringLiteral("sendKnown"))
+                     && pane.contains(QStringLiteral("canSendMessages")),
+                 "the Redial control cannot re-evaluate on a permission change");
         QVERIFY2(pane.contains(QStringLiteral(
                      "app.dismissCallResultNotice(app.currentRoomId)")),
                  "the notice has no Dismiss action");

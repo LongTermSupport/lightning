@@ -1541,18 +1541,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 }
                 qCInfo(lcApp) << "matrixrtc membership refused; placing the "
                                  "call on the legacy 1:1 lane instead";
-                m_pendingOutboundRoom = roomId;
-                m_pendingOutboundVideo = withVideo;
-                clearCallResult(roomId);
-                const bool ok = m_calls->placeCall(
-                    roomId, legacyCallPeer(roomId), withVideo);
-                qCInfo(lcApp) << "legacy call dispatched ok=" << ok;
-                if (!ok) {
-                    m_pendingOutboundRoom.clear();
-                    m_pendingOutboundVideo = false;
-                } else {
-                    withdrawCallFailure();
-                }
+                dispatchLegacyCall(roomId, withVideo);
             });
     connect(this, &AppController::currentRoomIdChanged, this, [this] {
         m_legacyFallback.roomChanged();
@@ -1995,6 +1984,11 @@ true, ringSeconds, acceptOffered,
     m_notificationTroubleshooter->setClient(m_client.get());
     m_roomUpgrade->setClient(m_client.get());
     m_openRoomPermissions->setClient(m_client.get());
+    connect(m_client.get(), &MatrixClient::roomOwnPermissionsReceived, this,
+            [this](quint64, const QString &roomId, const QVariantMap &) {
+                if (!roomId.isEmpty() && roomId == m_currentRoomId)
+                    ++m_permissionRevision;
+            });
     m_backup->setClient(m_client.get());
     m_accountPrefs->setEmojiCatalog(m_emojiCatalog.get());
     m_accountPrefs->setClient(m_client.get());
@@ -4307,6 +4301,7 @@ void AppController::recordCallResult(quint64 accountGeneration,
     result.category = category;
     result.text = text;
     result.video = video;
+    result.permissionRevision = m_permissionRevision;
     m_callResults.insert(roomId, result);
     m_callResultOrder.append(roomId);
     notifyCallResultChanged();
@@ -4345,7 +4340,26 @@ bool AppController::canRedialCall(const QString &roomId) const
     const QString lane = preferredCallLane(roomId);
     if (lane.isEmpty())
         return false;
-    const bool video = m_callResults.value(roomId).video;
+    const CallResult result = m_callResults.value(roomId);
+    if (lane == QLatin1String("legacy") && m_openRoomPermissions
+        && m_openRoomPermissions->roomId() == roomId
+        && m_openRoomPermissions->sendKnown()
+        && !m_openRoomPermissions->canSendMessages()) {
+        return false;
+    }
+    if (lane == QLatin1String("legacy")
+        && result.reason == CallController::EndReason::SendFailed
+        && result.category == QLatin1String("forbidden")) {
+        // A refused send must not invite another attempt before revalidation.
+        if (!m_openRoomPermissions
+            || m_openRoomPermissions->roomId() != roomId
+            || m_permissionRevision <= result.permissionRevision
+            || !m_openRoomPermissions->sendKnown()
+            || !m_openRoomPermissions->canSendMessages()) {
+            return false;
+        }
+    }
+    const bool video = result.video;
     if (video && lane == QLatin1String("legacy")
         && !m_calls->videoSupported()) {
         return false;
@@ -4359,6 +4373,37 @@ bool AppController::redialCall(const QString &roomId)
         return false;
     const bool video = m_callResults.value(roomId).video;
     return startCall(roomId, video);
+}
+
+bool AppController::dispatchLegacyCall(const QString &roomId, bool withVideo)
+{
+    // placeCall can fail terminally before it returns, so settle these first.
+    const bool hadResult = m_callResults.contains(roomId);
+    const CallResult previousResult =
+        hadResult ? m_callResults.value(roomId) : CallResult{};
+    const QString previousRoom = m_pendingOutboundRoom;
+    const bool previousVideo = m_pendingOutboundVideo;
+
+    m_pendingOutboundRoom = roomId;
+    m_pendingOutboundVideo = withVideo;
+    clearCallResult(roomId);
+    const bool ok =
+        m_calls->placeCall(roomId, legacyCallPeer(roomId), withVideo);
+    qCInfo(lcApp) << "legacy call dispatched ok=" << ok;
+    if (ok) {
+        withdrawCallFailure();
+        return true;
+    }
+    if (m_pendingOutboundRoom == roomId) {
+        m_pendingOutboundRoom = previousRoom;
+        m_pendingOutboundVideo = previousVideo;
+    }
+    if (hadResult && !m_callResults.contains(roomId)) {
+        m_callResults.insert(roomId, previousResult);
+        m_callResultOrder.append(roomId);
+        notifyCallResultChanged();
+    }
+    return false;
 }
 
 bool AppController::canStartCall(const QString &roomId) const
@@ -4410,19 +4455,7 @@ bool AppController::startCall(const QString &roomId, bool withVideo)
         // The backend may report a terminal failure from inside placeCall's
         // createOffer(); the attempt's identity and the old result must be
         // settled before that can happen.
-        m_pendingOutboundRoom = roomId;
-        m_pendingOutboundVideo = withVideo;
-        clearCallResult(roomId);
-        const bool ok =
-            m_calls->placeCall(roomId, legacyCallPeer(roomId), withVideo);
-        qCInfo(lcApp) << "legacy call dispatched ok=" << ok;
-        if (!ok) {
-            m_pendingOutboundRoom.clear();
-            m_pendingOutboundVideo = false;
-        } else {
-            withdrawCallFailure();
-        }
-        return ok;
+        return dispatchLegacyCall(roomId, withVideo);
     }
 
     if (m_rtc) {
