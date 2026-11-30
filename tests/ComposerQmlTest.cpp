@@ -954,7 +954,7 @@ private slots:
                              .value<QQuickTextDocument *>();
         QVERIFY(document);
         QVERIFY(document->textDocument());
-        document->textDocument()->setPlainText(composer->text()
+        document->textDocument()->setPlainText(composer->text().trimmed()
                                                + QStringLiteral(" edited"));
         QTRY_VERIFY(composer->text().contains(QStringLiteral("me waves edited")));
         const QString room = QStringLiteral("!general:mock.local");
