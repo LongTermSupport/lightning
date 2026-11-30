@@ -1379,18 +1379,33 @@ private Q_SLOTS:
             QTest::mouseRelease(&window, Qt::LeftButton, {},
                                 QPoint(at.x(), at.y() + dy));
         };
+        const auto handleSceneY = [&] {
+            return handle->mapToScene(
+                QPointF(handle->width() / 2, handle->height() / 2)).y();
+        };
 
-        dragBy(-120);
+        const qreal startHandleY = handleSceneY();
+        dragBy(120);
         QTRY_VERIFY2(scroll->height() > startCap + 60,
-                     qPrintable(QStringLiteral("the drag grew the body from %1 to %2 px")
+                     qPrintable(QStringLiteral("the downward drag grew the body "
+                                               "from %1 to %2 px")
                                     .arg(startCap).arg(scroll->height())));
+        QTRY_VERIFY2(handleSceneY() > startHandleY + 60,
+                     qPrintable(QStringLiteral("the handle moved from %1 to %2 px")
+                                    .arg(startHandleY).arg(handleSceneY())));
+        QVERIFY2(qAbs((handleSceneY() - startHandleY)
+                      - (scroll->height() - startCap)) <= 2,
+                 qPrintable(QStringLiteral("the body grew %1 px but the handle "
+                                           "moved %2 px")
+                                .arg(scroll->height() - startCap)
+                                .arg(handleSceneY() - startHandleY)));
         QVERIFY2(shareFollowsDrawn(),
                  qPrintable(QStringLiteral("stored share %1, drawn share %2")
                                 .arg(storedShare()).arg(drawnShare())));
 
         // Past the reply bound the stored share must stay the drawn share, not
         // a larger number the layout silently clamps.
-        dragBy(-320);
+        dragBy(320);
         QTRY_VERIFY2(qAbs(scroll->height() - replyBound) <= 1.5,
                      qPrintable(QStringLiteral("the body stopped at %1 px, not the "
                                                "%2 px reply bound")
@@ -1403,13 +1418,23 @@ private Q_SLOTS:
                                            "drawn %2")
                                 .arg(storedShare()).arg(drawnShare())));
 
-        // Dragging down from the ceiling follows the pointer immediately.
+        // Dragging up from the ceiling follows the pointer and shrinks the root.
         const qreal atCeiling = scroll->height();
-        dragBy(60);
+        const qreal ceilingHandleY = handleSceneY();
+        dragBy(-60);
         QTRY_VERIFY2(qAbs((atCeiling - scroll->height()) - 60) <= 14,
-                     qPrintable(QStringLiteral("a 60 px drag down moved the body %1 px")
+                     qPrintable(QStringLiteral("a 60 px drag up moved the body %1 px")
                                     .arg(atCeiling - scroll->height())));
-        const qreal afterDown = scroll->height();
+        QTRY_VERIFY2(ceilingHandleY - handleSceneY() > 30,
+                     qPrintable(QStringLiteral("the handle moved from %1 to %2 px")
+                                    .arg(ceilingHandleY).arg(handleSceneY())));
+        QVERIFY2(qAbs((ceilingHandleY - handleSceneY())
+                      - (atCeiling - scroll->height())) <= 2,
+                 qPrintable(QStringLiteral("the body shrank %1 px but the handle "
+                                           "moved %2 px")
+                                .arg(atCeiling - scroll->height())
+                                .arg(ceilingHandleY - handleSceneY())));
+        const qreal afterUp = scroll->height();
         QVERIFY2(shareFollowsDrawn(),
                  qPrintable(QStringLiteral("stored share %1, drawn share %2")
                                 .arg(storedShare()).arg(drawnShare())));
@@ -1431,7 +1456,7 @@ private Q_SLOTS:
             QStringLiteral("threadRootBodyScroll"));
         QVERIFY(scroll2);
         QTRY_VERIFY(scroll2->isVisible());
-        QTRY_COMPARE(qRound(scroll2->height()), qRound(afterDown));
+        QTRY_COMPARE(qRound(scroll2->height()), qRound(afterUp));
     }
 
     void theThreadRootHeightRespondsToKeysAndDoubleClickReset()
@@ -1508,11 +1533,16 @@ private Q_SLOTS:
         const auto shareFollowsDrawn = [&] {
             return qAbs(storedShare() - drawnShare()) <= 1;
         };
+        const auto handleSceneY = [&] {
+            return handle->mapToScene(
+                QPointF(handle->width() / 2, handle->height() / 2)).y();
+        };
 
         handle->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(&window, Qt::Key_End);
         QTRY_COMPARE(scroll->height(), root->property("rootBodyMaxHeight").toReal());
         const qreal atEnd = scroll->height();
+        const qreal endHandleY = handleSceneY();
         QVERIFY2(atEnd > startCap,
                  qPrintable(QStringLiteral("Key_End left the body at %1 px, not over "
                                            "the %2 px default")
@@ -1521,19 +1551,37 @@ private Q_SLOTS:
                  qPrintable(QStringLiteral("stored share %1, drawn share %2")
                                 .arg(storedShare()).arg(drawnShare())));
 
-        // From the ceiling the next step down must move the visible height.
-        QTest::keyClick(&window, Qt::Key_Down);
+        // Up moves the separator up and shrinks the root.
+        QTest::keyClick(&window, Qt::Key_Up);
         QTRY_VERIFY2(qAbs((atEnd - scroll->height()) - step) <= 2,
-                     qPrintable(QStringLiteral("one step moved %1 px, not %2")
+                     qPrintable(QStringLiteral("one Up step moved %1 px, not %2")
                                     .arg(atEnd - scroll->height()).arg(step)));
-        const qreal afterDown = scroll->height();
+        QTRY_VERIFY2(endHandleY - handleSceneY() > step - 2,
+                     qPrintable(QStringLiteral("Up moved the separator from %1 to "
+                                               "%2 px")
+                                    .arg(endHandleY).arg(handleSceneY())));
+        const qreal afterUp = scroll->height();
+        const qreal upHandleY = handleSceneY();
+        QVERIFY2(shareFollowsDrawn(),
+                 qPrintable(QStringLiteral("stored share %1, drawn share %2")
+                                .arg(storedShare()).arg(drawnShare())));
+
+        // Down moves it back down and grows the root.
+        QTest::keyClick(&window, Qt::Key_Down);
+        QTRY_VERIFY2(qAbs((scroll->height() - afterUp) - step) <= 2,
+                     qPrintable(QStringLiteral("one Down step moved %1 px, not %2")
+                                    .arg(scroll->height() - afterUp).arg(step)));
+        QTRY_VERIFY2(handleSceneY() - upHandleY > step - 2,
+                     qPrintable(QStringLiteral("Down moved the separator from %1 to "
+                                               "%2 px")
+                                    .arg(upHandleY).arg(handleSceneY())));
         QVERIFY2(shareFollowsDrawn(),
                  qPrintable(QStringLiteral("stored share %1, drawn share %2")
                                 .arg(storedShare()).arg(drawnShare())));
 
         QTest::keyClick(&window, Qt::Key_Home);
         QTRY_COMPARE(qRound(scroll->height()), qRound(qMin(120 * scale, replyBound)));
-        QVERIFY2(scroll->height() < afterDown,
+        QVERIFY2(scroll->height() < afterUp,
                  "Key_Home did not shrink the root body to its floor");
         QVERIFY2(shareFollowsDrawn(),
                  qPrintable(QStringLiteral("stored share %1, drawn share %2")
@@ -1614,9 +1662,9 @@ private Q_SLOTS:
                                     .arg(scroll->height())));
 
         handle->forceActiveFocus(Qt::TabFocusReason);
-        QTest::keyClick(&window, Qt::Key_Up);
+        QTest::keyClick(&window, Qt::Key_Down);
         QTRY_VERIFY2(storedShare() >= 600,
-                     qPrintable(QStringLiteral("Key_Up on a short root stored %1")
+                     qPrintable(QStringLiteral("Key_Down on a short root stored %1")
                                     .arg(storedShare())));
         QTest::keyClick(&window, Qt::Key_End);
         QTRY_VERIFY2(storedShare() >= 600,
@@ -1725,9 +1773,9 @@ private Q_SLOTS:
                                                "%2 px reply bound")
                                     .arg(scroll->height()).arg(replyBound)));
 
-        // Key_Up at the reply bound cannot show growth, so the 800 share stays.
+        // Key_Down at the reply bound cannot show growth, so the 800 share stays.
         handle->forceActiveFocus(Qt::TabFocusReason);
-        QTest::keyClick(&window, Qt::Key_Up);
+        QTest::keyClick(&window, Qt::Key_Down);
         QTRY_COMPARE(controller.settings()->property("threadRootBodyHeight").toInt(),
                      800);
         QVERIFY2(qAbs(scroll->height() - replyBound) <= 1.5,

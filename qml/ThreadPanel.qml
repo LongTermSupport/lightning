@@ -1191,7 +1191,7 @@ Rectangle {
                 onTranslationChanged: {
                     if (!active || pressHeight < 0)
                         return
-                    panel.applyRootBodyHeight(pressHeight - activeTranslation.y)
+                    panel.applyRootBodyHeight(pressHeight + activeTranslation.y)
                 }
             }
             TapHandler {
@@ -1203,9 +1203,9 @@ Rectangle {
             Keys.onPressed: (event) => {
                 var step = AppTheme.scaled(24)
                 if (event.key === Qt.Key_Up) {
-                    panel.applyRootBodyHeight(panel.rootBodyDrawnHeight + step)
-                } else if (event.key === Qt.Key_Down) {
                     panel.applyRootBodyHeight(panel.rootBodyDrawnHeight - step)
+                } else if (event.key === Qt.Key_Down) {
+                    panel.applyRootBodyHeight(panel.rootBodyDrawnHeight + step)
                 } else if (event.key === Qt.Key_Home) {
                     panel.applyRootBodyHeight(panel.rootBodyHeightFloor)
                 } else if (event.key === Qt.Key_End) {
