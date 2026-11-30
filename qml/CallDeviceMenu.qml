@@ -44,12 +44,16 @@ AppMenu {
     }
 
     function selectDevice(id) {
-        if (root.kind === "speaker")
-            app.callDevices.selectSpeaker(id)
-        else if (root.kind === "camera")
-            app.callDevices.selectCamera(id)
-        else
-            app.callDevices.selectMicrophone(id)
+        // The selection rebuilds this menu's rows; doing it inside the item's
+        // triggered signal destroys the item before the menu can dismiss.
+        Qt.callLater(function() {
+            if (root.kind === "speaker")
+                app.callDevices.selectSpeaker(id)
+            else if (root.kind === "camera")
+                app.callDevices.selectCamera(id)
+            else
+                app.callDevices.selectMicrophone(id)
+        })
     }
 
     MenuSectionLabel {

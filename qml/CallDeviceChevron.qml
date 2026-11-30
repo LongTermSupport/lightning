@@ -80,8 +80,10 @@ AbstractButton {
             if (!root.menuHadFocus)
                 return
             root.menuHadFocus = false
-            if (root.visible)
-                root.forceActiveFocus(Qt.PopupFocusReason)
+            Qt.callLater(function() {
+                if (root.visible)
+                    root.forceActiveFocus(Qt.PopupFocusReason)
+            })
         }
     }
 }
