@@ -1,8 +1,10 @@
 
 #include "matrix/MatrixClient.h"
+#include "matrix/RustTimelineIngest.h"
 #include "models/TimelineModel.h"
 #include "profile/UserProfileResolver.h"
 
+#include <QJsonObject>
 #include <QRegularExpression>
 #include <QScopeGuard>
 #include <QTranslator>
@@ -239,6 +241,7 @@ private Q_SLOTS:
     void sharedPlaybackRefusesRedactedUndecryptableAndUnresolvedSources();
     void sharedPlaybackHonoursSpoilerReveal();
     void sharedPlaybackRevisionTracksSourceEditsAndRedaction();
+    void sharedPlaybackRevisionsFollowEffectiveReplacementId();
     void sharedPlaybackRejectsALateProbeAfterReplacement();
     void sharedPlaybackRefusesUntrustedMediaKeys();
     void sharedPlaybackKeepsImageKeyAndVoiceRunBehavior();
@@ -875,6 +878,76 @@ void TimelineModelDiffTest::sharedPlaybackRevisionTracksSourceEditsAndRedaction(
     QCOMPARE(redactedMap.value(QStringLiteral("reason")).toString(),
              QStringLiteral("redacted"));
     QVERIFY(!redactedMap.contains(QStringLiteral("revision")));
+}
+
+void TimelineModelDiffTest::sharedPlaybackRevisionsFollowEffectiveReplacementId()
+{
+    QJsonObject row;
+    row.insert(QStringLiteral("item_id"), QStringLiteral("uid-$media"));
+    row.insert(QStringLiteral("kind"), QStringLiteral("event"));
+    row.insert(QStringLiteral("event_id"), QStringLiteral("$media"));
+    row.insert(QStringLiteral("sender"), QStringLiteral("@alice:example.org"));
+    row.insert(QStringLiteral("msgtype"), QStringLiteral("audio"));
+    row.insert(QStringLiteral("body"), QStringLiteral("same caption"));
+    row.insert(QStringLiteral("timestamp_ms"), 1700000000000.0);
+    row.insert(QStringLiteral("edited"), true);
+    row.insert(QStringLiteral("media_filename"), QStringLiteral("track.ogg"));
+    row.insert(QStringLiteral("media_mimetype"), QStringLiteral("audio/ogg"));
+    row.insert(QStringLiteral("media_key"), QStringLiteral("$media"));
+    row.insert(QStringLiteral("media_source_available"), true);
+    row.insert(QStringLiteral("media_duration_ms"), 0.0);
+    row.insert(QStringLiteral("replacement_event_id"), QStringLiteral("$edit1"));
+    const TimelineEvent first =
+        matrix::rust_timeline::eventFromItemJson(row, kRoom);
+    QCOMPARE(first.replacementEventId, QStringLiteral("$edit1"));
+    QCOMPARE(first.mediaKey, QStringLiteral("$media"));
+
+    row.insert(QStringLiteral("replacement_event_id"), QStringLiteral("$edit2"));
+    const TimelineEvent second =
+        matrix::rust_timeline::eventFromItemJson(row, kRoom);
+    QCOMPARE(second.replacementEventId, QStringLiteral("$edit2"));
+    QCOMPARE(second.mediaKey, first.mediaKey);
+    QCOMPARE(second.mediaFilename, first.mediaFilename);
+    QCOMPARE(second.mediaMimetype, first.mediaMimetype);
+    QCOMPARE(second.body, first.body);
+
+    m_client->mirror = { first };
+    Q_EMIT m_client->timelineReset(kRoom);
+    QCOMPARE(m_model->rowCount(), 1);
+    const QVariantMap firstSource =
+        resolveSharedSource(m_model, QStringLiteral("$media"));
+    QCOMPARE(firstSource.value(QStringLiteral("reason")).toString(),
+             QStringLiteral("seekability_pending"));
+    const QString firstRevision =
+        firstSource.value(QStringLiteral("revision")).toString();
+    const QString firstOperation =
+        firstSource.value(QStringLiteral("operationId")).toString();
+    QCOMPARE(firstRevision.size(), 64);
+    QCOMPARE(firstOperation.size(), 64);
+
+    Q_EMIT m_client->eventReplaced(kRoom, QStringLiteral("$media"), second);
+    const QVariantMap secondSource =
+        resolveSharedSource(m_model, QStringLiteral("$media"));
+    QCOMPARE(secondSource.value(QStringLiteral("reason")).toString(),
+             QStringLiteral("seekability_pending"));
+    const QString secondRevision =
+        secondSource.value(QStringLiteral("revision")).toString();
+    const QString secondOperation =
+        secondSource.value(QStringLiteral("operationId")).toString();
+    QVERIFY(secondRevision != firstRevision);
+    QVERIFY(secondOperation != firstOperation);
+    QVERIFY(!recordSeekability(m_model, QStringLiteral("$media"),
+                              firstOperation, true));
+    QCOMPARE(resolveSharedSource(m_model, QStringLiteral("$media"))
+                 .value(QStringLiteral("eligible"))
+                 .toBool(),
+             false);
+    QVERIFY(recordSeekability(m_model, QStringLiteral("$media"),
+                              secondOperation, true));
+    QCOMPARE(resolveSharedSource(m_model, QStringLiteral("$media"))
+                 .value(QStringLiteral("eligible"))
+                 .toBool(),
+             true);
 }
 
 void TimelineModelDiffTest::sharedPlaybackRejectsALateProbeAfterReplacement()
