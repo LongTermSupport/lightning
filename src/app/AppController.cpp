@@ -4523,6 +4523,16 @@ QObject *AppController::ai()
                         if (m_ai)
                             m_ai->invalidateSource(roomId, oldEventId, false);
                     });
+            connect(m_client.get(), &MatrixClient::eventChangedAt, m_ai.get(),
+                    [this](const QString &timelineId, int, const TimelineEvent &event) {
+                        if (!event.edited
+                            || MatrixClient::isContextTimelineId(timelineId))
+                            return;
+                        if (m_ai)
+                            m_ai->invalidateSource(
+                                MatrixClient::threadTimelineRoomId(timelineId),
+                                event.eventId, false);
+                    });
         }
         if (m_roomInfo) {
             connect(m_roomInfo.get(), &RoomInfoController::roomLeft, m_ai.get(),
