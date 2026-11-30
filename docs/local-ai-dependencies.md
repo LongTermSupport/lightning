@@ -16,6 +16,10 @@ Verification vocabulary used below:
   installed bytes.
 - **missing** — named gap; not a pass.
 
+Digest form: commit IDs are 40 lowercase hex; SHA-256 values are exactly 64
+lowercase hex; `nix src` values are `sha256-` SRI strings that decode to 32
+bytes. A malformed value is not repaired in place; it is a missing record.
+
 ## 1. Decision
 
 | Capability | Helper (separate process) | Engine source | Exact revision | Licence | x86-64 CPU floor | Link |
@@ -480,10 +484,17 @@ The `en-de` entry was downloaded and checked as the worked example:
 |---|---:|---|---:|---|
 | `lex.50.50.ende.s2t.bin.gz` | 2314750 | `0370d79cda6fed5dfa8f9b2a0009459bd2766893825bb5b8b5114169d18da6c4` | 4347672 | `7ed39f1cffbd68a27ddf05bbfe068de2060f1d7e69f1a20e27ae923551dd7393` |
 | `vocab.ende.spm.gz` | 413879 | `3b2ddbfac73f994f151a8994447d6b3d41ab0d3435da56f79c233f34d03e45c2` | 810073 | `69f730becafa48e3bb2c244eab66456877c08959a02f2bd5519b5a3088b62f9c` |
-| `model.ende.intgemm.alphas.bin.gz` | 22992073 | `e3a74458faba3ab2752ed8355c5e3979f13395279fc8fc1bd3f54a3c2316e4975` | 31561787 | `8df29d9494d19f47fd5d97c6a73474c6f657e9f81c1a607c431d02befdf3810f` |
+| `model.ende.intgemm.alphas.bin.gz` | 22992073 | `e3a74458faba3ab2752ed8355c5e3979f13395279c8fc1bd3f54a3c2316e4975` | 31561787 | `8df29d9494d19f47fd5d97c6a73474c6f657e9f81c1a607c431d02befdf3810f` |
 
-The unpacked model hash equals the registry `uncompressedHash`; the other
-unpacked values are local checks. URL form:
+Exact model object: registry key `models.en-de[0].files.model`, path
+`models/en-de/retrain_hr_fix_names_SCgGhxUPQ2WAECHLRtzrMg/exported/model.ende.intgemm.alphas.bin.gz`,
+registry `uncompressedSize` 31561787, registry `uncompressedHash`
+`8df29d9494d19f47fd5d97c6a73474c6f657e9f81c1a607c431d02befdf3810f`. The measured
+compressed object is 22992073 bytes and hashes to
+`e3a74458faba3ab2752ed8355c5e3979f13395279c8fc1bd3f54a3c2316e4975`; that value was
+recomputed from the exact object, not inferred from the filename, registry path
+or a truncated/edited digest. The unpacked model hash equals the registry
+`uncompressedHash`; the other unpacked values are local checks. URL form:
 `<baseUrl>/models/en-de/retrain_hr_fix_names_SCgGhxUPQ2WAECHLRtzrMg/exported/<file>`
 with `baseUrl` from the registry snapshot.
 
