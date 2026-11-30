@@ -50,8 +50,8 @@ specification.
 - Exported declarations: **331** (307 string/buffer-returning `char*`/`unsigned char*`, 24 handle/status/void/number returns).
 - Kinds: accepted 151, send 67, auth 35, sub 32, sync 26, control 11, job 9.
 - Asynchronous rows without a usable correlation key: **51** (recorded per row above).
-- Ignored-return call sites in `src/matrix/RustSdkMatrixClient.cpp`: **66**
-  (44 legacy-contract, 22 fire-and-forget).
+- Ignored-return call sites in `src/matrix/RustSdkMatrixClient.cpp`: **65**
+  (44 legacy-contract, 21 fire-and-forget).
 - Every row names `ffi-wrapper-contract` as its structural test; runtime behaviour belongs to
   the dependent cards.
 
@@ -412,7 +412,6 @@ src/matrix/RustSdkMatrixClient.cpp	mx_rust_timeline_set_threads_in_live	applyPer
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_set_unthreaded_receipts	applyPerHandleSettings	fire-and-forget	none (no poll event; synchronous path)
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_search_index_all_hold	applyPerHandleSettings	fire-and-forget	none (no poll event; synchronous path)
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_calls_set_media_capable	applyPerHandleSettings	fire-and-forget	none (no poll event; synchronous path)
-src/matrix/RustSdkMatrixClient.cpp	mx_rust_bg_promote	adoptLiveSession	fire-and-forget	none (no poll event; synchronous path)
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_oauth_abort	startOAuthAttempt	fire-and-forget	none (no poll event; synchronous path)
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_oauth_abort	startOAuthAttempt	fire-and-forget	none (no poll event; synchronous path)
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_oauth_abort	cancelOAuthLogin	fire-and-forget	none (no poll event; synchronous path)
