@@ -361,6 +361,7 @@ void AiRuntimeClient::startLoadWatchdog(quint64 requestId, int generation)
         m_requests.erase(current);
         m_loadModels.remove(requestId);
         m_loadedModel.clear();
+        m_shuttingDown = true;
         emit loadFinished(requestId, false, QStringLiteral("timeout"));
         m_process.kill();
     });
