@@ -14977,26 +14977,6 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <source>No votes yet</source>
         <translation>Aún no hay votos</translation>
     </message>
-    <message>
-        <location filename="../qml/MessageDelegate.qml" line="1"/>
-        <source>Recording your vote…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../qml/MessageDelegate.qml" line="1"/>
-        <source>Your vote was recorded.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../qml/MessageDelegate.qml" line="1"/>
-        <source>Your vote may not have been sent.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../qml/MessageDelegate.qml" line="1"/>
-        <source>Retry sending your vote</source>
-        <translation type="unfinished"></translation>
-    </message>
 </context>
 <context>
     <name>MessageSearchDialog</name>
