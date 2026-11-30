@@ -853,8 +853,11 @@ private slots:
         QQuickItem *rich = item("composerRichInput");
         QVERIFY(rich);
         QTRY_VERIFY(item("composerBar")->property("richMode").toBool());
-        QVERIFY(QMetaObject::invokeMethod(rich, "insert", Q_ARG(int, 0),
-                                          Q_ARG(QString, QStringLiteral("   "))));
+        auto *document = rich->property("textDocument")
+                             .value<QQuickTextDocument *>();
+        QVERIFY(document);
+        QVERIFY(document->textDocument());
+        document->textDocument()->setPlainText(QStringLiteral("   "));
         QTRY_VERIFY(rich->property("length").toInt() >= 3);
 
         QObject *picker = m_root->findChild<QObject *>(
