@@ -104,6 +104,7 @@ public:
         QVariantMap snapshot;
         snapshot.insert(QStringLiteral("ok"), !failMemberSnapshots);
         snapshot.insert(QStringLiteral("partial"), forcePartialSnapshot);
+        snapshot.insert(QStringLiteral("current"), !staleMemberSnapshots);
         snapshot.insert(QStringLiteral("truncated"), false);
         snapshot.insert(QStringLiteral("joined_count"),
                         forcedJoinedCount >= 0 ? forcedJoinedCount
@@ -128,6 +129,7 @@ public:
     bool deferMemberReplies = false;
     bool forcePartialSnapshot = false;
     bool failMemberSnapshots = false;
+    bool staleMemberSnapshots = false;
     int forcedJoinedCount = -1;
     QList<QPair<quint64, QPair<QString, QVariantMap>>> deferredMembers;
 
@@ -2818,7 +2820,7 @@ private Q_SLOTS:
     void legacyInviteRingsOnlyForExactlyTwoJoinedMembers()
     {
         const QList<QPair<int, int>> cases = {
-            {0, 1}, {1, 0}, {2, 1}, {3, 0}};
+            {0, 1}, {1, 0}, {2, 0}, {3, 0}};
         for (const auto &c : cases) {
             const int joined = c.first;
             const int requests = c.second;
@@ -3053,7 +3055,6 @@ private Q_SLOTS:
         calls.setOwnUserId(QStringLiteral("@me:x"));
         RoomInfo room;
         room.id = QStringLiteral("!pending-hangup:x");
-        room.joinedMemberCount = 2;
         MemberInfo self;
         self.userId = QStringLiteral("@me:x");
         room.members.insert(self.userId, self);
@@ -3094,7 +3095,6 @@ private Q_SLOTS:
         calls.setOwnUserId(QStringLiteral("@me:x"));
         RoomInfo room;
         room.id = QStringLiteral("!pending-invites:x");
-        room.joinedMemberCount = 2;
         MemberInfo self;
         self.userId = QStringLiteral("@me:x");
         room.members.insert(self.userId, self);
@@ -3192,6 +3192,120 @@ private Q_SLOTS:
         }
     }
 
+    void aFailedRefreshCannotAnswerFromTheCachedPair()
+    {
+        RecordingCallClient client;
+        client.simulatedUserId = QStringLiteral("@me:x");
+        FakeMediaBackend media;
+        CallController calls;
+        calls.setClient(&client);
+        calls.setMediaBackend(&media);
+        calls.setOwnUserId(QStringLiteral("@me:x"));
+        RoomInfo room;
+        room.id = QStringLiteral("!answer-failed:x");
+        room.joinedMemberCount = 2;
+        MemberInfo self;
+        self.userId = QStringLiteral("@me:x");
+        room.members.insert(self.userId, self);
+        MemberInfo peer;
+        peer.userId = QStringLiteral("@peer:x");
+        peer.displayName = QStringLiteral("Peer");
+        room.members.insert(peer.userId, peer);
+        client.roomOverrides.insert(room.id, room);
+        CallSignal invite = freshInvite(QStringLiteral("call-failed"),
+                                        room.id);
+        client.storedDescriptions.insert(invite.eventId,
+                                         QStringLiteral("v=0 offer"));
+        client.emitSignal(invite);
+        QCOMPARE(calls.state(), CallController::State::Ringing);
+
+        // The ring-time pair is still cached, but the current refresh fails.
+        client.failMemberSnapshots = true;
+        QVERIFY(!calls.answer());
+        QCOMPARE(calls.lastRefusal(), QStringLiteral("membership_not_two"));
+        QCOMPARE(calls.state(), CallController::State::Ended);
+        QVERIFY(media.answerRequests.isEmpty());
+        QVERIFY(client.sent.isEmpty());
+    }
+
+    void aStaleRosterCannotAnswerFromTheCachedPair()
+    {
+        RecordingCallClient client;
+        client.simulatedUserId = QStringLiteral("@me:x");
+        FakeMediaBackend media;
+        CallController calls;
+        calls.setClient(&client);
+        calls.setMediaBackend(&media);
+        calls.setOwnUserId(QStringLiteral("@me:x"));
+        RoomInfo room;
+        room.id = QStringLiteral("!answer-stale:x");
+        room.joinedMemberCount = 2;
+        MemberInfo self;
+        self.userId = QStringLiteral("@me:x");
+        room.members.insert(self.userId, self);
+        MemberInfo peer;
+        peer.userId = QStringLiteral("@peer:x");
+        peer.displayName = QStringLiteral("Peer");
+        room.members.insert(peer.userId, peer);
+        client.roomOverrides.insert(room.id, room);
+        CallSignal invite = freshInvite(QStringLiteral("call-stale-roster"),
+                                        room.id);
+        client.storedDescriptions.insert(invite.eventId,
+                                         QStringLiteral("v=0 offer"));
+        client.emitSignal(invite);
+        QCOMPARE(calls.state(), CallController::State::Ringing);
+
+        // A complete-looking but deferred store result is not current.
+        client.staleMemberSnapshots = true;
+        QVERIFY(!calls.answer());
+        QCOMPARE(calls.lastRefusal(), QStringLiteral("membership_not_two"));
+        QCOMPARE(calls.state(), CallController::State::Ended);
+        QVERIFY(media.answerRequests.isEmpty());
+        QVERIFY(client.sent.isEmpty());
+    }
+
+    void anAnswerRosterDeliveredAfterExpiryStartsNoMedia()
+    {
+        RecordingCallClient client;
+        client.simulatedUserId = QStringLiteral("@me:x");
+        FakeMediaBackend media;
+        CallController calls;
+        calls.setClient(&client);
+        calls.setMediaBackend(&media);
+        calls.setOwnUserId(QStringLiteral("@me:x"));
+        RoomInfo room;
+        room.id = QStringLiteral("!answer-expiry:x");
+        room.joinedMemberCount = 2;
+        MemberInfo self;
+        self.userId = QStringLiteral("@me:x");
+        room.members.insert(self.userId, self);
+        MemberInfo peer;
+        peer.userId = QStringLiteral("@peer:x");
+        peer.displayName = QStringLiteral("Peer");
+        room.members.insert(peer.userId, peer);
+        client.roomOverrides.insert(room.id, room);
+        CallSignal invite = freshInvite(QStringLiteral("call-answer-expiry"),
+                                        room.id);
+        client.storedDescriptions.insert(invite.eventId,
+                                         QStringLiteral("v=0 offer"));
+        client.emitSignal(invite);
+        QCOMPARE(calls.state(), CallController::State::Ringing);
+
+        client.deferMemberReplies = true;
+        QVERIFY(calls.answer());
+        QCOMPARE(client.memberRequests, 1);
+
+        QVERIFY(QMetaObject::invokeMethod(&calls, "onLifetimeExpired",
+                                          Qt::DirectConnection));
+        QCOMPARE(calls.state(), CallController::State::Ended);
+        QCOMPARE(calls.endReason(), CallController::EndReason::InviteTimeout);
+
+        client.flushRoomMembers();
+        QCOMPARE(calls.state(), CallController::State::Ended);
+        QVERIFY(media.answerRequests.isEmpty());
+        QVERIFY(client.sent.isEmpty());
+    }
+
     void aPendingAnswerDoesNotSurviveAGenerationChange()
     {
         RecordingCallClient client;
@@ -3221,7 +3335,7 @@ private Q_SLOTS:
 
         client.deferMemberReplies = true;
         QVERIFY(calls.answer());
-        QCOMPARE(client.memberRequests, 2);
+        QCOMPARE(client.memberRequests, 1);
 
         calls.setClient(nullptr);
         client.flushRoomMembers();

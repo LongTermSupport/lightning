@@ -1026,12 +1026,19 @@ void CallController::handleInvite(const CallSignal &signal)
             return;
         }
     }
-    // A summary that already counts more or fewer than two joined members is
-    // conclusive; zero means the summary is unknown, so fetch the roster.
+    // A summary that counts more or fewer than two joined members is
+    // conclusive. A known count of two still needs both identities from the
+    // member knowledge; the map size itself is never used.
     const RoomInfo room =
         m_client ? m_client->roomInfo(signal.roomId) : RoomInfo();
     if (room.joinedMemberCount > 0 && room.joinedMemberCount != 2)
         return;
+    if (room.joinedMemberCount == 2 && !ownUser.isEmpty()
+        && room.members.contains(ownUser)
+        && room.members.contains(signal.sender)) {
+        acceptIncomingInvite(signal, remaining);
+        return;
+    }
     requestIncomingMembership(signal, remaining);
 }
 
@@ -1086,9 +1093,12 @@ void CallController::onRoomMembersReceived(quint64 opId, const QString &roomId,
             && !answerCallId.isEmpty()
             && m_session.callId == answerCallId
             && rosterIsExactlyTwo(m_session.senderId);
-        if (!current) {
+        const qint64 remaining =
+            m_session.ringDeadlineMs - QDateTime::currentMSecsSinceEpoch();
+        if (!current || remaining <= 0) {
             m_lastRefusal = QStringLiteral("membership_not_two");
-            endSession(EndReason::SessionLost);
+            endSession(remaining <= 0 ? EndReason::InviteTimeout
+                                      : EndReason::SessionLost);
             return;
         }
         beginAnswer(camera);
@@ -1137,6 +1147,10 @@ CallController::readRoster(const QVariantMap &snapshot,
     if (snapshot.value(QStringLiteral("partial")).toBool()
         || snapshot.value(QStringLiteral("truncated")).toBool())
         return RosterAnswer::Incomplete;
+    // A stale store/deferred result is complete but not current; never let it
+    // stand in for a live membership answer.
+    if (!snapshot.value(QStringLiteral("current")).toBool())
+        return RosterAnswer::Failed;
     MembershipSnapshot parsed;
     const QVariantList rows = snapshot.value(QStringLiteral("members")).toList();
     for (const QVariant &value : rows) {

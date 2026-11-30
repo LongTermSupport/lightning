@@ -25,8 +25,8 @@
 
 namespace {
 constexpr int kSignalTimeoutMs = 3000;
-const QString kRoom = QStringLiteral("!general:mock.local");
-const QString kPeer = QStringLiteral("@peer:mock.local");
+const QString kRoom = QStringLiteral("!dm-bob:mock.local");
+const QString kPeer = QStringLiteral("@bob:mock.local");
 
 CallSignal invite(const QString &callId, const QString &sender = kPeer)
 {
@@ -116,7 +116,14 @@ private:
 
     static MockMatrixClient *mock(AppController &controller)
     {
-        return controller.findChild<MockMatrixClient *>();
+        auto *client = controller.findChild<MockMatrixClient *>();
+        if (client) {
+            MemberInfo self;
+            self.userId = controller.auth()->currentUserId();
+            self.displayName = QStringLiteral("Alice");
+            client->setRoomMemberForTest(kRoom, self);
+        }
+        return client;
     }
 
 private Q_SLOTS:

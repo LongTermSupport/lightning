@@ -26,7 +26,7 @@
 
 namespace {
 constexpr int kSignalTimeoutMs = 3000;
-const QString kRoom = QStringLiteral("!general:mock.local");
+const QString kRoom = QStringLiteral("!dm-bob:mock.local");
 
 struct Log {
     QStringList events;
@@ -59,7 +59,7 @@ private:
 };
 
 CallSignal invite(const QString &callId,
-                  const QString &sender = QStringLiteral("@peer:mock.local"))
+                  const QString &sender = QStringLiteral("@bob:mock.local"))
 {
     CallSignal s;
     s.kind = CallSignal::Kind::Invite;
@@ -77,7 +77,7 @@ CallSignal invite(const QString &callId,
 }
 
 CallSignal hangup(const QString &callId,
-                  const QString &sender = QStringLiteral("@peer:mock.local"))
+                  const QString &sender = QStringLiteral("@bob:mock.local"))
 {
     CallSignal s;
     s.kind = CallSignal::Kind::Hangup;
@@ -158,7 +158,14 @@ private:
 
     static MockMatrixClient *mock(AppController &controller)
     {
-        return controller.findChild<MockMatrixClient *>();
+        auto *client = controller.findChild<MockMatrixClient *>();
+        if (client) {
+            MemberInfo self;
+            self.userId = controller.auth()->currentUserId();
+            self.displayName = QStringLiteral("Alice");
+            client->setRoomMemberForTest(kRoom, self);
+        }
+        return client;
     }
 
     static std::shared_ptr<Log> install(AppController &controller,
@@ -455,8 +462,8 @@ private Q_SLOTS:
             hangup(QStringLiteral("call-1")));
         QCOMPARE(log->loop, QString());
 
-        mock(controller)->emitCallSignalForTest(invite(
-            QStringLiteral("call-2"), QStringLiteral("@carol:mock.local")));
+        mock(controller)->emitCallSignalForTest(
+            invite(QStringLiteral("call-2")));
         QCOMPARE(controller.calls()->state(), CallController::State::Ringing);
         QCOMPARE(log->loop, QStringLiteral("ring"));
         QCOMPARE(controller.callSounds()->ringingCallId(),
