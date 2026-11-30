@@ -27,6 +27,8 @@
 #include <QTemporaryDir>
 
 #include "app/AppController.h"
+#include "matrix/MatrixClient.h"
+#include "matrix/MockMatrixClient.h"
 #include "models/ScheduledSendController.h"
 
 namespace {
@@ -190,6 +192,28 @@ private slots:
         if (m_dialog && m_dialog->property("visible").toBool())
             closeDialog();
         clearPending();
+    }
+
+    void aRepeatNeverPresentsServerMode()
+    {
+        auto *client = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(client);
+        Q_EMIT client->delayedEventsSupportReceived(true, true);
+        QCOMPARE(scheduler()->serverScheduling(), 1);
+
+        QVariantMap m;
+        m.insert(QStringLiteral("roomId"), QStringLiteral("!general:mock.local"));
+        m.insert(QStringLiteral("body"), QStringLiteral("repeat me"));
+        openFor(m);
+        QVERIFY(m_dialog->property("serverMode").toBool());
+        m_dialog->setProperty("repeatChoice", QStringLiteral("daily"));
+        QCoreApplication::processEvents();
+        QVERIFY(!m_dialog->property("serverMode").toBool());
+        auto *mode = item("sendLaterModeLine");
+        QVERIFY(mode);
+        QVERIFY2(mode->property("text").toString().contains(
+                     QStringLiteral("Lightning")),
+                 qPrintable(mode->property("text").toString()));
     }
 
     void theListShowsEveryConversationAndARepeatStaysLocal()

@@ -1599,6 +1599,51 @@ private Q_SLOTS:
         QCOMPARE(occurrence.offsetFromUtc(), offset);
     }
 
+    void aMissedRecurrenceWaitsForReconnectAndSkipsMissedDays()
+    {
+        Harness h;
+        const qint64 missedAt = nowMs() - 3LL * 24 * 60 * 60 * 1000;
+        const QString localZone =
+            QString::fromUtf8(QTimeZone::systemTimeZoneId());
+        h.settings.setScheduledSends({ QVariantMap{
+            { QStringLiteral("id"), QStringLiteral("missed-repeat") },
+            { QStringLiteral("roomId"), kPlain },
+            { QStringLiteral("body"), QStringLiteral("repeating overdue") },
+            { QStringLiteral("sendAtMs"), missedAt },
+            { QStringLiteral("mode"), QStringLiteral("local") },
+            { QStringLiteral("status"), QStringLiteral("pending") },
+            { QStringLiteral("repeat"), QStringLiteral("daily") },
+            { QStringLiteral("timeZone"), localZone },
+            { QStringLiteral("utcOffsetSeconds"),
+              QDateTime::fromMSecsSinceEpoch(missedAt).offsetFromUtc() },
+        } });
+        h.client.state = MatrixClient::Offline;
+        h.client.running = false;
+        Q_EMIT h.client.connectionStateChanged(MatrixClient::Offline);
+        Q_EMIT h.client.homeserverReachable();
+        QTest::qWait(100);
+        QVERIFY(h.client.roomSends.isEmpty());
+        QCOMPARE(h.entry(QStringLiteral("missed-repeat"))
+                     .value(QStringLiteral("status")).toString(),
+                 QStringLiteral("pending"));
+
+        goRunning(h.client);
+        QTRY_COMPARE_WITH_TIMEOUT(h.client.roomSends.size(), 1, 3000);
+        QCOMPARE(h.client.roomSends.first().body,
+                 QStringLiteral("repeating overdue"));
+        h.answerRoomSend(true);
+        const QVariantMap e = h.entry(QStringLiteral("missed-repeat"));
+        QCOMPARE(e.value(QStringLiteral("status")).toString(),
+                 QStringLiteral("pending"));
+        const qint64 next = e.value(QStringLiteral("sendAtMs")).toLongLong();
+        QVERIFY(next > nowMs());
+        QCOMPARE(QDateTime::fromMSecsSinceEpoch(next).time(),
+                 QDateTime::fromMSecsSinceEpoch(missedAt).time());
+        QCOMPARE(h.settings.scheduledSends().first().toMap()
+                     .value(QStringLiteral("sendAtMs")).toLongLong(),
+                 next);
+    }
+
     void aRepeatingEntryCarriesItsZoneThroughAcceptance()
     {
         Harness h;

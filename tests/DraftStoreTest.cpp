@@ -66,6 +66,12 @@ public:
 
     bool plainEncrypted = false;
 
+    void setPlainEncrypted(bool on)
+    {
+        plainEncrypted = on;
+        Q_EMIT roomsChanged();
+    }
+
     QList<RoomInfo> rooms() const override
     {
         QList<RoomInfo> all = MockMatrixClient::rooms();
@@ -421,6 +427,50 @@ private Q_SLOTS:
         QVERIFY(!settingsContainText(settings, QStringLiteral("plain current")));
         QVERIFY(!settingsContainText(settings, QStringLiteral("plain revised")));
         QVERIFY(!settingsContainText(settings, QStringLiteral("secret current")));
+    }
+
+    void aKnownEncryptionTransitionPurgesPersistedDraftsWithoutAnEdit()
+    {
+        DraftFakeSecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        activateAccount(settings, QStringLiteral("@alice:mock.local"));
+        ToggleEncryptionClient client;
+        QVERIFY(login(client));
+        DraftStore store;
+        store.setSettings(&settings);
+        store.setClient(&client);
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setDraftStore(&store);
+
+        composer.setRoomId(kPlainRoom);
+        composer.setText(QStringLiteral("persisted current"));
+        QTRY_COMPARE(settings.roomDraft(kPlainRoom)
+                         .value(QStringLiteral("text")).toString(),
+                     QStringLiteral("persisted current"));
+        composer.setText(QStringLiteral("persisted revised"));
+        QTRY_COMPARE(settings.roomDraft(kPlainRoom)
+                         .value(QStringLiteral("text")).toString(),
+                     QStringLiteral("persisted revised"));
+        QVERIFY(store.versions(kPlainRoom).size() >= 1);
+
+        client.setPlainEncrypted(true);
+        QTRY_VERIFY(settings.roomDraft(kPlainRoom).isEmpty());
+        QVERIFY(!settingsContainText(settings,
+                                     QStringLiteral("persisted current")));
+        QVERIFY(!settingsContainText(settings,
+                                     QStringLiteral("persisted revised")));
+        QVERIFY(store.shelf().isEmpty());
+        QVERIFY(store.versions(kPlainRoom).isEmpty());
+        QVERIFY(store.load(kPlainRoom).isEmpty());
+
+        DraftStore reopened;
+        reopened.setSettings(&settings);
+        reopened.setClient(&client);
+        QVERIFY(reopened.shelf().isEmpty());
+        QVERIFY(reopened.versions(kPlainRoom).isEmpty());
+        QVERIFY(reopened.load(kPlainRoom).isEmpty());
     }
 
     void aThreadReplyRestoresItsExplicitThreadRoute()

@@ -184,6 +184,7 @@ void ScheduledSendController::setClient(MatrixClient *client)
             } else if ((category == QLatin1String("network")
                         || category == QLatin1String("rate_limited"))
                        && ++e.transientFailures < m_maxTransientFailures) {
+                // Keep this occurrence pending; recurrence waits for acceptance.
                 e.status = QStringLiteral("pending");
                 e.retryAtMs = QDateTime::currentMSecsSinceEpoch() + m_retryDelayMs;
                 e.error = tr("Not sent yet: the connection failed. Lightning "
@@ -380,6 +381,7 @@ bool ScheduledSendController::advanceRepeat(Entry &e)
     if (e.repeat != QLatin1String("daily")
         && e.repeat != QLatin1String("weekly"))
         return false;
+    // Missed occurrences are skipped; the next occurrence is in the future.
     e.sendAtMs = nextOccurrence(e.sendAtMs, e.repeat,
                                 QDateTime::currentMSecsSinceEpoch(),
                                 e.timeZone, e.utcOffsetSeconds);

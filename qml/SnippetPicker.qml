@@ -78,8 +78,7 @@ Dialog {
     function insertSnippet() {
         if (!selected)
             return
-        var literal = !!(root.composer && root.composer.richMode)
-        var atStart = !literal
+        var atStart = true
         if (root.composer && root.composer.activeInput) {
             var editor = root.composer.activeInput()
             if (editor) {
@@ -88,8 +87,7 @@ Dialog {
                 var before = editor.getText
                              ? editor.getText(0, pos)
                              : editor.text.substring(0, pos)
-                atStart = !literal
-                          && String(before).trim().length === 0
+                atStart = String(before).trim().length === 0
             }
         }
         var text = app.snippets.insertableText(selected.body,
@@ -97,7 +95,7 @@ Dialog {
         if (text.length === 0 || !root.composer)
             return
         if (root.composer.insertSnippetText)
-            root.composer.insertSnippetText(text, literal)
+            root.composer.insertSnippetText(text)
         else
             root.composer.typeForward(text)
         close()

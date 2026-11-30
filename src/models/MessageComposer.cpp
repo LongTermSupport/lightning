@@ -2160,10 +2160,8 @@ bool MessageComposer::restoreDraftVersion(const QString &draftKey,
     if (draftKey != this->draftKey())
         return m_drafts->restoreVersion(draftKey, versionIndex);
     m_draftDebounce.stop();
-    if (!m_text.isEmpty() || !m_replyingToEventId.isEmpty()
-        || !m_threadRootId.isEmpty() || !m_replyThreadRootId.isEmpty())
-        saveDraftNow();
-    if (!m_drafts->restoreVersion(draftKey, versionIndex))
+    if (!m_drafts->restoreVersionPreserving(draftKey, m_roomId,
+                                            currentDraft(), versionIndex))
         return false;
     reloadDraft();
     return true;

@@ -886,14 +886,83 @@ private slots:
         rich->setProperty("cursorPosition", 3);
         QTRY_COMPARE(rich->property("cursorPosition").toInt(), 3);
         QVERIFY(QMetaObject::invokeMethod(picker, "insertSnippet"));
-        QTRY_VERIFY(composer->text().contains(QStringLiteral("/me waves")));
-        QVERIFY(!composer->text().contains(QStringLiteral("//me")));
+        QTRY_VERIFY(composer->text().contains(QStringLiteral("//me waves")));
 
         const int sends = mock->property("roomTextSends").toInt();
         QVERIFY(QMetaObject::invokeMethod(item("composerBar"),
                                           "submitComposer"));
         QTRY_COMPARE(mock->lastSentBodyForTest().trimmed(),
                      QStringLiteral("/me waves"));
+        QCOMPARE(mock->property("roomTextSends").toInt(), sends + 1);
+        QVERIFY(composer->commandError().isEmpty());
+        composer->clear();
+        m_controller->setCurrentRoomId(QString());
+    }
+
+    void aRichSnippetEscapeSurvivesAnEditAndDraftReopen()
+    {
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        auto *composer = m_controller->composer();
+        auto *settings = m_controller->settings();
+        QVERIFY(settings);
+        const QString oldMode = settings->composerMode();
+        settings->setComposerMode(QStringLiteral("rich"));
+        const auto restoreMode = qScopeGuard([&] {
+            settings->setComposerMode(oldMode);
+        });
+        composer->clear();
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        if (!mock->isLoggedIn()) {
+            QSignalSpy spy(mock, &MatrixClient::loginSucceeded);
+            mock->login(QStringLiteral("https://mock.local"),
+                        QStringLiteral("alice"), QStringLiteral("x"));
+            QVERIFY(spy.wait(4000));
+            QTest::qWait(50);
+        }
+        settings->saveSession(QStringLiteral("https://mock.local"),
+                              QStringLiteral("@alice:mock.local"),
+                              QStringLiteral("DEVICE"),
+                              QStringLiteral("token-fixture"));
+        auto *snippets = qobject_cast<SnippetStore *>(m_controller->snippets());
+        QVERIFY(snippets);
+        auto *drafts = qobject_cast<DraftStore *>(m_controller->drafts());
+        QVERIFY(drafts);
+        const QString id = snippets->saveSnippet(
+            QString(), QStringLiteral("Slash me"),
+            QStringLiteral("/me waves"));
+        QVERIFY(!id.isEmpty());
+        const auto removeSnippet = qScopeGuard([&] {
+            snippets->removeSnippet(id);
+        });
+
+        QObject *picker = m_root->findChild<QObject *>(
+            QStringLiteral("snippetPicker"));
+        QVERIFY(picker);
+        QVERIFY(QMetaObject::invokeMethod(picker, "openPicker"));
+        QTRY_VERIFY(picker->property("visible").toBool());
+        QVariantList rows = snippets->snippets();
+        QCOMPARE(rows.size(), 1);
+        picker->setProperty("selected", rows.first());
+        QCoreApplication::processEvents();
+        QVERIFY(QMetaObject::invokeMethod(picker, "insertSnippet"));
+        QTRY_VERIFY(composer->text().contains(QStringLiteral("//me waves")));
+
+        composer->setText(QStringLiteral("//me waves edited"));
+        QTRY_COMPARE(composer->text(), QStringLiteral("//me waves edited"));
+        const QString room = QStringLiteral("!general:mock.local");
+        QTRY_COMPARE(drafts->load(room).value(QStringLiteral("text")).toString(),
+                     QStringLiteral("//me waves edited"));
+        m_controller->setCurrentRoomId(QStringLiteral("!devs:mock.local"));
+        m_controller->setCurrentRoomId(room);
+        QTRY_COMPARE(composer->text(), QStringLiteral("//me waves edited"));
+
+        QTest::qWait(50);
+        const int sends = mock->property("roomTextSends").toInt();
+        QVERIFY(QMetaObject::invokeMethod(item("composerBar"),
+                                          "submitComposer"));
+        QTRY_COMPARE(mock->lastSentBodyForTest().trimmed(),
+                     QStringLiteral("/me waves edited"));
         QCOMPARE(mock->property("roomTextSends").toInt(), sends + 1);
         QVERIFY(composer->commandError().isEmpty());
         composer->clear();
@@ -933,7 +1002,7 @@ private slots:
 
         composer->setText(QStringLiteral("third unsaved"));
         QVERIFY(composer->restoreDraftVersion(room, 0));
-        QCOMPARE(composer->text(), QStringLiteral("second"));
+        QCOMPARE(composer->text(), QStringLiteral("first"));
         bool keptUnsaved = false;
         for (const QVariant &value : drafts->versions(room))
             if (value.toMap().value(QStringLiteral("text")).toString()

@@ -25,8 +25,7 @@ QTextDocument *RichComposerBridge::unwrap(QQuickTextDocument *document)
     return document ? document->textDocument() : nullptr;
 }
 
-void RichComposerBridge::sendDocument(QQuickTextDocument *document,
-                                      bool literal)
+void RichComposerBridge::sendDocument(QQuickTextDocument *document)
 {
     QTextDocument *doc = unwrap(document);
     if (!doc || !m_composer)
@@ -42,24 +41,23 @@ void RichComposerBridge::sendDocument(QQuickTextDocument *document,
     }
     // Commands are checked before formatting, so a formatted "/spoiler" or
     // "/kick" is never published as text. Formatting is dropped.
-    if (!literal && plain.startsWith(QLatin1Char('/'))
+    if (plain.startsWith(QLatin1Char('/'))
         && !plain.startsWith(QLatin1String("//"))) {
         m_composer->setText(plain);
         m_composer->send();
         return;
     }
-    const QString verbatim = literal
-        ? plain
-        : (plain.startsWith(QLatin1String("//")) ? plain.mid(1) : plain);
-    if (composed.html.isEmpty()) {
+    const bool escaped = plain.startsWith(QLatin1String("//"));
+    const QString verbatim = escaped ? plain.mid(1) : plain;
+    // An escaped slash is literal; drop formatting that would show the escape.
+    if (escaped || composed.html.isEmpty()) {
         m_composer->sendPrepared(verbatim, QString(), composed.mentionUserIds);
         return;
     }
     m_composer->sendPrepared(verbatim, composed.html, composed.mentionUserIds);
 }
 
-void RichComposerBridge::sendDocumentToThread(QQuickTextDocument *document,
-                                              bool literal)
+void RichComposerBridge::sendDocumentToThread(QQuickTextDocument *document)
 {
     QTextDocument *doc = unwrap(document);
     if (!doc || !m_thread)
@@ -71,16 +69,15 @@ void RichComposerBridge::sendDocumentToThread(QQuickTextDocument *document,
             m_thread->sendText(QString());
         return;
     }
-    if (!literal && plain.startsWith(QLatin1Char('/'))
+    if (plain.startsWith(QLatin1Char('/'))
         && !plain.startsWith(QLatin1String("//"))) {
         m_thread->setText(plain);
         m_thread->sendText(plain);
         return;
     }
-    const QString verbatim = literal
-        ? plain
-        : (plain.startsWith(QLatin1String("//")) ? plain.mid(1) : plain);
-    if (composed.html.isEmpty()) {
+    const bool escaped = plain.startsWith(QLatin1String("//"));
+    const QString verbatim = escaped ? plain.mid(1) : plain;
+    if (escaped || composed.html.isEmpty()) {
         m_thread->sendPrepared(verbatim, QString(), composed.mentionUserIds);
         return;
     }

@@ -114,7 +114,7 @@ Dialog {
                                            scheduler.localTimeZone())
     }
     readonly property bool serverMode: {
-        if (!scheduler || !hasMessage)
+        if (!scheduler || !hasMessage || root.repeatChoice !== "none")
             return false
         var support = scheduler.serverScheduling
         return scheduler.wouldUseServer(message.roomId,

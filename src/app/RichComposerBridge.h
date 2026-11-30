@@ -28,10 +28,8 @@ public:
     void setComposer(MessageComposer *composer);
     void setThread(ThreadController *thread) { m_thread = thread; }
 
-    Q_INVOKABLE void sendDocument(QQuickTextDocument *document,
-                                  bool literal = false);
-    Q_INVOKABLE void sendDocumentToThread(QQuickTextDocument *document,
-                                          bool literal = false);
+    Q_INVOKABLE void sendDocument(QQuickTextDocument *document);
+    Q_INVOKABLE void sendDocumentToThread(QQuickTextDocument *document);
     Q_INVOKABLE QVariantMap composeDocument(QQuickTextDocument *document) const;
 
     Q_INVOKABLE void toggleFormat(QQuickTextDocument *document,
