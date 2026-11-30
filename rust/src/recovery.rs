@@ -476,11 +476,11 @@ impl SetupMarker {
         }
     }
 
-    /// Clear the marker only when the action completed. An error can follow a
-    /// committed remote change whose key was never shown, so it stays
-    /// reportable at the next start instead.
-    pub(crate) fn finish_on(self, succeeded: bool) {
-        if succeeded {
+    /// Clear the marker only when the caller can prove no remote change needs
+    /// reconciliation. A minted key is not such proof: the user may never have
+    /// saved it, so the record stays reportable until acknowledgement.
+    pub(crate) fn finish_on(self, clear: bool) {
+        if clear {
             self.finish();
         }
     }
@@ -1098,5 +1098,54 @@ mod tests {
 
         unsafe { crate::mx_rust_destroy(handle) };
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn retirement_while_facts_are_pending_writes_no_marker() {
+        let store = test_store("retire-facts");
+        let events: crate::EventQueueRef =
+            std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+        let timelines = crate::timeline::TimelineRegistry::new(events);
+        let lifecycle = timelines.lifecycle();
+        let facts = async {
+            timelines.advance_lifecycle();
+            RecoveryFacts::unknown()
+        };
+        let start = crate::prepare_recovery_marker(
+            &store,
+            SetupAction::Enable,
+            lifecycle,
+            &timelines,
+            facts,
+        )
+        .await;
+        assert!(matches!(start, crate::MarkerStart::Stale));
+        assert!(matches!(read_marker(&store), MarkerState::Absent));
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn a_successful_key_identity_stays_until_acknowledged() {
+        let store = test_store("success-interrupted");
+        let mut marker =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        marker.mutation_started().unwrap();
+        let post = SsssKeyId::public("new-public-key-id").unwrap();
+        marker.result_known(Some(post.clone())).unwrap();
+        drop(marker);
+
+        match read_marker(&store) {
+            MarkerState::Recorded(record) => {
+                assert_eq!(record.phase, SetupPhase::ResultKnown);
+                assert_eq!(record.post_key_id, Some(post));
+            }
+            other => panic!("expected the result-known record, got {other:?}"),
+        }
+        let bridge = next_bridge_id();
+        assert!(interrupted_setup_to_report(&store, bridge, 1));
+        acknowledge_interrupted_setup(&store);
+        assert!(matches!(read_marker(&store), MarkerState::Absent));
+        assert!(!interrupted_setup_to_report(&store, bridge, 2));
+        let _ = std::fs::remove_dir_all(&store);
     }
 }

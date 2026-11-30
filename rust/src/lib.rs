@@ -3630,6 +3630,39 @@ async fn collect_recovery_facts(client: &Client) -> recovery::RecoveryFacts {
     facts.unwrap_or_else(|_| recovery::RecoveryFacts::unknown())
 }
 
+pub(crate) enum MarkerStart {
+    Started(recovery::SetupMarker),
+    Refused,
+    Stale,
+}
+
+/// Write the prepared and mutation-started records only while the lifecycle
+/// captured before the fact read is still current.
+pub(crate) async fn prepare_recovery_marker<F>(
+    store: &Path,
+    action: recovery::SetupAction,
+    lifecycle: u64,
+    timelines: &timeline::TimelineRegistry,
+    facts: F,
+) -> MarkerStart
+where
+    F: std::future::Future<Output = recovery::RecoveryFacts>,
+{
+    let pre = facts.await;
+    if !timelines.lifecycle_current(lifecycle) {
+        return MarkerStart::Stale;
+    }
+    match recovery::SetupMarker::begin(store, action, pre) {
+        Ok(mut marker) => {
+            if marker.mutation_started().is_err() {
+                return MarkerStart::Refused;
+            }
+            MarkerStart::Started(marker)
+        }
+        Err(_) => MarkerStart::Refused,
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn mx_rust_acknowledge_interrupted_setup(ptr: *mut c_void) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -5685,10 +5718,17 @@ pub unsafe extern "C" fn mx_rust_backup_action(
         bridge.spawn_reported_action("backup_action", async move {
             let mut marker = match marker_action {
                 Some(kind) => {
-                    let pre = collect_recovery_facts(&client).await;
-                    match recovery::SetupMarker::begin(&store_path, kind, pre) {
-                        Ok(marker) => Some(marker),
-                        Err(_) => {
+                    match prepare_recovery_marker(
+                        &store_path,
+                        kind,
+                        lifecycle,
+                        &timelines,
+                        collect_recovery_facts(&client),
+                    )
+                    .await
+                    {
+                        MarkerStart::Started(marker) => Some(marker),
+                        MarkerStart::Refused => {
                             if timelines.lifecycle_current(lifecycle) {
                                 enqueue(
                                     &events,
@@ -5701,25 +5741,11 @@ pub unsafe extern "C" fn mx_rust_backup_action(
                             }
                             return;
                         }
+                        MarkerStart::Stale => return,
                     }
                 }
                 None => None,
             };
-            if let Some(marker) = marker.as_mut() {
-                if marker.mutation_started().is_err() {
-                    if timelines.lifecycle_current(lifecycle) {
-                        enqueue(
-                            &events,
-                            json!({
-                                "type": "backup_action_result", "op_id": op_id,
-                                "lifecycle": lifecycle, "action": action,
-                                "ok": false, "category": "local_storage",
-                            }),
-                        );
-                    }
-                    return;
-                }
-            }
             let encryption = client.encryption();
             let recovery = encryption.recovery();
             let backups = encryption.backups();
@@ -5765,10 +5791,15 @@ pub unsafe extern "C" fn mx_rust_backup_action(
                 .await
                 .ok()
                 .flatten();
-                let _ = marker.result_known(post);
+                if !timelines.lifecycle_current(lifecycle) {
+                    return;
+                }
+                if let Some(post) = post {
+                    let _ = marker.result_known(Some(post));
+                }
             }
             if let Some(marker) = marker {
-                marker.finish_on(result.is_ok() || before_change);
+                marker.finish_on(before_change);
             }
             match result {
                 Ok(key) => enqueue(
