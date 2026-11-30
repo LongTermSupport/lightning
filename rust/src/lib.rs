@@ -113,6 +113,9 @@ mod namecolor;
 mod widgets;
 mod oauth;
 mod pagewalk;
+// Shared completion ledger; the family cards wire the first consumers.
+#[allow(dead_code)]
+mod opoutcome;
 mod optprobe;
 mod pinned;
 mod purge;
