@@ -740,6 +740,79 @@ mod tests {
             .expect("keys query answer accepted");
     }
 
+    async fn add_local_and_owner_signed_devices(client: &Client) {
+        let user = client.user_id().expect("logged in").to_owned();
+        let local_id = device_id!("OTHERDEVICE");
+        let local = OlmMachine::new(&user, local_id).await;
+        let local_keys = local
+            .get_device(&user, local_id, None)
+            .await
+            .expect("store")
+            .expect("local device")
+            .as_device_keys()
+            .clone();
+
+        let signed_id = device_id!("SIGNEDDEVICE");
+        let signed_machine = OlmMachine::new(&user, signed_id).await;
+        let bootstrap = signed_machine
+            .bootstrap_cross_signing(false)
+            .await
+            .expect("bootstrap");
+        let keys = bootstrap.upload_signing_keys_req;
+        let device = signed_machine
+            .get_device(&user, signed_id, None)
+            .await
+            .expect("store")
+            .expect("signed device");
+        let signed = device.verify().await.expect("signed by our self-signing key");
+        let signed_keys = serde_json::to_value(&signed.signed_keys).unwrap();
+        let ssk_signatures =
+            signed_keys[user.as_str()][signed_id.as_str()]["signatures"]
+                [user.as_str()]
+                .clone();
+        let mut signed_json = serde_json::to_value(device.as_device_keys()).unwrap();
+        for (key_id, signature) in ssk_signatures.as_object().expect("an SSK signature") {
+            signed_json["signatures"][user.as_str()][key_id] = signature.clone();
+        }
+        let cross = |key: Option<matrix_sdk_base::crypto::types::CrossSigningKey>| {
+            Raw::from_json_string(serde_json::to_string(&key.expect("key")).unwrap()).unwrap()
+        };
+        let mut response = get_keys::v3::Response::new();
+        response.device_keys.insert(
+            user.clone(),
+            BTreeMap::from([
+                (
+                    local_id.to_owned(),
+                    Raw::from_json(
+                        serde_json::value::to_raw_value(&local_keys).unwrap(),
+                    ),
+                ),
+                (
+                    signed_id.to_owned(),
+                    Raw::from_json_string(signed_json.to_string()).unwrap(),
+                ),
+            ]),
+        );
+        response.master_keys.insert(user.clone(), cross(keys.master_key));
+        response.self_signing_keys.insert(user.clone(), cross(keys.self_signing_key));
+        response.user_signing_keys.insert(user.clone(), cross(keys.user_signing_key));
+        let machine = client.olm_machine_for_testing().await;
+        let machine = machine.as_ref().expect("olm machine");
+        machine
+            .mark_request_as_sent(&TransactionId::new(), &response)
+            .await
+            .expect("keys query answer accepted");
+        let local = machine
+            .get_device(&user, local_id, None)
+            .await
+            .expect("store")
+            .expect("local device");
+        local
+            .set_local_trust(LocalTrust::Verified)
+            .await
+            .expect("trust stored");
+    }
+
     async fn mark_own_identity_verified(client: &Client) {
         let user = client.user_id().expect("logged in").to_owned();
         let machine = client.olm_machine_for_testing().await;
@@ -811,10 +884,9 @@ mod tests {
     fn local_trust_is_separate_from_cross_signing_and_overall_verification() {
         let (bridge, server) = bridge_and_server();
         let client = client_of(&bridge);
-        bridge.runtime.block_on(add_own_device(&client, true));
         bridge
             .runtime
-            .block_on(add_own_device_signed_by_an_unverified_identity(&client));
+            .block_on(add_local_and_owner_signed_devices(&client));
         let own = client.user_id().expect("logged in").to_owned().to_string();
         let event = request_clients(&bridge, &own);
         drop(server);
