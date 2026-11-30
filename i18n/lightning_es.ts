@@ -13370,7 +13370,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation>Este mensaje es demasiado largo para enviarlo (%1 KB; el límite es de unos %2 KB). Acórtalo o divídelo en varios mensajes.</translation>
     </message>
     <message>
-        <location line="+873"/>
+        <location line="+888"/>
         <source>Part of this message is hidden as a spoiler, so it cannot be edited here.</source>
         <translation>Parte de este mensaje está oculta como spoiler, así que no se puede editar aquí.</translation>
     </message>
@@ -22642,7 +22642,7 @@ Estos enlaces permanecen en el estado de la sala. Abre la sucesora desde el avis
 <context>
     <name>ScheduledSendController</name>
     <message>
-        <location filename="../src/models/ScheduledSendController.cpp" line="+78"/>
+        <location filename="../src/models/ScheduledSendController.cpp" line="+95"/>
         <source>Kept in Lightning instead: the server cannot hold an encrypted message.</source>
         <translation>Se guarda en Lightning en su lugar: el servidor no puede retener un mensaje cifrado.</translation>
     </message>
@@ -22667,7 +22667,7 @@ Estos enlaces permanecen en el estado de la sala. Abre la sucesora desde el avis
         <translation>El servidor no envió este mensaje.</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+26"/>
         <source>Not sent yet: the connection failed. Lightning will try again.</source>
         <translation>Aún no enviado: falló la conexión. Lightning lo volverá a intentar.</translation>
     </message>
@@ -22682,7 +22682,7 @@ Estos enlaces permanecen en el estado de la sala. Abre la sucesora desde el avis
         <translation>La sala no aceptó este mensaje. No se envió.</translation>
     </message>
     <message>
-        <location line="+343"/>
+        <location line="+356"/>
         <source>Lightning closed before the server confirmed this message. Check the room before scheduling it again.</source>
         <translation>Lightning se cerró antes de que el servidor confirmara este mensaje. Revisa la sala antes de programarlo de nuevo.</translation>
     </message>
@@ -22692,12 +22692,12 @@ Estos enlaces permanecen en el estado de la sala. Abre la sucesora desde el avis
         <translation>Lightning se cerró mientras se enviaba esto. Revisa la sala antes de enviarlo de nuevo.</translation>
     </message>
     <message>
-        <location line="+79"/>
+        <location line="+81"/>
         <source>Attachment</source>
         <translation>Adjunto</translation>
     </message>
     <message>
-        <location line="+73"/>
+        <location line="+74"/>
         <source>The server could not be asked to cancel this message.</source>
         <translation>No se pudo pedir al servidor que cancelara este mensaje.</translation>
     </message>
@@ -26015,7 +26015,27 @@ Estos enlaces permanecen en el estado de la sala. Abre la sucesora desde el avis
         <translation>Ingrese envíos; Shift+Enter inicia una nueva línea.</translation>
     </message>
     <message>
-        <location line="+129"/>
+        <location line="+18"/>
+        <source>3 seconds</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>5 seconds</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>10 seconds</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+23"/>
+        <source>Holds a text message briefly so it can be taken back before it is sent. It cannot recall a message the server already has.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+86"/>
         <source>Windows spell checker</source>
         <translation>Corrector ortográfico de Windows</translation>
     </message>
@@ -28277,27 +28297,7 @@ Estos enlaces permanecen en el estado de la sala. Abre la sucesora desde el avis
         <translation>Dejar una fila «Mensaje eliminado» donde se quitó un mensaje</translation>
     </message>
     <message>
-        <location line="+329"/>
-        <source>3 seconds</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>5 seconds</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>10 seconds</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+23"/>
-        <source>Holds a text message briefly so it can be taken back before it is sent. It cannot recall a message the server already has.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+605"/>
+        <location line="+959"/>
         <source>A global shortcut can be one key on its own, such as a letter, F5 or a numpad key; the numpad counts separately from the main keyboard. A lone letter, digit or symbol works only while you are not typing in a text field, so typing always wins.
 
 Settings page actions also accept Tab and Shift+Tab; those bindings replace normal focus traversal only in Settings.
@@ -30240,7 +30240,7 @@ Nota: importar claves no verifica esta sesión.</translation>
     <message>
         <location line="+2"/>
         <source>Reply in thread</source>
-        <translation></translation>
+        <translation>Responder en el hilo</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -30668,7 +30668,7 @@ Nota: importar claves no verifica esta sesión.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+52"/>
+        <location line="+50"/>
         <source>Snippets</source>
         <translation type="unfinished"></translation>
     </message>
@@ -38366,17 +38366,17 @@ Audiencia propuesta
 <context>
     <name>VoiceRecorder</name>
     <message>
-        <location filename="../src/media/VoiceRecorder.cpp" line="+59"/>
-        <source>The recording reached the maximum length and was discarded.</source>
-        <translation>La grabación alcanzó la duración máxima y se descartó.</translation>
-    </message>
-    <message>
-        <location line="+16"/>
+        <location filename="../src/media/VoiceRecorder.cpp" line="+75"/>
         <source>The recording could not be finalized.</source>
         <translation>No se pudo finalizar la grabación.</translation>
     </message>
     <message>
-        <location line="+65"/>
+        <location line="-16"/>
+        <source>The recording reached the maximum length and was discarded.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+81"/>
         <source>Nothing was recorded.</source>
         <translation>No se grabó nada.</translation>
     </message>
@@ -38409,7 +38409,7 @@ Audiencia propuesta
     <message>
         <location line="+209"/>
         <source>The microphone was disconnected. The recording was discarded.</source>
-        <translation>El micrófono se desconectó. La grabación se descartó.</translation>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>

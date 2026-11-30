@@ -13356,7 +13356,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+873"/>
+        <location line="+888"/>
         <source>Part of this message is hidden as a spoiler, so it cannot be edited here.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -22626,7 +22626,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
 <context>
     <name>ScheduledSendController</name>
     <message>
-        <location filename="../src/models/ScheduledSendController.cpp" line="+78"/>
+        <location filename="../src/models/ScheduledSendController.cpp" line="+95"/>
         <source>Kept in Lightning instead: the server cannot hold an encrypted message.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -22651,7 +22651,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+26"/>
         <source>Not sent yet: the connection failed. Lightning will try again.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -22666,7 +22666,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+343"/>
+        <location line="+356"/>
         <source>Lightning closed before the server confirmed this message. Check the room before scheduling it again.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -22676,12 +22676,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+79"/>
+        <location line="+81"/>
         <source>Attachment</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+73"/>
+        <location line="+74"/>
         <source>The server could not be asked to cancel this message.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -25999,7 +25999,27 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+129"/>
+        <location line="+18"/>
+        <source>3 seconds</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>5 seconds</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>10 seconds</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+23"/>
+        <source>Holds a text message briefly so it can be taken back before it is sent. It cannot recall a message the server already has.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+86"/>
         <source>Windows spell checker</source>
         <translation type="unfinished"></translation>
     </message>
@@ -28261,27 +28281,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+329"/>
-        <source>3 seconds</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>5 seconds</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>10 seconds</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+23"/>
-        <source>Holds a text message briefly so it can be taken back before it is sent. It cannot recall a message the server already has.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+605"/>
+        <location line="+959"/>
         <source>A global shortcut can be one key on its own, such as a letter, F5 or a numpad key; the numpad counts separately from the main keyboard. A lone letter, digit or symbol works only while you are not typing in a text field, so typing always wins.
 
 Settings page actions also accept Tab and Shift+Tab; those bindings replace normal focus traversal only in Settings.
@@ -29037,7 +29037,7 @@ Note: importing keys does not verify this session.</source>
         <location line="-505"/>
         <location line="+57"/>
         <source>Search fonts</source>
-        <translation></translation>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="-3608"/>
@@ -30643,7 +30643,7 @@ Note: importing keys does not verify this session.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+52"/>
+        <location line="+50"/>
         <source>Snippets</source>
         <translation type="unfinished"></translation>
     </message>
@@ -38333,17 +38333,17 @@ Proposed audience
 <context>
     <name>VoiceRecorder</name>
     <message>
-        <location filename="../src/media/VoiceRecorder.cpp" line="+59"/>
-        <source>The recording reached the maximum length and was discarded.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+16"/>
+        <location filename="../src/media/VoiceRecorder.cpp" line="+75"/>
         <source>The recording could not be finalized.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+65"/>
+        <location line="-16"/>
+        <source>The recording reached the maximum length and was discarded.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+81"/>
         <source>Nothing was recorded.</source>
         <translation type="unfinished"></translation>
     </message>

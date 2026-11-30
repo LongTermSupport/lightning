@@ -13370,7 +13370,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>यह संदेश भेजने के लिए बहुत लंबा है (%1 KB; सीमा लगभग %2 KB है)। इसे छोटा करें या कई संदेशों में बाँटें।</translation>
     </message>
     <message>
-        <location line="+873"/>
+        <location line="+888"/>
         <source>Part of this message is hidden as a spoiler, so it cannot be edited here.</source>
         <translation>इस संदेश का एक हिस्सा स्पॉइलर के रूप में छिपा है, इसलिए इसे यहाँ संपादित नहीं किया जा सकता।</translation>
     </message>
@@ -22642,7 +22642,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
 <context>
     <name>ScheduledSendController</name>
     <message>
-        <location filename="../src/models/ScheduledSendController.cpp" line="+78"/>
+        <location filename="../src/models/ScheduledSendController.cpp" line="+95"/>
         <source>Kept in Lightning instead: the server cannot hold an encrypted message.</source>
         <translation>इसकी जगह Lightning में रखा गया: सर्वर एन्क्रिप्टेड संदेश नहीं रख सकता।</translation>
     </message>
@@ -22667,7 +22667,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>सर्वर ने इस संदेश को नहीं भेजा।</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+26"/>
         <source>Not sent yet: the connection failed. Lightning will try again.</source>
         <translation>अभी नहीं भेजा गया: कनेक्शन विफल रहा। Lightning फिर से कोशिश करेगा।</translation>
     </message>
@@ -22682,7 +22682,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>रूम ने यह संदेश स्वीकार नहीं किया। यह नहीं भेजा गया।</translation>
     </message>
     <message>
-        <location line="+343"/>
+        <location line="+356"/>
         <source>Lightning closed before the server confirmed this message. Check the room before scheduling it again.</source>
         <translation>सर्वर की पुष्टि से पहले Lightning बंद हो गया। दोबारा शेड्यूल करने से पहले रूम जाँच लें।</translation>
     </message>
@@ -22692,12 +22692,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>इसे भेजते समय Lightning बंद हो गया। दोबारा भेजने से पहले रूम जाँच लें।</translation>
     </message>
     <message>
-        <location line="+79"/>
+        <location line="+81"/>
         <source>Attachment</source>
         <translation>अटैचमेंट</translation>
     </message>
     <message>
-        <location line="+73"/>
+        <location line="+74"/>
         <source>The server could not be asked to cancel this message.</source>
         <translation>इस संदेश को रद्द करने के लिए सर्वर से कहा नहीं जा सका।</translation>
     </message>
@@ -26015,7 +26015,27 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>भेजता दर्ज करें; Shift+Enter एक नई लाइन शुरू करता है।</translation>
     </message>
     <message>
-        <location line="+129"/>
+        <location line="+18"/>
+        <source>3 seconds</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>5 seconds</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>10 seconds</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+23"/>
+        <source>Holds a text message briefly so it can be taken back before it is sent. It cannot recall a message the server already has.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+86"/>
         <source>Windows spell checker</source>
         <translation>Windows वर्तनी जाँचक</translation>
     </message>
@@ -28277,27 +28297,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>जहाँ संदेश हटाया गया वहाँ &quot;संदेश हटाया गया&quot; पंक्ति छोड़ें</translation>
     </message>
     <message>
-        <location line="+329"/>
-        <source>3 seconds</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>5 seconds</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>10 seconds</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+23"/>
-        <source>Holds a text message briefly so it can be taken back before it is sent. It cannot recall a message the server already has.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+605"/>
+        <location line="+959"/>
         <source>A global shortcut can be one key on its own, such as a letter, F5 or a numpad key; the numpad counts separately from the main keyboard. A lone letter, digit or symbol works only while you are not typing in a text field, so typing always wins.
 
 Settings page actions also accept Tab and Shift+Tab; those bindings replace normal focus traversal only in Settings.
@@ -30235,7 +30235,7 @@ Note: importing keys does not verify this session.</source>
     <message>
         <location line="+2"/>
         <source>Reply</source>
-        <translation></translation>
+        <translation>जवाब दें</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -30245,7 +30245,7 @@ Note: importing keys does not verify this session.</source>
     <message>
         <location line="+2"/>
         <source>Edit</source>
-        <translation></translation>
+        <translation>संपादित करें</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -30265,7 +30265,7 @@ Note: importing keys does not verify this session.</source>
     <message>
         <location line="+2"/>
         <source>Copy image</source>
-        <translation></translation>
+        <translation>इमेज कॉपी करें</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -30668,7 +30668,7 @@ Note: importing keys does not verify this session.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+52"/>
+        <location line="+50"/>
         <source>Snippets</source>
         <translation type="unfinished"></translation>
     </message>
@@ -38366,17 +38366,17 @@ Proposed audience
 <context>
     <name>VoiceRecorder</name>
     <message>
-        <location filename="../src/media/VoiceRecorder.cpp" line="+59"/>
-        <source>The recording reached the maximum length and was discarded.</source>
-        <translation>रिकॉर्डिंग अधिकतम अवधि तक पहुँच गई और रद्द कर दी गई।</translation>
-    </message>
-    <message>
-        <location line="+16"/>
+        <location filename="../src/media/VoiceRecorder.cpp" line="+75"/>
         <source>The recording could not be finalized.</source>
         <translation>रिकॉर्डिंग अंतिम रूप नहीं दी जा सकी।</translation>
     </message>
     <message>
-        <location line="+65"/>
+        <location line="-16"/>
+        <source>The recording reached the maximum length and was discarded.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+81"/>
         <source>Nothing was recorded.</source>
         <translation>कुछ भी रिकॉर्ड नहीं हुआ।</translation>
     </message>
@@ -38409,7 +38409,7 @@ Proposed audience
     <message>
         <location line="+209"/>
         <source>The microphone was disconnected. The recording was discarded.</source>
-        <translation>माइक्रोफ़ोन डिस्कनेक्ट हो गया। रिकॉर्डिंग रद्द कर दी गई।</translation>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>

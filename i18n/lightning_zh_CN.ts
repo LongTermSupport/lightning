@@ -10726,22 +10726,22 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location filename="../qml/IncomingCallPrompt.qml" line="+76"/>
         <source>This build can&apos;t join Matrix calls.</source>
-        <translation>This build can&apos;t join Matrix calls.</translation>
+        <translation>此版本无法加入 Matrix 通话。</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>Checking whether calling is available…</source>
-        <translation>Checking whether calling is available…</translation>
+        <translation>正在检查是否可以通话…</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>No MatrixRTC service on this homeserver.</source>
-        <translation>No MatrixRTC service on this homeserver.</translation>
+        <translation>此主服务器上没有 MatrixRTC 服务。</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>Couldn&apos;t check whether calling is available.</source>
-        <translation>Couldn&apos;t check whether calling is available.</translation>
+        <translation>无法检查是否可以通话。</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -10751,7 +10751,7 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+2"/>
         <source>Joining calls isn&apos;t supported yet in this build.</source>
-        <translation>Joining calls isn&apos;t supported yet in this build.</translation>
+        <translation>此版本尚不支持加入通话。</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -10781,12 +10781,12 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+3"/>
         <source>The caller&apos;s connection details didn&apos;t arrive.</source>
-        <translation>The caller&apos;s connection details didn&apos;t arrive.</translation>
+        <translation>未收到呼叫方的连接详情。</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>That call is no longer ringing.</source>
-        <translation>That call is no longer ringing.</translation>
+        <translation>该来电已停止响铃。</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -10796,7 +10796,7 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+2"/>
         <source>Couldn&apos;t answer this call.</source>
-        <translation>Couldn&apos;t answer this call.</translation>
+        <translation>无法接听此通话。</translation>
     </message>
     <message>
         <location line="+43"/>
@@ -10856,7 +10856,7 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+2"/>
         <source>You&apos;re already in this call.</source>
-        <translation>You&apos;re already in this call.</translation>
+        <translation>你已在此通话中。</translation>
     </message>
     <message>
         <location line="+10"/>
@@ -11887,7 +11887,7 @@ Signing out and signing in again is the only fix.</source>
         <location line="+248"/>
         <location line="+8"/>
         <source>Continue with %1</source>
-        <translation>Continue with %1</translation>
+        <translation>使用 %1 继续</translation>
     </message>
     <message>
         <location line="-255"/>
@@ -13314,7 +13314,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>这条消息太长，无法发送（%1 KB；上限约为 %2 KB）。请缩短消息或拆分成多条发送。</translation>
     </message>
     <message>
-        <location line="+873"/>
+        <location line="+888"/>
         <source>Part of this message is hidden as a spoiler, so it cannot be edited here.</source>
         <translation>此消息的一部分作为剧透被隐藏，因此无法在此编辑。</translation>
     </message>
@@ -18801,7 +18801,7 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+2"/>
         <source>Checking whether calling is available…</source>
-        <translation>Checking whether calling is available…</translation>
+        <translation>正在检查是否可以通话…</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -22535,7 +22535,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
 <context>
     <name>ScheduledSendController</name>
     <message>
-        <location filename="../src/models/ScheduledSendController.cpp" line="+78"/>
+        <location filename="../src/models/ScheduledSendController.cpp" line="+95"/>
         <source>Kept in Lightning instead: the server cannot hold an encrypted message.</source>
         <translation>改为保存在 Lightning 中：服务器无法保存加密消息。</translation>
     </message>
@@ -22560,7 +22560,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>服务器未发送此消息。</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+26"/>
         <source>Not sent yet: the connection failed. Lightning will try again.</source>
         <translation>尚未发送：连接失败。Lightning 将重试。</translation>
     </message>
@@ -22575,7 +22575,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>房间未接受此消息。消息未发送。</translation>
     </message>
     <message>
-        <location line="+343"/>
+        <location line="+356"/>
         <source>Lightning closed before the server confirmed this message. Check the room before scheduling it again.</source>
         <translation>在服务器确认此消息之前，Lightning 已关闭。请在再次定时发送前检查该房间。</translation>
     </message>
@@ -22585,12 +22585,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>发送此消息时 Lightning 已关闭。请在再次发送前检查该房间。</translation>
     </message>
     <message>
-        <location line="+79"/>
+        <location line="+81"/>
         <source>Attachment</source>
         <translation>附件</translation>
     </message>
     <message>
-        <location line="+73"/>
+        <location line="+74"/>
         <source>The server could not be asked to cancel this message.</source>
         <translation>无法请求服务器取消此消息。</translation>
     </message>
@@ -25890,7 +25890,27 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>输入发送； Shift+Enter 开始新行。</translation>
     </message>
     <message>
-        <location line="+129"/>
+        <location line="+18"/>
+        <source>3 seconds</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>5 seconds</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>10 seconds</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+23"/>
+        <source>Holds a text message briefly so it can be taken back before it is sent. It cannot recall a message the server already has.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+86"/>
         <source>Windows spell checker</source>
         <translation>Windows 拼写检查器</translation>
     </message>
@@ -28150,27 +28170,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>在消息被移除的位置保留一行“消息已删除”</translation>
     </message>
     <message>
-        <location line="+329"/>
-        <source>3 seconds</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>5 seconds</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>10 seconds</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+23"/>
-        <source>Holds a text message briefly so it can be taken back before it is sent. It cannot recall a message the server already has.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+605"/>
+        <location line="+959"/>
         <source>A global shortcut can be one key on its own, such as a letter, F5 or a numpad key; the numpad counts separately from the main keyboard. A lone letter, digit or symbol works only while you are not typing in a text field, so typing always wins.
 
 Settings page actions also accept Tab and Shift+Tab; those bindings replace normal focus traversal only in Settings.
@@ -29313,7 +29313,7 @@ Note: importing keys does not verify this session.</source>
         <location line="+6"/>
         <location line="+92"/>
         <source>This build can&apos;t join Matrix calls.</source>
-        <translation>This build can&apos;t join Matrix calls.</translation>
+        <translation>此版本无法加入 Matrix 通话。</translation>
     </message>
     <message>
         <location line="-90"/>
@@ -30112,7 +30112,7 @@ Note: importing keys does not verify this session.</source>
     <message>
         <location line="+2"/>
         <source>Reply in thread</source>
-        <translation></translation>
+        <translation>在话题中回复</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -30540,7 +30540,7 @@ Note: importing keys does not verify this session.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+52"/>
+        <location line="+50"/>
         <source>Snippets</source>
         <translation type="unfinished"></translation>
     </message>
@@ -38173,17 +38173,17 @@ Proposed audience
 <context>
     <name>VoiceRecorder</name>
     <message>
-        <location filename="../src/media/VoiceRecorder.cpp" line="+59"/>
-        <source>The recording reached the maximum length and was discarded.</source>
-        <translation>录音已达到最大时长并被放弃。</translation>
-    </message>
-    <message>
-        <location line="+16"/>
+        <location filename="../src/media/VoiceRecorder.cpp" line="+75"/>
         <source>The recording could not be finalized.</source>
         <translation>录音无法完成。</translation>
     </message>
     <message>
-        <location line="+65"/>
+        <location line="-16"/>
+        <source>The recording reached the maximum length and was discarded.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+81"/>
         <source>Nothing was recorded.</source>
         <translation>没有录到任何内容。</translation>
     </message>
@@ -38216,7 +38216,7 @@ Proposed audience
     <message>
         <location line="+209"/>
         <source>The microphone was disconnected. The recording was discarded.</source>
-        <translation>麦克风已断开连接。录音已丢弃。</translation>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>

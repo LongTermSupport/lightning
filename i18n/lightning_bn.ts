@@ -3184,7 +3184,7 @@ EXIF ওরিয়েন্টেশন: %4</translation>
     <message>
         <location line="+1"/>
         <source>%1 people declined</source>
-        <translation>%1লোক প্রত্যাখ্যান করেছে৷</translation>
+        <translation>%1 লোক প্রত্যাখ্যান করেছে৷</translation>
     </message>
     <message>
         <location line="+7"/>
@@ -3988,7 +3988,7 @@ EXIF ওরিয়েন্টেশন: %4</translation>
     <message>
         <location line="+1"/>
         <source>%1 people in call</source>
-        <translation>%1ব্যক্তি কলে আছেন</translation>
+        <translation>%1 ব্যক্তি কলে আছেন</translation>
     </message>
     <message>
         <location line="+10"/>
@@ -11939,7 +11939,7 @@ Signing out and signing in again is the only fix.</source>
         <location line="+248"/>
         <location line="+8"/>
         <source>Continue with %1</source>
-        <translation>%1দিয়ে চালিয়ে যান</translation>
+        <translation>%1 দিয়ে চালিয়ে যান</translation>
     </message>
     <message>
         <location line="-255"/>
@@ -13083,12 +13083,12 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+2"/>
         <source>Stop ignoring %1 in every room</source>
-        <translation>প্রতিটি রুমে %1উপেক্ষা করা বন্ধ করুন</translation>
+        <translation>প্রতিটি রুমে %1 উপেক্ষা করা বন্ধ করুন</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>Ignore %1 in every room</source>
-        <translation>প্রতিটি রুমে %1উপেক্ষা করুন</translation>
+        <translation>প্রতিটি রুমে %1 উপেক্ষা করুন</translation>
     </message>
     <message>
         <location line="+20"/>
@@ -13370,7 +13370,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>এই বার্তাটি পাঠানোর জন্য খুব বড় (%1 KB; সীমা প্রায় %2 KB)। এটি ছোট করুন অথবা কয়েকটি বার্তায় ভাগ করুন।</translation>
     </message>
     <message>
-        <location line="+873"/>
+        <location line="+888"/>
         <source>Part of this message is hidden as a spoiler, so it cannot be edited here.</source>
         <translation>এই বার্তার একটি অংশ স্পয়লার হিসেবে লুকানো, তাই এটি এখানে সম্পাদনা করা যাবে না।</translation>
     </message>
@@ -18938,7 +18938,7 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+0"/>
         <source>%1 people in call</source>
-        <translation>%1ব্যক্তি কলে আছেন</translation>
+        <translation>%1 ব্যক্তি কলে আছেন</translation>
     </message>
     <message>
         <location line="+32"/>
@@ -20109,7 +20109,7 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+1"/>
         <source>%1 members</source>
-        <translation>%1সদস্য</translation>
+        <translation>%1 সদস্য</translation>
     </message>
     <message>
         <location line="-11"/>
@@ -22642,7 +22642,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
 <context>
     <name>ScheduledSendController</name>
     <message>
-        <location filename="../src/models/ScheduledSendController.cpp" line="+78"/>
+        <location filename="../src/models/ScheduledSendController.cpp" line="+95"/>
         <source>Kept in Lightning instead: the server cannot hold an encrypted message.</source>
         <translation>এর বদলে Lightning-এ রাখা হয়েছে: সার্ভার এনক্রিপ্টেড বার্তা ধরে রাখতে পারে না।</translation>
     </message>
@@ -22667,7 +22667,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>সার্ভার এই বার্তা পাঠায়নি।</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+26"/>
         <source>Not sent yet: the connection failed. Lightning will try again.</source>
         <translation>এখনও পাঠানো হয়নি: সংযোগ ব্যর্থ হয়েছে। Lightning আবার চেষ্টা করবে।</translation>
     </message>
@@ -22682,7 +22682,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>রুম এই বার্তা গ্রহণ করেনি। এটি পাঠানো হয়নি।</translation>
     </message>
     <message>
-        <location line="+343"/>
+        <location line="+356"/>
         <source>Lightning closed before the server confirmed this message. Check the room before scheduling it again.</source>
         <translation>সার্ভার এই বার্তা নিশ্চিত করার আগেই Lightning বন্ধ হয়ে গিয়েছিল। আবার নির্ধারণের আগে রুমটি দেখুন।</translation>
     </message>
@@ -22692,12 +22692,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>এটি পাঠানোর সময় Lightning বন্ধ হয়ে গিয়েছিল। আবার পাঠানোর আগে রুমটি দেখুন।</translation>
     </message>
     <message>
-        <location line="+79"/>
+        <location line="+81"/>
         <source>Attachment</source>
         <translation>সংযুক্তি</translation>
     </message>
     <message>
-        <location line="+73"/>
+        <location line="+74"/>
         <source>The server could not be asked to cancel this message.</source>
         <translation>এই বার্তা বাতিল করতে সার্ভারকে বলা যায়নি।</translation>
     </message>
@@ -26015,7 +26015,27 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>পাঠান লিখুন; Shift+Enter একটি নতুন লাইন শুরু করে।</translation>
     </message>
     <message>
-        <location line="+129"/>
+        <location line="+18"/>
+        <source>3 seconds</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>5 seconds</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>10 seconds</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+23"/>
+        <source>Holds a text message briefly so it can be taken back before it is sent. It cannot recall a message the server already has.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+86"/>
         <source>Windows spell checker</source>
         <translation>Windows বানান পরীক্ষক</translation>
     </message>
@@ -26235,7 +26255,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
     <message>
         <location line="+1"/>
         <source>%1 images are hidden on this device for this account.</source>
-        <translation>এই অ্যাকাউন্টের জন্য এই ডিভাইসে %1ছবিগুলি লুকানো আছে৷</translation>
+        <translation>এই অ্যাকাউন্টের জন্য এই ডিভাইসে %1 ছবিগুলি লুকানো আছে৷</translation>
     </message>
     <message>
         <location line="+16"/>
@@ -28277,27 +28297,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>যেখানে বার্তা সরানো হয়েছে সেখানে &quot;বার্তা মুছে ফেলা হয়েছে&quot; সারি রাখুন</translation>
     </message>
     <message>
-        <location line="+329"/>
-        <source>3 seconds</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>5 seconds</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>10 seconds</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+23"/>
-        <source>Holds a text message briefly so it can be taken back before it is sent. It cannot recall a message the server already has.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+605"/>
+        <location line="+959"/>
         <source>A global shortcut can be one key on its own, such as a letter, F5 or a numpad key; the numpad counts separately from the main keyboard. A lone letter, digit or symbol works only while you are not typing in a text field, so typing always wins.
 
 Settings page actions also accept Tab and Shift+Tab; those bindings replace normal focus traversal only in Settings.
@@ -28408,7 +28408,7 @@ Escape এবং Lightning নিজে ব্যবহার করে এম�
     <message>
         <location line="-1"/>
         <source>she/her, they/them</source>
-        <translation>she/her, they/them</translation>
+        <translation>সে/তার, তারা/তাদের</translation>
     </message>
     <message>
         <location line="+25"/>
@@ -29192,7 +29192,7 @@ Note: importing keys does not verify this session.</source>
     <message>
         <location line="+19"/>
         <source>Screen sharing needs GStreamer&apos;s %1 element, which isn&apos;t installed. Install the gst-plugins-good package and try again.</source>
-        <translation>স্ক্রীন শেয়ার করার জন্য GStreamer এর %1উপাদান প্রয়োজন, যা ইনস্টল করা নেই। gst-plugins-good প্যাকেজ ইনস্টল করুন এবং আবার চেষ্টা করুন।</translation>
+        <translation>স্ক্রীন শেয়ার করার জন্য GStreamer এর %1 উপাদান প্রয়োজন, যা ইনস্টল করা নেই। gst-plugins-good প্যাকেজ ইনস্টল করুন এবং আবার চেষ্টা করুন।</translation>
     </message>
     <message>
         <location line="+6"/>
@@ -30376,12 +30376,12 @@ Note: importing keys does not verify this session.</source>
     <message>
         <location line="+7"/>
         <source>%1 is already used for %2. Two shortcuts on one key make Qt fire neither of them.</source>
-        <translation>%1ইতিমধ্যেই %2এর জন্য ব্যবহার করা হয়েছে৷ একটি কীতে দুটি শর্টকাট Qt ফায়ার করে না।</translation>
+        <translation>%1 ইতিমধ্যেই %2এর জন্য ব্যবহার করা হয়েছে৷ একটি কীতে দুটি শর্টকাট Qt ফায়ার করে না।</translation>
     </message>
     <message>
         <location line="+17"/>
         <source>%1 is already used for “%2”. Two shortcuts on one key make Qt fire neither of them.</source>
-        <translation>%1ইতিমধ্যেই &quot;%2&quot; এর জন্য ব্যবহৃত হয়েছে৷ একটি কীতে দুটি শর্টকাট Qt ফায়ার করে না।</translation>
+        <translation>%1 ইতিমধ্যেই &quot;%2&quot; এর জন্য ব্যবহৃত হয়েছে৷ একটি কীতে দুটি শর্টকাট Qt ফায়ার করে না।</translation>
     </message>
     <message>
         <location line="+72"/>
@@ -30668,7 +30668,7 @@ Note: importing keys does not verify this session.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+52"/>
+        <location line="+50"/>
         <source>Snippets</source>
         <translation type="unfinished"></translation>
     </message>
@@ -32123,7 +32123,7 @@ Current joined members: %5
     <message>
         <location line="+11"/>
         <source>%1 joined · %2 invited</source>
-        <translation>%1যোগ দিয়েছেন · %2আমন্ত্রিত</translation>
+        <translation>%1 যোগ দিয়েছেন · %2 আমন্ত্রিত</translation>
     </message>
     <message>
         <location line="+16"/>
@@ -33858,7 +33858,7 @@ Proposed audience
     <message>
         <location line="+1"/>
         <source>Shared by %1</source>
-        <translation>%1দ্বারা ভাগ করা</translation>
+        <translation>%1 দ্বারা ভাগ করা</translation>
     </message>
     <message>
         <location line="+10"/>
@@ -38366,17 +38366,17 @@ Proposed audience
 <context>
     <name>VoiceRecorder</name>
     <message>
-        <location filename="../src/media/VoiceRecorder.cpp" line="+59"/>
-        <source>The recording reached the maximum length and was discarded.</source>
-        <translation>রেকর্ডিং সর্বোচ্চ দৈর্ঘ্যে পৌঁছেছে এবং বাতিল হয়েছে।</translation>
-    </message>
-    <message>
-        <location line="+16"/>
+        <location filename="../src/media/VoiceRecorder.cpp" line="+75"/>
         <source>The recording could not be finalized.</source>
         <translation>রেকর্ডিং চূড়ান্ত করা যায়নি।</translation>
     </message>
     <message>
-        <location line="+65"/>
+        <location line="-16"/>
+        <source>The recording reached the maximum length and was discarded.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+81"/>
         <source>Nothing was recorded.</source>
         <translation>কিছুই রেকর্ড হয়নি।</translation>
     </message>
@@ -38409,7 +38409,7 @@ Proposed audience
     <message>
         <location line="+209"/>
         <source>The microphone was disconnected. The recording was discarded.</source>
-        <translation>মাইক্রোফোনের সংযোগ বিচ্ছিন্ন হয়েছে। রেকর্ডিং বাতিল করা হয়েছে।</translation>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
