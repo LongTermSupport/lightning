@@ -299,6 +299,7 @@ fn view_ffi_rejects_null_and_invalid_arguments() {
         ))
         .starts_with("error"));
     }
+}
 
 #[test]
 fn identity_ownership_follows_visible_views_and_reload_at_live() {
@@ -383,5 +384,4 @@ fn identity_ownership_follows_visible_views_and_reload_at_live() {
         timeline.close_room_view(Some(&client), "!b:localhost");
     });
     timeline.shutdown(&runtime);
-}
 }
