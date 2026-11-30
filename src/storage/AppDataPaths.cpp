@@ -339,8 +339,12 @@ QString remindersFile(const QString &accountRootDir)
 
 QString messageExpiryFile(const QString &accountRootDir)
 {
-    Q_UNUSED(accountRootDir);
-    return {};
+    if (accountRootDir.trimmed().isEmpty())
+        return {};
+    const QString clean = QDir::cleanPath(accountRootDir);
+    if (clean != accountRootDir || !QDir::isAbsolutePath(clean))
+        return {};
+    return clean + QLatin1String("/message-expiry.json");
 }
 
 QString followUpsFile(const QString &accountRootDir)
