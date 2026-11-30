@@ -469,7 +469,7 @@ private Q_SLOTS:
             return false;
         };
         const WriteResult result = writeBundle(request);
-        QCOMPARE(result.status, WriteStatus::KeyExportFailed);
+        QCOMPARE(result.status, WriteStatus::StagingReplaced);
         QVERIFY(result.cleanupFailed);
         QCOMPARE(readAll(target), before);
         QVERIFY(QFileInfo(QDir(stagingPath).filePath(
@@ -491,6 +491,100 @@ private Q_SLOTS:
         const WriteResult result = writeBundle(request);
         QCOMPARE(result.status, WriteStatus::WriteFailed);
         QCOMPARE(result.error, QStringLiteral("permissions"));
+        QCOMPARE(readAll(target), before);
+        QCOMPARE(leftovers(dir.path()), QStringList{ QStringLiteral("bundle.zip") });
+    }
+
+    void aSubstitutedDestinationTemporaryIsRefused()
+    {
+#ifdef Q_OS_UNIX
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString target = dir.filePath(QStringLiteral("bundle.zip"));
+        QVERIFY(writeKeyFile(target, QByteArrayLiteral("previous bundle")));
+        const QByteArray before = readAll(target);
+        QString substitutePath;
+        QString movedPath;
+
+        WriteRequest request = requestFor(target);
+        request.overwrite = true;
+        request.beforePublish = [&] {
+            const QStringList temps = QDir(dir.path()).entryList(
+                { QStringLiteral(".bundle.zip.tmp-*") },
+                QDir::Files | QDir::Hidden | QDir::System);
+            if (temps.size() != 1)
+                return;
+            substitutePath = QDir(dir.path()).filePath(temps.first());
+            movedPath = substitutePath + QStringLiteral(".moved");
+            if (!QDir().rename(substitutePath, movedPath))
+                return;
+            QFile substitute(substitutePath);
+            if (!substitute.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                return;
+            substitute.write("substitute");
+            substitute.close();
+        };
+        const WriteResult result = writeBundle(request);
+        QVERIFY(!substitutePath.isEmpty());
+        QCOMPARE(result.status, WriteStatus::TemporaryChanged);
+        QCOMPARE(readAll(target), before);
+        QCOMPARE(readAll(substitutePath), QByteArrayLiteral("substitute"));
+        QVERIFY(QFileInfo(movedPath).exists());
+#else
+        QSKIP("temporary files cannot be renamed while open on this platform");
+#endif
+    }
+
+    void aSubstitutedStagingDirectoryWithAKeyIsRefused()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString target = dir.filePath(QStringLiteral("bundle.zip"));
+        QVERIFY(writeKeyFile(target, QByteArrayLiteral("previous bundle")));
+        const QByteArray before = readAll(target);
+        QString stagingPath;
+
+        WriteRequest request = requestFor(target);
+        request.overwrite = true;
+        request.writeKeys = [&](const QString &path, QString *) {
+            stagingPath = QFileInfo(path).absolutePath();
+            const QString moved = stagingPath + QStringLiteral(".moved");
+            if (!QDir().rename(stagingPath, moved))
+                return false;
+            if (!QDir().mkdir(stagingPath))
+                return false;
+            QFile decoy(QDir(stagingPath).filePath(
+                QString::fromLatin1(kRoomKeysEntryName)));
+            if (!decoy.open(QIODevice::WriteOnly))
+                return false;
+            decoy.write("regular substitute key file");
+            decoy.close();
+            return true;
+        };
+        const WriteResult result = writeBundle(request);
+        QCOMPARE(result.status, WriteStatus::StagingReplaced);
+        QVERIFY(result.cleanupFailed);
+        QCOMPARE(readAll(target), before);
+        QCOMPARE(readAll(QDir(stagingPath).filePath(QString::fromLatin1(kRoomKeysEntryName))),
+                 QByteArrayLiteral("regular substitute key file"));
+    }
+
+    void aCancellationAfterFlushLeavesTheDestinationAlone()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString target = dir.filePath(QStringLiteral("bundle.zip"));
+        QVERIFY(writeKeyFile(target, QByteArrayLiteral("previous bundle")));
+        const QByteArray before = readAll(target);
+        bool keep = true;
+
+        WriteRequest request = requestFor(target);
+        request.overwrite = true;
+        request.keepGoing = [&] { return keep; };
+        request.beforePublish = [&] { keep = false; };
+        const WriteResult result = writeBundle(request);
+        QCOMPARE(result.status, WriteStatus::WriteFailed);
+        QCOMPARE(result.error, QStringLiteral("cancelled"));
         QCOMPARE(readAll(target), before);
         QCOMPARE(leftovers(dir.path()), QStringList{ QStringLiteral("bundle.zip") });
     }

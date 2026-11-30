@@ -22,6 +22,8 @@ enum class WriteStatus {
     KeyExportFailed,
     SettingsRejected,
     ManifestFailed,
+    StagingReplaced,
+    TemporaryChanged,
     WriteFailed,
     FlushFailed,
     RenameFailed,
