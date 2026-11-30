@@ -12,7 +12,7 @@ use matrix_sdk::ruma::events::{Mentions, StateEventType};
 use matrix_sdk::ruma::{EventId, MilliSecondsSinceUnixEpoch, OwnedEventId};
 use matrix_sdk_base::crypto::CollectStrategy;
 use matrix_sdk::config::RequestConfig;
-use matrix_sdk::ruma::api::client::state::get_state_events;
+use matrix_sdk::ruma::api::client::state::{get_state_event_for_key, get_state_events};
 use matrix_sdk::{Client, Room};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -1705,6 +1705,10 @@ struct MembershipOperation {
     /// this identity, never a local clock reading.
     fresh_event_id: Option<String>,
     fresh_origin_ms: Option<u64>,
+    /// A fresh write whose result was indeterminate. It may have replaced the
+    /// identity, so a refresh must reconcile against the server before it can
+    /// decide which created_ts to write. Settlement does not clear this.
+    fresh_unresolved: bool,
 }
 
 /// The newest publish/retract operation per (room, state key).
@@ -1764,6 +1768,28 @@ impl MembershipOperations {
         if latest.latest != operation { return false; }
         latest.fresh_event_id = Some(event_id.to_owned());
         latest.fresh_origin_ms = origin_ms;
+        latest.fresh_unresolved = false;
+        true
+    }
+
+    fn note_fresh_unresolved(&mut self, key: &str, operation: u64) -> bool {
+        let Some(latest) = self.latest.get_mut(key) else { return false };
+        if latest.latest != operation { return false; }
+        latest.fresh_event_id = None;
+        latest.fresh_origin_ms = None;
+        latest.fresh_unresolved = true;
+        true
+    }
+
+    fn reconcile_fresh_identity(
+        &mut self, key: &str, operation: u64, event_id: &str,
+        origin_ms: Option<u64>,
+    ) -> bool {
+        let Some(latest) = self.latest.get_mut(key) else { return false };
+        if latest.latest != operation { return false; }
+        latest.fresh_event_id = Some(event_id.to_owned());
+        latest.fresh_origin_ms = origin_ms;
+        latest.fresh_unresolved = false;
         true
     }
 
@@ -1773,6 +1799,7 @@ impl MembershipOperations {
         let Some(latest) = self.latest.get_mut(key) else { return false };
         if latest.latest != operation { return false; }
         latest.fresh_origin_ms = Some(origin_ms);
+        latest.fresh_unresolved = false;
         true
     }
 
@@ -1781,13 +1808,20 @@ impl MembershipOperations {
         if latest.latest != operation { return false; }
         latest.fresh_event_id = None;
         latest.fresh_origin_ms = None;
+        latest.fresh_unresolved = false;
         true
     }
 
-    fn fresh_identity(&self, key: &str) -> (Option<String>, Option<u64>) {
+    fn fresh_identity(&self, key: &str)
+        -> (Option<String>, Option<u64>, bool)
+    {
         match self.latest.get(key) {
-            Some(latest) => (latest.fresh_event_id.clone(), latest.fresh_origin_ms),
-            None => (None, None),
+            Some(latest) => (
+                latest.fresh_event_id.clone(),
+                latest.fresh_origin_ms,
+                latest.fresh_unresolved,
+            ),
+            None => (None, None, false),
         }
     }
 
@@ -1825,6 +1859,14 @@ fn note_fresh_membership_origin(
     }
 }
 
+fn note_fresh_membership_unresolved(
+    operations: &Mutex<MembershipOperations>, key: &str, operation: u64,
+) {
+    if let Ok(mut map) = operations.lock() {
+        map.note_fresh_unresolved(key, operation);
+    }
+}
+
 fn clear_membership_fresh_identity(
     operations: &Mutex<MembershipOperations>, key: &str, operation: u64,
 ) {
@@ -1835,11 +1877,25 @@ fn clear_membership_fresh_identity(
 
 fn membership_fresh_identity(
     operations: &Mutex<MembershipOperations>, key: &str,
-) -> (Option<String>, Option<u64>) {
+) -> (Option<String>, Option<u64>, bool) {
     operations
         .lock()
         .map(|map| map.fresh_identity(key))
-        .unwrap_or((None, None))
+        .unwrap_or((None, None, false))
+}
+
+fn reconcile_indeterminate_fresh(
+    operations: &Mutex<MembershipOperations>,
+    key: &str,
+    operation: u64,
+    fetched: Option<(String, Option<u64>)>,
+) -> Result<Option<u64>, ()> {
+    let Some((event_id, origin)) = fetched else { return Err(()) };
+    let Ok(mut map) = operations.lock() else { return Err(()) };
+    if !map.reconcile_fresh_identity(key, operation, &event_id, origin) {
+        return Err(());
+    }
+    Ok(origin)
 }
 
 fn membership_operation_current(
@@ -2258,12 +2314,34 @@ pub(crate) fn publish_membership(
         } else {
             None
         };
-        let (fresh_event_id, mut fresh_origin) = if is_refresh && !fresh_session {
-            membership_fresh_identity(&operations, &publish_key)
-        } else {
-            (None, None)
-        };
-        if let Some(fresh_id) = fresh_event_id.as_deref() {
+        let (fresh_event_id, mut fresh_origin, fresh_unresolved) =
+            if is_refresh && !fresh_session {
+                membership_fresh_identity(&operations, &publish_key)
+            } else {
+                (None, None, false)
+            };
+        let mut reconciled_identity: Option<Option<u64>> = None;
+        if fresh_unresolved {
+            let fetched =
+                fetch_server_membership_identity(&client, &room, &state_key)
+                    .await;
+            match reconcile_indeterminate_fresh(
+                &operations, &publish_key, op_id, fetched)
+            {
+                Ok(identity) => reconciled_identity = Some(identity),
+                Err(()) => {
+                    // The server state could not be established, so neither
+                    // the old local echo nor the fresh identity is safe to
+                    // write.
+                    if !timelines.lifecycle_current(lifecycle) { return; }
+                    enqueue_membership_result(
+                        &operations, &events, &publish_key, op_id,
+                        cancelled_publish_event(lifecycle, &room_id, op_id),
+                        cancelled_publish_event(lifecycle, &room_id, op_id));
+                    return;
+                }
+            }
+        } else if let Some(fresh_id) = fresh_event_id.as_deref() {
             let caught_up = existing_state
                 .as_ref()
                 .and_then(|state| state.event_id.as_deref()) == Some(fresh_id);
@@ -2297,8 +2375,12 @@ pub(crate) fn publish_membership(
         }
         let existing_created_ts =
             existing_state.as_ref().and_then(|state| state.created_ts);
-        let created_ts = refresh_created_ts(
-            is_refresh, fresh_session, existing_created_ts, fresh_origin);
+        let created_ts = if let Some(identity) = reconciled_identity {
+            identity
+        } else {
+            refresh_created_ts(
+                is_refresh, fresh_session, existing_created_ts, fresh_origin)
+        };
         let focus = focus.map(|transport| LivekitTransport {
             service_url: transport.service_url.clone(),
             alias: transport
@@ -2346,12 +2428,22 @@ pub(crate) fn publish_membership(
             ),
             Err(_) => (false, "network".to_owned(), String::new()),
         };
+        let write_indeterminate =
+            !ok && publish_failure_is_indeterminate(&category);
 
-        let fresh_origin = if fresh_session && !event_id.is_empty() {
-            let origin = fetch_event_origin_ts_ms(&room, &event_id).await;
-            note_fresh_membership_write(
-                &operations, &publish_key, op_id, &event_id, origin);
-            origin
+        let fresh_origin = if fresh_session {
+            if !event_id.is_empty() {
+                let origin = fetch_event_origin_ts_ms(&room, &event_id).await;
+                note_fresh_membership_write(
+                    &operations, &publish_key, op_id, &event_id, origin);
+                origin
+            } else {
+                if write_indeterminate {
+                    note_fresh_membership_unresolved(
+                        &operations, &publish_key, op_id);
+                }
+                None
+            }
         } else {
             None
         };
@@ -2483,6 +2575,34 @@ async fn read_own_membership_state(room: &Room, state_key: &str)
             now_ms(),
         ),
     })
+}
+
+async fn fetch_server_membership_identity(
+    client: &Client, room: &Room, state_key: &str,
+) -> Option<(String, Option<u64>)> {
+    let mut request = get_state_event_for_key::v3::Request::new(
+        room.room_id().to_owned(),
+        StateEventType::from(EV_MEMBER_LEGACY),
+        state_key.to_owned(),
+    );
+    request.format = get_state_event_for_key::v3::StateEventFormat::Event;
+    let config = RequestConfig::new()
+        .disable_retry()
+        .timeout(DISCOVERY_TIMEOUT);
+    let response = client
+        .send(request)
+        .with_request_config(config)
+        .await
+        .ok()?;
+    let value: serde_json::Value =
+        serde_json::from_str(response.event_or_content.get()).ok()?;
+    let event_id = value.get("event_id")?.as_str()?.to_owned();
+    let origin = inheritable_created_ts(
+        value.get("content")?,
+        value.get("origin_server_ts").and_then(|v| v.as_u64()),
+        now_ms(),
+    );
+    Some((event_id, origin))
 }
 
 async fn fetch_event_origin_ts_ms(room: &Room, event_id: &str) -> Option<u64> {
@@ -4213,6 +4333,96 @@ mod tests {
                 "the wire identity changed across fresh/fallback/refresh"
             );
         }
+    }
+
+    #[test]
+    fn an_indeterminate_fresh_write_reconciles_before_the_next_refresh() {
+        let operations = Mutex::new(MembershipOperations::default());
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let key = "room\u{1f}device";
+
+        assert!(accept_membership_operation(
+            &operations, key, 101, MembershipWrite::Fresh));
+        note_fresh_membership_unresolved(&operations, key, 101);
+        enqueue_membership_result(
+            &operations, &events, key, 101,
+            membership_published_event(
+                9, "!r:x", 101, false, "network", "", "", "", true),
+            cancelled_publish_event(9, "!r:x", 101));
+        {
+            let map = operations.lock().unwrap();
+            let (event_id, origin, unresolved) = map.fresh_identity(key);
+            assert!(unresolved, "the barrier died with the terminal");
+            assert_eq!(event_id, None);
+            assert_eq!(origin, None);
+        }
+        let first_raw = {
+            let queued = events.lock().unwrap();
+            assert_eq!(queued.len(), 1);
+            queued.front().cloned().unwrap()
+        };
+        let first: serde_json::Value =
+            serde_json::from_str(&first_raw).unwrap();
+        assert_eq!(first["op_id"], json!(101));
+        assert_eq!(first["indeterminate"], json!(true));
+
+        assert!(accept_membership_operation(
+            &operations, key, 102, MembershipWrite::Refresh));
+        assert_eq!(
+            reconcile_indeterminate_fresh(&operations, key, 102, None),
+            Err(()),
+            "a refresh proceeded without a server identity"
+        );
+        enqueue_membership_result(
+            &operations, &events, key, 102,
+            cancelled_publish_event(9, "!r:x", 102),
+            cancelled_publish_event(9, "!r:x", 102));
+        assert!(
+            operations.lock().unwrap().fresh_identity(key).2,
+            "a failed refresh cleared the reconciliation barrier"
+        );
+
+        assert!(accept_membership_operation(
+            &operations, key, 103, MembershipWrite::Refresh));
+        let origin = reconcile_indeterminate_fresh(
+            &operations, key, 103,
+            Some(("$server".to_owned(), Some(5_000))),
+        )
+        .expect("the server identity");
+        assert_eq!(origin, Some(5_000));
+        assert!(!operations.lock().unwrap().fresh_identity(key).2);
+        let reconciled_identity: Option<Option<u64>> = Some(origin);
+        let created = reconciled_identity.unwrap_or_else(|| {
+            refresh_created_ts(true, false, Some(111), origin)
+        });
+        assert_eq!(
+            created, Some(5_000),
+            "the old local echo was written after an indeterminate repair"
+        );
+        assert_ne!(created, Some(111));
+        let content = own_membership_content_with_mode(
+            "DEVICE", "@a:x", None, FocusSelection::OldestMembership,
+            "audio", created, MEMBERSHIP_EXPIRY_MS);
+        let member = parse_session_membership(&content, "@a:x", 90_000)
+            .expect("valid");
+        assert_eq!(member.created_ts, 5_000);
+        enqueue_membership_result(
+            &operations, &events, key, 103,
+            membership_published_event(
+                9, "!r:x", 103, true, "", "$server", "", "", false),
+            cancelled_publish_event(9, "!r:x", 103));
+
+        let queued = events.lock().unwrap();
+        assert_eq!(queued.len(), 3, "not one terminal per operation");
+        let ops: Vec<u64> = queued
+            .iter()
+            .map(|raw| {
+                let value: serde_json::Value =
+                    serde_json::from_str(raw).unwrap();
+                value["op_id"].as_u64().unwrap()
+            })
+            .collect();
+        assert_eq!(ops, vec![101, 102, 103]);
     }
 
     #[test]
