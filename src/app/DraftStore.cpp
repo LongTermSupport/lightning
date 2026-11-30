@@ -73,6 +73,8 @@ bool DraftStore::persistAllowed(const QString &realRoomId) const
 {
     if (!m_client || !m_settings || realRoomId.isEmpty())
         return false;
+    if (m_settings->activeAccountUserId().isEmpty())
+        return false;
     const RoomInfo info = m_client->roomInfo(realRoomId);
     if (info.id.isEmpty())
         return false;
