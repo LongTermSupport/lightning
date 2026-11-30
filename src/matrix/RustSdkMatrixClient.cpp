@@ -776,14 +776,20 @@ void RustSdkMatrixClient::refreshMediaKeepState()
         state = QStringLiteral("kept");
     else if (opened == QLatin1String("encrypted"))
         state = QStringLiteral("keptExceptEncrypted");
-    else if (opened == QLatin1String("legacy"))
+    else if (opened == QLatin1String("migration_pending") || opened == QLatin1String("legacy"))
         state = QStringLiteral("keptExceptEncryptedPendingUpload");
-    else if (opened == QLatin1String("memory"))
+    else if (opened == QLatin1String("key_mismatch_preserved")
+             || opened == QLatin1String("unreadable_preserved"))
+        state = QStringLiteral("notKeptStore");
+    else if (opened == QLatin1String("memory")
+             || opened == QLatin1String("temporarily_unavailable"))
         state = m_mediaKeyOutcome == QLatin1String("no-saved-account")
             ? QStringLiteral("notKeptNewSignIn")
             : (m_mediaKeyOutcome == QLatin1String("key")
                    ? QStringLiteral("notKeptStore")
                    : QStringLiteral("notKeptKeyring"));
+    else
+        state = QStringLiteral("unavailable");
     setMediaKeepState(state);
 }
 
