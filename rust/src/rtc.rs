@@ -4984,6 +4984,52 @@ mod tests {
         }
     }
 
+    fn keys_query_from_json(
+        raw: serde_json::Value,
+    ) -> matrix_sdk::ruma::api::client::keys::get_keys::v3::Response {
+        use matrix_sdk::ruma::encryption::{CrossSigningKey, DeviceKeys};
+        use matrix_sdk::ruma::serde::Raw;
+        use matrix_sdk::ruma::{OwnedDeviceId, UserId};
+
+        let object = raw.as_object().expect("keys query object");
+        let mut query =
+            matrix_sdk::ruma::api::client::keys::get_keys::v3::Response::new();
+        if let Some(by_user) = object.get("device_keys").and_then(|v| v.as_object()) {
+            for (user, devices) in by_user {
+                let user = UserId::parse(user).expect("user id").to_owned();
+                let mut map = std::collections::BTreeMap::new();
+                for (device, keys) in devices.as_object().expect("device map") {
+                    let keys: Raw<DeviceKeys> =
+                        Raw::from_json_string(keys.to_string()).expect("device keys");
+                    map.insert(OwnedDeviceId::from(device.as_str()), keys);
+                }
+                query.device_keys.insert(user, map);
+            }
+        }
+        for field in ["master_keys", "self_signing_keys", "user_signing_keys"] {
+            let Some(entries) = object.get(field).and_then(|v| v.as_object()) else {
+                continue;
+            };
+            for (user, key) in entries {
+                let user = UserId::parse(user).expect("user id").to_owned();
+                let key: Raw<CrossSigningKey> =
+                    Raw::from_json_string(key.to_string()).expect("cross-signing key");
+                match field {
+                    "master_keys" => {
+                        query.master_keys.insert(user, key);
+                    }
+                    "self_signing_keys" => {
+                        query.self_signing_keys.insert(user, key);
+                    }
+                    _ => {
+                        query.user_signing_keys.insert(user, key);
+                    }
+                }
+            }
+        }
+        query
+    }
+
     #[tokio::test]
     async fn identity_based_selection_withholds_unverified_call_key_recipients() {
         use matrix_sdk::deserialized_responses::WithheldCode;
@@ -4993,7 +5039,7 @@ mod tests {
 
         let machine =
             OlmMachine::new(user_id!("@me:localhost"), device_id!("ABCDEFGH")).await;
-        let query: matrix_sdk::ruma::api::client::keys::get_keys::v3::Response =
+        let raw: serde_json::Value =
             serde_json::from_str(r#"            {
                         "device_keys": {
                             "@good:localhost": {
@@ -5084,6 +5130,8 @@ mod tests {
                             }
                         }
                     }"#).expect("keys query fixture");
+        let query = keys_query_from_json(raw);
+
         machine
             .mark_request_as_sent(&TransactionId::new(), &query)
             .await
