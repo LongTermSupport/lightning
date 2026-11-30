@@ -5,10 +5,12 @@
 #include <QAbstractListModel>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QFont>
 #include <QGuiApplication>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQmlExpression>
 #include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -478,6 +480,113 @@ QString longExplanation()
     while (out.size() < 300)
         out += sentence;
     return out.left(340);
+}
+
+QVariant qmlValue(QObject *scope, const QString &expression)
+{
+    QQmlExpression value(qmlContext(scope), nullptr, expression);
+    const QVariant result = value.evaluate();
+    if (value.hasError())
+        qWarning("%s", qPrintable(value.error().toString()));
+    return result;
+}
+
+void setTextScale(QObject *scope, qreal scale)
+{
+    qmlValue(scope, QStringLiteral("AppTheme.textScale = %1").arg(scale));
+    QCoreApplication::processEvents();
+}
+
+QString recoveryCardContainmentError(SectionHarness &harness,
+                                     const QString &issueId)
+{
+    auto *row = harness.find(QStringLiteral("recoveryCenterRow_") + issueId);
+    auto *explanation =
+        harness.find(QStringLiteral("recoveryCenterExplanation_") + issueId);
+    if (!row || !explanation)
+        return QStringLiteral("%1 row or explanation is missing").arg(issueId);
+
+    QQuickItem *card = row->parentItem();
+    while (card && card->parentItem() != harness.section)
+        card = card->parentItem();
+    if (!card)
+        return QStringLiteral("the row is not inside a card");
+
+    QStringList failures;
+    const QRectF cardRect = sceneRect(card);
+    if (cardRect.width() > harness.window->width()) {
+        failures << QStringLiteral("card is %1px wide in a %2px window")
+                        .arg(cardRect.width())
+                        .arg(harness.window->width());
+    }
+
+    QList<QQuickItem *> stack{ card };
+    int contained = 0;
+    while (!stack.isEmpty()) {
+        QQuickItem *item = stack.takeLast();
+        if (item->isVisible() && item->width() > 0 && item->height() > 0) {
+            const QRectF rect = sceneRect(item);
+            if (!cardRect.adjusted(-1, -1, 1, 1).contains(rect)) {
+                failures << QStringLiteral("%1 (%2) under %3 %4 leaves card %5")
+                                .arg(item->objectName(),
+                                     QString::fromLatin1(
+                                         item->metaObject()->className()),
+                                     namedAncestor(item->parentItem()),
+                                     rectText(rect), rectText(cardRect));
+            }
+            ++contained;
+        }
+        stack.append(item->childItems());
+    }
+    if (contained < 5)
+        failures << QStringLiteral("only %1 items under the card").arg(contained);
+
+    const QRectF rowRect = sceneRect(row);
+    for (QQuickItem *child : row->childItems()) {
+        if (!child->isVisible() || child->width() <= 0 || child->height() <= 0)
+            continue;
+        if (!rowRect.adjusted(-1, -1, 1, 1).contains(sceneRect(child))) {
+            failures << QStringLiteral("%1 %2 outside row %3")
+                            .arg(child->objectName(),
+                                 rectText(sceneRect(child)), rectText(rowRect));
+        }
+    }
+    if (failures.isEmpty())
+        return {};
+
+    auto *checked = harness.find(
+        QStringLiteral("recoveryCenterChecked_") + issueId);
+    auto *action = harness.find(
+        QStringLiteral("recoveryCenterAction_") + issueId);
+    QString detail = QStringLiteral("row=%1 checked=%2 action=%3\n%4")
+                         .arg(rectText(rowRect),
+                              checked ? rectText(sceneRect(checked))
+                                      : QStringLiteral("missing"),
+                              action ? rectText(sceneRect(action))
+                                     : QStringLiteral("missing"),
+                              failures.join('\n'));
+    if (checked) {
+        detail += QStringLiteral("\nchecked width=%1 implicit=%2 min=%3 pref=%4")
+                      .arg(checked->width())
+                      .arg(checked->implicitWidth())
+                      .arg(layoutHint(checked, "minimumWidth").toReal())
+                      .arg(layoutHint(checked, "preferredWidth").toReal());
+    }
+    if (action) {
+        detail += QStringLiteral("\naction width=%1 implicit=%2 min=%3 text=%4")
+                      .arg(action->width())
+                      .arg(action->implicitWidth())
+                      .arg(layoutHint(action, "minimumWidth").toReal())
+                      .arg(action->property("text").toString());
+        if (auto *label = action->findChild<QQuickItem *>(
+                QStringLiteral("buttonLabel"))) {
+            detail += QStringLiteral(" label width=%1 implicit=%2 text=%3")
+                          .arg(label->width())
+                          .arg(label->implicitWidth())
+                          .arg(label->property("text").toString());
+        }
+    }
+    return detail;
 }
 
 }
@@ -1148,6 +1257,10 @@ private slots:
         QVERIFY2(harness.section, qPrintable(harness.loadError));
         QVariantMap snapshot = readySnapshot();
         snapshot.insert(QStringLiteral("device_cross_signed"), false);
+        snapshot.insert(QStringLiteral("has_self_signing"), false);
+        snapshot.insert(QStringLiteral("has_user_signing"), false);
+        snapshot.insert(QStringLiteral("own_identity_available"), true);
+        snapshot.insert(QStringLiteral("own_identity_verified"), false);
         snapshot.insert(QStringLiteral("backup_exists_on_server"), false);
         harness.apply(snapshot);
         harness.model.setCredentialsUnavailable(true);
@@ -1197,7 +1310,7 @@ private slots:
             const char *anchor;
         };
         const Target targets[] = {
-            { "sessions", "verificationStatusCard" },
+            { "sessions", "sessionsTrustCard" },
             { "sessions", "backupManagementCard" },
             { "privacy", "privacyStorageFactsCard" },
         };
@@ -1318,86 +1431,63 @@ private slots:
             explanationItem->property("lineCount").toInt() > 1, 2000);
         QCOMPARE(explanationItem->property("text").toString(), explanation);
 
-        QQuickItem *card = row->parentItem();
-        while (card && card->parentItem() != harness.section)
-            card = card->parentItem();
-        QVERIFY2(card, "the row is not inside a card");
-        const QRectF cardRect = sceneRect(card);
-        QVERIFY2(cardRect.width() <= harness.window->width(),
-                 qPrintable(QStringLiteral("card is %1px wide in a %2px window")
-                                .arg(cardRect.width())
-                                .arg(harness.window->width())));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            recoveryCardContainmentError(harness, QStringLiteral("longText"))
+                .isEmpty(),
+            2000);
+        const QString error =
+            recoveryCardContainmentError(harness, QStringLiteral("longText"));
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+    }
 
-        QList<QQuickItem *> stack{ card };
-        int contained = 0;
-        QStringList overflows;
-        while (!stack.isEmpty()) {
-            QQuickItem *item = stack.takeLast();
-            if (item->isVisible() && item->width() > 0 && item->height() > 0) {
-                const QRectF rect = sceneRect(item);
-                if (!cardRect.adjusted(-1, -1, 1, 1).contains(rect)) {
-                    overflows << QStringLiteral("%1 (%2) under %3 %4 leaves "
-                                                "card %5")
-                                     .arg(item->objectName(),
-                                          QString::fromLatin1(
-                                              item->metaObject()->className()),
-                                          namedAncestor(item->parentItem()),
-                                          rectText(rect), rectText(cardRect));
-                }
-                ++contained;
-            }
-            stack.append(item->childItems());
-        }
-        auto *checked = harness.find(
-            QStringLiteral("recoveryCenterChecked_longText"));
-        auto *action = harness.find(
-            QStringLiteral("recoveryCenterAction_longText"));
-        QString detail = QStringLiteral(
-                             "row=%1 checked=%2 action=%3\n%4")
-                             .arg(rectText(sceneRect(row)),
-                                  checked ? rectText(sceneRect(checked))
-                                          : QStringLiteral("missing"),
-                                  action ? rectText(sceneRect(action))
-                                         : QStringLiteral("missing"),
-                                  overflows.join('\n'));
-        if (checked) {
-            detail += QStringLiteral(
-                          "\nchecked width=%1 implicit=%2 min=%3 pref=%4")
-                          .arg(checked->width())
-                          .arg(checked->implicitWidth())
-                          .arg(layoutHint(checked, "minimumWidth").toReal())
-                          .arg(layoutHint(checked, "preferredWidth").toReal());
-        }
-        if (action) {
-            detail += QStringLiteral(
-                          "\naction width=%1 implicit=%2 min=%3 text=%4")
-                          .arg(action->width())
-                          .arg(action->implicitWidth())
-                          .arg(layoutHint(action, "minimumWidth").toReal())
-                          .arg(action->property("text").toString());
-            if (auto *label = action->findChild<QQuickItem *>(
-                    QStringLiteral("buttonLabel")))
-                detail += QStringLiteral(
-                              " label width=%1 implicit=%2 text=%3")
-                              .arg(label->width())
-                              .arg(label->implicitWidth())
-                              .arg(label->property("text").toString());
-        }
-        QVERIFY2(overflows.isEmpty(), qPrintable(detail));
-        QVERIFY2(contained >= 5, qPrintable(QStringLiteral("only %1 items").arg(contained)));
+    void longExplanationReflowsAfterTheTextScaleChanges()
+    {
+        const QString explanation = longExplanation();
+        QVERIFY(explanation.size() >= 300);
+        LongTextModel model(explanation);
+        SectionHarness harness(60000, &model);
+        QVERIFY2(harness.section, qPrintable(harness.loadError));
+        harness.window->resize(360, 1200);
+        QCoreApplication::processEvents();
 
-        const QRectF rowRect = sceneRect(row);
-        QStringList rowOverflows;
-        for (QQuickItem *child : row->childItems()) {
-            if (!child->isVisible() || child->width() <= 0 || child->height() <= 0)
-                continue;
-            if (!rowRect.adjusted(-1, -1, 1, 1).contains(sceneRect(child)))
-                rowOverflows << QStringLiteral("%1 %2 outside %3")
-                                    .arg(child->objectName(),
-                                         rectText(sceneRect(child)),
-                                         rectText(rowRect));
-        }
-        QVERIFY2(rowOverflows.isEmpty(), qPrintable(rowOverflows.join('\n')));
+        auto *explanationItem =
+            harness.find(QStringLiteral("recoveryCenterExplanation_longText"));
+        QVERIFY(explanationItem);
+        QCOMPARE(qmlValue(harness.window, QStringLiteral("AppTheme.textScale"))
+                     .toReal(),
+                 1.0);
+        const int fontBefore =
+            explanationItem->property("font").value<QFont>().pixelSize();
+        QVERIFY(fontBefore > 0);
+
+        setTextScale(harness.window, 1.5);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            qFuzzyCompare(qmlValue(harness.window,
+                                   QStringLiteral("AppTheme.textScale"))
+                              .toReal(),
+                          1.5),
+            2000);
+        auto *scaledItem =
+            harness.find(QStringLiteral("recoveryCenterExplanation_longText"));
+        QVERIFY(scaledItem);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            scaledItem->property("font").value<QFont>().pixelSize() > fontBefore,
+            2000);
+        QCOMPARE(scaledItem->property("font").value<QFont>().pixelSize(),
+                 qmlValue(harness.window,
+                          QStringLiteral("AppTheme.settingsHintSize"))
+                     .toInt());
+        QCOMPARE(scaledItem->property("text").toString(), explanation);
+
+        QTRY_VERIFY_WITH_TIMEOUT(
+            scaledItem->property("lineCount").toInt() > 1, 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            recoveryCardContainmentError(harness, QStringLiteral("longText"))
+                .isEmpty(),
+            2000);
+        const QString error =
+            recoveryCardContainmentError(harness, QStringLiteral("longText"));
+        QVERIFY2(error.isEmpty(), qPrintable(error));
     }
 
     void settingsKeepsOneRecoveryKeyEntryAndTheCenterAddsNone()

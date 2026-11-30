@@ -113,8 +113,12 @@ ColumnLayout {
                     Accessible.name: text
                 }
                 AppButton {
+                    id: refreshButton
                     objectName: "recoveryCenterRefresh"
-                    Layout.minimumWidth: implicitWidth
+                    Layout.minimumWidth: Math.max(
+                        AppTheme.buttonMinWidth,
+                        Math.ceil(refreshMetrics.advanceWidth) + 1
+                            + 2 * AppTheme.buttonPaddingHSm)
                     storm: true
                     size: "sm"
                     text: root.center && root.center.refreshing
@@ -122,6 +126,13 @@ ColumnLayout {
                           : qsTr("Check again")
                     Accessible.name: qsTr("Check the recovery state again")
                     onClicked: root.refresh()
+                    TextMetrics {
+                        id: refreshMetrics
+                        font.family: AppTheme.menuFont
+                        font.pixelSize: AppTheme.textMeta
+                        font.weight: AppTheme.weightStrong
+                        text: refreshButton.text
+                    }
                 }
             }
 
@@ -180,11 +191,24 @@ ColumnLayout {
                         }
                         StatusChip {
                             objectName: "recoveryCenterIndicator_" + issueRow.issueId
-                            Layout.minimumWidth: implicitWidth
+                            Layout.minimumWidth: Math.max(
+                                AppTheme.chipHeight,
+                                Math.ceil(chipMetrics.advanceWidth) + 1
+                                    + (root.severityIcon(issueRow.severity).length > 0
+                                       ? AppTheme.textMicro + 1
+                                           + AppTheme.spacing2 : 0)
+                                    + 2 * AppTheme.chipPaddingH)
                             storm: true
                             label: root.knowledgeText(issueRow.knowledge)
                             iconName: root.severityIcon(issueRow.severity)
                             tone: root.severityTone(issueRow.severity)
+                            TextMetrics {
+                                id: chipMetrics
+                                font.family: AppTheme.uiFont
+                                font.pixelSize: AppTheme.textMicro
+                                font.weight: AppTheme.weightBold
+                                text: root.knowledgeText(issueRow.knowledge)
+                            }
                         }
                     }
                     Label {
@@ -220,13 +244,23 @@ ColumnLayout {
                         }
                         AppButton {
                             objectName: "recoveryCenterAction_" + issueRow.issueId
-                            Layout.minimumWidth: implicitWidth
+                            Layout.minimumWidth: Math.max(
+                                AppTheme.buttonMinWidth,
+                                Math.ceil(actionMetrics.advanceWidth) + 1
+                                    + 2 * AppTheme.buttonPaddingHSm)
                             storm: true
                             size: "sm"
                             visible: issueRow.actionId.length > 0
-                            text: root.actionText(issueRow.actionId)
+                            text: actionMetrics.text
                             Accessible.name: text
                             onClicked: root.activate(issueRow.actionId)
+                            TextMetrics {
+                                id: actionMetrics
+                                font.family: AppTheme.menuFont
+                                font.pixelSize: AppTheme.textMeta
+                                font.weight: AppTheme.weightStrong
+                                text: root.actionText(issueRow.actionId)
+                            }
                         }
                     }
                 }
