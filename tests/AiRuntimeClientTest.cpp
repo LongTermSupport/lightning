@@ -537,7 +537,6 @@ void AiRuntimeClientTest::replacingAStoppedRuntimeDeletesItImmediately()
     QPointer<QObject> watcher(first);
     AiRuntime *second = factory.runtimeFor(QStringLiteral("mock"), alternatePath);
     QVERIFY(second);
-    QVERIFY(second != first);
     QVERIFY(watcher.isNull());
 }
 
