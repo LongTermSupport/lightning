@@ -2757,7 +2757,10 @@ private Q_SLOTS:
                  QStringLiteral("a (2).bin"));
         QFile existingAgain(dir.filePath(QStringLiteral("a.bin")));
         QVERIFY(existingAgain.open(QIODevice::ReadOnly));
-        QCOMPARE(existingAgain.readAll(), QByteArray("new"));
+        QCOMPARE(existingAgain.readAll(), QByteArray("old"));
+        QFile firstWritten(dir.filePath(QStringLiteral("a (1).bin")));
+        QVERIFY(firstWritten.open(QIODevice::ReadOnly));
+        QCOMPARE(firstWritten.readAll(), QByteArray("new"));
         QFile replaced(completed2.at(0).at(1).toString());
         QVERIFY(replaced.open(QIODevice::ReadOnly));
         QCOMPARE(replaced.readAll(), QByteArray("replaced"));
