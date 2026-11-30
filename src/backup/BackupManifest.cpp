@@ -244,7 +244,7 @@ private:
         return at > begin;
     }
 
-    static void skipSpace(qsizetype &at)
+    void skipSpace(qsizetype &at)
     {
         while (at < m_bytes.size()) {
             const char c = m_bytes.at(at);
