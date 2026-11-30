@@ -654,7 +654,6 @@ void AiRuntimeClientTest::secondRunWhileOneIsActiveIsBusy()
 {
     AiRuntimeClient client(kMockRuntime);
     QSignalSpy progress(&client, &AiRuntime::jobProgress);
-    QSignalSpy finished(&client, &AiRuntime::jobFinished);
 
     client.run(90, transcriptionRequest(QStringLiteral("slow")));
     QTRY_VERIFY_WITH_TIMEOUT(progress.count() > 0, 5000);
@@ -664,9 +663,10 @@ void AiRuntimeClientTest::secondRunWhileOneIsActiveIsBusy()
     QCOMPARE(second.count(), 1);
     QCOMPARE(takeResult(second).error, ErrorCode::Busy);
 
+    QSignalSpy cancelled(&client, &AiRuntime::jobFinished);
     client.cancel(90);
-    QVERIFY(finished.wait(5000));
-    QCOMPARE(takeResult(finished).error, ErrorCode::Cancelled);
+    QVERIFY(cancelled.wait(5000));
+    QCOMPARE(takeResult(cancelled).error, ErrorCode::Cancelled);
 
     QSignalSpy later(&client, &AiRuntime::jobFinished);
     client.run(92, transcriptionRequest());

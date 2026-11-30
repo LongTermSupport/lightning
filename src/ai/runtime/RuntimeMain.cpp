@@ -119,16 +119,7 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
             };
 
             if (op == QLatin1String("hello")) {
-                std::thread([backendPtr, backendMutex, output, requestId] {
-                    QJsonObject object;
-                    {
-                        std::lock_guard<std::mutex> lock(*backendMutex);
-                        object = backendPtr->hello();
-                    }
-                    if (!requestId.isUndefined())
-                        object.insert(QStringLiteral("re"), requestId);
-                    writeFrame(output, object);
-                }).detach();
+                reply(backendPtr->hello());
                 continue;
             }
             if (op == QLatin1String("probe")) {
