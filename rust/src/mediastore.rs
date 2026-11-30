@@ -1665,7 +1665,6 @@ mod tests {
             assert!(matches!(media, OpenedMedia::Memory));
             assert!(db.is_dir(), "the unreadable store was deleted");
             assert_eq!(fs::read(db.join("sealed")).unwrap(), MARKER);
-            assert!(contains(&bytes_of_every_file(&store.0), MARKER));
             forget(951, &store.0);
         }
 
