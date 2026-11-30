@@ -775,4 +775,28 @@ mod tests {
         fs::remove_dir_all(&store.0).unwrap();
         assert!(!store.cache().exists());
     }
+
+    mod rel_s01 {
+        use super::*;
+
+        #[test]
+        fn media_store_currently_lives_under_disposable_cache() {
+            let store = Store::new("rel-s01-media-placement");
+            let placement = prepare(&store.0, true);
+            let cache = store.cache();
+            let media = placement.media_store.join(crate::mediastore::DIR_NAME);
+            assert_eq!(placement.media_store, cache);
+            assert!(
+                media.starts_with(&cache),
+                "the media store is outside the account's cache directory: {}",
+                media.display()
+            );
+            let tag = fs::read_to_string(cache.join(CACHEDIR_TAG))
+                .expect("the cache directory has no CACHEDIR.TAG");
+            assert!(
+                tag.starts_with("Signature: 8a477f597d28d172789f06886806bc55"),
+                "the cache directory is not tagged disposable: {tag}"
+            );
+        }
+    }
 }

@@ -1295,4 +1295,71 @@ mod tests {
         assert!(!stale.exists(), "an expired kept file survived the open");
         assert!(fresh.exists());
     }
+
+    mod rel_s01 {
+        use super::*;
+
+        /// The same three SDK calls as `rooms::clear_kept_media`; a `Client` is
+        /// not needed to observe what they do to pinned rows.
+        #[tokio::test]
+        async fn queued_attachment_pin_survives_sdk_clean() {
+            let store = Store::new("rel-s01-pin-clean");
+            let plain = SqliteStoreConfig::new(&store.0);
+            set_key(18, &store.0, Some(KeyBytes(KEY_A)), true);
+            let queued = "mxc://example.org/NotUploadedYet";
+            let received = "mxc://example.org/DownloadedEarlier";
+            let (media, _) = open_media(&store.0, &plain).await.unwrap();
+            let OpenedMedia::Sqlite(media) = media else { panic!("not opened on disk") };
+            media
+                .set_media_retention_policy(crate::rooms::media_retention_policy())
+                .await
+                .unwrap();
+            media
+                .add_media_content(
+                    &request(queued),
+                    MARKER.to_vec(),
+                    IgnoreMediaRetentionPolicy::Yes,
+                )
+                .await
+                .unwrap();
+            media
+                .add_media_content(
+                    &request(received),
+                    b"downloaded bytes".to_vec(),
+                    IgnoreMediaRetentionPolicy::No,
+                )
+                .await
+                .unwrap();
+            let empty = matrix_sdk::media::MediaRetentionPolicy::new()
+                .with_max_cache_size(Some(0))
+                .with_max_file_size(Some(0));
+            assert!(media.set_media_retention_policy(empty).await.is_ok());
+            assert!(media.clean().await.is_ok());
+            assert!(media
+                .set_media_retention_policy(crate::rooms::media_retention_policy())
+                .await
+                .is_ok());
+            assert_eq!(
+                media.get_media_content(&request(queued)).await.unwrap().as_deref(),
+                Some(MARKER),
+                "the SDK clean dropped an attachment the send queue pinned"
+            );
+            assert_eq!(
+                media.get_media_content(&request(received)).await.unwrap(),
+                None,
+                "an unpinned item survived, so this fixture proves nothing about pins"
+            );
+            drop(media);
+
+            let (media, _) = open_media(&store.0, &plain).await.unwrap();
+            let OpenedMedia::Sqlite(media) = media else { panic!("not reopened") };
+            assert_eq!(
+                media.get_media_content(&request(queued)).await.unwrap().as_deref(),
+                Some(MARKER),
+                "the pinned attachment did not survive a restart"
+            );
+            drop(media);
+            forget(18, &store.0);
+        }
+    }
 }
