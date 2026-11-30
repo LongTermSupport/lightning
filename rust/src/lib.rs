@@ -678,11 +678,31 @@ impl RustClient {
     ///
     /// Tracking matters for data at rest: an untracked thread owning a Client
     /// (e.g. `Recovery::recover()` importing Megolm sessions) could still be
-    /// writing the SQLite store while account removal deletes it. A correlated
-    /// action settles exactly one terminal, so a panic or a pool failure cannot
-    /// leave its op pending; an uncorrelated one reports a generic error.
-    /// Returns false only when admission refused the start.
-    fn spawn_reported_action<F>(
+    /// writing the SQLite store while account removal deletes it.
+    fn spawn_reported_action<F>(&self, label: &'static str, future: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let _ = self.spawn_reported_action_inner(label, None, future);
+    }
+
+    /// The correlated form settles exactly one terminal, so a panic or a pool
+    /// failure cannot leave an accepted operation pending. Returns false only
+    /// when admission refused the start.
+    fn spawn_correlated_action<F>(
+        &self,
+        label: &'static str,
+        family: opoutcome::Family,
+        op_id: u64,
+        future: F,
+    ) -> bool
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        self.spawn_reported_action_inner(label, Some((family, op_id)), future)
+    }
+
+    fn spawn_reported_action_inner<F>(
         &self,
         label: &'static str,
         correlation: Option<(opoutcome::Family, u64)>,
@@ -3473,7 +3493,7 @@ pub unsafe extern "C" fn mx_rust_send_text(
         };
 
         let events = Arc::clone(&bridge.events);
-        bridge.spawn_reported_action("send_text", None, async move {
+        bridge.spawn_reported_action("send_text", async move {
             let Some(room_id_ref) = RoomId::parse(&room_id).ok() else {
                 enqueue(
                     &events,
@@ -3548,7 +3568,7 @@ pub unsafe extern "C" fn mx_rust_probe_encrypted_send(
         };
 
         let events = Arc::clone(&bridge.events);
-        bridge.spawn_reported_action("probe_encrypted_send", None, async move {
+        bridge.spawn_reported_action("probe_encrypted_send", async move {
             let Some(room_id_ref) = RoomId::parse(&room_id).ok() else {
                 enqueue(
                     &events,
@@ -3629,7 +3649,7 @@ pub unsafe extern "C" fn mx_rust_recover_from_backup(
         };
         let events = Arc::clone(&bridge.events);
         let timelines = Arc::clone(&bridge.timelines);
-        bridge.spawn_reported_action("recover_backup", None, async move {
+        bridge.spawn_reported_action("recover_backup", async move {
             enqueue(
                 &events,
                 json!({ "type": "key_backup_status", "state": "attempted" }),
@@ -5703,8 +5723,8 @@ pub unsafe extern "C" fn mx_rust_rename_device(
         let events = Arc::clone(&bridge.events);
         let lifecycle = bridge.timelines.lifecycle();
         let timelines = Arc::clone(&bridge.timelines);
-        let accepted = bridge.spawn_reported_action("rename_device",
-            Some((opoutcome::Family::Identity, op_id)),
+        let accepted = bridge.spawn_correlated_action("rename_device",
+            opoutcome::Family::Identity, op_id,
             async move {
             use matrix_sdk::ruma::api::client::device::update_device;
             use matrix_sdk::ruma::OwnedDeviceId;
@@ -5763,8 +5783,8 @@ pub unsafe extern "C" fn mx_rust_backup_action(
         let timelines = Arc::clone(&bridge.timelines);
         let store_path = bridge.store_path.clone();
         let mints_key = matches!(action.as_str(), "enable" | "reset_key");
-        let accepted = bridge.spawn_reported_action("backup_action",
-            Some((opoutcome::Family::Identity, op_id)),
+        let accepted = bridge.spawn_correlated_action("backup_action",
+            opoutcome::Family::Identity, op_id,
             async move {
             let marker = mints_key.then(|| recovery::SetupMarker::start(&store_path));
             let encryption = client.encryption();
@@ -5863,7 +5883,7 @@ pub unsafe extern "C" fn mx_rust_request_backup_progress(
         let events = Arc::clone(&bridge.events);
         let lifecycle = bridge.timelines.lifecycle();
         let timelines = Arc::clone(&bridge.timelines);
-        bridge.spawn_reported_action("backup_progress", None, async move {
+        bridge.spawn_reported_action("backup_progress", async move {
             use matrix_sdk::encryption::backups::UploadState;
             let backups = client.encryption().backups();
             let state = format!("{:?}", backups.state()).to_lowercase();
@@ -16622,7 +16642,7 @@ mod tests {
     fn a_reported_action_is_registered_in_the_pool_shutdown_drains() {
         let bridge = test_bridge();
         let (release, released) = tokio::sync::oneshot::channel::<()>();
-        bridge.spawn_reported_action("test_action", None, async move {
+        bridge.spawn_reported_action("test_action", async move {
             let _ = released.await;
         });
         assert_eq!(
@@ -16641,7 +16661,7 @@ mod tests {
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = ReleaseFlag(std::sync::Arc::clone(&released));
         let (release, hold) = tokio::sync::oneshot::channel::<()>();
-        bridge.spawn_reported_action("test_action", None, async move {
+        bridge.spawn_reported_action("test_action", async move {
             let _flag = flag;
             let _ = hold.await;
         });
@@ -16667,7 +16687,7 @@ mod tests {
     #[test]
     fn a_panicking_action_still_reports_itself_the_way_run_async_did() {
         let bridge = test_bridge();
-        bridge.spawn_reported_action("test_action", None, async {
+        bridge.spawn_reported_action("test_action", async {
             panic!("deliberate test panic");
         });
         bridge.shutdown_managed_tasks();
@@ -16716,9 +16736,9 @@ mod tests {
         let bridge = test_bridge();
         let lifecycle = bridge.timelines.lifecycle();
         let sentinel = "LIGHTNING_PANIC_PAYLOAD-before-poll";
-        assert!(bridge.spawn_reported_action(
+        assert!(bridge.spawn_correlated_action(
             "test_action",
-            Some((super::opoutcome::Family::Generic, 61)),
+            super::opoutcome::Family::Generic, 61,
             async move { panic!("{sentinel}") },
         ));
         bridge.shutdown_managed_tasks();
@@ -16730,9 +16750,9 @@ mod tests {
         let bridge = test_bridge();
         let lifecycle = bridge.timelines.lifecycle();
         let sentinel = "LIGHTNING_PANIC_PAYLOAD-after-yield";
-        assert!(bridge.spawn_reported_action(
+        assert!(bridge.spawn_correlated_action(
             "test_action",
-            Some((super::opoutcome::Family::Generic, 62)),
+            super::opoutcome::Family::Generic, 62,
             async move {
                 tokio::task::yield_now().await;
                 panic!("{sentinel}");
@@ -16752,9 +16772,9 @@ mod tests {
         assert!(bridge.room_action_tasks.lock().is_err());
         let lifecycle = bridge.timelines.lifecycle();
         let sentinel = "LIGHTNING_PANIC_PAYLOAD-never-polled";
-        assert!(bridge.spawn_reported_action(
+        assert!(bridge.spawn_correlated_action(
             "test_action",
-            Some((super::opoutcome::Family::Generic, 63)),
+            super::opoutcome::Family::Generic, 63,
             async move { panic!("{sentinel}") },
         ));
         assert_one_panicked_terminal(&bridge, 63, lifecycle, sentinel);
@@ -16768,9 +16788,9 @@ mod tests {
             bridge.timelines.lifecycle(),
             64,
         );
-        assert!(bridge.spawn_reported_action(
+        assert!(bridge.spawn_correlated_action(
             "test_action",
-            Some((super::opoutcome::Family::Generic, 64)),
+            super::opoutcome::Family::Generic, 64,
             async {},
         ));
         bridge.shutdown_managed_tasks();
@@ -16792,9 +16812,9 @@ mod tests {
         let released = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = ReleaseFlag(std::sync::Arc::clone(&released));
         let (release, hold) = tokio::sync::oneshot::channel::<()>();
-        assert!(bridge.spawn_reported_action(
+        assert!(bridge.spawn_correlated_action(
             "test_action",
-            Some((super::opoutcome::Family::Generic, 65)),
+            super::opoutcome::Family::Generic, 65,
             async move {
                 let _flag = flag;
                 let _ = hold.await;
@@ -16934,6 +16954,27 @@ mod tests {
             source.contains("fn spawn_reported_action"),
             "the scan is not reading the file it thinks it is"
         );
+        assert!(
+            source.contains("fn spawn_correlated_action"),
+            "the correlated spawn helper is gone"
+        );
+        for label in [
+            "send_text",
+            "probe_encrypted_send",
+            "recover_backup",
+            "backup_progress",
+        ] {
+            assert!(
+                source.contains(&format!("spawn_reported_action(\"{label}\"")),
+                "{label} no longer rides the tracked room-action pool"
+            );
+        }
+        for label in ["rename_device", "backup_action"] {
+            assert!(
+                source.contains(&format!("spawn_correlated_action(\"{label}\"")),
+                "{label} lost its correlated tracked spawn"
+            );
+        }
         for label in [
             "send_text",
             "probe_encrypted_send",
@@ -16942,10 +16983,6 @@ mod tests {
             "backup_action",
             "backup_progress",
         ] {
-            assert!(
-                source.contains(&format!("spawn_reported_action(\"{label}\"")),
-                "{label} no longer rides the tracked room-action pool"
-            );
             assert!(
                 !source.contains(&format!("run_async(runtime_events, \"{label}\"")),
                 "{label} went back to a detached thread and a throwaway runtime"
