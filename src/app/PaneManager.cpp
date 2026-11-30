@@ -358,37 +358,47 @@ void PaneManager::applyWorkspace(const WorkspaceSet::Workspace &workspace)
     QHash<ConversationPane *, Entry> previous;
     for (const Entry &entry : std::as_const(m_entries)) {
         previous.insert(entry.pane, entry);
-        if (entry.pane && entry.pane != m_primary)
+        if (entry.pane)
             reusable.insert(entry.id, entry.pane);
     }
 
     QList<Entry> next;
     next.reserve(records.size());
-    for (int i = 0; i < records.size(); ++i) {
-        const WorkspaceSet::PaneRecord &record = records.at(i);
+    bool primaryUsed = false;
+    for (const WorkspaceSet::PaneRecord &record : records) {
         Entry entry;
-        if (i == 0)
-            entry.pane = m_primary;
-        else if (reusable.contains(record.id))
+        if (reusable.contains(record.id))
             entry.pane = reusable.take(record.id);
-        else if (m_factory)
+        if (!entry.pane && !primaryUsed) {
+            entry.pane = m_primary;
+            primaryUsed = true;
+        } else if (!entry.pane && m_factory) {
             entry.pane = m_factory(record.id);
+        }
         if (!entry.pane)
             continue;
-        if (entry.pane != m_primary)
+        if (entry.pane == m_primary)
+            primaryUsed = true;
+        else
             entry.pane->setParent(this);
         entry.id = record.id;
         entry.size = record.size;
         entry.threadRoot = record.thread;
         if (previous.contains(entry.pane)) {
-            entry.visible = previous.value(entry.pane).visible;
-            entry.rendered = previous.value(entry.pane).rendered;
-            entry.atLatest = previous.value(entry.pane).atLatest;
+            const Entry old = previous.value(entry.pane);
+            entry.visible = old.visible;
+            entry.rendered = old.rendered;
+            entry.atLatest = old.atLatest;
+            entry.hydrating = old.hydrating;
         }
         next.append(entry);
     }
     if (next.isEmpty())
         return;
+    if (!primaryUsed) {
+        next.first().pane = m_primary;
+        next.first().pane->setParent(this);
+    }
 
     QSet<ConversationPane *> kept;
     for (const Entry &entry : std::as_const(next))
@@ -400,7 +410,8 @@ void PaneManager::applyWorkspace(const WorkspaceSet::Workspace &workspace)
             leftovers.append(entry.pane);
     }
     for (ConversationPane *pane : std::as_const(reusable)) {
-        if (!kept.contains(pane) && !leftovers.contains(pane))
+        if (pane != m_primary && !kept.contains(pane)
+            && !leftovers.contains(pane))
             leftovers.append(pane);
     }
 
@@ -420,13 +431,14 @@ void PaneManager::applyWorkspace(const WorkspaceSet::Workspace &workspace)
 
     const QString oldFocus = m_focusedId;
     const QString oldFocusedRoom = focusedRoom();
+    ConversationPane *oldFocusedPane = focusedPane();
     beginResetModel();
     m_entries = next;
     for (int i = 0; i < m_entries.size(); ++i) {
         Entry &entry = m_entries[i];
         if (!entry.pane)
             continue;
-        if (i == 0)
+        if (entry.pane->paneId() != entry.id)
             entry.pane->setPaneId(entry.id);
         const WorkspaceSet::PaneRecord &record = records.at(i);
         const bool threadTarget = !record.threadPanel && !record.thread.isEmpty();
@@ -469,7 +481,8 @@ void PaneManager::applyWorkspace(const WorkspaceSet::Workspace &workspace)
 
     Q_EMIT countChanged();
     rebuildVisibility();
-    if (oldFocus != m_focusedId || oldFocusedRoom != focusedRoom())
+    if (oldFocusedPane != focusedPane() || oldFocus != m_focusedId
+        || oldFocusedRoom != focusedRoom())
         Q_EMIT focusedPaneChanged();
 }
 

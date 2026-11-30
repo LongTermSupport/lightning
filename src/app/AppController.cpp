@@ -4802,6 +4802,11 @@ void AppController::applyFocusedPaneGlobals()
             Q_EMIT activeRoomHydratingChanged();
         }
     }
+    applyRoomGlobals(roomId);
+}
+
+void AppController::applyRoomGlobals(const QString &roomId)
+{
     m_currentRoomId = roomId;
     ++m_currentRoomOpenSerial;
     if (!roomId.isEmpty()) {
@@ -4871,6 +4876,8 @@ void AppController::applyFocusedPaneGlobals()
     Q_EMIT currentRoomIdChanged();
 }
 
+}
+
 void AppController::onFocusedPaneChanged()
 {
     ConversationPane *previous = m_lastFocusedPane;
@@ -4925,9 +4932,15 @@ void AppController::setCurrentRoomId(const QString &roomId)
             m_panes->focusPane(shown->paneId());
             return;
         }
-        if (pane->roomId() != roomId)
+        if (pane->roomId() != roomId) {
+            const bool changed = m_currentRoomId != roomId;
+            if (changed)
+                m_currentRoomId = roomId;
             m_workspaces->retargetFocused(roomId);
-        applyFocusedPaneGlobals();
+            applyRoomGlobals(roomId);
+        } else {
+            applyFocusedPaneGlobals();
+        }
         return;
     }
     primaryPane()->setTarget(roomId);
