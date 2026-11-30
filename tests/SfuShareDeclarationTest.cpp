@@ -1164,6 +1164,16 @@ private slots:
                      ->hasKey(0),
                  "a subscriber-only sender's stream alias was dropped");
 
+        // Force a capacity prune: departed fillers are retired, but the
+        // sender still on the subscriber connection keeps its ring.
+        f.call.setInboundRingGraceMsForTest(60000);
+        f.fillerKeys(kRingBudget - 1, QStringLiteral("subfill"));
+        f.call.setInboundRingGraceMsForTest(0);
+        f.key(QStringLiteral("@new:x"), QStringLiteral("NEW"), 0);
+        QVERIFY2(f.engine.recvCryptorFor(targetRing)->hasKey(0),
+                 "the capacity prune retired a sender still in the SFU");
+        QCOMPARE(f.client.reads, readsBeforeAnswer + 1);
+
         // The unresolved gap must not queue another reread.
         f.rtc.setServerReadCooldownMsForTest(0);
         f.call.ingestParticipantsForTest(
