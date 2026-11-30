@@ -5758,8 +5758,28 @@ Item {
                     height: imageGrid.tile
                     radius: AppTheme.radiusSm
                     color: AppTheme.embedSurface
-                    border.color: highlighted ? AppTheme.accent : AppTheme.border
-                    border.width: highlighted ? 2 : 1
+                    border.color: activeFocus ? AppTheme.focusRing
+                                  : highlighted ? AppTheme.accent : AppTheme.border
+                    border.width: activeFocus || highlighted ? 2 : 1
+                    activeFocusOnTab: root.rowActionsEnabled && !hiddenNow
+                    Keys.onPressed: (event) => {
+                        const activates = event.key === Qt.Key_Return
+                            || event.key === Qt.Key_Enter
+                            || event.key === Qt.Key_Space
+                        const opensMenu = event.key === Qt.Key_Menu
+                            || (event.key === Qt.Key_F10
+                                && (event.modifiers & Qt.ShiftModifier))
+                        if (!activates && !opensMenu)
+                            return
+                        event.accepted = true
+                        if (!root.rowActionsEnabled)
+                            return
+                        if (activates)
+                            gridTile.activate()
+                        else
+                            gridTile.openMenu(gridTile.width / 2,
+                                              gridTile.height / 2)
+                    }
 
                     readonly property string eventId: modelData.eventId || ""
                     readonly property string stableId: modelData.stableId || ""
@@ -5829,6 +5849,8 @@ Item {
                     }
 
                     function activate() {
+                        if (!root.rowActionsEnabled || gridTile.hiddenNow)
+                            return
                         if (gridTile.failed && gridTile.usesBridge) {
                             app.mediaBridge.retry(gridTile.fetchKind + ":" + gridTile.key)
                             gridTile.failed = false
@@ -5844,6 +5866,8 @@ Item {
                     }
                     // The menu is the member's own row's, so it acts on that event.
                     function openMenu(x, y) {
+                        if (!root.rowActionsEnabled)
+                            return
                         var target = root.imageGridMemberDelegate(gridTile.stableId)
                         if (!target || !target.openContextMenu)
                             return
@@ -5852,8 +5876,11 @@ Item {
                     }
 
                     Accessible.role: Accessible.Button
-                    Accessible.name: (modelData.filename || "").length > 0
-                                     ? modelData.filename : qsTr("Image")
+                    Accessible.name: qsTranslate("ImageViewerOverlay",
+                                                 "Image %1 of %2")
+                                         .arg(index + 1)
+                                         .arg(imageGrid.items.length)
+                    Accessible.description: modelData.filename || ""
                     Accessible.onPressAction: gridTile.activate()
 
                     Image {
