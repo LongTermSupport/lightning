@@ -3,6 +3,7 @@
 #include "calls/captions/CaptionTypes.h"
 
 #include <QAbstractListModel>
+#include <QElapsedTimer>
 #include <QVector>
 
 class CallCaptionModel : public QAbstractListModel
@@ -40,4 +41,7 @@ private:
     void removeFirst();
 
     QVector<CaptionSegment> m_segments;
+    QVector<qint64> m_effectiveMs;
+    QElapsedTimer m_clock;
+    qint64 m_lastEffectiveMs = 0;
 };

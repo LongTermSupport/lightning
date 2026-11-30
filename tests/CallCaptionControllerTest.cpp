@@ -619,6 +619,52 @@ private Q_SLOTS:
         QCOMPARE(model.segments().last().startMs, qint64(130000));
     }
 
+    void modelEvictsAnUntimedFirstRowAndTheOlderTimedRow()
+    {
+        CallCaptionModel model;
+        const CaptionStreamId id{ 1, 1, 1 };
+        model.append(segmentFor(id, 1, QStringLiteral("untimed"), true));
+        model.append(
+            segmentFor(id, 2, QStringLiteral("older timed"), true, 0));
+        model.append(
+            segmentFor(id, 3, QStringLiteral("newer timed"), true, 130000));
+
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.segments().first().sequence, quint64(3));
+    }
+
+    void modelNewestUntimedRowDoesNotRewindTheHistoryBound()
+    {
+        CallCaptionModel model;
+        const CaptionStreamId id{ 1, 1, 1 };
+        model.append(segmentFor(id, 1, QStringLiteral("untimed"), true));
+        model.append(segmentFor(id, 2, QStringLiteral("timed"), true, 0));
+        model.append(
+            segmentFor(id, 3, QStringLiteral("newer timed"), true, 130000));
+        model.append(
+            segmentFor(id, 4, QStringLiteral("untimed newest"), true));
+
+        QCOMPARE(model.rowCount(), 2);
+        QCOMPARE(model.segments().first().sequence, quint64(3));
+        QCOMPARE(model.segments().last().sequence, quint64(4));
+    }
+
+    void modelKeepsTheHistoryClockAcrossARecognizerRestart()
+    {
+        CallCaptionModel model;
+        const CaptionStreamId id{ 1, 1, 1 };
+        model.append(segmentFor(id, 1, QStringLiteral("untimed"), true));
+        model.append(segmentFor(id, 2, QStringLiteral("before"), true, 0));
+        model.append(
+            segmentFor(id, 3, QStringLiteral("late"), true, 130000));
+        model.append(
+            segmentFor(id, 4, QStringLiteral("restarted"), true, 0));
+
+        QCOMPARE(model.rowCount(), 2);
+        QCOMPARE(model.segments().first().sequence, quint64(3));
+        QCOMPARE(model.segments().last().sequence, quint64(4));
+    }
+
     void modelRevisesAProvisionalRowInPlace()
     {
         CallCaptionModel model;
