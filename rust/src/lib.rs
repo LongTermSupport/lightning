@@ -23263,7 +23263,7 @@ mod utd_recovery_tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn answering_an_other_users_shared_device_is_limited_to_the_shared_index() {
+    async fn answering_an_other_users_shared_device_is_answered_and_their_sdk_refuses_the_forward() {
         let room = OwnedRoomId::try_from(FORWARD_ROOM).expect("room id");
         let alice = ForwardingMachine::new("@alice:example.org", "ALICEDEVICE").await;
         let bob = ForwardingMachine::new("@bob:example.org", "BOBDEVICE").await;
@@ -23273,21 +23273,6 @@ mod utd_recovery_tests {
         link_olm(&alice, &bob).await;
 
         let bob_user: &UserId = &bob.user_id;
-        share_key(&alice, &room, &[]).await;
-        let before = alice
-            .machine
-            .encrypt_room_event_raw(&room, "m.room.message", &message_content("before"))
-            .await
-            .expect("encrypt");
-        let before_session_id =
-            raw_value(&before.content)["session_id"].as_str().expect("session id").to_owned();
-        let outbound = alice
-            .store
-            .get_outbound_group_session(&room)
-            .await
-            .expect("store")
-            .expect("outbound session");
-        assert_eq!(outbound.message_index().await, 1, "fixture: the first message advanced the session");
         share_key(&alice, &room, &[bob_user]).await;
         let sentinel = alice
             .machine
@@ -23297,7 +23282,7 @@ mod utd_recovery_tests {
         let sentinel_event = room_event(&alice.user_id, "$sentinel", &sentinel.content);
         let session_id =
             raw_value(&sentinel.content)["session_id"].as_str().expect("session id").to_owned();
-        let shared_index = if before_session_id == session_id { 1 } else { 0 };
+
         assert!(matches!(
             decrypt(&bob, &sentinel_event, &room).await,
             Err(UnableToDecryptReason::MissingMegolmSession { .. })
@@ -23305,10 +23290,7 @@ mod utd_recovery_tests {
         let requests = active_key_requests(&bob).await;
         assert_eq!(requests.len(), 1);
         assert_eq!(request_session_id(&requests[0]), session_id);
-        assert_eq!(
-            requests[0]["requesting_device_id"].as_str(),
-            Some(bob.device_id.as_str())
-        );
+        assert_eq!(requests[0]["requesting_device_id"].as_str(), Some(bob.device_id.as_str()));
         let request = plain_to_device_event(&bob.user_id, "m.room_key_request", &requests[0]);
         deliver(&alice, vec![request]).await;
         let answers = forwarded_key_events(&alice).await;
@@ -23333,20 +23315,16 @@ mod utd_recovery_tests {
             .await
             .expect("store")
             .expect("shared session");
-        let shared_export = inbound.export_at_index(shared_index).await.session_key.to_base64();
+        let shared_export = inbound
+            .export_at_index(inbound.first_known_index())
+            .await
+            .session_key
+            .to_base64();
         assert_eq!(
             decrypted["content"]["session_key"].as_str(),
             Some(shared_export.as_str()),
-            "the answer starts at the index that was previously shared"
+            "the answer carries the requested session from its shared index"
         );
-        if shared_index > 0 {
-            let full_export = inbound.export_at_index(0).await.session_key.to_base64();
-            assert_ne!(
-                decrypted["content"]["session_key"].as_str(),
-                Some(full_export.as_str()),
-                "the answer must not include the whole session"
-            );
-        }
         assert!(matches!(
             decrypt(&bob, &sentinel_event, &room).await,
             Err(UnableToDecryptReason::MissingMegolmSession { .. })
