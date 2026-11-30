@@ -1714,9 +1714,19 @@ fn media_key_bindings_for_session(
             room_id: room_id.to_owned(),
             sender: member.user_id.clone(),
             device_id: member.device_id.clone(),
+            lane: MediaKeyLane::Legacy,
             member_id: Some(member.rtc_identity.clone()),
         })
         .collect()
+}
+
+/// A server answer (including an authoritative empty one) may retire members;
+/// a stale-store fallback or a cooling escalation is only an interim snapshot.
+fn media_key_snapshot_authoritative(source: &str) -> bool {
+    matches!(
+        source,
+        "server" | "server-none" | "store" | "store-no-session"
+    )
 }
 
 fn session_payload(room_id: &str, session: &RtcSession) -> serde_json::Value {
@@ -1746,20 +1756,31 @@ pub(crate) fn request_session(
     let events = Arc::clone(&bridge.events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
+    let bridge_id = bridge.bridge_id;
+    let admission = current_media_key_admission(bridge_id);
     bridge.spawn_room_action(async move {
         let now = now_ms();
         let session = read_session(&room, now, prefer_server).await;
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        let admitted = match media_key_admission_table().lock() {
-            Ok(mut table) => table.sync_members(
-                lifecycle,
-                &room_id,
-                media_key_bindings_for_session(&room_id, &session),
-                now,
-            ),
-            Err(_) => Vec::new(),
+        let admitted = match &admission {
+            Some(admission) => {
+                if !media_key_admission_is_current(bridge_id, admission) {
+                    return;
+                }
+                match admission.lock() {
+                    Ok(mut table) => table.sync_members(
+                        lifecycle,
+                        &room_id,
+                        media_key_bindings_for_session(&room_id, &session),
+                        media_key_snapshot_authoritative(session.source),
+                        now,
+                    ),
+                    Err(_) => Vec::new(),
+                }
+            }
+            None => Vec::new(),
         };
         let mut payload = session_payload(&room_id, &session);
         payload["op_id"] = json!(op_id);
@@ -3643,6 +3664,13 @@ impl MediaKeyEnvelope {
             MediaKeyEnvelope::Legacy(_) => "legacy3401",
         }
     }
+
+    pub(crate) fn lane(&self) -> MediaKeyLane {
+        match self {
+            MediaKeyEnvelope::Stable(_) => MediaKeyLane::Stable,
+            MediaKeyEnvelope::Legacy(_) => MediaKeyLane::Legacy,
+        }
+    }
 }
 
 fn media_key_material_ok(value: &str, stable: bool) -> bool {
@@ -3659,12 +3687,20 @@ fn media_key_material_ok(value: &str, stable: bool) -> bool {
 
 /// Where a key came from. Content claims are not authentication; only the
 /// Olm decryption metadata fills `Olm`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MediaKeyLane {
+    Legacy,
+    Stable,
+}
+
+/// Where a key came from. Content claims are not authentication; only the
+/// Olm decryption metadata fills `Olm`.
 #[derive(Clone, Debug)]
 pub(crate) enum MediaKeyOrigin {
     Olm {
         sender: String,
         device_id: String,
-        trusted: bool,
+        verified: bool,
     },
     Plaintext,
 }
@@ -3674,6 +3710,7 @@ pub(crate) struct MediaKeyBindingMember {
     pub room_id: String,
     pub sender: String,
     pub device_id: String,
+    pub lane: MediaKeyLane,
     pub member_id: Option<String>,
 }
 
@@ -3703,35 +3740,53 @@ struct QuarantinedMediaKey {
 
 #[derive(Clone, Debug)]
 struct BoundMediaKeyMember {
+    lane: MediaKeyLane,
     member_id: Option<String>,
 }
 
-/// Memory-only membership/key admission for MatrixRTC media keys.
+/// Memory-only membership/key admission for one authenticated client handle.
 ///
-/// A key is installed only when the authenticated envelope sender and SDK
-/// device match a current member of the same room; before that it waits in a
-/// bounded quarantine for a reordered membership. The table is scoped to one
-/// account lifecycle and is fully cleared when that generation changes.
+/// A key is installed only when its authenticated sender and SDK device match
+/// a current member of the same room and protocol lane; before that it waits
+/// in a bounded quarantine for a reordered membership. The table belongs to
+/// one bridge handle, is fenced by its lifecycle, and never authorises a
+/// stable key from a legacy membership.
 #[derive(Default)]
 pub(crate) struct MediaKeyAdmissionTable {
+    bridge_id: u64,
+    strict_trust: bool,
     generation: Option<u64>,
     /// room -> (sender, device) -> binding
     members: BTreeMap<String, BTreeMap<(String, String), BoundMediaKeyMember>>,
-    /// (room, sender, device) -> departure time; a late key for a member known
-    /// to have left is refused instead of parked.
-    departed: BTreeMap<(String, String, String), u64>,
+    /// (room, sender, device) -> (departure time, lane); a late key for a
+    /// member known to have left is refused instead of parked.
+    departed: BTreeMap<(String, String, String), (u64, MediaKeyLane)>,
     quarantine: Vec<QuarantinedMediaKey>,
 }
 
 impl MediaKeyAdmissionTable {
-    pub(crate) fn begin_generation(&mut self, generation: u64) {
-        if self.generation == Some(generation) {
-            return;
+    pub(crate) fn new(bridge_id: u64, strict_trust: bool) -> Self {
+        Self {
+            bridge_id,
+            strict_trust,
+            ..Self::default()
+        }
+    }
+
+    /// Returns false when `generation` is older than the table's current one;
+    /// a stale callback must not reset a newer lifecycle.
+    fn begin_generation(&mut self, generation: u64) -> bool {
+        match self.generation {
+            None => {}
+            Some(current) if generation == current => return true,
+            Some(current) if generation > current => {}
+            Some(_) => return false,
         }
         self.generation = Some(generation);
         self.members.clear();
         self.departed.clear();
         self.quarantine.clear();
+        true
     }
 
     pub(crate) fn admit(
@@ -3741,17 +3796,19 @@ impl MediaKeyAdmissionTable {
         origin: MediaKeyOrigin,
         now_ms: u64,
     ) -> MediaKeyAdmission {
-        self.begin_generation(generation);
+        if !self.begin_generation(generation) {
+            return MediaKeyAdmission::Reject("stale lifecycle");
+        }
         self.expire(now_ms);
-        let (sender, device_id, trusted) = match origin {
+        let (sender, device_id, verified) = match origin {
             MediaKeyOrigin::Plaintext => {
                 return MediaKeyAdmission::Reject("not encrypted");
             }
-            MediaKeyOrigin::Olm { sender, device_id, trusted } => {
-                (sender, device_id, trusted)
+            MediaKeyOrigin::Olm { sender, device_id, verified } => {
+                (sender, device_id, verified)
             }
         };
-        if !trusted {
+        if self.strict_trust && !verified {
             return MediaKeyAdmission::Reject("sender device is not trusted");
         }
         if sane(&sender, MAX_WIRE_LEN).is_none() {
@@ -3767,6 +3824,7 @@ impl MediaKeyAdmissionTable {
                 );
             }
         }
+        let lane = envelope.lane();
         let room_id = envelope.room_id().to_owned();
         let member_id = envelope.member_id().map(ToOwned::to_owned);
 
@@ -3775,26 +3833,32 @@ impl MediaKeyAdmissionTable {
             .get(&room_id)
             .and_then(|room| room.get(&(sender.clone(), device_id.clone())))
         {
-            // A legacy member id is advisory; the authenticated tuple decides.
-            if matches!(&envelope, MediaKeyEnvelope::Stable(_))
-                && member.member_id.as_deref() != member_id.as_deref()
-            {
-                return MediaKeyAdmission::Reject(
-                    "member id does not match the bound member",
-                );
+            if member.lane == lane {
+                // A legacy member id is advisory; the authenticated tuple decides.
+                if lane == MediaKeyLane::Stable
+                    && member.member_id.as_deref() != member_id.as_deref()
+                {
+                    return MediaKeyAdmission::Reject(
+                        "member id does not match the bound member",
+                    );
+                }
+                return MediaKeyAdmission::Install(MediaKeyInstall {
+                    envelope,
+                    sender,
+                    device_id,
+                });
             }
-            return MediaKeyAdmission::Install(MediaKeyInstall {
-                envelope,
-                sender,
-                device_id,
-            });
+            // The same sender/device joined the other lane; that membership
+            // cannot authorise this key.
         }
 
         if let Some(member_id) = &member_id {
             let mut claimed_by_other = false;
             if let Some(room) = self.members.get(&room_id) {
                 for member in room.values() {
-                    if member.member_id.as_deref() == Some(member_id.as_str()) {
+                    if member.lane == lane
+                        && member.member_id.as_deref() == Some(member_id.as_str())
+                    {
                         claimed_by_other = true;
                         break;
                     }
@@ -3808,8 +3872,10 @@ impl MediaKeyAdmissionTable {
         }
 
         let departed_key = (room_id.clone(), sender.clone(), device_id.clone());
-        if let Some(left_at) = self.departed.get(&departed_key) {
-            if now_ms.saturating_sub(*left_at) <= MEDIA_KEY_QUARANTINE_MS {
+        if let Some((left_at, left_lane)) = self.departed.get(&departed_key) {
+            if *left_lane == lane
+                && now_ms.saturating_sub(*left_at) <= MEDIA_KEY_QUARANTINE_MS
+            {
                 return MediaKeyAdmission::Reject("member has left");
             }
         }
@@ -3825,19 +3891,23 @@ impl MediaKeyAdmissionTable {
         MediaKeyAdmission::Quarantine
     }
 
-    /// Replaces one room's current members and returns keys that were waiting
-    /// for the newly admitted members. Each quarantined key is returned once.
+    /// Applies one room snapshot and returns keys waiting for newly admitted
+    /// members. Only an authoritative snapshot may retire a member; an
+    /// interim unknown snapshot keeps both the binding and its early keys.
     pub(crate) fn sync_members(
         &mut self,
         generation: u64,
         room_id: &str,
         members: Vec<MediaKeyBindingMember>,
+        authoritative: bool,
         now_ms: u64,
     ) -> Vec<MediaKeyInstall> {
-        self.begin_generation(generation);
+        if !self.begin_generation(generation) {
+            return Vec::new();
+        }
         self.expire(now_ms);
 
-        let mut current = BTreeMap::new();
+        let mut incoming = BTreeMap::new();
         for member in members {
             if member.room_id != room_id
                 || sane(&member.sender, MAX_WIRE_LEN).is_none()
@@ -3850,39 +3920,52 @@ impl MediaKeyAdmissionTable {
                 .as_deref()
                 .and_then(|value| sane(value, MAX_WIRE_LEN))
                 .map(ToOwned::to_owned);
-            current.insert(
+            incoming.insert(
                 (member.sender, member.device_id),
-                BoundMediaKeyMember { member_id },
+                BoundMediaKeyMember { lane: member.lane, member_id },
             );
-            if current.len() >= MAX_BOUND_MEDIA_MEMBERS {
+            if incoming.len() >= MAX_BOUND_MEDIA_MEMBERS {
                 break;
             }
         }
 
         let previous = self.members.get(room_id).cloned().unwrap_or_default();
-        for key in previous.keys() {
-            if !current.contains_key(key) {
-                self.departed.insert(
-                    (room_id.to_owned(), key.0.clone(), key.1.clone()),
-                    now_ms,
-                );
+        let mut current = if authoritative {
+            incoming
+        } else {
+            let mut merged = previous.clone();
+            merged.extend(incoming);
+            merged
+        };
+        if current.len() > MAX_BOUND_MEDIA_MEMBERS {
+            current = current.into_iter().take(MAX_BOUND_MEDIA_MEMBERS).collect();
+        }
+        if authoritative {
+            for (key, member) in previous.iter() {
+                if !current.contains_key(key) {
+                    self.departed.insert(
+                        (room_id.to_owned(), key.0.clone(), key.1.clone()),
+                        (now_ms, member.lane),
+                    );
+                }
             }
         }
         for key in current.keys() {
             self.departed
                 .remove(&(room_id.to_owned(), key.0.clone(), key.1.clone()));
         }
+        let bound_lanes = current.clone();
         self.members.insert(room_id.to_owned(), current);
-        let bound: BTreeSet<(String, String)> = self
-            .members
-            .get(room_id)
-            .map(|room| room.keys().cloned().collect())
-            .unwrap_or_default();
-        // A queued key from a departed member is material for that member only.
-        self.quarantine.retain(|key| {
-            key.room_id != room_id
-                || bound.contains(&(key.sender.clone(), key.device_id.clone()))
-        });
+        if authoritative {
+            // A queued key from a member the authoritative snapshot removed is
+            // material for that member only and must not survive the departure.
+            self.quarantine.retain(|key| {
+                key.room_id != room_id
+                    || bound_lanes
+                        .get(&(key.sender.clone(), key.device_id.clone()))
+                        .is_some_and(|member| member.lane == key.envelope.lane())
+            });
+        }
 
         self.drain_quarantine(now_ms)
     }
@@ -3893,22 +3976,37 @@ impl MediaKeyAdmissionTable {
         room_id: &str,
         sender: &str,
         device_id: &str,
+        lane: MediaKeyLane,
         now_ms: u64,
     ) {
-        self.begin_generation(generation);
+        if !self.begin_generation(generation) {
+            return;
+        }
         self.expire(now_ms);
         if let Some(room) = self.members.get_mut(room_id) {
-            room.remove(&(sender.to_owned(), device_id.to_owned()));
+            if room
+                .get(&(sender.to_owned(), device_id.to_owned()))
+                .is_some_and(|member| member.lane == lane)
+            {
+                room.remove(&(sender.to_owned(), device_id.to_owned()));
+            }
         }
         self.departed.insert(
             (room_id.to_owned(), sender.to_owned(), device_id.to_owned()),
-            now_ms,
+            (now_ms, lane),
         );
         self.quarantine.retain(|key| {
             key.room_id != room_id
                 || key.sender != sender
                 || key.device_id != device_id
+                || key.envelope.lane() != lane
         });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn quarantined_len(&mut self, now_ms: u64) -> usize {
+        self.expire(now_ms);
+        self.quarantine.len()
     }
 
     fn quarantine_key(&mut self, key: QuarantinedMediaKey) {
@@ -3917,6 +4015,7 @@ impl MediaKeyAdmissionTable {
                 && existing.sender == key.sender
                 && existing.device_id == key.device_id
                 && existing.envelope.index() == key.envelope.index()
+                && existing.envelope.lane() == key.envelope.lane()
                 && existing.member_id == key.member_id
         }) {
             *existing = key;
@@ -3961,7 +4060,7 @@ impl MediaKeyAdmissionTable {
         self.quarantine.retain(|key| {
             now_ms.saturating_sub(key.arrived_ms) <= MEDIA_KEY_QUARANTINE_MS
         });
-        self.departed.retain(|_, left_at| {
+        self.departed.retain(|_, (left_at, _)| {
             now_ms.saturating_sub(*left_at) <= MEDIA_KEY_QUARANTINE_MS
         });
     }
@@ -3972,13 +4071,15 @@ impl MediaKeyAdmissionTable {
         let mut index = 0;
         while index < self.quarantine.len() {
             let key = &self.quarantine[index];
+            let lane = key.envelope.lane();
             let matches = self
                 .members
                 .get(&key.room_id)
                 .and_then(|room| room.get(&(key.sender.clone(), key.device_id.clone())))
                 .is_some_and(|member| {
-                    key.envelope.protocol() == "legacy3401"
-                        || member.member_id == key.member_id
+                    member.lane == lane
+                        && (lane == MediaKeyLane::Legacy
+                            || member.member_id == key.member_id)
                 });
             if matches {
                 let key = self.quarantine.remove(index);
@@ -3995,18 +4096,55 @@ impl MediaKeyAdmissionTable {
     }
 }
 
-fn media_key_admission_table() -> &'static Mutex<MediaKeyAdmissionTable> {
-    static TABLE: std::sync::OnceLock<Mutex<MediaKeyAdmissionTable>> =
-        std::sync::OnceLock::new();
-    TABLE.get_or_init(|| Mutex::new(MediaKeyAdmissionTable::default()))
+type SharedMediaKeyAdmission = Arc<Mutex<MediaKeyAdmissionTable>>;
+
+/// One admission table per bridge handle. The weak entry is only how a later
+/// request_session finds the table its handlers own; the handlers' Arc keeps
+/// it alive for exactly the client lifetime.
+fn media_key_admissions()
+    -> &'static Mutex<BTreeMap<u64, std::sync::Weak<Mutex<MediaKeyAdmissionTable>>>>
+{
+    static TABLES: std::sync::OnceLock<
+        Mutex<BTreeMap<u64, std::sync::Weak<Mutex<MediaKeyAdmissionTable>>>>,
+    > = std::sync::OnceLock::new();
+    TABLES.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-fn media_key_sender_trusted(encryption: &EncryptionInfo) -> bool {
-    !crate::STRICT_DEVICE_TRUST.load(std::sync::atomic::Ordering::SeqCst)
-        || matches!(
-            encryption.verification_state,
-            matrix_sdk::deserialized_responses::VerificationState::Verified
-        )
+fn register_media_key_admission(
+    bridge_id: u64,
+    strict_trust: bool,
+) -> SharedMediaKeyAdmission {
+    let table = Arc::new(Mutex::new(MediaKeyAdmissionTable::new(
+        bridge_id,
+        strict_trust,
+    )));
+    if let Ok(mut tables) = media_key_admissions().lock() {
+        tables.insert(bridge_id, Arc::downgrade(&table));
+        tables.retain(|_, table| table.strong_count() > 0);
+    }
+    table
+}
+
+fn current_media_key_admission(bridge_id: u64) -> Option<SharedMediaKeyAdmission> {
+    media_key_admissions()
+        .lock()
+        .ok()
+        .and_then(|tables| tables.get(&bridge_id).and_then(std::sync::Weak::upgrade))
+}
+
+fn media_key_admission_is_current(
+    bridge_id: u64,
+    admission: &SharedMediaKeyAdmission,
+) -> bool {
+    current_media_key_admission(bridge_id)
+        .is_some_and(|current| Arc::ptr_eq(&current, admission))
+}
+
+fn media_key_device_verified(encryption: &EncryptionInfo) -> bool {
+    matches!(
+        encryption.verification_state,
+        matrix_sdk::deserialized_responses::VerificationState::Verified
+    )
 }
 
 fn media_key_received_payload(
@@ -4028,6 +4166,7 @@ fn media_key_received_payload(
 }
 
 fn admit_media_key(
+    admission: &SharedMediaKeyAdmission,
     lifecycle: u64,
     envelope: MediaKeyEnvelope,
     encryption: &EncryptionInfo,
@@ -4039,9 +4178,9 @@ fn admit_media_key(
     let origin = MediaKeyOrigin::Olm {
         sender: encryption.sender.to_string(),
         device_id: device_id.to_string(),
-        trusted: media_key_sender_trusted(encryption),
+        verified: media_key_device_verified(encryption),
     };
-    match media_key_admission_table().lock() {
+    match admission.lock() {
         Ok(mut table) => table.admit(lifecycle, envelope, origin, now_ms),
         Err(_) => MediaKeyAdmission::Reject("media key admission unavailable"),
     }
@@ -4055,8 +4194,11 @@ pub(crate) fn register_rtc_handlers(
     client: &Client,
     events: &Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
     timelines: &Arc<crate::timeline::TimelineRegistry>,
+    bridge_id: u64,
+    trust: crate::labs::TrustPolicy,
 ) -> RtcHandlerGuards {
     let mut guards = Vec::new();
+    let admission = register_media_key_admission(bridge_id, trust.strict());
 
     {
         let events = Arc::clone(events);
@@ -4186,17 +4328,22 @@ pub(crate) fn register_rtc_handlers(
     {
         let events = Arc::clone(events);
         let timelines = Arc::clone(timelines);
+        let admission = Arc::clone(&admission);
         let handle = client.add_event_handler(
             move |ev: CallEncryptionKeysEvent, encryption: Option<EncryptionInfo>| {
                 let events = Arc::clone(&events);
                 let timelines = Arc::clone(&timelines);
+                let admission = Arc::clone(&admission);
                 async move {
-                    let lifecycle = timelines.lifecycle();
+                    if !media_key_admission_is_current(bridge_id, &admission) {
+                        return;
+                    }
+                    let lifecycles = timelines.lifecycle();
                     macro_rules! discard {
                         ($reason:expr) => {{
                             enqueue(&events, json!({
                                 "type": "rtc_key_discarded",
-                                "lifecycle": lifecycle,
+                                "lifecycle": lifecycles,
                                 "reason": $reason,
                                 "sender": ev.sender.to_string(),
                             }));
@@ -4223,11 +4370,11 @@ pub(crate) fn register_rtc_handlers(
                         Ok(envelope) => envelope,
                         Err(reason) => discard!(reason),
                     };
-                    match admit_media_key(lifecycle, envelope, &encryption, now_ms())
+                    match admit_media_key(&admission, lifecycles, envelope, &encryption, now_ms())
                     {
                         MediaKeyAdmission::Install(install) => enqueue(
                             &events,
-                            media_key_received_payload(lifecycle, &install),
+                            media_key_received_payload(lifecycles, &install),
                         ),
                         MediaKeyAdmission::Quarantine => {}
                         MediaKeyAdmission::Reject(reason) => discard!(reason),
@@ -4241,18 +4388,23 @@ pub(crate) fn register_rtc_handlers(
     {
         let events = Arc::clone(events);
         let timelines = Arc::clone(timelines);
+        let admission = Arc::clone(&admission);
         let handle = client.add_event_handler(
             move |ev: StableCallEncryptionKeyEvent,
                   encryption: Option<EncryptionInfo>| {
                 let events = Arc::clone(&events);
                 let timelines = Arc::clone(&timelines);
+                let admission = Arc::clone(&admission);
                 async move {
-                    let lifecycle = timelines.lifecycle();
+                    if !media_key_admission_is_current(bridge_id, &admission) {
+                        return;
+                    }
+                    let lifecycles = timelines.lifecycle();
                     macro_rules! discard {
                         ($reason:expr) => {{
                             enqueue(&events, json!({
                                 "type": "rtc_key_discarded",
-                                "lifecycle": lifecycle,
+                                "lifecycle": lifecycles,
                                 "reason": $reason,
                                 "sender": ev.sender.to_string(),
                             }));
@@ -4279,11 +4431,11 @@ pub(crate) fn register_rtc_handlers(
                     // Stable membership device identity requires the SDK
                     // decryption seam; until it exists, nothing can authorise
                     // these keys and they stay quarantined, never installed.
-                    match admit_media_key(lifecycle, envelope, &encryption, now_ms())
+                    match admit_media_key(&admission, lifecycles, envelope, &encryption, now_ms())
                     {
                         MediaKeyAdmission::Install(install) => enqueue(
                             &events,
-                            media_key_received_payload(lifecycle, &install),
+                            media_key_received_payload(lifecycles, &install),
                         ),
                         MediaKeyAdmission::Quarantine => {}
                         MediaKeyAdmission::Reject(reason) => discard!(reason),
@@ -4740,15 +4892,31 @@ mod tests {
             room_id: room_id.to_owned(),
             sender: sender.to_owned(),
             device_id: device_id.to_owned(),
+            lane: MediaKeyLane::Legacy,
             member_id: member_id.map(ToOwned::to_owned),
         }
     }
 
-    fn olm_origin(sender: &str, device_id: &str, trusted: bool) -> MediaKeyOrigin {
+    fn bound_stable_member(
+        room_id: &str,
+        sender: &str,
+        device_id: &str,
+        member_id: &str,
+    ) -> MediaKeyBindingMember {
+        MediaKeyBindingMember {
+            room_id: room_id.to_owned(),
+            sender: sender.to_owned(),
+            device_id: device_id.to_owned(),
+            lane: MediaKeyLane::Stable,
+            member_id: Some(member_id.to_owned()),
+        }
+    }
+
+    fn olm_origin(sender: &str, device_id: &str, verified: bool) -> MediaKeyOrigin {
         MediaKeyOrigin::Olm {
             sender: sender.to_owned(),
             device_id: device_id.to_owned(),
-            trusted,
+            verified,
         }
     }
 
@@ -4832,6 +5000,7 @@ mod tests {
             1,
             room,
             vec![bound_media_member(room, "@a:x", "DEV", Some("@a:x:DEV"))],
+            true,
             2_000,
         );
         assert_eq!(admitted.len(), 1);
@@ -4842,6 +5011,7 @@ mod tests {
             1,
             room,
             vec![bound_media_member(room, "@a:x", "DEV", Some("@a:x:DEV"))],
+            true,
             3_000,
         );
         assert!(again.is_empty(), "a key is admitted once, not on every read");
@@ -4851,8 +5021,8 @@ mod tests {
     fn a_member_before_its_key_admits_it_immediately() {
         let mut table = MediaKeyAdmissionTable::default();
         let room = "!r:x";
-        let binding = bound_media_member(room, "@a:x", "DEV", Some("member-1"));
-        assert!(table.sync_members(1, room, vec![binding], 1_000).is_empty());
+        let binding = bound_stable_member(room, "@a:x", "DEV", "member-1");
+        assert!(table.sync_members(1, room, vec![binding], true, 1_000).is_empty());
         let key = stable_media_key(room, "member-1", 9);
         match table.admit(1, key, olm_origin("@a:x", "DEV", true), 2_000) {
             MediaKeyAdmission::Install(install) => {
@@ -4865,13 +5035,63 @@ mod tests {
     }
 
     #[test]
+    fn a_legacy_member_never_authorises_a_stable_key() {
+        let room = "!r:x";
+        let mut table = MediaKeyAdmissionTable::default();
+        table.sync_members(
+            1,
+            room,
+            vec![bound_media_member(room, "@a:x", "DEV", Some("@a:x:DEV"))],
+            true,
+            1_000,
+        );
+        assert!(matches!(
+            table.admit(
+                1,
+                stable_media_key(room, "@a:x:DEV", 0),
+                olm_origin("@a:x", "DEV", true),
+                2_000,
+            ),
+            MediaKeyAdmission::Quarantine
+        ));
+
+        let mut table = MediaKeyAdmissionTable::default();
+        table.sync_members(
+            1,
+            room,
+            vec![bound_stable_member(room, "@a:x", "DEV", "member-1")],
+            true,
+            1_000,
+        );
+        assert!(matches!(
+            table.admit(
+                1,
+                stable_media_key(room, "member-1", 1),
+                olm_origin("@a:x", "DEV", true),
+                2_000,
+            ),
+            MediaKeyAdmission::Install(_)
+        ));
+        assert!(matches!(
+            table.admit(
+                1,
+                legacy_media_key(room, Some("member-1"), "DEV", 2),
+                olm_origin("@a:x", "DEV", true),
+                3_000,
+            ),
+            MediaKeyAdmission::Quarantine
+        ));
+    }
+
+    #[test]
     fn a_copied_member_id_cannot_authorise_another_sender() {
         let mut table = MediaKeyAdmissionTable::default();
         let room = "!r:x";
         table.sync_members(
             1,
             room,
-            vec![bound_media_member(room, "@victim:x", "VICTIM", Some("member-1"))],
+            vec![bound_stable_member(room, "@victim:x", "VICTIM", "member-1")],
+            true,
             1_000,
         );
         assert_eq!(
@@ -4885,6 +5105,14 @@ mod tests {
                 other => panic!("expected rejection, got {other:?}"),
             },
             "member id belongs to another sender"
+        );
+        let mut table = MediaKeyAdmissionTable::default();
+        table.sync_members(
+            1,
+            room,
+            vec![bound_media_member(room, "@victim:x", "VICTIM", Some("member-1"))],
+            true,
+            1_000,
         );
         assert_eq!(
             match table.admit(
@@ -4908,6 +5136,7 @@ mod tests {
             1,
             room,
             vec![bound_media_member(room, "@a:x", "DEV", Some("@a:x:DEV"))],
+            true,
             1_000,
         );
         assert!(matches!(
@@ -4919,7 +5148,7 @@ mod tests {
             ),
             MediaKeyAdmission::Install(_)
         ));
-        table.leave_member(1, room, "@a:x", "DEV", 3_000);
+        table.leave_member(1, room, "@a:x", "DEV", MediaKeyLane::Legacy, 3_000);
         assert_eq!(
             match table.admit(
                 1,
@@ -4951,9 +5180,109 @@ mod tests {
             1,
             room,
             vec![bound_media_member(room, "@a:x", "DEV", None)],
+            true,
             MEDIA_KEY_QUARANTINE_MS + 1,
         );
         assert!(admitted.is_empty(), "an expired key must not be replayed");
+    }
+
+    #[test]
+    fn an_early_key_survives_an_interim_unknown_snapshot() {
+        let mut table = MediaKeyAdmissionTable::default();
+        let room = "!r:x";
+        assert!(matches!(
+            table.admit(
+                1,
+                legacy_media_key(room, None, "DEV", 0),
+                olm_origin("@a:x", "DEV", true),
+                0,
+            ),
+            MediaKeyAdmission::Quarantine
+        ));
+        assert!(table
+            .sync_members(1, room, Vec::new(), false, 1_000)
+            .is_empty());
+        assert_eq!(table.quarantined_len(1_000), 1);
+        let admitted = table.sync_members(
+            1,
+            room,
+            vec![bound_media_member(room, "@a:x", "DEV", None)],
+            true,
+            2_000,
+        );
+        assert_eq!(admitted.len(), 1);
+
+        let mut table = MediaKeyAdmissionTable::default();
+        table.sync_members(
+            1,
+            room,
+            vec![bound_media_member(room, "@a:x", "DEV", None)],
+            true,
+            1_000,
+        );
+        table.sync_members(1, room, Vec::new(), false, 2_000);
+        assert!(matches!(
+            table.admit(
+                1,
+                legacy_media_key(room, None, "DEV", 5),
+                olm_origin("@a:x", "DEV", true),
+                3_000,
+            ),
+            MediaKeyAdmission::Install(_)
+        ));
+        table.sync_members(1, room, Vec::new(), true, 4_000);
+        assert_eq!(
+            match table.admit(
+                1,
+                legacy_media_key(room, None, "DEV", 6),
+                olm_origin("@a:x", "DEV", true),
+                5_000,
+            ) {
+                MediaKeyAdmission::Reject(reason) => reason,
+                other => panic!("expected rejection, got {other:?}"),
+            },
+            "member has left"
+        );
+    }
+
+    #[test]
+    fn two_handles_with_the_same_lifecycle_do_not_share_media_key_state() {
+        let room = "!r:x";
+        let first = register_media_key_admission(9_101, false);
+        let second = register_media_key_admission(9_102, false);
+        assert!(matches!(
+            first.lock().unwrap().admit(
+                1,
+                legacy_media_key(room, None, "FIRST", 0),
+                olm_origin("@a:x", "FIRST", true),
+                1_000,
+            ),
+            MediaKeyAdmission::Quarantine
+        ));
+        first.lock().unwrap().sync_members(
+            1,
+            room,
+            vec![bound_media_member(room, "@a:x", "FIRST", None)],
+            true,
+            2_000,
+        );
+        assert_eq!(
+            match second.lock().unwrap().admit(
+                1,
+                legacy_media_key(room, None, "FIRST", 0),
+                olm_origin("@a:x", "FIRST", true),
+                1_000,
+            ) {
+                MediaKeyAdmission::Install(_) => panic!("leaked across handles"),
+                _ => "isolated",
+            },
+            "isolated"
+        );
+        assert!(media_key_admission_is_current(9_101, &first));
+        let replacement = register_media_key_admission(9_101, false);
+        assert!(!media_key_admission_is_current(9_101, &first));
+        assert!(media_key_admission_is_current(9_101, &replacement));
+        assert!(media_key_admission_is_current(9_102, &second));
     }
 
     #[test]
@@ -4963,7 +5292,8 @@ mod tests {
         table.sync_members(
             1,
             room,
-            vec![bound_media_member(room, "@a:x", "DEV", Some("member-1"))],
+            vec![bound_stable_member(room, "@a:x", "DEV", "member-1")],
+            true,
             1_000,
         );
         assert!(matches!(
@@ -4984,19 +5314,29 @@ mod tests {
             ),
             MediaKeyAdmission::Quarantine
         ));
+        assert!(matches!(
+            table.admit(
+                1,
+                stable_media_key(room, "member-1", 2),
+                olm_origin("@a:x", "DEV", true),
+                4_000,
+            ),
+            MediaKeyAdmission::Reject("stale lifecycle")
+        ));
         assert!(table
             .sync_members(
                 2,
                 room,
-                vec![bound_media_member(room, "@b:x", "OTHER", Some("member-2"))],
-                4_000,
+                vec![bound_stable_member(room, "@b:x", "OTHER", "member-2")],
+                true,
+                5_000,
             )
             .is_empty());
     }
 
     #[test]
     fn plaintext_untrusted_and_mismatched_deliveries_are_refused() {
-        let mut table = MediaKeyAdmissionTable::default();
+        let mut table = MediaKeyAdmissionTable::new(1, true);
         let room = "!r:x";
         assert_eq!(
             match table.admit(
