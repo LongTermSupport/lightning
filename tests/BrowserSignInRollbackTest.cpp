@@ -5,9 +5,14 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
+#include <QHostAddress>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QScopeGuard>
 #include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -16,6 +21,81 @@
 #include "matrix/RustSdkMatrixClient.h"
 #include "matrix/RustSessionPolicy.h"
 #include "storage/InMemorySecretStore.h"
+
+class SignInHomeserver : public QObject
+{
+    Q_OBJECT
+public:
+    int logouts = 0;
+    QString lastLogoutAuthorization;
+
+    quint16 listen()
+    {
+        connect(&m_server, &QTcpServer::newConnection, this, [this] {
+            while (QTcpSocket *socket = m_server.nextPendingConnection()) {
+                connect(socket, &QTcpSocket::readyRead, this,
+                        [this, socket] { serve(socket); });
+                connect(socket, &QTcpSocket::disconnected, socket,
+                        &QObject::deleteLater);
+            }
+        });
+        return m_server.listen(QHostAddress::LocalHost, 0) ? m_server.serverPort() : 0;
+    }
+
+private:
+    void reply(QTcpSocket *socket, int code, const QByteArray &body)
+    {
+        socket->write("HTTP/1.1 " + QByteArray::number(code) + " X\r\n"
+                      "Content-Type: application/json\r\n"
+                      "Content-Length: " + QByteArray::number(body.size())
+                      + "\r\n\r\n" + body);
+    }
+
+    void serve(QTcpSocket *socket)
+    {
+        QByteArray &buffer = m_buffers[socket];
+        buffer += socket->readAll();
+        for (;;) {
+            const qsizetype headerEnd = buffer.indexOf("\r\n\r\n");
+            if (headerEnd < 0)
+                return;
+            qsizetype length = 0;
+            QByteArray authorization;
+            const QList<QByteArray> lines = buffer.left(headerEnd).split('\n');
+            for (const QByteArray &raw : lines) {
+                const QByteArray line = raw.trimmed();
+                const QByteArray lower = line.toLower();
+                if (lower.startsWith("content-length:"))
+                    length = lower.mid(15).trimmed().toLongLong();
+                else if (lower.startsWith("authorization:"))
+                    authorization = line.mid(14).trimmed();
+            }
+            if (buffer.size() < headerEnd + 4 + length)
+                return;
+            const QList<QByteArray> requestLine = lines.value(0).trimmed().split(' ');
+            const QByteArray method = requestLine.value(0);
+            const QByteArray path = requestLine.value(1).split('?').value(0);
+            buffer.remove(0, headerEnd + 4 + length);
+            if (path == "/_matrix/client/versions") {
+                reply(socket, 200,
+                      R"({"versions":["v1.1","v1.11"],"unstable_features":{}})");
+            } else if (method == "GET" && path == "/_matrix/client/v3/login") {
+                reply(socket, 200, R"({"flows":[{"type":"m.login.password"},)"
+                                   R"({"type":"m.login.sso","identity_providers":)"
+                                   R"([{"id":"oidc-example","name":"Example"}]}]})");
+            } else if (method == "POST" && path == "/_matrix/client/v3/logout") {
+                ++logouts;
+                lastLogoutAuthorization = QString::fromUtf8(authorization);
+                reply(socket, 200, "{}");
+            } else {
+                reply(socket, 404, R"({"errcode":"M_UNRECOGNIZED","error":"not here"})");
+            }
+        }
+    }
+
+    QTcpServer m_server;
+    QHash<QTcpSocket *, QByteArray> m_buffers;
+};
 #endif
 
 class BrowserSignInRollbackTest : public QObject
@@ -1217,52 +1297,61 @@ private slots:
 #ifndef ENABLE_RUST_SDK_BACKEND
         QSKIP("Browser sign-in exists on the Rust backend only.");
 #else
-        InMemorySecretStore secrets;
-        SettingsManager settings;
-        settings.setSecretStore(&secrets);
+        SignInHomeserver homeserver;
+        const quint16 port = homeserver.listen();
+        QVERIFY(port != 0);
+        const QString server = QStringLiteral("http://127.0.0.1:%1").arg(port);
         const QString kai = QStringLiteral("@kai:example.org");
         const QString oldAccess = QStringLiteral("old-access");
         const QString oldRefresh = QStringLiteral("old-refresh");
-        QVERIFY(settings.saveSession(QString::fromLatin1(kServer), kai,
-                                     QStringLiteral("OLDDEVICE"), oldAccess,
-                                     oldRefresh, QStringLiteral("oauth"),
-                                     QStringLiteral("client-id")));
-        const QString keys = seedStore(storeOf(kai));
-        QVERIFY(!keys.isEmpty());
+        const QString issuedAccess = QStringLiteral("issued-access");
+        const QString issuedRefresh = QStringLiteral("issued-refresh");
+
+        InMemorySecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        QVERIFY(settings.saveSession(server, kai, QStringLiteral("OLDDEVICE"),
+                                     oldAccess, oldRefresh, QStringLiteral("sso")));
+        const QString store = storeOf(kai, server);
+        QVERIFY(QDir().mkpath(store));
+        QFile marker(store + QStringLiteral("/seeded-marker"));
+        QVERIFY(marker.open(QIODevice::WriteOnly));
+        marker.write("keys");
+        marker.close();
 
         RustSdkMatrixClient client(&settings);
         QSignalSpy failed(&client, &MatrixClient::loginFailed);
         QSignalSpy succeeded(&client, &MatrixClient::loginSucceeded);
-        bool restoreStarted = false;
-        client.adoptBrowserSession(
-            QString::fromLatin1(kServer), kai, QStringLiteral("OLDDEVICE"),
-            QStringLiteral("client-id"), QStringLiteral("issued-access"),
-            QStringLiteral("issued-refresh"), QStringLiteral("oauth"),
-            [&restoreStarted](const matrix::app_data::AccountIdentity &, const QString &) {
-                restoreStarted = true;
-                return QString();
-            });
-        QVERIFY(restoreStarted);
+        QSignalSpy urlReady(&client, &MatrixClient::ssoBrowserUrlReady);
 
-        client.cancelOAuthLogin();
+        client.beginSsoLogin(server, QString());
+        QVERIFY(client.m_ssoInFlight);
+        QTRY_COMPARE_WITH_TIMEOUT(urlReady.count(), 1, 30000);
+
+        // The handoff starts the asynchronous restore; cancel before the poll
+        // timer can deliver its answer, then let that late answer arrive.
+        client.completeSsoLogin(kai, QStringLiteral("OLDDEVICE"),
+                                issuedAccess, issuedRefresh);
+        QVERIFY2(failed.isEmpty(), "the handoff did not reach the restore");
+        QVERIFY(succeeded.isEmpty());
+
         client.cancelSsoLogin();
+        QCOMPARE(failed.count(), 1);
+        QVERIFY2(failed.last().at(0).toString().contains(QStringLiteral("cancelled")),
+                 qPrintable(failed.last().at(0).toString()));
 
-        QJsonObject late;
-        late.insert(QStringLiteral("type"), QStringLiteral("login_ok"));
-        late.insert(QStringLiteral("homeserver"), QString::fromLatin1(kServer));
-        late.insert(QStringLiteral("user_id"), kai);
-        late.insert(QStringLiteral("device_id"), QStringLiteral("OLDDEVICE"));
-        late.insert(QStringLiteral("access_token"), QStringLiteral("issued-access"));
-        late.insert(QStringLiteral("refresh_token"), QStringLiteral("issued-refresh"));
-        client.handleRustEventForTest(late);
-
-        QVERIFY(!failed.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(homeserver.logouts, 1, 30000);
+        QCOMPARE(homeserver.lastLogoutAuthorization,
+                 QStringLiteral("Bearer ") + issuedAccess);
+        QCOMPARE(failed.count(), 1);
         QVERIFY2(succeeded.isEmpty(), "a cancelled pending adoption emitted success");
         QCOMPARE(settings.accessTokenFor(kai), oldAccess);
         QCOMPARE(settings.refreshTokenFor(kai), oldRefresh);
         QCOMPARE(settings.accountRecord(kai).value(QStringLiteral("deviceId")).toString(),
                  QStringLiteral("OLDDEVICE"));
-        QVERIFY(QFileInfo::exists(keys));
+        QVERIFY2(QFileInfo::exists(marker.fileName()),
+                 "the saved account's store did not survive");
+        client.releaseRevokeHandle();
 #endif
     }
 

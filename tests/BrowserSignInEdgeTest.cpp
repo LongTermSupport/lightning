@@ -528,56 +528,51 @@ private Q_SLOTS:
     void aCancelAfterAdoptionStartsEndsOnlyTheIssuedSession()
     {
         DiscoveryHomeserver homeserver;
+        homeserver.offerSso = true;
         const quint16 port = homeserver.listen();
         QVERIFY(port != 0);
         const QString hs = QStringLiteral("http://127.0.0.1:%1").arg(port);
-        homeserver.tokenAccess = QStringLiteral("issued-access");
-        homeserver.tokenRefresh = QStringLiteral("issued-refresh");
+        const QString issuedAccess = QStringLiteral("issued-access");
+        const QString issuedRefresh = QStringLiteral("issued-refresh");
         const QString user = QStringLiteral("@issued:example.org");
         const QString device = QStringLiteral("ISSUEDDEVICE");
 
-        CountingSecrets secrets;
+        InMemorySecretStore secrets;
         SettingsManager settings;
         settings.setSecretStore(&secrets);
         RustSdkMatrixClient client(&settings);
         QSignalSpy failed(&client, &MatrixClient::loginFailed);
         QSignalSpy succeeded(&client, &MatrixClient::loginSucceeded);
+        QSignalSpy urlReady(&client, &MatrixClient::ssoBrowserUrlReady);
 
-        bool restoreStarted = false;
-        client.adoptBrowserSession(
-            hs, user, device, QString(), homeserver.tokenAccess,
-            homeserver.tokenRefresh, QStringLiteral("sso"),
-            [&restoreStarted](const matrix::app_data::AccountIdentity &, const QString &) {
-                restoreStarted = true;
-                return QString();
-            });
-        QVERIFY(restoreStarted);
+        client.beginSsoLogin(hs, QString());
+        QVERIFY(client.m_ssoInFlight);
+        QTRY_COMPARE_WITH_TIMEOUT(urlReady.count(), 1, 30000);
 
-        client.cancelOAuthLogin();
+        // The handoff starts the asynchronous restore; cancel before the poll
+        // timer can deliver its answer, then let that late answer arrive.
+        client.completeSsoLogin(user, device, issuedAccess, issuedRefresh);
+        QVERIFY2(failed.isEmpty(), "the handoff did not reach the restore");
+        QVERIFY(succeeded.isEmpty());
+
         client.cancelSsoLogin();
-
-        QJsonObject late;
-        late.insert(QStringLiteral("type"), QStringLiteral("login_ok"));
-        late.insert(QStringLiteral("homeserver"), hs);
-        late.insert(QStringLiteral("user_id"), user);
-        late.insert(QStringLiteral("device_id"), device);
-        late.insert(QStringLiteral("access_token"), homeserver.tokenAccess);
-        late.insert(QStringLiteral("refresh_token"), homeserver.tokenRefresh);
-        client.handleRustEventForTest(late);
-
-        QVERIFY(!failed.isEmpty());
+        QCOMPARE(failed.count(), 1);
         QVERIFY2(failed.last().at(0).toString().contains(QStringLiteral("cancelled")),
                  qPrintable(failed.last().at(0).toString()));
-        QTRY_COMPARE_WITH_TIMEOUT(homeserver.logouts, 1, 10000);
+
+        QTRY_COMPARE_WITH_TIMEOUT(homeserver.logouts, 1, 30000);
         QCOMPARE(homeserver.lastLogoutAuthorization,
-                 QStringLiteral("Bearer ") + homeserver.tokenAccess);
+                 QStringLiteral("Bearer ") + issuedAccess);
+        QCOMPARE(failed.count(), 1);
         QVERIFY2(succeeded.isEmpty(), "a cancelled pending adoption emitted success");
         QVERIFY(!settings.hasSavedAccount(user));
         QVERIFY(settings.accessTokenFor(user).isEmpty());
+        QVERIFY(settings.refreshTokenFor(user).isEmpty());
         matrix::app_data::AccountIdentity identity;
         QVERIFY(matrix::app_data::resolveAccountIdentity(hs, user, &identity));
         QVERIFY2(!QFileInfo::exists(identity.rustStorePath),
                  "a cancelled pending adoption kept its store");
+        client.releaseRevokeHandle();
     }
 
     void aCancelledSsoExchangeKeepsItsHandleFromANewOAuthStart()
