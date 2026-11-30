@@ -1459,34 +1459,54 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                    const QString &roomId, const QString &callId, int direction,
                    int reason, bool wasActive) {
                 Q_UNUSED(callId);
-                if (static_cast<CallController::Direction>(direction)
-                    != CallController::Direction::Outbound) {
-                    return;
-                }
                 const auto endReason =
                     static_cast<CallController::EndReason>(reason);
-                QString category;
-                if (endReason == CallController::EndReason::SendFailed
-                    && m_pendingSendRoom == roomId) {
-                    category = std::exchange(m_pendingSendCategory, QString{});
+                const bool outbound =
+                    static_cast<CallController::Direction>(direction)
+                    == CallController::Direction::Outbound;
+                if (outbound) {
+                    QString category;
+                    bool video = false;
+                    if (endReason == CallController::EndReason::SendFailed
+                        && m_pendingSendRoom == roomId) {
+                        category = std::exchange(m_pendingSendCategory,
+                                                 QString{});
+                    }
+                    if (m_pendingOutboundRoom == roomId) {
+                        video = m_pendingOutboundVideo;
+                        m_pendingOutboundRoom.clear();
+                        m_pendingOutboundVideo = false;
+                    }
+                    m_pendingSendCategory.clear();
+                    m_pendingSendRoom.clear();
+                    recordCallResult(accountGeneration, callGeneration, roomId,
+                                     endReason, wasActive, category, video);
                 }
-                m_pendingSendCategory.clear();
-                m_pendingSendRoom.clear();
-                recordCallResult(accountGeneration, callGeneration, roomId,
-                                 endReason, wasActive, category);
-                const auto stored = m_callResults.constFind(roomId);
                 m_mediaFailureRoom =
                     endReason == CallController::EndReason::MediaFailed
-                    && stored != m_callResults.constEnd()
-                    && stored->callGeneration == callGeneration
                     ? roomId : QString{};
+                m_mediaFailureOutbound =
+                    !m_mediaFailureRoom.isEmpty() && outbound;
             });
     connect(m_calls.get(), &CallController::mediaFailureEnded, this,
             [this](const QString &category, bool wasActive) {
                 const QString roomId =
                     std::exchange(m_mediaFailureRoom, QString{});
+                const bool outbound =
+                    std::exchange(m_mediaFailureOutbound, false);
                 if (roomId.isEmpty())
                     return;
+                if (!outbound) {
+                    // Inbound calls keep the existing visible notice; only an
+                    // outbound result owns the in-room notice.
+                    if (const auto report = m_callNotice.failed(
+                            CallController::mediaFailureNotice(category,
+                                                               wasActive))) {
+                        m_callStatusNotice = *report;
+                        Q_EMIT errorReported(*report);
+                    }
+                    return;
+                }
                 auto it = m_callResults.find(roomId);
                 if (it == m_callResults.end()
                     || it->reason != CallController::EndReason::MediaFailed) {
@@ -1526,7 +1546,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                     roomId, legacyCallPeer(roomId), withVideo);
                 qCInfo(lcApp) << "legacy call dispatched ok=" << ok;
                 if (ok) {
-                    m_lastOutboundVideo.insert(roomId, withVideo);
+                    m_pendingOutboundRoom = roomId;
+                    m_pendingOutboundVideo = withVideo;
                     clearCallResult(roomId);
                     withdrawCallFailure();
                 }
@@ -4230,7 +4251,7 @@ void AppController::clearCallResult(const QString &roomId)
     notifyCallResultChanged();
 }
 
-void AppController::clearCallResults(bool clearAttemptVideo)
+void AppController::clearCallResults()
 {
     const bool changed = !m_callResults.isEmpty();
     m_callResults.clear();
@@ -4238,8 +4259,9 @@ void AppController::clearCallResults(bool clearAttemptVideo)
     m_pendingSendCategory.clear();
     m_pendingSendRoom.clear();
     m_mediaFailureRoom.clear();
-    if (clearAttemptVideo)
-        m_lastOutboundVideo.clear();
+    m_mediaFailureOutbound = false;
+    m_pendingOutboundRoom.clear();
+    m_pendingOutboundVideo = false;
     if (changed)
         notifyCallResultChanged();
 }
@@ -4249,14 +4271,14 @@ void AppController::recordCallResult(quint64 accountGeneration,
                                      const QString &roomId,
                                      CallController::EndReason reason,
                                      bool wasActive,
-                                     const QString &category)
+                                     const QString &category, bool video)
 {
     if (roomId.isEmpty())
         return;
     if (accountGeneration < m_callResultAccountGeneration)
         return;
     if (accountGeneration > m_callResultAccountGeneration) {
-        clearCallResults(false);
+        clearCallResults();
         m_callResultAccountGeneration = accountGeneration;
     }
     const auto existing = m_callResults.constFind(roomId);
@@ -4282,7 +4304,7 @@ void AppController::recordCallResult(quint64 accountGeneration,
     result.reason = reason;
     result.category = category;
     result.text = text;
-    result.video = m_lastOutboundVideo.value(roomId, false);
+    result.video = video;
     m_callResults.insert(roomId, result);
     m_callResultOrder.append(roomId);
     notifyCallResultChanged();
@@ -4362,10 +4384,8 @@ bool AppController::startCall(const QString &roomId, bool withVideo)
         const bool ok = m_groupCall->join(roomId, withVideo);
         qCInfo(lcApp) << "matrixrtc join dispatched ok=" << ok;
         m_legacyFallback.buttonJoinDispatched(roomId, withVideo, ok);
-        if (ok) {
-            m_lastOutboundVideo.insert(roomId, withVideo);
+        if (ok)
             clearCallResult(roomId);
-        }
         return ok;
     }
     if (lane == QLatin1String("legacy")) {
@@ -4379,7 +4399,8 @@ bool AppController::startCall(const QString &roomId, bool withVideo)
             m_calls->placeCall(roomId, legacyCallPeer(roomId), withVideo);
         qCInfo(lcApp) << "legacy call dispatched ok=" << ok;
         if (ok) {
-            m_lastOutboundVideo.insert(roomId, withVideo);
+            m_pendingOutboundRoom = roomId;
+            m_pendingOutboundVideo = withVideo;
             clearCallResult(roomId);
             withdrawCallFailure();
         }
@@ -7477,7 +7498,7 @@ void AppController::resetSessionNotificationState()
     m_ringLimiter.clear();
     m_joinedRoomIds.clear();
     m_callVideoIntent.clear();
-    clearCallResults(true);
+    clearCallResults();
     m_verificationNoticeKey.clear();
     m_verificationNotifiedFlow.clear();
     m_activitySeeded = false;

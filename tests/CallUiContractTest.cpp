@@ -185,6 +185,21 @@ public:
         ++invites;
         return lastOp;
     }
+    quint64 callAnswer(const QString &roomId, const QString &callId,
+                       const QString &partyId, const QString &answerType,
+                       const QString &answerSdp,
+                       const QString &streamMetadataJson) override
+    {
+        Q_UNUSED(roomId);
+        Q_UNUSED(partyId);
+        Q_UNUSED(answerType);
+        Q_UNUSED(answerSdp);
+        Q_UNUSED(streamMetadataJson);
+        lastCallId = callId;
+        lastOp = ++opCounter;
+        ++answers;
+        return lastOp;
+    }
     quint64 callHangup(const QString &roomId, const QString &callId,
                        const QString &partyId,
                        const QString &reason) override
@@ -204,6 +219,7 @@ public:
     quint64 lastOp = 0;
     QString lastCallId;
     int invites = 0;
+    int answers = 0;
 };
 
 class OfferMediaBackend : public StubMediaBackend
@@ -213,6 +229,18 @@ public:
     void createOffer(const QString &callId) override
     {
         Q_EMIT offerReady(callId, QStringLiteral("v=0 sdp"));
+    }
+    void createAnswer(const QString &callId,
+                      const QString &remoteOfferSdp) override
+    {
+        Q_UNUSED(remoteOfferSdp);
+        Q_EMIT answerReady(callId, QStringLiteral("v=0 sdp"));
+    }
+    bool supportsVideo() const override { return true; }
+    void markConnected(const QString &callId) { Q_EMIT connected(callId); }
+    void fail(const QString &callId, const QString &category)
+    {
+        Q_EMIT failed(callId, category);
     }
 };
 
@@ -6341,6 +6369,102 @@ Item {
         QVERIFY(redialed);
         QCOMPARE(client.invites, 2);
         app.calls()->hangup();
+        app.settings()->setCallFormat(QStringLiteral("auto"));
+    }
+
+    void anAnsweredInboundMediaFailureKeepsTheVisibleNotice()
+    {
+        OfferMediaBackend media;
+        OutboundCallClient client;
+        AppController app(AppController::MockBackend);
+        QVERIFY(logInMock(app));
+        app.calls()->setMediaBackend(&media);
+        app.calls()->setClient(&client);
+
+        CallSignal invite;
+        invite.kind = CallSignal::Kind::Invite;
+        invite.roomId = QStringLiteral("!dm-bob:mock.local");
+        invite.eventId = QStringLiteral("$incoming-media");
+        invite.sender = QStringLiteral("@bob:mock.local");
+        invite.callId = QStringLiteral("incoming-media");
+        invite.partyId = QStringLiteral("peer-party");
+        invite.lifetimeMs = 60000;
+        invite.originServerTs = QDateTime::currentMSecsSinceEpoch();
+        client.emitCallSignalForTest(invite);
+        QCOMPARE(app.calls()->state(), CallController::State::Ringing);
+        QVERIFY(app.calls()->answer(false));
+        media.markConnected(client.lastCallId);
+        QCOMPARE(app.calls()->state(), CallController::State::Active);
+
+        QSignalSpy reported(&app, &AppController::errorReported);
+        media.fail(client.lastCallId, QStringLiteral("media_connection"));
+        QCOMPARE(app.calls()->state(), CallController::State::Ended);
+        QCOMPARE(app.calls()->endReason(),
+                 CallController::EndReason::MediaFailed);
+        QCOMPARE(reported.count(), 1);
+        QCOMPARE(reported.constLast().at(0).toString(),
+                 CallController::mediaFailureNotice(
+                     QStringLiteral("media_connection"), true));
+    }
+
+    void anOutboundMediaFailureUsesOneInRoomNotice()
+    {
+        OfferMediaBackend media;
+        OutboundCallClient client;
+        AppController app(AppController::MockBackend);
+        QVERIFY(logInMock(app));
+        app.calls()->setMediaBackend(&media);
+        app.calls()->setClient(&client);
+        app.settings()->setCallFormat(QStringLiteral("legacy"));
+
+        const QString dm = QStringLiteral("!dm-bob:mock.local");
+        QVERIFY(app.startCall(dm, false));
+        QSignalSpy reported(&app, &AppController::errorReported);
+        media.fail(client.lastCallId, QStringLiteral("media_connection"));
+        QCOMPARE(app.calls()->endReason(),
+                 CallController::EndReason::MediaFailed);
+        QCOMPARE(reported.count(), 0);
+        bool called = false;
+        const QVariantMap result = callResultFor(app, dm, &called);
+        QVERIFY2(called, "AppController has no per-room call result notice");
+        QCOMPARE(result.value(QStringLiteral("text")).toString(),
+                 CallController::mediaFailureNotice(
+                     QStringLiteral("media_connection"), false));
+        QCOMPARE(result.value(QStringLiteral("category")).toString(),
+                 QStringLiteral("media_connection"));
+        app.settings()->setCallFormat(QStringLiteral("auto"));
+    }
+
+    void anAttemptsVideoIntentStaysOnItsOwnRoomsResult()
+    {
+        OfferMediaBackend media;
+        OutboundCallClient client;
+        AppController app(AppController::MockBackend);
+        QVERIFY(logInMock(app));
+        app.calls()->setMediaBackend(&media);
+        app.calls()->setClient(&client);
+        app.settings()->setCallFormat(QStringLiteral("legacy"));
+
+        const QString dm = QStringLiteral("!dm-bob:mock.local");
+        const QString other = QStringLiteral("!call-other:example.org");
+        QVERIFY(app.startCall(dm, true));
+        client.finishLastSend(false, QStringLiteral("network"));
+        bool called = false;
+        const QVariantMap first = callResultFor(app, dm, &called);
+        QVERIFY2(called, "AppController has no per-room call result notice");
+        QCOMPARE(first.value(QStringLiteral("video")).toBool(), true);
+
+        recordSendFailure(app, client, other);
+        const QVariantMap second = callResultFor(app, other, &called);
+        QVERIFY(called);
+        QCOMPARE(second.value(QStringLiteral("video")).toBool(), false);
+        QCOMPARE(callResultFor(app, dm, &called)
+                     .value(QStringLiteral("video")).toBool(),
+                 true);
+        QVERIFY(callResultFor(app, QStringLiteral("!call-unused:example.org"),
+                              &called)
+                    .isEmpty());
+        QVERIFY(called);
         app.settings()->setCallFormat(QStringLiteral("auto"));
     }
 

@@ -1116,12 +1116,12 @@ private:
     void recordCallResult(quint64 accountGeneration, quint64 callGeneration,
                           const QString &roomId,
                           CallController::EndReason reason, bool wasActive,
-                          const QString &category);
+                          const QString &category, bool video);
     QString callResultText(CallController::EndReason reason,
                            const QString &category, bool wasActive) const;
     static QString finiteCallCategory(const QString &category);
     void clearCallResult(const QString &roomId);
-    void clearCallResults(bool clearAttemptVideo);
+    void clearCallResults();
     void notifyCallResultChanged();
     void closeCurrentRoomNoLongerIn(const QString &roomId);
     bool callAcceptOffered(const QString &roomId, bool rtcLane) const;
@@ -1448,7 +1448,9 @@ private:
     QString m_pendingSendCategory;
     QString m_pendingSendRoom;
     QString m_mediaFailureRoom;
-    QHash<QString, bool> m_lastOutboundVideo;
+    bool m_mediaFailureOutbound = false;
+    QString m_pendingOutboundRoom;
+    bool m_pendingOutboundVideo = false;
     std::unique_ptr<RtcController> m_rtc;
     std::unique_ptr<SfuCallController> m_groupCall;
     std::unique_ptr<CallDeviceController> m_callDevices;
