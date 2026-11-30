@@ -327,10 +327,11 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use matrix_sdk::ruma::{
-        event_id, events::room::member::RoomMemberEvent, room_id, serde::Raw, user_id, Client,
-        DeviceId, UserId,
+        event_id, events::room::member::RoomMemberEvent, room_id, serde::Raw, user_id, DeviceId,
+        UserId,
     };
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk::Client;
     use serde_json::{json, Value};
 
     use super::{parse_target, StartRefusal, OTHER_USER_FLOW_TAG};
@@ -484,17 +485,19 @@ mod tests {
         let runtime = runtime();
         let (server, alice, bob) = runtime.block_on(server_with_signing_alice_and_bob());
         let bob_id = bob.user_id().expect("bob").to_owned();
-        server
-            .mock_create_room()
-            .expect_any_access_token()
-            .ok()
-            .mount()
-            .await;
-        server
-            .mock_room_send()
-            .ok(event_id!("$verification"))
-            .mount()
-            .await;
+        runtime.block_on(async {
+            server
+                .mock_create_room()
+                .expect_any_access_token()
+                .ok()
+                .mount()
+                .await;
+            server
+                .mock_room_send()
+                .ok(event_id!("$verification"))
+                .mount()
+                .await;
+        });
 
         let bridge = bridge_with(alice);
         let lifecycle = bridge.timelines.lifecycle();
@@ -550,11 +553,13 @@ mod tests {
         let (server, alice, bob) = runtime.block_on(server_with_signing_alice_and_bob());
         let bob_id = bob.user_id().expect("bob").to_owned();
         let room = runtime.block_on(existing_dm(&server, &alice, &bob_id, true));
-        server
-            .mock_room_send()
-            .ok(event_id!("$verification"))
-            .mount()
-            .await;
+        runtime.block_on(async {
+            server
+                .mock_room_send()
+                .ok(event_id!("$verification"))
+                .mount()
+                .await;
+        });
 
         let bridge = bridge_with(alice);
         let lifecycle = bridge.timelines.lifecycle();
@@ -609,12 +614,14 @@ mod tests {
         let (server, alice, bob) = runtime.block_on(server_with_signing_alice_and_bob());
         let bob_id = bob.user_id().expect("bob").to_owned();
         let room = runtime.block_on(existing_dm(&server, &alice, &bob_id, false));
-        server.mock_invite_user_by_id().ok().mount().await;
-        server
-            .mock_room_send()
-            .ok(event_id!("$verification"))
-            .mount()
-            .await;
+        runtime.block_on(async {
+            server.mock_invite_user_by_id().ok().mount().await;
+            server
+                .mock_room_send()
+                .ok(event_id!("$verification"))
+                .mount()
+                .await;
+        });
 
         let bridge = bridge_with(alice);
         let lifecycle = bridge.timelines.lifecycle();
@@ -659,18 +666,17 @@ mod tests {
     #[test]
     fn own_identity_is_refused_without_any_request() {
         let runtime = runtime();
-        let server = MatrixMockServer::new().await;
-        runtime.block_on(async {
+        let (server, alice) = runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
             server.mock_crypto_endpoints_preset().await;
             server.mock_versions().ok().mount().await;
-        });
-        let alice = runtime.block_on(crypto_client(&server, "@alice:example.org", "ALICE"));
-        runtime.block_on(async {
+            let alice = crypto_client(&server, "@alice:example.org", "ALICE").await;
             alice
                 .encryption()
                 .bootstrap_cross_signing(None)
                 .await
                 .expect("signing");
+            (server, alice)
         });
         let alice_id = alice.user_id().expect("alice").to_string();
         let bridge = bridge_with(alice);
@@ -714,18 +720,17 @@ mod tests {
     #[test]
     fn missing_target_identity_is_a_fixed_failure() {
         let runtime = runtime();
-        let server = MatrixMockServer::new().await;
-        runtime.block_on(async {
+        let (server, alice) = runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
             server.mock_crypto_endpoints_preset().await;
             server.mock_versions().ok().mount().await;
-        });
-        let alice = runtime.block_on(crypto_client(&server, "@alice:example.org", "ALICE"));
-        runtime.block_on(async {
+            let alice = crypto_client(&server, "@alice:example.org", "ALICE").await;
             alice
                 .encryption()
                 .bootstrap_cross_signing(None)
                 .await
                 .expect("signing");
+            (server, alice)
         });
         let bob = user_id!("@bob:example.org");
         let bridge = bridge_with(alice);
@@ -769,18 +774,17 @@ mod tests {
     #[test]
     fn stale_lifecycle_is_refused_without_any_request() {
         let runtime = runtime();
-        let server = MatrixMockServer::new().await;
-        runtime.block_on(async {
+        let (server, alice) = runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
             server.mock_crypto_endpoints_preset().await;
             server.mock_versions().ok().mount().await;
-        });
-        let alice = runtime.block_on(crypto_client(&server, "@alice:example.org", "ALICE"));
-        runtime.block_on(async {
+            let alice = crypto_client(&server, "@alice:example.org", "ALICE").await;
             alice
                 .encryption()
                 .bootstrap_cross_signing(None)
                 .await
                 .expect("signing");
+            (server, alice)
         });
         let bridge = bridge_with(alice);
         let old_lifecycle = bridge.timelines.lifecycle();
