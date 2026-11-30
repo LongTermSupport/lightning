@@ -8,19 +8,6 @@ namespace matrix::store_key {
 
 namespace {
 
-QByteArray decode(const QString &value)
-{
-    if (value.size() != kKeyBytes * 2)
-        return {};
-    for (const QChar c : value) {
-        const bool hex = (c >= QLatin1Char('0') && c <= QLatin1Char('9'))
-                         || (c >= QLatin1Char('a') && c <= QLatin1Char('f'));
-        if (!hex)
-            return {};
-    }
-    return QByteArray::fromHex(value.toLatin1());
-}
-
 void scrub(QByteArray &bytes)
 {
     bytes.fill('\0');
@@ -31,6 +18,22 @@ void scrub(QString &text)
 {
     text.fill(QLatin1Char('0'));
     text.clear();
+}
+
+QByteArray decode(const QString &value)
+{
+    if (value.size() != kKeyBytes * 2)
+        return {};
+    for (const QChar c : value) {
+        const bool hex = (c >= QLatin1Char('0') && c <= QLatin1Char('9'))
+                         || (c >= QLatin1Char('a') && c <= QLatin1Char('f'));
+        if (!hex)
+            return {};
+    }
+    QByteArray raw = value.toLatin1();
+    QByteArray key = QByteArray::fromHex(raw);
+    scrub(raw);
+    return key;
 }
 
 const char *nameFor(StoreKeyKind kind)
@@ -137,7 +140,9 @@ Resolution resolve(SecretStore *store, const AccountBinding &account,
 
     QByteArray key(kKeyBytes, Qt::Uninitialized);
     QRandomGenerator::system()->generate(key.begin(), key.end());
-    QString encoded = QString::fromLatin1(key.toHex());
+    QByteArray hex = key.toHex();
+    QString encoded = QString::fromLatin1(hex);
+    scrub(hex);
     const bool stored =
         store->storeSecret(account.secretOwner, QLatin1String(nameFor(kind)),
                            encoded);
