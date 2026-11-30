@@ -807,7 +807,15 @@ pub(crate) fn slot_state_from_events(
         else {
             continue;
         };
-        if event_type != EV_SLOT && event_type != EV_SLOT_STABLE {
+        let type_matches = match lane {
+            // The legacy writer used the unstable type; a stable-typed event
+            // must not become the legacy slot by name collision.
+            SlotLane::Legacy => event_type == EV_SLOT,
+            SlotLane::Stable => {
+                event_type == EV_SLOT || event_type == EV_SLOT_STABLE
+            }
+        };
+        if !type_matches {
             continue;
         }
         if event.get("state_key").and_then(|value| value.as_str()) != Some(key) {
@@ -907,10 +915,24 @@ pub(crate) fn stable_lane_joinable(
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum MembershipRead {
+    #[default]
+    Complete,
+    Incomplete,
+}
+
+impl MembershipRead {
+    fn authoritative(self) -> bool {
+        self == MembershipRead::Complete
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SlotRead {
     pub legacy: SlotState,
     pub stable: SlotState,
     pub stable_requested: bool,
+    pub stable_membership: MembershipRead,
 }
 
 impl SlotRead {
@@ -928,6 +950,7 @@ impl SlotRead {
 pub(crate) fn read_slots(
     slot_events: &[serde_json::Value],
     member_events: &[serde_json::Value],
+    stable_membership: MembershipRead,
     room_encryption: RoomEncryptionState,
     sender_joined: impl Fn(&str) -> bool,
     authenticate: impl FnMut(&str) -> Option<AuthenticatedDevice>,
@@ -946,6 +969,8 @@ pub(crate) fn read_slots(
         room_encryption,
         &sender_joined,
     );
+    let membership_ready = room_encryption != RoomEncryptionState::Encrypted
+        || stable_membership.authoritative();
     SlotRead {
         legacy,
         stable: SlotState {
@@ -954,9 +979,10 @@ pub(crate) fn read_slots(
                 stable_slot,
                 stable_members,
                 room_encryption,
-            ),
+            ) || !membership_ready,
         },
         stable_requested: stable_slot.present || stable_members.present,
+        stable_membership,
     }
 }
 
@@ -967,6 +993,7 @@ pub(crate) struct RtcSession {
     pub slot_present: bool,
     pub stable_slot_closed: bool,
     pub stable_slot_present: bool,
+    pub stable_membership_complete: bool,
     pub source: &'static str,
     pub raw_count: usize,
 }
@@ -1654,9 +1681,38 @@ async fn read_session(
         slot_present: active_slot.present,
         stable_slot_closed: slots.stable.closed,
         stable_slot_present: slots.stable.present,
+        stable_membership_complete: slots.stable_membership.authoritative(),
         source,
         raw_count,
     }
+}
+
+fn collect_member_events(
+    reads: Vec<Result<Vec<Option<serde_json::Value>>, ()>>,
+) -> (Vec<serde_json::Value>, MembershipRead) {
+    let mut events = Vec::new();
+    let mut state = MembershipRead::Complete;
+    for read in reads {
+        let Ok(values) = read else {
+            state = MembershipRead::Incomplete;
+            break;
+        };
+        for value in values {
+            if events.len() >= MAX_RAW_MEMBER_EVENTS {
+                state = MembershipRead::Incomplete;
+                break;
+            }
+            let Some(value) = value else {
+                state = MembershipRead::Incomplete;
+                break;
+            };
+            events.push(value);
+        }
+        if state == MembershipRead::Incomplete {
+            break;
+        }
+    }
+    (events, state)
 }
 
 async fn read_slot(room: &Room) -> SlotRead {
@@ -1675,22 +1731,22 @@ async fn read_slot(room: &Room) -> SlotRead {
         slot_events.extend(events.iter().filter_map(raw_state_json));
     }
 
-    let mut member_events = Vec::new();
+    let mut member_reads = Vec::new();
     for event_type in [EV_MEMBER_STICKY, EV_MEMBER_STABLE] {
-        let Ok(events) = room.get_state_events(StateEventType::from(event_type)).await
-        else {
-            continue;
-        };
-        for value in events.iter().filter_map(raw_state_json) {
-            member_events.push(value);
-            if member_events.len() >= MAX_RAW_MEMBER_EVENTS {
-                break;
-            }
-        }
-        if member_events.len() >= MAX_RAW_MEMBER_EVENTS {
-            break;
-        }
+        let read = room
+            .get_state_events(StateEventType::from(event_type))
+            .await
+            .map(|events| {
+                events
+                    .iter()
+                    .map(raw_state_json)
+                    .collect::<Vec<Option<serde_json::Value>>>()
+            })
+            .map_err(|_| ());
+        member_reads.push(read);
     }
+    let (member_events, stable_membership) =
+        collect_member_events(member_reads);
 
     let mut joined_senders = BTreeSet::new();
     for event in slot_events.iter().chain(member_events.iter()) {
@@ -1719,6 +1775,7 @@ async fn read_slot(room: &Room) -> SlotRead {
     read_slots(
         &slot_events,
         &member_events,
+        stable_membership,
         room_encryption,
         &sender_joined,
         |_| None,
@@ -1753,6 +1810,7 @@ fn session_payload(room_id: &str, session: &RtcSession) -> serde_json::Value {
         "slot_closed": session.slot_closed,
         "stable_slot_present": session.stable_slot_present,
         "stable_slot_closed": session.stable_slot_closed,
+        "stable_membership_complete": session.stable_membership_complete,
         "source": session.source,
         "raw_count": session.raw_count,
         "focus": focus.as_ref().map(LivekitTransport::to_json),
@@ -5368,6 +5426,18 @@ mod tests {
         content
     }
 
+    fn legacy_slot_event(
+        key: &str,
+        content: serde_json::Value,
+    ) -> serde_json::Value {
+        json!({
+            "type": EV_SLOT,
+            "state_key": key,
+            "sender": "@creator:x",
+            "content": content
+        })
+    }
+
     fn stable_member_event(
         slot_id: &str,
         action: &str,
@@ -5384,7 +5454,7 @@ mod tests {
 
     #[test]
     fn slot_lanes_never_alias_each_other_keys() {
-        let legacy = vec![slot_event(SLOT_KEY_LEGACY, open_slot(None))];
+        let legacy = vec![legacy_slot_event(SLOT_KEY_LEGACY, open_slot(None))];
         let stable = slot_state_from_events(
             &legacy,
             SlotLane::Stable,
@@ -5522,18 +5592,153 @@ mod tests {
     }
 
     #[test]
+    fn a_stable_type_uppercase_key_is_not_a_legacy_slot() {
+        let collision = json!({
+            "type": EV_SLOT_STABLE,
+            "state_key": SLOT_KEY_LEGACY,
+            "sender": "@creator:x",
+            "content": {
+                "status": "closed",
+                "application": { "type": "m.call" }
+            }
+        });
+        let with_valid = vec![
+            collision.clone(),
+            legacy_slot_event(SLOT_KEY_LEGACY, open_slot(None)),
+        ];
+        assert_eq!(
+            slot_state_from_events(
+                &with_valid,
+                SlotLane::Legacy,
+                RoomEncryptionState::Plain,
+                |_| true,
+            ),
+            SlotState { present: true, closed: false }
+        );
+        assert_eq!(
+            slot_state_from_events(
+                &[collision],
+                SlotLane::Legacy,
+                RoomEncryptionState::Plain,
+                |_| true,
+            ),
+            SlotState { present: false, closed: false }
+        );
+    }
+
+    #[test]
+    fn membership_read_separates_empty_from_unavailable_and_truncated() {
+        let (events, state) = collect_member_events(vec![
+            Ok(Vec::new()),
+            Ok(Vec::new()),
+        ]);
+        assert!(events.is_empty());
+        assert_eq!(state, MembershipRead::Complete);
+
+        let (events, state) =
+            collect_member_events(vec![Err(()), Ok(Vec::new())]);
+        assert!(events.is_empty());
+        assert_eq!(state, MembershipRead::Incomplete);
+
+        let (events, state) = collect_member_events(vec![Ok(vec![None])]);
+        assert!(events.is_empty());
+        assert_eq!(state, MembershipRead::Incomplete);
+
+        let raw: Vec<Option<serde_json::Value>> =
+            (0..=MAX_RAW_MEMBER_EVENTS)
+                .map(|index| Some(json!({ "index": index })))
+                .collect();
+        let (events, state) = collect_member_events(vec![Ok(raw)]);
+        assert_eq!(events.len(), MAX_RAW_MEMBER_EVENTS);
+        assert_eq!(state, MembershipRead::Incomplete);
+    }
+
+    #[test]
+    fn encrypted_stable_readiness_needs_a_complete_membership_view() {
+        let encrypted_slot = vec![slot_event(
+            SLOT_ID_STABLE_ROOM,
+            open_slot(Some(json!({ "type": "m.per_member" }))),
+        )];
+        let plain_slot =
+            vec![slot_event(SLOT_ID_STABLE_ROOM, open_slot(None))];
+        let member =
+            stable_member_event(SLOT_ID_STABLE_ROOM, "join");
+        let authenticate =
+            |sender: &str| authenticated_device(sender, "DEVICE");
+
+        let complete = read_slots(
+            &encrypted_slot,
+            &[member.clone()],
+            MembershipRead::Complete,
+            RoomEncryptionState::Encrypted,
+            |_| true,
+            &authenticate,
+        );
+        assert_eq!(complete.stable, SlotState { present: true, closed: false });
+        assert_eq!(complete.stable_membership, MembershipRead::Complete);
+        let incomplete = read_slots(
+            &encrypted_slot,
+            &[member],
+            MembershipRead::Incomplete,
+            RoomEncryptionState::Encrypted,
+            |_| true,
+            &authenticate,
+        );
+        assert_eq!(incomplete.stable, SlotState { present: true, closed: true });
+        assert_eq!(incomplete.stable_membership, MembershipRead::Incomplete);
+
+        let empty_complete = read_slots(
+            &encrypted_slot,
+            &[],
+            MembershipRead::Complete,
+            RoomEncryptionState::Encrypted,
+            |_| true,
+            |_| None,
+        );
+        assert_eq!(
+            empty_complete.stable,
+            SlotState { present: true, closed: false }
+        );
+        let empty_incomplete = read_slots(
+            &encrypted_slot,
+            &[],
+            MembershipRead::Incomplete,
+            RoomEncryptionState::Encrypted,
+            |_| true,
+            |_| None,
+        );
+        assert_eq!(
+            empty_incomplete.stable,
+            SlotState { present: true, closed: true }
+        );
+        let plain_incomplete = read_slots(
+            &plain_slot,
+            &[],
+            MembershipRead::Incomplete,
+            RoomEncryptionState::Plain,
+            |_| true,
+            |_| None,
+        );
+        assert_eq!(
+            plain_incomplete.stable,
+            SlotState { present: true, closed: false }
+        );
+    }
+
+    #[test]
     fn mixed_legacy_and_stable_slots_keep_each_lane_decision_separate() {
         let closed = json!({
             "status": "closed",
             "application": { "type": "m.call" }
         });
         let stable_open_legacy_closed = vec![
-            slot_event(SLOT_KEY_LEGACY, closed.clone()),
+            legacy_slot_event(SLOT_KEY_LEGACY, closed.clone()),
             slot_event(SLOT_ID_STABLE_ROOM, open_slot(None)),
         ];
         let read = read_slots(
             &stable_open_legacy_closed,
             &[],
+            MembershipRead::Complete,
             RoomEncryptionState::Plain,
             |_| true,
             |_| None,
@@ -5545,12 +5750,13 @@ mod tests {
         assert_eq!(read.active(true), read.stable);
 
         let stable_closed_legacy_open = vec![
-            slot_event(SLOT_KEY_LEGACY, open_slot(None)),
+            legacy_slot_event(SLOT_KEY_LEGACY, open_slot(None)),
             slot_event(SLOT_ID_STABLE_ROOM, closed),
         ];
         let read = read_slots(
             &stable_closed_legacy_open,
             &[],
+            MembershipRead::Complete,
             RoomEncryptionState::Plain,
             |_| true,
             |_| None,
