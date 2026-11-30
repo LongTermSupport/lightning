@@ -116,9 +116,6 @@ private slots:
         QVERIFY(textfold::foldForSearch(kaam) != textfold::foldForSearch(kam));
         QCOMPARE(textfold::foldForSearch(kaam), kaam);
         QCOMPARE(textfold::foldForSearch(kam), kam);
-        // The same word typed with the sign in a different order still matches
-        // itself; only the pair above must stay apart.
-        QCOMPARE(textfold::foldForSearch(kaam), textfold::foldForSearch(kaam));
     }
 
     void identifiersKeepTheirExactCharacters()
