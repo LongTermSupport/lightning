@@ -235,9 +235,20 @@ void RtcController::setRoomEncrypted(const QString &roomId, bool encrypted)
         && it.value() == RoomEncryption::Yes;
     m_encryptedRooms.insert(roomId, wanted);
     Q_EMIT sessionChanged(roomId);
-    // A live lane's slot policy depends on the room's encryption state.
-    if (encrypted && !wasEncrypted && m_sessions.contains(roomId))
-        refresh(roomId);
+    // A live lane's slot policy depends on the room's encryption state. Keep
+    // the recheck owed across an in-flight read so a pre-upgrade reply cannot
+    // clear it.
+    if (encrypted && !wasEncrypted && m_sessions.contains(roomId)) {
+        if (m_roomsBeingRead.contains(roomId)) {
+            m_pokedRooms.insert(roomId);
+            if (m_pokeCoalesceMs > 0)
+                m_pokeTimer.start(m_pokeCoalesceMs);
+            else
+                flushPokes();
+        } else {
+            refresh(roomId);
+        }
+    }
 }
 
 void RtcController::setCanPublishMembership(const QString &roomId, bool can)
