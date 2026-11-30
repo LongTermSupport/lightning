@@ -44,6 +44,7 @@ using lightning::ai::runtime::encodeFrame;
 using lightning::ai::whisper::TranscriptionResult;
 using lightning::ai::whisper::WhisperBackend;
 using lightning::ai::whisper::WhisperEngine;
+using lightning::ai::whisper::WhisperEngineFactory;
 
 namespace {
 
@@ -147,9 +148,12 @@ private:
     std::shared_ptr<FakeState> m_state;
 };
 
-std::unique_ptr<WhisperEngine> fakeFactory(std::shared_ptr<FakeState> state)
+WhisperEngineFactory fakeFactory(std::shared_ptr<FakeState> state)
 {
-    return std::make_unique<FakeWhisperEngine>(std::move(state));
+    return [state] {
+        return std::unique_ptr<WhisperEngine>(
+            std::make_unique<FakeWhisperEngine>(state));
+    };
 }
 
 JobRequest transcriptionRequest(const QByteArray &payload = QByteArray(3200, '\0'),
