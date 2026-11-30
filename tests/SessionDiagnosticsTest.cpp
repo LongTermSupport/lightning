@@ -31,6 +31,7 @@ private Q_SLOTS:
     void reportPendingReconnectSeparatesCapturedFromConfigured();
     void reportLeavesTrustUnknownWithoutABuiltClient();
     void reportKeepsAdoptedBackgroundPolicyAndRedactsIdentifiers();
+    void applyHandleTrustPolicyMapsTheLoginOkSnapshot();
 };
 
 void SessionDiagnosticsTest::hashIsStableNonReversibleAndShort()
@@ -424,6 +425,71 @@ void SessionDiagnosticsTest::reportKeepsAdoptedBackgroundPolicyAndRedactsIdentif
     QVERIFY2(!out.contains(QLatin1String("alice")), qPrintable(out));
     QVERIFY2(!out.contains(QLatin1String("SECRETDEVICE")), qPrintable(out));
     QVERIFY2(!out.contains(QLatin1String("/home/")), qPrintable(out));
+}
+
+void SessionDiagnosticsTest::applyHandleTrustPolicyMapsTheLoginOkSnapshot()
+{
+    Report foreground;
+    applyHandleTrustPolicy(QJsonObject{
+        {QStringLiteral("source"), QStringLiteral("foreground_setting")},
+        {QStringLiteral("adopted"), false},
+        {QStringLiteral("client_built"), true},
+        {QStringLiteral("strict"), false},
+        {QStringLiteral("configured_strict"), false},
+    }, foreground);
+    QCOMPARE(foreground.adoptedProfile, QStringLiteral("foreground"));
+    QCOMPARE(foreground.strictTrustEffective, QStringLiteral("off"));
+    foreground.strictTrustConfigured = QStringLiteral("on");
+    const QString foregroundOut = renderReport(foreground);
+    QVERIFY2(foregroundOut.contains(QLatin1String("strict_trust_effective: off")),
+             qPrintable(foregroundOut));
+    QVERIFY2(foregroundOut.contains(
+                 QLatin1String("strict_trust_pending_reconnect: yes")),
+             qPrintable(foregroundOut));
+
+    Report adopted;
+    applyHandleTrustPolicy(QJsonObject{
+        {QStringLiteral("source"), QStringLiteral("background_profile")},
+        {QStringLiteral("adopted"), true},
+        {QStringLiteral("client_built"), true},
+        {QStringLiteral("strict"), true},
+        {QStringLiteral("configured_strict"), false},
+    }, adopted);
+    QCOMPARE(adopted.adoptedProfile, QStringLiteral("background (adopted)"));
+    QCOMPARE(adopted.strictTrustEffective, QStringLiteral("on"));
+    adopted.strictTrustConfigured = QStringLiteral("on");
+    const QString adoptedOut = renderReport(adopted);
+    QVERIFY2(adoptedOut.contains(QLatin1String("strict_trust_effective: on")),
+             qPrintable(adoptedOut));
+    QVERIFY2(adoptedOut.contains(
+                 QLatin1String("strict_trust_pending_reconnect: no")),
+             qPrintable(adoptedOut));
+
+    Report untouched;
+    applyHandleTrustPolicy(QJsonObject{}, untouched);
+    QVERIFY2(untouched.adoptedProfile.isEmpty(), qPrintable(untouched.adoptedProfile));
+    QVERIFY2(untouched.strictTrustEffective.isEmpty(),
+             qPrintable(untouched.strictTrustEffective));
+    QVERIFY2(untouched.strictTrustConfigured.isEmpty(),
+             qPrintable(untouched.strictTrustConfigured));
+    const QString untouchedOut = renderReport(untouched);
+    QVERIFY2(untouchedOut.contains(QLatin1String("strict_trust_effective: unknown")),
+             qPrintable(untouchedOut));
+
+    Report notBuilt;
+    applyHandleTrustPolicy(QJsonObject{
+        {QStringLiteral("source"), QStringLiteral("foreground_setting")},
+        {QStringLiteral("adopted"), false},
+        {QStringLiteral("strict"), false},
+        {QStringLiteral("configured_strict"), false},
+    }, notBuilt);
+    QVERIFY2(notBuilt.strictTrustEffective.isEmpty(),
+             qPrintable(notBuilt.strictTrustEffective));
+    const QString notBuiltOut = renderReport(notBuilt);
+    QVERIFY2(notBuiltOut.contains(QLatin1String("strict_trust_effective: unknown")),
+             qPrintable(notBuiltOut));
+    QVERIFY2(!notBuiltOut.contains(QLatin1String("strict_trust_effective: off")),
+             qPrintable(notBuiltOut));
 }
 
 QTEST_MAIN(SessionDiagnosticsTest)

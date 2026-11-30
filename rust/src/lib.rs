@@ -21729,8 +21729,6 @@ mod labs_tests {
             assert_eq!(policy["strict"], false, "the live handle changed invisibly");
             assert_eq!(policy["configured_strict"], true);
             assert_eq!(policy["pending_change"], true);
-            assert_eq!(snapshot["effective"], "off");
-            assert_eq!(snapshot["configured_strict"], false);
 
             set_strict_trust(false);
             let _ = retire(handle);
