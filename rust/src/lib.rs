@@ -16719,7 +16719,7 @@ mod tests {
         assert!(bridge.spawn_reported_action(
             "test_action",
             Some((super::opoutcome::Family::Generic, 61)),
-            async { panic!("{sentinel}") },
+            async move { panic!("{sentinel}") },
         ));
         bridge.shutdown_managed_tasks();
         assert_one_panicked_terminal(&bridge, 61, lifecycle, sentinel);
@@ -16733,7 +16733,7 @@ mod tests {
         assert!(bridge.spawn_reported_action(
             "test_action",
             Some((super::opoutcome::Family::Generic, 62)),
-            async {
+            async move {
                 tokio::task::yield_now().await;
                 panic!("{sentinel}");
             },
@@ -16755,7 +16755,7 @@ mod tests {
         assert!(bridge.spawn_reported_action(
             "test_action",
             Some((super::opoutcome::Family::Generic, 63)),
-            async { panic!("{sentinel}") },
+            async move { panic!("{sentinel}") },
         ));
         assert_one_panicked_terminal(&bridge, 63, lifecycle, sentinel);
     }
