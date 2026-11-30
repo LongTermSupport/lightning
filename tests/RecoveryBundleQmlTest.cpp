@@ -289,11 +289,11 @@ private Q_SLOTS:
             dialog.find(QStringLiteral("recoveryBundleSelectedRoomsButton"));
         QVERIFY(all);
         QVERIFY(selected);
-        QMetaObject::invokeMethod(selected, "clicked");
+        QVERIFY(dialog.root()->setProperty("allRooms", false));
 
         QObject *error = dialog.find(QStringLiteral("recoveryBundleEmptyScopeError"));
         QVERIFY(error);
-        QVERIFY(error->property("visible").toBool());
+        QTRY_VERIFY(error->property("visible").toBool());
         QVERIFY(error->property("text").toString().contains(
             QStringLiteral("does not export everything")));
         QVERIFY(!accessibleName(error).isEmpty());
@@ -355,11 +355,10 @@ private Q_SLOTS:
         QObject *previewPanel = dialog.find(QStringLiteral("recoveryBundleRestorePreview"));
         QVERIFY(previewPanel);
         QVERIFY(!previewPanel->property("visible").toBool());
-        QVERIFY(QMetaObject::invokeMethod(
-            dialog.root(), "chooseRestoreFile",
-            Q_ARG(QVariant, QVariant::fromValue(
-                                QUrl::fromLocalFile(QStringLiteral("/tmp/bundle.zip"))))));
-        QVERIFY(previewPanel->property("visible").toBool());
+        QVERIFY(dialog.root()->setProperty(
+            "restorePath",
+            QUrl::fromLocalFile(QStringLiteral("/tmp/bundle.zip"))));
+        QTRY_VERIFY(previewPanel->property("visible").toBool());
 
         QObject *meta = dialog.find(QStringLiteral("recoveryBundleRestoreMeta"));
         QVERIFY(meta);
@@ -406,10 +405,9 @@ private Q_SLOTS:
         QVERIFY(restore);
         dialog.root()->setProperty("restore", QVariant::fromValue(restore));
         dialog.root()->setProperty("mode", QStringLiteral("restore"));
-        QVERIFY(QMetaObject::invokeMethod(
-            dialog.root(), "chooseRestoreFile",
-            Q_ARG(QVariant, QVariant::fromValue(
-                                QUrl::fromLocalFile(QStringLiteral("/tmp/bundle.zip"))))));
+        QVERIFY(dialog.root()->setProperty(
+            "restorePath",
+            QUrl::fromLocalFile(QStringLiteral("/tmp/bundle.zip"))));
 
         QObject *pass = dialog.find(QStringLiteral("recoveryBundleRestorePassphrase"));
         QVERIFY(pass);

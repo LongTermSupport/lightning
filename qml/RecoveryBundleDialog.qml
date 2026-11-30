@@ -29,6 +29,12 @@ AppDialog {
     property bool restoreRoomKeys: true
     property bool restorePortableSettings: true
     property string chosenFileName: ""
+    property url restorePath: ""
+
+    onRestorePathChanged: {
+        if (restorePath.toString().length > 0)
+            chooseRestoreFile(restorePath)
+    }
 
     readonly property bool selectedEmpty: !allRooms && selectedRooms.length === 0
     readonly property string problem: bundle
@@ -52,7 +58,7 @@ AppDialog {
         restorePassphrase.text = ""
     }
 
-    function reset() {
+    function resetDialog() {
         allRooms = true
         selectedRooms = []
         includeSettings = true
@@ -67,7 +73,7 @@ AppDialog {
     }
 
     function openExport() {
-        reset()
+        resetDialog()
         if (bundle)
             bundle.clear()
         mode = "export"
@@ -75,7 +81,7 @@ AppDialog {
     }
 
     function openRestore() {
-        reset()
+        resetDialog()
         if (restore)
             restore.clear()
         mode = "restore"
