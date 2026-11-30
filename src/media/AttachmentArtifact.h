@@ -30,6 +30,7 @@ struct AttachmentArtifactJob
     quint64 serial = 0;
     QString id;
     quint64 revision = 0;
+    QString displayName;
     QString sourcePath;
     QByteArray bytes;
     QString destPath;
@@ -48,8 +49,18 @@ public:
     ~AttachmentArtifactStore() override;
 
     // Asynchronous; returns an opaque id, or "" when the copy queue is full.
-    QString beginFromFile(const QString &path, const QString &mime);
-    QString beginFromBytes(const QByteArray &bytes, const QString &mime);
+    QString beginFromFile(const QString &path, const QString &mime,
+                          const QString &displayName = {});
+    QString beginFromBytes(const QByteArray &bytes, const QString &mime,
+                           const QString &displayName = {});
+    // Synchronous bounded copy for small inputs the caller needs at once.
+    // Returns "" on failure and sets *category when given.
+    QString beginFromFileNow(const QString &path, const QString &mime,
+                             const QString &displayName = {},
+                             QString *category = nullptr);
+    QString beginFromBytesNow(const QByteArray &bytes, const QString &mime,
+                              const QString &displayName = {},
+                              QString *category = nullptr);
 
     // Returns the new revision number, or 0 for an unknown id.
     quint64 newRevision(const QString &id, const QByteArray &bytes);
@@ -58,6 +69,7 @@ public:
     // Read-only view of the owned copy. The old revision stays readable until
     // its last reader is closed; later revisions do not replace its bytes.
     std::unique_ptr<QIODevice> openReader(const QString &id, quint64 revision);
+    QString pathFor(const QString &id, quint64 revision) const;
 
     bool release(const QString &id);
     void cancel(const QString &id);
@@ -99,7 +111,12 @@ private:
 
     void enqueueJob(const QString &id, quint64 revision,
                     const QString &sourcePath, const QByteArray &bytes,
-                    qint64 expectedSize, quint64 generation);
+                    qint64 expectedSize, quint64 generation,
+                    const QString &displayName);
+    QString destinationPath(const QString &id, quint64 revision,
+                            const QString &displayName) const;
+    bool storeRevision(const QString &id, quint64 revision, const QString &path,
+                       qint64 byteLength, const QByteArray &sha256);
     void onCopyFinished(quint64 serial, const QString &id, quint64 revision,
                         bool ok, const QString &path, qint64 byteLength,
                         const QByteArray &sha256, const QString &category,

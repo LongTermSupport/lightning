@@ -66,6 +66,14 @@ MessageComposer::MessageComposer(QObject *parent)
                         return &entry;
             return nullptr;
         });
+    m_attachments->setTakenArtifactLookup(
+        [this](const QString &id) -> AttachmentQueueModel::Entry * {
+            for (auto &entries : m_parkedAttachments)
+                for (auto &entry : entries)
+                    if (entry.artifactId == id)
+                        return &entry;
+            return nullptr;
+        });
     connect(m_attachments, &AttachmentQueueModel::takenEntryPrepared, this, [this] {
         const QStringList keys = m_parkedAttachments.keys();
         for (const QString &key : keys)
@@ -494,7 +502,7 @@ QVariantMap MessageComposer::prepareAttachmentsForSchedule(
             auto &entry = entries[row];
             // sendRequested: already queued behind an earlier Send.
             if (entry.state != QLatin1String("queued") || entry.posterPending
-                || entry.sendRequested)
+                || entry.artifactPending || entry.sendRequested)
                 continue;
             entry.sendRequested = true;
             entry.threadRootId = threadRootId;
@@ -545,7 +553,7 @@ void MessageComposer::pumpAttachments()
             return;
         if (state != QLatin1String("queued") || !entries[row].sendRequested)
             continue;
-        if (entries[row].posterPending)
+        if (entries[row].posterPending || entries[row].artifactPending)
             return;
         dispatchAttachment(row);
         if (entries[row].state == QLatin1String("dispatching")
@@ -573,7 +581,7 @@ void MessageComposer::dispatchEntry(AttachmentQueueModel::Entry &entry,
     if (!m_client || roomId.isEmpty())
         return;
     if (entry.state != QLatin1String("queued") || !entry.sendRequested
-        || entry.posterPending)
+        || entry.posterPending || entry.artifactPending)
         return;
     // An authored accessible description travels as the caption when the
     // composer carries no text of its own; the filename is never replaced.
@@ -629,7 +637,7 @@ void MessageComposer::dispatchEntry(AttachmentQueueModel::Entry &entry,
                 entry.width, entry.height, entry.replyToEventId);
         else if (entry.isVideo)
             opId = m_client->sendThreadVideo(
-                roomId, root, entry.localPath, AttachmentQueueModel::outgoingName(entry, sendPath),
+                roomId, root, sendPath, AttachmentQueueModel::outgoingName(entry, sendPath),
                 entry.mime, caption, entry.width, entry.height,
                 entry.durationMs, entry.poster, entry.posterWidth,
                 entry.posterHeight, entry.replyToEventId);
@@ -653,7 +661,7 @@ void MessageComposer::dispatchEntry(AttachmentQueueModel::Entry &entry,
                                              entry.width, entry.height,
                                              entry.replyToEventId);
     } else if (entry.isVideo) {
-        opId = m_client->sendVideo(roomId, entry.localPath,
+        opId = m_client->sendVideo(roomId, sendPath,
                                    AttachmentQueueModel::outgoingName(entry, sendPath), entry.mime,
                                    caption, entry.width, entry.height,
                                    entry.durationMs, entry.poster,
@@ -838,7 +846,8 @@ void MessageComposer::parkAttachments()
                 dispatchAttachment(row);
             // A row still preparing holds the rows behind it; pumpParked
             // sends them once it lands.
-            if (pending[row].posterPending && pending[row].sendRequested)
+            if ((pending[row].posterPending || pending[row].artifactPending)
+                && pending[row].sendRequested)
                 break;
         }
     }
@@ -859,7 +868,7 @@ void MessageComposer::pumpParked(const QString &key)
     if (it == m_parkedAttachments.end() || roomId.isEmpty())
         return;
     for (auto &entry : it.value()) {
-        if (entry.posterPending)
+        if (entry.posterPending || entry.artifactPending)
             return;
         if (entry.state != QLatin1String("queued") || !entry.sendRequested)
             continue;

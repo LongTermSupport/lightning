@@ -4,6 +4,7 @@
 #include "app/LogExport.h"
 #include "media/StagedImageStore.h"
 #include "media/AnimatedImageSniff.h"
+#include "media/AttachmentArtifact.h"
 #include "media/ImageMetadata.h"
 #include "media/ImageMetadataSize.h"
 
@@ -49,7 +50,18 @@
 
 AttachmentQueueModel::AttachmentQueueModel(QObject *parent)
     : QAbstractListModel(parent)
+    , m_artifacts(std::make_unique<AttachmentArtifactStore>())
 {
+    connect(m_artifacts.get(), &AttachmentArtifactStore::ready, this,
+            &AttachmentQueueModel::onArtifactReady);
+    connect(m_artifacts.get(), &AttachmentArtifactStore::failed, this,
+            &AttachmentQueueModel::onArtifactFailed);
+}
+
+namespace {
+// Preparing a whole attachment on the GUI thread is only acceptable for
+// inputs the existing image path also handles inline.
+constexpr qint64 kInlineArtifactBytes = 16 * 1024 * 1024;
 }
 
 AttachmentQueueModel::~AttachmentQueueModel()
@@ -446,9 +458,134 @@ QString AttachmentQueueModel::addFile(const QUrl &fileUrl)
     m_entries.append(entry);
     endInsertRows();
     Q_EMIT countChanged();
-    if (m_entries.at(row).posterPending)
+    startArtifactCapture(row);
+    if (m_entries.at(row).posterPending && !m_entries.at(row).artifactPending
+        && m_entries.at(row).state != QLatin1String("failed"))
         startPosterJob(row);
     return {};
+}
+
+QString AttachmentQueueModel::preparedSourcePath(const Entry &entry) const
+{
+    if (entry.localPath.isEmpty())
+        return {};
+    return entry.artifactPath.isEmpty() ? entry.localPath : entry.artifactPath;
+}
+
+AttachmentQueueModel::Entry *AttachmentQueueModel::entryForArtifactId(
+    const QString &id, int *row)
+{
+    for (int i = 0; i < m_entries.size(); ++i) {
+        if (m_entries.at(i).artifactId == id) {
+            *row = i;
+            return &m_entries[i];
+        }
+    }
+    *row = -1;
+    return m_takenArtifactLookup ? m_takenArtifactLookup(id) : nullptr;
+}
+
+void AttachmentQueueModel::startArtifactCapture(int row)
+{
+    if (row < 0 || row >= m_entries.size())
+        return;
+    Entry &entry = m_entries[row];
+    entry.artifactPending = true;
+    entry.artifactRevision = 0;
+    entry.artifactPath.clear();
+    QString category;
+    if (entry.localPath.isEmpty()) {
+        const QString id = m_artifacts->beginFromBytesNow(
+            entry.data, entry.mime, entry.fileName, &category);
+        if (id.isEmpty()) {
+            entry.artifactPending = false;
+            entry.state = QStringLiteral("failed");
+            entry.error = tr("This attachment could not be prepared for sending. Retry or remove it.");
+            entry.retryable = true;
+            updateEntry(row);
+            return;
+        }
+        entry.artifactId = id;
+        entry.artifactRevision = 1;
+        entry.artifactPath = m_artifacts->pathFor(id, 1);
+        entry.artifactPending = false;
+        return;
+    }
+    const qint64 size = qMax<qint64>(0, QFileInfo(entry.localPath).size());
+    if (size <= kInlineArtifactBytes) {
+        const QString id = m_artifacts->beginFromFileNow(
+            entry.localPath, entry.mime, entry.fileName, &category);
+        if (id.isEmpty()) {
+            entry.artifactPending = false;
+            entry.state = QStringLiteral("failed");
+            entry.error = tr("This attachment could not be prepared for sending. Retry or remove it.");
+            entry.retryable = true;
+            updateEntry(row);
+            return;
+        }
+        entry.artifactId = id;
+        entry.artifactRevision = 1;
+        entry.artifactPath = m_artifacts->pathFor(id, 1);
+        entry.artifactPending = false;
+        return;
+    }
+    const QString id =
+        m_artifacts->beginFromFile(entry.localPath, entry.mime, entry.fileName);
+    if (id.isEmpty()) {
+        entry.artifactPending = false;
+        entry.state = QStringLiteral("failed");
+        entry.error = tr("This attachment could not be prepared for sending. Retry or remove it.");
+        entry.retryable = true;
+        updateEntry(row);
+        return;
+    }
+    entry.artifactId = id;
+}
+
+void AttachmentQueueModel::onArtifactReady(const QString &id, quint64 revision,
+                                           qint64 byteLength,
+                                           const QByteArray &sha256)
+{
+    Q_UNUSED(sha256);
+    int row = -1;
+    Entry *entry = entryForArtifactId(id, &row);
+    if (!entry) {
+        m_artifacts->release(id);
+        return;
+    }
+    entry->artifactPending = false;
+    entry->artifactRevision = revision;
+    entry->artifactPath = m_artifacts->pathFor(id, revision);
+    entry->sizeBytes = byteLength;
+    if (row < 0) {
+        Q_EMIT takenEntryPrepared();
+        return;
+    }
+    if (entry->posterPending && entry->stripMode.isEmpty()
+        && entry->state != QLatin1String("failed"))
+        startPosterJob(row);
+    updateEntry(row);
+    Q_EMIT entryPrepared(row);
+}
+
+void AttachmentQueueModel::onArtifactFailed(const QString &id,
+                                            const QString &category)
+{
+    Q_UNUSED(category);
+    int row = -1;
+    Entry *entry = entryForArtifactId(id, &row);
+    if (!entry)
+        return;
+    entry->artifactPending = false;
+    entry->artifactRevision = 0;
+    entry->artifactPath.clear();
+    entry->state = QStringLiteral("failed");
+    entry->error = tr("This attachment could not be prepared for sending. Retry or remove it.");
+    entry->retryable = true;
+    if (row < 0)
+        Q_EMIT takenEntryPrepared();
+    else
+        updateEntry(row);
 }
 
 void AttachmentQueueModel::setPosterRequestHook(PosterRequestHook hook)
@@ -538,12 +675,15 @@ void AttachmentQueueModel::startPosterJob(int row)
         return;
     }
     const Entry &entry = m_entries.at(row);
+    m_entries[row].posterSourceId = entry.artifactId;
+    m_entries[row].posterSourceRevision = entry.artifactRevision;
+    const QString source = preparedSourcePath(entry);
     if (entry.isSvg) {
         startSvgConversion(row);
         return;
     }
     if (m_posterHook) {
-        m_posterHook(entry.posterTag, entry.localPath);
+        m_posterHook(entry.posterTag, source);
         return;
     }
     if (!m_posterExtractor) {
@@ -551,7 +691,7 @@ void AttachmentQueueModel::startPosterJob(int row)
         connect(m_posterExtractor, &VideoPosterExtractor::posterReady,
                 this, &AttachmentQueueModel::applyPoster);
     }
-    m_posterExtractor->requestPoster(entry.posterTag, entry.localPath);
+    m_posterExtractor->requestPoster(entry.posterTag, source);
 }
 
 void AttachmentQueueModel::cancelPosterJob(const Entry &entry)
@@ -591,7 +731,7 @@ AttachmentQueueModel::SendImage AttachmentQueueModel::prepareImageForSend(
     Entry &entry, ImageSendPrep &prep, const QString &mode, bool allowDefer,
     QString &path, QByteArray &data, QString &sub)
 {
-    path = entry.localPath;
+    path = preparedSourcePath(entry);
     data = entry.data;
     sub.clear();
     if (!entry.reviewedMode.isEmpty() && entry.reviewedMode == mode) {
@@ -616,11 +756,17 @@ AttachmentQueueModel::SendImage AttachmentQueueModel::prepareImageForSend(
         return SendImage::Ready;
     }
     dropStrip(entry);
+    const QString inputPath = path;
+    const QByteArray inputData = data;
     const qint64 size = entry.localPath.isEmpty()
-        ? entry.data.size() : QFileInfo(entry.localPath).size();
-    if (!allowDefer || size < ImageSendPrep::kBackgroundBytes)
-        return prep.prepare(mode, entry.mime, path, data, &sub)
-            ? SendImage::Ready : SendImage::Refused;
+        ? entry.data.size() : QFileInfo(preparedSourcePath(entry)).size();
+    if (!allowDefer || size < ImageSendPrep::kBackgroundBytes) {
+        if (!prep.prepare(mode, entry.mime, path, data, &sub))
+            return SendImage::Refused;
+        if (path != inputPath || data != inputData)
+            ++entry.preparedRevision;
+        return SendImage::Ready;
+    }
     entry.stripMode = mode;
     entry.strip.sub = entry.localPath.isEmpty() ? QString() : prep.nextSub();
     entry.posterPending = true;
@@ -633,11 +779,16 @@ void AttachmentQueueModel::startStripJob(const Entry &entry)
 {
     auto cancelled = std::make_shared<std::atomic<bool>>(false);
     m_stripJobs.insert(entry.posterTag, cancelled);
+    int row = -1;
+    if (Entry *found = entryForTag(entry.posterTag, &row)) {
+        found->stripSourceId = entry.artifactId;
+        found->stripSourceRevision = entry.artifactRevision;
+    }
     QPointer<AttachmentQueueModel> self(this);
     QThreadPool::globalInstance()->start(
         [self, tag = entry.posterTag, mode = entry.stripMode,
-         path = entry.localPath, data = entry.data, sub = entry.strip.sub,
-         cancelled] {
+         path = preparedSourcePath(entry), data = entry.data,
+         sub = entry.strip.sub, cancelled] {
             const ImageSendPrep::Prepared result =
                 ImageSendPrep::run(mode, path, data, sub, cancelled.get());
             QMetaObject::invokeMethod(
@@ -663,9 +814,17 @@ void AttachmentQueueModel::finishStrip(const QString &tag,
         ImageSendPrep::discard(result.sub);
         return;
     }
+    if (entry->stripSourceId != entry->artifactId
+        || entry->stripSourceRevision != entry->artifactRevision) {
+        ImageSendPrep::discard(result.sub);
+        entry->posterPending = false;
+        return;
+    }
     entry->posterPending = false;
     entry->stripDone = true;
     entry->strip = result;
+    if (result.ok)
+        ++entry->preparedRevision;
     notifyPrepared(row);
 }
 
@@ -707,7 +866,7 @@ void AttachmentQueueModel::startSvgConversion(int row)
 {
     namespace svg = lightning::svgraster;
     const QString tag = m_entries.at(row).posterTag;
-    const QString path = m_entries.at(row).localPath;
+    const QString path = preparedSourcePath(m_entries.at(row));
     QPointer<AttachmentQueueModel> self(this);
     svg::rasterizeFileAsync(
         path, svg::attachmentPolicy(), this,
@@ -727,6 +886,9 @@ void AttachmentQueueModel::finishSvgConversion(
         return;
     Entry &entry = *found;
     if (!entry.posterPending)
+        return;
+    if (entry.posterSourceId != entry.artifactId
+        || entry.posterSourceRevision != entry.artifactRevision)
         return;
     entry.posterPending = false;
     const auto fail = [&](const QString &message, bool retryable = true) {
@@ -776,6 +938,20 @@ void AttachmentQueueModel::finishSvgConversion(
     entry.animated = false;
     entry.error.clear();
     entry.retryable = true;
+    QString category;
+    const QString previousId = entry.artifactId;
+    const QString id = m_artifacts->beginFromFileNow(
+        pngPath, entry.mime, entry.fileName, &category);
+    if (id.isEmpty()) {
+        fail(tr("The converted picture couldn't be prepared for sending."));
+        return;
+    }
+    if (!previousId.isEmpty())
+        m_artifacts->release(previousId);
+    entry.artifactId = id;
+    entry.artifactRevision = 1;
+    entry.artifactPath = m_artifacts->pathFor(id, 1);
+    entry.artifactPending = false;
     notifyPrepared(row);
 }
 
@@ -819,6 +995,9 @@ void AttachmentQueueModel::applyPoster(const QString &tag,
     Entry &entry = *found;
     if (!entry.posterPending)
         return;
+    if (entry.posterSourceId != entry.artifactId
+        || entry.posterSourceRevision != entry.artifactRevision)
+        return;
     entry.posterPending = false;
     if (!poster.isEmpty() && posterSize.isValid() && !posterSize.isEmpty()) {
         entry.poster = poster;
@@ -855,10 +1034,12 @@ QString AttachmentQueueModel::addImageData(const QByteArray &bytes,
     if (m_stagedImages)
         entry.stagedToken = m_stagedImages->add(bytes);
 
-    beginInsertRows({}, m_entries.size(), m_entries.size());
+    const int row = static_cast<int>(m_entries.size());
+    beginInsertRows({}, row, row);
     m_entries.append(entry);
     endInsertRows();
     Q_EMIT countChanged();
+    startArtifactCapture(row);
     return {};
 }
 
@@ -881,6 +1062,8 @@ void AttachmentQueueModel::releaseStaged(const Entry &entry)
         ImageSendPrep::discard(entry.strip.sub);
     if (m_stagedImages && !entry.stagedToken.isEmpty())
         m_stagedImages->remove(entry.stagedToken);
+    if (m_artifacts && !entry.artifactId.isEmpty())
+        m_artifacts->release(entry.artifactId);
     if (entry.converted)
         removeOwnedRendition(entry.localPath);
     removeOwnedRendition(entry.editPreviewPath);
@@ -1062,6 +1245,7 @@ QVariantMap AttachmentQueueModel::renderImageEdit(
         return fail(tr("The attachment is no longer available."));
     Entry &entry = m_entries[row];
     if (!entry.isImage || entry.isSvg || entry.posterPending
+        || entry.artifactPending
         || entry.state == QLatin1String("dispatching"))
         return fail(tr("This image cannot be edited yet."));
     if (!std::isfinite(left) || !std::isfinite(top) || !std::isfinite(right)
@@ -1096,14 +1280,15 @@ QVariantMap AttachmentQueueModel::renderImageEdit(
     }
 
     constexpr qint64 maxInput = 64LL * 1024 * 1024;
-    const qint64 inputBytes = entry.localPath.isEmpty()
-        ? entry.data.size() : QFileInfo(entry.localPath).size();
+    const QString sourcePath = preparedSourcePath(entry);
+    const qint64 inputBytes = sourcePath.isEmpty()
+        ? entry.data.size() : QFileInfo(sourcePath).size();
     if (inputBytes > maxInput)
         return fail(tr("This image is too large to edit."));
     const QString dir = convertedDirectory();
     if (dir.isEmpty())
         return fail(tr("The image edit could not be saved."));
-    job.localPath = entry.localPath;
+    job.localPath = sourcePath;
     job.data = entry.data;
     job.fileName = entry.fileName;
     job.mime = entry.mime;
@@ -1114,7 +1299,7 @@ QVariantMap AttachmentQueueModel::renderImageEdit(
     entry.editRequest = 0;
     QSize pixels(entry.width, entry.height);
     if (!pixels.isValid() || pixels.isEmpty()) {
-        QImageReader header(entry.localPath);
+        QImageReader header(sourcePath);
         pixels = header.size();
     }
     if (inputBytes < ImageSendPrep::kBackgroundBytes && pixels.isValid()
@@ -1125,6 +1310,8 @@ QVariantMap AttachmentQueueModel::renderImageEdit(
     }
     const int request = m_nextEditRequest++;
     entry.editRequest = request;
+    entry.editSourceId = entry.artifactId;
+    entry.editSourceRevision = entry.artifactRevision;
     QPointer<AttachmentQueueModel> self(this);
     QThreadPool::globalInstance()->start([self, request, job] {
         const EditResult result = renderEdit(job);
@@ -1151,6 +1338,16 @@ void AttachmentQueueModel::applyImageEdit(int request, const QString &error,
         if (entry.editRequest != request)
             continue;
         entry.editRequest = 0;
+        if (entry.editSourceId != entry.artifactId
+            || entry.editSourceRevision != entry.artifactRevision) {
+            removeOwnedRendition(path);
+            Q_EMIT imageEditRendered(
+                request, {{QStringLiteral("error"),
+                           tr("This attachment changed before the edit finished.")}});
+            return;
+        }
+        entry.editSourceId.clear();
+        entry.editSourceRevision = 0;
         Q_EMIT imageEditRendered(
             request, finishImageEdit(entry, error, path, size, animated));
         return;
@@ -1215,6 +1412,25 @@ bool AttachmentQueueModel::commitImageEdit(int row)
     const QSize size = reader.size();
     entry.width = size.width();
     entry.height = size.height();
+    QString category;
+    const QString previousId = entry.artifactId;
+    const QString artifactId = m_artifacts->beginFromFileNow(
+        entry.localPath, entry.mime, entry.fileName, &category);
+    if (artifactId.isEmpty()) {
+        entry.state = QStringLiteral("failed");
+        entry.error = tr("This attachment could not be prepared for sending. Retry or remove it.");
+        entry.retryable = true;
+        entry.sendRequested = false;
+        updateEntry(row);
+        return false;
+    }
+    if (!previousId.isEmpty())
+        m_artifacts->release(previousId);
+    entry.artifactId = artifactId;
+    entry.artifactRevision = 1;
+    entry.artifactPath = m_artifacts->pathFor(artifactId, 1);
+    entry.artifactPending = false;
+    ++entry.preparedRevision;
     entry.state = QStringLiteral("queued");
     entry.error.clear();
     entry.retryable = true;
@@ -1229,6 +1445,8 @@ void AttachmentQueueModel::cancelImageEdit(int row)
         return;
     Entry &entry = m_entries[row];
     entry.editRequest = 0;
+    entry.editSourceId.clear();
+    entry.editSourceRevision = 0;
     removeOwnedRendition(entry.editPreviewPath);
     entry.editPreviewPath.clear();
 }
@@ -1356,7 +1574,10 @@ void AttachmentQueueModel::retryAt(int row)
     entry.retryable = true;
     entry.opId = 0;
     entry.sendRequested = false;
-    updateEntry(row);
+    if (entry.artifactId.isEmpty() || entry.artifactPath.isEmpty())
+        startArtifactCapture(row);
+    else
+        updateEntry(row);
 }
 
 void AttachmentQueueModel::updateEntry(int row)
@@ -1390,6 +1611,8 @@ QVariant AttachmentQueueModel::data(const QModelIndex &index, int role) const
             return QString();
         if (e.isSvg)
             return QString();
+        if (!e.artifactPath.isEmpty())
+            return QUrl::fromLocalFile(e.artifactPath).toString();
         if (!e.localPath.isEmpty())
             return QUrl::fromLocalFile(e.localPath).toString();
         if (!e.stagedToken.isEmpty())
@@ -1501,6 +1724,7 @@ void AttachmentQueueModel::createFolderArchive(const QStringList &selected)
             self->m_entries.append(entry);
             self->endInsertRows();
             Q_EMIT self->countChanged();
+            self->startArtifactCapture(row);
             Q_EMIT self->archiveCreated(QString());
         }, Qt::QueuedConnection);
     });
@@ -1511,14 +1735,18 @@ quint64 AttachmentQueueModel::inspectPhoto(int row, const QString &mode)
     if (row < 0 || row >= rowCount())
         return 0;
     Entry &entry = m_entries[row];
-    if (!entry.isImage || entry.isSvg || entry.posterPending || entry.sendRequested
+    if (!entry.isImage || entry.isSvg || entry.posterPending
+        || entry.artifactPending || entry.sendRequested
         || entry.state == QLatin1String("dispatching"))
         return 0;
     const quint64 request = m_nextPosterTag++;
     entry.inspection = request;
-    const QString root = entry.localPath.isEmpty() ? QString() : convertedDirectory();
+    const QString sourcePath = preparedSourcePath(entry);
+    entry.inspectionSourceId = entry.artifactId;
+    entry.inspectionSourceRevision = entry.artifactRevision;
+    const QString root = sourcePath.isEmpty() ? QString() : convertedDirectory();
     QPointer<AttachmentQueueModel> self(this);
-    QThreadPool::globalInstance()->start([self, request, mode, root, path = entry.localPath,
+    QThreadPool::globalInstance()->start([self, request, mode, root, path = sourcePath,
                                           source = entry.data,
                                           fileName = entry.fileName] {
         constexpr qint64 limit = 16 * 1024 * 1024;
@@ -1579,6 +1807,9 @@ quint64 AttachmentQueueModel::inspectPhoto(int row, const QString &mode)
                 return;
             for (auto &entry : self->m_entries) {
                 if (entry.inspection != request || entry.sendRequested
+                    || entry.artifactPending
+                    || entry.inspectionSourceId != entry.artifactId
+                    || entry.inspectionSourceRevision != entry.artifactRevision
                     || entry.state == QLatin1String("dispatching"))
                     continue;
                 if (!summary.contains(QStringLiteral("error"))) {
@@ -1586,6 +1817,7 @@ quint64 AttachmentQueueModel::inspectPhoto(int row, const QString &mode)
                     entry.reviewedData = data;
                     entry.reviewedFolder = folder;
                     entry.reviewedPath = copyPath;
+                    ++entry.preparedRevision;
                 }
                 Q_EMIT self->photoInspected(request, summary);
                 return;

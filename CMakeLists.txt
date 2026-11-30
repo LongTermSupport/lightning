@@ -827,6 +827,8 @@ set(APP_SOURCES
     src/models/EmojiCatalog.cpp
     src/models/AttachmentQueueModel.h
     src/models/AttachmentQueueModel.cpp
+    src/media/AttachmentArtifact.h
+    src/media/AttachmentArtifact.cpp
     src/models/UserSearchModel.h
     src/models/UserSearchModel.cpp
     src/models/RoomDirectorySearchModel.h
@@ -3819,6 +3821,8 @@ if(BUILD_TESTING)
         src/models/SlashCommands.cpp
         src/models/AttachmentQueueModel.h
         src/models/AttachmentQueueModel.cpp
+        src/media/AttachmentArtifact.h
+        src/media/AttachmentArtifact.cpp
         src/media/StagedImageStore.h
         src/media/StagedImageStore.cpp
         # The queue owns send-side video poster extraction; the suite installs
@@ -3865,6 +3869,8 @@ if(BUILD_TESTING)
         src/models/SlashCommands.cpp
         src/models/AttachmentQueueModel.h
         src/models/AttachmentQueueModel.cpp
+        src/media/AttachmentArtifact.h
+        src/media/AttachmentArtifact.cpp
         src/media/StagedImageStore.h
         src/media/StagedImageStore.cpp
         # The queue owns send-side video poster extraction; the suite installs
@@ -4586,6 +4592,8 @@ if(BUILD_TESTING)
         src/models/SlashCommands.cpp
         src/models/AttachmentQueueModel.h
         src/models/AttachmentQueueModel.cpp
+        src/media/AttachmentArtifact.h
+        src/media/AttachmentArtifact.cpp
         src/media/StagedImageStore.h
         src/media/StagedImageStore.cpp
         src/media/VideoPosterExtractor.h
@@ -5493,6 +5501,8 @@ if(BUILD_TESTING)
         src/models/UserLookup.cpp
         src/models/AttachmentQueueModel.h
         src/models/AttachmentQueueModel.cpp
+        src/media/AttachmentArtifact.h
+        src/media/AttachmentArtifact.cpp
         src/media/StagedImageStore.h
         src/media/StagedImageStore.cpp
         # The poster hook keeps this suite free of a real media backend.
@@ -5552,6 +5562,8 @@ if(BUILD_TESTING)
         src/models/UserLookup.cpp
         src/models/AttachmentQueueModel.h
         src/models/AttachmentQueueModel.cpp
+        src/media/AttachmentArtifact.h
+        src/media/AttachmentArtifact.cpp
         src/media/ImageSendPrep.h
         src/media/ImageSendPrep.cpp
         src/media/ImageMetadata.h
