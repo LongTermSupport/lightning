@@ -1246,6 +1246,57 @@ private Q_SLOTS:
         QVERIFY(found);
     }
 
+    void aFallbackOnlyReplyIsDroppedWhenItsTargetIsRedacted()
+    {
+        ManualSearchClient client;
+        QVERIFY(login(client));
+        MessageSearchController model;
+        model.setDebounceMs(0);
+        model.setClient(&client);
+        model.setSource(QStringLiteral("server"));
+        const QString room = QStringLiteral("!general:mock.local");
+        model.setQuery(QStringLiteral("fallback"));
+        QTRY_COMPARE(model.state(), QStringLiteral("loading"));
+
+        QVariantMap reply = resultRow(
+            room, QStringLiteral("$reply"),
+            QStringLiteral("> <@alice:mock.local> secret\n\n"));
+        reply.insert(QStringLiteral("replyToEventId"), QStringLiteral("$orig"));
+        client.answerServer(
+            QVariantList{ reply,
+                          resultRow(room, QStringLiteral("$keep"),
+                                    QStringLiteral("keep fallback")) },
+            QStringLiteral("batch2"), 3);
+        QTRY_COMPARE(model.state(), QStringLiteral("results"));
+        QCOMPARE(model.rowCount(), 2);
+        QCOMPARE(model.totalCount(), 3);
+
+        model.loadMore();
+        QTRY_COMPARE(model.state(), QStringLiteral("loading_more"));
+        Q_EMIT client.eventRedacted(room, QStringLiteral("$orig"));
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.rowAt(0).value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$keep"));
+        QCOMPARE(model.totalCount(), 2);
+
+        QVariantMap late = resultRow(
+            room, QStringLiteral("$lateReply"),
+            QStringLiteral("> <@alice:mock.local> secret\n\n"));
+        late.insert(QStringLiteral("replyToEventId"), QStringLiteral("$orig"));
+        client.answerServer(
+            QVariantList{ late,
+                          resultRow(room, QStringLiteral("$older"),
+                                    QStringLiteral("older fallback")) },
+            QString(), 3);
+        QTRY_COMPARE(model.state(), QStringLiteral("results"));
+        QCOMPARE(model.rowCount(), 2);
+        QCOMPARE(model.rowAt(0).value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$keep"));
+        QCOMPARE(model.rowAt(1).value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$older"));
+        QCOMPARE(model.totalCount(), 2);
+    }
+
     void aRedactedEditTargetDropsTheResultImmediatelyAndOnALatePage()
     {
         ManualSearchClient client;

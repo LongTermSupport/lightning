@@ -641,16 +641,10 @@ void MessageSearchController::onLocalSearchFinished(
 
     QList<QVariantMap> rows;
     rows.reserve(results.size());
-    int newlyRemoved = 0;
     for (const QVariant &value : results) {
         QVariantMap row = value.toMap();
-        if (isRedactedRow(row)) {
-            const QString id =
-                row.value(QStringLiteral("eventId")).toString();
-            if (!id.isEmpty() && !m_removedResultIds.contains(id)) {
-                m_removedResultIds.insert(id);
-                ++newlyRemoved;
-            }
+        if (rowDropsForRedaction(row)) {
+            markRemovedResult(row);
             continue;
         }
         if (replyTargetRedacted(row))
@@ -894,13 +888,9 @@ void MessageSearchController::onSearchFinished(quint64 opId, bool ok,
     int newlyRemoved = 0;
     for (const QVariant &value : results) {
         QVariantMap row = value.toMap();
-        if (isRedactedRow(row)) {
-            const QString id =
-                row.value(QStringLiteral("eventId")).toString();
-            if (!id.isEmpty() && !m_removedResultIds.contains(id)) {
-                m_removedResultIds.insert(id);
+        if (rowDropsForRedaction(row)) {
+            if (markRemovedResult(row))
                 ++newlyRemoved;
-            }
             continue;
         }
         if (replyTargetRedacted(row))
@@ -973,13 +963,9 @@ void MessageSearchController::onRedacted(const QString &eventId)
     int newlyRemoved = 0;
     for (int row = m_rows.size() - 1; row >= 0; --row) {
         QVariantMap &entry = m_rows[row];
-        if (isRedactedRow(entry)) {
-            const QString id =
-                entry.value(QStringLiteral("eventId")).toString();
-            if (!id.isEmpty() && !m_removedResultIds.contains(id)) {
-                m_removedResultIds.insert(id);
+        if (rowDropsForRedaction(entry)) {
+            if (markRemovedResult(entry))
                 ++newlyRemoved;
-            }
             beginRemoveRows(QModelIndex(), row, row);
             m_rows.removeAt(row);
             endRemoveRows();
@@ -1051,6 +1037,23 @@ QString MessageSearchController::redactedReplyBody(const QVariantMap &row) const
         return row.value(QStringLiteral("body")).toString();
     return withoutReplyFallback(
         row.value(QStringLiteral("body")).toString());
+}
+
+bool MessageSearchController::rowDropsForRedaction(const QVariantMap &row) const
+{
+    if (isRedactedRow(row))
+        return true;
+    return replyTargetRedacted(row)
+        && redactedReplyBody(row).trimmed().isEmpty();
+}
+
+bool MessageSearchController::markRemovedResult(const QVariantMap &row)
+{
+    const QString id = row.value(QStringLiteral("eventId")).toString();
+    if (id.isEmpty() || m_removedResultIds.contains(id))
+        return false;
+    m_removedResultIds.insert(id);
+    return true;
 }
 
 void MessageSearchController::invalidatePending()

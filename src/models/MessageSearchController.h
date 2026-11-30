@@ -204,6 +204,8 @@ private:
     bool isRedactedRow(const QVariantMap &row) const;
     bool replyTargetRedacted(const QVariantMap &row) const;
     QString redactedReplyBody(const QVariantMap &row) const;
+    bool rowDropsForRedaction(const QVariantMap &row) const;
+    bool markRemovedResult(const QVariantMap &row);
     void requestPage(bool append);
     bool matchesFilters(const QVariantMap &row, bool local) const;
     void rebuildFilterSets();
