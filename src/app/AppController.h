@@ -1216,6 +1216,7 @@ private:
     QPointer<QQuickWindow> m_mainWindow;
     QQuickWindow *mainWindow();
     void refreshMainWindowState();
+    void applyWindowActiveToPanes(bool active);
     void alertMainWindow();
 public:
     Q_INVOKABLE void activateMainWindowForNotificationClick();
@@ -1399,6 +1400,7 @@ private:
     // Published by TimelinePane: state a timeline reset would destroy.
     bool m_idleTrimBlocked = false;
     bool m_timelineWindowActive = true;
+    bool m_windowActive = false;
     void armIdleLiveTrim();
     void onIdleLiveTrimTimeout();
     std::unique_ptr<CryptoBootstrapModel> m_cryptoBootstrap;

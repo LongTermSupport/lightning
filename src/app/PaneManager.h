@@ -4,6 +4,7 @@
 
 #include <QAbstractListModel>
 #include <QHash>
+#include <QSet>
 #include <QStringList>
 #include <QtQmlIntegration/qqmlintegration.h>
 
@@ -62,7 +63,9 @@ public:
     bool isPaneVisible(const QString &paneId) const;
     bool isRendered(const QString &paneId) const;
     bool paneAtLatest(const QString &paneId) const;
+    bool paneHydrating(const QString &paneId) const;
     int visiblePaneCount() const;
+    QStringList openRoomViewsForTest() const;
     QStringList targetRoomIds() const;
     QStringList visibleRoomsAtLatest() const;
 
@@ -74,6 +77,7 @@ public:
     void setRenderedPanes(const QStringList &paneIds);
     void setMainScreenShown(bool shown);
     void setPaneAtLatest(const QString &paneId, bool atLatest);
+    void setPaneHydrating(const QString &paneId, bool hydrating);
 
     OpenLimit openLimit() const;
     bool canOpenPane() const;
@@ -93,6 +97,7 @@ private:
         bool rendered = true;
         bool visible = false;
         bool atLatest = false;
+        bool hydrating = false;
         QString threadRoot;
     };
 
@@ -113,6 +118,9 @@ private:
     std::function<int()> m_returnMode;
     QString m_focusedId;
     QHash<QString, int> m_roomRefs;
-    bool m_multiView = false;
+    QSet<QString> m_openRooms;
+    QString m_pendingSingleOpen;
+    int m_lastVisibleCount = 0;
+    bool m_everVisible = false;
     bool m_mainScreenShown = true;
 };

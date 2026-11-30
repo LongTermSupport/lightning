@@ -3620,6 +3620,7 @@ void AppController::wireExtraPane(ConversationPane *pane)
     ReadReceiptCoordinator *receipts = pane->readReceipts();
     receipts->setClient(m_client.get());
     receipts->setTimelineModel(timeline);
+    receipts->setWindowActive(m_windowActive);
     connect(receipts, &ReadReceiptCoordinator::receiptSent, this,
             [this](const QString &roomId, const QString &, qint64 timestampMs) {
         if (m_activity)
@@ -3637,7 +3638,32 @@ void AppController::showThread(const QString &roomId,
 {
     if (roomId.isEmpty() || rootEventId.isEmpty())
         return;
-    primaryPane()->thread()->openThread(roomId, rootEventId);
+    ConversationPane *pane = nullptr;
+    if (m_panes) {
+        for (ConversationPane *candidate : m_panes->panes()) {
+            if (candidate && candidate->roomId() == roomId
+                && candidate->threadRootId() == rootEventId) {
+                pane = candidate;
+                break;
+            }
+        }
+        if (!pane)
+            pane = m_panes->paneForRoom(roomId);
+    }
+    if (!pane && m_workspaces) {
+        m_workspaces->retargetFocused(roomId);
+        pane = m_panes ? m_panes->paneForRoom(roomId) : nullptr;
+    }
+    if (!pane)
+        pane = focusedPane();
+    if (!pane)
+        return;
+    if (m_panes && m_panes->focusedPaneId() != pane->paneId())
+        m_panes->focusPane(pane->paneId());
+    if (m_workspaces
+        && m_workspaces->setThreadPanel(pane->paneId(), rootEventId, true))
+        return;
+    pane->thread()->openThread(roomId, rootEventId);
 }
 
 void AppController::applyReceiptThreading()
@@ -4764,6 +4790,18 @@ void AppController::applyFocusedPaneGlobals()
     const QString roomId = pane->roomId();
     if (m_currentRoomId == roomId)
         return;
+    if (m_panes) {
+        const bool atLatest = m_panes->paneAtLatest(pane->paneId());
+        if (m_activeRoomAtLatest != atLatest) {
+            m_activeRoomAtLatest = atLatest;
+            Q_EMIT activeRoomAtLatestChanged();
+        }
+        const bool hydrating = m_panes->paneHydrating(pane->paneId());
+        if (m_activeRoomHydrating != hydrating) {
+            m_activeRoomHydrating = hydrating;
+            Q_EMIT activeRoomHydratingChanged();
+        }
+    }
     m_currentRoomId = roomId;
     ++m_currentRoomOpenSerial;
     if (!roomId.isEmpty()) {
@@ -4848,11 +4886,18 @@ void AppController::onFocusedPaneChanged()
             m_activeRoomAtLatest = atLatest;
             Q_EMIT activeRoomAtLatestChanged();
         }
+        const bool hydrating = m_panes->paneHydrating(pane->paneId());
+        if (m_activeRoomHydrating != hydrating) {
+            m_activeRoomHydrating = hydrating;
+            Q_EMIT activeRoomHydratingChanged();
+        }
     }
     applyFocusedPaneGlobals();
 #ifdef ENABLE_RUST_SDK_BACKEND
     if (m_backend == RustBackend && m_currentScreen == MainScreen && m_panes
-        && m_panes->visiblePaneCount() <= 1 && !m_currentRoomId.isEmpty()) {
+        && m_panes->visiblePaneCount() == 1
+        && m_panes->isPaneVisible(focusedPane()->paneId())
+        && !m_currentRoomId.isEmpty()) {
         if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get());
             rust && !rust->openRoomViews().contains(m_currentRoomId))
             rust->openRoomTimeline(m_currentRoomId);
@@ -5409,7 +5454,18 @@ void AppController::refreshMainWindowState()
                    qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
         active = guiApp->applicationState() == Qt::ApplicationActive;
     }
-    primaryPane()->readReceipts()->setWindowActive(active);
+    applyWindowActiveToPanes(active);
+}
+
+void AppController::applyWindowActiveToPanes(bool active)
+{
+    m_windowActive = active;
+    if (!m_panes)
+        return;
+    for (ConversationPane *pane : m_panes->panes()) {
+        if (pane && pane->readReceipts())
+            pane->readReceipts()->setWindowActive(active);
+    }
 }
 
 void AppController::alertMainWindow()
@@ -6451,6 +6507,8 @@ void AppController::setActiveRoomAtLatest(bool atLatest)
 
 void AppController::setActiveRoomHydrating(bool hydrating)
 {
+    if (m_panes && focusedPane())
+        m_panes->setPaneHydrating(focusedPane()->paneId(), hydrating);
     if (m_activeRoomHydrating == hydrating)
         return;
     m_activeRoomHydrating = hydrating;
