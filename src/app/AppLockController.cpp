@@ -577,7 +577,9 @@ void AppLockController::setTimeoutMinutes(int minutes)
     m_timeoutMinutes = next;
     if (m_settings)
         m_settings->setAppLockTimeoutMinutes(next);
-    if (!m_locked)
+    if (next == 0)
+        stopIdleTimer();
+    else if (!m_locked)
         startIdleTimer();
     Q_EMIT stateChanged();
 }
@@ -611,8 +613,11 @@ int AppLockController::idleIntervalMs() const
 
 void AppLockController::startIdleTimer()
 {
-    if (!enabled() || m_locked || idleIntervalMs() <= 0)
+    if (!enabled() || m_locked || m_timeoutMinutes == 0
+        || idleIntervalMs() <= 0) {
+        m_idleTimer.stop();
         return;
+    }
     m_idleTimer.start(idleIntervalMs());
 }
 
