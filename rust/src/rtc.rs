@@ -953,7 +953,7 @@ mod transports_endpoint {
 
         #[cfg(test)]
         if let Some(base) = test_base(client) {
-            let endpoints = paths
+            let endpoint_urls = paths
                 .iter()
                 .map(|&path| endpoint_at(&base, path))
                 .collect::<Result<Vec<_>, _>>()?;
@@ -971,7 +971,7 @@ mod transports_endpoint {
                 .build()
                 .map_err(|_| DiscoveryError::invalid())?;
             return discover(
-                &endpoints,
+                &endpoint_urls,
                 token.as_deref(),
                 &http,
                 &http,
@@ -981,7 +981,7 @@ mod transports_endpoint {
             .await;
         }
 
-        let endpoints = homeserver_endpoints(client, &paths)?;
+        let endpoint_urls = homeserver_endpoints(client, &paths)?;
         let (well_known, fallback) =
             endpoints(client).map_err(|_| DiscoveryError::invalid())?;
         let mut well_known = vec![well_known];
@@ -992,7 +992,7 @@ mod transports_endpoint {
         let well_known_http =
             http_client(store_path).map_err(|_| DiscoveryError::invalid())?;
         discover(
-            &endpoints,
+            &endpoint_urls,
             token.as_deref(),
             &endpoint_http,
             &well_known_http,
