@@ -495,41 +495,53 @@ private Q_SLOTS:
         QCOMPARE(leftovers(dir.path()), QStringList{ QStringLiteral("bundle.zip") });
     }
 
-    void aSubstitutedDestinationTemporaryIsRefused()
+    void aTemporarySubstitutionAfterPreparationDoesNotEnterTheBundle()
     {
 #ifdef Q_OS_UNIX
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const QString target = dir.filePath(QStringLiteral("bundle.zip"));
-        QVERIFY(writeKeyFile(target, QByteArrayLiteral("previous bundle")));
-        const QByteArray before = readAll(target);
+        const QByteArray decoy = QByteArrayLiteral("decoy key bytes");
         QString substitutePath;
         QString movedPath;
 
         WriteRequest request = requestFor(target);
-        request.overwrite = true;
         request.beforePublish = [&] {
-            const QStringList temps = QDir(dir.path()).entryList(
-                { QStringLiteral(".bundle.zip.tmp-*") },
+            const QStringList staging = QDir(dir.path()).entryList(
+                { QStringLiteral(".lightning-backup-*") },
+                QDir::Dirs | QDir::Hidden | QDir::System);
+            if (staging.size() != 1)
+                return;
+            const QString stagingPath = QDir(dir.path()).filePath(staging.first());
+            const QStringList temps = QDir(stagingPath).entryList(
+                { QStringLiteral(".destination.tmp-*") },
                 QDir::Files | QDir::Hidden | QDir::System);
             if (temps.size() != 1)
                 return;
-            substitutePath = QDir(dir.path()).filePath(temps.first());
+            substitutePath = QDir(stagingPath).filePath(temps.first());
             movedPath = substitutePath + QStringLiteral(".moved");
             if (!QDir().rename(substitutePath, movedPath))
                 return;
             QFile substitute(substitutePath);
             if (!substitute.open(QIODevice::WriteOnly | QIODevice::Truncate))
                 return;
-            substitute.write("substitute");
+            substitute.write(decoy);
             substitute.close();
         };
         const WriteResult result = writeBundle(request);
         QVERIFY(!substitutePath.isEmpty());
-        QCOMPARE(result.status, WriteStatus::TemporaryChanged);
-        QCOMPARE(readAll(target), before);
-        QCOMPARE(readAll(substitutePath), QByteArrayLiteral("substitute"));
+        QCOMPARE(result.status, WriteStatus::Ok);
+        QVERIFY(result.cleanupFailed);
+        QCOMPARE(readAll(substitutePath), decoy);
         QVERIFY(QFileInfo(movedPath).exists());
+        QVERIFY(!readAll(target).contains(decoy));
+
+        bool ok = false;
+        const auto entries = readBundle(readAll(target), &ok);
+        QVERIFY(ok);
+        const auto *keys = findEntry(entries, QString::fromLatin1(kRoomKeysEntryName));
+        QVERIFY(keys);
+        QCOMPARE(keys->data, kKeys);
 #else
         QSKIP("temporary files cannot be renamed while open on this platform");
 #endif
@@ -587,6 +599,45 @@ private Q_SLOTS:
         QCOMPARE(result.error, QStringLiteral("cancelled"));
         QCOMPARE(readAll(target), before);
         QCOMPARE(leftovers(dir.path()), QStringList{ QStringLiteral("bundle.zip") });
+    }
+
+    void aStagingSubstitutionBetweenPreparationAndPublishIsRefused()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString target = dir.filePath(QStringLiteral("bundle.zip"));
+        QVERIFY(writeKeyFile(target, QByteArrayLiteral("previous bundle")));
+        const QByteArray before = readAll(target);
+        QString stagingPath;
+
+        WriteRequest request = requestFor(target);
+        request.overwrite = true;
+        request.beforePublish = [&] {
+            const QStringList staging = QDir(dir.path()).entryList(
+                { QStringLiteral(".lightning-backup-*") },
+                QDir::Dirs | QDir::Hidden | QDir::System);
+            if (staging.size() != 1)
+                return;
+            stagingPath = QDir(dir.path()).filePath(staging.first());
+            const QString moved = stagingPath + QStringLiteral(".moved");
+            if (!QDir().rename(stagingPath, moved))
+                return;
+            if (!QDir().mkdir(stagingPath))
+                return;
+            QFile decoy(QDir(stagingPath).filePath(
+                QString::fromLatin1(kRoomKeysEntryName)));
+            if (!decoy.open(QIODevice::WriteOnly))
+                return;
+            decoy.write("decoy key");
+            decoy.close();
+        };
+        const WriteResult result = writeBundle(request);
+        QVERIFY(!stagingPath.isEmpty());
+        QCOMPARE(result.status, WriteStatus::TemporaryChanged);
+        QVERIFY(result.cleanupFailed);
+        QCOMPARE(readAll(target), before);
+        QCOMPARE(readAll(QDir(stagingPath).filePath(QString::fromLatin1(kRoomKeysEntryName))),
+                 QByteArrayLiteral("decoy key"));
     }
 
     void stagingFailureDoesNotTouchAnExistingTarget()
