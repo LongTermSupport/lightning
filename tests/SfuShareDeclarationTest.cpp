@@ -907,8 +907,7 @@ private slots:
         sender.setTestSourceMode(true);
         receiver.setTestSourceMode(true);
         sender.setVideoSourceForTest(
-            QStringLiteral("videotestsrc is-live=true pattern=solid "
-                           "foreground-color=0xFFFF0000"));
+            QStringLiteral("videotestsrc is-live=true pattern=red"));
         QString failure;
         wireLoopback(sender, receiver, this, &failure);
         const auto stop = qScopeGuard([&] {
@@ -951,8 +950,7 @@ private slots:
             45000);
 
         sender.setVideoSourceForTest(
-            QStringLiteral("videotestsrc is-live=true pattern=solid "
-                           "foreground-color=0xFF0000FF"));
+            QStringLiteral("videotestsrc is-live=true pattern=blue"));
         sender.setPreferredDevices(
             {QString(), QStringLiteral("Camera B"), false}, {}, {});
         QTRY_COMPARE_WITH_TIMEOUT(client.cameras.size(), 2, 10000);
