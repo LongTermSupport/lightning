@@ -83,14 +83,14 @@ Interrupted downloads survive a restart as an account-scoped descriptor
 (media id, display name and type; no destination path and no file contents):
 they appear as failed with "Interrupted when Lightning closed. Retrying starts
 the download from the beginning." and Retry makes a new fetch from the start.
-A Save As whose chosen name did not exist when the dialog closed is written
-under a free numbered sibling if another file takes that name before the
-write; an existing file the user chose to replace is replaced atomically only
-while its leaf, parent and size/modification/change times still match the file
-approved in the dialog. A changed leaf (including a sniffed extension), parent
-or file identity is a fresh conflict and never overwrites. Publication uses an
-atomic create-if-absent primitive (hard link, or a no-replace move on Windows)
-with no copy fallback; a destination without one fails rather than risk a
-partial or symlink-followed write. A save dialog answered after a session or
-account change is dropped before any item, fetch or settings write, and
-pending descriptors are stored only under the account that started them.
+A Save As never replaces an existing file, including the one the dialog
+offered to replace: it may have been swapped while the bytes were fetched or
+staged. The save is published under a free numbered sibling instead. Publication
+uses an atomic create-if-absent primitive (hard link, or a no-replace move on
+Windows) with no copy fallback; a destination without one fails rather than
+risk a partial or symlink-followed write. The staged plaintext sibling is
+owner-only and removed on every handled failure or cancellation path. A save
+dialog answered after a session or account change is dropped before any item,
+fetch or settings write; pending descriptors are stored only under the account
+that started them, and are restored after an account switch's cache clearing
+without ordering a signed-out account's items into the new view.

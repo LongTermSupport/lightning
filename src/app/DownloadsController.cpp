@@ -375,9 +375,19 @@ void DownloadsController::persistPending()
                                              serialized(current));
 }
 
+void DownloadsController::restoreForCurrentAccount()
+{
+    m_restored = false;
+    restorePending();
+}
+
 void DownloadsController::restorePending()
 {
     if (!m_settings || m_restored || !m_items.isEmpty())
+        return;
+    if (!m_accountKey.isEmpty()
+        && (!m_settings->hasSavedAccount(m_accountKey)
+            || m_settings->activeAccountUserId() != m_accountKey))
         return;
     m_restored = true;
     const QString json =

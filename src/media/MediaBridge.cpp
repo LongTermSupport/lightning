@@ -26,7 +26,6 @@
 #include <QMutexLocker>
 #include <QPointer>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QThreadPool>
 #include <QUuid>
 
@@ -1734,8 +1733,7 @@ void MediaBridge::onMediaReady(quint64 opId, const QString &mediaKey, int kind,
         ? m_failureClock.elapsed() - request.dispatchedAtMs : -1;
 
     if (request.saveRequest) {
-        writeSaveFile(request.saveDestination, bytes, request.mediaKey,
-                      request.saveUniquify, request.saveApproval);
+        writeSaveFile(request.saveDestination, bytes, request.mediaKey);
         return;
     }
     if (request.starRequest) {
@@ -2290,7 +2288,7 @@ QString MediaBridge::suggestedSaveName(const QString &rawName) const
 
 void MediaBridge::saveAs(const QString &mediaKey, const QUrl &destination)
 {
-    startSave(mediaKey, destination, false);
+    startSave(mediaKey, destination);
 }
 
 void MediaBridge::saveInto(const QString &mediaKey, const QString &folder,
@@ -2301,31 +2299,18 @@ void MediaBridge::saveInto(const QString &mediaKey, const QString &folder,
         return;
     }
     startSave(mediaKey,
-              QUrl::fromLocalFile(QDir(folder).filePath(sanitizedFileName(leaf))),
-              true);
+              QUrl::fromLocalFile(QDir(folder).filePath(sanitizedFileName(leaf))));
 }
 
-void MediaBridge::startSave(const QString &mediaKey, const QUrl &destination,
-                            bool uniquify)
+void MediaBridge::startSave(const QString &mediaKey, const QUrl &destination)
 {
     if (mediaKey.isEmpty() || !supported() || !destination.isLocalFile()) {
         Q_EMIT saveFinished(false, tr("No destination selected."), mediaKey);
         return;
     }
-    SaveApproval approval;
-    const QFileInfo approved(destination.toLocalFile());
-    approval.leaf = sanitizedFileName(approved.fileName());
-    approval.parentPath =
-        QFileInfo(approved.absolutePath()).canonicalFilePath();
-    approval.replace = !uniquify && approved.exists();
-    if (approval.replace) {
-        approval.size = approved.size();
-        approval.modifiedMs = approved.lastModified().toMSecsSinceEpoch();
-        approval.changedMs = approved.metadataChangeTime().toMSecsSinceEpoch();
-    }
     const QByteArray cached = cachedBytes(fullContentCacheKey(mediaKey));
     if (!cached.isEmpty()) {
-        writeSaveFile(destination, cached, mediaKey, uniquify, approval);
+        writeSaveFile(destination, cached, mediaKey);
         return;
     }
     Pending request;
@@ -2335,8 +2320,6 @@ void MediaBridge::startSave(const QString &mediaKey, const QUrl &destination,
     request.kind = 0;
     request.saveRequest = true;
     request.saveDestination = destination;
-    request.saveUniquify = uniquify;
-    request.saveApproval = approval;
     request.timeoutClass = 2;
     request.priority = 0;
     m_activeSaves.append({mediaKey,
@@ -2523,6 +2506,7 @@ SavePublish publishSaveNoReplace(const QString &tempPath, const QString &target)
 
 SaveWriteResult writeSaveFileNoReplace(const QDir &parent, const QString &leaf,
                                        const QByteArray &bytes,
+                                       const std::function<void()> &publishHook,
                                        const std::atomic<bool> &cancelled)
 {
     const auto result = [](Outcome outcome, const QString &path = {}) {
@@ -2536,12 +2520,23 @@ SaveWriteResult writeSaveFileNoReplace(const QDir &parent, const QString &leaf,
     QFile temp(tempPath);
     if (!temp.open(QIODevice::WriteOnly | QIODevice::NewOnly))
         return result(Outcome::NotWritable);
+    if (!temp.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+        temp.close();
+        QFile::remove(tempPath);
+        return result(Outcome::NotWritable);
+    }
     if (temp.write(bytes) != bytes.size() || !temp.flush()) {
         temp.close();
         QFile::remove(tempPath);
         return result(Outcome::WriteFailed);
     }
     temp.close();
+    if (cancelled.load()) {
+        QFile::remove(tempPath);
+        return result(Outcome::Cancelled);
+    }
+    if (publishHook)
+        publishHook();
     for (int n = 0; n < 1000; ++n) {
         const QString candidate =
             parent.filePath(savenaming::numberedName(leaf, n));
@@ -2567,56 +2562,25 @@ SaveWriteResult writeSaveFileNoReplace(const QDir &parent, const QString &leaf,
 }
 
 SaveWriteResult writeSaveFileBlocking(const QString &folder, const QString &leaf,
-                                      const QByteArray &bytes, bool uniquify,
-                                      const MediaBridge::SaveApproval &approval,
+                                      const QByteArray &bytes,
+                                      const std::function<void()> &publishHook,
                                       const std::atomic<bool> &cancelled)
 {
     stalltrace::noteGuiWork("media-save", bytes.size());
-    const auto result = [](Outcome outcome, const QString &path = {}) {
-        return SaveWriteResult{outcome, path};
-    };
     // An empty canonical path would make QDir the working directory.
     const QString parentPath = QFileInfo(folder).canonicalFilePath();
     if (parentPath.isEmpty() || !QFileInfo(parentPath).isDir())
-        return result(Outcome::FolderUnavailable);
-    const QDir parent(parentPath);
-    bool replace = approval.replace && leaf == approval.leaf
-        && parentPath == approval.parentPath;
-    if (replace) {
-        const QFileInfo current(parent.filePath(leaf));
-        replace = current.exists() && current.size() == approval.size
-            && current.lastModified().toMSecsSinceEpoch() == approval.modifiedMs
-            && current.metadataChangeTime().toMSecsSinceEpoch()
-                == approval.changedMs;
-    }
-    if (uniquify || !replace)
-        return writeSaveFileNoReplace(parent, leaf, bytes, cancelled);
-    // The user approved replacing exactly this file; QSaveFile writes a hidden
-    // sibling and renames it into place, so the destination only ever holds
-    // complete bytes; direct-write fallback would write into it.
-    const QString target = parent.filePath(leaf);
-    QSaveFile file(target);
-    if (!file.open(QIODevice::WriteOnly))
-        return result(Outcome::NotWritable);
-    if (file.write(bytes) != bytes.size()) {
-        file.cancelWriting();
-        return result(Outcome::WriteFailed);
-    }
-    if (cancelled.load()) {
-        file.cancelWriting();
-        return result(Outcome::Cancelled);
-    }
-    if (!file.commit())
-        return result(Outcome::WriteFailed);
-    savenaming::markAsDownloaded(target);
-    return result(Outcome::Saved, QFileInfo(target).absoluteFilePath());
+        return SaveWriteResult{Outcome::FolderUnavailable, {}};
+    // Publication never replaces: a target that exists at this point, even the
+    // one the user approved, may have been swapped, so it gets a sibling.
+    return writeSaveFileNoReplace(QDir(parentPath), leaf, bytes, publishHook,
+                                  cancelled);
 }
 
 }
 
 void MediaBridge::writeSaveFile(const QUrl &destination, const QByteArray &bytes,
-                                const QString &mediaKey, bool uniquify,
-                                const SaveApproval &approval)
+                                const QString &mediaKey)
 {
     const QFileInfo chosen(destination.toLocalFile());
     const QString folder = chosen.absolutePath();
@@ -2633,12 +2597,12 @@ void MediaBridge::writeSaveFile(const QUrl &destination, const QByteArray &bytes
     m_saveWrites.insert(serial, {mediaKey, cancelled});
     QPointer<MediaBridge> self(this);
     QThreadPool::globalInstance()->start(
-        [self, folder, leaf, bytes, uniquify, approval, cancelled, serial,
-         hook = m_saveWriteHook] {
+        [self, folder, leaf, bytes, cancelled, serial,
+         hook = m_saveWriteHook, publishHook = m_savePublishHook] {
             if (hook)
                 hook();
             const SaveWriteResult result = writeSaveFileBlocking(
-                folder, leaf, bytes, uniquify, approval, *cancelled);
+                folder, leaf, bytes, publishHook, *cancelled);
             if (!self)
                 return;
             QMetaObject::invokeMethod(

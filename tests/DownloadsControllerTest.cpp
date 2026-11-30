@@ -1009,6 +1009,65 @@ private Q_SLOTS:
         QTRY_VERIFY(QFileInfo::exists(dir.path() + QStringLiteral("/Q3.pdf")));
     }
 
+    void switchingIntoAnAccountRestoresItsInterruptedDownloadBesideANewOne()
+    {
+        QTemporaryDir dir;
+        Fixture f(dir.path());
+        const QString a = QStringLiteral("@a:one.example");
+        const QString b = QStringLiteral("@b:two.example");
+        QVERIFY(f.settings->saveSession(QStringLiteral("https://one.example"), a,
+                                        QStringLiteral("ADEV"),
+                                        QStringLiteral("token-a")));
+        QVERIFY(f.settings->saveSession(QStringLiteral("https://two.example"), b,
+                                        QStringLiteral("BDEV"),
+                                        QStringLiteral("token-b")));
+        f.settings->setAccountScopedValueFor(
+            a, kPendingDownloads,
+            pendingDownloadJson(QStringLiteral("$old"),
+                                QStringLiteral("old.txt"),
+                                QStringLiteral("text/plain")));
+        f.settings->setAccountScopedValueFor(
+            b, kPendingDownloads,
+            pendingDownloadJson(QStringLiteral("$stale"),
+                                QStringLiteral("stale.txt"),
+                                QStringLiteral("text/plain")));
+        f.settings->setActiveAccountUserId(a);
+        f.settings->setActiveAccountUserId(b);
+        QCOMPARE(f.settings->activeAccountUserId(), b);
+
+        // AppController clears the old account's caches, then restores the
+        // now-active account's interrupted downloads.
+        f.downloads->clear();
+        f.downloads->restoreForCurrentAccount();
+        QCOMPARE(f.downloads->items().size(), 1);
+        QCOMPARE(f.downloads->items().value(0).toMap()
+                     .value(QStringLiteral("mediaKey")).toString(),
+                 QStringLiteral("$stale"));
+
+        f.downloads->download(QStringLiteral("$new"),
+                              QStringLiteral("new.txt"),
+                              QStringLiteral("text/plain"));
+        QCOMPARE(f.client.fetches.size(), 1);
+        f.client.fail(f.client.fetches.at(0).opId, QStringLiteral("network"));
+        QTRY_COMPARE(f.downloads->items().size(), 2);
+        QCOMPARE(f.downloads->items().value(1).toMap()
+                     .value(QStringLiteral("state")).toString(),
+                 QStringLiteral("failed"));
+
+        DownloadsController resumed(f.bridge.get(), f.chooser.get(),
+                                    f.launcher.get(),
+                                    DownloadsController::Sandbox{});
+        resumed.setSettings(f.settings.get());
+        resumed.setDefaultFolderProvider([&dir] { return dir.path(); });
+        QCOMPARE(resumed.items().size(), 2);
+        QStringList keys;
+        for (const QVariant &item : resumed.items())
+            keys << item.toMap().value(QStringLiteral("mediaKey")).toString();
+        QVERIFY(keys.contains(QStringLiteral("$stale")));
+        QVERIFY(keys.contains(QStringLiteral("$new")));
+        QVERIFY(!keys.contains(QStringLiteral("$old")));
+    }
+
     void aChooserAnsweredAfterAnAccountSwitchWritesNothing()
     {
         QTemporaryDir dir;

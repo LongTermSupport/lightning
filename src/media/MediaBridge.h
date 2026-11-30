@@ -145,6 +145,10 @@ public:
     void setPlayablePendingBudgetForTest(qint64 bytes) { m_playablePendingBudget = bytes; }
     // Runs on the save-writing thread before each write.
     void setSaveWriteHookForTest(std::function<void()> hook) { m_saveWriteHook = std::move(hook); }
+    // Runs on the save-writing thread after the staged bytes exist and before
+    // the destination is published.
+    void setSavePublishHookForTest(std::function<void()> hook)
+    { m_savePublishHook = std::move(hook); }
     qint64 pendingPlayableWriteBytes() const;
 
     Q_INVOKABLE void pinPlayable(const QString &mediaKey);
@@ -189,18 +193,6 @@ public:
     // Counters since the previous call, for the scroll-perf-window trace.
     Q_INVOKABLE QVariantMap takeTraceWindow();
 
-    // The exact name and file the user approved for replacement when a save
-    // started; a leaf, parent or identity change makes it a fresh conflict.
-    struct SaveApproval
-    {
-        bool replace = false;
-        QString parentPath;
-        QString leaf;
-        qint64 size = 0;
-        qint64 modifiedMs = 0;
-        qint64 changedMs = 0;
-    };
-
 Q_SIGNALS:
     void supportedChanged();
     void mediaCached(const QString &cacheKey);
@@ -240,8 +232,6 @@ private:
         int size = 0;
         bool saveRequest = false;
         QUrl saveDestination;
-        bool saveUniquify = false;
-        SaveApproval saveApproval;
         bool starRequest = false;
         bool speculative = false;
         int timeoutClass = 0;
@@ -282,14 +272,12 @@ public:
 private:
     static QString sanitizedFileName(const QString &name);
     void writeSaveFile(const QUrl &destination, const QByteArray &bytes,
-                       const QString &mediaKey, bool uniquify,
-                       const SaveApproval &approval);
+                       const QString &mediaKey);
 public:
     enum class SaveWriteOutcome { Saved, FolderUnavailable, NotWritable, WriteFailed, Cancelled };
 private:
     void finishSaveWrite(quint64 serial, SaveWriteOutcome outcome, const QString &path);
-    void startSave(const QString &mediaKey, const QUrl &destination,
-                   bool uniquify);
+    void startSave(const QString &mediaKey, const QUrl &destination);
     QString writeAnimatedFile(const QString &cacheKey, const QByteArray &bytes);
     QString writeMotionFile(const QString &cacheKey, const QByteArray &bytes,
                             qint64 maxPixels);
@@ -441,6 +429,7 @@ private:
     QHash<quint64, SaveWrite> m_saveWrites;
     quint64 m_nextSaveWrite = 1;
     std::function<void()> m_saveWriteHook;
+    std::function<void()> m_savePublishHook;
     void removeActiveSave(const QString &mediaKey);
 
     struct PendingPlayableWrite {

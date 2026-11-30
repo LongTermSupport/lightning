@@ -79,6 +79,9 @@ public:
     /// failed and in-flight alike) must not be shown to the next one.
     /// MediaBridge::clear() drops the saves themselves.
     void clear();
+    /// After an account switch's cache clearing: restore the now-active
+    /// account's interrupted downloads without resurrecting a signed-out one.
+    void restoreForCurrentAccount();
     Q_INVOKABLE void chooseFolder();
     Q_INVOKABLE void resetFolder();
 
