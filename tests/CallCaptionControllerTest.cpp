@@ -1,5 +1,7 @@
 #include <QtTest/QtTest>
 
+#include <QLoggingCategory>
+#include <QStringList>
 #include <QVector>
 
 #include <atomic>
@@ -13,6 +15,14 @@
 #include "support/FakeCaptionRecognizer.h"
 
 namespace {
+
+QStringList g_capturedLog;
+
+void captureLogMessages(QtMsgType, const QMessageLogContext &,
+                        const QString &message)
+{
+    g_capturedLog.append(message);
+}
 
 QVector<qint16> constantSamples(int count, qint16 value)
 {
@@ -264,6 +274,69 @@ private Q_SLOTS:
             segmentFor(replacement, 22, QStringLiteral("fresh"), true));
         QCOMPARE(model->rowCount(), 1);
         QCOMPARE(model->segments().first().text, QStringLiteral("fresh"));
+    }
+
+    void recognizerDestructionRetiresTheStream()
+    {
+        auto *recognizer = new FakeCaptionRecognizer;
+        CallCaptionController controller;
+        controller.setRecognizer(recognizer);
+        controller.setCallContext(1, 1, true);
+        controller.setEnabledForCall(true);
+        recognizer->emitRunning(recognizer->startedId());
+        QCOMPARE(controller.state(), QStringLiteral("running"));
+
+        auto *model = qobject_cast<CallCaptionModel *>(controller.segments());
+        QVERIFY(model);
+        const QVector<qint16> frame = constantSamples(320, 500);
+        controller.mixer()->push(QStringLiteral("peer"), 1,
+                                 frame.constData(), frame.size(), 0);
+        recognizer->emitSegment(
+            segmentFor(recognizer->startedId(), 1,
+                       QStringLiteral("before"), true));
+        QCOMPARE(model->rowCount(), 1);
+
+        delete recognizer;
+
+        QCOMPARE(controller.state(), QStringLiteral("unavailable"));
+        QVERIFY(!controller.active());
+        QVERIFY(!controller.wantsAudio());
+        QCOMPARE(model->rowCount(), 0);
+        QCOMPARE(controller.mixer()->pendingSamples(), quint64(0));
+
+        const QVector<qint16> after = constantSamples(320, 700);
+        controller.mixer()->push(QStringLiteral("peer"), 1,
+                                 after.constData(), after.size(), 20000);
+        QTest::qWait(350);
+        controller.setEnabledForCall(false);
+        controller.retry();
+        QCOMPARE(controller.state(), QStringLiteral("unavailable"));
+        QVERIFY(!controller.active());
+    }
+
+    void failureLogHidesUnexpectedText()
+    {
+        CaptionFixture fixture;
+        fixture.startReady();
+        fixture.run();
+        const CaptionStreamId id = fixture.recognizer.startedId();
+
+        QLoggingCategory::setFilterRules(
+            QStringLiteral("lightning.calls.captions.debug=true\n"
+                           "lightning.calls.captions.info=true"));
+        g_capturedLog.clear();
+        const QtMessageHandler previous =
+            qInstallMessageHandler(captureLogMessages);
+        fixture.recognizer.emitFailed(
+            id, QStringLiteral("unexpected diagnostic token=do-not-log"));
+        qInstallMessageHandler(previous);
+        QLoggingCategory::setFilterRules(QString());
+
+        const QString log = g_capturedLog.join(QLatin1Char('\n'));
+        QVERIFY(!log.contains(QStringLiteral("do-not-log")));
+        QVERIFY(log.contains(QStringLiteral("recognition failed")));
+        QVERIFY(log.contains(QStringLiteral("unknown")));
+        QCOMPARE(fixture.controller.state(), QStringLiteral("failed"));
     }
 
     void laggingIsShownAndRecovers()
@@ -591,6 +664,33 @@ private Q_SLOTS:
                  quint64(kThreads * kFrames * 320));
     }
 
+    void sustainedFeedKeepsUpWithTheDrainTimer()
+    {
+        CaptionFixture fixture;
+        fixture.startReady();
+        fixture.run();
+        const CaptionStreamId id = fixture.recognizer.startedId();
+        CaptionAudioMixer *mixer = fixture.controller.mixer();
+        constexpr qint64 kDrainUs = 250 * 1000;
+
+        qint64 frameIndex = 0;
+        for (int tick = 0; tick < 40; ++tick) {
+            const int frames = (tick % 2 == 0) ? 12 : 13;
+            for (int frame = 0; frame < frames; ++frame) {
+                pushFrameRun(*mixer, QStringLiteral("peer"), 1,
+                             frameIndex + frame, 1, qint16(500));
+            }
+            frameIndex += frames;
+            const QList<CaptionPcmChunk> chunks = mixer->take(id, kDrainUs);
+            for (const CaptionPcmChunk &chunk : chunks)
+                fixture.recognizer.feed(chunk);
+            QCOMPARE(mixer->pendingSamples(), quint64(0));
+            QCOMPARE(mixer->droppedUs(), quint64(0));
+        }
+        QCOMPARE(fixture.recognizer.fedSamples,
+                 frameIndex * CaptionAudioMixer::kFrameSamples);
+    }
+
     void modelKeepsTwoHundredSegments()
     {
         CallCaptionModel model;
@@ -663,6 +763,36 @@ private Q_SLOTS:
         QCOMPARE(model.rowCount(), 2);
         QCOMPARE(model.segments().first().sequence, quint64(3));
         QCOMPARE(model.segments().last().sequence, quint64(4));
+    }
+
+    void modelExpiresTheFinalRowDuringIdle()
+    {
+        CallCaptionModel model;
+        qint64 now = 0;
+        model.setRetentionClock([&now] { return now; });
+        const CaptionStreamId id{ 1, 1, 1 };
+        model.append(segmentFor(id, 1, QStringLiteral("only"), true, 0));
+        QCOMPARE(model.rowCount(), 1);
+
+        now = CallCaptionModel::kMaxHistoryMs + 1;
+        model.expire();
+        QCOMPARE(model.rowCount(), 0);
+    }
+
+    void modelClockResetDoesNotRewindHistory()
+    {
+        CallCaptionModel model;
+        qint64 now = 100000;
+        model.setRetentionClock([&now] { return now; });
+        const CaptionStreamId id{ 1, 1, 1 };
+        model.append(segmentFor(id, 1, QStringLiteral("first"), true, 0));
+        now = 0;
+        model.append(segmentFor(id, 2, QStringLiteral("second"), true, 0));
+        QCOMPARE(model.rowCount(), 2);
+
+        now = 100000 + CallCaptionModel::kMaxHistoryMs + 1;
+        model.expire();
+        QCOMPARE(model.rowCount(), 0);
     }
 
     void modelRevisesAProvisionalRowInPlace()

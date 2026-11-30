@@ -1,11 +1,22 @@
 #include "calls/captions/CallCaptionModel.h"
 
 #include <algorithm>
+#include <utility>
 
 CallCaptionModel::CallCaptionModel(QObject *parent)
     : QAbstractListModel(parent)
 {
-    m_clock.start();
+    m_elapsed.start();
+}
+
+void CallCaptionModel::setRetentionClock(RetentionClock clock)
+{
+    m_clock = std::move(clock);
+}
+
+qint64 CallCaptionModel::nowMs() const
+{
+    return m_clock ? m_clock() : m_elapsed.elapsed();
 }
 
 int CallCaptionModel::rowCount(const QModelIndex &parent) const
@@ -67,7 +78,7 @@ void CallCaptionModel::append(const CaptionSegment &segment)
         const qint64 recognizedMs =
             segment.endMs >= 0 ? segment.endMs : segment.startMs;
         const qint64 effectiveMs =
-            std::max({ recognizedMs, m_clock.elapsed(), m_lastEffectiveMs });
+            std::max({ recognizedMs, nowMs(), m_lastEffectiveMs });
         m_lastEffectiveMs = effectiveMs;
         const int insertAt = m_segments.size();
         beginInsertRows(QModelIndex(), insertAt, insertAt);
@@ -75,7 +86,7 @@ void CallCaptionModel::append(const CaptionSegment &segment)
         m_effectiveMs.append(effectiveMs);
         endInsertRows();
     }
-    evict();
+    expire();
 }
 
 void CallCaptionModel::dropProvisional()
@@ -101,16 +112,16 @@ void CallCaptionModel::clear()
     endResetModel();
 }
 
-void CallCaptionModel::evict()
+void CallCaptionModel::expire()
 {
     while (m_segments.size() > kMaxSegments)
         removeFirst();
     if (m_segments.isEmpty())
         return;
 
-    const qint64 newestMs = m_effectiveMs.last();
-    while (m_segments.size() > 1) {
-        if (newestMs - m_effectiveMs.first() <= kMaxHistoryMs)
+    const qint64 now = std::max(nowMs(), m_lastEffectiveMs);
+    while (!m_segments.isEmpty()) {
+        if (now - m_effectiveMs.first() <= kMaxHistoryMs)
             break;
         removeFirst();
     }

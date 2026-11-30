@@ -693,8 +693,6 @@ set(APP_SOURCES
     src/calls/CallSoundPcm.cpp
     src/calls/CallSoundMixer.h
     src/calls/CallSoundMixer.cpp
-    # Live call captions: pure Qt Core so every lane builds it; the
-    # recognizer is an injected contract, not a runtime.
     src/calls/captions/CaptionTypes.h
     src/calls/captions/CaptionRecognizer.h
     src/calls/captions/CaptionAudioMixer.h
@@ -4730,8 +4728,6 @@ if(BUILD_TESTING)
         Qt6::Core Qt6::Multimedia Qt6::Test)
     add_test(NAME call-sound-pcm COMMAND call-sound-pcm-test)
 
-    # Live call captions: the opt-in controller, bounded mixer and history
-    # against a fake recognizer. No model, device or network is involved.
     qt_add_executable(call-caption-controller-test
         tests/CallCaptionControllerTest.cpp
         tests/support/FakeCaptionRecognizer.h
