@@ -351,7 +351,7 @@ FocusScope {
             property bool userUnmuted: false
             volume: app.settings.mediaVolume
         }
-        onErrorOccurred: {
+        onErrorOccurred: function(error, errorString) {
             if (root.failureReason === "")
                 root.failureReason = root.localReasonForError(error)
             root.fetchState = "failed"
