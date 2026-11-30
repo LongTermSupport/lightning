@@ -293,7 +293,7 @@ impl Outbox {
         let mut remove: Option<RowKey> = None;
         match &update.update {
             RoomSendQueueUpdate::NewLocalEvent(echo) => {
-                if let Some((key, row)) = row_from_echo(&update.room_id, echo.clone()) {
+                if let Some((key, row)) = row_from_echo(&update.room_id, (*echo).clone()) {
                     forget = Some(key.clone());
                     state.rows.insert(key, row);
                     changed = true;
@@ -303,7 +303,7 @@ impl Outbox {
                 transaction_id,
                 new_content,
             } => {
-                let key = (update.room_id.clone(), transaction_id.clone());
+                let key = (update.room_id.clone(), (*transaction_id).clone());
                 if let Some(row) = state.rows.get_mut(&key) {
                     update_row_content(row, new_content);
                     changed = true;
@@ -314,7 +314,7 @@ impl Outbox {
                 error,
                 is_recoverable,
             } => {
-                let key = (update.room_id.clone(), transaction_id.clone());
+                let key = (update.room_id.clone(), (*transaction_id).clone());
                 let category = crate::rooms::classify_send_error(&**error).to_owned();
                 if let Some(row) = state.rows.get_mut(&key) {
                     row.state = if *is_recoverable {
@@ -329,7 +329,7 @@ impl Outbox {
                 }
             }
             RoomSendQueueUpdate::RetryEvent { transaction_id } => {
-                let key = (update.room_id.clone(), transaction_id.clone());
+                let key = (update.room_id.clone(), (*transaction_id).clone());
                 if let Some(row) = state.rows.get_mut(&key) {
                     row.state = State::Queued;
                     row.retryable = false;
@@ -340,7 +340,7 @@ impl Outbox {
                 }
             }
             RoomSendQueueUpdate::CancelledLocalEvent { transaction_id } => {
-                let key = (update.room_id.clone(), transaction_id.clone());
+                let key = (update.room_id.clone(), (*transaction_id).clone());
                 match state.rows.get_mut(&key) {
                     Some(row) if row.state == State::Cancelling => {
                         remove = Some(key);
@@ -358,7 +358,7 @@ impl Outbox {
                 }
             }
             RoomSendQueueUpdate::SentEvent { transaction_id, .. } => {
-                let key = (update.room_id.clone(), transaction_id.clone());
+                let key = (update.room_id.clone(), (*transaction_id).clone());
                 if let Some(row) = state.rows.get_mut(&key) {
                     row.state = State::Sent;
                     row.retryable = false;
@@ -369,7 +369,7 @@ impl Outbox {
                         key.clone(),
                         Row {
                             room_id: update.room_id.clone(),
-                            transaction_id: transaction_id.clone(),
+                            transaction_id: (*transaction_id).clone(),
                             thread_root: None,
                             kind: "other",
                             preview: String::new(),
@@ -390,7 +390,7 @@ impl Outbox {
                 progress,
                 ..
             } => {
-                let key = (update.room_id.clone(), related_to.clone());
+                let key = (update.room_id.clone(), (*related_to).clone());
                 if let Some(row) = state.rows.get_mut(&key) {
                     row.state = State::Sending;
                     row.progress = Some((
