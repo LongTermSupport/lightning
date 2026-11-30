@@ -4,8 +4,10 @@
 #include "app/SettingsManager.h"
 #include "settings/SettingsPortable.h"
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QTemporaryDir>
 
 namespace {
 
@@ -92,6 +94,118 @@ bool parseBundleZip(const QByteArray &zip, backup::Manifest *manifest,
     return true;
 }
 
+}
+
+PortableBackupImportAdapter::PortableBackupImportAdapter(QObject *parent)
+    : PortableBackupKeyImporter(parent)
+{
+}
+
+PortableBackupImportAdapter::~PortableBackupImportAdapter() = default;
+
+void PortableBackupImportAdapter::setBackend(CanStart canStart, Start start)
+{
+    m_canStart = std::move(canStart);
+    m_start = std::move(start);
+}
+
+bool PortableBackupImportAdapter::canImport() const
+{
+    return m_op == 0 && m_canStart && m_canStart();
+}
+
+bool PortableBackupImportAdapter::startImport(quint64 opId,
+                                              const QByteArray &encryptedKeys,
+                                              const QString &passphrase)
+{
+    if (opId == 0 || m_op != 0 || !m_canStart || !m_canStart())
+        return false;
+    if (!m_staging || !m_staging->isValid()) {
+        m_staging = std::make_unique<QTemporaryDir>(
+            QDir::tempPath() + QStringLiteral("/lightning-recovery-restore-XXXXXX"));
+    }
+    if (!m_staging->isValid())
+        return false;
+    const QString path = m_staging->filePath(QStringLiteral("room-keys.txt"));
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+        return false;
+    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    const bool written = file.write(encryptedKeys) == encryptedKeys.size()
+        && file.flush();
+    file.close();
+    if (!written) {
+        QFile::remove(path);
+        m_staging.reset();
+        return false;
+    }
+
+    m_op = opId;
+    m_stagingOp = opId;
+    if (!m_start || !m_start(path, passphrase)) {
+        m_op = 0;
+        m_stagingOp = 0;
+        m_staging.reset();
+        return false;
+    }
+    return true;
+}
+
+quint64 PortableBackupImportAdapter::startStandaloneImport(
+    const QString &path, const QString &passphrase)
+{
+    if (path.isEmpty() || m_op != 0 || !m_canStart || !m_canStart()
+        || !m_start)
+        return 0;
+    const quint64 op = ++m_nextOp;
+    m_op = op;
+    if (!m_start(path, passphrase)) {
+        m_op = 0;
+        return 0;
+    }
+    return op;
+}
+
+void PortableBackupImportAdapter::backendStarted()
+{
+    if (m_op == 0)
+        return;
+    Q_EMIT started(m_op);
+}
+
+void PortableBackupImportAdapter::backendProgress(int imported, int total)
+{
+    if (m_op == 0)
+        return;
+    Q_EMIT progress(m_op, imported, total);
+}
+
+void PortableBackupImportAdapter::backendFinished(int imported, int total,
+                                                  int affectedRooms,
+                                                  const QStringList &roomIds)
+{
+    if (m_op == 0)
+        return;
+    const quint64 op = m_op;
+    if (m_stagingOp == op) {
+        m_staging.reset();
+        m_stagingOp = 0;
+    }
+    m_op = 0;
+    Q_EMIT finished(op, imported, total, affectedRooms, roomIds);
+}
+
+void PortableBackupImportAdapter::backendFailed(const QString &category)
+{
+    if (m_op == 0)
+        return;
+    const quint64 op = m_op;
+    if (m_stagingOp == op) {
+        m_staging.reset();
+        m_stagingOp = 0;
+    }
+    m_op = 0;
+    Q_EMIT failed(op, category);
 }
 
 PortableBackupController::PortableBackupController(QObject *parent)
@@ -382,9 +496,14 @@ bool PortableBackupController::applySettingsNow()
     if (!failed.isEmpty()) {
         m_settingsState = QStringLiteral("failed");
         m_settingsMessage = tr("Could not apply %1.").arg(failed.first());
-        m_state = QStringLiteral("partial");
-        m_message = tr("Room keys were imported, but the portable settings "
-                       "could not be fully restored.");
+        if (m_keyState == QLatin1String("success")) {
+            m_state = QStringLiteral("partial");
+            m_message = tr("Room keys were imported, but the portable settings "
+                           "could not be fully restored.");
+        } else {
+            m_state = QStringLiteral("failed");
+            m_message = tr("The portable settings could not be fully restored.");
+        }
         return false;
     }
 
