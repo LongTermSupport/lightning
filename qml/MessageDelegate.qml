@@ -4150,31 +4150,31 @@ Item {
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.reply
-                enabled: moreMenu.opened
+                enabled: !app.appLock.locked && moreMenu.opened
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(replyMenuItem)
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.replyInThread
-                enabled: moreMenu.opened
+                enabled: !app.appLock.locked && moreMenu.opened
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(replyInThreadMenuItem)
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.edit
-                enabled: moreMenu.opened
+                enabled: !app.appLock.locked && moreMenu.opened
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(editMenuItem)
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.save
-                enabled: moreMenu.opened
+                enabled: !app.appLock.locked && moreMenu.opened
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(saveMenuItem)
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.copyText
-                enabled: moreMenu.opened
+                enabled: !app.appLock.locked && moreMenu.opened
                 context: Qt.ApplicationShortcut
                 onActivated: copySelectionMenuItem.visible
                              ? moreMenu.runItem(copySelectionMenuItem)
@@ -4182,37 +4182,37 @@ Item {
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.copyMessages
-                enabled: moreMenu.opened
+                enabled: !app.appLock.locked && moreMenu.opened
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(copyMessagesMenuItem)
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.copyImage
-                enabled: moreMenu.opened
+                enabled: !app.appLock.locked && moreMenu.opened
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(copyImageMenuItem)
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.copyUserId
-                enabled: moreMenu.opened
+                enabled: !app.appLock.locked && moreMenu.opened
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(copyUserIdMenuItem)
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.viewDetails
-                enabled: moreMenu.opened
+                enabled: !app.appLock.locked && moreMenu.opened
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(viewDetailsMenuItem)
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.viewSource
-                enabled: moreMenu.opened
+                enabled: !app.appLock.locked && moreMenu.opened
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(viewSourceMenuItem)
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.forward
-                enabled: moreMenu.opened
+                enabled: !app.appLock.locked && moreMenu.opened
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(forwardMenuItem)
             }

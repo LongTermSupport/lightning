@@ -1394,7 +1394,8 @@ Item {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("composer.emojiPicker")]
         }
-        enabled: app.currentScreen === 1 && app.currentRoomId !== ""
+        enabled: !app.appLock.locked && app.currentScreen === 1
+                 && app.currentRoomId !== ""
         onActivated: root.openEmojiPicker(false)
     }
     Shortcut {
@@ -1402,7 +1403,8 @@ Item {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("composer.gifPicker")]
         }
-        enabled: app.currentScreen === 1 && app.currentRoomId !== ""
+        enabled: !app.appLock.locked && app.currentScreen === 1
+                 && app.currentRoomId !== ""
                  && !app.timeline.searchActive
                  && (app.gif.available || app.stickers.available)
         onActivated: {
@@ -1416,7 +1418,8 @@ Item {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("composer.attach")]
         }
-        enabled: app.currentScreen === 1 && app.currentRoomId !== ""
+        enabled: !app.appLock.locked && app.currentScreen === 1
+                 && app.currentRoomId !== ""
         onActivated: root.openAttachFiles()
     }
 

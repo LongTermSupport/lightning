@@ -1754,9 +1754,9 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     <message numerus="yes">
         <location line="+3"/>
         <source>%n account(s) were signed out before the reset stopped; Lightning stays locked.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>%n account was signed out before the reset stopped; Lightning stays locked.</numerusform>
+            <numerusform>%n accounts were signed out before the reset stopped; Lightning stays locked.</numerusform>
         </translation>
     </message>
     <message>
