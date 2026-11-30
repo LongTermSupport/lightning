@@ -1,6 +1,11 @@
 
 #include "support/LabsAppHarness.h"
 
+#include "calls/CallController.h"
+#include "calls/CallMediaBackend.h"
+#include "matrix/CallSignal.h"
+#include "matrix/MockMatrixClient.h"
+
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QFile>
@@ -9,6 +14,94 @@
 #include <QtTest>
 
 using namespace labstest;
+
+namespace {
+
+class QuitHangupClient : public MockMatrixClient
+{
+public:
+    using MockMatrixClient::MockMatrixClient;
+
+    bool supportsCallSignaling() const override { return true; }
+    quint64 callInvite(const QString &roomId, const QString &callId,
+                       const QString &partyId, const QString &offerType,
+                       const QString &offerSdp, quint64 lifetimeMs,
+                       const QString &invitee,
+                       const QString &streamMetadataJson) override
+    {
+        Q_UNUSED(roomId); Q_UNUSED(callId); Q_UNUSED(partyId);
+        Q_UNUSED(offerType); Q_UNUSED(offerSdp); Q_UNUSED(lifetimeMs);
+        Q_UNUSED(invitee); Q_UNUSED(streamMetadataJson);
+        ++invites;
+        return ++opCounter;
+    }
+    quint64 callHangup(const QString &roomId, const QString &callId,
+                       const QString &partyId,
+                       const QString &reason) override
+    {
+        Q_UNUSED(roomId); Q_UNUSED(callId); Q_UNUSED(partyId);
+        Q_UNUSED(reason);
+        hangupStatuses.append(app ? app->connectionStatus() : QString());
+        if (order)
+            order->append(QStringLiteral("hangup"));
+        hangupOps.append(++opCounter);
+        return opCounter;
+    }
+    quint64 callSelectAnswer(const QString &roomId, const QString &callId,
+                             const QString &partyId,
+                             const QString &selectedPartyId) override
+    {
+        Q_UNUSED(roomId); Q_UNUSED(callId); Q_UNUSED(partyId);
+        Q_UNUSED(selectedPartyId);
+        return ++opCounter;
+    }
+    void emitSignal(const CallSignal &signal) { Q_EMIT callSignalReceived(signal); }
+    void emitSendFinished(quint64 opId, bool ok, const QString &category)
+    {
+        Q_EMIT callSendFinished(opId, ok, category, QString(), QString());
+    }
+
+    AppController *app = nullptr;
+    QStringList *order = nullptr;
+    int invites = 0;
+    QList<quint64> hangupOps;
+    QStringList hangupStatuses;
+    quint64 opCounter = 100;
+};
+
+class QuitHangupMedia : public CallMediaBackend
+{
+public:
+    using CallMediaBackend::CallMediaBackend;
+
+    void createOffer(const QString &callId) override { offerRequests.append(callId); }
+    void createAnswer(const QString &, const QString &) override {}
+    void setRemoteAnswer(const QString &, const QString &) override {}
+    void addRemoteCandidate(const QString &, const QString &, const QString &,
+                            int) override {}
+    void setIceServers(const QStringList &, const QString &,
+                       const QString &) override {}
+    void close(const QString &callId) override
+    {
+        closed.append(callId);
+        closeStatuses.append(app ? app->connectionStatus() : QString());
+        if (order)
+            order->append(QStringLiteral("close"));
+    }
+    void deliverOffer(const QString &callId, const QString &sdp)
+    {
+        Q_EMIT offerReady(callId, sdp);
+    }
+    void deliverConnected(const QString &callId) { Q_EMIT connected(callId); }
+
+    AppController *app = nullptr;
+    QStringList *order = nullptr;
+    QStringList offerRequests;
+    QStringList closed;
+    QStringList closeStatuses;
+};
+
+} // namespace
 
 class QuitParallelTest : public QObject
 {
@@ -24,6 +117,109 @@ private Q_SLOTS:
     }
 
     void init() { clearSettings(); }
+
+    void aLiveLegacyCallIsHungUpOnceBeforeLocalCloseAndSyncStop_data()
+    {
+        QTest::addColumn<QString>("phase");
+        QTest::newRow("inviting") << QStringLiteral("inviting");
+        QTest::newRow("connecting") << QStringLiteral("connecting");
+        QTest::newRow("active") << QStringLiteral("active");
+    }
+
+    void aLiveLegacyCallIsHungUpOnceBeforeLocalCloseAndSyncStop()
+    {
+        QFETCH(QString, phase);
+        QuitHangupClient client;
+        QuitHangupMedia media;
+        QStringList order;
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        saveAccountsAndSignInAlice(app);
+        client.app = &app;
+        client.order = &order;
+        media.app = &app;
+        media.order = &order;
+        app.calls()->setClient(&client);
+        app.calls()->setMediaBackend(&media);
+        QSignalSpy terminal(app.calls(), &CallController::callEnded);
+        QSignalSpy sendFailed(app.calls(), &CallController::sendFailed);
+
+        QVERIFY(app.calls()->placeCallWithOffer(QStringLiteral("!r:x"),
+                                                QStringLiteral("v=0 sdp")));
+        const QString callId = app.calls()->activeCallId();
+        media.deliverOffer(callId, QStringLiteral("v=0 sdp"));
+        QCOMPARE(client.invites, 1);
+        if (phase != QLatin1String("inviting")) {
+            CallSignal answer;
+            answer.kind = CallSignal::Kind::Answer;
+            answer.roomId = QStringLiteral("!r:x");
+            answer.callId = callId;
+            answer.partyId = QStringLiteral("peer-party");
+            answer.sender = QStringLiteral("@peer:x");
+            answer.eventId = QStringLiteral("$answer");
+            client.emitSignal(answer);
+            QCOMPARE(app.calls()->state(), CallController::State::Connecting);
+        }
+        if (phase == QLatin1String("active")) {
+            media.deliverConnected(callId);
+            QCOMPARE(app.calls()->state(), CallController::State::Active);
+        }
+        const QString beforeQuitStatus = app.connectionStatus();
+        QVERIFY2(beforeQuitStatus != QStringLiteral("Idle"),
+                 "the mock session was not syncing before the quit");
+
+        QElapsedTimer quit;
+        quit.start();
+        app.prepareForShutdown();
+        QVERIFY2(quit.elapsed() < 8000,
+                 qPrintable(QStringLiteral("the quit took %1 ms")
+                                .arg(quit.elapsed())));
+
+        QCOMPARE(client.hangupOps.size(), 1);
+        QCOMPARE(media.closed.count(callId), 1);
+        QCOMPARE(order, QStringList({QStringLiteral("hangup"),
+                                     QStringLiteral("close")}));
+        QCOMPARE(client.hangupStatuses.size(), 1);
+        QCOMPARE(media.closeStatuses.size(), 1);
+        QVERIFY(client.hangupStatuses.at(0) != QStringLiteral("Idle"));
+        QVERIFY(media.closeStatuses.at(0) != QStringLiteral("Idle"));
+        QCOMPARE(app.connectionStatus(), QStringLiteral("Idle"));
+        QCOMPARE(app.calls()->state(), CallController::State::Ended);
+        QCOMPARE(terminal.count(), 1);
+        QCOMPARE(sendFailed.count(), 0);
+
+        app.prepareForShutdown();
+        QCOMPARE(client.hangupOps.size(), 1);
+
+        client.emitSendFinished(client.hangupOps.first(), false,
+                                QStringLiteral("network"));
+        QCOMPARE(app.calls()->state(), CallController::State::Ended);
+        QCOMPARE(terminal.count(), 1);
+        QCOMPARE(sendFailed.count(), 0);
+        QCOMPARE(media.closed.count(callId), 1);
+        QCOMPARE(order, QStringList({QStringLiteral("hangup"),
+                                     QStringLiteral("close")}));
+    }
+
+    void anIdleQuitSendsNoLegacyHangup()
+    {
+        QuitHangupClient client;
+        QuitHangupMedia media;
+        QStringList order;
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        saveAccountsAndSignInAlice(app);
+        client.app = &app;
+        client.order = &order;
+        media.app = &app;
+        media.order = &order;
+        app.calls()->setClient(&client);
+        app.calls()->setMediaBackend(&media);
+
+        app.prepareForShutdown();
+
+        QVERIFY(client.hangupOps.isEmpty());
+        QVERIFY(media.closed.isEmpty());
+        QVERIFY(order.isEmpty());
+    }
 
     void backgroundAccountsRetireInParallelWithinOneBudget()
     {

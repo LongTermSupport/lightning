@@ -3607,6 +3607,14 @@ void AppController::prepareForShutdown()
         m_groupCall->leave();
     }
 
+    // Queued on the backend's tracked action pool; the existing bounded
+    // retirement drain joins it before the client is destroyed, so quit must
+    // not wait here for a blocked network.
+    if (m_calls && m_calls->sessionLive()) {
+        stalltrace::Scope stallScope("quit-legacy-hangup");
+        m_calls->hangup();
+    }
+
     const bool farewell = m_presence && m_presence->withdrawActivityLine();
     if (m_gameActivity)
         m_gameActivity->shutdown();
