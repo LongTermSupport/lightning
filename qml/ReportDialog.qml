@@ -12,7 +12,8 @@ Dialog {
     Overlay.modal: Rectangle { color: AppTheme.modalScrim }
     focus: true
     standardButtons: Dialog.NoButton
-    closePolicy: Popup.CloseOnEscape
+    closePolicy: root.state === "sending" ? Popup.NoAutoClose
+                                                : Popup.CloseOnEscape
     width: Math.min(520, parent ? parent.width - AppTheme.spacing24 * 2 : 520)
     anchors.centerIn: parent
     padding: AppTheme.spacing16
@@ -21,6 +22,7 @@ Dialog {
     readonly property bool active: !!draft && (draft.kind || "").length > 0
     readonly property string state: active ? draft.state : ""
     readonly property string kind: active ? draft.kind : ""
+    readonly property bool messageKind: kind === "message"
     readonly property var evidence: active ? draft.evidence : []
     property int step: 0
     property bool closeAccepted: false
@@ -82,6 +84,22 @@ Dialog {
         app.moderation.setEvidence(ids)
     }
 
+    function nextStep() {
+        if (step === 0)
+            step = messageKind ? 1 : 3
+        else if (step < 4)
+            ++step
+    }
+
+    function prevStep() {
+        if (step === 4)
+            step = 3
+        else if (step === 3)
+            step = messageKind ? 2 : 0
+        else if (step > 0)
+            --step
+    }
+
     function requestClose() {
         if (state === "sending")
             return
@@ -95,6 +113,7 @@ Dialog {
 
     onActiveChanged: {
         if (active) {
+            closeAccepted = false
             step = 0
             if (!opened)
                 open()
@@ -104,14 +123,40 @@ Dialog {
                 close()
         }
     }
+    onKindChanged: {
+        if (!messageKind && (step === 1 || step === 2))
+            step = 0
+    }
     onClosed: {
-        if (active && !closeAccepted)
+        if (root.state === "sending") {
+            Qt.callLater(function() {
+                if (root.active && !root.opened)
+                    root.open()
+            })
+            return
+        }
+        if (root.state === "sent") {
+            closeAccepted = false
+            app.moderation.cancelReport()
+            return
+        }
+        if (active && !closeAccepted) {
             discardDialog.open()
+            return
+        }
         closeAccepted = false
     }
     onStepChanged: {
         if (step === 3)
             noteField.text = draft.note
+    }
+    Connections {
+        target: app.moderation
+        function onReportPromptChanged() {
+            if (root.active && !root.opened
+                && (root.state === "editing" || root.state === "failed"))
+                root.open()
+        }
     }
 
     background: Rectangle {
@@ -218,7 +263,7 @@ Dialog {
 
             ColumnLayout {
                 Layout.fillWidth: true
-                visible: root.step === 1
+                visible: root.step === 1 && root.messageKind
                 spacing: AppTheme.spacing8
                 Label {
                     Layout.fillWidth: true
@@ -251,7 +296,7 @@ Dialog {
 
             ColumnLayout {
                 Layout.fillWidth: true
-                visible: root.step === 2
+                visible: root.step === 2 && root.messageKind
                 spacing: AppTheme.spacing8
                 SettingsCheckBox {
                     id: includeTextCheck
@@ -405,7 +450,7 @@ Dialog {
                 text: qsTr("Back")
                 visible: (root.state === "editing" || root.state === "failed")
                          && root.step > 0
-                onClicked: root.step--
+                onClicked: root.prevStep()
             }
             AppButton {
                 id: nextButton
@@ -417,7 +462,7 @@ Dialog {
                          && root.step < 4
                 enabled: root.step !== 0
                          || (root.active && (root.draft.category || "").length > 0)
-                onClicked: root.step++
+                onClicked: root.nextStep()
             }
             AppButton {
                 objectName: "reportSendButton"
@@ -449,6 +494,8 @@ Dialog {
         anchors.centerIn: parent
         width: Math.min(400, root.width)
         standardButtons: Dialog.NoButton
+        closePolicy: Popup.CloseOnEscape
+        onClosed: if (root.active && !root.opened) root.open()
         contentItem: ColumnLayout {
             spacing: AppTheme.spacing12
             Label {

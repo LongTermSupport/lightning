@@ -602,6 +602,28 @@ private Q_SLOTS:
         QCOMPARE(included, 5);
     }
 
+    void fallbackEvidenceCarriesItsLinkWithoutASource()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        ModerationController ctl;
+        ctl.setClient(&client);
+        ctl.beginMessageReport(kRoom, kEvent);
+        ctl.setCategory(QStringLiteral("spam"));
+
+        const QVariantList evidence =
+            ctl.reportDraft().value(QStringLiteral("evidence")).toList();
+        QCOMPARE(evidence.size(), 1);
+        QVERIFY(!evidence.first().toMap()
+                     .value(QStringLiteral("permalink")).toString().isEmpty());
+        const QString preview =
+            ctl.reportDraft().value(QStringLiteral("previewText")).toString();
+        QVERIFY(preview.contains(QStringLiteral("https://matrix.to/#/")));
+        QVERIFY(preview.contains(kEvent));
+        QVERIFY2(!preview.contains(QStringLiteral("1.  (reported)")),
+                 "the reported entry has no link");
+    }
+
     void noteIsCappedAtOneThousandCharacters()
     {
         MockMatrixClient client;

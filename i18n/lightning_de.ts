@@ -15960,7 +15960,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
 <context>
     <name>ModerationController</name>
     <message>
-        <location filename="../src/app/ModerationController.cpp" line="+519"/>
+        <location filename="../src/app/ModerationController.cpp" line="+522"/>
         <source>%1 is now ignored. You will no longer see their messages.</source>
         <translation>%1 wird jetzt ignoriert. Du siehst seine Nachrichten nicht mehr.</translation>
     </message>
@@ -15970,7 +15970,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>%1 wird nicht mehr ignoriert. Neue Nachrichten erscheinen wieder.</translation>
     </message>
     <message>
-        <location line="-505"/>
+        <location line="-508"/>
         <source>Spam</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15995,7 +15995,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+449"/>
+        <location line="+452"/>
         <source>Report sent to the administrators of your homeserver.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -19461,7 +19461,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
 <context>
     <name>ReportDialog</name>
     <message>
-        <location filename="../qml/ReportDialog.qml" line="+29"/>
+        <location filename="../qml/ReportDialog.qml" line="+31"/>
         <source>Spam</source>
         <translation type="unfinished"></translation>
     </message>
@@ -19561,7 +19561,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+64"/>
+        <location line="+107"/>
         <source>Sending report…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -19686,7 +19686,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+11"/>
         <source>Discard this report draft? Nothing has been sent.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -21635,13 +21635,13 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
     </message>
     <message>
         <location line="+21"/>
-        <location line="+773"/>
+        <location line="+781"/>
         <location line="+101"/>
         <source>Remove</source>
         <translation>Entfernen</translation>
     </message>
     <message>
-        <location line="-854"/>
+        <location line="-862"/>
         <source>#another-name</source>
         <translation>#anderer-name</translation>
     </message>
@@ -21656,7 +21656,12 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Wenn du eine Adresse veröffentlichst, können Personen diesen Raum über den Namen finden und ihm beitreten. Lass das Feld leer, um sie zu entfernen.</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+18"/>
+        <source>Report room…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>Leave room</source>
         <translation>Raum verlassen</translation>
     </message>

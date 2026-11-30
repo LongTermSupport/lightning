@@ -178,6 +178,7 @@ void ModerationController::beginMessageReport(const QString &roomId,
     if (draft.evidence.isEmpty()) {
         ReportEvidenceItem item;
         item.eventId = eventId;
+        item.permalink = report::matrixToPermalink(roomId, eventId);
         item.preview = eventId;
         draft.evidence.append(item);
     }
@@ -193,6 +194,7 @@ void ModerationController::beginMessageReport(const QString &roomId,
     if (!reportedFound) {
         ReportEvidenceItem item;
         item.eventId = eventId;
+        item.permalink = report::matrixToPermalink(roomId, eventId);
         item.preview = eventId;
         draft.evidence.prepend(item);
     }

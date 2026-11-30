@@ -15960,7 +15960,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>ModerationController</name>
     <message>
-        <location filename="../src/app/ModerationController.cpp" line="+519"/>
+        <location filename="../src/app/ModerationController.cpp" line="+522"/>
         <source>%1 is now ignored. You will no longer see their messages.</source>
         <translation>%1 को अब अनदेखा किया जा रहा है। आपको उनके संदेश दिखाई नहीं देंगे।</translation>
     </message>
@@ -15970,7 +15970,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>%1 को अब अनदेखा नहीं किया जा रहा। नए संदेश फिर से दिखेंगे।</translation>
     </message>
     <message>
-        <location line="-505"/>
+        <location line="-508"/>
         <source>Spam</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15995,7 +15995,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+449"/>
+        <location line="+452"/>
         <source>Report sent to the administrators of your homeserver.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -19461,7 +19461,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>ReportDialog</name>
     <message>
-        <location filename="../qml/ReportDialog.qml" line="+29"/>
+        <location filename="../qml/ReportDialog.qml" line="+31"/>
         <source>Spam</source>
         <translation type="unfinished"></translation>
     </message>
@@ -19561,7 +19561,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+64"/>
+        <location line="+107"/>
         <source>Sending report…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -19686,7 +19686,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+11"/>
         <source>Discard this report draft? Nothing has been sent.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -21294,12 +21294,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>विजेट</translation>
     </message>
     <message>
-        <location line="+2183"/>
+        <location line="+2191"/>
         <source>Open</source>
         <translation>खोलें</translation>
     </message>
     <message>
-        <location line="-1485"/>
+        <location line="-1493"/>
         <source>Export room…</source>
         <translation>रूम निर्यात करें…</translation>
     </message>
@@ -21560,13 +21560,13 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+21"/>
-        <location line="+773"/>
+        <location line="+781"/>
         <location line="+101"/>
         <source>Remove</source>
         <translation>हटाएँ</translation>
     </message>
     <message>
-        <location line="-854"/>
+        <location line="-862"/>
         <source>#another-name</source>
         <translation>#another-name</translation>
     </message>
@@ -21581,7 +21581,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>पता प्रकाशित करने पर लोग इस रूम को नाम से खोजकर जुड़ सकते हैं। हटाने के लिए इसे खाली छोड़ दें।</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+18"/>
+        <source>Report room…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>Leave room</source>
         <translation>रूम छोड़ें</translation>
     </message>
@@ -21795,7 +21800,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>इस रूम में लोगों को आमंत्रित करें</translation>
     </message>
     <message>
-        <location line="-832"/>
+        <location line="-840"/>
         <source>Members of selected spaces can join</source>
         <translation>चुने गए स्पेस के सदस्य शामिल हो सकते हैं</translation>
     </message>
@@ -21875,7 +21880,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>रूम अपग्रेड करें…</translation>
     </message>
     <message>
-        <location line="+565"/>
+        <location line="+573"/>
         <source>Invite people</source>
         <translation>लोगों को आमंत्रित करें</translation>
     </message>

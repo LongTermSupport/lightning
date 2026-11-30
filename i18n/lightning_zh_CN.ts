@@ -15888,7 +15888,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>ModerationController</name>
     <message>
-        <location filename="../src/app/ModerationController.cpp" line="+519"/>
+        <location filename="../src/app/ModerationController.cpp" line="+522"/>
         <source>%1 is now ignored. You will no longer see their messages.</source>
         <translation>已忽略 %1，你将不再看到其消息。</translation>
     </message>
@@ -15898,7 +15898,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>已取消忽略 %1，新消息将重新显示。</translation>
     </message>
     <message>
-        <location line="-505"/>
+        <location line="-508"/>
         <source>Spam</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15923,7 +15923,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+449"/>
+        <location line="+452"/>
         <source>Report sent to the administrators of your homeserver.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -19376,7 +19376,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>ReportDialog</name>
     <message>
-        <location filename="../qml/ReportDialog.qml" line="+29"/>
+        <location filename="../qml/ReportDialog.qml" line="+31"/>
         <source>Spam</source>
         <translation type="unfinished"></translation>
     </message>
@@ -19476,7 +19476,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+64"/>
+        <location line="+107"/>
         <source>Sending report…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -19601,7 +19601,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+11"/>
         <source>Discard this report draft? Nothing has been sent.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -21198,12 +21198,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>小组件</translation>
     </message>
     <message>
-        <location line="+2183"/>
+        <location line="+2191"/>
         <source>Open</source>
         <translation>打开</translation>
     </message>
     <message>
-        <location line="-1485"/>
+        <location line="-1493"/>
         <source>Export room…</source>
         <translation>导出房间…</translation>
     </message>
@@ -21462,13 +21462,13 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+21"/>
-        <location line="+773"/>
+        <location line="+781"/>
         <location line="+101"/>
         <source>Remove</source>
         <translation>移除</translation>
     </message>
     <message>
-        <location line="-854"/>
+        <location line="-862"/>
         <source>#another-name</source>
         <translation>#another-name</translation>
     </message>
@@ -21483,7 +21483,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>公开地址后，其他人就能通过名称找到并加入此房间。留空即可移除。</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+18"/>
+        <source>Report room…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>Leave room</source>
         <translation>离开房间</translation>
     </message>
@@ -21696,7 +21701,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>邀请他人加入此房间</translation>
     </message>
     <message>
-        <location line="-832"/>
+        <location line="-840"/>
         <source>Members of selected spaces can join</source>
         <translation>所选空间的成员可以加入</translation>
     </message>
@@ -21776,7 +21781,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>升级房间…</translation>
     </message>
     <message>
-        <location line="+565"/>
+        <location line="+573"/>
         <source>Invite people</source>
         <translation>邀请人</translation>
     </message>

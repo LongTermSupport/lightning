@@ -2,17 +2,9 @@
 
 #include "models/TimelineModel.h"
 
-#include <QUrl>
-
 namespace report {
 
 namespace {
-
-QString encodeId(const QString &id)
-{
-    return QString::fromLatin1(
-        QUrl::toPercentEncoding(id, QByteArrayLiteral("!$:@")));
-}
 
 QString mediaPlaceholder(const QString &type)
 {
@@ -106,10 +98,7 @@ QList<ReportEvidenceItem> collectEvidence(const QList<TimelineModel *> &models,
 
     ReportEvidenceItem fallback;
     fallback.eventId = eventId;
-    if (!roomId.isEmpty()) {
-        fallback.permalink = QStringLiteral("https://matrix.to/#/%1/%2")
-                                 .arg(encodeId(roomId), encodeId(eventId));
-    }
+    fallback.permalink = matrixToPermalink(roomId, eventId);
     fallback.preview = eventId;
     items.append(fallback);
     return items;

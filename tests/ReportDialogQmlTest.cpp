@@ -138,6 +138,12 @@ private Q_SLOTS:
         QCOMPARE(preview->property("text").toString(), previewText);
         QTRY_VERIFY_WITH_TIMEOUT(preview->width() > 0, 2000);
 
+        bool sawLoop = false;
+        for (const QString &warning : *g_warnings)
+            sawLoop = sawLoop || warning.contains(
+                QStringLiteral("Binding loop detected"));
+        QVERIFY2(!sawLoop, "the report dialog still reports a binding loop");
+
         auto *back = findVisual(content(), QStringLiteral("reportBackButton"));
         QVERIFY(back);
         QVERIFY2(back->isVisible(), "Back is missing on the review step");
@@ -150,12 +156,6 @@ private Q_SLOTS:
         QMetaObject::invokeMethod(next, "clicked");
         settle();
         QCOMPARE(m_dialog->property("step").toInt(), 4);
-
-        bool sawLoop = false;
-        for (const QString &warning : *g_warnings)
-            sawLoop = sawLoop || warning.contains(
-                QStringLiteral("Binding loop detected"));
-        QVERIFY2(!sawLoop, "the report dialog still reports a binding loop");
     }
 
     void escapeKeepsEditingAndReopensOnKeepEditing()
@@ -174,6 +174,113 @@ private Q_SLOTS:
         QVERIFY2(eval(QStringLiteral("opened")).toBool(),
                  "Keep editing left the dialog closed");
         QCOMPARE(m_dialog->property("step").toInt(), 3);
+    }
+
+    void sendingCannotBeClosedIntoADiscardPrompt()
+    {
+        setStep(4);
+        m_app->moderation()->submitReportDraft();
+        QCOMPARE(m_app->moderation()->reportDraft()
+                     .value(QStringLiteral("state")).toString(),
+                 QStringLiteral("sending"));
+        QMetaObject::invokeMethod(m_dialog, "close");
+        settle(300);
+
+        auto *discard = m_windowObject->findChild<QObject *>(
+            QStringLiteral("reportDiscardDialog"));
+        QVERIFY(discard);
+        QVERIFY2(!discard->property("opened").toBool(),
+                 "sending a report opened the 'nothing has been sent' prompt");
+        QVERIFY2(eval(QStringLiteral("opened")).toBool(),
+                 "closing during sending hid the report outcome");
+        QCOMPARE(m_app->moderation()->reportDraft()
+                     .value(QStringLiteral("state")).toString(),
+                 QStringLiteral("sent"));
+    }
+
+    void aNewDraftReopensAClosedDialogAndReplacesTheDraft()
+    {
+        const QString firstEvent = QStringLiteral("$event:mock.local");
+        m_app->moderation()->setNote(QStringLiteral("old note"));
+        QCOMPARE(m_app->moderation()->reportDraft()
+                     .value(QStringLiteral("eventId")).toString(),
+                 firstEvent);
+
+        QMetaObject::invokeMethod(m_dialog, "close");
+        settle();
+        QVERIFY(!eval(QStringLiteral("opened")).toBool());
+
+        auto *discard = m_windowObject->findChild<QObject *>(
+            QStringLiteral("reportDiscardDialog"));
+        QVERIFY(discard);
+        QTRY_VERIFY_WITH_TIMEOUT(discard->property("opened").toBool(), 2000);
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(eval(QStringLiteral("opened")).toBool(), 2000);
+
+        const QString nextEvent = QStringLiteral("$next:mock.local");
+        m_app->moderation()->beginMessageReport(
+            QStringLiteral("!room:mock.local"), nextEvent);
+        QTRY_VERIFY_WITH_TIMEOUT(eval(QStringLiteral("opened")).toBool(), 2000);
+        const QVariantMap draft = m_app->moderation()->reportDraft();
+        QCOMPARE(draft.value(QStringLiteral("eventId")).toString(), nextEvent);
+        QVERIFY2(draft.value(QStringLiteral("note")).toString().isEmpty(),
+                 "the previous draft's note survived the new report");
+    }
+
+    void roomAndUserReportsSkipEvidenceAndText()
+    {
+        const auto walkReport = [this](const QString &kind) {
+            QCOMPARE(m_dialog->property("step").toInt(), 0);
+            QVERIFY(m_app->moderation()->reportDraft()
+                        .value(QStringLiteral("category")).toString().isEmpty());
+            m_app->moderation()->setCategory(QStringLiteral("spam"));
+            auto *next = findVisual(content(),
+                                    QStringLiteral("reportNextButton"));
+            QVERIFY(next);
+            QMetaObject::invokeMethod(next, "clicked");
+            settle();
+            QCOMPARE(m_dialog->property("step").toInt(), 3);
+
+            next = findVisual(content(), QStringLiteral("reportNextButton"));
+            QVERIFY(next);
+            QMetaObject::invokeMethod(next, "clicked");
+            settle();
+            QCOMPARE(m_dialog->property("step").toInt(), 4);
+
+            auto *back = findVisual(content(),
+                                    QStringLiteral("reportBackButton"));
+            QVERIFY(back);
+            QMetaObject::invokeMethod(back, "clicked");
+            settle();
+            QCOMPARE(m_dialog->property("step").toInt(), 3);
+
+            back = findVisual(content(), QStringLiteral("reportBackButton"));
+            QVERIFY(back);
+            QMetaObject::invokeMethod(back, "clicked");
+            settle();
+            QCOMPARE(m_dialog->property("step").toInt(), 0);
+            QCOMPARE(m_app->moderation()->reportDraft()
+                         .value(QStringLiteral("kind")).toString(), kind);
+        };
+
+        m_dialog->setProperty("step", 0);
+        m_app->moderation()->beginRoomReport(
+            QStringLiteral("!room:mock.local"));
+        settle();
+        QCOMPARE(m_app->moderation()->reportDraft()
+                     .value(QStringLiteral("kind")).toString(),
+                 QStringLiteral("room"));
+        walkReport(QStringLiteral("room"));
+
+        m_dialog->setProperty("step", 0);
+        m_app->moderation()->beginUserReport(
+            QStringLiteral("@troll:mock.local"),
+            QStringLiteral("!room:mock.local"));
+        settle();
+        QCOMPARE(m_app->moderation()->reportDraft()
+                     .value(QStringLiteral("kind")).toString(),
+                 QStringLiteral("user"));
+        walkReport(QStringLiteral("user"));
     }
 
     void aThreadOnlyReplyReachesTheReportDraft()

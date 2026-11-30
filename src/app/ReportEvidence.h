@@ -2,6 +2,7 @@
 
 #include <QList>
 #include <QString>
+#include <QUrl>
 
 class TimelineModel;
 
@@ -17,6 +18,18 @@ struct ReportEvidenceItem {
 };
 
 namespace report {
+
+inline QString matrixToPermalink(const QString &roomId, const QString &eventId)
+{
+    if (roomId.isEmpty() || eventId.isEmpty())
+        return {};
+    const auto encode = [](const QString &id) {
+        return QString::fromLatin1(
+            QUrl::toPercentEncoding(id, QByteArrayLiteral("!$:@")));
+    };
+    return QStringLiteral("https://matrix.to/#/%1/%2")
+        .arg(encode(roomId), encode(eventId));
+}
 
 // Collects the reported message and up to ten loaded rows either side of it
 // from the first model that holds it. A report must still name its target when
