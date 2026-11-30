@@ -823,9 +823,10 @@ where
         Err(_) => None,
     };
     let http = token_http_client(store_path).map_err(FocusFailure::from)?;
+    let base = client.homeserver();
     let jwt = fetch_cs_livekit_jwt(
         &http,
-        &client.homeserver(),
+        &base,
         CsTokenPath::initial(stable),
         client.access_token().as_deref(),
         &body,
