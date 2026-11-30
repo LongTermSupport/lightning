@@ -447,6 +447,35 @@ private Q_SLOTS:
         QVERIFY(r.client.writesOf(1).isEmpty());
     }
 
+    void aFailedStaleVerificationStaysPendingAndCanBeRetried()
+    {
+        Rig r;
+        r.settleOn({ { "textScale", 130 } });
+        r.settings.setReducedMotion(true);
+        QTRY_VERIFY(r.client.reads.size() >= 2);
+        r.answerRead("present", blobOf({ { "textScale", 130 } }, kT0 - 5000), 1);
+        QCOMPARE(r.client.writesOf(0).size(), 1);
+
+        r.answerWrite(false, QStringLiteral("sync_disabled_after_write"));
+        QVERIFY(r.sync.property("recovering").toBool());
+        QCOMPARE(r.client.writesOf(2).size(), 1);
+
+        r.answerWrite(false, QStringLiteral("timeout"));
+        QVERIFY2(r.sync.property("recovering").toBool(),
+                 "a failed verification ended the stale cleanup");
+        QCOMPARE(r.sync.state(), QStringLiteral("recoveryError"));
+        QCOMPARE(removalOf(r.sync), QString());
+        QVERIFY(r.client.writesOf(1).isEmpty());
+
+        QVERIFY(QMetaObject::invokeMethod(&r.sync, "retry"));
+        QCOMPARE(r.client.writesOf(2).size(), 2);
+        QVERIFY(r.client.writesOf(1).isEmpty());
+        r.answerWrite();
+        QVERIFY(!r.sync.property("recovering").toBool());
+        QCOMPARE(removalOf(r.sync), QString());
+        QVERIFY(r.client.writesOf(1).isEmpty());
+    }
+
     void aStaleCleanupAfterReEnableNeverClearsTheNewUpload()
     {
         Rig r;

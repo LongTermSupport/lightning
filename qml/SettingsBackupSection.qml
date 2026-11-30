@@ -286,6 +286,40 @@ ColumnLayout {
                 }
             }
 
+            RowLayout {
+                objectName: "settingsSyncRecovery"
+                Layout.fillWidth: true
+                spacing: AppTheme.spacing8
+                visible: !!backup.sync && backup.sync.recovering
+                Label {
+                    objectName: "settingsSyncRecoveryStatus"
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    textFormat: Text.PlainText
+                    font.pixelSize: AppTheme.textMeta
+                    color: backup.sync && backup.sync.state === "recoveryError"
+                           ? AppTheme.stormDanger : AppTheme.stormTextMuted
+                    text: {
+                        if (!backup.sync) return ""
+                        return backup.sync.state === "recoveryError"
+                            ? qsTr("Could not confirm the leftover settings write was "
+                                   + "cleaned up (%1). Retrying shortly.")
+                              .arg(backup.sync.error)
+                            : qsTr("Cleaning up a settings write that landed after "
+                                   + "another device turned sync off…")
+                    }
+                }
+                AppButton {
+                    storm: true
+                    kind: "secondary"
+                    size: "sm"
+                    objectName: "settingsSyncRecoveryRetry"
+                    visible: !!backup.sync && backup.sync.state === "recoveryError"
+                    text: qsTr("Retry")
+                    onClicked: backup.sync.retry()
+                }
+            }
+
             Label {
                 objectName: "settingsSyncRemovalStatus"
                 Layout.fillWidth: true

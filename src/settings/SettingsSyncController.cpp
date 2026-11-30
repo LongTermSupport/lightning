@@ -232,6 +232,9 @@ QString SettingsSyncController::state() const
 {
     if (!supported())
         return QStringLiteral("unsupported");
+    if (m_recovery != Recovery::None)
+        return m_error.isEmpty() ? QStringLiteral("recovering")
+                                 : QStringLiteral("recoveryError");
     if (!m_error.isEmpty())
         return QStringLiteral("error");
     if (m_choiceNeeded)

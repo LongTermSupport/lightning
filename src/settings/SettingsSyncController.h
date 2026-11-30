@@ -58,6 +58,7 @@ public:
     Q_INVOKABLE void chooseAdoptServer();
     Q_INVOKABLE void chooseUploadMine();
     Q_INVOKABLE void removeFromServer();
+    Q_INVOKABLE void retry();
     Q_INVOKABLE void acknowledgeConflicts();
     Q_INVOKABLE bool restoreConflict(const QString &name);
 
@@ -84,7 +85,6 @@ private Q_SLOTS:
                 const QString &blobState, const QString &blobJson,
                 int switchState);
     void onWritten(quint64 opId, int kind, bool ok, const QString &category);
-    void retry();
 
 private:
     enum class Force { None, Adopt, Upload };
