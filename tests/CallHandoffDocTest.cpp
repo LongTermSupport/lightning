@@ -120,7 +120,11 @@ const QStringList kFaultEvents = {QStringLiteral("loss"),
                                   QStringLiteral("trust-change"),
                                   QStringLiteral("partition"),
                                   QStringLiteral("restart"),
-                                  QStringLiteral("user-leave")};
+                                  QStringLiteral("user-leave"),
+                                  QStringLiteral("quiescence"),
+                                  QStringLiteral("request-sent"),
+                                  QStringLiteral("publish-confirmed"),
+                                  QStringLiteral("user-move")};
 const QStringList kSourceStates = {QStringLiteral("Idle"),
                                    QStringLiteral("Quiescing"),
                                    QStringLiteral("Paused"),
@@ -328,6 +332,25 @@ QString transitionError(const Table &table, const QStringList &states,
                 return title + QStringLiteral(": no ") + event
                     + QStringLiteral(" handler in ") + state;
         }
+    }
+    QSet<QString> visited;
+    QStringList pending = {states.first()};
+    while (!pending.isEmpty()) {
+        const QString state = pending.takeFirst();
+        if (visited.contains(state))
+            continue;
+        visited.insert(state);
+        for (const Row &row : table.rows) {
+            const QString next = row.value(QStringLiteral("Next state"));
+            if (row.value(QStringLiteral("State")) == state
+                && states.contains(next) && !visited.contains(next)) {
+                pending.append(next);
+            }
+        }
+    }
+    for (const QString &state : states) {
+        if (!visited.contains(state))
+            return title + QStringLiteral(": unreachable state ") + state;
     }
     return {};
 }
