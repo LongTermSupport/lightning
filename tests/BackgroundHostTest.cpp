@@ -151,6 +151,8 @@ private Q_SLOTS:
     void aCompletedDecryptionCannotDisplaceAStillPendingSuppression();
     void aDismissedExpiredUtDcannotDisplaceAStillPendingSuppression();
     void aDismissedPlaceholderSurvivesProducerWindowEviction();
+    void aRoomReadDismissalSurvivesInFlightProducerEviction();
+    void producerExpiryRetiresSuppressionButInFlightRemains();
 
 private:
     std::unique_ptr<BackgroundSessionHost> makeHost(const QString &uid, const QString &label,
@@ -1431,6 +1433,91 @@ void BackgroundHostTest::aDismissedPlaceholderSurvivesProducerWindowEviction()
                                      QStringLiteral("late decryption")));
     host->drainOnce();
     QCOMPARE(m_inbox->count(), 0);
+}
+
+void BackgroundHostTest::aRoomReadDismissalSurvivesInFlightProducerEviction()
+{
+    m_settings->setActiveAccountUserId(kBob);
+    m_activity->setActiveUserId(kBob);
+    auto host = makeHost(kAlice, QStringLiteral("Alice"));
+    m_activity->setLiveState(kAlice, AccountActivityModel::Running);
+    const QString room = QStringLiteral("!inflight-read:example.org");
+    const QString otherRoom = QStringLiteral("!inflight-read-newer:example.org");
+    m_fake->setCounts(handleOf(*host),
+                      QJsonArray{QJsonArray{room, 1, 0, kHasUnread | kEncryptionKnown}},
+                      0, true);
+    host->drainOnce();
+    m_fake->pushEvent(handleOf(*host),
+                      undecryptableEvent(room, QStringLiteral("$x")));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$x"));
+
+    for (int i = 0; i < 2048; ++i) {
+        const QString id = QStringLiteral("$newer%1").arg(i);
+        m_fake->pushEvent(handleOf(*host), undecryptableEvent(otherRoom, id));
+        m_fake->pushEvent(handleOf(*host),
+                          QJsonObject{{QStringLiteral("type"), QStringLiteral("event_redacted")},
+                                      {QStringLiteral("room_id"), otherRoom},
+                                      {QStringLiteral("redacts"), id}});
+        host->drainOnce();
+        QCOMPARE(m_inbox->count(), 1);
+    }
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$x"));
+
+    m_fake->setCounts(handleOf(*host),
+                      QJsonArray{QJsonArray{room, 0, 0, kEncryptionKnown}});
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 0);
+
+    m_fake->pushEvent(handleOf(*host),
+                      decryptedEvent(room, QStringLiteral("$x"),
+                                     QStringLiteral("late decryption")));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 0);
+}
+
+void BackgroundHostTest::producerExpiryRetiresSuppressionButInFlightRemains()
+{
+    m_settings->setActiveAccountUserId(kBob);
+    m_activity->setActiveUserId(kBob);
+    auto host = makeHost(kAlice, QStringLiteral("Alice"));
+    m_activity->setLiveState(kAlice, AccountActivityModel::Running);
+    const QString room = QStringLiteral("!lifecycle-inbox:example.org");
+
+    for (const QString &id : { QStringLiteral("$a"), QStringLiteral("$b") }) {
+        m_fake->pushEvent(handleOf(*host), undecryptableEvent(room, id));
+        host->drainOnce();
+        m_fake->pushEvent(handleOf(*host),
+                          QJsonObject{{QStringLiteral("type"), QStringLiteral("event_redacted")},
+                                      {QStringLiteral("room_id"), room},
+                                      {QStringLiteral("redacts"), id}});
+        host->drainOnce();
+    }
+    QCOMPARE(m_inbox->count(), 0);
+
+    // $a is culled from the host mirror (not definitive); $b is definitely
+    // expired by the producer (the signal a bridge change will carry).
+    for (int i = 0; i < 3; ++i)
+        m_inbox->pendingDecryptionWindowEvicted(kAlice, QStringLiteral("$a"));
+    for (int i = 0; i < 3; ++i)
+        m_inbox->pendingDecryptionRetired(kAlice, QStringLiteral("$b"));
+
+    m_fake->pushEvent(handleOf(*host),
+                      decryptedEvent(room, QStringLiteral("$a"),
+                                     QStringLiteral("late a")));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 0);
+
+    m_fake->pushEvent(handleOf(*host),
+                      decryptedEvent(room, QStringLiteral("$b"),
+                                     QStringLiteral("late b")));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$b"));
 }
 
 QTEST_MAIN(BackgroundHostTest)

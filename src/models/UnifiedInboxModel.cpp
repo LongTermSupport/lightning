@@ -211,7 +211,9 @@ bool UnifiedInboxModel::wasEvicted(const QString &uid, const QString &eventId) c
 
 void UnifiedInboxModel::rememberSuppressed(const QString &uid, const QString &eventId)
 {
-    if (uid.isEmpty() || eventId.isEmpty() || !wasProducerPending(uid, eventId))
+    // A shown placeholder is retained even if the host mirror has culled its
+    // id: the producer may already have taken it and be awaiting its decryption.
+    if (uid.isEmpty() || eventId.isEmpty())
         return;
     m_suppress[uid].insert(eventId);
 }
@@ -303,7 +305,7 @@ void UnifiedInboxModel::dropRoomPlaceholder(const QString &uid, const QString &r
 void UnifiedInboxModel::dropEvent(const QString &uid, const QString &eventId,
                                   bool invalidateEvenIfAbsent, bool pendingDecryption)
 {
-    if (pendingDecryption)
+    if (pendingDecryption && wasProducerPending(uid, eventId))
         rememberSuppressed(uid, eventId);
     else if (invalidateEvenIfAbsent)
         rememberInvalidated(uid, eventId);
