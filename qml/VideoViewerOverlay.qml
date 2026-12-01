@@ -106,13 +106,13 @@ Popup {
 
     onClosed: {
         saveNotice.text = ""
+        if (player && cardOutput)
+            player.videoOutput = cardOutput
+        player = null
         if (sharedPlayer) {
             sharedPlayer.detachVideoSink(expandedOutput)
             sharedPlayer = null
         }
-        if (player && cardOutput)
-            player.videoOutput = cardOutput
-        player = null
         cardOutput = null
         cardAudio = null
     }
