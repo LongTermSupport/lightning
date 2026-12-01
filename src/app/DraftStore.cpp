@@ -279,6 +279,8 @@ void DraftStore::saveInternal(const QString &draftKey,
         if (m_settings)
             m_settings->setRoomDraft(draftKey, {});
     }
+    qDebug() << "draft stored" << draftKey << persist << m_memory.contains(draftKey)
+             << (m_settings ? m_settings->roomDraft(draftKey) : QVariantMap{});
     saveHistory(draftKey, realRoomId, history);
     Q_EMIT changed();
 }
@@ -290,6 +292,7 @@ QVariantMap DraftStore::load(const QString &draftKey)
     const auto it = m_memory.constFind(draftKey);
     if (it != m_memory.constEnd())
         return it.value();
+    qDebug() << "draft load miss" << draftKey << m_memory.keys();
     if (!m_settings)
         return {};
     QVariantMap stored = m_settings->roomDraft(draftKey);
