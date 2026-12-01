@@ -5359,11 +5359,12 @@ if(BUILD_TESTING)
     target_compile_definitions(legacy-call-live-harness-test PRIVATE
         LIGHTNING_LIVE_HARNESS_TEST)
     target_link_libraries(legacy-call-live-harness-test PRIVATE Qt6::Core)
-    foreach(_case IN ITEMS missing-env env-nonregular store-alias
-                          store-parent-alias store-nonempty readiness-timeout
-                          malformed-output failed-call stuck-peer unclean-exit
-                          local-end exit-budget unrelated-call
-                          outbound-identity wrong-participant success)
+    foreach(_case IN ITEMS missing-env env-nonregular env-oversize env-replaced
+                          store-alias store-parent-alias store-nonempty
+                          store-overlap readiness-timeout malformed-output
+                          failed-call stuck-peer unclean-exit local-end
+                          exit-budget unrelated-call outbound-identity
+                          wrong-participant success)
         add_test(NAME legacy-call-live-harness-${_case}
             COMMAND legacy-call-live-harness-test --case ${_case})
         set_tests_properties(legacy-call-live-harness-${_case} PROPERTIES

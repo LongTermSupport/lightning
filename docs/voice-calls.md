@@ -356,8 +356,10 @@ Credentials and configuration are read from `LIGHTNING_LIVE_*` in the
 environment or, when `LIGHTNING_LIVE_ENV_FILE` names one, from a
 `KEY=VALUE` text file (`#` comments allowed) that must be a private regular
 file: not group- or world-readable, not a FIFO or other special file, and at
-most 64 KiB. A non-regular or oversized file is refused before it is opened
-(so a FIFO cannot block the driver) with fixed error text. Both accounts are
+most 64 KiB. The driver opens it non-blocking and close-on-exec, validates
+that open descriptor, and reads at most one byte past the limit; replacing
+the pathname after the open cannot redirect the parse. A non-regular or
+oversized file is refused with fixed error text. Both accounts are
 needed:
 `LIGHTNING_LIVE_HOMESERVER`, `LIGHTNING_LIVE_ROOM`,
 `LIGHTNING_LIVE_USER`, `LIGHTNING_LIVE_PASSWORD`, `LIGHTNING_LIVE_STORE`,
@@ -366,7 +368,13 @@ stores must be distinct after symlinks and `..` are resolved (including an
 absent leaf below a symlinked parent), must not be nested, and must be fresh:
 absent, or an existing empty directory. A path
 that holds another account's data, a non-empty directory or an alias of the
-other store is refused with the skip exit and is never deleted.
+other store is refused with the skip exit and is never deleted. Each run
+takes an exclusive advisory lock on a sidecar file next to each resolved
+store (`<resolved path>.lightning-live.lock`) before either peer starts and
+holds it until both have exited; a concurrent invocation fails with exit 1
+instead of sharing the store. The lock file is left in place, so the parent
+directory of a store must exist and be writable, and peers receive only the
+resolved paths acquired for the run.
 `LIGHTNING_LIVE_USER_B` is the caller's invite target, so both user values
 must be full `@user:server` Matrix IDs in a room both accounts have joined.
 The driver captures the caller's room and call ID and requires the answerer's

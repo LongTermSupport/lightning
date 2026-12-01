@@ -50,9 +50,14 @@ inline QString remoteParticipant(bool outbound, const QString &inviteSender,
 #include <QString>
 #include <QStringList>
 #include <QTemporaryDir>
+#include <QThread>
 
 #if defined(Q_OS_UNIX)
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 #include <algorithm>
@@ -298,15 +303,90 @@ QProcessEnvironment childEnvironment(const ScenarioConfig &config, bool second)
     return env;
 }
 
+void parseEnvBytes(const QByteArray &data, QHash<QString, QString> *values)
+{
+    for (const QByteArray &raw : data.split('\n')) {
+        const QString line = QString::fromUtf8(raw).trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
+            continue;
+        const int eq = line.indexOf(QLatin1Char('='));
+        if (eq <= 0)
+            continue;
+        const QString key = line.left(eq).trimmed();
+        if (key.startsWith(QLatin1String("LIGHTNING_LIVE_")))
+            values->insert(key, line.mid(eq + 1).trimmed());
+    }
+}
+
+#if defined(Q_OS_UNIX)
+// Checks the descriptor, not the pathname: a replacement between open and
+// validation must not redirect what is read. At most the limit plus one byte.
+bool readEnvDescriptor(int fd, QByteArray *data, QString *error)
+{
+    struct stat st{};
+    if (::fstat(fd, &st) != 0) {
+        *error = QStringLiteral("env file is not readable");
+        return false;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        *error = QStringLiteral("env file is not a regular file");
+        return false;
+    }
+    const mode_t risky = S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH;
+    if ((st.st_mode & risky) != 0) {
+        *error = QStringLiteral("env file is group/world accessible");
+        return false;
+    }
+    if (st.st_size < 0 || st.st_size > kMaxEnvFileBytes) {
+        *error = QStringLiteral("env file is too large");
+        return false;
+    }
+    data->clear();
+    while (data->size() <= kMaxEnvFileBytes) {
+        char buffer[4096];
+        const qint64 room = kMaxEnvFileBytes + 1 - data->size();
+        const ssize_t got = ::read(
+            fd, buffer,
+            std::size_t(std::min<qint64>(room, qint64(sizeof buffer))));
+        if (got < 0) {
+            if (errno == EINTR)
+                continue;
+            *error = QStringLiteral("env file is not readable");
+            return false;
+        }
+        if (got == 0)
+            return true;
+        data->append(buffer, int(got));
+    }
+    *error = QStringLiteral("env file is too large");
+    return false;
+}
+#endif
+
 bool readEnvFile(const QString &path, QHash<QString, QString> *values,
                  QString *error)
 {
+    QByteArray data;
+#if defined(Q_OS_UNIX)
+    const QByteArray encoded = QFile::encodeName(path);
+    // O_NONBLOCK keeps a FIFO from blocking before the descriptor is checked;
+    // O_CLOEXEC keeps the credentials out of the helper processes.
+    const int fd =
+        ::open(encoded.constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        *error = QStringLiteral("env file is not readable");
+        return false;
+    }
+    const bool ok = readEnvDescriptor(fd, &data, error);
+    ::close(fd);
+    if (!ok)
+        return false;
+#else
     const QFileInfo info(path);
     if (!info.exists() || !info.isReadable()) {
         *error = QStringLiteral("env file is not readable");
         return false;
     }
-    // Opening a FIFO blocks until a writer appears; ordinary files do not.
     if (!info.isFile()) {
         *error = QStringLiteral("env file is not a regular file");
         return false;
@@ -326,24 +406,13 @@ bool readEnvFile(const QString &path, QHash<QString, QString> *values,
         *error = QStringLiteral("env file is not readable");
         return false;
     }
-    qint64 total = 0;
-    while (!file.atEnd()) {
-        const QByteArray raw = file.readLine();
-        total += raw.size();
-        if (total > kMaxEnvFileBytes) {
-            *error = QStringLiteral("env file is too large");
-            return false;
-        }
-        const QString line = QString::fromUtf8(raw).trimmed();
-        if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
-            continue;
-        const int eq = line.indexOf(QLatin1Char('='));
-        if (eq <= 0)
-            continue;
-        const QString key = line.left(eq).trimmed();
-        if (key.startsWith(QLatin1String("LIGHTNING_LIVE_")))
-            values->insert(key, line.mid(eq + 1).trimmed());
+    data = file.read(kMaxEnvFileBytes + 1);
+    if (data.size() > kMaxEnvFileBytes) {
+        *error = QStringLiteral("env file is too large");
+        return false;
     }
+#endif
+    parseEnvBytes(data, values);
     return true;
 }
 
@@ -377,8 +446,59 @@ QString resolvedStorePath(const QString &path)
     return QDir::cleanPath(base);
 }
 
+#if defined(Q_OS_UNIX)
+// Advisory lock held for the whole run; the descriptor is close-on-exec so a
+// peer cannot keep the store locked after the driver exits.
+class StoreLock
+{
+public:
+    StoreLock() = default;
+    ~StoreLock() { release(); }
+    StoreLock(const StoreLock &) = delete;
+    StoreLock &operator=(const StoreLock &) = delete;
+
+    bool acquire(const QString &resolved, QString *error)
+    {
+        const QString path = resolved + QStringLiteral(".lightning-live.lock");
+        const int fd = ::open(QFile::encodeName(path).constData(),
+                              O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (fd < 0) {
+            *error = QStringLiteral("cannot lock a configured store");
+            return false;
+        }
+        if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+            ::close(fd);
+            *error = QStringLiteral(
+                "a configured store is in use by another live run");
+            return false;
+        }
+        m_fd = fd;
+        return true;
+    }
+
+private:
+    void release()
+    {
+        if (m_fd < 0)
+            return;
+        ::flock(m_fd, LOCK_UN);
+        ::close(m_fd);
+        m_fd = -1;
+    }
+
+    int m_fd = -1;
+};
+#else
+// The finite live harness only supports Unix; other builds keep compiling.
+class StoreLock
+{
+public:
+    bool acquire(const QString &, QString *) { return true; }
+};
+#endif
+
 // A peer must not see another account's state or share a store with its peer.
-bool validateStores(const ScenarioConfig &config, QString *error)
+bool validateStoreLayout(const ScenarioConfig &config, QString *error)
 {
     if (config.storeA.isEmpty() || config.storeB.isEmpty()) {
         *error = QStringLiteral("missing LIGHTNING_LIVE_STORE");
@@ -397,6 +517,11 @@ bool validateStores(const ScenarioConfig &config, QString *error)
         *error = QStringLiteral("the two stores must not be nested");
         return false;
     }
+    return true;
+}
+
+bool validateStoresFresh(const ScenarioConfig &config, QString *error)
+{
     const QString stores[] = {config.storeA, config.storeB};
     for (const QString &path : stores) {
         const QFileInfo info(path);
@@ -417,6 +542,12 @@ bool validateStores(const ScenarioConfig &config, QString *error)
         }
     }
     return true;
+}
+
+bool validateStores(const ScenarioConfig &config, QString *error)
+{
+    return validateStoreLayout(config, error)
+        && validateStoresFresh(config, error);
 }
 
 // A value of 0 means the config was loaded; kHarnessSkip means a prerequisite
@@ -498,6 +629,9 @@ ScenarioOutcome runScenario(const ScenarioConfig &config)
     QElapsedTimer elapsed;
     elapsed.start();
     QDeadlineTimer deadline(config.totalMs);
+    // Locks outlive the peers: destroy the children before releasing them.
+    StoreLock lockA;
+    StoreLock lockB;
     Child a(QStringLiteral("A"));
     Child b(QStringLiteral("B"));
 
@@ -533,12 +667,23 @@ ScenarioOutcome runScenario(const ScenarioConfig &config)
         return int(std::clamp<qint64>(deadline.remainingTime(), 0,
                                       config.totalMs));
     };
-    if (!validateStores(config, &error))
+    if (!validateStoreLayout(config, &error))
         return skip(error);
-    if (!a.start(config.programA, config.argsA, childEnvironment(config, false),
+    ScenarioConfig run = config;
+    run.storeA = resolvedStorePath(config.storeA);
+    run.storeB = resolvedStorePath(config.storeB);
+    if (!lockA.acquire(run.storeA, &error))
+        return fail(error);
+    if (!lockB.acquire(run.storeB, &error))
+        return fail(error);
+    // Re-check freshness under the locks so a peer never restores from a
+    // store another invocation validated in the same window.
+    if (!validateStoresFresh(run, &error))
+        return skip(error);
+    if (!a.start(run.programA, run.argsA, childEnvironment(run, false),
                  remainingMs(), &error))
         return fail(error);
-    if (!b.start(config.programB, config.argsB, childEnvironment(config, true),
+    if (!b.start(run.programB, run.argsB, childEnvironment(run, true),
                  remainingMs(), &error))
         return fail(error);
 
@@ -980,6 +1125,41 @@ bool expect(const QString &name, const ScenarioOutcome &outcome,
         }
         return true;
     }
+    if (name == QLatin1String("env-oversize")) {
+        if (outcome.code != kHarnessSkip) {
+            *why = QStringLiteral("expected skip");
+            return false;
+        }
+        if (!outcome.error.contains(QStringLiteral("too large"))) {
+            *why = QStringLiteral("expected the oversized-file refusal");
+            return false;
+        }
+        return true;
+    }
+    if (name == QLatin1String("env-replaced")) {
+        if (outcome.code != 0) {
+            *why = QStringLiteral("expected the opened object to be used: ")
+                + outcome.error;
+            return false;
+        }
+        return true;
+    }
+    if (name == QLatin1String("store-overlap")) {
+        if (outcome.code != 1) {
+            *why = QStringLiteral("the overlapping invocation was not "
+                                  "refused");
+            return false;
+        }
+        if (!outcome.error.contains(QStringLiteral("in use"))) {
+            *why = QStringLiteral("expected the store lock refusal");
+            return false;
+        }
+        if (!bounded) {
+            *why = QStringLiteral("run was not bounded");
+            return false;
+        }
+        return true;
+    }
     if (name == QLatin1String("success")) {
         if (outcome.code != 0) {
             *why = QStringLiteral("expected a completed call: ") + outcome.error;
@@ -1086,6 +1266,61 @@ bool expect(const QString &name, const ScenarioOutcome &outcome,
     return true;
 }
 
+// Holds the stores in a separate invocation, then requires a second one to be
+// refused before it starts a helper.
+ScenarioOutcome runOverlapScenario(const QString &root, QString *preserved,
+                                   QString *launchMarker)
+{
+    ScenarioOutcome outcome;
+    const QString holderDir = root + QStringLiteral("/holder");
+    const QString secondDir = root + QStringLiteral("/second");
+    QDir().mkpath(holderDir);
+    QDir().mkpath(secondDir);
+    ScenarioConfig holderConfig = fakeConfig(holderDir, QStringLiteral("ready"));
+    holderConfig.holdMs = 4000;
+    holderConfig.totalMs = 15000;
+    QProcess holder;
+    holder.start(QCoreApplication::applicationFilePath(),
+                 {QStringLiteral("--hold-stores"), holderDir});
+    const QString marker = holderDir + QStringLiteral("/launched");
+    QElapsedTimer wait;
+    wait.start();
+    while (!QFileInfo::exists(marker) && wait.elapsed() < 3000
+           && holder.state() != QProcess::NotRunning) {
+        QThread::msleep(20);
+    }
+    const bool started = QFileInfo::exists(marker);
+    if (!started) {
+        outcome.code = 1;
+        outcome.error = QStringLiteral("the lock holder did not start");
+    } else {
+        const QString keepPath = holderConfig.storeA + QStringLiteral("/keep");
+        QFile keep(keepPath);
+        if (keep.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            keep.write("keep");
+        keep.close();
+        ScenarioConfig second = fakeConfig(secondDir, QStringLiteral("ready"));
+        second.storeA = holderConfig.storeA;
+        second.storeB = holderConfig.storeB;
+        second.holdMs = 100;
+        second.totalMs = 3000;
+        outcome = runScenario(second);
+        *preserved = keepPath;
+        *launchMarker = secondDir + QStringLiteral("/launched");
+    }
+    if (!holder.waitForFinished(12000)) {
+        holder.kill();
+        holder.waitForFinished(2000);
+    }
+    if (started
+        && (holder.exitStatus() != QProcess::NormalExit
+            || holder.exitCode() != 0)) {
+        outcome.code = 1;
+        outcome.error = QStringLiteral("the lock holder did not finish cleanly");
+    }
+    return outcome;
+}
+
 int runSelfTest(const QString &requested)
 {
     const QStringList names = {
@@ -1095,8 +1330,10 @@ int runSelfTest(const QString &requested)
         QStringLiteral("failed-call"),       QStringLiteral("stuck-peer"),
         QStringLiteral("unclean-exit"),      QStringLiteral("local-end"),
         QStringLiteral("exit-budget"),       QStringLiteral("env-nonregular"),
-        QStringLiteral("unrelated-call"),    QStringLiteral("outbound-identity"),
-        QStringLiteral("wrong-participant"), QStringLiteral("success"),
+        QStringLiteral("env-oversize"),      QStringLiteral("env-replaced"),
+        QStringLiteral("store-overlap"),     QStringLiteral("unrelated-call"),
+        QStringLiteral("outbound-identity"), QStringLiteral("wrong-participant"),
+        QStringLiteral("success"),
     };
     if (!requested.isEmpty() && !names.contains(requested)) {
         std::fprintf(stderr, "unknown case\n");
@@ -1138,6 +1375,82 @@ int runSelfTest(const QString &requested)
             outcome.code = rc;
             outcome.error = reason;
             outcome.elapsedMs = timer.elapsed();
+        } else if (name == QLatin1String("env-oversize")) {
+            const QString path = directory.path() + QStringLiteral("/env");
+            QFile file(path);
+            bool written = file.open(QIODevice::WriteOnly | QIODevice::Truncate);
+            if (written) {
+                file.setPermissions(QFileDevice::ReadOwner
+                                    | QFileDevice::WriteOwner);
+                written = file.write(QByteArray(int(kMaxEnvFileBytes + 1), 'x'))
+                    > 0;
+                file.close();
+            }
+            QProcessEnvironment env;
+            env.insert(QStringLiteral("LIGHTNING_LIVE_ENV_FILE"), path);
+            ScenarioConfig unused;
+            QString reason;
+            const int rc = written
+                ? loadScenarioConfig(QStringList(), env, &unused, &reason)
+                : 1;
+            outcome.code = rc;
+            outcome.error = written ? reason
+                                    : QStringLiteral("cannot write env file");
+            outcome.elapsedMs = timer.elapsed();
+        } else if (name == QLatin1String("env-replaced")) {
+#if defined(Q_OS_UNIX)
+            const QString path = directory.path() + QStringLiteral("/env");
+            QFile file(path);
+            bool written = file.open(QIODevice::WriteOnly | QIODevice::Truncate);
+            if (written) {
+                file.setPermissions(QFileDevice::ReadOwner
+                                    | QFileDevice::WriteOwner);
+                file.write("LIGHTNING_LIVE_ROOM=!room:test\n");
+                file.close();
+            }
+            const int fd =
+                written ? ::open(QFile::encodeName(path).constData(), O_RDONLY)
+                        : -1;
+            // The replacement would be refused if the pathname were reopened.
+            const QString replacement =
+                directory.path() + QStringLiteral("/other");
+            QFile other(replacement);
+            if (other.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                other.setPermissions(QFileDevice::ReadOwner
+                                     | QFileDevice::WriteOwner
+                                     | QFileDevice::ReadGroup);
+                other.write("LIGHTNING_LIVE_ROOM=!mallory:test\n");
+                other.close();
+            }
+            QFile::remove(path);
+            QFile::rename(replacement, path);
+            QByteArray data;
+            QString reason;
+            const bool valid = fd >= 0 && readEnvDescriptor(fd, &data, &reason);
+            QHash<QString, QString> values;
+            parseEnvBytes(data, &values);
+            if (fd >= 0)
+                ::close(fd);
+            if (!written || fd < 0) {
+                outcome.code = 1;
+                outcome.error = QStringLiteral("cannot create the env file");
+            } else if (!valid) {
+                outcome.code = 1;
+                outcome.error = QStringLiteral("the opened descriptor was "
+                                               "rejected after replacement: ")
+                    + reason;
+            } else if (values.value(QStringLiteral("LIGHTNING_LIVE_ROOM"))
+                       != QLatin1String("!room:test")) {
+                outcome.code = 1;
+                outcome.error = QStringLiteral("the replaced pathname was read "
+                                               "instead of the opened object");
+            } else {
+                outcome.code = 0;
+            }
+#else
+            outcome.code = 0;
+#endif
+            outcome.elapsedMs = timer.elapsed();
         } else {
             if (!directory.isValid()) {
                 std::fprintf(stderr, "FAIL %s: no temporary directory\n",
@@ -1178,7 +1491,11 @@ int runSelfTest(const QString &requested)
                 if (keep.open(QIODevice::WriteOnly | QIODevice::Truncate))
                     keep.write("keep");
             }
-            outcome = runScenario(config);
+            if (name == QLatin1String("store-overlap"))
+                outcome = runOverlapScenario(directory.path(), &preserved,
+                                             &launchMarker);
+            else
+                outcome = runScenario(config);
             if (name == QLatin1String("outbound-identity")) {
                 const QString outbound = live_peer::remoteParticipant(
                     true, QString(), config.userB);
@@ -1239,6 +1556,14 @@ int main(int argc, char **argv)
             roleIndex > 0 && roleIndex + 1 < args.size() ? args.at(roleIndex + 1)
                                                          : QString();
         return runFakeChild(args.at(childIndex + 1), directory, role);
+    }
+    const int holdIndex = args.indexOf(QStringLiteral("--hold-stores"));
+    if (holdIndex > 0 && holdIndex + 1 < args.size()) {
+        ScenarioConfig config =
+            fakeConfig(args.at(holdIndex + 1), QStringLiteral("ready"));
+        config.holdMs = 4000;
+        config.totalMs = 15000;
+        return runScenario(config).code;
     }
     const int caseIndex = args.indexOf(QStringLiteral("--case"));
     if (caseIndex > 0 && caseIndex + 1 < args.size())
