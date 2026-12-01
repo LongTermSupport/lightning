@@ -543,13 +543,16 @@ private slots:
             QStringLiteral("password")));
         matrix::app_data::AccountIdentity identity;
         QVERIFY(matrix::app_data::resolveAccountIdentity(server, uid, &identity));
-        QVERIFY(QDir().mkpath(QFileInfo(identity.accountRoot).absolutePath()));
+        const QString residuePath = identity.accountRoot
+            + QStringLiteral("/residue");
+        QVERIFY(QDir().mkpath(identity.accountRoot));
         {
-            QFile residue(identity.accountRoot);
+            QFile residue(residuePath);
             QVERIFY(residue.open(QIODevice::WriteOnly));
             residue.write("outside the rust store");
             residue.close();
         }
+        controller.setAccountRootCleanupFailureForTest(true);
 
         auto *lock = controller.appLock();
         lock->setScryptLogNForTest(10);
@@ -564,14 +567,14 @@ private slots:
         QVERIFY(lock->locked());
         QVERIFY(lock->enabled());
         QVERIFY(!controller.settings()->hasSavedAccount(uid));
-        QVERIFY2(QFileInfo::exists(identity.accountRoot),
+        QVERIFY2(QFileInfo::exists(residuePath),
                  "the test needs the account-root residue to survive");
 
-        QFile::remove(identity.accountRoot);
+        controller.setAccountRootCleanupFailureForTest(false);
         lock->resetForForgottenPasscode(QStringLiteral("SIGN OUT"));
         QTRY_VERIFY_WITH_TIMEOUT(!lock->locked(), 5000);
         QVERIFY(!lock->enabled());
-        QVERIFY(!QFileInfo::exists(identity.accountRoot));
+        QVERIFY(!QFileInfo::exists(residuePath));
     }
 
     void aConfirmedCleanupPersistedBeforeAcknowledgementFinishesAfterRestart()

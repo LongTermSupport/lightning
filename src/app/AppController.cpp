@@ -8204,14 +8204,18 @@ bool AppController::removeAccountLocalStateFiles(
         roots.append(canonical);
     int rootsDeleted = 0;
     int rootsFailed = 0;
-    for (const QString &root : roots) {
-        QDir accountDir(root);
-        if (!accountDir.exists())
-            continue;
-        if (accountDir.removeRecursively())
-            ++rootsDeleted;
-        else
-            ++rootsFailed;
+    if (!m_accountRootCleanupFailureForTest) {
+        for (const QString &root : roots) {
+            QDir accountDir(root);
+            if (!accountDir.exists())
+                continue;
+            if (accountDir.removeRecursively())
+                ++rootsDeleted;
+            else
+                ++rootsFailed;
+        }
+    } else {
+        rootsFailed = roots.size();
     }
     // Absent, deleted and failed are distinct outcomes; a failure leaves the
     // account's data on disk after the user asked for it to be gone.

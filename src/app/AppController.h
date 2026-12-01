@@ -886,6 +886,8 @@ public:
     Q_INVOKABLE void dismissStatusError();
     static int statusErrorExpiryMs(int length);
     void setStatusErrorExpiryMsForTest(int ms);
+    void setAccountRootCleanupFailureForTest(bool fail)
+    { m_accountRootCleanupFailureForTest = fail; }
 
     Q_INVOKABLE bool trimHistoryAndJumpToLive();
     static bool historyTrimAllowed(bool rustBackend, bool roomOpen,
@@ -1247,6 +1249,7 @@ private:
     matrix::app_data::AccountIdentity m_pendingRemovalIdentity;
     bool m_pendingRemovalResolved = false;
     bool m_pendingRemovalAwaitBackendCleanup = false;
+    bool m_accountRootCleanupFailureForTest = false;
     quint64 m_displayNameOp = 0;
     quint64 m_avatarOp = 0;
     quint64 m_avatarOpCounter = 0;
