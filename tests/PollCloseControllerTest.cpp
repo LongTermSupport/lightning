@@ -692,9 +692,6 @@ private Q_SLOTS:
         firstEcho.status = TimelineEvent::Sending;
         firstEcho.transactionId = QStringLiteral("txn-one");
         m_client->appendEventPreservingIdForTest(kRoom, firstEcho);
-        QCOMPARE(m_close->pendingCount(), 2);
-        m_close->bindPending(firstToken, QStringLiteral("txn-one"));
-        m_close->bindPending(secondToken, QStringLiteral("txn-two"));
         TimelineEvent first = pollEvent();
         first.eventId = QStringLiteral("$first:test.local");
         first.transactionId = QStringLiteral("txn-one");
@@ -703,6 +700,11 @@ private Q_SLOTS:
         second.eventId = QStringLiteral("$second:test.local");
         second.transactionId = QStringLiteral("txn-two");
         m_client->appendEventForTest(kRoom, second);
+        QVERIFY2(m_close->entries().isEmpty(),
+                 "an unbound same-question echo was claimed");
+        QCOMPARE(m_close->pendingCount(), 2);
+        m_close->bindPending(firstToken, QStringLiteral("txn-one"));
+        m_close->bindPending(secondToken, QStringLiteral("txn-two"));
         QCOMPARE(m_close->closeAt(kRoom, first.eventId), m_now + 1000);
         QCOMPARE(m_close->closeAt(kRoom, second.eventId), m_now + 2000);
         QCOMPARE(m_close->pendingCount(), 0);
