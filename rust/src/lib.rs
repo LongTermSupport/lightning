@@ -20588,6 +20588,83 @@ mod media_family_outcome_tests {
     }
 
     #[test]
+    fn a_media_family_panic_is_one_generic_exception_envelope() {
+        let (handle, dir) = bridge("ffi-media-family-panic");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let cases = [
+            ("url_preview", opoutcome::Family::Rooms, false),
+            ("gif_get", opoutcome::Family::Gifs, false),
+            ("gif_download", opoutcome::Family::Gifs, false),
+            ("link_media_fetch", opoutcome::Family::LinkMedia, true),
+            ("media_fetch", opoutcome::Family::Media, true),
+        ];
+        for (index, (label, family, abortable)) in cases.into_iter().enumerate() {
+            let op_id = 10_100 + index as u64;
+            let spawned = if abortable {
+                bridge.spawn_correlated_media_fetch(label, family, op_id, async {
+                    panic!("media family panic payload");
+                })
+            } else {
+                bridge.spawn_correlated_action(label, family, op_id, async {
+                    panic!("media family panic payload");
+                })
+            };
+            assert!(spawned, "{label} was not admitted");
+            let (command, found) = unsafe {
+                wait_any(handle, label, |value| {
+                    value["type"] == "op_outcome" && value["op_id"] == op_id
+                })
+            };
+            assert!(command, "{label} did not use the reserved terminal lane");
+            assert_eq!(found["family"], family.label());
+            assert_eq!(found["outcome"], "panicked");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert!(!found.to_string().contains("panic payload"),
+                    "the raw panic payload reached the terminal");
+            wait_settled(bridge, op_id, lifecycle);
+        }
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn a_failed_media_family_spawn_is_one_generic_exception_envelope() {
+        let (handle, dir) = bridge("ffi-media-family-spawn-failure");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _tasks = bridge.room_action_tasks.lock().expect("tasks");
+            panic!("poison test task pool");
+        }));
+        let cases = [
+            ("url_preview", opoutcome::Family::Rooms, false),
+            ("gif_get", opoutcome::Family::Gifs, false),
+            ("gif_download", opoutcome::Family::Gifs, false),
+            ("link_media_fetch", opoutcome::Family::LinkMedia, true),
+            ("media_fetch", opoutcome::Family::Media, true),
+        ];
+        for (index, (label, family, abortable)) in cases.into_iter().enumerate() {
+            let op_id = 10_200 + index as u64;
+            let accepted = if abortable {
+                bridge.spawn_correlated_media_fetch(label, family, op_id, async {})
+            } else {
+                bridge.spawn_correlated_action(label, family, op_id, async {})
+            };
+            assert!(accepted, "{label} was not admitted");
+            let terminals = unsafe { drain(handle, true) };
+            assert_eq!(terminals.len(), 1, "{label} terminals: {terminals:?}");
+            assert_eq!(terminals[0]["op_id"], op_id);
+            assert_eq!(terminals[0]["family"], family.label());
+            assert_eq!(terminals[0]["outcome"], "panicked");
+            assert_eq!(terminals[0]["lifecycle"].as_u64(), Some(lifecycle));
+            assert!(unsafe { drain(handle, false) }.is_empty());
+            wait_settled(bridge, op_id, lifecycle);
+        }
+        assert!(bridge.media_fetch_keys.lock().expect("media keys").is_empty());
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
     fn a_stale_lifecycle_result_is_dropped_and_releases_its_slot() {
         let (handle, dir) = bridge("ffi-media-stale");
         let bridge = state(handle);

@@ -258,6 +258,29 @@ Settled OperationLedger::settle(quint64 opId, quint64 lifecycle, Family family,
     return result;
 }
 
+Settled OperationLedger::settleTyped(quint64 opId, quint64 lifecycle,
+                                     Outcome outcome)
+{
+    if (m_retiredLifecycle > 0 && lifecycle <= m_retiredLifecycle) {
+        ++m_diagnostics.stale;
+        Settled result;
+        result.verdict = Settlement::Stale;
+        return result;
+    }
+    const auto it = m_entries.find(opId);
+    if (it == m_entries.end()) {
+        Settled result;
+        if (m_settled.contains(opId)) {
+            ++m_diagnostics.duplicate;
+            result.verdict = Settlement::Duplicate;
+        } else {
+            result.verdict = Settlement::Unknown;
+        }
+        return result;
+    }
+    return settle(opId, lifecycle, it->family, outcome);
+}
+
 int OperationLedger::retireLifecycle(quint64 lifecycle)
 {
     if (lifecycle == 0)
