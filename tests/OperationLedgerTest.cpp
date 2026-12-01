@@ -421,6 +421,201 @@ private Q_SLOTS:
                  QStringLiteral("@bob:example.org"));
         QCOMPARE(joinDate.at(0).at(3).toLongLong(), 0ll);
     }
+
+    void roomReadTypedTerminalsSettleOnce()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+
+        QSignalSpy roster(&client, &MatrixClient::roomMembersReceived);
+        QCOMPARE(client.admitOperationForTest(
+                     61, matrix::operations::Family::Rooms,
+                     QStringLiteral("room_members"),
+                     QStringLiteral("!room:example.org")),
+                 61ull);
+        QJsonObject rosterEvent = typedResult(
+            QStringLiteral("room_members"), 61, true);
+        rosterEvent.insert(QStringLiteral("room_id"),
+                           QStringLiteral("!room:example.org"));
+        rosterEvent.insert(QStringLiteral("partial"), false);
+        deliver(client, rosterEvent);
+        QCOMPARE(roster.count(), 1);
+        QCOMPARE(roster.at(0).at(0).toULongLong(), 61ull);
+        QCOMPARE(roster.at(0).at(1).toString(),
+                 QStringLiteral("!room:example.org"));
+        deliver(client, rosterEvent);
+        QCOMPARE(roster.count(), 1);
+
+        QSignalSpy check(&client, &MatrixClient::roomMemberCheckFinished);
+        QCOMPARE(client.admitOperationForTest(
+                     62, matrix::operations::Family::Rooms,
+                     QStringLiteral("room_member_check"),
+                     QStringLiteral("!room:example.org")),
+                 62ull);
+        QJsonObject checkEvent = QJsonObject{
+            { QStringLiteral("type"), QStringLiteral("room_member_check") },
+            { QStringLiteral("op_id"), 62.0 },
+            { QStringLiteral("room_id"), QStringLiteral("!room:example.org") },
+            { QStringLiteral("members"),
+              QJsonArray{ QStringLiteral("@ada:example.org") } },
+            { QStringLiteral("absent"),
+              QJsonArray{ QStringLiteral("@gone:example.org") } },
+        };
+        deliver(client, checkEvent);
+        QCOMPARE(check.count(), 1);
+        QCOMPARE(check.at(0).at(0).toULongLong(), 62ull);
+        deliver(client, checkEvent);
+        QCOMPARE(check.count(), 1);
+
+        QSignalSpy permissions(&client, &MatrixClient::roomOwnPermissionsReceived);
+        QCOMPARE(client.admitOperationForTest(
+                     63, matrix::operations::Family::Rooms,
+                     QStringLiteral("room_own_permissions"),
+                     QStringLiteral("!room:example.org")),
+                 63ull);
+        QJsonObject permissionEvent = QJsonObject{
+            { QStringLiteral("type"), QStringLiteral("room_own_permissions") },
+            { QStringLiteral("op_id"), 63.0 },
+            { QStringLiteral("room_id"), QStringLiteral("!room:example.org") },
+            { QStringLiteral("own_membership"), QStringLiteral("joined") },
+        };
+        deliver(client, permissionEvent);
+        QCOMPARE(permissions.count(), 1);
+        QCOMPARE(permissions.at(0).at(0).toULongLong(), 63ull);
+        deliver(client, permissionEvent);
+        QCOMPARE(permissions.count(), 1);
+    }
+
+    void roomMembersPartialSnapshotsDoNotSettleTheRead()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy roster(&client, &MatrixClient::roomMembersReceived);
+        QCOMPARE(client.admitOperationForTest(
+                     64, matrix::operations::Family::Rooms,
+                     QStringLiteral("room_members"),
+                     QStringLiteral("!room:example.org")),
+                 64ull);
+
+        QJsonObject partial = typedResult(
+            QStringLiteral("room_members"), 64, true);
+        partial.insert(QStringLiteral("partial"), true);
+        deliver(client, partial);
+        deliver(client, partial);
+        QCOMPARE(roster.count(), 2);
+
+        QJsonObject final = typedResult(
+            QStringLiteral("room_members"), 64, true);
+        final.insert(QStringLiteral("partial"), false);
+        deliver(client, final);
+        QCOMPARE(roster.count(), 3);
+        deliver(client, final);
+        QCOMPARE(roster.count(), 3);
+    }
+
+    void roomReadGenericFailureDispatchesOneFamilySignal()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+
+        QSignalSpy roster(&client, &MatrixClient::roomMembersReceived);
+        QCOMPARE(client.admitOperationForTest(
+                     65, matrix::operations::Family::Rooms,
+                     QStringLiteral("room_members"),
+                     QStringLiteral("!room:example.org")),
+                 65ull);
+        deliver(client, genericOutcome(65, QStringLiteral("rooms"),
+                                       QStringLiteral("failed"),
+                                       QStringLiteral("network")));
+        QCOMPARE(roster.count(), 1);
+        QCOMPARE(roster.at(0).at(0).toULongLong(), 65ull);
+        QCOMPARE(roster.at(0).at(1).toString(),
+                 QStringLiteral("!room:example.org"));
+        QCOMPARE(roster.at(0).at(2).toMap().value(QStringLiteral("ok")).toBool(),
+                 false);
+        deliver(client, genericOutcome(65, QStringLiteral("rooms"),
+                                       QStringLiteral("failed"),
+                                       QStringLiteral("network")));
+        QCOMPARE(roster.count(), 1);
+
+        QSignalSpy check(&client, &MatrixClient::roomMemberCheckFinished);
+        QCOMPARE(client.admitOperationForTest(
+                     66, matrix::operations::Family::Rooms,
+                     QStringLiteral("room_member_check"),
+                     QStringLiteral("!room:example.org")),
+                 66ull);
+        deliver(client, genericOutcome(66, QStringLiteral("rooms"),
+                                       QStringLiteral("panicked")));
+        QCOMPARE(check.count(), 1);
+        QCOMPARE(check.at(0).at(0).toULongLong(), 66ull);
+        QCOMPARE(check.at(0).at(1).toString(),
+                 QStringLiteral("!room:example.org"));
+
+        QSignalSpy permissions(&client, &MatrixClient::roomOwnPermissionsReceived);
+        QCOMPARE(client.admitOperationForTest(
+                     67, matrix::operations::Family::Rooms,
+                     QStringLiteral("room_own_permissions"),
+                     QStringLiteral("!room:example.org")),
+                 67ull);
+        deliver(client, genericOutcome(67, QStringLiteral("rooms"),
+                                       QStringLiteral("failed"),
+                                       QStringLiteral("timeout")));
+        QCOMPARE(permissions.count(), 1);
+        QCOMPARE(permissions.at(0).at(0).toULongLong(), 67ull);
+        QCOMPARE(permissions.at(0).at(1).toString(),
+                 QStringLiteral("!room:example.org"));
+        deliver(client, genericOutcome(67, QStringLiteral("rooms"),
+                                       QStringLiteral("failed"),
+                                       QStringLiteral("timeout")));
+        QCOMPARE(permissions.count(), 1);
+    }
+
+    void roomReadRefusalIsNotAnAcceptedOperation()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy roster(&client, &MatrixClient::roomMembersReceived);
+        QSignalSpy check(&client, &MatrixClient::roomMemberCheckFinished);
+        QSignalSpy permissions(&client, &MatrixClient::roomOwnPermissionsReceived);
+
+        QCOMPARE(client.requestRoomMembers(QStringLiteral("!room:example.org")),
+                 0ull);
+        QCOMPARE(client.requestRoomMemberCheck(
+                     QStringLiteral("!room:example.org"),
+                     QStringList{ QStringLiteral("@ada:example.org") }),
+                 0ull);
+        QCOMPARE(client.requestRoomOwnPermissions(
+                     QStringLiteral("!room:example.org")),
+                 0ull);
+        QCOMPARE(roster.count(), 0);
+        QCOMPARE(check.count(), 0);
+        QCOMPARE(permissions.count(), 0);
+        QCOMPARE(client.operationDiagnosticsForTest().refusedInvalid, 0ull);
+    }
+
+    void roomReadStaleTerminalAfterRetirementIsDropped()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QCOMPARE(client.admitOperationForTest(
+                     68, matrix::operations::Family::Rooms,
+                     QStringLiteral("room_members"),
+                     QStringLiteral("!room:example.org")),
+                 68ull);
+        QSignalSpy roster(&client, &MatrixClient::roomMembersReceived);
+        client.retireOperationsForTest();
+        QJsonObject final = typedResult(
+            QStringLiteral("room_members"), 68, true);
+        final.insert(QStringLiteral("partial"), false);
+        deliver(client, final);
+        QCOMPARE(roster.count(), 0);
+        QCOMPARE(client.operationDiagnosticsForTest().stale, 1ull);
+    }
 #endif
 };
 
