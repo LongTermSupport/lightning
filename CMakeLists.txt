@@ -5301,6 +5301,17 @@ if(BUILD_TESTING)
                 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         endif()
 
+        # The opt-in peer's reporter is otherwise only compiled when the live
+        # test is enabled; keep that translation unit building in the test tree.
+        if(ENABLE_RUST_SDK_BACKEND)
+            add_library(legacy-call-live-peer-compile OBJECT
+                tests/LegacyCallLivePeer.cpp)
+            lightning_configure_qml_test(legacy-call-live-peer-compile)
+            target_include_directories(legacy-call-live-peer-compile PRIVATE src)
+            target_compile_definitions(legacy-call-live-peer-compile PRIVATE
+                HAVE_LIGHTNING_WEBRTC)
+        endif()
+
         # Opt-in headless measurement on a supplied private audio graph.
         option(LIGHTNING_BUILD_SHARE_AUDIO_PROBE "Build the private-graph share-audio probe" OFF)
         if(LIGHTNING_BUILD_SHARE_AUDIO_PROBE AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
