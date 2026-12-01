@@ -241,6 +241,9 @@ void DraftStore::saveInternal(const QString &draftKey,
                               const QString &realRoomId,
                               const QVariantMap &draft)
 {
+    qDebug() << "draft save" << draftKey << realRoomId << m_client
+             << (m_client && m_client->isLoggedIn()) << draftIsEmpty(draft)
+             << draft.value(QStringLiteral("text")).toString();
     if (draftKey.isEmpty())
         return;
     if (!m_client || !m_client->isLoggedIn())
