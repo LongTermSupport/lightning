@@ -4926,10 +4926,13 @@ void AppController::setCurrentRoomId(const QString &roomId)
             return;
         }
         if (pane->roomId() != roomId) {
-            const bool changed = m_currentRoomId != roomId;
-            if (changed)
-                m_currentRoomId = roomId;
+            const QString previousRoom = m_currentRoomId;
+            m_currentRoomId = roomId;
             m_workspaces->retargetFocused(roomId);
+            if (pane->roomId() != roomId) {
+                m_currentRoomId = previousRoom;
+                return;
+            }
             syncFocusedPaneFlags();
             applyRoomGlobals(roomId);
         } else {

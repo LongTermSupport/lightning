@@ -8,6 +8,7 @@
 #include <QLoggingCategory>
 #include <QSet>
 
+#include <algorithm>
 #include <utility>
 
 Q_LOGGING_CATEGORY(lcPanes, "lightning.panes")
@@ -364,12 +365,16 @@ void PaneManager::applyWorkspace(const WorkspaceSet::Workspace &workspace)
 
     QList<Entry> next;
     next.reserve(records.size());
+    const bool primarySurvives = std::any_of(records.cbegin(), records.cend(),
+        [&reusable, this](const WorkspaceSet::PaneRecord &record) {
+            return reusable.value(record.id) == m_primary;
+        });
     bool primaryUsed = false;
     for (const WorkspaceSet::PaneRecord &record : records) {
         Entry entry;
         if (reusable.contains(record.id))
             entry.pane = reusable.take(record.id);
-        if (!entry.pane && !primaryUsed) {
+        if (!entry.pane && !primaryUsed && !primarySurvives) {
             entry.pane = m_primary;
             primaryUsed = true;
         } else if (!entry.pane && m_factory) {

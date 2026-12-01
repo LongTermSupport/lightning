@@ -74,6 +74,9 @@ private Q_SLOTS:
                                     QStringLiteral("requestRoomMembers"),
                                     QStringLiteral("roomBridges") };
         QCOMPARE(mock->clientRequestLogForTest(), expected);
+        app.setCurrentRoomId(QStringLiteral("invalid-room"));
+        QCOMPARE(app.currentRoomId(), kRoomB);
+        QCOMPARE(app.focusedPane()->roomId(), kRoomB);
     }
 
     void openInNewPaneOpensASecondViewAndFocusesIt()
@@ -538,6 +541,19 @@ private Q_SLOTS:
         QCOMPARE(app.composer()->text(), QStringLiteral("draft for B"));
         QCOMPARE(first->composer()->text(), QStringLiteral("draft for A"));
         QCOMPARE(focusChanged.count(), 0);
+
+        app.workspaces()->openInNewPane(kRoomC);
+        QTRY_COMPARE_WITH_TIMEOUT(app.panes()->rowCount(), 3, 3000);
+        QCOMPARE(app.panes()->paneForId(QStringLiteral("p1")), first);
+        QCOMPARE(app.panes()->paneForId(QStringLiteral("p2")), focused);
+        ConversationPane *inserted = app.panes()->paneForId(QStringLiteral("p3"));
+        QVERIFY(inserted && inserted != first && inserted != focused);
+        QCOMPARE(app.focusedPane(), inserted);
+        QCOMPARE(first->roomId(), kRoomA);
+        QCOMPARE(first->composer()->text(), QStringLiteral("draft for A"));
+        QCOMPARE(focused->roomId(), kRoomB);
+        QCOMPARE(focused->composer()->text(), QStringLiteral("draft for B"));
+        QCOMPARE(inserted->roomId(), kRoomC);
     }
 
     void sizeUpdateKeepsAnUnchangedPanesHydrationAndLatestState()
