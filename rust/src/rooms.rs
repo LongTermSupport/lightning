@@ -9537,11 +9537,12 @@ mod product_event_send_tests {
             let client = joined_client(&server, room).await;
             (server, client)
         });
-        let room_handle = client.get_room(room).expect("joined room");
-        let mut updates = rt
-            .block_on(room_handle.send_queue().subscribe())
-            .expect("subscribe")
-            .1;
+        let mut updates = {
+            let room_handle = client.get_room(room).expect("joined room");
+            rt.block_on(room_handle.send_queue().subscribe())
+                .expect("subscribe")
+                .1
+        };
         let dir = std::env::temp_dir()
             .join(format!("lightning-product-queue-{}", std::process::id()));
         let bridge = crate::RustClient::new(dir).expect("bridge");
