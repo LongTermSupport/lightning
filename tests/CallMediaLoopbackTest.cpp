@@ -1795,6 +1795,11 @@ private Q_SLOTS:
         QVERIFY2(!resolved.contains(QStringLiteral("green")),
                  "a capture started after the release deadline passed");
 
+        pair.caller.setCameraEnabled(pair.callId, false);
+        pair.caller.setCameraEnabled(pair.callId, true);
+        QVERIFY(!pair.caller.cameraFrontLiveForTest());
+        QVERIFY(!resolved.contains(QStringLiteral("green")));
+
         const int audio = pair.callee.receivedAudioPacketsForTest();
         QTRY_VERIFY_WITH_TIMEOUT(
             pair.callee.receivedAudioPacketsForTest() > audio + 20, 10000);

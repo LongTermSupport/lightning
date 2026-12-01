@@ -125,13 +125,15 @@ void cameraReleaseAsync(GstElement *element, gpointer data)
 {
     auto *ctx = static_cast<CameraRelease *>(data);
     GST_STATE_LOCK(element);
-    gst_element_set_state(element, GST_STATE_NULL);
+    const auto stopped = gst_element_set_state(element, GST_STATE_NULL);
     GST_STATE_UNLOCK(element);
     GstCallMediaBackend *backend = ctx->backend;
     const quintptr token = ctx->token;
     const quint64 sessionSerial = ctx->sessionSerial;
     const quintptr frontToken = ctx->frontToken;
     delete ctx;
+    if (stopped != GST_STATE_CHANGE_SUCCESS)
+        return;
     marshal(backend, [backend, token, sessionSerial, frontToken] {
         backend->noteCameraFrontReleased(token, sessionSerial, frontToken);
     });
@@ -1131,6 +1133,8 @@ void GstCallMediaBackend::destroySessionLocked()
     }
     detachStartingFront();
     stopCameraLocked();
+    if (m_cameraReleaseTimer)
+        m_cameraReleaseTimer->stop();
     if (GstElement *front = m_session.micFront; front && m_session.pipeline) {
         if (GstPad *out = gst_element_get_static_pad(front, "src")) {
             gst_pad_add_probe(out, GST_PAD_PROBE_TYPE_DATA_DOWNSTREAM,
@@ -1445,14 +1449,6 @@ bool GstCallMediaBackend::startCameraLocked()
 {
     if (m_session.camFront || !m_session.camInput || !m_session.pipeline)
         return m_session.camFront != nullptr;
-    const CameraPlan plan = m_resolveCamera
-        ? m_resolveCamera(m_session.cameraPortalFd)
-        : CameraPlan{};
-    if (plan.needsPortal) {
-        Q_EMIT cameraAccessNeeded(m_session.callId,
-                                  m_session.cameraSwitchSerial);
-        return true;
-    }
     const auto fail = [this](const QString &category) {
         const quint64 serial = std::exchange(m_session.cameraSwitchSerial, 0);
         m_session.cameraPendingStartSerial = 0;
@@ -1466,6 +1462,16 @@ bool GstCallMediaBackend::startCameraLocked()
         Q_EMIT cameraFailed(m_session.callId, category);
         return false;
     };
+    if (m_session.cameraReleasingFront != 0)
+        return fail(QStringLiteral("camera_busy"));
+    const CameraPlan plan = m_resolveCamera
+        ? m_resolveCamera(m_session.cameraPortalFd)
+        : CameraPlan{};
+    if (plan.needsPortal) {
+        Q_EMIT cameraAccessNeeded(m_session.callId,
+                                  m_session.cameraSwitchSerial);
+        return true;
+    }
     if (!plan.refusal.isEmpty())
         return fail(plan.refusal);
     GstElement *front = buildCameraFront(plan);
@@ -1567,20 +1573,7 @@ void GstCallMediaBackend::retireCameraFrontLocked()
 void GstCallMediaBackend::stopCameraLocked()
 {
     m_session.cameraPendingStartSerial = 0;
-    m_session.cameraReleasingFront = 0;
-    if (m_cameraReleaseTimer)
-        m_cameraReleaseTimer->stop();
-    clearCameraFrameDeadlineLocked();
-    GstElement *front = std::exchange(m_session.camFront, nullptr);
-    m_session.cameraAppliedSerial = 0;
-    if (!front || !m_session.pipeline) {
-        closePortalFdLocked();
-        return;
-    }
-    dropCameraOutputsLocked(front);
-    stopRemovedFrontAsync(GST_BIN(m_session.pipeline), front);
-    closePortalFdLocked();
-    qCInfo(lcCallMedia) << "camera stopped";
+    retireCameraFrontLocked();
 }
 
 bool GstCallMediaBackend::canReplaceCamera(const QString &callId) const
@@ -1942,9 +1935,9 @@ void GstCallMediaBackend::noteCameraFrontReleased(quintptr token,
 
 void GstCallMediaBackend::onCameraReleaseTimeout()
 {
-    if (!m_sessionActive || m_session.cameraReleasingFront == 0)
+    if (!m_sessionActive || m_session.cameraReleasingFront == 0
+        || m_session.cameraPendingStartSerial == 0)
         return;
-    m_session.cameraReleasingFront = 0;
     const quint64 serial = std::exchange(m_session.cameraPendingStartSerial, 0);
     m_session.cameraSwitchSerial = 0;
     m_session.cameraAppliedSerial = 0;
