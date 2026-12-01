@@ -371,9 +371,11 @@ other store is refused with the skip exit and is never deleted.
 must be full `@user:server` Matrix IDs in a room both accounts have joined.
 The driver captures the caller's room and call ID and requires the answerer's
 ring, both active reports and the answerer's teardown to carry that same
-room/call and the other configured sender. Reported IDs are used only inside
-the harness correlation and are never copied into the printed result or error
-text. `LIGHTNING_LIVE_PEER_BIN` (or the driver's first argument) names the
+room/call. The caller correlates on the invitee it was verified against
+(outbound sessions have no invite sender), the answerer on the real invite
+sender. Reported IDs are used only inside the harness correlation and are
+never copied into the printed result or error text.
+`LIGHTNING_LIVE_PEER_BIN` (or the driver's first argument) names the
 peer executable. Values are put only into each peer's
 environment; they are never placed on a command line or printed, and a
 malformed helper line is reported by its peer label rather than content.

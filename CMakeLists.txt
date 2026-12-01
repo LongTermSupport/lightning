@@ -5351,7 +5351,8 @@ if(BUILD_TESTING)
     foreach(_case IN ITEMS missing-env env-nonregular store-alias
                           store-parent-alias store-nonempty readiness-timeout
                           malformed-output failed-call stuck-peer unclean-exit
-                          local-end exit-budget unrelated-call success)
+                          local-end exit-budget unrelated-call
+                          outbound-identity wrong-participant success)
         add_test(NAME legacy-call-live-harness-${_case}
             COMMAND legacy-call-live-harness-test --case ${_case})
         set_tests_properties(legacy-call-live-harness-${_case} PROPERTIES

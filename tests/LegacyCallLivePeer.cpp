@@ -18,6 +18,19 @@
 
 #endif
 
+#include <QString>
+
+namespace live_peer {
+// An outbound session has no invite sender: CallController accepts an answer
+// only from the invitee it was given, so that invitee is the verified remote
+// participant. An inbound session has the real invite sender.
+inline QString remoteParticipant(bool outbound, const QString &inviteSender,
+                                 const QString &invitee)
+{
+    return outbound ? invitee : inviteSender;
+}
+} // namespace live_peer
+
 #if defined(LIGHTNING_LIVE_SCENARIO_MAIN) || defined(LIGHTNING_LIVE_HARNESS_TEST)
 
 #include <QByteArray>
@@ -568,7 +581,7 @@ ScenarioOutcome runScenario(const ScenarioConfig &config)
         return fail(error);
     if (b.text(QStringLiteral("room")) != room
         || b.text(QStringLiteral("call")) != callId
-        || b.text(QStringLiteral("sender")) != config.userA)
+        || b.text(QStringLiteral("remote")) != config.userA)
         return fail(QStringLiteral("B did not ring for A's call in the "
                                    "configured room"));
 
@@ -589,12 +602,17 @@ ScenarioOutcome runScenario(const ScenarioConfig &config)
     if (!b.waitFor([&] { return b.state() == 4; }, &deadline, &error))
         return fail(QStringLiteral("B: call did not become active"));
     if (a.text(QStringLiteral("room")) != room
-        || a.text(QStringLiteral("call")) != callId
-        || a.text(QStringLiteral("sender")) != config.userB
-        || b.text(QStringLiteral("room")) != room
-        || b.text(QStringLiteral("call")) != callId
-        || b.text(QStringLiteral("sender")) != config.userA)
-        return fail(QStringLiteral("the active call does not match A's call"));
+        || a.text(QStringLiteral("call")) != callId)
+        return fail(QStringLiteral("A's active call did not match its call"));
+    if (a.text(QStringLiteral("remote")) != config.userB)
+        return fail(QStringLiteral("A's active call did not name the verified "
+                                   "remote participant"));
+    if (b.text(QStringLiteral("room")) != room
+        || b.text(QStringLiteral("call")) != callId)
+        return fail(QStringLiteral("B's active call did not match A's call"));
+    if (b.text(QStringLiteral("remote")) != config.userA)
+        return fail(QStringLiteral("B's active call did not name the invite "
+                                   "sender"));
 
     QElapsedTimer hold;
     hold.start();
@@ -620,6 +638,12 @@ ScenarioOutcome runScenario(const ScenarioConfig &config)
                 return fail(child->label()
                             + QStringLiteral(": reported a different call "
                                              "during the media sample"));
+            if (child->text(QStringLiteral("remote"))
+                != (child == &a ? config.userB : config.userA))
+                return fail(child->label()
+                            + QStringLiteral(": reported a different remote "
+                                             "participant during the media "
+                                             "sample"));
         }
     }
     if (deadline.hasExpired())
@@ -655,9 +679,11 @@ ScenarioOutcome runScenario(const ScenarioConfig &config)
     if (!b.waitFor([&] { return ended(b); }, &deadline, &error))
         return fail(QStringLiteral("B did not observe the hangup: ") + error);
     if (b.text(QStringLiteral("room")) != room
-        || b.text(QStringLiteral("call")) != callId
-        || b.text(QStringLiteral("sender")) != config.userA)
+        || b.text(QStringLiteral("call")) != callId)
         return fail(QStringLiteral("B's teardown did not match A's call"));
+    if (b.text(QStringLiteral("remote")) != config.userA)
+        return fail(QStringLiteral("B's teardown did not name the invite "
+                                   "sender"));
     if (!a.waitFor([&] { return ended(a); }, &deadline, &error))
         return fail(QStringLiteral("A did not reach a terminated state: ")
                     + error);
@@ -728,11 +754,16 @@ int runFakeChild(const QString &mode, const QString &directory,
     const bool refused = mode == QLatin1String("refused");
     const bool stuck = mode == QLatin1String("stuck");
     const bool unrelated = mode == QLatin1String("unrelated-call");
+    const bool wrongParticipant = mode == QLatin1String("wrong-participant");
     const bool ignoreQuit = stuck || mode == QLatin1String("ignore-quit");
     const QString room =
         QString::fromLocal8Bit(qgetenv("LIGHTNING_LIVE_ROOM"));
-    const QString sender =
+    const QString peer =
         QString::fromLocal8Bit(qgetenv("LIGHTNING_LIVE_PEER"));
+    const bool outbound = role == QLatin1String("A");
+    // A real outbound reporter has no invite sender; its remote is the
+    // invitee. An inbound reporter has the invite sender.
+    const QString sender = outbound ? QString() : peer;
 
     const auto readCallId = [&]() -> QString {
         QFile file(callIdMarker(directory));
@@ -754,6 +785,11 @@ int runFakeChild(const QString &mode, const QString &directory,
         object.insert(QStringLiteral("call"),
                       call.isEmpty() ? currentCall() : call);
         object.insert(QStringLiteral("sender"), sender);
+        object.insert(QStringLiteral("remote"),
+                      wrongParticipant && outbound
+                          ? QStringLiteral("@mallory:test")
+                          : live_peer::remoteParticipant(outbound, sender,
+                                                         peer));
         object.insert(QStringLiteral("state"), state);
         object.insert(QStringLiteral("end"), end);
         if (counters) {
@@ -909,6 +945,8 @@ QString modeFor(const QString &name)
         return QStringLiteral("slow-exit");
     if (name == QLatin1String("unrelated-call"))
         return QStringLiteral("unrelated-call");
+    if (name == QLatin1String("wrong-participant"))
+        return QStringLiteral("wrong-participant");
     return QStringLiteral("ready");
 }
 
@@ -982,6 +1020,13 @@ bool expect(const QString &name, const ScenarioOutcome &outcome,
         }
         return true;
     }
+    if (name == QLatin1String("outbound-identity")) {
+        if (outcome.code != 0) {
+            *why = QStringLiteral("expected the verified remote mapping");
+            return false;
+        }
+        return true;
+    }
     if (outcome.code != 1) {
         *why = QStringLiteral("expected failure");
         return false;
@@ -1011,6 +1056,12 @@ bool expect(const QString &name, const ScenarioOutcome &outcome,
     if (name == QLatin1String("unrelated-call")
         && !outcome.error.contains(QStringLiteral("ring for A's call"))) {
         *why = QStringLiteral("expected the unrelated call to be refused");
+        return false;
+    }
+    if (name == QLatin1String("wrong-participant")
+        && !outcome.error.contains(
+            QStringLiteral("verified remote participant"))) {
+        *why = QStringLiteral("expected the mismatched outbound participant");
         return false;
     }
     if (name == QLatin1String("readiness-timeout")
@@ -1044,7 +1095,8 @@ int runSelfTest(const QString &requested)
         QStringLiteral("failed-call"),       QStringLiteral("stuck-peer"),
         QStringLiteral("unclean-exit"),      QStringLiteral("local-end"),
         QStringLiteral("exit-budget"),       QStringLiteral("env-nonregular"),
-        QStringLiteral("unrelated-call"),    QStringLiteral("success"),
+        QStringLiteral("unrelated-call"),    QStringLiteral("outbound-identity"),
+        QStringLiteral("wrong-participant"), QStringLiteral("success"),
     };
     if (!requested.isEmpty() && !names.contains(requested)) {
         std::fprintf(stderr, "unknown case\n");
@@ -1127,6 +1179,18 @@ int runSelfTest(const QString &requested)
                     keep.write("keep");
             }
             outcome = runScenario(config);
+            if (name == QLatin1String("outbound-identity")) {
+                const QString outbound = live_peer::remoteParticipant(
+                    true, QString(), config.userB);
+                const QString inbound = live_peer::remoteParticipant(
+                    false, config.userA, config.userB);
+                if (outbound != config.userB || inbound != config.userA
+                    || outbound == config.userA) {
+                    outcome.code = 1;
+                    outcome.error =
+                        QStringLiteral("outbound identity mapping");
+                }
+            }
         }
         QString why;
         bool ok = expect(name, outcome, &why);
@@ -1248,11 +1312,13 @@ int main(int argc, char **argv)
 
     QString room = env("LIGHTNING_LIVE_ROOM");
     QString peer = env("LIGHTNING_LIVE_PEER");
+    bool outbound = false;
 
     // CallController clears the session at Ended; keep the identity it had.
     QString lastRoom;
     QString lastCall;
     QString lastSender;
+    QString lastRemote;
     const auto report = [&](const QString &event) {
         if (!calls.activeRoomId().isEmpty())
             lastRoom = calls.activeRoomId();
@@ -1260,11 +1326,16 @@ int main(int argc, char **argv)
             lastCall = calls.activeCallId();
         if (!calls.activeSenderId().isEmpty())
             lastSender = calls.activeSenderId();
+        const QString remote = live_peer::remoteParticipant(
+            outbound, calls.activeSenderId(), peer);
+        if (!remote.isEmpty())
+            lastRemote = remote;
         QJsonObject line;
         line.insert(QStringLiteral("event"), event);
         line.insert(QStringLiteral("room"), lastRoom);
         line.insert(QStringLiteral("call"), lastCall);
         line.insert(QStringLiteral("sender"), lastSender);
+        line.insert(QStringLiteral("remote"), lastRemote);
         line.insert(QStringLiteral("state"), calls.stateInt());
         line.insert(QStringLiteral("end"),
                     static_cast<int>(calls.endReason()));
@@ -1345,8 +1416,11 @@ int main(int argc, char **argv)
             bool ok = true;
             if (command == QLatin1String("room"))
                 room = arg;
-            else if (command == QLatin1String("call"))
-                ok = calls.placeCall(room, peer, arg == QLatin1String("video"));
+            else if (command == QLatin1String("call")) {
+                outbound = calls.placeCall(room, peer,
+                                           arg == QLatin1String("video"));
+                ok = outbound;
+            }
             else if (command == QLatin1String("answer"))
                 ok = calls.answer(arg != QLatin1String("audio"));
             else if (command == QLatin1String("decline"))
