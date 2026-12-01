@@ -10,7 +10,19 @@ namespace {
 constexpr qint64 kFrameUs = 20 * 1000;
 constexpr qint64 kMaxPendingSamples =
     CaptionAudioMixer::kMaxPendingUs * CaptionAudioMixer::kSampleRate / 1000000;
-constexpr qint64 kMissing = std::numeric_limits<qint64>::max();
+// A missing frame half is abandoned once this many newer frames are queued.
+constexpr qint64 kAbandonAfterFrames = 5;
+constexpr qint64 kNoCutoff = std::numeric_limits<qint64>::min();
+}
+
+qint64 CaptionAudioMixer::pendingSamplesLocked() const
+{
+    qint64 samples = 0;
+    for (const auto &track : std::as_const(m_tracks)) {
+        for (const auto &frame : track.frames)
+            samples += qint64(frame.coverage.count());
+    }
+    return samples;
 }
 
 void CaptionAudioMixer::push(const QString &trackKey, quint64 trackGeneration,
@@ -18,92 +30,188 @@ void CaptionAudioMixer::push(const QString &trackKey, quint64 trackGeneration,
 {
     if (!samples || count <= 0)
         return;
-
     QMutexLocker lock(&m_mutex);
+    pushLocked(trackKey, trackGeneration, samples, count, arrivalUs);
+}
+
+void CaptionAudioMixer::push(const CaptionStreamId &stream,
+                             const QString &trackKey, quint64 trackGeneration,
+                             const qint16 *samples, int count, qint64 arrivalUs)
+{
+    if (!samples || count <= 0)
+        return;
+    QMutexLocker lock(&m_mutex);
+    if (!m_streamAdmitted || stream != m_streamId)
+        return;
+    pushLocked(trackKey, trackGeneration, samples, count, arrivalUs);
+}
+
+void CaptionAudioMixer::pushLocked(const QString &trackKey,
+                                   quint64 trackGeneration,
+                                   const qint16 *samples, int count,
+                                   qint64 arrivalUs)
+{
     const auto removed = m_removedGenerations.constFind(trackKey);
     if (removed != m_removedGenerations.cend()
         && trackGeneration <= removed.value()) {
         return;
     }
 
+    auto it = m_tracks.find(trackKey);
+    if (it != m_tracks.end() && it->generation > trackGeneration)
+        return;
+
     qint64 frame = arrivalUs > 0 ? arrivalUs / kFrameUs : 0;
     int offset = arrivalUs > 0
         ? int((arrivalUs % kFrameUs) * kSampleRate / 1000000)
         : 0;
-    const qint64 lastFrame = frame + (offset + count - 1) / kFrameSamples;
-    if (m_drainedThrough >= 0 && lastFrame < m_drainedThrough)
+    qint64 lastFrame =
+        frame + (qint64(offset) + count - 1) / kFrameSamples;
+    if (m_drainedThrough >= 0 && lastFrame < m_drainedThrough) {
+        m_droppedSamples += quint64(count);
+        m_gap = true;
         return;
+    }
 
-    auto it = m_tracks.find(trackKey);
-    if (it != m_tracks.end() && it->generation > trackGeneration)
-        return;
     if (it != m_tracks.end() && it->generation < trackGeneration) {
         m_tracks.erase(it);
         it = m_tracks.end();
     }
-    if (it == m_tracks.end()) {
-        m_removedGenerations.remove(trackKey);
-        Track track;
-        track.generation = trackGeneration;
-        it = m_tracks.insert(trackKey, track);
-    }
 
-    for (int index = 0; index < count; ++index) {
-        const bool behind = m_drainedThrough >= 0 && frame < m_drainedThrough;
-        if (!behind) {
-            auto slot = it->frames.find(frame);
-            if (slot == it->frames.end())
-                slot = it->frames.insert(frame,
-                                         QVector<qint16>(kFrameSamples, 0));
-            const int sum = int(slot.value().at(offset)) + int(samples[index]);
-            slot.value()[offset] = qint16(std::clamp(sum, -32768, 32767));
+    int skipped = 0;
+    if (count > kMaxPendingSamples) {
+        skipped = count - int(kMaxPendingSamples);
+        m_droppedSamples += quint64(skipped);
+        m_gap = true;
+        const qint64 advanced = qint64(offset) + skipped;
+        frame += advanced / kFrameSamples;
+        offset = int(advanced % kFrameSamples);
+        m_drainedThrough = std::max(m_drainedThrough, frame);
+        lastFrame = frame
+            + (qint64(offset) + (count - skipped) - 1) / kFrameSamples;
+    }
+    const int remaining = count - skipped;
+
+    // Sum the coverage each frame would have after the merge without
+    // allocating sample storage for frames that the cap will discard.
+    QMap<qint64, int> totals;
+    for (const auto &track : std::as_const(m_tracks)) {
+        for (auto fit = track.frames.cbegin(); fit != track.frames.cend();
+             ++fit) {
+            totals[fit.key()] += int(fit.value().coverage.count());
         }
-        if (++offset >= kFrameSamples) {
-            offset = 0;
-            ++frame;
+    }
+    int consumed = 0;
+    for (qint64 f = frame; f <= lastFrame && consumed < remaining; ++f) {
+        const int frameOffset = (f == frame) ? offset : 0;
+        const int take = int(std::min<qint64>(
+            kFrameSamples - frameOffset, remaining - consumed));
+        int existingSame = 0;
+        int merged = take;
+        if (it != m_tracks.end()) {
+            const auto slot = it->frames.constFind(f);
+            if (slot != it->frames.cend()) {
+                existingSame = int(slot.value().coverage.count());
+                int added = 0;
+                for (int index = 0; index < take; ++index) {
+                    if (!slot.value().coverage.test(frameOffset + index))
+                        ++added;
+                }
+                merged = existingSame + added;
+            }
         }
+        totals[f] += merged - existingSame;
+        consumed += take;
     }
 
     qint64 total = 0;
-    for (const auto &track : std::as_const(m_tracks))
-        total += qint64(track.frames.size()) * kFrameSamples;
-    while (total > kMaxPendingSamples) {
-        qint64 oldest = kMissing;
-        for (const auto &track : std::as_const(m_tracks)) {
-            if (!track.frames.isEmpty())
-                oldest = std::min(oldest, track.frames.firstKey());
-        }
-        if (oldest == kMissing)
-            break;
+    for (const int value : std::as_const(totals))
+        total += value;
 
-        qint64 dropped = 0;
+    qint64 cutoff = kNoCutoff;
+    if (total > kMaxPendingSamples) {
+        for (auto mit = totals.cbegin();
+             mit != totals.cend() && total > kMaxPendingSamples; ++mit) {
+            total -= mit.value();
+            m_droppedSamples += quint64(mit.value());
+            m_gap = true;
+            cutoff = mit.key() + 1;
+        }
+    }
+    if (cutoff != kNoCutoff) {
         for (auto &track : m_tracks) {
-            auto frameIt = track.frames.find(oldest);
-            if (frameIt != track.frames.end()) {
-                track.frames.erase(frameIt);
-                dropped += kFrameSamples;
+            auto fit = track.frames.begin();
+            while (fit != track.frames.end() && fit.key() < cutoff)
+                fit = track.frames.erase(fit);
+        }
+        m_drainedThrough = std::max(m_drainedThrough, cutoff);
+    }
+
+    consumed = 0;
+    qint64 f = frame;
+    int frameOffset = offset;
+    while (consumed < remaining) {
+        if (f >= cutoff) {
+            if (it == m_tracks.end()) {
+                m_removedGenerations.remove(trackKey);
+                Track track;
+                track.generation = trackGeneration;
+                it = m_tracks.insert(trackKey, track);
+            }
+            auto slot = it->frames.find(f);
+            if (slot == it->frames.end()) {
+                slot = it->frames.insert(f, Frame());
+                ++m_framesAllocated;
+            }
+            if (!slot.value().coverage.test(frameOffset)) {
+                const int sum = int(slot.value().samples.at(frameOffset))
+                    + int(samples[skipped + consumed]);
+                slot.value().samples[frameOffset] =
+                    qint16(std::clamp(sum, -32768, 32767));
+                slot.value().coverage.set(frameOffset);
             }
         }
-        if (dropped <= 0)
-            break;
-        m_droppedSamples += quint64(dropped);
-        total -= dropped;
-        m_drainedThrough = std::max(m_drainedThrough, oldest + 1);
-        m_gap = true;
+        ++consumed;
+        if (++frameOffset >= kFrameSamples) {
+            frameOffset = 0;
+            ++f;
+        }
     }
 }
 
-void CaptionAudioMixer::removeTrack(const QString &trackKey)
+void CaptionAudioMixer::beginStream(const CaptionStreamId &id)
 {
     QMutexLocker lock(&m_mutex);
+    m_streamId = id;
+    m_streamAdmitted = true;
+    clearLocked();
+}
+
+void CaptionAudioMixer::endStream()
+{
+    QMutexLocker lock(&m_mutex);
+    m_streamAdmitted = false;
+    m_streamId = CaptionStreamId{};
+    clearLocked();
+}
+
+void CaptionAudioMixer::removeTrack(const QString &trackKey,
+                                    quint64 trackGeneration)
+{
+    QMutexLocker lock(&m_mutex);
+    quint64 generation = trackGeneration;
     const auto it = m_tracks.find(trackKey);
-    if (it == m_tracks.end())
-        return;
-    const quint64 generation = it->generation;
-    m_tracks.erase(it);
-    const auto removed = m_removedGenerations.find(trackKey);
-    if (removed == m_removedGenerations.end() || removed.value() < generation)
-        m_removedGenerations.insert(trackKey, generation);
+    if (it != m_tracks.end()) {
+        generation = std::max(generation, it->generation);
+        m_tracks.erase(it);
+    }
+    if (generation > 0) {
+        const auto removed = m_removedGenerations.find(trackKey);
+        if (removed == m_removedGenerations.end()
+            || removed.value() < generation) {
+            m_removedGenerations.insert(trackKey, generation);
+        }
+    }
     m_tainted = true;
     m_gap = true;
 }
@@ -141,54 +249,110 @@ QList<CaptionPcmChunk> CaptionAudioMixer::take(const CaptionStreamId &id,
         (maxSamples + kFrameSamples - 1) / kFrameSamples;
     if (maxFrames <= 0)
         return chunks;
-    const qint64 frames = std::min(tail - head + 1, maxFrames);
-    if (frames <= 0)
-        return chunks;
 
-    const int sampleCount = int(frames) * kFrameSamples;
-    QVector<qint32> mixed(sampleCount, 0);
-    for (const auto &track : std::as_const(m_tracks)) {
-        auto frameIt = track.frames.lowerBound(head);
-        while (frameIt != track.frames.end() && frameIt.key() < head + frames) {
-            const int base = int(frameIt.key() - head) * kFrameSamples;
-            const QVector<qint16> &source = frameIt.value();
-            for (int index = 0; index < kFrameSamples; ++index)
-                mixed[base + index] += int(source.at(index));
-            ++frameIt;
+    qint64 emitted = 0;
+    qint64 runStart = -1;
+    qint64 runFrames = 0;
+
+    auto flushRun = [&] {
+        if (runFrames <= 0)
+            return;
+        const int sampleCount = int(runFrames) * kFrameSamples;
+        QVector<qint32> mixed(sampleCount, 0);
+        for (const auto &track : std::as_const(m_tracks)) {
+            auto frameIt = track.frames.lowerBound(runStart);
+            while (frameIt != track.frames.end()
+                   && frameIt.key() < runStart + runFrames) {
+                const int base = int(frameIt.key() - runStart) * kFrameSamples;
+                const Frame &source = frameIt.value();
+                for (int index = 0; index < kFrameSamples; ++index)
+                    mixed[base + index] += int(source.samples.at(index));
+                ++frameIt;
+            }
         }
-    }
 
-    QVector<qint16> pcm(sampleCount);
-    for (int index = 0; index < sampleCount; ++index)
-        pcm[index] = qint16(std::clamp(int(mixed.at(index)), -32768, 32767));
-
-    for (auto &track : m_tracks) {
-        auto frameIt = track.frames.lowerBound(head);
-        while (frameIt != track.frames.end()
-               && frameIt.key() < head + frames) {
-            m_consumedSamples += kFrameSamples;
-            frameIt = track.frames.erase(frameIt);
+        QVector<qint16> pcm(sampleCount);
+        for (int index = 0; index < sampleCount; ++index) {
+            pcm[index] =
+                qint16(std::clamp(int(mixed.at(index)), -32768, 32767));
         }
-    }
 
-    CaptionPcmChunk chunk;
-    chunk.id = id;
-    chunk.pcm16 = QByteArray(reinterpret_cast<const char *>(pcm.constData()),
-                             sampleCount * int(sizeof(qint16)));
-    chunk.startUs = head * kFrameUs;
-    chunk.gapBefore = m_gap;
-    m_gap = false;
-    m_drainedThrough = head + frames;
-    chunks.append(chunk);
+        for (auto &track : m_tracks) {
+            auto frameIt = track.frames.lowerBound(runStart);
+            while (frameIt != track.frames.end()
+                   && frameIt.key() < runStart + runFrames) {
+                m_consumedSamples += quint64(frameIt.value().coverage.count());
+                frameIt = track.frames.erase(frameIt);
+            }
+        }
+
+        CaptionPcmChunk chunk;
+        chunk.id = id;
+        chunk.pcm16 =
+            QByteArray(reinterpret_cast<const char *>(pcm.constData()),
+                       sampleCount * int(sizeof(qint16)));
+        chunk.startUs = runStart * kFrameUs;
+        chunk.gapBefore = m_gap;
+        m_gap = false;
+        m_drainedThrough = runStart + runFrames;
+        chunks.append(chunk);
+        emitted += runFrames;
+        runStart = -1;
+        runFrames = 0;
+    };
+
+    qint64 cursor = head;
+    while (cursor <= tail && emitted + runFrames < maxFrames) {
+        bool incomplete = false;
+        for (const auto &track : std::as_const(m_tracks)) {
+            const auto frameIt = track.frames.constFind(cursor);
+            if (frameIt != track.frames.cend()
+                && frameIt.value().coverage.count()
+                    < quint64(kFrameSamples)) {
+                incomplete = true;
+                break;
+            }
+        }
+        if (incomplete) {
+            if (tail - cursor < kAbandonAfterFrames)
+                break;
+            flushRun();
+            qint64 missing = 0;
+            for (auto &track : m_tracks) {
+                const auto frameIt = track.frames.find(cursor);
+                if (frameIt == track.frames.end())
+                    continue;
+                missing += kFrameSamples
+                    - qint64(frameIt.value().coverage.count());
+                track.frames.erase(frameIt);
+            }
+            m_droppedSamples += quint64(missing);
+            m_gap = true;
+            m_drainedThrough = std::max(m_drainedThrough, cursor + 1);
+            ++cursor;
+            continue;
+        }
+        if (runFrames == 0)
+            runStart = cursor;
+        ++runFrames;
+        ++cursor;
+    }
+    flushRun();
     return chunks;
 }
 
 void CaptionAudioMixer::clear()
 {
     QMutexLocker lock(&m_mutex);
+    clearLocked();
+}
+
+void CaptionAudioMixer::clearLocked()
+{
     m_tracks.clear();
     m_droppedSamples = 0;
     m_consumedSamples = 0;
+    m_framesAllocated = 0;
     m_drainedThrough = -1;
     m_gap = false;
     m_tainted = false;
@@ -197,19 +361,13 @@ void CaptionAudioMixer::clear()
 quint64 CaptionAudioMixer::pendingUs() const
 {
     QMutexLocker lock(&m_mutex);
-    qint64 samples = 0;
-    for (const auto &track : std::as_const(m_tracks))
-        samples += qint64(track.frames.size()) * kFrameSamples;
-    return quint64(samples * 1000000 / kSampleRate);
+    return quint64(pendingSamplesLocked() * 1000000 / kSampleRate);
 }
 
 quint64 CaptionAudioMixer::pendingSamples() const
 {
     QMutexLocker lock(&m_mutex);
-    qint64 samples = 0;
-    for (const auto &track : std::as_const(m_tracks))
-        samples += qint64(track.frames.size()) * kFrameSamples;
-    return quint64(samples);
+    return quint64(pendingSamplesLocked());
 }
 
 quint64 CaptionAudioMixer::consumedSamples() const
@@ -222,6 +380,12 @@ quint64 CaptionAudioMixer::droppedUs() const
 {
     QMutexLocker lock(&m_mutex);
     return quint64(m_droppedSamples * 1000000 / kSampleRate);
+}
+
+quint64 CaptionAudioMixer::framesAllocated() const
+{
+    QMutexLocker lock(&m_mutex);
+    return m_framesAllocated;
 }
 
 bool CaptionAudioMixer::gap() const
