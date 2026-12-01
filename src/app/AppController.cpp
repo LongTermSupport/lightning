@@ -3883,6 +3883,7 @@ void AppController::playNextVoiceMessage(const QString &roomId,
         m_voicePlayback->setUpNext(run.mid(1));
 }
 
+#ifdef LIGHTNING_ENABLE_LOCAL_AI
 void AppController::configureDictation()
 {
     if (!m_ai)
@@ -3996,10 +3997,12 @@ QString AppController::dictationOwnerInvalidReason(
 
 bool AppController::anyCallActive() const
 {
-    const bool legacy = m_calls && m_calls->state() != CallController::State::Idle
+    const bool legacy =
+        m_calls && m_calls->state() != CallController::State::Idle
         && m_calls->state() != CallController::State::Ended;
     return legacy || (m_groupCall && m_groupCall->active());
 }
+#endif
 
 bool AppController::startVoiceRecording(const QString &owner)
 {
