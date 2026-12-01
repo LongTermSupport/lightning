@@ -376,6 +376,31 @@ private Q_SLOTS:
         QCOMPARE(utterances.count(), 0);
     }
 
+    void restartWaitsForTheStoppedCaptureToFinish()
+    {
+        QVERIFY(prepare());
+        m_app->setCurrentRoomId(QStringLiteral("!room-a:mock.local"));
+        const QVariantMap owner = ownerOf(QStringLiteral("room"));
+        QVERIFY(startCapture(owner));
+        QSignalSpy stopped(m_dictation, SIGNAL(stopped(QString)));
+        QSignalSpy utterances(m_dictation,
+                              SIGNAL(utteranceReady(QVariantMap, QString)));
+        m_audioState->deliver(toneS16(250, 0.5));
+
+        QVERIFY(QMetaObject::invokeMethod(m_dictation, "stop"));
+        QVERIFY(m_dictation->property("processing").toBool());
+        bool restarted = true;
+        QVERIFY(QMetaObject::invokeMethod(
+            m_dictation, "start", Qt::DirectConnection,
+            Q_RETURN_ARG(bool, restarted), Q_ARG(QVariantMap, owner)));
+        QVERIFY(!restarted);
+
+        QTRY_COMPARE_WITH_TIMEOUT(utterances.count(), 1, 15000);
+        QCOMPARE(stopped.count(), 1);
+        QCOMPARE(stoppedReason(stopped), QStringLiteral("stopped"));
+        QVERIFY(m_audio->released());
+    }
+
     void cancelDropsThePendingUtteranceAndReleases()
     {
         QVERIFY(prepare());

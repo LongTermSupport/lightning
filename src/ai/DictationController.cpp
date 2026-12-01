@@ -187,7 +187,7 @@ void DictationController::setAudioInputForTest(QObject *input)
 
 bool DictationController::start(const QVariantMap &ownerMap)
 {
-    if (m_active) {
+    if (m_active || m_processing || m_micHeld) {
         setError(QStringLiteral("microphone_busy"));
         return false;
     }
