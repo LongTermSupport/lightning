@@ -155,6 +155,7 @@ private Q_SLOTS:
     void showRoomActivityFlipReAnnouncesTheDividerRows();
     void outOfOrderDaysDoNotShowBackwardDividers();
     void outOfOrderRowsAskForTheirDate();
+    void prependingASkewedDayUpdatesExistingDividers();
     void anOutOfOrderActivityRunKeepsOnlyForwardDividers();
 
 private:
@@ -1002,6 +1003,42 @@ void StateActivityGroupingTest::outOfOrderRowsAskForTheirDate()
     QCOMPARE(includesDate(3), false);
     QCOMPARE(includesDate(5), true);
     QCOMPARE(includesDate(7), true);
+}
+
+void StateActivityGroupingTest::prependingASkewedDayUpdatesExistingDividers()
+{
+    m_client->mirror = {
+        onDay(makeVirtual(TimelineEvent::DateDivider, QStringLiteral("$first")), 0),
+        onDay(makeMessage(QStringLiteral("$m1"), QStringLiteral("first")), 0),
+        onDay(makeVirtual(TimelineEvent::DateDivider, QStringLiteral("$second")), 1),
+        onDay(makeMessage(QStringLiteral("$m2"), QStringLiteral("second")), 1),
+    };
+    m_model->setRoomId(kRoom);
+    const int role = TimelineModel::DividerIntroducesVisibleContentRole;
+    QVERIFY(m_model->data(m_model->index(2), role).toBool());
+
+    QSignalSpy changes(m_model, &QAbstractItemModel::dataChanged);
+    const QList<TimelineEvent> older = {
+        onDay(makeVirtual(TimelineEvent::DateDivider, QStringLiteral("$skewed")), 0),
+        onDay(makeMessage(QStringLiteral("$m0"), QStringLiteral("skewed")), 18),
+    };
+    Q_EMIT m_client->eventsPrepended(kRoom, older);
+
+    QCOMPARE(m_model->data(m_model->index(0), TimelineModel::TimestampRole)
+                 .toDateTime().date(), older.last().timestamp.date());
+    const int secondDivider = 4;
+    QVERIFY(!m_model->data(m_model->index(secondDivider), role).toBool());
+    bool dividerNotified = false;
+    for (const QList<QVariant> &change : changes) {
+        const auto roles = change.at(2).value<QList<int>>();
+        if (change.at(0).value<QModelIndex>().row() <= secondDivider
+            && change.at(1).value<QModelIndex>().row() >= secondDivider
+            && (roles.isEmpty() || roles.contains(role))) {
+            dividerNotified = true;
+            break;
+        }
+    }
+    QVERIFY(dividerNotified);
 }
 
 void StateActivityGroupingTest::anOutOfOrderActivityRunKeepsOnlyForwardDividers()

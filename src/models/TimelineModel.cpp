@@ -1515,7 +1515,7 @@ bool TimelineModel::dividerIntroducesVisibleContent(int dividerRow) const
         || !dividerIntroducesVisibleContentIgnoringChronology(dividerRow))
         return false;
     const auto &e = m_events.at(dividerRow);
-    if (e.type != TimelineEvent::DateDivider)
+    if (e.type != TimelineEvent::DateDivider || m_roomId != m_realRoomId)
         return true;
     const QDate latest = latestShownDividerDateBefore(dividerRow);
     const QDate day = dividerDay(dividerRow);
@@ -1617,10 +1617,12 @@ void TimelineModel::emitPresentationGroupingChanged(int first, int last)
                          BeginsSenderGroupRole, ContinuesSenderGroupRole,
                          EndsSenderGroupRole, ShowSenderIdentityRole,
                          DividerIntroducesVisibleContentRole,
+                         TimestampRole,
                          TimestampIncludesDateRole });
-    if (last + 1 < exposed)
+    if (last + 1 < exposed && m_roomId == m_realRoomId)
         Q_EMIT dataChanged(index(last + 1), index(exposed - 1),
-                           { TimestampIncludesDateRole });
+                           { DividerIntroducesVisibleContentRole,
+                             TimestampIncludesDateRole });
 }
 
 void TimelineModel::rebuildThreadReplyIndex()
@@ -1742,9 +1744,16 @@ QVariant TimelineModel::data(const QModelIndex &index, int role) const
         }
         return out;
     }
-    case TimestampRole:          return e.timestamp;
+    case TimestampRole: {
+        if (e.type == TimelineEvent::DateDivider && m_roomId == m_realRoomId) {
+            const QDate day = dividerDay(raw);
+            if (day.isValid() && day != e.timestamp.toLocalTime().date())
+                return day.startOfDay();
+        }
+        return e.timestamp;
+    }
     case TimestampIncludesDateRole: {
-        if (e.isVirtual() || !e.timestamp.isValid())
+        if (m_roomId != m_realRoomId || e.isVirtual() || !e.timestamp.isValid())
             return false;
         const QDate latest = latestShownDividerDateBefore(raw);
         return latest.isValid()
