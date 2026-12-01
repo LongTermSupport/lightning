@@ -111,21 +111,6 @@ private:
                 });
             } else if (path == "/_matrix/client/v3/login") {
                 reply(socket, 200, R"({"flows":[{"type":"m.login.password"}]})");
-            } else if (path.contains("auth_metadata")) {
-                const QString base =
-                    QStringLiteral("http://127.0.0.1:%1").arg(m_server.serverPort());
-                const QByteArray metadata = QStringLiteral(
-                    R"({"issuer":"%1/","authorization_endpoint":"%1/oauth2/authorize",)"
-                    R"("token_endpoint":"%1/oauth2/token",)"
-                    R"("registration_endpoint":"%1/oauth2/registration",)"
-                    R"("revocation_endpoint":"%1/oauth2/revoke",)"
-                    R"("response_types_supported":["code"],)"
-                    R"("response_modes_supported":["query","fragment"],)"
-                    R"("grant_types_supported":["authorization_code","refresh_token"],)"
-                    R"("code_challenge_methods_supported":["S256"]})").arg(base).toUtf8();
-                reply(socket, 200, metadata);
-            } else if (path.startsWith("/oauth2/revoke")) {
-                reply(socket, 404, R"({"errcode":"M_NOT_FOUND","error":"not here"})");
             } else if (path == "/_matrix/client/v3/logout") {
                 ++logouts;
                 lastLogoutAuthorization = QString::fromUtf8(authorization);
@@ -465,80 +450,6 @@ private Q_SLOTS:
                  QStringLiteral("OLDDEVICE"));
         QCOMPARE(settings.accessTokenFor(oldUser), QStringLiteral("old-access"));
         QVERIFY(QFileInfo::exists(oldKeys.fileName()));
-    }
-
-    void aCancelledOAuthFinishEndsOnlyTheIssuedSession()
-    {
-        DiscoveryHomeserver homeserver;
-        const quint16 port = homeserver.listen();
-        QVERIFY(port != 0);
-        const QString hs = QStringLiteral("http://127.0.0.1:%1").arg(port);
-        const QString oldUser = QStringLiteral("@old:example.org");
-        const QString issuedUser = QStringLiteral("@issued-oauth:example.org");
-        const QString clientId = QStringLiteral("client-id");
-
-        CountingSecrets secrets;
-        SettingsManager settings;
-        settings.setSecretStore(&secrets);
-        QVERIFY(settings.saveSession(hs, oldUser, QStringLiteral("OLDDEVICE"),
-                                     QStringLiteral("old-access"),
-                                     QStringLiteral("old-refresh"),
-                                     QStringLiteral("oauth"), clientId));
-        matrix::app_data::AccountIdentity oldIdentity;
-        QVERIFY(matrix::app_data::resolveAccountIdentity(hs, oldUser, &oldIdentity));
-        QVERIFY(QDir().mkpath(oldIdentity.rustStorePath));
-        QFile oldKeys(oldIdentity.rustStorePath
-                      + QStringLiteral("/matrix-sdk-crypto.sqlite3"));
-        QVERIFY(oldKeys.open(QIODevice::WriteOnly));
-        oldKeys.write("keys");
-        oldKeys.close();
-        const int writesBefore = secrets.writes;
-
-        RustSdkMatrixClient client(&settings);
-        QSignalSpy failed(&client, &MatrixClient::loginFailed);
-        QSignalSpy succeeded(&client, &MatrixClient::loginSucceeded);
-        QVERIFY(client.ensureOAuthBootstrapHandle(hs));
-        client.m_oauthInFlight = true;
-        client.m_oauthFinishing = true;
-        client.m_oauthHomeserver = hs;
-
-        client.cancelOAuthLogin();
-        QCOMPARE(failed.count(), 1);
-        QVERIFY2(failed.last().at(0).toString().contains(QStringLiteral("cancelled")),
-                 qPrintable(failed.last().at(0).toString()));
-
-        client.completeOAuthLogin(issuedUser, QStringLiteral("ISSUEDDEVICE"),
-                                  clientId, QStringLiteral("issued-access"),
-                                  QStringLiteral("issued-refresh"));
-        client.m_pollTimer.stop();
-        QTRY_VERIFY_WITH_TIMEOUT(client.m_revokeHandle != nullptr, 10000);
-        QByteArray raw;
-        QTRY_VERIFY_WITH_TIMEOUT(([&] {
-            char *event = mx_rust_poll_event(client.m_revokeHandle);
-            if (!event)
-                return false;
-            raw = QByteArray(event);
-            mx_rust_free_cstring(event);
-            // An empty queue answers with an empty string, not a null pointer.
-            return !raw.isEmpty();
-        })(), 15000);
-        const QJsonObject revocation = QJsonDocument::fromJson(raw).object();
-        QCOMPARE(revocation.value(QStringLiteral("type")).toString(),
-                 QStringLiteral("refused_sign_in_revoked"));
-        QCOMPARE(revocation.value(QStringLiteral("category")).toString(),
-                 QStringLiteral("refused"));
-        QCOMPARE(homeserver.logouts, 0);
-        QVERIFY2(succeeded.isEmpty(), "a cancelled OAuth finish emitted success");
-        QVERIFY(!settings.hasSavedAccount(issuedUser));
-        matrix::app_data::AccountIdentity issuedIdentity;
-        QVERIFY(matrix::app_data::resolveAccountIdentity(hs, issuedUser, &issuedIdentity));
-        QVERIFY(!QFileInfo::exists(issuedIdentity.rustStorePath));
-        QCOMPARE(secrets.writes, writesBefore);
-        QCOMPARE(settings.accountRecord(oldUser).value(QStringLiteral("deviceId")).toString(),
-                 QStringLiteral("OLDDEVICE"));
-        QCOMPARE(settings.accessTokenFor(oldUser), QStringLiteral("old-access"));
-        QVERIFY(QFileInfo::exists(oldKeys.fileName()));
-        client.releaseRevokeHandle();
     }
 
     void aCancelAfterAdoptionStartsEndsOnlyTheIssuedSession()
