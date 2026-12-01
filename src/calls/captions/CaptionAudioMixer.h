@@ -38,6 +38,7 @@ public:
     quint64 consumedSamples() const;
     quint64 droppedUs() const;
     quint64 framesAllocated() const;
+    quint64 retainedFrames() const;
     bool gap() const;
     bool takeTainted();
     bool tainted() const;

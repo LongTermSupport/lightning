@@ -219,9 +219,15 @@ void CallCaptionController::drain()
 
     const bool gapBefore = m_mixer.gap();
     const QList<CaptionPcmChunk> chunks = m_mixer.take(streamId(), kDrainUs);
-    for (const CaptionPcmChunk &chunk : chunks)
+    bool sawGap = gapBefore || m_mixer.gap();
+    for (const CaptionPcmChunk &chunk : chunks) {
+        if (!m_recognizer || !m_streamStarted || chunk.id != streamId())
+            break;
+        if (chunk.gapBefore)
+            sawGap = true;
         m_recognizer->feed(chunk);
-    if (gapBefore && !m_gap) {
+    }
+    if (sawGap && !m_gap && m_streamStarted) {
         setGap(true);
         if (m_state == QStringLiteral("running"))
             setState(QStringLiteral("lagging"));
@@ -350,8 +356,10 @@ void CallCaptionController::onFailed(const CaptionStreamId &id,
     if (id != streamId() || !m_streamStarted || m_mixer.tainted())
         return;
     m_streamStarted = false;
+    m_userEnabled = false;
     if (m_recognizer)
         m_recognizer->stop();
+    m_mixer.endStream();
     qCInfo(lcCallCaptions) << "recognition failed"
                            << boundedFailureCategory(category);
     setState(QStringLiteral("failed"));
