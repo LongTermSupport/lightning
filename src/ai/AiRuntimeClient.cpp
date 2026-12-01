@@ -41,7 +41,7 @@ AiRuntimeClient::AiRuntimeClient(QString executablePath, QObject *parent)
     connect(&m_process, &QProcess::errorOccurred, this,
             [this](QProcess::ProcessError error) {
                 if (error == QProcess::FailedToStart)
-                    onProcessStopped();
+                    queueLaunchFailure();
             });
 }
 
@@ -169,55 +169,13 @@ int AiRuntimeClient::generationForRequest(bool defer) const
     return m_generation;
 }
 
-void AiRuntimeClient::settleLaunchFailure(bool emitExit)
+void AiRuntimeClient::queueLaunchFailure()
 {
-    if (m_stopHandled)
-        return;
-    m_stopHandled = true;
-    m_shuttingDown = false;
-    m_idleTimer.stop();
-    m_reader = runtime::FrameReader();
-    m_outbox.clear();
-    m_helloValid = false;
-    m_loadedModel.clear();
-
-    const auto requestIds = m_requests.keys();
-    for (const quint64 id : requestIds) {
-        auto it = m_requests.find(id);
-        if (it == m_requests.end())
-            continue;
-        const RequestState state = it.value();
-        m_requests.erase(it);
-        if (state.kind == RequestKind::Hello) {
-            if (state.helloEpoch != m_helloEpoch)
-                continue;
-            emit helloFinished(false, {});
-        } else if (state.kind == RequestKind::Probe) {
-            emit probeFinished(id, false, {});
-        } else {
-            m_loadModels.remove(id);
-            emit loadFinished(id, false, QStringLiteral("runtime_crashed"));
-        }
-    }
-
-    const auto jobIds = m_jobs.keys();
-    for (const quint64 id : jobIds) {
-        auto it = m_jobs.find(id);
-        if (it == m_jobs.end())
-            continue;
-        JobResult result;
-        result.jobId = id;
-        result.capability = it->request.capability;
-        result.source = it->request.source;
-        result.error = it->killReason != ErrorCode::None
-            ? it->killReason
-            : (it->cancelled ? ErrorCode::Cancelled : ErrorCode::RuntimeCrashed);
-        m_jobs.erase(it);
-        emit jobFinished(result);
-    }
-
-    if (emitExit)
-        emit exited();
+    const int generation = m_generation;
+    QTimer::singleShot(0, this, [this, generation] {
+        if (m_generation == generation)
+            onProcessStopped();
+    });
 }
 
 bool AiRuntimeClient::shouldDefer() const
@@ -255,7 +213,7 @@ void AiRuntimeClient::dispatchDeferred()
     for (const DeferredFrame &deferred : frames)
         m_outbox.append({deferred.bytes, deferred.runJobId, deferred.loadWatchId});
     if (!startIfNeeded()) {
-        settleLaunchFailure(false);
+        queueLaunchFailure();
         return;
     }
     for (const DeferredFrame &deferred : frames) {
@@ -307,7 +265,7 @@ void AiRuntimeClient::hello()
     if (defer)
         return;
     if (!startIfNeeded()) {
-        settleLaunchFailure(true);
+        queueLaunchFailure();
         return;
     }
     if (m_process.state() == QProcess::Running)
@@ -334,7 +292,7 @@ quint64 AiRuntimeClient::probe(const QString &modelPath, Capability capability)
     if (defer)
         return id;
     if (!startIfNeeded()) {
-        settleLaunchFailure(true);
+        queueLaunchFailure();
         return id;
     }
     if (m_process.state() == QProcess::Running)
@@ -367,7 +325,7 @@ quint64 AiRuntimeClient::load(const QString &modelPath, Capability capability, i
     if (defer)
         return id;
     if (!startIfNeeded()) {
-        settleLaunchFailure(true);
+        queueLaunchFailure();
         return id;
     }
     if (m_requests.contains(id))
@@ -430,7 +388,7 @@ void AiRuntimeClient::run(quint64 jobId, const JobRequest &request)
     if (defer)
         return;
     if (!startIfNeeded()) {
-        settleLaunchFailure(true);
+        queueLaunchFailure();
         return;
     }
     if (m_jobs.contains(jobId)) {

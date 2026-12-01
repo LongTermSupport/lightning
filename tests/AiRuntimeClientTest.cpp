@@ -99,6 +99,7 @@ private Q_SLOTS:
     void cancelBeforeTheFirstWriteNeverSendsTheRun();
     void eofOutsideAFrameExitsZeroAndInsideAFrameExitsTwo();
     void failedLaunchSettlesDeferredJobAndRequestOnce();
+    void failedLaunchReportsTheRequestAfterReturningItsId();
     void cancelledBeforeAShortWatchdogUsesTheCancelDeadline();
     void backendErrorAfterCancelStaysCancelled();
     void watchdogBeforeCancelStaysTimeoutOnce();
@@ -1010,6 +1011,20 @@ void AiRuntimeClientTest::failedLaunchSettlesDeferredJobAndRequestOnce()
     QVERIFY(later.wait(15000));
     QVERIFY(takeResult(later).error == ErrorCode::None);
     QCOMPARE(client.spawnCount(), spawns + 2);
+}
+
+void AiRuntimeClientTest::failedLaunchReportsTheRequestAfterReturningItsId()
+{
+    AiRuntimeClient client(kMockRuntime);
+    client.setLaunchFailureForTest(true);
+    QSignalSpy loads(&client, &AiRuntime::loadFinished);
+    const quint64 id =
+        client.load(QStringLiteral("/models/a.gguf"), Capability::Transcription, 0);
+    QVERIFY(id != 0);
+    QCOMPARE(loads.count(), 0);
+    QTRY_COMPARE(loads.count(), 1);
+    QCOMPARE(loads.first().at(0).toULongLong(), id);
+    QVERIFY(!loads.first().at(1).toBool());
 }
 
 void AiRuntimeClientTest::cancelledBeforeAShortWatchdogUsesTheCancelDeadline()

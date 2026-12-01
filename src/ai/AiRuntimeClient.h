@@ -114,7 +114,7 @@ private:
 
     bool startIfNeeded();
     int generationForRequest(bool defer) const;
-    void settleLaunchFailure(bool emitExit);
+    void queueLaunchFailure();
     void sendFrame(const QJsonObject &header, const QByteArray &payload = {});
     bool shouldDefer() const;
     void queueFrame(const QByteArray &frame, quint64 runJobId = 0,
