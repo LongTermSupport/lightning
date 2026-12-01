@@ -624,10 +624,9 @@ private Q_SLOTS:
         r.answerRead("present", blobOf({ { "textScale", 100 } }, kT0 - 2000), 1);
         QCOMPARE(r.client.writesOf(0).size(), 1);
 
+        const int beforeAnswer = r.client.reads.size();
         Q_EMIT r.client.syncedSettingsWritten(first.opId, 0, true, QString());
-        const int after = r.client.reads.size();
-        QTRY_VERIFY2(r.client.reads.size() > after,
-                     "a superseded PUT did not ask for a fresh merge");
+        QTRY_COMPARE(r.client.reads.size(), beforeAnswer + 1);
         r.answerRead("present", blobOf({ { "textScale", 100 } }, kT0 - 2000), 1);
         QTRY_COMPARE(r.client.writesOf(0).size(), 2);
         QCOMPARE(settingsOf(r.client.writesOf(0).last())
@@ -648,11 +647,11 @@ private Q_SLOTS:
         r.sync.setSyncEnabled(false);
         r.answerWrite();
         QVERIFY(!r.sync.enabled());
+        const int beforeEnable = r.client.reads.size();
         r.sync.setSyncEnabled(true);
         r.answerWrite();
         QVERIFY(r.sync.enabled());
-        const int reads = r.client.reads.size();
-        QTRY_COMPARE(r.client.reads.size(), reads + 1);
+        QTRY_COMPARE(r.client.reads.size(), beforeEnable + 1);
         r.answerRead("present", blobOf({ { "reducedMotion", true } }, kT0 + 6000), 1);
         const qint64 baselineTs =
             r.sync.stateForTesting().lastTs.value(QStringLiteral("reducedMotion"));
@@ -675,11 +674,11 @@ private Q_SLOTS:
 
         r.sync.setSyncEnabled(false);
         r.answerWrite();
+        const int beforeEnable = r.client.reads.size();
         r.sync.setSyncEnabled(true);
         r.answerWrite();
         QVERIFY(r.sync.enabled());
-        const int reads = r.client.reads.size();
-        QTRY_COMPARE(r.client.reads.size(), reads + 1);
+        QTRY_COMPARE(r.client.reads.size(), beforeEnable + 1);
         r.answerRead("present", blobOf({ { "reducedMotion", true } }, kT0 + 6000), 1);
 
         Q_EMIT r.client.syncedSettingsWritten(first.opId, 0, false,
