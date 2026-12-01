@@ -1914,7 +1914,7 @@ mod tests {
 
         let op_id = 9_300_017;
         let (started_tx, started_rx) = std::sync::mpsc::channel();
-        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
         start_export_scoped_with(
             &handle,
             target.clone(),
@@ -1925,11 +1925,12 @@ mod tests {
             move |client, _secret, _scope, _collected| {
                 Box::new(move |path| {
                     Box::pin(async move {
-                        // The writer holds the client, like the production path.
+                        // The writer holds the client and parks on the async
+                        // runtime, so a runtime shutdown really drops it.
                         let _client = client;
                         std::fs::write(&path, "staged export").expect("stage write");
                         let _ = started_tx.send(());
-                        let _ = release_rx.recv();
+                        let _ = release_rx.await;
                         Ok::<usize, &'static str>(1)
                     })
                 })
@@ -1953,8 +1954,8 @@ mod tests {
             "staging survives the retired handle"
         );
 
-        release_tx.send(()).expect("release writer");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let _ = release_tx.send(());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let terminal = loop {
             let terminal = take_export_terminal(op_id);
             if !terminal.is_empty() {
@@ -1966,8 +1967,14 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(10));
         };
-        assert!(terminal.contains("\"ok\":true"), "{terminal}");
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), "staged export");
+        // The retiring handle bumped the lifecycle, so the writer must not
+        // publish; it still has to report and clean its own staging.
+        assert!(terminal.contains("\"ok\":false"), "{terminal}");
+        assert!(
+            terminal.contains("\"category\":\"cancelled\""),
+            "{terminal}"
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "previous export");
         assert!(partial_files(&stage_dir).is_empty());
         assert!(
             take_export_terminal(op_id).is_empty(),
