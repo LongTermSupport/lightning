@@ -376,7 +376,7 @@ void DictationController::onResultReady(quint64 jobId)
         if (!text.isEmpty())
             Q_EMIT utteranceReady(m_owner.toVariantMap(), text);
     } else if (result->error != ErrorCode::Cancelled) {
-        setError(errorId(result->error));
+        setError(lightning::ai::errorId(result->error));
     }
     if (result->error == ErrorCode::FeatureDisabled
         || result->error == ErrorCode::RuntimeMissing
@@ -438,19 +438,22 @@ void DictationController::setError(const QString &id)
         return;
     m_errorId = id;
     m_errorText.clear();
-    auto code = errorFromId(id);
+    auto code = lightning::ai::errorFromId(id);
     if (code) {
-        m_errorText = errorText(*code, Capability::Dictation);
+        m_errorText = lightning::ai::errorText(*code, Capability::Dictation);
     } else if (id == QLatin1String("disabled")) {
-        m_errorText = errorText(ErrorCode::FeatureDisabled, Capability::Dictation);
+        m_errorText = lightning::ai::errorText(
+            ErrorCode::FeatureDisabled, Capability::Dictation);
     } else if (id == QLatin1String("runtime_missing")) {
-        m_errorText = errorText(ErrorCode::RuntimeMissing, Capability::Dictation);
+        m_errorText = lightning::ai::errorText(
+            ErrorCode::RuntimeMissing, Capability::Dictation);
     } else if (id == QLatin1String("model_missing")) {
-        m_errorText = errorText(ErrorCode::ModelMissing, Capability::Dictation);
+        m_errorText = lightning::ai::errorText(
+            ErrorCode::ModelMissing, Capability::Dictation);
     } else if (id == QLatin1String("microphone_failed")
                || id == QLatin1String("device_lost")) {
-        m_errorText =
-            errorText(ErrorCode::MicrophoneUnavailable, Capability::Dictation);
+        m_errorText = lightning::ai::errorText(
+            ErrorCode::MicrophoneUnavailable, Capability::Dictation);
     }
     Q_EMIT errorChanged();
 }
