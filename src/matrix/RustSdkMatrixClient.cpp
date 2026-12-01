@@ -2177,7 +2177,6 @@ void RustSdkMatrixClient::completeOAuthLogin(const QString &userId,
         m_browserAdoption.refreshToken = refreshToken;
         m_browserAdoption.flow = QStringLiteral("oauth");
         m_browserAdoption.signInHandle = signInHandle;
-        m_browserAdoption.generation = ++m_browserAdoptionGeneration;
         m_browserAdoption.pending = true;
         return;
     }
@@ -2231,7 +2230,6 @@ void RustSdkMatrixClient::completeSsoLogin(const QString &userId,
         m_browserAdoption.refreshToken = refreshToken;
         m_browserAdoption.flow = QStringLiteral("sso");
         m_browserAdoption.signInHandle = signInHandle;
-        m_browserAdoption.generation = ++m_browserAdoptionGeneration;
         m_browserAdoption.pending = true;
         return;
     }
@@ -6382,8 +6380,13 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
         const QString answerUserId =
             event.value(QStringLiteral("user_id")).toString().trimmed();
         const bool sentBareUsername = std::exchange(m_loginSentBareUsername, false);
+        const QString answerDeviceId =
+            event.value(QStringLiteral("device_id")).toString();
         if (m_cancelledBrowserAdoption.active
-            && m_cancelledBrowserAdoption.userId == answerUserId) {
+            && m_cancelledBrowserAdoption.userId == answerUserId
+            && (answerDeviceId.isEmpty()
+                || m_cancelledBrowserAdoption.deviceId.isEmpty()
+                || answerDeviceId == m_cancelledBrowserAdoption.deviceId)) {
             // The user cancelled while this restore was pending. The attempt's
             // record, keyring pair and store were already rolled back and its
             // session ended; this stale success must change nothing.

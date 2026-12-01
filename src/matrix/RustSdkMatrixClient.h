@@ -1078,13 +1078,11 @@ private:
         QString previousAuthType;
         QString previousClientId;
         void *signInHandle = nullptr;
-        quint64 generation = 0;
         bool saved = false;
         bool cancelled = false;
         bool pending = false;
     };
     BrowserAdoption m_browserAdoption;
-    quint64 m_browserAdoptionGeneration = 0;
     struct CancelledBrowserAdoption {
         bool active = false;
         QString userId;
