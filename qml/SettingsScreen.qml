@@ -425,6 +425,10 @@ Item {
           section: "shortcuts",
           breadcrumb: qsTr("Keyboard shortcuts · Message formatting"),
           anchor: "shortcutRow_composer.bold" },
+        { title: qsTr("Close the thread"),
+          keywords: QT_TR_NOOP("close thread panel side view shortcut"),
+          section: "shortcuts", breadcrumb: qsTr("Keyboard shortcuts"),
+          anchor: "shortcutRow_thread.close" },
 
         { title: qsTr("Microphone"),
           keywords: QT_TR_NOOP("microphone mic input device voice call audio sound"),

@@ -46,6 +46,7 @@ bool paletteOnly(const QString &id)
         QStringLiteral("view.toggleLayoutPreset"),
         QStringLiteral("thread.togglePlacement"),
         QStringLiteral("thread.openRootInRoom"),
+        QStringLiteral("thread.close"),
         QStringLiteral("composer.toggleHeight"),
         QStringLiteral("timeline.jumpToLatestAndCompose"),
         QStringLiteral("call.toggleCamera"),
@@ -144,6 +145,35 @@ private Q_SLOTS:
                                            QStringLiteral("Ctrl+Alt+Shift+D")).isEmpty());
         QCOMPARE(registry.sequenceFor(QStringLiteral("view.toggleLayoutPreset")),
                  QString());
+    }
+
+    void closeThreadIsRegisteredAndRefusesCopy()
+    {
+        SettingsManager settings;
+        ShortcutRegistry registry(&settings);
+        const QString id = QStringLiteral("thread.close");
+        QCOMPARE(roleFor(registry, id, ShortcutRegistry::DescriptionRole),
+                 QStringLiteral("Close the thread"));
+        QCOMPARE(roleFor(registry, id, ShortcutRegistry::CategoryRole),
+                 roleFor(registry, QStringLiteral("thread.openRootInRoom"),
+                         ShortcutRegistry::CategoryRole));
+        QCOMPARE(roleFor(registry, id, ShortcutRegistry::ContextRole),
+                 QString::number(int(ShortcutRegistry::GlobalContext)));
+        QCOMPARE(registry.defaultSequenceFor(id), QString());
+        QCOMPARE(registry.sequenceFor(id), QString());
+        QVERIFY(!registry.validationError(id, QStringLiteral("Esc")).isEmpty());
+        QVERIFY(registry.isReserved(QStringLiteral("Esc")));
+
+        QCOMPARE(registry.setBinding(id, QStringLiteral("Ctrl+Alt+W")), QString());
+        QCOMPARE(registry.sequenceFor(id), QStringLiteral("Ctrl+Alt+W"));
+        QCOMPARE(registry.conflictCount(), 0);
+
+        const QString refused = registry.setBinding(id, QStringLiteral("Ctrl+C"));
+        QVERIFY2(refused.contains(QStringLiteral("already used for")), qPrintable(refused));
+        QVERIFY2(refused.contains(QStringLiteral("Ctrl+C")), qPrintable(refused));
+        QVERIFY2(refused.contains(QStringLiteral("Copy accelerator")), qPrintable(refused));
+        QCOMPARE(registry.sequenceFor(id), QStringLiteral("Ctrl+Alt+W"));
+        QVERIFY(registry.isReserved(QStringLiteral("Ctrl+C")));
     }
 
     void dialogBindingsAreScopedAndHaveNoFalseCopyConflict()

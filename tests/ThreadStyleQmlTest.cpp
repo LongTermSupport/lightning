@@ -942,6 +942,46 @@ ApplicationWindow {
                      id);
     }
 
+    void theCloseThreadShortcutClosesInBothPlacements()
+    {
+        auto *registry = m_controller->shortcuts();
+        QVERIFY(registry);
+        QCOMPARE(registry->setBinding(QStringLiteral("thread.close"),
+                                      QStringLiteral("Ctrl+Alt+W")), QString());
+        for (int placement : {0, 1}) {
+            QVERIFY(m_controller->settings()->setProperty("threadPlacement", placement));
+            QString root;
+            openThreadPanel(&root);
+            if (QTest::currentTestFailed())
+                return;
+            QVERIFY(m_controller->thread()->active());
+            QTest::keyClick(m_window, Qt::Key_W,
+                            Qt::ControlModifier | Qt::AltModifier);
+            QTRY_COMPARE_WITH_TIMEOUT(m_controller->thread()->state(),
+                                      ThreadController::Closed, 4000);
+            QTRY_VERIFY(!item("threadPanel")->isVisible());
+        }
+    }
+
+    void theCloseThreadShortcutYieldsToComposerTyping()
+    {
+        auto *registry = m_controller->shortcuts();
+        QVERIFY(registry);
+        QCOMPARE(registry->setBinding(QStringLiteral("thread.close"),
+                                      QStringLiteral("Q")), QString());
+        QString root;
+        openThreadPanel(&root);
+        if (QTest::currentTestFailed())
+            return;
+        auto *editor = item("threadComposerInput");
+        QVERIFY(editor);
+        editor->forceActiveFocus();
+        QTRY_VERIFY(editor->hasActiveFocus());
+        QTest::keyClick(m_window, Qt::Key_Q);
+        QCOMPARE(editor->property("text").toString(), QStringLiteral("q"));
+        QVERIFY(m_controller->thread()->active());
+    }
+
     void threadPanelTakesTheSelectionAndComposerShortcuts()
     {
         QString root;

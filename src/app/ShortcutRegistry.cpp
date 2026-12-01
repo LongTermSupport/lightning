@@ -561,6 +561,8 @@ void ShortcutRegistry::buildTables()
           {}, GlobalContext },
         { QStringLiteral("thread.openRootInRoom"), navCat,
           tr("Open the current thread root in its room"), {}, GlobalContext },
+        { QStringLiteral("thread.close"), navCat,
+          tr("Close the thread"), {}, GlobalContext },
 
         { QStringLiteral("dialog.previousItem"), dialogCat,
           tr("Select the previous item or Settings section"),

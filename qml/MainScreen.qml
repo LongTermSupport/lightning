@@ -331,6 +331,14 @@ Item {
                  && app.thread.rootEventId !== "" && !quickSwitcher.visible
         onActivated: timelinePane.openThreadRootInRoom(app.thread.rootEventId)
     }
+    Shortcut {
+        sequences: {
+            var _rev = app.shortcuts.bindingRevision
+            return [app.shortcuts.sequenceFor("thread.close")]
+        }
+        enabled: app.loggedIn && app.thread.active && !quickSwitcher.visible
+        onActivated: app.thread.close()
+    }
 
     Shortcut {
         sequences: {
