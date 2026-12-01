@@ -20620,28 +20620,59 @@ mod privacy_settings_outcome_tests {
         }
     }
 
-    /// Returns whether the match came from the reserved terminal lane.
     unsafe fn wait_any(
         handle: *mut c_void,
         what: &str,
+        op_id: u64,
         mut pred: impl FnMut(&Value) -> bool,
     ) -> (bool, Value) {
         let deadline = Instant::now() + Duration::from_secs(20);
+        let mut observed = Vec::new();
         loop {
-            if let Some(found) = unsafe { drain(handle, true) }
-                .into_iter()
-                .find(|value| pred(value))
-            {
-                return (true, found);
+            for command in [true, false] {
+                observed.extend(unsafe { drain(handle, command) }
+                    .into_iter().map(|value| (command, value)));
             }
-            if let Some(found) = unsafe { drain(handle, false) }
-                .into_iter()
-                .find(|value| pred(value))
-            {
-                return (false, found);
+            let finished = state(handle).room_action_tasks.lock().expect("action tasks")
+                .iter().all(|task| task.is_finished());
+            if finished && observed.iter().any(|(_, value)| pred(value)) {
+                for command in [true, false] {
+                    observed.extend(unsafe { drain(handle, command) }
+                        .into_iter().map(|value| (command, value)));
+                }
+                let mut terminals = observed.into_iter()
+                    .filter(|(_, value)| value["op_id"].as_u64() == Some(op_id));
+                let found = terminals.next().expect("operation terminal");
+                assert!(terminals.next().is_none(), "duplicate operation terminal for {what}");
+                assert!(pred(&found.1), "unexpected terminal for {what}");
+                return found;
             }
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn terminal_collector_rejects_duplicates_in_either_lane() {
+        for (index, duplicate_command) in [true, false].into_iter().enumerate() {
+            let (handle, dir) = bridge(&format!("ffi-privacy-duplicate-{index}"));
+            let bridge = state(handle);
+            bridge.command_events.lock().expect("command events").push_back(
+                serde_json::json!({"type": "ignored_users_list", "op_id": 12101}).to_string());
+            let duplicate_lane = if duplicate_command {
+                &bridge.command_events
+            } else {
+                &bridge.events
+            };
+            duplicate_lane.lock().expect("duplicate events").push_back(
+                serde_json::json!({"type": "op_outcome", "op_id": 12101}).to_string());
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+                wait_any(handle, "duplicate", 12101, |value| {
+                    value["type"] == "ignored_users_list" && value["op_id"] == 12101
+                })
+            }));
+            unsafe { finish(handle, dir) };
+            assert!(result.is_err(), "duplicate terminal was discarded");
         }
     }
 
@@ -20789,14 +20820,13 @@ mod privacy_settings_outcome_tests {
         unsafe {
             let err = take(super::mx_rust_list_ignored_users(handle, 11201));
             assert!(err.is_empty(), "ignored-users read refused: {err}");
-            let (command, found) = wait_any(handle, "ignored users", |value| {
+            let (command, found) = wait_any(handle, "ignored users", 11201, |value| {
                 value["type"] == "ignored_users_list" && value["op_id"] == 11201
             });
             assert!(command, "the typed result did not use the reserved terminal lane");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["ok"], true);
             assert_eq!(found["users"].as_array().map(Vec::len), Some(0));
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 11201, lifecycle);
             finish(handle, dir);
         }
@@ -20811,7 +20841,7 @@ mod privacy_settings_outcome_tests {
         unsafe {
             let err = take(super::mx_rust_push_rules_snapshot(handle, 11301));
             assert!(err.is_empty(), "push-rules read refused: {err}");
-            let (command, found) = wait_any(handle, "push rules", |value| {
+            let (command, found) = wait_any(handle, "push rules", 11301, |value| {
                 value["type"] == "push_rules_snapshot" && value["op_id"] == 11301
             });
             assert!(command, "the typed result did not use the reserved terminal lane");
@@ -20819,7 +20849,6 @@ mod privacy_settings_outcome_tests {
             assert_eq!(found["ok"], true);
             assert_eq!(found["master_mute"], false);
             assert_eq!(found["keywords"].as_array().map(Vec::len), Some(0));
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 11301, lifecycle);
             finish(handle, dir);
         }
@@ -20837,14 +20866,13 @@ mod privacy_settings_outcome_tests {
             let err = take(super::mx_rust_push_rules_simulate(
                 handle, room.as_ptr(), body.as_ptr(), 0, 11401));
             assert!(err.is_empty(), "simulation refused: {err}");
-            let (command, found) = wait_any(handle, "push simulation", |value| {
+            let (command, found) = wait_any(handle, "push simulation", 11401, |value| {
                 value["type"] == "push_rules_simulation" && value["op_id"] == 11401
             });
             assert!(command, "the typed failure did not use the reserved terminal lane");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["ok"], false);
             assert_eq!(found["category"], "room_not_found");
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 11401, lifecycle);
             finish(handle, dir);
         }
@@ -20861,7 +20889,7 @@ mod privacy_settings_outcome_tests {
             let err = take(super::mx_rust_set_user_ignored(
                 handle, user.as_ptr(), 1, 11601));
             assert!(err.is_empty(), "ignore refused: {err}");
-            let (command, found) = wait_any(handle, "ignore result", |value| {
+            let (command, found) = wait_any(handle, "ignore result", 11601, |value| {
                 value["type"] == "ignore_user_result" && value["op_id"] == 11601
             });
             assert!(command, "the typed failure did not use the reserved terminal lane");
@@ -20870,7 +20898,6 @@ mod privacy_settings_outcome_tests {
             assert_eq!(found["ignored"], true);
             assert_eq!(found["ok"], false);
             assert!(!found["category"].as_str().unwrap_or_default().is_empty());
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 11601, lifecycle);
             assert_eq!(
                 account_data_writes(bridge, &server), 1,
@@ -20891,14 +20918,13 @@ mod privacy_settings_outcome_tests {
             let err = take(super::mx_rust_set_user_ignored(
                 handle, user.as_ptr(), 0, 11701));
             assert!(err.is_empty(), "unignore refused: {err}");
-            let (command, found) = wait_any(handle, "unignore result", |value| {
+            let (command, found) = wait_any(handle, "unignore result", 11701, |value| {
                 value["type"] == "ignore_user_result" && value["op_id"] == 11701
             });
             assert!(command, "the typed result did not use the reserved terminal lane");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["ignored"], false);
             assert_eq!(found["ok"], true);
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 11701, lifecycle);
             assert_eq!(
                 account_data_writes(bridge, &server), 0,
@@ -20923,14 +20949,13 @@ mod privacy_settings_outcome_tests {
             let err = take(super::mx_rust_media_fetch_mxc(
                 handle, mxc.as_ptr(), 96, 96, 11801));
             assert!(err.is_empty(), "thumbnail refused: {err}");
-            let (command, found) = wait_any(handle, "thumbnail", |value| {
+            let (command, found) = wait_any(handle, "thumbnail", 11801, |value| {
                 value["type"] == "media_ready" && value["op_id"] == 11801
             });
             assert!(command, "the typed result did not use the reserved terminal lane");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["key"], "mxc://example.org/thumb");
             assert!(found["size"].as_u64().unwrap_or(0) > 0);
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 11801, lifecycle);
             finish(handle, dir);
         }
