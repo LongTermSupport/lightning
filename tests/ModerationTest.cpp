@@ -855,6 +855,15 @@ private Q_SLOTS:
         QVERIFY(!reason.contains(QStringLiteral("bad words")));
         QVERIFY(!reason.contains(QStringLiteral("secret quote")));
         QVERIFY(reason.contains(kEvent));
+
+        client.logout();
+        ctl.beginMessageReport(kRoom, kEvent);
+        ctl.setCategory(QStringLiteral("spam"));
+        ctl.setIncludeText(true);
+        QVERIFY2(ctl.reportDraft().value(QStringLiteral("previewText"))
+                     .toString().contains(QStringLiteral("bad words")),
+                 "a signed-out session kept its redaction memory");
+        ctl.cancelReport();
     }
 
     void anUncertainReportIsNotOfferedAgain()
@@ -921,7 +930,7 @@ private Q_SLOTS:
         ctl.setNote(QStringLiteral("pending"));
         QVERIFY(!ctl.reportDraft().isEmpty());
 
-        ctl.clearForLock();
+        QVERIFY(QMetaObject::invokeMethod(&ctl, "clearForLock"));
         QVERIFY(ctl.reportDraft().isEmpty());
         QVERIFY(!ctl.reportPromptActive());
         QVERIFY(!ctl.busy());

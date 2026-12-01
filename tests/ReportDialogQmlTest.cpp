@@ -389,7 +389,8 @@ private Q_SLOTS:
         QVERIFY(discard);
         QTRY_VERIFY_WITH_TIMEOUT(discard->property("opened").toBool(), 2000);
 
-        m_app->moderation()->clearForLock();
+        QVERIFY(QMetaObject::invokeMethod(m_app->moderation(),
+                                          "clearForLock"));
         settle();
         QVERIFY2(!discard->property("opened").toBool(),
                  "the discard prompt survived the lock clear");
