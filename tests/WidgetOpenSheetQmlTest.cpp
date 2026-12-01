@@ -284,6 +284,11 @@ public:
         return true;
     }
 
+    void pressAt(const QPoint &point) const
+    {
+        QTest::mouseClick(quick, Qt::LeftButton, {}, point);
+    }
+
     void repeatPress(const QPoint &point, int count) const
     {
         // Deliver to the window directly so repeated input is not separated by
@@ -657,9 +662,13 @@ private Q_SLOTS:
         QVERIFY(review->isVisible());
 
         // The re-review is the primary action now. A rapid repeat must not
-        // hand the same pointer to the confirm control that replaces it.
-        const QPoint primary = h.centre(review);
-        h.repeatPress(primary, 3);
+        // hand the same pointer to the confirm control that replaces it. Aim
+        // near the top of the control: clearing the notice moves the row up,
+        // so the centre would land below the replacement.
+        const QPoint primary =
+            review->mapToScene(QPointF(review->width() / 2, 4)).toPoint();
+        h.pressAt(primary);
+        h.repeatPress(primary, 2);
         settle();
         QCOMPARE(h.opens, 0);
         QTRY_VERIFY(open->isVisible());
