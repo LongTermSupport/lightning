@@ -236,12 +236,13 @@ private slots:
         const QString source = m_sounds.filePath(QStringLiteral("8k.wav"));
         writeFile(source, wavOf(1, 8000, 1));
         SoundRegistry::setFallbackDecodeForTest(true);
-        QCOMPARE(registry.importFile(QStringLiteral("ring"),
+        QCOMPARE(registry.importFile(QStringLiteral("connected"),
                                      QUrl::fromLocalFile(source)),
                  SoundRegistry::ImportError::Undecodable);
         SoundRegistry::setFallbackDecodeForTest(false);
-        QVERIFY(!registry.hasCustom(QStringLiteral("ring")));
-        QVERIFY(!QFileInfo::exists(m_sounds.filePath(QStringLiteral("ring.wav"))));
+        QVERIFY(!registry.hasCustom(QStringLiteral("connected")));
+        QVERIFY(!QFileInfo::exists(
+            m_sounds.filePath(QStringLiteral("connected.wav"))));
     }
 
     void aFailedAsyncImportKeepsThePreviousSound()
