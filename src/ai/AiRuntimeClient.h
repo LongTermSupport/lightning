@@ -123,6 +123,10 @@ private:
     bool m_stopHandled = true;
     bool m_shuttingDown = false;
     int m_spawnCount = 0;
+    quint64 m_processGeneration = 0;
+    quint64 m_idleGeneration = 0;
+    QMetaObject::Connection m_finishedConnection;
+    QMetaObject::Connection m_errorConnection;
     int m_idleMs = 120'000;
     int m_watchdogOverrideMs = 0;
     quint64 m_nextRequestId = 1;

@@ -597,7 +597,10 @@ void TesseractRuntimeTest::loadSetFailureKeepsThePreviousSelection()
     QTemporaryDir copies;
     QVERIFY(copies.isValid());
     const QString deu = copies.filePath(QStringLiteral("deu.traineddata"));
+    const QString corrupt = writeFile(copies, QStringLiteral("fra.traineddata"),
+                                      QByteArrayLiteral("not a tesseract model"));
     QVERIFY(QFile::copy(model, deu));
+    QVERIFY(!corrupt.isEmpty());
 
     TesseractBackend backend;
     QString error;
@@ -607,9 +610,14 @@ void TesseractRuntimeTest::loadSetFailureKeepsThePreviousSelection()
     QVERIFY(!directory.isEmpty());
 
     QVERIFY(!backend.loadModels(
-        {model, deu, QStringLiteral("/nonexistent/lightning-ai-test/fra.traineddata")},
+        {model, deu, QStringLiteral("/nonexistent/lightning-ai-test/deu.traineddata")},
         Capability::Ocr, 0, &error));
     QCOMPARE(error, QStringLiteral("model_missing"));
+    QCOMPARE(backend.modelDirectoryForTest(), directory);
+
+    // The corrupt file passes path validation, so the failure reaches Init.
+    QVERIFY(!backend.loadModels({model, corrupt}, Capability::Ocr, 0, &error));
+    QCOMPARE(error, QStringLiteral("model_incompatible"));
     QCOMPARE(backend.modelDirectoryForTest(), directory);
     const QStringList files =
         QDir(directory).entryList(QDir::Files | QDir::NoDotAndDotDot);
@@ -844,8 +852,11 @@ void TesseractRuntimeTest::diagnosticsContainNoRecognisedText()
     }
     qInstallMessageHandler(previous);
 
-    for (const QString &message : std::as_const(g_messages))
+    for (const QString &message : std::as_const(g_messages)) {
         QVERIFY(!message.contains(QStringLiteral("Lightning")));
+        QVERIFY(!message.contains(QStringLiteral("SourceResolution")));
+        QVERIFY(!message.contains(QStringLiteral("SetImage")));
+    }
 
     QProcess process;
     process.setProgram(kRuntime);
@@ -878,6 +889,8 @@ void TesseractRuntimeTest::diagnosticsContainNoRecognisedText()
     QVERIFY(process.waitForFinished(10000));
     const QByteArray standardError = process.readAllStandardError();
     QVERIFY(!standardError.contains("Lightning"));
+    QVERIFY(!standardError.contains("SourceResolution"));
+    QVERIFY(!standardError.contains("SetImage"));
 }
 
 void TesseractRuntimeTest::catalogPinsVerifiedTessdata()

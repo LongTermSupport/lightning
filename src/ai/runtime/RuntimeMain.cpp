@@ -172,9 +172,11 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
 
     const auto output = std::make_shared<Output>();
     auto backendPtr = std::shared_ptr<EngineBackend>(std::move(backend));
-    auto cancelled = std::make_shared<std::atomic_bool>(false);
     FrameReader reader;
     std::thread runThread;
+    std::shared_ptr<std::atomic_bool> runCancelled;
+    std::atomic_bool runActive{false};
+    qint64 runJob = 0;
     char buffer[64 * 1024];
 
     while (true) {
@@ -247,20 +249,27 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                 continue;
             }
             if (op == QLatin1String("unload")) {
+                if (runActive.load() && runCancelled)
+                    runCancelled->store(true);
                 if (runThread.joinable())
                     runThread.join();
+                runActive.store(false);
                 backendPtr->unload();
                 reply(QJsonObject{{QStringLiteral("ok"), true}});
                 continue;
             }
             if (op == QLatin1String("cancel")) {
-                cancelled->store(true);
+                const qint64 job = header.value(QStringLiteral("job")).toInteger();
+                if (runActive.load() && runCancelled && job == runJob)
+                    runCancelled->store(true);
                 continue;
             }
             if (op == QLatin1String("shutdown")) {
-                cancelled->store(true);
+                if (runActive.load() && runCancelled)
+                    runCancelled->store(true);
                 if (runThread.joinable())
                     runThread.join();
+                runActive.store(false);
                 backendPtr->unload();
                 reply(QJsonObject{{QStringLiteral("ok"), true}});
                 std::fflush(stdout);
@@ -276,12 +285,24 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                     continue;
                 }
                 const qint64 job = header.value(QStringLiteral("job")).toInteger();
+                if (runActive.load()) {
+                    JobResult busy;
+                    busy.capability = *capability;
+                    busy.error = ErrorCode::Busy;
+                    writeFrame(output, resultHeader(busy, job));
+                    continue;
+                }
                 const QJsonObject params =
                     header.value(QStringLiteral("params")).toObject();
                 const QJsonObject payloadInfo =
                     header.value(QStringLiteral("payloadInfo")).toObject();
                 QByteArray payload = frame->payload;
-                cancelled->store(false);
+                if (runThread.joinable())
+                    runThread.join();
+                auto cancellation = std::make_shared<std::atomic_bool>(false);
+                runCancelled = cancellation;
+                runJob = job;
+                runActive.store(true);
 
                 auto lastProgress = std::make_shared<std::chrono::steady_clock::time_point>(
                     std::chrono::steady_clock::now()
@@ -301,12 +322,12 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                                QJsonObject{{QStringLiteral("job"), QJsonValue(double(job))},
                                 {QStringLiteral("text"), text}});
                 };
-                RunContext context{*cancelled, std::move(progress), std::move(partial)};
-                if (runThread.joinable())
-                    runThread.join();
+                RunContext context{*cancellation, std::move(progress),
+                                   std::move(partial)};
                 runThread = std::thread(
                     [backendPtr, capability = *capability, params, payloadInfo,
-                     payload = std::move(payload), context, output, job]() {
+                     payload = std::move(payload), context, output, job,
+                     cancellation, &runActive]() {
                         JobResult result;
                         try {
                             result = backendPtr->run(capability, params, payloadInfo,
@@ -316,6 +337,7 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                             result.error = ErrorCode::EngineFailed;
                         }
                         writeFrame(output, resultHeader(result, job));
+                        runActive.store(false);
                     });
                 continue;
             }
@@ -325,17 +347,21 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
         }
 
         if (reader.failed()) {
-            cancelled->store(true);
+            if (runActive.load() && runCancelled)
+                runCancelled->store(true);
             if (runThread.joinable())
                 runThread.join();
+            runActive.store(false);
             backendPtr->unload();
             return 2;
         }
     }
 
-    cancelled->store(true);
+    if (runActive.load() && runCancelled)
+        runCancelled->store(true);
     if (runThread.joinable())
         runThread.join();
+    runActive.store(false);
     backendPtr->unload();
     return 0;
 }

@@ -38,13 +38,6 @@ AiRuntimeClient::AiRuntimeClient(QString executablePath, QObject *parent)
             &AiRuntimeClient::onReadyRead);
     connect(&m_process, &QProcess::readyReadStandardError, this,
             &AiRuntimeClient::onStandardError);
-    connect(&m_process, &QProcess::finished, this,
-            [this](int, QProcess::ExitStatus) { onProcessStopped(); });
-    connect(&m_process, &QProcess::errorOccurred, this,
-            [this](QProcess::ProcessError error) {
-                if (error == QProcess::FailedToStart)
-                    onProcessStopped();
-            });
 }
 
 AiRuntimeClient::~AiRuntimeClient()
@@ -138,6 +131,27 @@ void AiRuntimeClient::startIfNeeded()
     m_stderrBytes = 0;
     m_stopHandled = false;
     m_shuttingDown = false;
+    ++m_processGeneration;
+    const quint64 generation = m_processGeneration;
+    if (m_finishedConnection)
+        disconnect(m_finishedConnection);
+    if (m_errorConnection)
+        disconnect(m_errorConnection);
+    m_finishedConnection = connect(
+        &m_process, &QProcess::finished, this,
+        [this, generation](int, QProcess::ExitStatus) {
+            if (m_processGeneration != generation)
+                return;
+            onProcessStopped();
+        });
+    m_errorConnection = connect(
+        &m_process, &QProcess::errorOccurred, this,
+        [this, generation](QProcess::ProcessError error) {
+            if (m_processGeneration != generation)
+                return;
+            if (error == QProcess::FailedToStart)
+                onProcessStopped();
+        });
     m_runtimeTempDir.reset();
     m_runtimeTempDir = std::make_unique<QTemporaryDir>(
         QDir(QDir::tempPath()).filePath(QStringLiteral("lightning-ai-runtime-XXXXXX")));
@@ -158,8 +172,10 @@ void AiRuntimeClient::startIfNeeded()
 #endif
     ++m_spawnCount;
     m_process.start();
-    if (m_idleMs > 0)
+    if (m_idleMs > 0) {
+        m_idleGeneration = m_processGeneration;
         m_idleTimer.start(m_idleMs);
+    }
 }
 
 void AiRuntimeClient::sendFrame(const QJsonObject &header, const QByteArray &payload)
@@ -275,7 +291,11 @@ void AiRuntimeClient::run(quint64 jobId, const JobRequest &request)
     sendFrame(header, request.payload);
     m_idleTimer.stop();
 
-    QTimer::singleShot(watchdogMs(request.capability), this, [this, jobId] {
+    const quint64 generation = m_processGeneration;
+    QTimer::singleShot(watchdogMs(request.capability), this,
+                       [this, jobId, generation] {
+        if (m_processGeneration != generation)
+            return;
         auto it = m_jobs.find(jobId);
         if (it == m_jobs.end() || it->killReason != ErrorCode::None)
             return;
@@ -294,7 +314,10 @@ void AiRuntimeClient::cancel(quint64 jobId)
     header.insert(QStringLiteral("job"), QJsonValue(double(jobId)));
     sendFrame(header);
 
-    QTimer::singleShot(kCancelKillMs, this, [this, jobId] {
+    const quint64 generation = m_processGeneration;
+    QTimer::singleShot(kCancelKillMs, this, [this, jobId, generation] {
+        if (m_processGeneration != generation)
+            return;
         auto it = m_jobs.find(jobId);
         if (it == m_jobs.end() || it->killReason != ErrorCode::None)
             return;
@@ -309,7 +332,10 @@ void AiRuntimeClient::shutdown()
         return;
     m_shuttingDown = true;
     sendFrame(QJsonObject{{QStringLiteral("op"), QStringLiteral("shutdown")}});
-    QTimer::singleShot(kIdleKillMs, this, [this] {
+    const quint64 generation = m_processGeneration;
+    QTimer::singleShot(kIdleKillMs, this, [this, generation] {
+        if (m_processGeneration != generation)
+            return;
         if (m_process.state() != QProcess::NotRunning)
             m_process.kill();
     });
@@ -321,7 +347,10 @@ void AiRuntimeClient::shutdownNow()
         return;
     m_shuttingDown = true;
     sendFrame(QJsonObject{{QStringLiteral("op"), QStringLiteral("shutdown")}});
-    QTimer::singleShot(kQuitKillMs, this, [this] {
+    const quint64 generation = m_processGeneration;
+    QTimer::singleShot(kQuitKillMs, this, [this, generation] {
+        if (m_processGeneration != generation)
+            return;
         if (m_process.state() != QProcess::NotRunning)
             m_process.kill();
     });
@@ -329,19 +358,26 @@ void AiRuntimeClient::shutdownNow()
 
 void AiRuntimeClient::touchIdle()
 {
-    if (m_idleMs > 0 && m_process.state() != QProcess::NotRunning)
+    if (m_idleMs > 0 && m_process.state() != QProcess::NotRunning) {
+        m_idleGeneration = m_processGeneration;
         m_idleTimer.start(m_idleMs);
+    }
 }
 
 void AiRuntimeClient::onIdleTimeout()
 {
+    if (m_idleGeneration != m_processGeneration)
+        return;
     if (!m_jobs.isEmpty() || !m_requests.isEmpty())
         return;
     if (m_process.state() == QProcess::NotRunning)
         return;
     m_shuttingDown = true;
     sendFrame(QJsonObject{{QStringLiteral("op"), QStringLiteral("shutdown")}});
-    QTimer::singleShot(kIdleKillMs, this, [this] {
+    const quint64 generation = m_processGeneration;
+    QTimer::singleShot(kIdleKillMs, this, [this, generation] {
+        if (m_processGeneration != generation)
+            return;
         if (m_process.state() != QProcess::NotRunning)
             m_process.kill();
     });
@@ -457,43 +493,42 @@ void AiRuntimeClient::onProcessStopped()
         return;
     m_stopHandled = true;
     onStandardError();
+    const qint64 stderrBytes = m_stderrBytes;
+    auto closedTemp = std::move(m_runtimeTempDir);
+    auto requests = std::move(m_requests);
+    m_requests.clear();
+    auto jobs = std::move(m_jobs);
+    m_jobs.clear();
     m_shuttingDown = false;
     m_idleTimer.stop();
     m_reader = runtime::FrameReader();
     m_outbox.clear();
     m_helloValid = false;
+    closedTemp.reset();
 
-    const auto requestIds = m_requests.keys();
-    for (const quint64 id : requestIds) {
-        const RequestKind kind = m_requests.take(id);
-        if (kind == RequestKind::Hello)
+    for (auto it = requests.constBegin(); it != requests.constEnd(); ++it) {
+        if (it.value() == RequestKind::Hello)
             emit helloFinished(false, {});
-        else if (kind == RequestKind::Probe)
-            emit probeFinished(id, false, {});
+        else if (it.value() == RequestKind::Probe)
+            emit probeFinished(it.key(), false, {});
         else
-            emit loadFinished(id, false, QStringLiteral("runtime_crashed"));
+            emit loadFinished(it.key(), false, QStringLiteral("runtime_crashed"));
     }
 
-    const auto jobIds = m_jobs.keys();
-    for (const quint64 id : jobIds) {
-        auto it = m_jobs.find(id);
-        if (it == m_jobs.end())
-            continue;
-        ErrorCode error = it->killReason;
+    for (auto it = jobs.constBegin(); it != jobs.constEnd(); ++it) {
+        ErrorCode error = it.value().killReason;
         if (error == ErrorCode::None)
             error = ErrorCode::RuntimeCrashed;
         JobResult result;
-        result.jobId = id;
-        result.capability = it->request.capability;
-        result.source = it->request.source;
+        result.jobId = it.key();
+        result.capability = it.value().request.capability;
+        result.source = it.value().request.source;
         result.error = error;
-        m_jobs.erase(it);
         emit jobFinished(result);
     }
 
-    if (m_stderrBytes > 0)
-        qCInfo(lightningAi) << "runtime stderr bytes" << m_stderrBytes;
-    m_runtimeTempDir.reset();
+    if (stderrBytes > 0)
+        qCInfo(lightningAi) << "runtime stderr bytes" << stderrBytes;
     emit exited();
 }
 

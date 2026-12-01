@@ -15,6 +15,8 @@
 
 #include <atomic>
 #include <mutex>
+#include <string>
+#include <vector>
 
 #ifndef Q_OS_WIN
 #include <unistd.h>
@@ -125,6 +127,19 @@ bool initApi(::tesseract::TessBaseAPI *api, const QString &directory,
         return false;
     api->SetVariable("debug_file", devNullPath().toUtf8().constData());
     api->SetPageSegMode(::tesseract::PSM_AUTO);
+
+    std::vector<std::string> loaded;
+    api->GetLoadedLanguagesAsVector(&loaded);
+    if (loaded.size() != size_t(stems.size()))
+        return false;
+    QSet<QString> requested;
+    for (const QString &stem : stems)
+        requested.insert(stem);
+    QSet<QString> actual;
+    for (const std::string &language : loaded)
+        actual.insert(QString::fromStdString(language));
+    if (actual != requested)
+        return false;
     return true;
 }
 
@@ -435,9 +450,9 @@ JobResult TesseractBackend::run(Capability capability, const QJsonObject &params
     ::tesseract::TessBaseAPI *api = m_impl->api.get();
     api->SetVariable("debug_file", devNullPath().toUtf8().constData());
     api->SetPageSegMode(::tesseract::PSM_AUTO);
-    api->SetSourceResolution(300);
     api->SetImage(reinterpret_cast<const unsigned char *>(payload.constData()),
                   geometry->width, geometry->height, 1, geometry->stride);
+    api->SetSourceResolution(300);
 
     Monitor monitor;
     monitor.context = &context;
