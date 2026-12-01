@@ -136,22 +136,26 @@ fn fd_path(file: &std::fs::File) -> PathBuf {
 
 #[cfg(target_os = "linux")]
 fn verify_ancestors(dir: &Path) -> Result<(), &'static str> {
-    use std::os::unix::fs::PermissionsExt;
-    let mut current = dir.parent();
-    while let Some(path) = current {
-        if path.as_os_str().is_empty() {
-            break;
-        }
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::path::Component;
+    if !dir.is_absolute() || dir.components().any(|part| part == Component::ParentDir) {
+        return Err("invalid_path");
+    }
+    let uid = current_uid();
+    let ancestors: Vec<_> = dir.ancestors().skip(1).collect();
+    for path in ancestors.into_iter().rev() {
         let meta = std::fs::symlink_metadata(path).map_err(|err| io_category(&err))?;
         if !meta.file_type().is_dir() {
             return Err("invalid_path");
+        }
+        if meta.uid() != 0 && meta.uid() != uid {
+            return Err("permission_denied");
         }
         let mode = meta.permissions().mode() & 0o777;
         let sticky = meta.permissions().mode() & 0o1000 != 0;
         if mode & 0o022 != 0 && !sticky {
             return Err("permission_denied");
         }
-        current = path.parent();
     }
     Ok(())
 }
@@ -249,7 +253,7 @@ impl PrivateStage {
         let dir = std::fs::File::open(&dir_path).map_err(|err| io_category(&err))?;
         verify_held_dir(&dir, dir_id)?;
         let file_name = staging_file_name(target)?;
-        let file_path = dir_path.join(&file_name);
+        let file_path = fd_path(&dir).join(&file_name);
         create(&file_path).map_err(|err| io_category(&err))?;
         let meta = std::fs::symlink_metadata(&file_path).map_err(|err| io_category(&err))?;
         if !meta.file_type().is_file()
@@ -281,7 +285,7 @@ impl PrivateStage {
     }
 
     fn stage_path(&self) -> PathBuf {
-        self.dir_path.join(&self.file_name)
+        fd_path(&self.dir).join(&self.file_name)
     }
 
     fn verify(&self) -> Result<(), &'static str> {
@@ -1226,12 +1230,14 @@ mod tests {
         let stage_file = Arc::new(Mutex::new(None::<PathBuf>));
         let stage_file_in = Arc::clone(&stage_file);
         let stage_file_writer = Arc::clone(&stage_file);
+        let stage_dir_in = stage_dir.clone();
 
         let outcome = export_strict_with(
             target.clone(),
             stage_dir.clone(),
             move |path: &Path| {
-                *stage_file_in.lock().unwrap() = Some(path.to_path_buf());
+                *stage_file_in.lock().unwrap() =
+                    Some(stage_dir_in.join(path.file_name().unwrap()));
                 create_private(path)
             },
             |_| Ok::<(), &'static str>(()),
