@@ -560,6 +560,20 @@ private Q_SLOTS:
         QVERIFY2(failed.last().at(0).toString().contains(QStringLiteral("cancelled")),
                  qPrintable(failed.last().at(0).toString()));
 
+        // Deliver the restore's late success by hand so the outcome is checked
+        // without racing the real restore thread that the cancel stopped.
+        client.m_pollTimer.stop();
+        QJsonObject late;
+        late.insert(QStringLiteral("type"), QStringLiteral("login_ok"));
+        late.insert(QStringLiteral("homeserver"), hs);
+        late.insert(QStringLiteral("user_id"), user);
+        late.insert(QStringLiteral("device_id"), device);
+        late.insert(QStringLiteral("access_token"), issuedAccess);
+        late.insert(QStringLiteral("refresh_token"), issuedRefresh);
+        client.handleRustEventForTest(late);
+        QVERIFY2(succeeded.isEmpty(),
+                 "the late completion of a cancelled adoption emitted success");
+
         QTRY_COMPARE_WITH_TIMEOUT(homeserver.logouts, 1, 30000);
         QCOMPARE(homeserver.lastLogoutAuthorization,
                  QStringLiteral("Bearer ") + issuedAccess);

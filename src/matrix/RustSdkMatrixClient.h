@@ -1063,7 +1063,36 @@ private:
     bool m_ssoFinishing = false;
     bool m_ssoCancelAfterFinish = false;
     QSet<QString> m_browserAccountsAtStart;
-    matrix::app_data::AccountIdentity m_browserAdoption;
+    struct BrowserAdoption {
+        matrix::app_data::AccountIdentity identity;
+        QString homeserver;
+        QString userId;
+        QString deviceId;
+        QString clientId;
+        QString accessToken;
+        QString refreshToken;
+        QString flow;
+        QString previousAccess;
+        QString previousRefresh;
+        QString previousDeviceId;
+        QString previousAuthType;
+        QString previousClientId;
+        void *signInHandle = nullptr;
+        quint64 generation = 0;
+        bool saved = false;
+        bool cancelled = false;
+        bool pending = false;
+    };
+    BrowserAdoption m_browserAdoption;
+    quint64 m_browserAdoptionGeneration = 0;
+    struct CancelledBrowserAdoption {
+        bool active = false;
+        QString userId;
+        QString deviceId;
+    };
+    CancelledBrowserAdoption m_cancelledBrowserAdoption;
+    void cancelPendingBrowserAdoption(const QString &flow);
+    void endBrowserAdoption();
     QString rustStorePathForUser(const QString &userIdForStore) const;
     void pollRustEvents();
     void drainSdkEvents(const std::function<QByteArray()> &next,
