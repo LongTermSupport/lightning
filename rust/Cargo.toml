@@ -12,6 +12,13 @@ name = "matrix_client_rust"
 # rlib: integration tests (rust/tests) link the crate like any Rust dependency.
 crate-type = ["staticlib", "rlib"]
 
+# The document helper is a separate process; its module graph is only the
+# document modules, so it holds no credentials or network stack.
+[[bin]]
+name = "lightning-doc-worker"
+path = "src/bin/lightning-doc-worker.rs"
+test = false
+
 [dependencies]
 # testing: matrix-sdk 0.18 gates the only public OlmMachine accessor
 #   (`Client::olm_machine_for_testing`) behind it, and the E2EE recovery
