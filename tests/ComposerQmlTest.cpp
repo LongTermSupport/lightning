@@ -1018,42 +1018,35 @@ private slots:
         drafts->save(threadKey, room, QVariantMap{
             { QStringLiteral("text"), QStringLiteral("thread draft") } });
 
-        const QVariantList rows = drafts->shelf();
-        int roomIndex = -1;
-        int threadIndex = -1;
-        for (int i = 0; i < rows.size(); ++i) {
-            const QString key = rows.at(i).toMap()
-                .value(QStringLiteral("draftKey")).toString();
-            if (key == room)
-                roomIndex = i;
-            if (key == threadKey)
-                threadIndex = i;
-        }
-        QVERIFY(roomIndex >= 0);
-        QVERIFY(threadIndex >= 0);
-
         QObject *dialog = m_root->findChild<QObject *>(
             QStringLiteral("draftShelfDialog"));
         QVERIFY(dialog);
-        auto openRow = [&](int index) {
+        auto openRow = [&](const QString &key) {
             QVERIFY(QMetaObject::invokeMethod(dialog, "openShelf"));
             QTRY_VERIFY(dialog->property("visible").toBool());
             auto *list = item("draftShelfList");
             QVERIFY(list);
+            int index = -1;
+            const QVariantList rows = drafts->shelf();
+            for (int i = 0; i < rows.size(); ++i)
+                if (rows.at(i).toMap().value(QStringLiteral("draftKey"))
+                        .toString() == key)
+                    index = i;
+            QVERIFY(index >= 0);
             list->setProperty("currentIndex", index);
             list->forceActiveFocus();
             QTRY_VERIFY(list->hasActiveFocus());
             QTest::keyClick(m_window, Qt::Key_Return);
         };
 
-        openRow(roomIndex);
+        openRow(room);
         QTRY_COMPARE(m_controller->currentRoomId(), room);
         QTRY_COMPARE(composer->text(), QStringLiteral("room draft"));
         QCOMPARE(drafts->load(QStringLiteral("!devs:mock.local"))
                      .value(QStringLiteral("text")).toString(),
                  QStringLiteral("unsaved current"));
 
-        openRow(threadIndex);
+        openRow(threadKey);
         auto *thread = m_controller->thread();
         QVERIFY(thread);
         QTRY_COMPARE(thread->roomId(), room);
