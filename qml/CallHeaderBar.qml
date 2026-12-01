@@ -54,9 +54,17 @@ Rectangle {
     property int ownDeviceTick: 0
     readonly property bool otherOwnDeviceInCall: {
         var _ = root.ownDeviceTick;
+        // A room switch need not emit RtcController::sessionChanged.
         return !previewMode && root.groupLive && root.callRoomId.length > 0
+                && root.callRoomId === app.currentRoomId
                 && app.rtc.ownOtherDeviceCandidates(root.callRoomId).length > 0;
     }
+    readonly property bool expandedOtherDeviceNotice:
+        root.otherOwnDeviceInCall && !root.compact
+    readonly property string otherDeviceNoticeText:
+        qsTr("You're in this call on another device")
+    readonly property string otherDeviceLocalActionsText:
+        qsTr("Mute and leave here only affect this device")
     Connections {
         target: app.rtc
         function onSessionChanged(changedRoomId) {
@@ -106,7 +114,7 @@ Rectangle {
     visible: previewMode
              || (live && callRoomId === app.currentRoomId
                  && (root.dock || !root.stageOwnsControls))
-    readonly property int ownDeviceNoticeHeight: root.otherOwnDeviceInCall
+    readonly property int ownDeviceNoticeHeight: root.expandedOtherDeviceNotice
         ? ownDeviceNotice.implicitHeight + AppTheme.spacing4 : 0
 
     implicitHeight: visible
@@ -119,7 +127,7 @@ Rectangle {
     // row item would be placed over the centred controls.
     implicitWidth: visible
                    ? Math.max(bar.implicitWidth,
-                              root.otherOwnDeviceInCall
+                              root.expandedOtherDeviceNotice
                               ? ownDeviceNotice.implicitWidth : 0)
                      + (root.compact ? 0 : AppTheme.spacing16 * 2)
                    : 0
@@ -147,7 +155,7 @@ Rectangle {
     RowLayout {
         id: ownDeviceNotice
         objectName: "callBarOtherDeviceNotice"
-        visible: root.otherOwnDeviceInCall
+        visible: root.expandedOtherDeviceNotice
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: bar.top
         anchors.bottomMargin: AppTheme.spacing4
@@ -167,7 +175,7 @@ Rectangle {
             Text {
                 objectName: "callBarOtherDeviceNoticeText"
                 Layout.fillWidth: true
-                text: qsTr("You're in this call on another device")
+                text: root.otherDeviceNoticeText
                 color: AppTheme.stormText
                 font.pixelSize: AppTheme.scaled(12)
                 font.weight: Font.Medium
@@ -175,7 +183,7 @@ Rectangle {
             }
             Text {
                 Layout.fillWidth: true
-                text: qsTr("Mute and leave here only affect this device")
+                text: root.otherDeviceLocalActionsText
                 color: AppTheme.stormTextMuted
                 font.pixelSize: AppTheme.scaled(11)
                 elide: Text.ElideRight
@@ -191,6 +199,44 @@ Rectangle {
         x: Math.min(Math.round((parent.width - width) / 2),
                     parent.width - width)
         spacing: AppTheme.spacing8
+
+        // The collapsed stage has a fixed height; keep its notice in the row.
+        Item {
+            id: compactNotice
+            objectName: "callBarCompactOtherDeviceNotice"
+            visible: root.otherOwnDeviceInCall && root.compact
+            implicitWidth: 22
+            implicitHeight: root.controlDiameter
+            Layout.alignment: Qt.AlignVCenter
+            activeFocusOnTab: visible
+            Accessible.role: Accessible.StaticText
+            Accessible.name: root.otherDeviceNoticeText
+            Accessible.description: root.otherDeviceLocalActionsText
+            Accessible.focusable: true
+
+            Icon {
+                anchors.centerIn: parent
+                name: "devices"
+                size: 16
+                color: AppTheme.stormText
+                Accessible.ignored: true
+            }
+            Rectangle {
+                anchors.fill: parent
+                radius: AppTheme.radiusSm
+                color: "transparent"
+                border.color: AppTheme.focusRing
+                border.width: 2
+                visible: compactNotice.activeFocus
+            }
+            HoverHandler { id: compactNoticeHover }
+            ToolTip.visible: compactNotice.visible
+                             && (compactNoticeHover.hovered
+                                 || compactNotice.activeFocus)
+            ToolTip.delay: 350
+            ToolTip.text: root.otherDeviceNoticeText + "\n"
+                          + root.otherDeviceLocalActionsText
+        }
 
         RowLayout {
             spacing: 6

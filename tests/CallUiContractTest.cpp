@@ -225,6 +225,9 @@ Item {
     id: outer
     width: 900
     height: 220
+    property bool rtl: false
+    LayoutMirroring.enabled: rtl
+    LayoutMirroring.childrenInherit: true
 
     QtObject {
         id: fakeRtc
@@ -824,6 +827,179 @@ private Q_SLOTS:
         QCOMPARE(calls->property("micToggles").toInt(), 1);
         QCOMPARE(groupCall->property("micToggles").toInt(), 0);
         QCOMPARE(groupCall->property("leaves").toInt(), 0);
+    }
+
+    void theOtherDeviceNoticeRechecksTheControllerWhenReturningToTheCallRoom()
+    {
+        StubRtc rtc;
+        const QString room = QStringLiteral("!r:mock.local");
+        const QVariantList candidates{
+            otherDeviceCandidate(QStringLiteral("@me:mock.local"),
+                                 QStringLiteral("PHONE")),
+        };
+        rtc.ownOtherDevices = candidates;
+
+        QQmlEngine engine;
+        QQmlEngine::setObjectOwnership(&rtc, QQmlEngine::CppOwnership);
+        QQmlComponent component(&engine);
+        component.setData(fakeCallBarQml().toUtf8(), QUrl());
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> holder(component.create());
+        QVERIFY(holder);
+        auto *app = holder->findChild<QObject *>(QStringLiteral("fakeApp"));
+        auto *bar = holder->findChild<QQuickItem *>(QStringLiteral("fixtureBar"));
+        QVERIFY(app && bar);
+        QVERIFY(app->setProperty("rtc", QVariant::fromValue(
+                                     static_cast<QObject *>(&rtc))));
+        QTRY_VERIFY(bar->property("otherOwnDeviceInCall").toBool());
+
+        rtc.ownOtherDevices.clear();
+        QVERIFY(app->setProperty("currentRoomId",
+                                 QStringLiteral("!other:mock.local")));
+        QTRY_VERIFY(!bar->property("otherOwnDeviceInCall").toBool());
+
+        rtc.ownOtherDevices = candidates;
+        QVERIFY(app->setProperty("currentRoomId", room));
+        QTRY_VERIFY(bar->property("otherOwnDeviceInCall").toBool());
+
+        rtc.ownOtherDevices.clear();
+        Q_EMIT rtc.availabilityChanged();
+        QTRY_VERIFY(!bar->property("otherOwnDeviceInCall").toBool());
+
+        rtc.ownOtherDevices = candidates;
+        Q_EMIT rtc.sessionChanged(room);
+        QTRY_VERIFY(bar->property("otherOwnDeviceInCall").toBool());
+    }
+
+    void theCompactOtherDeviceNoticeFitsTheCollapsedCallStage_data()
+    {
+        QTest::addColumn<bool>("rtl");
+        QTest::newRow("ltr") << false;
+        QTest::newRow("rtl") << true;
+    }
+
+    void theCompactOtherDeviceNoticeFitsTheCollapsedCallStage()
+    {
+        QFETCH(bool, rtl);
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(fakeCallBarQml().toUtf8(), QUrl());
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> holder(component.create());
+        auto *outer = qobject_cast<QQuickItem *>(holder.get());
+        QVERIFY(outer);
+        auto *bar = outer->findChild<QQuickItem *>(
+            QStringLiteral("fixtureBar"));
+        auto *rtc = outer->findChild<QObject *>(QStringLiteral("fakeRtc"));
+        auto *groupCall = outer->findChild<QObject *>(
+            QStringLiteral("fakeGroupCall"));
+        auto *calls = outer->findChild<QObject *>(QStringLiteral("fakeCalls"));
+        QVERIFY(bar && rtc && groupCall && calls);
+        QVERIFY(bar->setProperty("compact", true));
+        QVERIFY(outer->setProperty("rtl", rtl));
+        outer->setWidth(480);
+        outer->setHeight(64);
+        bar->setY(8);
+
+        QQmlExpression scale(qmlContext(outer), outer,
+                             QStringLiteral("AppTheme.textScale = 1.8"));
+        QCOMPARE(scale.evaluate().toDouble(), 1.8);
+        QVERIFY2(!scale.hasError(), qPrintable(scale.error().toString()));
+
+        QQuickWindow window;
+        window.resize(480, 220);
+        outer->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        settle(8);
+
+        const qreal normalHeight = bar->implicitHeight();
+        QVERIFY(normalHeight > 0 && normalHeight <= 48);
+
+        rtc->setProperty("candidates", QVariantList{
+            otherDeviceCandidate(QStringLiteral("@me:mock.local"),
+                                 QStringLiteral("PHONE")),
+        });
+        QVERIFY(QMetaObject::invokeMethod(rtc, "announceSessionChange"));
+        settle(8);
+        QVERIFY(bar->property("otherOwnDeviceInCall").toBool());
+        QCOMPARE(bar->implicitHeight(), normalHeight);
+        QCOMPARE(bar->property("ownDeviceNoticeHeight").toInt(), 0);
+
+        auto *notice = bar->findChild<QQuickItem *>(
+            QStringLiteral("callBarOtherDeviceNotice"));
+        auto *badge = bar->findChild<QQuickItem *>(
+            QStringLiteral("callBarCompactOtherDeviceNotice"));
+        auto *mic = bar->findChild<QQuickItem *>(
+            QStringLiteral("callBarMicButton"));
+        auto *hangUp = bar->findChild<QQuickItem *>(
+            QStringLiteral("callBarHangUpButton"));
+        QVERIFY(notice && badge && mic && hangUp);
+        QVERIFY(!notice->isVisible());
+        for (auto *item : {badge, mic, hangUp}) {
+            QVERIFY(item->isVisible());
+            const QPointF top = item->mapToItem(outer, QPointF());
+            QVERIFY(top.x() >= -0.5
+                    && top.x() + item->width() <= outer->width() + 0.5);
+            QVERIFY(top.y() >= 7.5
+                    && top.y() + item->height() <= outer->height() - 7.5);
+        }
+        QVERIFY(badge->property("activeFocusOnTab").toBool());
+        QQmlExpression tip(qmlContext(badge), badge,
+                           QStringLiteral("ToolTip.text"));
+        QCOMPARE(tip.evaluate().toString(),
+                 QStringLiteral("You're in this call on another device\n"
+                                "Mute and leave here only affect this device"));
+        QVERIFY(!tip.hasError());
+        QQmlExpression name(qmlContext(badge), badge,
+                            QStringLiteral("Accessible.name"));
+        QQmlExpression description(qmlContext(badge), badge,
+                                   QStringLiteral("Accessible.description"));
+        QCOMPARE(name.evaluate().toString(),
+                 QStringLiteral("You're in this call on another device"));
+        QCOMPARE(description.evaluate().toString(),
+                 QStringLiteral("Mute and leave here only affect this device"));
+        QVERIFY(!name.hasError() && !description.hasError());
+        badge->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(badge->hasActiveFocus());
+        QQmlExpression tipVisible(qmlContext(badge), badge,
+                                  QStringLiteral("ToolTip.visible"));
+        QTRY_VERIFY(tipVisible.evaluate().toBool());
+        mic->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(mic->hasActiveFocus());
+
+        QCOMPARE(mic->property("tooltip").toString(), QStringLiteral("Mute here"));
+        QCOMPARE(hangUp->property("tooltip").toString(), QStringLiteral("Leave here"));
+        clickCentre(&window, mic);
+        QCOMPARE(groupCall->property("micToggles").toInt(), 1);
+        QCOMPARE(mic->property("tooltip").toString(), QStringLiteral("Unmute here"));
+        QCOMPARE(groupCall->property("leaves").toInt(), 0);
+        clickCentre(&window, hangUp);
+        QCOMPARE(groupCall->property("leaves").toInt(), 1);
+        QCOMPARE(calls->property("micToggles").toInt(), 0);
+        QCOMPARE(calls->property("hangups").toInt(), 0);
+
+        rtc->setProperty("candidates", QVariantList{});
+        QVERIFY(QMetaObject::invokeMethod(rtc, "announceSessionChange"));
+        settle(8);
+        QVERIFY(!badge->isVisible());
+        QVERIFY(!badge->property("activeFocusOnTab").toBool());
+        QCOMPARE(bar->implicitHeight(), normalHeight);
+        QCOMPARE(mic->property("tooltip").toString(), QStringLiteral("Unmute microphone"));
+        QCOMPARE(hangUp->property("tooltip").toString(), QStringLiteral("Leave call"));
+
+        window.resize(900, 220);
+        outer->setWidth(900);
+        outer->setHeight(220);
+        QVERIFY(bar->setProperty("compact", false));
+        rtc->setProperty("candidates", QVariantList{
+            otherDeviceCandidate(QStringLiteral("@me:mock.local"),
+                                 QStringLiteral("PHONE")),
+        });
+        QVERIFY(QMetaObject::invokeMethod(rtc, "announceSessionChange"));
+        QTRY_VERIFY(notice->isVisible());
+        QVERIFY(!badge->isVisible());
+        QVERIFY(bar->property("ownDeviceNoticeHeight").toInt() > 0);
     }
 
     void otherPeopleInTheCallDoNotRaiseTheOtherDeviceNotice()
