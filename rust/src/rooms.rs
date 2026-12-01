@@ -5068,7 +5068,7 @@ pub(crate) fn send_product_event(
                         Err(_) => json!({
                             "type": "product_event_result", "lifecycle": lifecycle,
                             "op_id": op_id, "room_id": room_id, "ok": false, "encrypted": encrypted,
-                            "stage": "indeterminate", "category": "timeout",
+                            "stage": "indeterminate", "shared": false, "category": "timeout",
                         }),
                     }
                 }
