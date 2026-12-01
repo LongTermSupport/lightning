@@ -117,6 +117,7 @@ private Q_SLOTS:
         m_client->resetTimelineForTest(kRoom, {pollEvent(true)}, 0);
         m_close->schedule(kRoom, QString(), kEvent, m_now - 1);
         m_close->checkNowForTest();
+        settle();
         QCOMPARE(m_client->pollEndsForTest(), 0);
         QVERIFY(m_close->entries().isEmpty());
         teardown();

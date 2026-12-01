@@ -11186,9 +11186,9 @@ mod thread_list_tally_tests {
 
 #[cfg(test)]
 mod poll_queue_tests {
-    use super::{ActiveTimeline, TimelineRegistry};
+    use super::{end_is_authorized, ActiveTimeline, TimelineRegistry};
     use matrix_sdk::deserialized_responses::TimelineEvent;
-    use matrix_sdk::ruma::room_id;
+    use matrix_sdk::ruma::{event_id, room_id};
     use matrix_sdk::ruma::serde::Raw;
     use matrix_sdk::test_utils::mocks::{MatrixMockServer, RoomRelationsResponseTemplate};
     use matrix_sdk_ui::timeline::TimelineBuilder;
