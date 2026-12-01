@@ -11460,6 +11460,8 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
         session.source = event.value(QStringLiteral("source")).toString();
         session.rawMembershipEvents =
             event.value(QStringLiteral("raw_count")).toInt();
+        session.rawMembershipCapped =
+            event.value(QStringLiteral("raw_capped")).toBool();
         const QJsonObject focus =
             event.value(QStringLiteral("focus")).toObject();
         session.focusServiceUrl =

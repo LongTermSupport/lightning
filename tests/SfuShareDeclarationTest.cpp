@@ -1188,14 +1188,17 @@ private slots:
     {
         QTest::addColumn<int>("rawEvents");
         QTest::addColumn<int>("fillerMembers");
-        QTest::newRow("raw-event-cap") << kRustRawMembershipCap << 1;
-        QTest::newRow("member-cap") << 0 << kRustMemberCap;
+        QTest::addColumn<bool>("rawCapped");
+        QTest::newRow("raw-event-cap") << kRustRawMembershipCap << 1 << false;
+        QTest::newRow("member-cap") << 0 << kRustMemberCap << false;
+        QTest::newRow("cap-before-deduplication") << 2 << 1 << true;
     }
 
     void aTruncatedMembershipReadDoesNotProveAbsence()
     {
         QFETCH(int, rawEvents);
         QFETCH(int, fillerMembers);
+        QFETCH(bool, rawCapped);
         KeyedCall f;
         f.call.setInboundRingGraceMsForTest(60000);
         const QString target = QStringLiteral("@trunc:x");
@@ -1216,6 +1219,7 @@ private slots:
         }
         RtcSessionData truncated = f.membersSession(truncatedMembers);
         truncated.rawMembershipEvents = rawEvents;
+        truncated.rawMembershipCapped = rawCapped;
         f.rtc.refresh(f.room);
         f.call.setInboundRingGraceMsForTest(0);
         f.deliverSession(truncated);

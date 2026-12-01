@@ -687,7 +687,8 @@ bool RtcController::membershipViewComplete(const QString &roomId) const
         return true;
     // Rust truncates the read and the aggregated member list at these caps;
     // at either cap a missing member cannot be told apart from truncation.
-    return it->rawMembershipEvents < kMembershipRawEventCap
+    return !it->rawMembershipCapped
+        && it->rawMembershipEvents < kMembershipRawEventCap
         && it->participants.size() < kMembershipMemberCap;
 }
 

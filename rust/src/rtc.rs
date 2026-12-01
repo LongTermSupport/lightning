@@ -1086,6 +1086,7 @@ pub(crate) struct RtcSession {
     pub stable_membership_complete: bool,
     pub source: &'static str,
     pub raw_count: usize,
+    pub raw_capped: bool,
 }
 
 pub(crate) fn aggregate_session(
@@ -1922,13 +1923,15 @@ pub(crate) fn merge_membership_events(
     store: Vec<serde_json::Value>,
     server: Vec<serde_json::Value>,
     now_ms: u64,
-) -> Vec<serde_json::Value> {
+) -> (Vec<serde_json::Value>, bool) {
     fn ts(value: &serde_json::Value) -> u64 {
         value
             .get("origin_server_ts")
             .and_then(|value| value.as_u64())
             .unwrap_or(0)
     }
+    let input_capped = store.len() >= MAX_RAW_MEMBER_EVENTS
+        || server.len() >= MAX_RAW_MEMBER_EVENTS;
     let mut best: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut unkeyed: Vec<serde_json::Value> = Vec::new();
     for value in store.into_iter().chain(server.into_iter()) {
@@ -1945,14 +1948,15 @@ pub(crate) fn merge_membership_events(
     }
     let mut out: Vec<serde_json::Value> = best.into_values().collect();
     out.append(&mut unkeyed);
-    bound_membership_events(out, now_ms, MAX_RAW_MEMBER_EVENTS)
+    let capped = input_capped || out.len() >= MAX_RAW_MEMBER_EVENTS;
+    (bound_membership_events(out, now_ms, MAX_RAW_MEMBER_EVENTS), capped)
 }
 
 async fn read_membership_events(
     room: &Room,
     now_ms: u64,
     prefer_server: bool,
-) -> (Vec<serde_json::Value>, &'static str) {
+) -> (Vec<serde_json::Value>, &'static str, bool) {
     let from_store = bound_membership_events(
         room.get_state_events(StateEventType::from(EV_MEMBER_LEGACY))
             .await
@@ -1963,6 +1967,7 @@ async fn read_membership_events(
         now_ms,
         MAX_RAW_MEMBER_EVENTS,
     );
+    let store_capped = from_store.len() >= MAX_RAW_MEMBER_EVENTS;
 
     if !prefer_server {
         let room_id = room.room_id().as_str();
@@ -1973,13 +1978,13 @@ async fn read_membership_events(
             room_has_published_membership(room_id),
             rtc_ring_is_recent(user_id, room_id),
         ) {
-            StoreVerdict::Answer => return (from_store, "store"),
+            StoreVerdict::Answer => return (from_store, "store", store_capped),
             StoreVerdict::AnswerNoSession => {
-                return (from_store, "store-no-session")
+                return (from_store, "store-no-session", store_capped)
             }
             StoreVerdict::AskServer(reason) => {
                 if !claim_server_escalation(user_id, room_id) {
-                    return (from_store, reason.cooling_word());
+                    return (from_store, reason.cooling_word(), store_capped);
                 }
             }
         }
@@ -1992,7 +1997,7 @@ async fn read_membership_events(
     let request = get_state_events::v3::Request::new(room.room_id().to_owned());
     let Ok(response) = client.send(request).with_request_config(config).await
     else {
-        return (from_store, "store-fallback");
+        return (from_store, "store-fallback", store_capped);
     };
     let mut from_server = Vec::new();
     for raw in response.room_state.iter() {
@@ -2009,16 +2014,16 @@ async fn read_membership_events(
         }
     }
     if from_server.is_empty() {
-        return (from_store, "server-none");
+        return (from_store, "server-none", store_capped);
     }
-    let merged = merge_membership_events(from_store, from_server, now_ms);
+    let (merged, capped) = merge_membership_events(from_store, from_server, now_ms);
     if !prefer_server && store_view_is_usable(&merged, now_ms) {
         note_server_escalation_found_live(
             room.own_user_id().as_str(),
             room.room_id().as_str(),
         );
     }
-    (merged, "server")
+    (merged, "server", capped)
 }
 
 async fn read_session(
@@ -2028,7 +2033,7 @@ async fn read_session(
 ) -> RtcSession {
     let mut members = Vec::new();
 
-    let (raw_members, source) =
+    let (raw_members, source, raw_capped) =
         read_membership_events(room, now_ms, prefer_server).await;
     let raw_count = raw_members.len();
 
@@ -2101,6 +2106,7 @@ async fn read_session(
         stable_membership_complete: slots.stable_membership.authoritative(),
         source,
         raw_count,
+        raw_capped,
     }
 }
 
@@ -2233,6 +2239,7 @@ fn session_payload(room_id: &str, session: &RtcSession) -> serde_json::Value {
         "stable_membership_complete": session.stable_membership_complete,
         "source": session.source,
         "raw_count": session.raw_count,
+        "raw_capped": session.raw_capped,
         "focus": focus.as_ref().map(LivekitTransport::to_json),
         "members": session.members.iter().map(RtcMember::to_json)
             .collect::<Vec<_>>(),
@@ -5333,7 +5340,8 @@ mod tests {
             membership_event("@a:x", "D1", 30_000, 300_000),
             membership_event("@b:x", "D2", 30_000, 300_000),
         ];
-        let merged = merge_membership_events(store, server, 60_000);
+        let (merged, capped) = merge_membership_events(store, server, 60_000);
+        assert!(!capped);
         assert_eq!(merged.len(), 2);
         let ours = merged
             .iter()
@@ -5346,7 +5354,7 @@ mod tests {
     fn a_newer_retraction_wins_over_an_older_join() {
         let store = vec![membership_event("@b:x", "D2", 30_000, 300_000)];
         let server = vec![retraction_event("@b:x", "D2", 90_000)];
-        let merged = merge_membership_events(store, server, 60_000);
+        let (merged, _) = merge_membership_events(store, server, 60_000);
         assert_eq!(merged.len(), 1);
         assert!(merged[0]["content"].as_object().unwrap().is_empty());
         assert!(!store_view_is_usable(&merged, 91_000));
@@ -5354,12 +5362,22 @@ mod tests {
 
     #[test]
     fn merging_does_not_collapse_two_devices_of_one_user() {
-        let merged = merge_membership_events(
+        let (merged, _) = merge_membership_events(
             vec![membership_event("@a:x", "D1", 10_000, 300_000)],
             vec![membership_event("@a:x", "D2", 10_000, 300_000)],
             60_000,
         );
         assert_eq!(merged.len(), 2);
+    }
+
+    #[test]
+    fn merging_preserves_a_read_cap_after_deduplication() {
+        let duplicate = membership_event("@a:x", "D1", 10_000, 300_000);
+        let (merged, capped) = merge_membership_events(
+            Vec::new(), vec![duplicate; MAX_RAW_MEMBER_EVENTS], 60_000,
+        );
+        assert_eq!(merged.len(), 1);
+        assert!(capped);
     }
 
     #[test]
