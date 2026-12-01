@@ -130,7 +130,6 @@ fn report_request_config() -> RequestConfig {
 }
 
 fn report_failure_category(err: &matrix_sdk::Error) -> &'static str {
-    use matrix_sdk::ruma::api::error::ErrorKind;
     match err {
         matrix_sdk::Error::Timeout | matrix_sdk::Error::ConcurrentRequestFailed => {
             "uncertain"
@@ -141,12 +140,10 @@ fn report_failure_category(err: &matrix_sdk::Error) -> &'static str {
                 other => other,
             };
             if let Some(api) = http.as_client_api_error() {
-                if let Some(kind) = api.error_kind() {
-                    if matches!(kind, ErrorKind::Unrecognized | ErrorKind::NotFound) {
-                        return "unsupported";
-                    }
-                }
                 let status = api.status_code.as_u16();
+                if status == 404 || status == 405 {
+                    return "unsupported";
+                }
                 if status == 429 {
                     return "rate_limited";
                 }
