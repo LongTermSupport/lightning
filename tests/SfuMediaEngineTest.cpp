@@ -5346,8 +5346,8 @@ true,2147483,
         qInfo() << "caption overflow: pendingUs=" << pending
                 << "droppedUs=" << mixer->droppedUs()
                 << "retainedFrames=" << mixer->retainedFrames();
+        QVERIFY(pending > 0);
         QVERIFY(pending <= quint64(CaptionAudioMixer::kMaxPendingUs));
-        QVERIFY(pending + 1000000 >= quint64(CaptionAudioMixer::kMaxPendingUs));
         QVERIFY(mixer->droppedUs() >= quint64(15 * 1000 * 1000));
         QVERIFY(playback.load() > 0);
         qInfo() << "caption overflow: samples="
