@@ -5269,6 +5269,8 @@ false);
         const QLocale previous = QLocale();
         QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
         AppController controller(AppController::MockBackend);
+        const int previousLayout = controller.settings()->messageLayout();
+        const int previousClock = controller.settings()->clockFormat();
         controller.settings()->setClockFormat(SettingsManager::kClockFormat24Hour);
 
         QVariantMap fixture;
@@ -5333,6 +5335,8 @@ false);
             QCOMPARE(stamp->property("text").toString(),
                      QStringLiteral("8 Oct, 21:08"));
         }
+        controller.settings()->setMessageLayout(previousLayout);
+        controller.settings()->setClockFormat(previousClock);
         QCOMPARE(realWarnings(warnings), QStringList{});
         QLocale::setDefault(previous);
     }

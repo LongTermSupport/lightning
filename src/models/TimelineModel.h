@@ -436,6 +436,7 @@ private:
     QString visibleBodyFor(const TimelineEvent &e) const;
     bool dividerIntroducesVisibleContent(int dividerRow) const;
     bool dividerIntroducesVisibleContentIgnoringChronology(int dividerRow) const;
+    QDate dividerDay(int dividerRow) const;
     void ensureDividerChronology() const;
     QDate latestShownDividerDateBefore(int row) const;
     mutable bool m_dividerChronologyDirty = true;

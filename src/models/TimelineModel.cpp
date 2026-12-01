@@ -1448,6 +1448,39 @@ bool TimelineModel::dividerIntroducesVisibleContentIgnoringChronology(
     return false;
 }
 
+// The SDK's divider carries its day, but the content it introduces is the
+// truth when a test or a stale page hands over a mismatched timestamp.
+QDate TimelineModel::dividerDay(int dividerRow) const
+{
+    QDate day = m_events.at(dividerRow).timestamp.toLocalTime().date();
+    bool stateRunChecked = false;
+    for (int row = dividerRow + 1; row < m_events.size(); ++row) {
+        const auto &e = m_events.at(row);
+        if (e.type == TimelineEvent::DateDivider)
+            break;
+        if (e.isVirtual() || isOmittedRedaction(e))
+            continue;
+        if (isCallEventRow(e) || e.type != TimelineEvent::StateChange) {
+            const QDate contentDay = e.timestamp.toLocalTime().date();
+            if (contentDay.isValid()
+                && (!day.isValid() || contentDay > day))
+                day = contentDay;
+            break;
+        }
+        if (!stateRunChecked) {
+            stateRunChecked = true;
+            if (!stateGroupEntriesFrom(row).isEmpty()) {
+                const QDate contentDay = e.timestamp.toLocalTime().date();
+                if (contentDay.isValid()
+                    && (!day.isValid() || contentDay > day))
+                    day = contentDay;
+                break;
+            }
+        }
+    }
+    return day;
+}
+
 void TimelineModel::ensureDividerChronology() const
 {
     if (!m_dividerChronologyDirty)
@@ -1462,7 +1495,7 @@ void TimelineModel::ensureDividerChronology() const
         if (e.type != TimelineEvent::DateDivider
             || !dividerIntroducesVisibleContentIgnoringChronology(row))
             continue;
-        const QDate day = e.timestamp.toLocalTime().date();
+        const QDate day = dividerDay(row);
         if (day.isValid() && (!latest.isValid() || day > latest))
             latest = day;
     }
@@ -1485,7 +1518,7 @@ bool TimelineModel::dividerIntroducesVisibleContent(int dividerRow) const
     if (e.type != TimelineEvent::DateDivider)
         return true;
     const QDate latest = latestShownDividerDateBefore(dividerRow);
-    const QDate day = e.timestamp.toLocalTime().date();
+    const QDate day = dividerDay(dividerRow);
     return day.isValid() && (!latest.isValid() || day > latest);
 }
 
