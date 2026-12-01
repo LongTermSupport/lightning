@@ -5992,7 +5992,8 @@ quint64 RustSdkMatrixClient::beginProductOperation(int kind,
     if (roomId.isEmpty())
         return 0;
     const quint64 opId = nextOpId();
-    if (m_operations.begin(opId, m_lifecycle.activeGeneration(),
+    const quint64 lifecycle = m_lifecycle.activeGeneration();
+    if (m_operations.begin(opId, lifecycle,
                            matrix::operations::Family::Rooms,
                            { QStringLiteral("product"), roomId })
         != matrix::operations::Admission::Accepted) {
@@ -6000,7 +6001,7 @@ quint64 RustSdkMatrixClient::beginProductOperation(int kind,
     }
     m_productOperations.insert(
         opId, ProductOperationContext{ kind, roomId, documentId, sessionId,
-                                       viewGeneration });
+                                       viewGeneration, lifecycle });
     return opId;
 }
 
@@ -6013,6 +6014,8 @@ void RustSdkMatrixClient::refuseProductOperation(quint64 opId)
     m_productOperations.erase(it);
     m_operations.refuse(opId);
     QMetaObject::invokeMethod(this, [this, opId, context] {
+        if (!m_lifecycle.acceptsActive(context.lifecycle))
+            return;
         Q_EMIT productEventFinished(
             opId, context.kind, context.roomId, context.documentId,
             context.sessionId, context.viewGeneration, false, false,
@@ -6070,6 +6073,10 @@ bool RustSdkMatrixClient::handleProductEvent(const QJsonObject &event,
     if (!m_lifecycle.acceptsActive(eventGeneration))
         return true;
     if (m_productView.generation == 0)
+        return true;
+    const quint64 eventView = static_cast<quint64>(
+        event.value(QStringLiteral("view_generation")).toDouble(0));
+    if (eventView == 0 || eventView != m_productView.generation)
         return true;
     const int kind = productKindForEventType(
         event.value(QStringLiteral("kind")).toString());
@@ -6183,6 +6190,26 @@ void RustSdkMatrixClient::dispatchGenericOperationTerminal(
         : outcome == matrix::operations::Outcome::Failed
             ? matrix::operations::categoryLabel(category)
             : matrix::operations::outcomeLabel(outcome);
+    if (settled.family == matrix::operations::Family::Rooms) {
+        const auto it = m_productOperations.find(opId);
+        if (it != m_productOperations.end()) {
+            const ProductOperationContext context = *it;
+            m_productOperations.erase(it);
+            const bool succeeded =
+                outcome == matrix::operations::Outcome::Succeeded;
+            const QString stage =
+                matrix::operations::outcomeLabel(outcome);
+            const QString detail =
+                category == matrix::operations::Category::Unknown
+                ? stage
+                : matrix::operations::categoryLabel(category);
+            Q_EMIT productEventFinished(
+                opId, context.kind, context.roomId, context.documentId,
+                context.sessionId, context.viewGeneration, succeeded, false,
+                stage, QString(), detail);
+            return;
+        }
+    }
     switch (settled.family) {
     case matrix::operations::Family::Identity:
         if (settled.context.kind == QLatin1String("avatar"))

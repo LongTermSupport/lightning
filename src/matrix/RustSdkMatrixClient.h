@@ -1126,6 +1126,7 @@ private:
         QString documentId;
         QString sessionId;
         quint64 viewGeneration = 0;
+        quint64 lifecycle = 0;
     };
     quint64 beginProductOperation(int kind, const QString &roomId,
                                   const QString &documentId,
@@ -1188,7 +1189,7 @@ private:
             return 0;
         m_productOperations.insert(
             opId, ProductOperationContext{ kind, roomId, documentId, sessionId,
-                                           viewGeneration });
+                                           viewGeneration, generation });
         return opId;
     }
     quint64 beginOperationTentativeForTest(quint64 opId,
@@ -1210,6 +1211,7 @@ private:
         return m_operations.markIndeterminate(opId);
     }
     void retireOperationsForTest() { retireOperationLifecycle(m_lifecycle.activeGeneration()); }
+    void invalidateLifecycleForTest() { m_lifecycle.invalidate(); }
     void retireOperationsBridgeForTest() { m_operations.retireBridge(); }
     matrix::operations::Diagnostics operationDiagnosticsForTest() const
     {
