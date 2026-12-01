@@ -333,6 +333,8 @@ impl ReplyBatcher {
     }
 
     pub(crate) fn expire(&mut self, now: u64) {
+        self.buckets
+            .retain(|_, bucket| now.saturating_sub(bucket.updated_at) < CHALLENGE_TTL_MS);
         let mut empty = Vec::new();
         for (user, queue) in self.queues.iter_mut() {
             while queue.front().is_some_and(|challenge| {
@@ -1594,6 +1596,7 @@ mod tests {
             assert_eq!(batcher.admit(&hex32(index), &user, &stamp, 0), Ok(true));
         }
         assert_eq!(batcher.pending_count(), MAX_CHALLENGES);
+        assert!(batcher.buckets.len() <= MAX_CHALLENGES);
         assert_eq!(
             batcher.admit(&hex32(100), "@overflow:localhost", &stamp, 0),
             Err(PlaybackError::QueueFull)
@@ -1613,6 +1616,7 @@ mod tests {
         assert_eq!(late.admit(&hex32(0), user, &stamp, 5_000), Ok(false));
         late.expire(CHALLENGE_TTL_MS);
         assert_eq!(late.pending_count(), 0);
+        assert!(late.buckets.is_empty());
     }
 
     #[test]
