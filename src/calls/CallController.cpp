@@ -58,8 +58,13 @@ void CallController::onLifetimeExpired()
 {
     if (!sessionLive())
         return;
-    if (m_state == State::Ringing && m_session.ringDeadlineMs > 0
-        && QDateTime::currentMSecsSinceEpoch() >= m_session.ringDeadlineMs) {
+    if (m_state == State::Ringing && m_session.ringDeadlineMs > 0) {
+        const qint64 remaining =
+            m_session.ringDeadlineMs - QDateTime::currentMSecsSinceEpoch();
+        if (remaining > 0) {
+            armLifetimeTimer(remaining);
+            return;
+        }
         endSession(EndReason::InviteTimeout);
         return;
     }
