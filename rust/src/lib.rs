@@ -8690,13 +8690,27 @@ fn local_search_failure_event(op_id: u64) -> serde_json::Value {
     })
 }
 
+struct CorrelatedReadGuard<'a> {
+    completion: opoutcome::CompletionGuard,
+    bridge: &'a RustClient,
+    op_id: u64,
+}
+
+impl Drop for CorrelatedReadGuard<'_> {
+    fn drop(&mut self) {
+        // Synchronous unwinding returns an FFI error, so it must not reserve a later terminal.
+        self.completion.finish_typed();
+        release_reserved_terminal(&self.bridge.command_events, self.op_id);
+    }
+}
+
 /// Reserves delivery and admission for one correlated read before it can
 /// produce a result. A refusal here is the caller's synchronous error.
 fn admit_correlated_read(
     bridge: &RustClient,
     family: opoutcome::Family,
     op_id: u64,
-) -> Result<opoutcome::CompletionGuard, String> {
+) -> Result<CorrelatedReadGuard<'_>, String> {
     if !reserve_terminal(&bridge.command_events, op_id) {
         return Err("the operation queue is busy".to_owned());
     }
@@ -8706,7 +8720,11 @@ fn admit_correlated_read(
         op_id,
     );
     match bridge.completions.admit(key, family) {
-        opoutcome::Admission::Accepted(guard) => Ok(guard),
+        opoutcome::Admission::Accepted(completion) => Ok(CorrelatedReadGuard {
+            completion,
+            bridge,
+            op_id,
+        }),
         opoutcome::Admission::Refused(_) => {
             abandon_terminal(&bridge.command_events, op_id);
             Err("the operation queue is busy".to_owned())
@@ -8775,7 +8793,7 @@ pub unsafe extern "C" fn mx_rust_local_search(
             }
         };
         enqueue_terminal_routed(&bridge.command_events, None, None, result);
-        guard.finish_typed();
+        drop(guard);
         Ok(String::new())
     })
 }
@@ -8800,7 +8818,7 @@ pub unsafe extern "C" fn mx_rust_search_index_stats(
             "type": "search_index_stats", "op_id": op_id,
             "messages": stats.messages, "rooms": stats.rooms,
         }));
-        guard.finish_typed();
+        drop(guard);
         Ok(String::new())
     })
 }
@@ -9219,7 +9237,7 @@ pub unsafe extern "C" fn mx_rust_search_index_all_status(
         let guard = admit_correlated_read(bridge, opoutcome::Family::Search, op_id)?;
         enqueue_terminal_routed(&bridge.command_events, None, None, index_all_event(
             op_id, bridge.timelines.lifecycle(), &status, Some(&bridge.search_index)));
-        guard.finish_typed();
+        drop(guard);
         Ok(String::new())
     })
 }
@@ -19525,10 +19543,24 @@ mod search_read_outcome_tests {
         mut pred: impl FnMut(&Value) -> bool,
     ) -> Value {
         let deadline = Instant::now() + Duration::from_secs(20);
+        let mut commands = Vec::new();
         loop {
-            if let Some(found) =
-                unsafe { drain(handle, true) }.into_iter().find(|v| pred(v))
-            {
+            commands.extend(unsafe { drain(handle, true) });
+            let finished = state(handle).room_action_tasks.lock().expect("task pool")
+                .iter()
+                .all(|task| task.is_finished());
+            if finished && commands.iter().any(|value| pred(value)) {
+                commands.extend(unsafe { drain(handle, true) });
+                let found = commands.iter().find(|value| pred(value)).cloned().unwrap();
+                let op_id = found["op_id"].as_u64().expect("terminal operation id");
+                commands.extend(unsafe { drain(handle, false) });
+                assert_eq!(
+                    commands.iter()
+                        .filter(|value| value["op_id"].as_u64() == Some(op_id))
+                        .count(),
+                    1,
+                    "{what} emitted more than one terminal: {commands:?}",
+                );
                 return found;
             }
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
@@ -19542,6 +19574,24 @@ mod search_read_outcome_tests {
         assert_eq!(bridge.completions.reserved(), 0, "ledger slot left");
         assert_eq!(delivery_reserved(bridge), 0, "delivery slot left");
         assert_eq!(delivery_undelivered(bridge), 0, "undelivered terminal left");
+    }
+
+    #[test]
+    fn a_synchronous_search_panic_releases_admission_without_a_terminal() {
+        let (handle, dir) = bridge("search-sync-panic");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let err = unsafe { take(super::ffi_string(|| {
+            let _guard = super::admit_correlated_read(
+                bridge, opoutcome::Family::Search, 7013,
+            )?;
+            panic!("synthetic synchronous search panic");
+        })) };
+        assert_eq!(err, "error: Rust SDK FFI panic was caught.");
+        assert!(unsafe { drain(handle, true) }.is_empty(), "refusal queued a terminal");
+        assert!(unsafe { drain(handle, false) }.is_empty(), "refusal queued an event");
+        assert_settled(bridge, 7013, lifecycle);
+        unsafe { finish(handle, dir) };
     }
 
     #[test]
