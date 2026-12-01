@@ -45,6 +45,8 @@ Q_SIGNALS:
     void stateChanged();
     void gapChanged();
     void languageChanged();
+    void announcementStreamReset();
+    void finalSegmentReady(const QString &text);
 
 private:
     void drain();

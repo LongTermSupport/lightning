@@ -29,7 +29,6 @@ Rectangle {
 
     property string lastAnnouncement: ""
     property var _announceQueue: []
-    property var _announcedSequences: ({})
     property bool _announceCooling: false
 
     implicitHeight: content.implicitHeight + AppTheme.spacing8 * 2
@@ -44,10 +43,7 @@ Rectangle {
 
     function clearAnnouncements() {
         root._announceQueue = []
-        root._announcedSequences = ({})
-        root._announceCooling = false
         root.lastAnnouncement = ""
-        announceTimer.stop()
     }
 
     function dispatchAnnouncement(text) {
@@ -60,23 +56,11 @@ Rectangle {
     function pumpAnnouncements() {
         if (root._announceCooling || root._announceQueue.length === 0)
             return
+        var text = root._announceQueue.join("\n")
+        root._announceQueue = []
         root._announceCooling = true
-        root.dispatchAnnouncement(root._announceQueue.shift())
         announceTimer.restart()
-    }
-
-    function queueFinalSegments() {
-        var count = rowRepeater.count
-        for (var i = 0; i < count; ++i) {
-            var row = rowRepeater.itemAt(i)
-            if (!row || row.final !== true)
-                continue
-            if (root._announcedSequences[row.sequence] === true)
-                continue
-            root._announcedSequences[row.sequence] = true
-            root._announceQueue.push(row.text)
-        }
-        root.pumpAnnouncements()
+        root.dispatchAnnouncement(text)
     }
 
     readonly property string stateText: {
@@ -108,13 +92,16 @@ Rectangle {
 
     Connections {
         target: root.segments
-        function onDataChanged() { Qt.callLater(root.queueFinalSegments) }
-        function onRowsInserted() { Qt.callLater(root.queueFinalSegments) }
         function onModelReset() { root.clearAnnouncements() }
     }
 
     Connections {
         target: root.captions
+        function onAnnouncementStreamReset() { root.clearAnnouncements() }
+        function onFinalSegmentReady(text) {
+            root._announceQueue.push(text)
+            root.pumpAnnouncements()
+        }
         function onStateChanged() {
             if (root.captionState === "stopped"
                     || root.captionState === "unavailable")
@@ -201,7 +188,6 @@ Rectangle {
                     delegate: Item {
                         required property string text
                         required property bool final
-                        required property var sequence
                         required property int index
                         objectName: "callCaptionSegmentRow"
                         width: rowColumn.width

@@ -7482,11 +7482,9 @@ Item {
         settle(4);
         QCOMPARE(s_captionAnnouncements.size(), 1);
         QTRY_COMPARE_WITH_TIMEOUT(s_captionAnnouncements.size(), 2, 3000);
-        QCOMPARE(s_captionAnnouncements.at(1), QStringLiteral("World"));
-        QTRY_COMPARE_WITH_TIMEOUT(s_captionAnnouncements.size(), 3, 3000);
-        QCOMPARE(s_captionAnnouncements.at(2), QStringLiteral("Again."));
+        QCOMPARE(s_captionAnnouncements.at(1), QStringLiteral("World\nAgain."));
         QTest::qWait(2200);
-        QCOMPARE(s_captionAnnouncements.size(), 3);
+        QCOMPARE(s_captionAnnouncements.size(), 2);
     }
 
     void queuedCaptionAnnouncementsAreClearedOnAStreamReset()
@@ -7534,13 +7532,22 @@ Item {
         settle(4);
         QCOMPARE(s_captionAnnouncements.size(), 1);
 
-        captions->retry();
+        captions->setLanguage(QStringLiteral("de"));
         QTRY_COMPARE(captions->state(), QStringLiteral("loading"));
         QTRY_VERIFY(captionPanel(stage) != nullptr);
+        const auto *model = qobject_cast<QAbstractItemModel *>(captions->segments());
+        QVERIFY(model != nullptr);
+        QCOMPARE(model->rowCount(), 2);
         QCOMPARE(panel->property("lastAnnouncement").toString(), QString());
         QTest::qWait(2400);
         QCOMPARE(s_captionAnnouncements.size(), 1);
         QCOMPARE(s_captionAnnouncements.first(), QStringLiteral("first"));
+
+        fake.emitRunning(fake.startedId());
+        fake.emitSegment(captionSegment(fake.startedId(), 2,
+                                        QStringLiteral("new stream"), true));
+        QTRY_COMPARE(s_captionAnnouncements.size(), 2);
+        QCOMPARE(s_captionAnnouncements.last(), QStringLiteral("new stream"));
     }
 
     void anUnsupportedCaptionLanguageExplainsAndOffersRetryAndStop()

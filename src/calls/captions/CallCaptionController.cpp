@@ -3,6 +3,8 @@
 #include <QLoggingCategory>
 #include <QStringList>
 
+#include <algorithm>
+
 Q_LOGGING_CATEGORY(lcCallCaptions, "lightning.calls.captions")
 
 namespace {
@@ -233,6 +235,7 @@ void CallCaptionController::drain()
 void CallCaptionController::startStream()
 {
     ++m_requestSerial;
+    Q_EMIT announcementStreamReset();
     m_mixer.clear();
     m_streamStarted = true;
     m_timer.start();
@@ -333,7 +336,15 @@ void CallCaptionController::onSegment(const CaptionSegment &segment)
     clean.text = sanitize(segment.text);
     if (clean.text.isEmpty())
         return;
+    const auto &history = m_model.segments();
+    const bool announce = clean.final && std::none_of(
+        history.cbegin(), history.cend(), [&clean](const CaptionSegment &row) {
+            return row.final && row.id == clean.id
+                && row.sequence == clean.sequence;
+        });
     m_model.append(clean);
+    if (announce && m_streamStarted && clean.id == streamId())
+        Q_EMIT finalSegmentReady(clean.text);
 }
 
 void CallCaptionController::onLagging(const CaptionStreamId &id, bool lagging)
