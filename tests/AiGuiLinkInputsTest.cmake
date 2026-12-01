@@ -44,6 +44,12 @@ while(NOT _remaining STREQUAL "")
     endif()
 endwhile()
 
+string(MAKE_C_IDENTIFIER "lightning-matrix" _root_id)
+if(NOT DEFINED _link_${_root_id})
+    message(FATAL_ERROR
+        "GUI link-library snapshot has no lightning-matrix record:\n${_snapshot}")
+endif()
+
 set(_queue lightning-matrix)
 set(_seen "")
 set(_leaves "")

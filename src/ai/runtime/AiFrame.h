@@ -24,6 +24,7 @@ public:
     void feed(const QByteArray &bytes);
     std::optional<Frame> next();
     bool failed() const { return m_failed; }
+    bool atFrameBoundary() const;
     qsizetype bufferedBytes() const;
 
 private:

@@ -52,6 +52,23 @@ int main()
                                      .toObject()
                                      .value(QStringLiteral("mock"))
                                      .toString();
+            if (mode == QLatin1String("progress")
+                || mode == QLatin1String("violation")) {
+                const int frames = mode == QLatin1String("progress") ? 300 : 10000;
+                QByteArray burst;
+                for (int step = 0; step < frames; ++step) {
+                    burst.append(lightning::ai::runtime::encodeFrame(
+                        QJsonObject{{QStringLiteral("job"), job},
+                                    {QStringLiteral("fraction"), 0.5}}));
+                }
+                burst.append(lightning::ai::runtime::encodeFrame(
+                    QJsonObject{{QStringLiteral("job"), job},
+                                {QStringLiteral("ok"), true},
+                                {QStringLiteral("text"), QStringLiteral("fresh")}}));
+                std::fwrite(burst.constData(), 1, size_t(burst.size()), stdout);
+                std::fflush(stdout);
+                return 0;
+            }
             if (mode != QLatin1String("stale")) {
                 writeFrame(QJsonObject{{QStringLiteral("job"), job},
                                        {QStringLiteral("ok"), true},

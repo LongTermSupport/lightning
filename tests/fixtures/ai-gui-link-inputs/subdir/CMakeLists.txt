@@ -1,0 +1,2 @@
+add_library(subdir_helper INTERFACE)
+target_link_libraries(subdir_helper INTERFACE whisper)

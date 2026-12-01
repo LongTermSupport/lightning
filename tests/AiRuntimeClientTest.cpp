@@ -3,6 +3,7 @@
 #include "ai/runtime/AiFrame.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -90,6 +91,8 @@ private Q_SLOTS:
     void idleUnloadClearsTheLoadedModel();
     void latePartialAndSuccessAfterCancelAreFenced();
     void staleDuplicateTerminalCannotSettleAReusedJobId();
+    void rawProgressFramesAreCoalescedAndKeepTheTerminal();
+    void rawProgressViolationYieldsOneTerminalError();
     void staleCancelDoesNotCancelTheRunningJob();
     void jobSubmittedDuringShutdownWaitsForTheNextProcess();
     void oldShutdownTimerCannotKillTheReplacement();
@@ -98,6 +101,10 @@ private Q_SLOTS:
     void overlappingRunsRejectTheSecondAndTheActiveJobCancels();
     void oversizedResultTerminatesImmediately();
     void secondRunWhileOneIsActiveIsBusy();
+    void cancelOfADeferredRunDropsItWithoutSpawn();
+    void orderedWorkQueueKeepsLoadsAndCancelConsistent();
+    void cancelBeforeTheFirstWriteNeverSendsTheRun();
+    void eofOutsideAFrameExitsZeroAndInsideAFrameExitsTwo();
 };
 
 void AiRuntimeClientTest::initTestCase()
@@ -369,6 +376,13 @@ void AiRuntimeClientTest::stderrContentNeverReachesTheLog()
 void AiRuntimeClientTest::childEnvironmentCarriesOnlyTheAllowlist()
 {
     qputenv("LIGHTNING_AI_TEST_SECRET", "parent-only");
+#ifdef Q_OS_WIN
+    const QByteArray savedPath = qgetenv("PATH");
+    const QString marker = QStringLiteral("LIGHTNING_AI_PARENT_PATH_MARKER");
+    qputenv("PATH", marker.toUtf8() + ';'
+                        + QDir::toNativeSeparators(QCoreApplication::applicationDirPath())
+                              .toUtf8());
+#endif
     AiRuntimeClient client(kMockRuntime);
     QSignalSpy finished(&client, &AiRuntime::jobFinished);
 
@@ -376,6 +390,9 @@ void AiRuntimeClientTest::childEnvironmentCarriesOnlyTheAllowlist()
     QVERIFY(finished.wait(15000));
     const JobResult result = takeResult(finished);
     qunsetenv("LIGHTNING_AI_TEST_SECRET");
+#ifdef Q_OS_WIN
+    qputenv("PATH", savedPath);
+#endif
     QVERIFY(result.error == ErrorCode::None);
 
     QStringList names;
@@ -385,11 +402,20 @@ void AiRuntimeClientTest::childEnvironmentCarriesOnlyTheAllowlist()
 
     QVERIFY(!names.contains(QStringLiteral("LIGHTNING_AI_TEST_SECRET")));
 
-    const QSet<QString> allowed{QStringLiteral("LANG"), QStringLiteral("LC_ALL"),
-                                QStringLiteral("OMP_NUM_THREADS"),
-                                QStringLiteral("SystemRoot")};
+    QSet<QString> allowed{QStringLiteral("LANG"), QStringLiteral("LC_ALL"),
+                          QStringLiteral("OMP_NUM_THREADS"),
+                          QStringLiteral("SystemRoot")};
+#ifdef Q_OS_WIN
+    allowed.insert(QStringLiteral("PATH"));
+#endif
     for (const QString &name : std::as_const(names))
         QVERIFY2(allowed.contains(name), qPrintable(name));
+
+#ifdef Q_OS_WIN
+    const QString childPath = result.extra.value(QStringLiteral("pathValue")).toString();
+    QVERIFY(!childPath.contains(marker));
+    QCOMPARE(childPath, QDir::toNativeSeparators(QCoreApplication::applicationDirPath()));
+#endif
 }
 
 
@@ -518,6 +544,37 @@ void AiRuntimeClientTest::staleDuplicateTerminalCannotSettleAReusedJobId()
     QCOMPARE(result.text, QStringLiteral("fresh"));
     QCOMPARE(result.source.accountId, newRequest.source.accountId);
     QCOMPARE(result.source.roomId, newRequest.source.roomId);
+}
+
+void AiRuntimeClientTest::rawProgressFramesAreCoalescedAndKeepTheTerminal()
+{
+    AiRuntimeClient client(kScriptedRuntime);
+    QSignalSpy progress(&client, &AiRuntime::jobProgress);
+    QSignalSpy finished(&client, &AiRuntime::jobFinished);
+
+    client.run(43, transcriptionRequest(QStringLiteral("progress")));
+    QVERIFY(finished.wait(10000));
+    QCOMPARE(finished.count(), 1);
+    const JobResult result = takeResult(finished);
+    QVERIFY(result.error == ErrorCode::None);
+    QCOMPARE(result.text, QStringLiteral("fresh"));
+    QVERIFY(progress.count() >= 1);
+    QVERIFY2(progress.count() <= 16,
+             qPrintable(QStringLiteral("%1 progress updates").arg(progress.count())));
+}
+
+void AiRuntimeClientTest::rawProgressViolationYieldsOneTerminalError()
+{
+    AiRuntimeClient client(kScriptedRuntime);
+    QSignalSpy finished(&client, &AiRuntime::jobFinished);
+
+    client.run(44, transcriptionRequest(QStringLiteral("violation")));
+    QVERIFY(finished.wait(10000));
+    QCOMPARE(finished.count(), 1);
+    QCOMPARE(takeResult(finished).error, ErrorCode::EngineFailed);
+
+    QTest::qWait(300);
+    QCOMPARE(finished.count(), 0);
 }
 
 void AiRuntimeClientTest::staleCancelDoesNotCancelTheRunningJob()
@@ -804,6 +861,271 @@ void AiRuntimeClientTest::secondRunWhileOneIsActiveIsBusy()
     client.run(92, transcriptionRequest());
     QVERIFY(later.wait(10000));
     QCOMPARE(takeResult(later).error, ErrorCode::None);
+}
+
+void AiRuntimeClientTest::cancelOfADeferredRunDropsItWithoutSpawn()
+{
+    AiRuntimeClient client(kMockRuntime);
+    QSignalSpy first(&client, &AiRuntime::jobFinished);
+    client.run(100, transcriptionRequest());
+    QVERIFY(first.wait(15000));
+    QVERIFY(takeResult(first).error == ErrorCode::None);
+
+    const int spawns = client.spawnCount();
+    QSignalSpy exited(&client, &AiRuntime::exited);
+    client.shutdown();
+
+    JobRequest deferred = transcriptionRequest();
+    deferred.capability = Capability::Translation;
+    deferred.params =
+        QJsonObject{{QStringLiteral("target"), QStringLiteral("en")}};
+    deferred.payload = QByteArrayLiteral("CONFIDENTIAL-PAYLOAD-MARKER");
+    deferred.payloadInfo =
+        QJsonObject{{QStringLiteral("kind"), QStringLiteral("text")}};
+
+    QSignalSpy finished(&client, &AiRuntime::jobFinished);
+    client.run(101, deferred);
+    client.cancel(101);
+
+    QCOMPARE(finished.count(), 1);
+    const JobResult result = takeResult(finished);
+    QCOMPARE(result.error, ErrorCode::Cancelled);
+    QVERIFY(result.text.isEmpty());
+
+    QVERIFY(exited.wait(8000));
+    QTest::qWait(300);
+    QCOMPARE(client.spawnCount(), spawns);
+    QCOMPARE(finished.count(), 0);
+}
+
+void AiRuntimeClientTest::orderedWorkQueueKeepsLoadsAndCancelConsistent()
+{
+    QProcess process;
+    process.setProgram(kMockRuntime);
+    process.start();
+    QVERIFY(process.waitForStarted(5000));
+
+    using lightning::ai::runtime::FrameReader;
+    using lightning::ai::runtime::encodeFrame;
+
+    FrameReader reader;
+    QByteArray pending;
+    QList<QJsonObject> frames;
+    auto send = [&](const QJsonObject &header, const QByteArray &payload = {}) {
+        if (process.write(encodeFrame(header, payload)) <= 0)
+            return false;
+        return process.waitForBytesWritten(1000);
+    };
+    auto pump = [&] {
+        if (process.waitForReadyRead(50))
+            pending += process.readAllStandardOutput();
+        if (pending.isEmpty())
+            return;
+        reader.feed(pending);
+        pending.clear();
+        while (auto frame = reader.next())
+            frames.append(frame->header);
+    };
+    auto waitFor = [&](const std::function<bool(const QJsonObject &)> &match,
+                       int timeoutMs) -> std::optional<QJsonObject> {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < timeoutMs) {
+            for (const QJsonObject &header : std::as_const(frames)) {
+                if (match(header))
+                    return header;
+            }
+            pump();
+        }
+        return std::nullopt;
+    };
+    auto indexOf = [&](quint64 id) {
+        for (int i = 0; i < frames.size(); ++i) {
+            if (quint64(frames.at(i).value(QStringLiteral("re")).toInteger()) == id)
+                return i;
+        }
+        return -1;
+    };
+    auto runFor = [](qint64 job, const QString &mode) {
+        return QJsonObject{
+            {QStringLiteral("op"), QStringLiteral("run")},
+            {QStringLiteral("job"), QJsonValue(double(job))},
+            {QStringLiteral("capability"), QStringLiteral("transcription")},
+            {QStringLiteral("params"), QJsonObject{{QStringLiteral("mock"), mode}}},
+            {QStringLiteral("payloadInfo"),
+             QJsonObject{{QStringLiteral("kind"), QStringLiteral("pcm16")}}}};
+    };
+    auto loadFor = [](quint64 id, const QString &path) {
+        return QJsonObject{
+            {QStringLiteral("op"), QStringLiteral("load")},
+            {QStringLiteral("re"), QJsonValue(double(id))},
+            {QStringLiteral("modelPath"), path},
+            {QStringLiteral("capability"), QStringLiteral("transcription")},
+            {QStringLiteral("threads"), 1}};
+    };
+
+    QVERIFY(send(runFor(1, QStringLiteral("hold")), QByteArray(64, '\0')));
+    QVERIFY(send(loadFor(11, QStringLiteral("/models/slowload-A"))));
+    QVERIFY(send(QJsonObject{{QStringLiteral("op"), QStringLiteral("unload")},
+                             {QStringLiteral("re"), QJsonValue(double(12))}}));
+    QVERIFY(send(loadFor(13, QStringLiteral("/models/fastload-B"))));
+    for (int i = 0; i < 80; ++i) {
+        QVERIFY(send(QJsonObject{
+            {QStringLiteral("op"), QStringLiteral("probe")},
+            {QStringLiteral("re"), QJsonValue(double(100 + i))},
+            {QStringLiteral("capability"), QStringLiteral("transcription")},
+            {QStringLiteral("modelPath"), QStringLiteral("/models/mock")}}));
+    }
+    QVERIFY(send(QJsonObject{{QStringLiteral("op"), QStringLiteral("cancel")},
+                             {QStringLiteral("job"), QJsonValue(double(1))}}));
+
+    const auto busy = waitFor(
+        [](const QJsonObject &header) {
+            const qint64 id = header.value(QStringLiteral("re")).toInteger();
+            return id >= 100 && id < 180
+                && header.value(QStringLiteral("error")).toString()
+                    == QStringLiteral("busy");
+        },
+        5000);
+    const auto cancelled = waitFor(
+        [](const QJsonObject &header) {
+            return header.value(QStringLiteral("job")).toInteger() == 1
+                && header.contains(QStringLiteral("ok"));
+        },
+        8000);
+    if (!busy.has_value() || !cancelled.has_value()) {
+        process.kill();
+        process.waitForFinished(2000);
+    }
+    QVERIFY2(busy.has_value(), "work beyond the queue bound must be rejected");
+    QVERIFY2(cancelled.has_value(), "cancel must reach the active run");
+    QVERIFY(!cancelled->value(QStringLiteral("ok")).toBool());
+    QCOMPARE(cancelled->value(QStringLiteral("error")).toString(),
+             QStringLiteral("cancelled"));
+
+    QVERIFY(waitFor(
+                [](const QJsonObject &header) {
+                    return header.value(QStringLiteral("re")).toInteger() == 13;
+                },
+                8000)
+                .has_value());
+    const int slowIndex = indexOf(11);
+    const int unloadIndex = indexOf(12);
+    const int fastIndex = indexOf(13);
+    QVERIFY2(slowIndex >= 0 && unloadIndex >= 0 && fastIndex >= 0,
+             "every queued operation must be answered");
+    QVERIFY2(slowIndex < unloadIndex && unloadIndex < fastIndex,
+             "load and unload replies must follow submission order");
+
+    QJsonObject probeRun{
+        {QStringLiteral("op"), QStringLiteral("run")},
+        {QStringLiteral("job"), QJsonValue(double(2))},
+        {QStringLiteral("capability"), QStringLiteral("transcription")},
+        {QStringLiteral("params"), QJsonObject{}},
+        {QStringLiteral("payloadInfo"),
+         QJsonObject{{QStringLiteral("kind"), QStringLiteral("pcm16")}}}};
+    QVERIFY(send(probeRun, QByteArray(64, '\0')));
+    const auto finalRun = waitFor(
+        [](const QJsonObject &header) {
+            return header.value(QStringLiteral("job")).toInteger() == 2
+                && header.contains(QStringLiteral("ok"));
+        },
+        8000);
+    QVERIFY(finalRun.has_value());
+    QVERIFY(finalRun->value(QStringLiteral("ok")).toBool());
+    const QJsonArray loaded =
+        finalRun->value(QStringLiteral("extra")).toObject()
+            .value(QStringLiteral("loaded"))
+            .toArray();
+    QCOMPARE(loaded.size(), 1);
+    QCOMPARE(loaded.at(0).toString(), QStringLiteral("/models/fastload-B"));
+
+    process.kill();
+    QVERIFY(process.waitForFinished(2000));
+}
+
+void AiRuntimeClientTest::cancelBeforeTheFirstWriteNeverSendsTheRun()
+{
+    AiRuntimeClient client(kMockRuntime);
+    QSignalSpy finished(&client, &AiRuntime::jobFinished);
+
+    JobRequest request = transcriptionRequest(QStringLiteral("stderr"));
+    request.payload = QByteArrayLiteral("STARTUP-PAYLOAD-MARKER");
+
+    client.run(110, request);
+    QCOMPARE(client.spawnCount(), 1);
+    client.cancel(110);
+
+    QCOMPARE(finished.count(), 1);
+    const JobResult result = takeResult(finished);
+    QCOMPARE(result.error, ErrorCode::Cancelled);
+    QVERIFY(result.text.isEmpty());
+
+    QTest::qWait(500);
+    QCOMPARE(client.stderrBytes(), 0);
+    QCOMPARE(finished.count(), 0);
+}
+
+void AiRuntimeClientTest::eofOutsideAFrameExitsZeroAndInsideAFrameExitsTwo()
+{
+    auto appendU32 = [](QByteArray &out, quint32 value) {
+        out.append(char((value >> 24) & 0xff));
+        out.append(char((value >> 16) & 0xff));
+        out.append(char((value >> 8) & 0xff));
+        out.append(char(value & 0xff));
+    };
+    auto exitFor = [](const QByteArray &input) -> std::optional<int> {
+        QProcess process;
+        process.setProgram(kMockRuntime);
+        process.start();
+        if (!process.waitForStarted(5000))
+            return std::nullopt;
+        if (!input.isEmpty()) {
+            process.write(input);
+            process.waitForBytesWritten(2000);
+        }
+        process.closeWriteChannel();
+        if (!process.waitForFinished(10000)) {
+            process.kill();
+            process.waitForFinished(2000);
+            return std::nullopt;
+        }
+        if (process.exitStatus() != QProcess::NormalExit)
+            return std::nullopt;
+        return int(process.exitCode());
+    };
+
+    const auto empty = exitFor({});
+    QVERIFY(empty.has_value());
+    QCOMPARE(*empty, 0);
+
+    const QByteArray hello =
+        lightning::ai::runtime::encodeFrame({{QStringLiteral("op"), QStringLiteral("hello")},
+                                             {QStringLiteral("re"), 1},
+                                             {QStringLiteral("protocol"), 1}});
+    const auto complete = exitFor(hello);
+    QVERIFY(complete.has_value());
+    QCOMPARE(*complete, 0);
+
+    const auto halfLength = exitFor(QByteArray(2, '\0'));
+    QVERIFY(halfLength.has_value());
+    QCOMPARE(*halfLength, 2);
+
+    QByteArray shortHeader;
+    appendU32(shortHeader, 10);
+    shortHeader.append(QByteArrayLiteral("abc"));
+    const auto truncatedHeader = exitFor(shortHeader);
+    QVERIFY(truncatedHeader.has_value());
+    QCOMPARE(*truncatedHeader, 2);
+
+    const QByteArray header = QByteArrayLiteral("{\"op\":\"run\"}");
+    QByteArray emptyPayload;
+    appendU32(emptyPayload, quint32(header.size()));
+    emptyPayload.append(header);
+    appendU32(emptyPayload, 5);
+    const auto missingPayload = exitFor(emptyPayload);
+    QVERIFY(missingPayload.has_value());
+    QCOMPARE(*missingPayload, 2);
 }
 
 QTEST_GUILESS_MAIN(AiRuntimeClientTest)

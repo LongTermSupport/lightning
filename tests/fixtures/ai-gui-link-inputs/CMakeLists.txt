@@ -1,28 +1,36 @@
 cmake_minimum_required(VERSION 3.21)
 project(ai_gui_link_inputs_fixture LANGUAGES NONE)
 
+set(AI_LINK_CASE "generator" CACHE STRING "")
+set(_module "${CMAKE_CURRENT_SOURCE_DIR}/../../../cmake/AiLinkSnapshot.cmake")
+include("${_module}")
+
 add_library(benign_support INTERFACE)
 add_library(benign_core INTERFACE)
 target_link_libraries(benign_core INTERFACE benign_support)
-
 add_library(benign_helper_dep INTERFACE)
-add_library(generic_helper INTERFACE)
-target_link_libraries(generic_helper INTERFACE benign_helper_dep whisper)
 
-add_library(lightning-matrix INTERFACE)
-target_link_libraries(lightning-matrix INTERFACE
-    benign_core $<$<NOT:$<CONFIG:None>>:generic_helper>)
+set(_root lightning-matrix)
+set(_dependencies benign_core)
 
-get_property(_targets DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    PROPERTY BUILDSYSTEM_TARGETS)
-set(_snapshot "")
-foreach(_target IN LISTS _targets)
-    string(APPEND _snapshot "TARGET ${_target}\n")
-    string(APPEND _snapshot
-        "LINK $<TARGET_GENEX_EVAL:${_target},$<TARGET_PROPERTY:${_target},LINK_LIBRARIES>>\n")
-    string(APPEND _snapshot
-        "IFACE $<TARGET_GENEX_EVAL:${_target},$<TARGET_PROPERTY:${_target},INTERFACE_LINK_LIBRARIES>>\n")
-endforeach()
-file(GENERATE OUTPUT
-    "${CMAKE_CURRENT_BINARY_DIR}/ai-gui-link-inputs-$<CONFIG>.txt"
-    CONTENT "${_snapshot}")
+if(AI_LINK_CASE STREQUAL "generator")
+    add_library(generic_helper INTERFACE)
+    target_link_libraries(generic_helper INTERFACE benign_helper_dep whisper)
+    list(APPEND _dependencies $<$<NOT:$<CONFIG:None>>:generic_helper>)
+elseif(AI_LINK_CASE STREQUAL "imported")
+    add_library(imported_engine INTERFACE IMPORTED)
+    set_target_properties(imported_engine PROPERTIES
+        INTERFACE_LINK_LIBRARIES whisper)
+    list(APPEND _dependencies imported_engine)
+elseif(AI_LINK_CASE STREQUAL "subdir")
+    add_subdirectory(subdir)
+    list(APPEND _dependencies subdir_helper)
+elseif(AI_LINK_CASE STREQUAL "missing-root")
+    set(_root fixture-root)
+endif()
+
+add_library(${_root} INTERFACE)
+target_link_libraries(${_root} INTERFACE ${_dependencies})
+
+ai_write_link_snapshot("${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_BINARY_DIR}/ai-gui-link-inputs-$<CONFIG>.txt")

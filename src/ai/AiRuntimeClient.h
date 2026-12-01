@@ -93,6 +93,7 @@ private:
         RequestKind kind = RequestKind::Hello;
         Capability capability = Capability::Transcription;
         int generation = 0;
+        quint64 helloEpoch = 0;
     };
 
     struct ActiveJob {
@@ -108,6 +109,12 @@ private:
         quint64 loadWatchId = 0;
     };
 
+    struct OutboxFrame {
+        QByteArray bytes;
+        quint64 runJobId = 0;
+        quint64 loadWatchId = 0;
+    };
+
     void startIfNeeded();
     void sendFrame(const QJsonObject &header, const QByteArray &payload = {});
     bool shouldDefer() const;
@@ -118,7 +125,9 @@ private:
     void onReadyRead();
     void onStandardError();
     void readFrames(int generation);
-    void handleFrame(const runtime::Frame &frame, int generation);
+    void processFrames(int generation);
+    void handleFrame(const runtime::Frame &frame, int generation,
+                     QHash<quint64, double> &pendingProgress);
     void onProcessStopped();
     void finishJob(quint64 jobId, JobResult result);
     void startWatchdog(quint64 jobId, int generation);
@@ -137,7 +146,7 @@ private:
     QString m_executablePath;
     QProcess m_process;
     runtime::FrameReader m_reader;
-    QByteArray m_outbox;
+    QList<OutboxFrame> m_outbox;
     struct Deadline {
         int id = 0;
         qint64 at = 0;
@@ -152,6 +161,7 @@ private:
     QHash<quint64, RequestState> m_requests;
     QHash<quint64, QString> m_loadModels;
     QHash<quint64, ActiveJob> m_jobs;
+    QHash<quint64, int> m_progressFrames;
     QList<DeferredFrame> m_deferredFrames;
     QHash<QString, QString> m_extraEnvironment;
 
@@ -161,11 +171,13 @@ private:
     bool m_stopHandled = true;
     bool m_inStopHandler = false;
     bool m_shuttingDown = false;
+    bool m_protocolFailed = false;
     int m_generation = 0;
     int m_spawnCount = 0;
     int m_idleMs = 120'000;
     int m_watchdogOverrideMs = 0;
     quint64 m_nextRequestId = 1;
+    quint64 m_helloEpoch = 0;
     qint64 m_stderrBytes = 0;
 };
 

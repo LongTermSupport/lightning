@@ -12,6 +12,7 @@
 
 using lightning::ai::AiEngineRegistry;
 using lightning::ai::AiRuntime;
+using lightning::ai::AiRuntimeClient;
 using lightning::ai::AiRuntimeFactory;
 using lightning::ai::Capability;
 using lightning::ai::EngineInfo;
@@ -152,6 +153,13 @@ public:
 
 namespace {
 
+const QString kMockRuntime = QString::fromUtf8(AI_MOCK_RUNTIME);
+
+struct FixedRuntimeFactory : AiRuntimeFactory {
+    AiRuntime *runtime = nullptr;
+    AiRuntime *runtimeFor(const QString &, const QString &) override { return runtime; }
+};
+
 bool writeFile(const QString &path, const QByteArray &contents = QByteArrayLiteral("x"))
 {
     QFile file(path);
@@ -184,6 +192,7 @@ private Q_SLOTS:
     void transientHelloFailureIsRetriedOnTheSameExecutable();
     void helloFromASupersededRequestIsIgnored();
     void replacedExecutableDropsItsPublishedAnswer();
+    void timedOutHelloIgnoresTheStaleChildReply();
 };
 
 void AiEngineRegistryTest::cleanup()
@@ -808,6 +817,58 @@ void AiEngineRegistryTest::replacedExecutableDropsItsPublishedAnswer()
     QVERIFY(registry.engines(Capability::Transcription).isEmpty());
     QVERIFY(registry.engine(QStringLiteral("foo"))->version.isEmpty());
     QVERIFY(registry.engine(QStringLiteral("foo"))->capabilities.isEmpty());
+}
+
+void AiEngineRegistryTest::timedOutHelloIgnoresTheStaleChildReply()
+{
+    QVERIFY(!kMockRuntime.isEmpty());
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString enginePath = directory.filePath(QStringLiteral("lightning-ai-mock"));
+    QVERIFY(QFile::copy(kMockRuntime, enginePath));
+    QVERIFY(QFile::setPermissions(enginePath,
+                                  QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                      | QFileDevice::ExeOwner | QFileDevice::ReadGroup
+                                      | QFileDevice::ExeGroup | QFileDevice::ReadOther
+                                      | QFileDevice::ExeOther));
+
+    const QString gate = directory.filePath(QStringLiteral("hello.gate"));
+    QVERIFY(writeFile(gate));
+    qputenv("LIGHTNING_AI_ALLOW_MOCK", "1");
+
+    AiRuntimeClient client(enginePath);
+    client.setExtraEnvironment({{QStringLiteral("MOCK_HELLO_GATE"), gate}});
+    FixedRuntimeFactory factory;
+    factory.runtime = &client;
+
+    AiEngineRegistry registry(&factory);
+    registry.setSearchDirectoriesForTest({directory.path()});
+    registry.setHelloTimeoutForTest(2500);
+    registry.refresh();
+    QVERIFY(registry.engine(QStringLiteral("mock")).has_value());
+
+    int callbacks = 0;
+    QString version;
+    QList<Capability> capabilities;
+    registry.ensureHello(QStringLiteral("mock"), [&](const EngineInfo &info) {
+        ++callbacks;
+        version = info.version;
+        capabilities = info.capabilities;
+    });
+    QCOMPARE(callbacks, 0);
+
+    QTRY_VERIFY_WITH_TIMEOUT(callbacks == 1, 12000);
+    QCOMPARE(version, QStringLiteral("1.0.0"));
+    QVERIFY(capabilities.contains(Capability::Transcription));
+    QCOMPARE(registry.spawnCountForTest(), 2);
+
+    registry.ensureHello(QStringLiteral("mock"), [&](const EngineInfo &info) {
+        ++callbacks;
+        version = info.version;
+    });
+    QCOMPARE(callbacks, 2);
+    QCOMPARE(version, QStringLiteral("1.0.0"));
+    QCOMPARE(registry.spawnCountForTest(), 2);
 }
 
 QTEST_GUILESS_MAIN(AiEngineRegistryTest)

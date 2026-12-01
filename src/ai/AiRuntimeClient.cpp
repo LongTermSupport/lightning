@@ -3,6 +3,7 @@
 #include "ai/AiLog.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonValue>
 #include <QLoggingCategory>
@@ -21,6 +22,8 @@ namespace {
 constexpr int kCancelKillMs = 2000;
 constexpr int kIdleKillMs = 2000;
 constexpr int kQuitKillMs = 1000;
+constexpr int kMaxFramesPerTurn = 256;
+constexpr int kMaxProgressFramesPerJob = 4096;
 
 } // namespace
 
@@ -179,6 +182,10 @@ QProcessEnvironment AiRuntimeClient::minimalEnvironment() const
     const QString systemRoot = qEnvironmentVariable("SystemRoot");
     if (!systemRoot.isEmpty())
         environment.insert(QStringLiteral("SystemRoot"), systemRoot);
+    // CreateProcess supplies the parent PATH when an environment block omits
+    // it; point the loader at the directory holding the runtime's DLLs instead.
+    environment.insert(QStringLiteral("PATH"),
+                       QDir::toNativeSeparators(QCoreApplication::applicationDirPath()));
 #endif
     for (auto it = m_extraEnvironment.constBegin(); it != m_extraEnvironment.constEnd();
          ++it) {
@@ -199,6 +206,8 @@ void AiRuntimeClient::startIfNeeded()
     m_stderrBytes = 0;
     m_stopHandled = false;
     m_shuttingDown = false;
+    m_protocolFailed = false;
+    m_progressFrames.clear();
     m_process.setProgram(m_executablePath);
     m_process.setArguments({});
     m_process.setProcessEnvironment(minimalEnvironment());
@@ -232,7 +241,7 @@ void AiRuntimeClient::queueFrame(const QByteArray &frame, quint64 runJobId,
         m_deferredFrames.append({frame, runJobId, loadWatchId});
         return;
     }
-    m_outbox.append(frame);
+    m_outbox.append({frame, runJobId, loadWatchId});
     if (m_process.state() == QProcess::Running)
         flushOutbox();
     if (runJobId != 0) {
@@ -257,7 +266,7 @@ void AiRuntimeClient::dispatchDeferred()
     m_deferredFrames.clear();
     startIfNeeded();
     for (const DeferredFrame &deferred : frames) {
-        m_outbox.append(deferred.bytes);
+        m_outbox.append({deferred.bytes, deferred.runJobId, deferred.loadWatchId});
         if (deferred.runJobId != 0) {
             startWatchdog(deferred.runJobId, m_generation);
             stopIdle();
@@ -275,7 +284,10 @@ void AiRuntimeClient::flushOutbox()
         return;
     if (m_process.state() != QProcess::Running)
         return;
-    m_process.write(m_outbox);
+    QByteArray bytes;
+    for (const OutboxFrame &frame : m_outbox)
+        bytes.append(frame.bytes);
+    m_process.write(bytes);
     m_outbox.clear();
 }
 
@@ -296,7 +308,7 @@ quint64 AiRuntimeClient::hello()
     if (!defer)
         startIfNeeded();
     m_requests.insert(id, {RequestKind::Hello, Capability::Transcription,
-                           defer ? m_generation + 1 : m_generation});
+                           defer ? m_generation + 1 : m_generation, ++m_helloEpoch});
     QJsonObject header;
     header.insert(QStringLiteral("op"), QStringLiteral("hello"));
     header.insert(QStringLiteral("protocol"), 1);
@@ -454,6 +466,29 @@ void AiRuntimeClient::cancel(quint64 jobId)
     if (it == m_jobs.end() || it->cancelled)
         return;
 
+    bool queuedOnly = false;
+    for (int i = m_deferredFrames.size() - 1; i >= 0; --i) {
+        if (m_deferredFrames.at(i).runJobId == jobId) {
+            m_deferredFrames.removeAt(i);
+            queuedOnly = true;
+        }
+    }
+    for (int i = m_outbox.size() - 1; i >= 0; --i) {
+        if (m_outbox.at(i).runJobId == jobId) {
+            m_outbox.removeAt(i);
+            queuedOnly = true;
+        }
+    }
+    if (queuedOnly) {
+        JobResult result;
+        result.jobId = jobId;
+        result.capability = it->request.capability;
+        result.source = it->request.source;
+        result.error = ErrorCode::Cancelled;
+        finishJob(jobId, result);
+        return;
+    }
+
     it->cancelled = true;
     const int generation = it->generation;
 
@@ -490,6 +525,7 @@ void AiRuntimeClient::restart()
 {
     m_helloValid = false;
     m_hello = {};
+    ++m_helloEpoch;
     if (m_process.state() != QProcess::NotRunning)
         shutdown();
 }
@@ -560,16 +596,43 @@ void AiRuntimeClient::onReadyRead()
 
 void AiRuntimeClient::readFrames(int generation)
 {
+    if (m_protocolFailed) {
+        m_process.readAllStandardOutput();
+        return;
+    }
     m_reader.feed(m_process.readAllStandardOutput());
     if (m_reader.failed()) {
         m_process.kill();
         return;
     }
-    while (auto frame = m_reader.next())
-        handleFrame(*frame, generation);
+    processFrames(generation);
 }
 
-void AiRuntimeClient::handleFrame(const runtime::Frame &frame, int generation)
+void AiRuntimeClient::processFrames(int generation)
+{
+    if (m_protocolFailed)
+        return;
+
+    QHash<quint64, double> pendingProgress;
+    int processed = 0;
+    while (auto frame = m_reader.next()) {
+        handleFrame(*frame, generation, pendingProgress);
+        if (m_protocolFailed)
+            return;
+        if (++processed >= kMaxFramesPerTurn) {
+            QTimer::singleShot(0, this, [this, generation] {
+                if (!m_protocolFailed && generation == m_generation)
+                    processFrames(generation);
+            });
+            break;
+        }
+    }
+    for (auto it = pendingProgress.constBegin(); it != pendingProgress.constEnd(); ++it)
+        emit jobProgress(it.key(), it.value());
+}
+
+void AiRuntimeClient::handleFrame(const runtime::Frame &frame, int generation,
+                                  QHash<quint64, double> &pendingProgress)
 {
     const QJsonObject header = frame.header;
 
@@ -582,6 +645,8 @@ void AiRuntimeClient::handleFrame(const runtime::Frame &frame, int generation)
         m_requests.erase(request);
 
         if (state.kind == RequestKind::Hello) {
+            if (state.helloEpoch != m_helloEpoch)
+                return;
             const bool ok = header.value(QStringLiteral("protocol")).toInt() == 1;
             if (ok) {
                 m_hello = header;
@@ -612,8 +677,21 @@ void AiRuntimeClient::handleFrame(const runtime::Frame &frame, int generation)
         return;
 
     if (header.contains(QStringLiteral("fraction"))) {
-        if (!it->cancelled)
-            emit jobProgress(jobId, header.value(QStringLiteral("fraction")).toDouble());
+        if (it->cancelled)
+            return;
+        if (++m_progressFrames[jobId] > kMaxProgressFramesPerJob) {
+            m_protocolFailed = true;
+            JobResult result;
+            result.jobId = jobId;
+            result.capability = it->request.capability;
+            result.source = it->request.source;
+            result.error = ErrorCode::EngineFailed;
+            finishJob(jobId, result);
+            m_reader = runtime::FrameReader();
+            m_process.kill();
+            return;
+        }
+        pendingProgress.insert(jobId, header.value(QStringLiteral("fraction")).toDouble());
         return;
     }
     if (!header.contains(QStringLiteral("ok"))) {
@@ -622,6 +700,7 @@ void AiRuntimeClient::handleFrame(const runtime::Frame &frame, int generation)
         return;
     }
 
+    pendingProgress.remove(jobId);
     JobResult result;
     result.jobId = jobId;
     result.capability = it->request.capability;
@@ -659,6 +738,7 @@ void AiRuntimeClient::finishJob(quint64 jobId, JobResult result)
         return;
     const bool cancelled = it->cancelled;
     m_jobs.erase(it);
+    m_progressFrames.remove(jobId);
     result.jobId = jobId;
     if (cancelled) {
         if (result.error == ErrorCode::None)
@@ -698,6 +778,8 @@ void AiRuntimeClient::onProcessStopped()
         const RequestState state = it.value();
         m_requests.erase(it);
         if (state.kind == RequestKind::Hello) {
+            if (state.helloEpoch != m_helloEpoch)
+                continue;
             emit helloFinished(id, false, {});
         } else if (state.kind == RequestKind::Probe) {
             emit probeFinished(id, false, {});
@@ -721,6 +803,7 @@ void AiRuntimeClient::onProcessStopped()
         result.source = it->request.source;
         result.error = error;
         m_jobs.erase(it);
+        m_progressFrames.remove(id);
         emit jobFinished(result);
     }
 

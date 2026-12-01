@@ -2038,6 +2038,9 @@ if(BUILD_TESTING)
 
         qt_add_executable(ai-engine-registry-test tests/AiEngineRegistryTest.cpp)
         target_include_directories(ai-engine-registry-test PRIVATE src)
+        target_compile_definitions(ai-engine-registry-test PRIVATE
+            AI_MOCK_RUNTIME="$<TARGET_FILE:lightning-ai-mock>")
+        add_dependencies(ai-engine-registry-test lightning-ai-mock)
         target_link_libraries(ai-engine-registry-test
             PRIVATE lightning-app-testlib Qt6::Test)
         add_test(NAME ai-engine-registry COMMAND ai-engine-registry-test)
@@ -8904,30 +8907,9 @@ endif()
 if(BUILD_TESTING AND LIGHTNING_ENABLE_LOCAL_AI)
     # Generated per target so the link inputs are the ones the selected
     # configuration actually uses; a generator expression can hide a helper.
-    get_property(_lai_targets DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        PROPERTY BUILDSYSTEM_TARGETS)
-    set(_lai_snapshot "")
-    foreach(_lai_target IN LISTS _lai_targets)
-        if(NOT TARGET "${_lai_target}")
-            continue()
-        endif()
-        get_target_property(_lai_target_type "${_lai_target}" TYPE)
-        if(_lai_target_type STREQUAL "UTILITY"
-            OR _lai_target_type STREQUAL "GLOBAL_TARGET")
-            continue()
-        endif()
-        string(APPEND _lai_snapshot "TARGET ${_lai_target}\n")
-        string(APPEND _lai_snapshot
-            "LINK $<JOIN:$<TARGET_GENEX_EVAL:${_lai_target},$<TARGET_PROPERTY:${_lai_target},LINK_LIBRARIES>>,\nLINK >\n")
-        string(APPEND _lai_snapshot
-            "IFACE $<JOIN:$<TARGET_GENEX_EVAL:${_lai_target},$<TARGET_PROPERTY:${_lai_target},INTERFACE_LINK_LIBRARIES>>,\nIFACE >\n")
-    endforeach()
-    if(NOT _lai_snapshot)
-        message(FATAL_ERROR "could not resolve the GUI target's link inputs")
-    endif()
-    file(GENERATE OUTPUT
-        "${CMAKE_CURRENT_BINARY_DIR}/ai-gui-link-inputs-$<CONFIG>.txt"
-        CONTENT "${_lai_snapshot}")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/AiLinkSnapshot.cmake")
+    ai_write_link_snapshot("${CMAKE_CURRENT_SOURCE_DIR}"
+        "${CMAKE_CURRENT_BINARY_DIR}/ai-gui-link-inputs-$<CONFIG>.txt")
     add_test(NAME ai-gui-link-inputs
         COMMAND "${CMAKE_COMMAND}"
             "-DLINK_FILE=${CMAKE_CURRENT_BINARY_DIR}/ai-gui-link-inputs-$<CONFIG>.txt"
