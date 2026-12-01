@@ -199,7 +199,7 @@ private Q_SLOTS:
 
         QVERIFY(QMetaObject::invokeMethod(scene.root.get(), "destroyView"));
         QTRY_COMPARE(h.player.attachedSinkCountForTest(), 0);
-        QTRY_VERIFY(mediaPlayer->videoOutput() == h.player.videoSink());
+        QTRY_VERIFY(mediaPlayer->videoOutput() == static_cast<QObject *>(h.player.videoSink()));
         QVERIFY(h.player.player() == mediaPlayer);
         QVERIFY(h.player.audioOutput() == audio);
         QVERIFY(h.player.loaded());

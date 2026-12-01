@@ -402,7 +402,7 @@ private Q_SLOTS:
         h.resolved = QUrl::fromLocalFile(m_wav).toString();
         h.joinAndLoad();
         QVERIFY(h.player.player());
-        QVERIFY(h.player.player()->videoOutput() == h.player.videoSink());
+        QVERIFY(h.player.player()->videoOutput() == static_cast<QObject *>(h.player.videoSink()));
 
         h.player.unload();
         QVERIFY(h.player.player()->videoOutput() == nullptr);
@@ -437,7 +437,7 @@ private Q_SLOTS:
 
         h.player.detachVideoSink(&rowSink);
         QCOMPARE(h.player.attachedSinkCountForTest(), 0);
-        QVERIFY(mediaPlayer->videoOutput() == h.player.videoSink());
+        QVERIFY(mediaPlayer->videoOutput() == static_cast<QObject *>(h.player.videoSink()));
         QVERIFY(h.player.player() == mediaPlayer);
         QVERIFY(h.player.audioOutput() == audio);
     }
@@ -458,7 +458,7 @@ private Q_SLOTS:
         delete rowSink;
 
         QCOMPARE(h.player.attachedSinkCountForTest(), 0);
-        QVERIFY(mediaPlayer->videoOutput() == h.player.videoSink());
+        QVERIFY(mediaPlayer->videoOutput() == static_cast<QObject *>(h.player.videoSink()));
         QVERIFY(h.player.player() == mediaPlayer);
         QVERIFY(h.player.audioOutput() == audio);
         QVERIFY(h.player.loaded());
