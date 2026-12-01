@@ -66,7 +66,7 @@ public:
     Q_INVOKABLE void cancel();
 
     void interrupt(const QString &reasonId);
-    void revalidate();
+    Q_INVOKABLE void revalidate();
     void callStateChanged();
 
     void setMicrophoneAcquire(std::function<QString(const QString &)> acquire)
