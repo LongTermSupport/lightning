@@ -2828,7 +2828,7 @@ quint64 MockMatrixClient::createPoll(const QString &roomId,
         }
     }
     QTimer::singleShot(0, this, [this, op, roomId, transactionId] {
-        Q_EMIT pollCreateQueued(op, transactionId);
+        Q_EMIT pollCreateQueued(op, transactionId, QString());
         Q_EMIT roomSendFinished(op, roomId, true, QString());
     });
     return op;

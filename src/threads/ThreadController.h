@@ -231,7 +231,8 @@ Q_SIGNALS:
     void listStateChanged();
     void attachmentsChanged();
     void attachmentRejected(const QString &reason);
-    void pollCreateFinished(bool ok, const QString &transactionId);
+    void pollCreateFinished(bool ok, const QString &transactionId,
+                            const QString &matchKey);
     void navigationChanged();
     void navigationTargetLocated(int row);
 
@@ -266,6 +267,7 @@ private:
     quint64 m_slashJoinOp = 0;
     quint64 m_pendingPollOp = 0;
     QString m_pendingPollTransactionId;
+    QString m_pendingPollMatchKey;
     TimelineModel m_model;
     int m_lastReplyCount = -1;
     int m_lastExactReplyCount = -1;

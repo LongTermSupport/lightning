@@ -215,7 +215,8 @@ void ThreadController::setClient(MatrixClient *client)
     m_slashJoinOp = 0;
     if (std::exchange(m_pendingPollOp, 0) != 0) {
         const QString transactionId = std::exchange(m_pendingPollTransactionId, QString());
-        Q_EMIT pollCreateFinished(false, transactionId);
+        const QString matchKey = std::exchange(m_pendingPollMatchKey, QString());
+        Q_EMIT pollCreateFinished(false, transactionId, matchKey);
     }
     refreshRoomThreadUnread();
     m_model.setClient(client);
@@ -235,9 +236,12 @@ void ThreadController::setClient(MatrixClient *client)
         connect(m_client, &MatrixClient::attachmentQueueFinished, this,
                 &ThreadController::onAttachmentQueueFinished);
         connect(m_client, &MatrixClient::pollCreateQueued, this,
-                [this](quint64 opId, const QString &transactionId) {
-                    if (opId != 0 && opId == m_pendingPollOp)
+                [this](quint64 opId, const QString &transactionId,
+                       const QString &matchKey) {
+                    if (opId != 0 && opId == m_pendingPollOp) {
                         m_pendingPollTransactionId = transactionId;
+                        m_pendingPollMatchKey = matchKey;
+                    }
                 });
         connect(m_client, &MatrixClient::roomSendFinished, this,
                 [this](quint64 opId, const QString &, bool ok, const QString &) {
@@ -245,13 +249,16 @@ void ThreadController::setClient(MatrixClient *client)
                         return;
                     m_pendingPollOp = 0;
                     Q_EMIT pollCreateFinished(
-                        ok, std::exchange(m_pendingPollTransactionId, QString()));
+                        ok, std::exchange(m_pendingPollTransactionId, QString()),
+                        std::exchange(m_pendingPollMatchKey, QString()));
                 });
         connect(m_client, &MatrixClient::sendsAbandoned, this, [this] {
             if (std::exchange(m_pendingPollOp, 0) != 0) {
                 const QString transactionId =
                     std::exchange(m_pendingPollTransactionId, QString());
-                Q_EMIT pollCreateFinished(false, transactionId);
+                const QString matchKey =
+                    std::exchange(m_pendingPollMatchKey, QString());
+                Q_EMIT pollCreateFinished(false, transactionId, matchKey);
             }
         });
         // The room timeline's root summary is the count when the thread

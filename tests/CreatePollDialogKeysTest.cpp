@@ -99,7 +99,7 @@ class CreatePollDialogKeysTest : public QObject
         QQmlComponent comp(engine.get());
         comp.setData("import QtQml\n"
                      "QtObject {\n"
-                     "  signal pollCreateFinished(bool ok, string transactionId)\n"
+                     "  signal pollCreateFinished(bool ok, string transactionId, string matchKey)\n"
                      "  property int dateCalls: 0\n"
                      "  property string roomId: \"!poll:test.local\"\n"
                      "  property string rootEventId: \"\"\n"
@@ -269,7 +269,7 @@ private Q_SLOTS:
     void anAcceptedPollIsRetiredOnceAndNeverSentTwice()
     {
         setup();
-        QSignalSpy finished(app->composer(), SIGNAL(pollCreateFinished(bool,QString)));
+        QSignalSpy finished(app->composer(), SIGNAL(pollCreateFinished(bool,QString,QString)));
         QVERIFY(finished.isValid());
         app->composer()->setRoomId(QStringLiteral("!poll:mock.local"));
         fillValidPoll();
@@ -302,7 +302,8 @@ private Q_SLOTS:
         QVERIFY(!findVisual(content, QStringLiteral("createPollCloseButton"))->isEnabled());
         QVERIFY(!findVisual(content, QStringLiteral("createPollSubmitButton"))->isEnabled());
         QMetaObject::invokeMethod(app->composer(), "pollCreateFinished",
-                                  Q_ARG(bool, true), Q_ARG(QString, QString()));
+                                  Q_ARG(bool, true), Q_ARG(QString, QString()),
+                                  Q_ARG(QString, QString()));
         settle();
         QVERIFY(!dialog->property("opened").toBool());
         teardown();
@@ -505,7 +506,8 @@ private Q_SLOTS:
         eval(QStringLiteral("submit()"));
         QCOMPARE(eval(QStringLiteral("app.pollClose.pendingCount()")).toInt(), 1);
         QMetaObject::invokeMethod(fakeTarget.get(), "pollCreateFinished",
-                                  Q_ARG(bool, false), Q_ARG(QString, QString()));
+                                  Q_ARG(bool, false), Q_ARG(QString, QString()),
+                                  Q_ARG(QString, QString()));
         settle();
         QCOMPARE(eval(QStringLiteral("app.pollClose.pendingCount()")).toInt(), 0);
 

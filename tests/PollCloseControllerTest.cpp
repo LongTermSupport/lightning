@@ -64,11 +64,12 @@ class PollCloseControllerTest : public QObject
             QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
     }
     QString beginBound(const QString &roomId, const QString &threadRootId,
-                       qint64 closeAtMs, const QString &transactionId)
+                       qint64 closeAtMs, const QString &transactionId,
+                       const QString &matchKey = QString())
     {
         const QString token = m_close->beginPending(
             roomId, threadRootId, closeAtMs);
-        m_close->bindPending(token, transactionId);
+        m_close->bindPending(token, transactionId, matchKey);
         return token;
     }
     void teardown()
@@ -748,6 +749,31 @@ private Q_SLOTS:
             QStringLiteral("moved"), kRoom,
             QStringLiteral("$moved:test.local"));
         QCOMPARE(m_close->closeAt(kRoom, QStringLiteral("$moved:test.local")),
+                 m_now + 1000);
+        QCOMPARE(m_close->pendingCount(), 0);
+        teardown();
+    }
+
+    void aRecoveredSettledCloseSurvivesRestart()
+    {
+        setup();
+        m_client->setCurrentUserIdForTest(kUser);
+        const QString token = beginBound(
+            kRoom, QString(), m_now + 1000, QStringLiteral("queued"),
+            QStringLiteral("match-key"));
+        QVERIFY(!token.isEmpty());
+        m_close.reset();
+        m_close = std::make_unique<PollCloseController>();
+        m_close->setClient(m_client.get());
+        m_close->setSettings(m_settings.get());
+        m_close->setActiveUser(kUser);
+        m_close->setNowForTest(m_now);
+        QCOMPARE(m_close->pendingCount(), 1);
+        m_client->resetTimelineForTest(kRoom, {}, 0);
+        m_client->emitPollCreateRecoveredForTest(
+            QStringLiteral("match-key"), kRoom,
+            QStringLiteral("$recovered:test.local"));
+        QCOMPARE(m_close->closeAt(kRoom, QStringLiteral("$recovered:test.local")),
                  m_now + 1000);
         QCOMPARE(m_close->pendingCount(), 0);
         teardown();

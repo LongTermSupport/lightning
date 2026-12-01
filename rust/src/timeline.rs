@@ -1697,6 +1697,10 @@ impl TimelineRegistry {
             } else {
                 None
             };
+            let match_key = expected_content
+                .as_ref()
+                .map(poll_match_key)
+                .unwrap_or_default();
             let wants_transaction = report_transaction && op_id != 0;
             self.spawn_ordered(runtime, lane, async move {
                 let watcher = if wants_transaction {
@@ -1718,7 +1722,7 @@ impl TimelineRegistry {
                 if op_id != 0 {
                     registry.report_queued(
                         &room_id, op_id, queued, failure_category, lifecycle,
-                        &transaction_id,
+                        &transaction_id, &match_key,
                     );
                 } else if !queued && registry.is_current(room_gen, lifecycle) {
                     enqueue(
@@ -1747,6 +1751,10 @@ impl TimelineRegistry {
         } else {
             None
         };
+        let match_key = expected_content
+            .as_ref()
+            .map(poll_match_key)
+            .unwrap_or_default();
         let wants_transaction = report_transaction && op_id != 0;
         self.spawn_ordered(runtime, lane, async move {
             let watcher = bounded(watch_thread_send(&client, &room_id))
@@ -1792,7 +1800,7 @@ impl TimelineRegistry {
             if op_id != 0 {
                 registry.report_queued(
                     &room_id, op_id, sent, failure_category, lifecycle,
-                    &transaction_id,
+                    &transaction_id, &match_key,
                 );
             } else if !sent && registry.thread_current(thread_gen, lifecycle) {
                 enqueue(
@@ -2126,6 +2134,7 @@ impl TimelineRegistry {
         let registry = Arc::clone(self);
         runtime.spawn(async move {
             use tokio::sync::broadcast::error::RecvError;
+            let own_user = client.user_id().map(ToOwned::to_owned);
             let deadline = tokio::time::Instant::now()
                 + std::time::Duration::from_secs(POLL_SETTLE_WATCH_SECS);
             let mut subscribed: HashSet<String> = HashSet::new();
@@ -2136,6 +2145,9 @@ impl TimelineRegistry {
                     let room_id = room.room_id().to_string();
                     if !subscribed.insert(room_id.clone()) {
                         continue;
+                    }
+                    if let Some(own_user) = own_user.as_ref() {
+                        emit_recovered_polls(&room, own_user, &events).await;
                     }
                     let events = Arc::clone(&events);
                     let registry = Arc::clone(&registry);
@@ -2942,6 +2954,7 @@ impl TimelineRegistry {
         failure_category: &str,
         lifecycle: u64,
         transaction_id: &str,
+        match_key: &str,
     ) {
         if !self.lifecycle_current(lifecycle) {
             return;
@@ -2953,6 +2966,7 @@ impl TimelineRegistry {
                 "op_id": op_id, "room_id": room_id, "ok": queued,
                 "category": if queued { "" } else { failure_category },
                 "transaction_id": transaction_id,
+                "match_key": match_key,
             }),
         );
     }
@@ -4925,6 +4939,68 @@ fn poll_start_txn(echo: matrix_sdk::send_queue::LocalEcho) -> Option<String> {
     (event_type == POLL_START_EVENT_TYPE).then(|| echo.transaction_id.to_string())
 }
 
+/// A stable, non-textual key for matching the sent poll event after a restart.
+fn poll_match_key(content: &serde_json::Value) -> String {
+    use sha2::{Digest, Sha256};
+    let mut content = content.clone();
+    if let Some(object) = content.as_object_mut() {
+        object.remove("m.relates_to");
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(serde_json::to_vec(&content).unwrap_or_default());
+    format!("{:x}", hasher.finalize())
+}
+
+/// Recover poll starts already stored by the SDK before a restart listener
+/// subscribed: the event cache keeps the event id of a settled send.
+async fn emit_recovered_polls(
+    room: &matrix_sdk::Room,
+    own_user: &UserId,
+    events: &Arc<Mutex<VecDeque<String>>>,
+) {
+    let Ok((cache, _drop_handles)) = room.event_cache().await else {
+        return;
+    };
+    let Ok(stored) = cache.events().await else {
+        return;
+    };
+    for event in stored {
+        let raw = event.raw();
+        let Some(kind) = raw.get_field::<String>("type").ok().flatten() else {
+            continue;
+        };
+        if kind != crate::stablepoll::START_TYPE && kind != POLL_START_EVENT_TYPE {
+            continue;
+        }
+        let Some(sender) = raw.get_field::<OwnedUserId>("sender").ok().flatten()
+        else {
+            continue;
+        };
+        if sender != *own_user {
+            continue;
+        }
+        let Some(content) = raw
+            .get_field::<serde_json::Value>("content")
+            .ok()
+            .flatten()
+        else {
+            continue;
+        };
+        let Some(event_id) = event.event_id() else {
+            continue;
+        };
+        enqueue(
+            events,
+            json!({
+                "type": "poll_create_recovered",
+                "match_key": poll_match_key(&content),
+                "room_id": room.room_id(),
+                "event_id": event_id,
+            }),
+        );
+    }
+}
+
 async fn watch_poll_sent(
     mut updates: tokio::sync::broadcast::Receiver<RoomSendQueueUpdate>,
     transaction_id: String,
@@ -5140,6 +5216,16 @@ async fn poll_start_state(
             tokio::time::sleep(hold).await;
         }
     }
+    if start.event_id().map(|id| id.as_str()) != Some(poll_id) {
+        return PollCloseState::Unknown;
+    }
+    let Some(kind) = start.raw().get_field::<String>("type").ok().flatten()
+    else {
+        return PollCloseState::Unknown;
+    };
+    if kind != crate::stablepoll::START_TYPE && kind != POLL_START_EVENT_TYPE {
+        return PollCloseState::Unknown;
+    }
     if is_redacted(start.raw()) {
         return PollCloseState::Terminal;
     }
@@ -5155,7 +5241,10 @@ async fn poll_start_state(
         Ok(relations) => relations,
         Err(()) => return PollCloseState::Unknown,
     };
-    let power_levels = room.power_levels_or_default().await;
+    let mut power_levels: Option<
+        matrix_sdk::ruma::events::room::power_levels::RoomPowerLevels,
+    > = None;
+    let mut power_loaded = false;
     for relation in &relations {
         if is_redacted(relation.raw()) {
             continue;
@@ -5175,7 +5264,16 @@ async fn poll_start_state(
         else {
             continue;
         };
-        if end_is_authorized(&creator, &sender, Some(&power_levels)) {
+        if !power_loaded {
+            power_levels = room.power_levels().await.ok();
+            power_loaded = true;
+        }
+        let Some(levels) = power_levels.as_ref() else {
+            // A possible moderator end with unreadable power levels is not
+            // proof that the poll is still open.
+            return PollCloseState::Unknown;
+        };
+        if end_is_authorized(&creator, &sender, Some(levels)) {
             return PollCloseState::Terminal;
         }
     }
@@ -11458,7 +11556,10 @@ mod thread_list_tally_tests {
 
 #[cfg(test)]
 mod poll_queue_tests {
-    use super::{end_is_authorized, hold_poll_lookup_for_test, ActiveTimeline, TimelineRegistry};
+    use super::{
+        end_is_authorized, hold_poll_lookup_for_test, poll_match_key,
+        ActiveTimeline, TimelineRegistry,
+    };
     use matrix_sdk::deserialized_responses::TimelineEvent;
     use matrix_sdk::ruma::{event_id, room_id};
     use matrix_sdk::ruma::serde::Raw;
@@ -11604,6 +11705,23 @@ mod poll_queue_tests {
         }
     }
 
+    async fn wait_event_type(events: &Mutex<VecDeque<String>>, kind: &str) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(found) = events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|e| serde_json::from_str::<Value>(e).ok())
+                .find(|e| e["type"] == kind)
+            {
+                return found;
+            }
+            assert!(Instant::now() < deadline, "{kind} never arrived");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     fn run_end_case(
         runtime: &tokio::runtime::Runtime,
         case: &str,
@@ -11612,6 +11730,8 @@ mod poll_queue_tests {
         relations: Vec<Value>,
         mount_event: bool,
         mount_relations: bool,
+        start_type: Option<&str>,
+        mount_power: bool,
         expected_sends: u64,
     ) -> Value {
         let (registry, result) = runtime.block_on(async {
@@ -11623,11 +11743,46 @@ mod poll_queue_tests {
                 .await;
             server.mock_room_state_encryption().plain().mount().await;
             room.latest_encryption_state().await.unwrap();
+            if mount_power {
+                use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+                use matrix_sdk::ruma::events::room::power_levels::RoomPowerLevelsEventContent;
+                use matrix_sdk::ruma::room_version_rules::AuthorizationRules;
+                let create = json!({
+                    "type": "m.room.create", "state_key": "",
+                    "sender": "@alice:localhost",
+                    "content": {"creator": "@alice:localhost", "room_version": "10"},
+                });
+                let power = json!({
+                    "type": "m.room.power_levels", "state_key": "",
+                    "sender": "@alice:localhost",
+                    "content": serde_json::to_value(
+                        RoomPowerLevelsEventContent::new(&AuthorizationRules::V1),
+                    )
+                    .unwrap(),
+                });
+                let mut entry = v5::response::Room::default();
+                entry.required_state = vec![
+                    Raw::from_json_string(create.to_string()).unwrap(),
+                    Raw::from_json_string(power.to_string()).unwrap(),
+                ];
+                let mut response = v5::Response::new("power".to_owned());
+                response.rooms.insert(
+                    room_id!("!poll:localhost").to_owned(), entry,
+                );
+                client
+                    .process_sliding_sync_test_helper(
+                        &response,
+                        &matrix_sdk_base::RequestedRequiredStates::default(),
+                    )
+                    .await
+                    .unwrap();
+            }
             if mount_event {
-                let raw = Raw::from_json_string(
-                    poll_start_event(redacted, thread_root).to_string(),
-                )
-                .unwrap();
+                let mut start = poll_start_event(redacted, thread_root);
+                if let Some(start_type) = start_type {
+                    start["type"] = json!(start_type);
+                }
+                let raw = Raw::from_json_string(start.to_string()).unwrap();
                 server
                     .mock_room_event()
                     .match_event_id()
@@ -11688,42 +11843,56 @@ mod poll_queue_tests {
             .enable_all()
             .build()
             .expect("runtime");
-        let open = run_end_case(&runtime, "open", false, None, Vec::new(), true, true, 1);
+        let open = run_end_case(&runtime, "open", false, None, Vec::new(), true, true, None, true, 1);
         assert_eq!(open["ok"], true);
         assert_eq!(open["sent"], true);
 
         let unopened_thread = run_end_case(
             &runtime, "unopened thread", false, Some("$root:localhost"),
-            Vec::new(), true, true, 1,
+            Vec::new(), true, true, None, true, 1,
         );
         assert_eq!(unopened_thread["ok"], true);
         assert_eq!(unopened_thread["sent"], true);
 
-        let redacted = run_end_case(&runtime, "redacted", true, None, Vec::new(), true, true, 0);
+        let redacted = run_end_case(&runtime, "redacted", true, None, Vec::new(), true, true, None, true, 0);
         assert_eq!(redacted["ok"], true);
         assert_eq!(redacted["sent"], false);
 
         let creator_end = run_end_case(
             &runtime, "creator end", false, None,
-            vec![poll_end_event("@alice:localhost")], true, true, 0,
+            vec![poll_end_event("@alice:localhost")], true, true, None, true, 0,
         );
         assert_eq!(creator_end["ok"], true);
         assert_eq!(creator_end["sent"], false);
 
         let foreign_end = run_end_case(
             &runtime, "foreign end", false, None,
-            vec![poll_end_event("@bob:localhost")], true, true, 1,
+            vec![poll_end_event("@bob:localhost")], true, true, None, true, 1,
         );
         assert_eq!(foreign_end["ok"], true);
         assert_eq!(foreign_end["sent"], true);
 
+        let non_poll = run_end_case(
+            &runtime, "non-poll response", false, None, Vec::new(), true, true,
+            Some("m.room.message"), true, 0,
+        );
+        assert_eq!(non_poll["ok"], false);
+        assert_eq!(non_poll["sent"], false);
+
+        let unresolved_power = run_end_case(
+            &runtime, "unresolved moderator power", false, None,
+            vec![poll_end_event("@bob:localhost")], true, true, None, false, 0,
+        );
+        assert_eq!(unresolved_power["ok"], false);
+        assert_eq!(unresolved_power["sent"], false);
+
         let relations_failed = run_end_case(
-            &runtime, "relations failed", false, None, Vec::new(), true, false, 0,
+            &runtime, "relations failed", false, None, Vec::new(), true, false, None, true, 0,
         );
         assert_eq!(relations_failed["ok"], false);
         assert_eq!(relations_failed["sent"], false);
 
-        let failed = run_end_case(&runtime, "failed lookup", false, None, Vec::new(), false, false, 0);
+        let failed = run_end_case(&runtime, "failed lookup", false, None, Vec::new(), false, false, None, true, 0);
         assert_eq!(failed["ok"], false);
         assert_eq!(failed["sent"], false);
     }
@@ -11880,6 +12049,63 @@ mod poll_queue_tests {
         });
         assert_eq!(result["ok"], false);
         assert_eq!(result["sent"], false);
+        registry.shutdown(&runtime);
+    }
+
+    #[test]
+    fn a_poll_settled_before_the_restart_listener_is_recovered() {
+        use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+        const RECOVERED_ROOM: &str = "!recovered:localhost";
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let (registry, recovered, expected_key) = runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            client.event_cache().subscribe().unwrap();
+            let room = server
+                .sync_joined_room(&client, room_id!("!recovered:localhost"))
+                .await;
+            let mut start = poll_start_event(false, None);
+            start["room_id"] = json!(RECOVERED_ROOM);
+            start["event_id"] = json!("$recovered:localhost");
+            start["sender"] = json!("@example:localhost");
+            let content = start["content"].clone();
+            let expected_key = poll_match_key(&content);
+            let mut response = v5::Response::new("1".to_owned());
+            let mut sync_room = v5::response::Room::default();
+            sync_room.timeline = vec![Raw::from_json_string(start.to_string()).unwrap()];
+            response
+                .rooms
+                .insert(room_id!("!recovered:localhost").to_owned(), sync_room);
+            client
+                .process_sliding_sync_test_helper(
+                    &response,
+                    &matrix_sdk_base::RequestedRequiredStates::default(),
+                )
+                .await
+                .unwrap();
+            let id = matrix_sdk::ruma::EventId::parse("$recovered:localhost").unwrap();
+            let (cache, _handles) = room.event_cache().await.unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while cache.find_event(&id).await.unwrap().is_none() {
+                assert!(Instant::now() < deadline, "the sent poll never reached the cache");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            let events = Arc::new(Mutex::new(VecDeque::new()));
+            let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+            // The listener starts only after the SDK has already settled the send.
+            registry.spawn_poll_settle_reconcile(
+                &runtime, client, Arc::clone(&events),
+            );
+            let recovered = wait_event_type(&events, "poll_create_recovered").await;
+            (registry, recovered, expected_key)
+        });
+        assert_eq!(recovered["event_id"], "$recovered:localhost");
+        assert_eq!(recovered["room_id"], RECOVERED_ROOM);
+        assert_eq!(recovered["match_key"], expected_key);
         registry.shutdown(&runtime);
     }
 

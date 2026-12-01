@@ -282,7 +282,7 @@ private Q_SLOTS:
                  QStringList{ QStringLiteral("!room:example.org||Lunch?|a,b||2") });
         Q_EMIT m_client->roomSendFinished(99, kRoom, true, QString());
         QCOMPARE(finished.count(), 0);
-        Q_EMIT m_client->pollCreateQueued(7, QStringLiteral("txn-seven"));
+        Q_EMIT m_client->pollCreateQueued(7, QStringLiteral("txn-seven"), QString());
         Q_EMIT m_client->roomSendFinished(7, kRoom, false,
                                           QStringLiteral("poll_create_rejected"));
         QCOMPARE(finished.count(), 1);

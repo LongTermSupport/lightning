@@ -68,6 +68,10 @@ public:
                                       const QString &roomId,
                                       const QString &eventId)
     { Q_EMIT pollCreateSettled(transactionId, roomId, eventId); }
+    void emitPollCreateRecoveredForTest(const QString &matchKey,
+                                        const QString &roomId,
+                                        const QString &eventId)
+    { Q_EMIT pollCreateRecovered(matchKey, roomId, eventId); }
     void setPollCloseStateForTest(const QString &roomId,
                                   const QString &threadRootId,
                                   const QString &pollStartEventId,
