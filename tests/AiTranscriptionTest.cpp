@@ -392,6 +392,7 @@ private Q_SLOTS:
         qputenv("XDG_DATA_HOME", m_dataHome.path().toUtf8());
         qputenv("XDG_CONFIG_HOME", m_configHome.path().toUtf8());
         qputenv("XDG_CACHE_HOME", m_cacheHome.path().toUtf8());
+        qputenv("LIGHTNING_AI_ALLOW_MOCK", "1");
         QCoreApplication::setOrganizationName(QStringLiteral("MatrixClient"));
         QCoreApplication::setApplicationName(QStringLiteral("matrix-client"));
         qRegisterMetaType<lightning::ai::JobResult>("lightning::ai::JobResult");
