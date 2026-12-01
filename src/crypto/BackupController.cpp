@@ -514,8 +514,9 @@ void BackupController::acknowledgeSavedRecoveryKey()
     if (opId == 0) {
         m_errorCategory = QStringLiteral("key_identity_unavailable");
         m_error = tr("Lightning could not confirm which recovery key you saved, "
-                     "so it was not marked as saved. Sign out and in again, then "
-                     "show the key again.");
+                     "so it was not marked as saved. Keep a safe copy of the key "
+                     "shown here, and check the recovery state before starting "
+                     "another setup.");
         Q_EMIT stateChanged();
         return;
     }

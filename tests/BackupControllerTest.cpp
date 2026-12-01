@@ -724,6 +724,9 @@ private Q_SLOTS:
         QCOMPARE(c.recoveryKey(), QStringLiteral("EsTx saved key"));
         QCOMPARE(c.errorCategory(), QStringLiteral("key_identity_unavailable"));
         QVERIFY(!c.error().isEmpty());
+        QVERIFY(c.error().contains(QStringLiteral("Keep a safe copy")));
+        QVERIFY(!c.error().contains(QStringLiteral("Sign out")));
+        QCOMPARE(client.acknowledged, 0);
     }
 
     void aSavedAckDoesNotSurviveLogout()
