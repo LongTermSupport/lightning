@@ -16,6 +16,30 @@ class MatrixClient;
 class SettingsManager;
 class QTemporaryDir;
 
+// Backend seam: the strict export permit is per backend handle, not global, and
+// a retired worker's terminal is available without the GUI lifecycle.
+class RecoveryBundleExportBackend : public QObject
+{
+    Q_OBJECT
+public:
+    using QObject::QObject;
+
+    virtual bool available() const = 0;
+    virtual quint64 startAll(const QString &filePath, const QString &stagingDir,
+                             const QString &passphrase) = 0;
+    virtual quint64 startSelected(const QString &filePath,
+                                  const QString &stagingDir,
+                                  const QString &passphrase,
+                                  const QStringList &roomIds) = 0;
+    // Empty while the writer still runs; removes the terminal once returned.
+    virtual QString takeTerminal(quint64 opId) = 0;
+
+Q_SIGNALS:
+    void progress(quint64 opId, int collected);
+    void finished(quint64 opId, bool ok, int exported,
+                  const QString &category);
+};
+
 // Builds a recovery bundle: the SDK's passphrase-encrypted room-key export
 // plus optional portable settings and a clear manifest. Key exports use the
 // SDK's strict private staging; a retired export keeps its staging until that
@@ -40,6 +64,8 @@ public:
     ~RecoveryBundleExportController() override;
 
     void setClient(MatrixClient *client);
+    // Tests and presentation adapters can replace the strict-export backend.
+    void setBackend(std::unique_ptr<RecoveryBundleExportBackend> backend);
     void setSettings(SettingsManager *settings);
     void setAccountId(const QString &accountId);
     QString accountId() const { return m_accountId; }
@@ -48,6 +74,9 @@ public:
     void setStagingRoot(const QString &root);
     // Tests only: runs on the ZIP worker before every cancellation check.
     void setPreparationGateForTest(std::function<void()> gate);
+    // Tests only: runs on the ZIP worker after writeBundle returns and before
+    // the queued GUI completion.
+    void setCompletionGateForTest(std::function<void()> gate);
     bool workerActive() const { return !m_publishJobs.isEmpty(); }
 
     bool available() const;
@@ -88,6 +117,9 @@ private Q_SLOTS:
 private:
     struct Job;
 
+    void connectBackend();
+    void releaseRetiredStaging();
+    void pollRetiredStaging();
     void setError(const QString &category);
     void setSuccess(const QString &message);
     void retireKeyWriter(const QString &reason);
@@ -99,12 +131,15 @@ private:
     void releaseUiState();
 
     MatrixClient *m_client = nullptr;
+    std::unique_ptr<RecoveryBundleExportBackend> m_backend;
+    bool m_injectedBackend = false;
     SettingsManager *m_settings = nullptr;
     QString m_accountId;
     QString m_stagingRoot;
     quint64 m_generation = 1;
     quint64 m_nextPublishId = 0;
     std::function<void()> m_preparationGate;
+    std::function<void()> m_completionGate;
 
     QString m_state = QStringLiteral("idle");
     QString m_message;
@@ -117,4 +152,5 @@ private:
     QHash<quint64, std::shared_ptr<Job>> m_retiredKey;
     QHash<quint64, std::shared_ptr<Job>> m_publishJobs;
     QTimer m_timeout;
+    QTimer m_retiredPoll;
 };

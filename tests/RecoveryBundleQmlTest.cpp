@@ -1,5 +1,6 @@
 #include <QDebug>
 #include <QDir>
+#include <QHash>
 #include <QFile>
 #include <QFileInfo>
 #include <QQmlApplicationEngine>
@@ -119,6 +120,85 @@ private:
         });
         return op;
     }
+};
+
+class FakeExportBackend : public RecoveryBundleExportBackend
+{
+public:
+    bool available() const override { return true; }
+
+    quint64 startAll(const QString &filePath, const QString &stagingDir,
+                     const QString &passphrase) override
+    {
+        Q_UNUSED(passphrase)
+        return start(filePath, stagingDir, {});
+    }
+    quint64 startSelected(const QString &filePath, const QString &stagingDir,
+                          const QString &passphrase,
+                          const QStringList &roomIds) override
+    {
+        Q_UNUSED(passphrase)
+        return start(filePath, stagingDir, roomIds);
+    }
+    QString takeTerminal(quint64 opId) override
+    {
+        return m_terminals.take(opId);
+    }
+
+    void retireHandle() { ++m_handle; }
+    quint64 activeOp() const { return m_activeOp; }
+    void finish(quint64 opId, bool ok, const QString &category, bool deliver)
+    {
+        m_terminals.insert(opId, QStringLiteral("result"));
+        if (opId == m_activeOp) {
+            m_activeOp = 0;
+            m_activeHandle = -1;
+        }
+        if (deliver)
+            Q_EMIT finished(opId, ok, ok ? 3 : 0, category);
+    }
+
+    bool hold = false;
+    bool writeOnStart = true;
+    bool lastPermitRefused = false;
+
+private:
+    quint64 start(const QString &path, const QString &stagingDir,
+                  const QStringList &rooms)
+    {
+        const quint64 op = ++m_next;
+        if (m_activeHandle == m_handle) {
+            lastPermitRefused = true;
+            QTimer::singleShot(0, this, [this, op] {
+                Q_EMIT finished(op, false, 0, QStringLiteral("already_running"));
+            });
+            return op;
+        }
+        m_activeHandle = m_handle;
+        m_activeOp = op;
+        m_lastStagingDir = stagingDir;
+        if (writeOnStart) {
+            QFile file(path);
+            if (file.open(QIODevice::WriteOnly)) {
+                file.write(QByteArrayLiteral("encrypted-room-key-export"));
+                file.close();
+            }
+        }
+        if (!hold) {
+            QTimer::singleShot(0, this, [this, op] {
+                finish(op, true, QString(), true);
+            });
+        }
+        Q_UNUSED(rooms)
+        return op;
+    }
+
+    int m_handle = 0;
+    int m_activeHandle = -1;
+    quint64 m_activeOp = 0;
+    quint64 m_next = 1000;
+    QString m_lastStagingDir;
+    QHash<quint64, QString> m_terminals;
 };
 #endif
 
@@ -1029,6 +1109,99 @@ private Q_SLOTS:
         QVERIFY(!QFileInfo::exists(targetA));
     }
 
+    void retiredBackendHandleDoesNotBlockTheNextAccount()
+    {
+        auto backend = std::make_unique<FakeExportBackend>();
+        FakeExportBackend *fake = backend.get();
+        RecoveryBundleExportController controller;
+        controller.setBackend(std::move(backend));
+        controller.setAccountId(QStringLiteral("@alice:example.org"));
+
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        controller.setStagingRoot(root.path());
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString targetA = dir.filePath(QStringLiteral("alice.zip"));
+        const QString targetB = dir.filePath(QStringLiteral("bob.zip"));
+        const QString pass = QStringLiteral("correct horse battery staple");
+        fake->hold = true;
+        QVERIFY(controller.start(QUrl::fromLocalFile(targetA), pass, pass,
+                                 QStringLiteral("selected"),
+                                 { QStringLiteral("!a:example.org") },
+                                 false, false));
+        QCOMPARE(stagingEntries(root.path()).size(), 1);
+        const quint64 aliceOp = fake->activeOp();
+        QVERIFY(aliceOp != 0);
+        fake->writeOnStart = false;
+        fake->startSelected(dir.filePath(QStringLiteral("probe.txt")),
+                            root.path(), QString(), { QStringLiteral("!a:b") });
+        QVERIFY(fake->lastPermitRefused);
+        fake->writeOnStart = true;
+
+        fake->retireHandle();
+        controller.setAccountId(QStringLiteral("@bob:example.org"));
+        QVERIFY(!controller.busy());
+        fake->hold = false;
+        QVERIFY(controller.start(QUrl::fromLocalFile(targetB), pass, pass,
+                                 QStringLiteral("all"), {}, false, false));
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(), QStringLiteral("success"),
+                                  8000);
+        QVERIFY(QFileInfo::exists(targetB));
+        QVERIFY(!QFileInfo::exists(targetA));
+        QCOMPARE(stagingEntries(root.path()).size(), 1);
+
+        // The retired writer stops without a GUI terminal; the backend seam
+        // reports it and the staging is released.
+        fake->finish(aliceOp, true, QString(), false);
+        QTRY_VERIFY(stagingEntries(root.path()).isEmpty());
+        QCOMPARE(controller.state(), QStringLiteral("success"));
+        QVERIFY(QFileInfo::exists(targetB));
+        QVERIFY(!QFileInfo::exists(targetA));
+    }
+
+    void cancelAfterPublicationKeepsTheSuccessfulOutcome()
+    {
+        FakeExportClient client;
+        client.writeOnStart = true;
+        RecoveryBundleExportController controller;
+        controller.setClient(&client);
+        controller.setAccountId(QStringLiteral("@alice:example.org"));
+
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        controller.setStagingRoot(root.path());
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("bundle.zip"));
+        QSemaphore published;
+        QSemaphore release;
+        controller.setCompletionGateForTest([&] {
+            published.release();
+            release.acquire();
+        });
+
+        const QString pass = QStringLiteral("correct horse battery staple");
+        QVERIFY(controller.start(QUrl::fromLocalFile(path), pass, pass,
+                                 QStringLiteral("selected"),
+                                 { QStringLiteral("!a:example.org") },
+                                 false, false));
+        QTRY_VERIFY(published.available() > 0);
+        controller.cancel();
+        QCOMPARE(controller.state(), QStringLiteral("cancelling"));
+        release.release();
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(), QStringLiteral("success"),
+                                  8000);
+        QVERIFY(controller.resultOk());
+        QFile written(path);
+        QVERIFY(written.open(QIODevice::ReadOnly));
+        bool zipOk = false;
+        lightning::logexport::readZip(written.readAll(), &zipOk);
+        QVERIFY(zipOk);
+    }
+
     void cancelDuringHeldPreparationKeepsTheDestination()
     {
         FakeExportClient client;
@@ -1066,8 +1239,9 @@ private Q_SLOTS:
                                  false, true));
         QTRY_VERIFY(entered.available() > 0);
         controller.cancel();
-        QCOMPARE(controller.state(), QStringLiteral("cancelled"));
+        QCOMPARE(controller.state(), QStringLiteral("cancelling"));
         release.release();
+        QTRY_COMPARE(controller.state(), QStringLiteral("cancelled"));
         QTRY_VERIFY(!controller.workerActive());
         QTRY_VERIFY(stagingEntries(root.path()).isEmpty());
 

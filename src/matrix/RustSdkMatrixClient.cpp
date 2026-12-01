@@ -10664,6 +10664,13 @@ quint64 RustSdkMatrixClient::exportSelectedRoomKeysStrict(
     return startRoomKeyExport(filePath, passphrase, &idsJson, stagingDir);
 }
 
+QString RustSdkMatrixClient::takeRoomKeyExportTerminal(quint64 opId)
+{
+    if (opId == 0)
+        return {};
+    return takeRustString(mx_rust_take_export_terminal(opId));
+}
+
 quint64 RustSdkMatrixClient::startRoomKeyExport(const QString &filePath,
                                                 const QString &passphrase,
                                                 const QByteArray *roomIdsJson,

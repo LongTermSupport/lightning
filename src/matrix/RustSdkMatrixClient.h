@@ -748,6 +748,7 @@ public:
                                          const QString &stagingDir,
                                          const QString &passphrase,
                                          const QStringList &roomIds) override;
+    QString takeRoomKeyExportTerminal(quint64 opId) override;
     quint64 addRoomToSpace(const QString &spaceId, const QString &roomId) override;
     quint64 setSpaceChildOrder(const QString &spaceId, const QStringList &roomIds) override;
     quint64 setSpaceChildSuggested(const QString &spaceId,

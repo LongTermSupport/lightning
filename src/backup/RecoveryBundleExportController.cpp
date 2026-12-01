@@ -62,12 +62,52 @@ struct RecoveryBundleExportController::Job
         std::make_shared<std::atomic_bool>(false);
 };
 
+class MatrixExportBackend : public RecoveryBundleExportBackend
+{
+public:
+    explicit MatrixExportBackend(MatrixClient *client)
+        : m_client(client)
+    {
+        connect(client, &MatrixClient::roomKeyExportProgress, this,
+                &RecoveryBundleExportBackend::progress);
+        connect(client, &MatrixClient::roomKeyExportFinished, this,
+                &RecoveryBundleExportBackend::finished);
+    }
+
+    bool available() const override
+    {
+        return m_client && m_client->supportsRoomKeyExport();
+    }
+    quint64 startAll(const QString &filePath, const QString &stagingDir,
+                     const QString &passphrase) override
+    {
+        return m_client->exportRoomKeysStrict(filePath, stagingDir, passphrase);
+    }
+    quint64 startSelected(const QString &filePath, const QString &stagingDir,
+                          const QString &passphrase,
+                          const QStringList &roomIds) override
+    {
+        return m_client->exportSelectedRoomKeysStrict(filePath, stagingDir,
+                                                      passphrase, roomIds);
+    }
+    QString takeTerminal(quint64 opId) override
+    {
+        return m_client ? m_client->takeRoomKeyExportTerminal(opId) : QString();
+    }
+
+private:
+    MatrixClient *m_client = nullptr;
+};
+
 RecoveryBundleExportController::RecoveryBundleExportController(QObject *parent)
     : QObject(parent)
 {
     m_timeout.setSingleShot(true);
     connect(&m_timeout, &QTimer::timeout, this,
             &RecoveryBundleExportController::onTimeout);
+    m_retiredPoll.setInterval(200);
+    connect(&m_retiredPoll, &QTimer::timeout, this,
+            &RecoveryBundleExportController::pollRetiredStaging);
 }
 
 RecoveryBundleExportController::~RecoveryBundleExportController() = default;
@@ -76,16 +116,45 @@ void RecoveryBundleExportController::setClient(MatrixClient *client)
 {
     if (m_client == client)
         return;
-    if (m_client)
-        m_client->disconnect(this);
+    // A replaced handle has stopped its writers; its retired staging can go.
+    releaseRetiredStaging();
+    if (m_activeKey) {
+        m_activeKey.reset();
+        m_timeout.stop();
+    }
+    if (m_activePublish) {
+        m_activePublish->cancelled->store(true);
+        m_activePublish.reset();
+    }
     m_client = client;
-    if (m_client) {
-        connect(m_client, &MatrixClient::roomKeyExportProgress, this,
-                &RecoveryBundleExportController::onKeyProgress);
-        connect(m_client, &MatrixClient::roomKeyExportFinished, this,
-                &RecoveryBundleExportController::onKeyFinished);
+    if (!m_injectedBackend) {
+        m_backend = m_client ? std::make_unique<MatrixExportBackend>(m_client)
+                             : nullptr;
+        connectBackend();
     }
     Q_EMIT changed();
+}
+
+void RecoveryBundleExportController::setBackend(
+    std::unique_ptr<RecoveryBundleExportBackend> backend)
+{
+    if (m_backend && m_backend.get() == backend.get())
+        return;
+    releaseRetiredStaging();
+    m_injectedBackend = true;
+    m_backend = std::move(backend);
+    connectBackend();
+    Q_EMIT changed();
+}
+
+void RecoveryBundleExportController::connectBackend()
+{
+    if (!m_backend)
+        return;
+    connect(m_backend.get(), &RecoveryBundleExportBackend::progress, this,
+            &RecoveryBundleExportController::onKeyProgress);
+    connect(m_backend.get(), &RecoveryBundleExportBackend::finished, this,
+            &RecoveryBundleExportController::onKeyFinished);
 }
 
 void RecoveryBundleExportController::setSettings(SettingsManager *settings)
@@ -127,9 +196,15 @@ void RecoveryBundleExportController::setPreparationGateForTest(
     m_preparationGate = std::move(gate);
 }
 
+void RecoveryBundleExportController::setCompletionGateForTest(
+    std::function<void()> gate)
+{
+    m_completionGate = std::move(gate);
+}
+
 bool RecoveryBundleExportController::available() const
 {
-    return m_client && m_client->supportsRoomKeyExport();
+    return m_backend && m_backend->available();
 }
 
 bool RecoveryBundleExportController::busy() const
@@ -253,11 +328,17 @@ bool RecoveryBundleExportController::start(const QUrl &target,
     m_timeout.start(m_timeout.interval() > 0 ? m_timeout.interval()
                                              : kDefaultTimeoutMs);
 
+    if (!m_backend) {
+        m_timeout.stop();
+        m_activeKey.reset();
+        setError(QStringLiteral("unavailable"));
+        return false;
+    }
     const QString stagingPath = job->staging->path();
     const quint64 op = scope == QLatin1String("all")
-        ? m_client->exportRoomKeysStrict(job->keyPath, stagingPath, passphrase)
-        : m_client->exportSelectedRoomKeysStrict(job->keyPath, stagingPath,
-                                                 passphrase, job->roomIds);
+        ? m_backend->startAll(job->keyPath, stagingPath, passphrase)
+        : m_backend->startSelected(job->keyPath, stagingPath, passphrase,
+                                   job->roomIds);
     if (op == 0) {
         m_timeout.stop();
         m_activeKey.reset();
@@ -275,7 +356,11 @@ void RecoveryBundleExportController::cancel()
         return;
     }
     if (m_activePublish) {
-        retirePublisher();
+        m_activePublish->cancelled->store(true);
+        m_state = QStringLiteral("cancelling");
+        m_message = tr("Cancelling… If the bundle was already written, its "
+                       "result is kept.");
+        Q_EMIT changed();
         return;
     }
     clear();
@@ -297,6 +382,30 @@ void RecoveryBundleExportController::releaseUiState()
     m_resultOk = false;
     m_resultMessage.clear();
     m_collected = 0;
+}
+
+void RecoveryBundleExportController::releaseRetiredStaging()
+{
+    m_retiredPoll.stop();
+    m_retiredKey.clear();
+}
+
+void RecoveryBundleExportController::pollRetiredStaging()
+{
+    if (m_retiredKey.isEmpty() || !m_backend) {
+        m_retiredPoll.stop();
+        return;
+    }
+    QList<quint64> stopped;
+    for (auto it = m_retiredKey.constBegin(); it != m_retiredKey.constEnd();
+         ++it) {
+        if (!m_backend->takeTerminal(it.key()).isEmpty())
+            stopped.append(it.key());
+    }
+    for (quint64 opId : stopped)
+        m_retiredKey.remove(opId);
+    if (m_retiredKey.isEmpty())
+        m_retiredPoll.stop();
 }
 
 void RecoveryBundleExportController::onKeyProgress(quint64 opId, int collected)
@@ -321,6 +430,8 @@ void RecoveryBundleExportController::onKeyFinished(quint64 opId, bool ok,
         const std::shared_ptr<Job> job = m_activeKey;
         m_activeKey.reset();
         m_timeout.stop();
+        if (m_backend)
+            m_backend->takeTerminal(opId);
         if (!ok) {
             setError(category.isEmpty() ? QStringLiteral("failed") : category);
             return;
@@ -347,6 +458,10 @@ void RecoveryBundleExportController::onKeyFinished(quint64 opId, bool ok,
         // The retired writer stopped. Its staging can be released now; the
         // terminal never settles or publishes the active operation.
         m_retiredKey.erase(retired);
+        if (m_backend)
+            m_backend->takeTerminal(opId);
+        if (m_retiredKey.isEmpty())
+            m_retiredPoll.stop();
     }
 }
 
@@ -355,8 +470,10 @@ void RecoveryBundleExportController::retireKeyWriter(const QString &reason)
     const std::shared_ptr<Job> job = m_activeKey;
     m_activeKey.reset();
     m_timeout.stop();
-    if (job && job->keyOp != 0)
+    if (job && job->keyOp != 0) {
         m_retiredKey.insert(job->keyOp, job);
+        m_retiredPoll.start();
+    }
     m_state = reason == QLatin1String("timeout")
         ? QStringLiteral("indeterminate") : QStringLiteral("cancelled");
     m_resultOk = false;
@@ -380,7 +497,9 @@ void RecoveryBundleExportController::retirePublisher()
         job->cancelled->store(true);
     m_state = QStringLiteral("cancelled");
     m_resultOk = false;
-    m_resultMessage = tr("Cancelled. The previous file, if any, is unchanged.");
+    m_resultMessage =
+        tr("The account changed. Any recovery bundle already being written may "
+           "still finish; its result is not shown here.");
     m_message = m_resultMessage;
     Q_EMIT changed();
 }
@@ -409,7 +528,8 @@ void RecoveryBundleExportController::startPublication(
 
     QPointer<RecoveryBundleExportController> self(this);
     const std::function<void()> gate = m_preparationGate;
-    QThreadPool::globalInstance()->start([self, job, gate] {
+    const std::function<void()> completionGate = m_completionGate;
+    QThreadPool::globalInstance()->start([self, job, gate, completionGate] {
         backup::WriteRequest request;
         request.targetPath = job->targetPath;
         request.createdAt = job->createdAt;
@@ -437,6 +557,9 @@ void RecoveryBundleExportController::startPublication(
         };
 
         const backup::WriteResult result = backup::writeBundle(request);
+        const std::function<void()> completion = completionGate;
+        if (completion)
+            completion();
         QMetaObject::invokeMethod(
             QCoreApplication::instance(),
             [self, job, result] {
@@ -455,14 +578,8 @@ void RecoveryBundleExportController::onPublishFinished(
     if (!m_activePublish || m_activePublish->publishId != job->publishId)
         return;
     m_activePublish.reset();
-    if (job->cancelled->load()) {
-        m_state = QStringLiteral("cancelled");
-        m_resultOk = false;
-        m_resultMessage = tr("Cancelled. The previous file, if any, is unchanged.");
-        m_message = m_resultMessage;
-        Q_EMIT changed();
-        return;
-    }
+    // Publication is the single final decision: if the rename won, keep the
+    // real success even when Cancel arrived before this queued completion.
     if (result.status == backup::WriteStatus::Ok) {
         setSuccess(tr("Recovery bundle saved. It holds your encrypted room "
                       "keys%1. Message history and media are not in it; they "
@@ -471,6 +588,14 @@ void RecoveryBundleExportController::onPublishFinished(
                        .arg(job->includeSettings
                                 ? tr(" and the readable portable settings")
                                 : QString()));
+        return;
+    }
+    if (job->cancelled->load()) {
+        m_state = QStringLiteral("cancelled");
+        m_resultOk = false;
+        m_resultMessage = tr("Cancelled. The previous file, if any, is unchanged.");
+        m_message = m_resultMessage;
+        Q_EMIT changed();
         return;
     }
     if (result.status == backup::WriteStatus::TargetExists) {

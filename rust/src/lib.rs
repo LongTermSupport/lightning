@@ -241,6 +241,7 @@ struct RustClient {
     verification_shutdown: Arc<AtomicBool>,
     import_active: Arc<AtomicBool>,
     import_terminals: Arc<Mutex<VecDeque<(u64, String)>>>,
+    pub(crate) export_active: Arc<AtomicBool>,
     // Parked media payloads for the take/free bridge, keyed by op id, between
     // `media_ready` and `mx_rust_media_take`. Cleared on shutdown so decrypted
     // media never outlives the session.
@@ -329,6 +330,7 @@ impl RustClient {
             verification_shutdown: Arc::new(AtomicBool::new(false)),
             import_active: Arc::new(AtomicBool::new(false)),
             import_terminals: Arc::new(Mutex::new(VecDeque::new())),
+            export_active: Arc::new(AtomicBool::new(false)),
             media_results: Arc::new(Mutex::new(HashMap::new())),
             personal_background_results: Arc::new(Mutex::new(HashMap::new())),
             personal_switch_cache: Arc::new(tokio::sync::Mutex::new(None)),

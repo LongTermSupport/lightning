@@ -583,6 +583,11 @@ char *mx_rust_export_room_keys_scoped_strict(void *client,
                                              const char *room_ids_json,
                                              unsigned long long op_id);
 
+/* Durable terminal lookup for a retired export: removes and returns the JSON
+ * result ("type":"room_key_export_result",...) once the writer has stopped,
+ * independent of the GUI handle lifecycle. Empty means still running. */
+char *mx_rust_take_export_terminal(unsigned long long op_id);
+
 /*
  * Live SDK timeline (v0.5.7). Rust owns a persistent matrix-sdk-ui Timeline
  * for the currently open room (single active subscription). All functions

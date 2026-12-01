@@ -1279,6 +1279,12 @@ public:
         Q_UNUSED(filePath); Q_UNUSED(stagingDir); Q_UNUSED(passphrase);
         Q_UNUSED(roomIds); return 0;
     }
+    // Durable terminal for a retired export; empty means its writer is still
+    // running. Removes the terminal once returned.
+    virtual QString takeRoomKeyExportTerminal(quint64 opId)
+    {
+        Q_UNUSED(opId); return {};
+    }
     virtual bool supportsMessageSearch() const { return false; }
     virtual quint64 searchMessages(const QString &term, const QString &roomId,
                                    const QString &nextBatch, int limit,

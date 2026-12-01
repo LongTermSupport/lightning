@@ -14,6 +14,10 @@ use crate::{bridge, cstr_arg, enqueue, ffi_string, RustClient};
 
 const PROGRESS_EVERY: usize = 500;
 
+/// Completed export terminals keyed by op id. Process-wide so a retired
+/// handle's writer can be cleaned up without the GUI lifecycle or its handle.
+static EXPORT_TERMINALS: Mutex<Vec<(u64, String)>> = Mutex::new(Vec::new());
+
 /// Captured before the SDK walk starts; a later selection change must not
 /// widen what the running export writes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,22 +50,19 @@ impl ExportScope {
     }
 }
 
-static EXPORT_ACTIVE: AtomicBool = AtomicBool::new(false);
-
-struct ActiveGuard;
+struct ActiveGuard(Arc<AtomicBool>);
 
 impl ActiveGuard {
-    fn acquire() -> Option<Self> {
-        EXPORT_ACTIVE
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+    fn acquire(flag: &Arc<AtomicBool>) -> Option<Self> {
+        flag.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .ok()
-            .map(|_| ActiveGuard)
+            .map(|_| ActiveGuard(Arc::clone(flag)))
     }
 }
 
 impl Drop for ActiveGuard {
     fn drop(&mut self) {
-        EXPORT_ACTIVE.store(false, Ordering::SeqCst);
+        self.0.store(false, Ordering::SeqCst);
     }
 }
 
@@ -951,7 +952,8 @@ fn start_export_scoped(
 ) -> Result<(), String> {
     precheck(&target, &passphrase.0).map_err(str::to_owned)?;
     let client = require_client(handle).map_err(|_| "not_signed_in".to_owned())?;
-    let guard = ActiveGuard::acquire().ok_or_else(|| "already_running".to_owned())?;
+    let guard =
+        ActiveGuard::acquire(&handle.export_active).ok_or_else(|| "already_running".to_owned())?;
     let events = Arc::clone(&handle.events);
     let progress_events = Arc::clone(&events);
     let timelines = Arc::clone(&handle.timelines);
@@ -968,8 +970,13 @@ fn start_export_scoped(
         move |n| enqueue(&progress_events, progress_event(op_id, lifecycle, n)),
         move || keep_timelines.lifecycle_current(lifecycle),
         move |outcome| {
+            let event = result_event(op_id, lifecycle, outcome);
+            if let Ok(mut map) = EXPORT_TERMINALS.lock() {
+                map.retain(|(id, _)| *id != op_id);
+                map.push((op_id, event.to_string()));
+            }
             if timelines.lifecycle_current(lifecycle) {
-                enqueue(&events, result_event(op_id, lifecycle, outcome));
+                enqueue(&events, event);
             }
         },
     );
@@ -1070,6 +1077,24 @@ pub unsafe extern "C" fn mx_rust_export_room_keys_scoped(
             Staging::Fallback,
         )
         .map(|_| String::new())
+    })
+}
+
+/// Removes and returns a completed export terminal for `op_id`, independent of
+/// the GUI lifecycle and its handle. Empty means the writer has not stopped yet.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_take_export_terminal(op_id: u64) -> *mut c_char {
+    ffi_string(|| {
+        let text = EXPORT_TERMINALS
+            .lock()
+            .ok()
+            .and_then(|mut map| {
+                map.iter()
+                    .position(|(id, _)| *id == op_id)
+                    .map(|pos| map.remove(pos).1)
+            })
+            .unwrap_or_default();
+        Ok(text)
     })
 }
 
