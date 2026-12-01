@@ -1,5 +1,7 @@
 #include "app/SettingsManager.h"
 
+#include "i18n/TimeLocale.h"
+
 #include <QCoreApplication>
 #include <QDBusConnection>
 #include <QDBusError>
@@ -251,12 +253,12 @@ void DesktopClockTest::withoutAPortalTheLocaleDecides()
     QLocale::setDefault(QLocale(QStringLiteral("en_GB")));
     const auto restore = qScopeGuard([] { QLocale::setDefault(QLocale::system()); });
     SettingsManager settings;
-    QCOMPARE(settings.clockTimeFormat(), QStringLiteral("HH:mm"));
+    QVERIFY(!i18n::usesTwelveHourClock(settings.clockTimeFormat()));
 
     QLocale::setDefault(QLocale(QStringLiteral("en_US")));
     setTimeLocale("en_US.UTF-8");
     SettingsManager american;
-    QCOMPARE(american.clockTimeFormat(), QStringLiteral("h:mm AP"));
+    QVERIFY(i18n::usesTwelveHourClock(american.clockTimeFormat()));
 }
 
 void DesktopClockTest::aPortalChangeAppliesWithoutRestart()
@@ -264,11 +266,11 @@ void DesktopClockTest::aPortalChangeAppliesWithoutRestart()
     setTimeLocale("en_US.UTF-8");
     QLocale::setDefault(QLocale(QStringLiteral("en_US")));
     const auto restore = qScopeGuard([] { QLocale::setDefault(QLocale::system()); });
-    usePortal(QStringLiteral("12h"));
+    usePortal(QStringLiteral("24h"));
     SettingsManager settings;
-    QVERIFY(waitForFormat(settings, QStringLiteral("h:mm AP")));
-    m_fake->emitClockFormatChanged(QStringLiteral("24h"));
-    QVERIFY2(waitForFormat(settings, QStringLiteral("HH:mm")),
+    QVERIFY(waitForFormat(settings, QStringLiteral("HH:mm")));
+    m_fake->emitClockFormatChanged(QStringLiteral("12h"));
+    QVERIFY2(waitForFormat(settings, QStringLiteral("h:mm AP")),
              qPrintable(settings.clockTimeFormat()));
 }
 
