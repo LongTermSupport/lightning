@@ -997,7 +997,7 @@ ApplicationWindow {
         QVERIFY(editor);
         editor->forceActiveFocus();
         QTRY_VERIFY(editor->hasActiveFocus());
-        QTest::keyClicks(m_window, QStringLiteral("copy me"));
+        type(QStringLiteral("copy me"));
         QVERIFY(QMetaObject::invokeMethod(editor, "selectAll"));
         QCOMPARE(editor->property("selectedText").toString(),
                  QStringLiteral("copy me"));
