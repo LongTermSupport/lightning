@@ -23274,7 +23274,7 @@ mod keyimport_ffi_tests {
         let passphrase = CString::new("blocked reader passphrase").unwrap();
         let returned = unsafe {
             mx_rust_import_room_keys_op(
-                ptr,
+                ptr as *mut c_void,
                 path.as_ptr(),
                 passphrase.as_ptr(),
                 41,
@@ -23288,7 +23288,7 @@ mod keyimport_ffi_tests {
             "the blocking reader never reached the gate"
         );
 
-        let status = unsafe { take_cstring(mx_rust_shutdown_tasks(ptr)) };
+        let status = unsafe { take_cstring(mx_rust_shutdown_tasks(ptr as *mut c_void)) };
         assert!(
             status.contains("import_joined=false"),
             "a blocked reader must outlast the shutdown join budget: {status}"
@@ -23303,7 +23303,7 @@ mod keyimport_ffi_tests {
         );
 
         // The handle is destroyed while the reader is still inside the gate.
-        let _ = unsafe { take_cstring(mx_rust_destroy_and_report(ptr)) };
+        let _ = unsafe { take_cstring(mx_rust_destroy_and_report(ptr as *mut c_void)) };
         assert_eq!(
             unsafe { mx_rust_import_receipt_complete(token) },
             0,
