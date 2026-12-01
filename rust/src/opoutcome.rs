@@ -684,6 +684,7 @@ pub(crate) struct Delivery {
     settled_set: HashSet<u64>,
     progress: HashMap<u64, u32>,
     progress_order: VecDeque<u64>,
+    overflow_custody: Option<(u64, String)>,
     diagnostics: DeliveryDiagnostics,
 }
 
@@ -697,6 +698,7 @@ impl Delivery {
             settled_set: HashSet::new(),
             progress: HashMap::new(),
             progress_order: VecDeque::new(),
+            overflow_custody: None,
             diagnostics: DeliveryDiagnostics::default(),
         }
     }
@@ -812,6 +814,16 @@ impl Delivery {
         self.diagnostics.dropped_when_full = self.diagnostics.dropped_when_full.saturating_add(1);
     }
 
+    pub(crate) fn retain_overflow_custody(&mut self, generation: u64, event: String) {
+        if self.overflow_custody.as_ref().is_none_or(|(saved, _)| generation > *saved) {
+            self.overflow_custody = Some((generation, event));
+        }
+    }
+
+    pub(crate) fn take_overflow_custody(&mut self) -> Option<String> {
+        self.overflow_custody.take().map(|(_, event)| event)
+    }
+
     /// Bridge retirement releases every reservation and resets the buckets.
     pub(crate) fn retire(&mut self) {
         self.reserved.clear();
@@ -820,6 +832,7 @@ impl Delivery {
         self.settled_set.clear();
         self.progress.clear();
         self.progress_order.clear();
+        self.overflow_custody = None;
         self.diagnostics = DeliveryDiagnostics::default();
     }
 
