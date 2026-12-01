@@ -571,6 +571,13 @@ bool readStagedFile(const StagingState &state, const QString &name,
 #endif
 }
 
+#ifdef Q_OS_WIN
+HANDLE openVerifiedHandle(const QString &path, bool directory, const FileIdentity &expected,
+                          DWORD access);
+bool removeVerifiedHandle(HANDLE handle);
+bool removeVerifiedPath(const QString &path, const FileIdentity &identity, bool directory);
+#endif
+
 bool removeStaging(StagingState &state)
 {
     if (state.directory.isEmpty())
