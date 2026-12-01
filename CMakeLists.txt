@@ -1084,6 +1084,8 @@ endif()
 
 if(ENABLE_RUST_SDK_BACKEND)
     list(APPEND APP_SOURCES
+        src/matrix/OperationLedger.h
+        src/matrix/OperationLedger.cpp
         src/matrix/RustSdkMatrixClient.h
         src/matrix/RustSdkMatrixClient.cpp
         # The encrypted media store's per-account key, in the SecretStore.
@@ -3402,6 +3404,14 @@ if(BUILD_TESTING)
         add_test(NAME ${_name} COMMAND ${_name}-test)
     endforeach()
 
+    # The FFI operation inventory (docs/ffi-operation-inventory.md) must cover
+    # every exported declaration and every discarded string result.
+    qt_add_executable(ffi-wrapper-contract-test tests/FfiWrapperContractTest.cpp)
+    target_link_libraries(ffi-wrapper-contract-test PRIVATE Qt6::Core Qt6::Test)
+    target_compile_definitions(ffi-wrapper-contract-test PRIVATE
+        LIGHTNING_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME ffi-wrapper-contract COMMAND ffi-wrapper-contract-test)
+
     # Live accounts (Labs), Phase 1, WP1-A: app wiring on a real
     # AppController (mock backend + tests/support/LabsAppHarness.h's
     # scripted bridge), and flag-off parity against a golden captured on the
@@ -3508,6 +3518,28 @@ if(BUILD_TESTING)
         target_link_libraries(rust-retirement-test PRIVATE Qt6::Test)
         add_test(NAME rust-retirement COMMAND rust-retirement-test)
         set_tests_properties(rust-retirement PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+        # Qt terminal normalization: tentative starts, one completion per
+        # accepted operation, duplicate/stale/unknown rejection.
+        qt_add_executable(operation-ledger-test
+            tests/OperationLedgerTest.cpp
+        )
+        lightning_configure_qml_test(operation-ledger-test)
+        target_include_directories(operation-ledger-test PRIVATE src)
+        add_test(NAME operation-ledger COMMAND operation-ledger-test)
+        set_tests_properties(operation-ledger PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+        # Typed product events: one terminal per accepted request, queued
+        # refusal, duplicate/late rejection and view-scoped delivery.
+        qt_add_executable(product-event-bridge-test
+            tests/ProductEventBridgeTest.cpp
+        )
+        lightning_configure_qml_test(product-event-bridge-test)
+        target_include_directories(product-event-bridge-test PRIVATE src)
+        add_test(NAME product-event-bridge COMMAND product-event-bridge-test)
+        set_tests_properties(product-event-bridge PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

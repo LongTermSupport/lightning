@@ -112,6 +112,9 @@ mod namecolor;
 mod widgets;
 mod oauth;
 mod pagewalk;
+// Shared completion ledger; the family cards wire the first consumers.
+#[allow(dead_code)]
+mod opoutcome;
 mod optprobe;
 mod pinned;
 mod purge;
@@ -129,6 +132,8 @@ mod policy;
 mod presence;
 mod qrlogin;
 mod profile;
+mod playback;
+mod productevents;
 mod push_verdict;
 mod rooms;
 mod route;
@@ -247,6 +252,8 @@ struct RustClient {
     personal_switch_cache: bgsync::SwitchCache,
     pub(crate) media_fetch_aborts: Arc<Mutex<HashMap<u64, tokio::task::AbortHandle>>>,
     command_events: EventQueueRef,
+    // One terminal per correlated operation; a dropped guard settles a panic.
+    completions: opoutcome::Ledger,
     bootstrap_task: Mutex<Option<SyncTask>>,
     recovery_nudges: RecoveryNudgeSlot,
     sync_notify: Arc<syncnotify::SyncNotify>,
@@ -278,6 +285,8 @@ impl RustClient {
             .build()
             .map_err(|err| format!("failed to create shared Tokio runtime: {err}"))?;
         let index_all = Arc::new(indexall::Control::new(&store_path));
+        let command_events: EventQueueRef = Arc::new(Mutex::new(VecDeque::new()));
+        register_terminal_delivery(&command_events);
         Ok(Self {
             store_path,
             serial: labs::next_handle_serial(),
@@ -330,7 +339,8 @@ impl RustClient {
             personal_background_results: Arc::new(Mutex::new(HashMap::new())),
             personal_switch_cache: Arc::new(tokio::sync::Mutex::new(None)),
             media_fetch_aborts: Arc::new(Mutex::new(HashMap::new())),
-            command_events: Arc::new(Mutex::new(VecDeque::new())),
+            command_events,
+            completions: opoutcome::Ledger::new(COMMAND_QUEUE_CAP),
             bootstrap_task: Mutex::new(None),
             recovery_nudges: Arc::new(Mutex::new(None)),
             sync_notify: Arc::new(syncnotify::SyncNotify::default()),
@@ -573,6 +583,11 @@ impl RustClient {
         if let Ok(mut guard) = self.media_results.lock() {
             guard.clear();
         }
+        if let LaneLookup::Lane(lane) = terminal_delivery(&self.command_events) {
+            if let Ok(mut lane) = lane.lock() {
+                lane.retire();
+            }
+        }
         if let Ok(mut guard) = self.personal_background_results.lock() {
             guard.clear();
         }
@@ -616,9 +631,23 @@ impl RustClient {
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
-        if let Ok(mut tasks) = self.room_action_tasks.lock() {
-            tasks.retain(|task| !task.is_finished());
-            tasks.push(self.runtime.spawn(future));
+        let _ = self.try_spawn_room_action(future);
+    }
+
+    fn try_spawn_room_action<F>(&self, future: F) -> bool
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let Ok(mut tasks) = self.room_action_tasks.lock() else {
+            return false;
+        };
+        tasks.retain(|task| !task.is_finished());
+        match catch_unwind(AssertUnwindSafe(|| self.runtime.spawn(future))) {
+            Ok(handle) => {
+                tasks.push(handle);
+                true
+            }
+            Err(_) => false,
         }
     }
 
@@ -647,45 +676,176 @@ impl RustClient {
         }
     }
 
-    /// Run a detached FFI action on the tracked room-action pool, reporting a
-    /// panic as an `error` event.
+    /// Run a detached FFI action on the tracked room-action pool.
     ///
     /// Tracking matters for data at rest: an untracked thread owning a Client
     /// (e.g. `Recovery::recover()` importing Megolm sessions) could still be
-    /// writing the SQLite store while account removal deletes it. The panic
-    /// wrapper keeps a panicking action visible; a bare spawn would hand the
-    /// panic to `join_or_abort`, which discards it.
+    /// writing the SQLite store while account removal deletes it.
     fn spawn_reported_action<F>(&self, label: &'static str, future: F)
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
+        let _ = self.spawn_reported_action_inner(label, None, future);
+    }
+
+    /// The correlated form settles exactly one terminal, so a panic or a pool
+    /// failure cannot leave an accepted operation pending. Returns false only
+    /// when admission refused the start.
+    fn spawn_correlated_action<F>(
+        &self,
+        label: &'static str,
+        family: opoutcome::Family,
+        op_id: u64,
+        future: F,
+    ) -> bool
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        self.spawn_reported_action_inner(label, Some((family, op_id)), future)
+    }
+
+    fn spawn_reported_action_inner<F>(
+        &self,
+        label: &'static str,
+        correlation: Option<(opoutcome::Family, u64)>,
+        future: F,
+    ) -> bool
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let correlation = match correlation {
+            Some((family, op_id)) => {
+                if !reserve_terminal(&self.command_events, op_id) {
+                    return false;
+                }
+                Some((family, op_id))
+            }
+            None => None,
+        };
+        let admitted = match correlation {
+            Some((family, op_id)) => {
+                let key = opoutcome::OperationKey::new(
+                    self.bridge_id,
+                    self.timelines.lifecycle(),
+                    op_id,
+                );
+                match self.completions.admit(key, family) {
+                    opoutcome::Admission::Accepted(guard) => Some((guard, key, family)),
+                    opoutcome::Admission::Refused(_) => {
+                        abandon_terminal(&self.command_events, op_id);
+                        return false;
+                    }
+                }
+            }
+            None => None,
+        };
+        let report_admitted = admitted
+            .as_ref()
+            .map(|(guard, key, family)| (guard.clone(), *key, *family));
         let events = Arc::clone(&self.events);
-        let dropped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let claimed = std::sync::Arc::clone(&dropped);
-        let report = Arc::clone(&events);
-        self.spawn_room_action(async move {
-            claimed.store(false, std::sync::atomic::Ordering::SeqCst);
+        let terminal = Arc::clone(&self.command_events);
+        let failed_events = Arc::clone(&events);
+        let failed_terminal = Arc::clone(&terminal);
+        let spawned = self.try_spawn_room_action(async move {
             if CatchPanic::new(future).await.is_err() {
+                match &report_admitted {
+                    Some((guard, key, family)) => {
+                        if guard.finish(opoutcome::Terminal::Panicked)
+                            == opoutcome::Settlement::Won
+                        {
+                            report_terminal(
+                                &terminal, *key, *family,
+                                opoutcome::Terminal::Panicked,
+                            );
+                        }
+                    }
+                    None => enqueue(
+                        &events,
+                        json!({
+                            "type": "error",
+                            "message": format!("Rust SDK {label} task panicked."),
+                        }),
+                    ),
+                }
+            } else if let Some((guard, key, _)) = &report_admitted {
+                guard.finish_typed();
+                release_reserved_terminal(&terminal, key.op_id);
+            }
+        });
+        match admitted {
+            Some((guard, key, family)) => {
+                drop(guard);
+                if !spawned {
+                    report_terminal(
+                        &failed_terminal, key, family, opoutcome::Terminal::Panicked,
+                    );
+                }
+            }
+            None if !spawned => {
                 enqueue(
-                    &report,
+                    &failed_events,
                     json!({
                         "type": "error",
-                        "message": format!("Rust SDK {label} task panicked."),
+                        "message": format!("Rust SDK {label} task could not start."),
                     }),
                 );
             }
-        });
-        if dropped.load(std::sync::atomic::Ordering::SeqCst)
-            && self.room_action_tasks.lock().is_err()
-        {
-            enqueue(
-                &events,
-                json!({
-                    "type": "error",
-                    "message": format!("Rust SDK {label} task could not start."),
-                }),
-            );
+            None => {}
         }
+        true
+    }
+
+    fn retire_consumed_outcome(&self, event: &str) {
+        if event.is_empty() {
+            return;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(event) else {
+            return;
+        };
+        if value.get("type").and_then(|kind| kind.as_str()) != Some("op_outcome") {
+            return;
+        }
+        let op_id = value.get("op_id").and_then(|op| op.as_u64());
+        let lifecycle = value.get("lifecycle").and_then(|generation| generation.as_u64());
+        if let (Some(op_id), Some(lifecycle)) = (op_id, lifecycle) {
+            let _ = self.completions.take_terminal(&opoutcome::OperationKey::new(
+                self.bridge_id,
+                lifecycle,
+                op_id,
+            ));
+        }
+    }
+}
+
+fn abandon_terminal(queue: &EventQueueRef, op_id: u64) {
+    if let LaneLookup::Lane(lane) = terminal_delivery(queue) {
+        if let Ok(mut lane) = lane.lock() {
+            lane.abandon(op_id);
+        }
+    }
+}
+
+fn release_reserved_terminal(queue: &EventQueueRef, op_id: u64) {
+    if let LaneLookup::Lane(lane) = terminal_delivery(queue) {
+        if let Ok(mut lane) = lane.lock() {
+            lane.release_reserved(op_id);
+        }
+    }
+}
+
+fn report_terminal(
+    queue: &EventQueueRef,
+    key: opoutcome::OperationKey,
+    family: opoutcome::Family,
+    terminal: opoutcome::Terminal,
+) {
+    let record = opoutcome::TerminalRecord {
+        key,
+        family,
+        terminal,
+    };
+    if let Some(payload) = record.generic_exception_json() {
+        enqueue_terminal_routed(queue, None, None, payload);
     }
 }
 
@@ -3341,6 +3501,8 @@ pub unsafe extern "C" fn mx_rust_poll_command_event(ptr: *mut c_void) -> *mut c_
             .map_err(|_| "Rust SDK command queue lock poisoned.".to_owned())?
             .pop_front()
             .unwrap_or_default();
+        release_consumed_terminal(&bridge.command_events, &event);
+        bridge.retire_consumed_outcome(&event);
         Ok(event)
     })
 }
@@ -5592,7 +5754,9 @@ pub unsafe extern "C" fn mx_rust_rename_device(
         let events = Arc::clone(&bridge.events);
         let lifecycle = bridge.timelines.lifecycle();
         let timelines = Arc::clone(&bridge.timelines);
-        bridge.spawn_reported_action("rename_device", async move {
+        let accepted = bridge.spawn_correlated_action("rename_device",
+            opoutcome::Family::Identity, op_id,
+            async move {
             use matrix_sdk::ruma::api::client::device::update_device;
             use matrix_sdk::ruma::OwnedDeviceId;
             let id: OwnedDeviceId = device_id.clone().into();
@@ -5617,6 +5781,9 @@ pub unsafe extern "C" fn mx_rust_rename_device(
                 },
             );
         });
+        if !accepted {
+            return Err("Rust SDK operation already in flight.".to_owned());
+        }
         Ok(String::new())
     })
 }
@@ -5647,7 +5814,9 @@ pub unsafe extern "C" fn mx_rust_backup_action(
         let timelines = Arc::clone(&bridge.timelines);
         let store_path = bridge.store_path.clone();
         let mints_key = matches!(action.as_str(), "enable" | "reset_key");
-        bridge.spawn_reported_action("backup_action", async move {
+        let accepted = bridge.spawn_correlated_action("backup_action",
+            opoutcome::Family::Identity, op_id,
+            async move {
             let marker = mints_key.then(|| recovery::SetupMarker::start(&store_path));
             let encryption = client.encryption();
             let recovery = encryption.recovery();
@@ -5708,6 +5877,9 @@ pub unsafe extern "C" fn mx_rust_backup_action(
                 ),
             }
         });
+        if !accepted {
+            return Err("Rust SDK operation already in flight.".to_owned());
+        }
         Ok(String::new())
     })
 }
@@ -7715,6 +7887,300 @@ pub unsafe extern "C" fn mx_rust_send_room_content(
         let txn = unsafe { cstr_opt_arg(transaction_id) }?;
         rooms::send_room_content(bridge, room_id, content, (!txn.is_empty()).then_some(txn), op_id)
             .map(|_| String::new())
+    })
+}
+
+fn product_event_relation(event_id: &str) -> serde_json::Value {
+    json!({ "rel_type": "m.reference", "event_id": event_id })
+}
+
+fn product_document_content(
+    doc_uuid: &str,
+    title: &str,
+    actor_nonce: &str,
+    init: &str,
+) -> serde_json::Value {
+    json!({
+        "v": 1,
+        "format": "automerge-text-v1",
+        "doc_uuid": doc_uuid,
+        "title": title,
+        "actor_nonce": actor_nonce,
+        "init": init,
+    })
+}
+
+fn product_document_change_content(
+    root_event_id: &str,
+    doc_uuid: &str,
+    actor_nonce: &str,
+    changes: &[String],
+) -> serde_json::Value {
+    json!({
+        "v": 1,
+        "doc_uuid": doc_uuid,
+        "actor_nonce": actor_nonce,
+        "changes": changes,
+        "m.relates_to": product_event_relation(root_event_id),
+    })
+}
+
+fn product_document_version_content(
+    root_event_id: &str,
+    label: &str,
+    heads: &[String],
+) -> serde_json::Value {
+    json!({
+        "v": 1,
+        "label": label,
+        "heads": heads,
+        "m.relates_to": product_event_relation(root_event_id),
+    })
+}
+
+fn product_playback_session_content(
+    source_event_id: &str,
+    source_revision: &str,
+    max_duration_ms: u64,
+) -> serde_json::Value {
+    json!({
+        "v": 1,
+        "source_event_id": source_event_id,
+        "source_revision": source_revision,
+        "max_duration_ms": max_duration_ms,
+    })
+}
+
+fn product_playback_control_content(
+    session_event_id: &str,
+    kind: &str,
+    clock: u64,
+    control_id: &str,
+    source_revision: &str,
+    position_ms: u64,
+    playing: bool,
+    rate_milli: u64,
+    sample_seq: u64,
+    nonce: &str,
+) -> Result<serde_json::Value, String> {
+    let relation = product_event_relation(session_event_id);
+    let content = match kind {
+        "control" => json!({
+            "v": 1, "kind": "control", "clock": clock, "control_id": control_id,
+            "source_revision": source_revision, "position_ms": position_ms,
+            "playing": playing, "rate_milli": rate_milli,
+            "m.relates_to": relation,
+        }),
+        "sample" => json!({
+            "v": 1, "kind": "sample", "clock": clock, "control_id": control_id,
+            "source_revision": source_revision, "position_ms": position_ms,
+            "playing": playing, "sample_seq": sample_seq,
+            "m.relates_to": relation,
+        }),
+        "request_sample" => json!({
+            "v": 1, "kind": "request_sample", "clock": clock,
+            "control_id": control_id, "source_revision": source_revision,
+            "nonce": nonce, "m.relates_to": relation,
+        }),
+        "end" => json!({
+            "v": 1, "kind": "end", "clock": clock, "control_id": control_id,
+            "source_revision": source_revision, "m.relates_to": relation,
+        }),
+        _ => return Err("unknown playback control kind".to_owned()),
+    };
+    Ok(content)
+}
+
+fn send_typed_product_event(
+    bridge: &RustClient,
+    event_type: &'static str,
+    room_id: String,
+    content: serde_json::Value,
+    transaction_id: Option<String>,
+    op_id: u64,
+) -> Result<(), String> {
+    crate::productevents::plan(
+        event_type,
+        &room_id,
+        crate::productevents::RoomFacts { joined: true },
+        &content,
+        transaction_id.as_deref(),
+    )
+    .map_err(|refusal| format!("product event refused: {}", refusal.label()))?;
+    rooms::send_product_event(
+        bridge,
+        event_type.to_owned(),
+        room_id,
+        content,
+        transaction_id,
+        op_id,
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_create_document(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    doc_uuid: *const c_char,
+    title: *const c_char,
+    actor_nonce: *const c_char,
+    init_change: *const c_char,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        let content = product_document_content(
+            &unsafe { cstr_arg(doc_uuid) }?,
+            &unsafe { cstr_arg(title) }?,
+            &unsafe { cstr_arg(actor_nonce) }?,
+            &unsafe { cstr_arg(init_change) }?,
+        );
+        send_typed_product_event(
+            bridge,
+            "org.lightning.document",
+            room_id,
+            content,
+            None,
+            op_id,
+        )
+        .map(|_| String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_send_document_changes(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    document_event_id: *const c_char,
+    doc_uuid: *const c_char,
+    actor_nonce: *const c_char,
+    changes: *const c_char,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        let content = product_document_change_content(
+            &unsafe { cstr_arg(document_event_id) }?,
+            &unsafe { cstr_arg(doc_uuid) }?,
+            &unsafe { cstr_arg(actor_nonce) }?,
+            &unsafe { cstr_list_arg(changes) }?,
+        );
+        send_typed_product_event(
+            bridge,
+            "org.lightning.document.change",
+            room_id,
+            content,
+            None,
+            op_id,
+        )
+        .map(|_| String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_save_document_version(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    document_event_id: *const c_char,
+    label: *const c_char,
+    heads: *const c_char,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        let content = product_document_version_content(
+            &unsafe { cstr_arg(document_event_id) }?,
+            &unsafe { cstr_arg(label) }?,
+            &unsafe { cstr_list_arg(heads) }?,
+        );
+        send_typed_product_event(
+            bridge,
+            "org.lightning.document.version",
+            room_id,
+            content,
+            None,
+            op_id,
+        )
+        .map(|_| String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_start_playback_session(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    source_event_id: *const c_char,
+    source_revision: *const c_char,
+    max_duration_ms: u64,
+    transaction_id: *const c_char,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        let txn = unsafe { cstr_opt_arg(transaction_id) }?;
+        let content = product_playback_session_content(
+            &unsafe { cstr_arg(source_event_id) }?,
+            &unsafe { cstr_arg(source_revision) }?,
+            max_duration_ms,
+        );
+        send_typed_product_event(
+            bridge,
+            "org.lightning.playback.session",
+            room_id,
+            content,
+            (!txn.is_empty()).then_some(txn),
+            op_id,
+        )
+        .map(|_| String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_send_playback_control(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    session_event_id: *const c_char,
+    control_kind: *const c_char,
+    clock: u64,
+    control_id: *const c_char,
+    source_revision: *const c_char,
+    position_ms: u64,
+    playing: i32,
+    rate_milli: u64,
+    sample_seq: u64,
+    nonce: *const c_char,
+    transaction_id: *const c_char,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        let txn = unsafe { cstr_opt_arg(transaction_id) }?;
+        let content = product_playback_control_content(
+            &unsafe { cstr_arg(session_event_id) }?,
+            &unsafe { cstr_arg(control_kind) }?,
+            clock,
+            &unsafe { cstr_arg(control_id) }?,
+            &unsafe { cstr_arg(source_revision) }?,
+            position_ms,
+            playing != 0,
+            rate_milli,
+            sample_seq,
+            &unsafe { cstr_opt_arg(nonce) }?,
+        )?;
+        send_typed_product_event(
+            bridge,
+            "org.lightning.playback",
+            room_id,
+            content,
+            (!txn.is_empty()).then_some(txn),
+            op_id,
+        )
+        .map(|_| String::new())
     })
 }
 
@@ -10888,6 +11354,11 @@ pub unsafe extern "C" fn mx_rust_bg_promote(ptr: *mut c_void) -> *mut c_char {
         if let Ok(mut queue) = bridge.command_events.lock() {
             queue.clear();
         }
+        if let LaneLookup::Lane(lane) = terminal_delivery(&bridge.command_events) {
+            if let Ok(mut lane) = lane.lock() {
+                lane.retire();
+            }
+        }
         bridge.enqueue(json!({
             "type": "login_ok",
             "user_id": user_id,
@@ -12402,6 +12873,42 @@ fn install_event_handlers(
                         "backlog": backlog,
                     }),
                 );
+            }
+        },
+    );
+
+    let product_events = Arc::clone(&events);
+    client.add_event_handler(
+        move |ev: matrix_sdk::ruma::events::AnySyncMessageLikeEvent,
+              room: Room,
+              encryption_info: Option<matrix_sdk::deserialized_responses::EncryptionInfo>,
+              raw: matrix_sdk::event_handler::RawEvent| {
+            let events = Arc::clone(&product_events);
+            async move {
+                let event_type = ev.event_type().to_string();
+                if crate::productevents::ProductEventKind::from_event_type(&event_type).is_err() {
+                    return;
+                }
+                // Unknown encryption state must not let a plaintext event
+                // reach the projections.
+                let Ok(room_encrypted) = room
+                    .latest_encryption_state()
+                    .await
+                    .map(|state| state.is_encrypted())
+                else {
+                    return;
+                };
+                let Ok(delivery) = crate::productevents::delivery_from_raw(
+                    &event_type,
+                    room.room_id().as_str(),
+                    raw.get(),
+                    room_encrypted,
+                    encryption_info.is_some(),
+                    false,
+                ) else {
+                    return;
+                };
+                enqueue(&events, delivery);
             }
         },
     );
@@ -15172,6 +15679,113 @@ const EVENT_QUEUE_CAP: usize = 4096;
 
 pub(crate) const COMMAND_QUEUE_CAP: usize = 512;
 
+type CommandLane = Arc<Mutex<opoutcome::Delivery>>;
+type LaneRegistry =
+    HashMap<usize, (std::sync::Weak<Mutex<VecDeque<String>>>, CommandLane)>;
+
+fn lane_registry() -> &'static Mutex<LaneRegistry> {
+    static LANES: std::sync::OnceLock<Mutex<LaneRegistry>> = std::sync::OnceLock::new();
+    LANES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Registers the reserved-terminal bookkeeping for one command queue. The
+/// registry holds only a weak queue reference, so a retired bridge is purged.
+pub(crate) fn register_terminal_delivery(queue: &EventQueueRef) -> CommandLane {
+    let lane = Arc::new(Mutex::new(opoutcome::Delivery::new(COMMAND_QUEUE_CAP)));
+    if let Ok(mut lanes) = lane_registry().lock() {
+        lanes.retain(|_, (queued, _)| queued.strong_count() > 0);
+        lanes.insert(
+            Arc::as_ptr(queue) as usize,
+            (Arc::downgrade(queue), Arc::clone(&lane)),
+        );
+    }
+    lane
+}
+
+pub(crate) fn unregister_terminal_delivery(queue: &EventQueueRef) {
+    if let Ok(mut lanes) = lane_registry().lock() {
+        lanes.remove(&(Arc::as_ptr(queue) as usize));
+    }
+}
+
+enum LaneLookup {
+    Lane(CommandLane),
+    Missing,
+    Poisoned,
+}
+
+fn terminal_delivery(queue: &EventQueueRef) -> LaneLookup {
+    let mut lanes = match lane_registry().lock() {
+        Ok(lanes) => lanes,
+        Err(_) => return LaneLookup::Poisoned,
+    };
+    lanes.retain(|_, (queued, _)| queued.strong_count() > 0);
+    let Some((queued, lane)) = lanes.get(&(Arc::as_ptr(queue) as usize)) else {
+        return LaneLookup::Missing;
+    };
+    if !queued.upgrade().is_some_and(|q| Arc::ptr_eq(&q, queue)) {
+        return LaneLookup::Missing;
+    }
+    LaneLookup::Lane(Arc::clone(lane))
+}
+
+/// Reserves one terminal slot before an operation has any side effect.
+/// Unregistered queues (bare test lanes) keep the legacy path.
+pub(crate) fn reserve_terminal(queue: &EventQueueRef, op_id: u64) -> bool {
+    match terminal_delivery(queue) {
+        LaneLookup::Lane(lane) => lane
+            .lock()
+            .map(|mut lane| lane.reserve(op_id) == opoutcome::Reservation::Granted)
+            .unwrap_or(false),
+        LaneLookup::Missing => true,
+        LaneLookup::Poisoned => false,
+    }
+}
+
+fn event_op_id(value: &serde_json::Value) -> Option<u64> {
+    value.get("op_id").and_then(|op| op.as_u64())
+}
+
+fn cleanup_owned_payload(
+    dropped: &str,
+    media: Option<&Arc<Mutex<HashMap<u64, Vec<u8>>>>>,
+    personal: Option<&Arc<Mutex<HashMap<u64, Vec<u8>>>>>,
+) {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(dropped) else {
+        return;
+    };
+    let Some(op) = event_op_id(&value) else { return };
+    let owned_by_personal = value
+        .get("type")
+        .and_then(|kind| kind.as_str())
+        .is_some_and(|kind| kind.starts_with("personal_background"));
+    let owner = if owned_by_personal { personal } else { media };
+    if let Some(map) = owner {
+        if let Ok(mut results) = map.lock() {
+            results.remove(&op);
+        }
+    }
+}
+
+/// Evicts the oldest entry that does not hold a reserved terminal. Reserved
+/// finals are never displaced by legacy events or progress floods.
+fn evict_unreserved(
+    queue: &mut VecDeque<String>,
+    lane: Option<&Mutex<opoutcome::Delivery>>,
+) -> Option<String> {
+    let lane = lane.and_then(|lane| lane.lock().ok());
+    let protected = |raw: &str| {
+        lane.as_ref().is_some_and(|lane| {
+            serde_json::from_str::<serde_json::Value>(raw)
+                .ok()
+                .and_then(|value| event_op_id(&value))
+                .is_some_and(|op| lane.is_undelivered(op))
+        })
+    };
+    let index = (0..queue.len()).find(|index| !protected(&queue[*index]))?;
+    queue.remove(index)
+}
+
 pub(crate) fn enqueue_terminal(
     queue: &EventQueueRef,
     parked: &Arc<Mutex<HashMap<u64, Vec<u8>>>>,
@@ -15186,8 +15800,19 @@ pub(crate) fn enqueue_terminal_routed(
     personal: Option<&Arc<Mutex<HashMap<u64, Vec<u8>>>>>,
     value: serde_json::Value,
 ) {
+    let lane = match terminal_delivery(queue) {
+        LaneLookup::Lane(lane) => Some(lane),
+        LaneLookup::Missing => None,
+        LaneLookup::Poisoned => return,
+    };
+    let op = event_op_id(&value);
     if labs::active() && bgsession::refuses_command(queue) {
-        if let Some(op) = value.get("op_id").and_then(|o| o.as_u64()) {
+        if let (Some(lane), Some(op)) = (&lane, op) {
+            if let Ok(mut lane) = lane.lock() {
+                lane.abandon(op);
+            }
+        }
+        if let Some(op) = op {
             for map in [media, personal].into_iter().flatten() {
                 if let Ok(mut results) = map.lock() {
                     results.remove(&op);
@@ -15196,26 +15821,61 @@ pub(crate) fn enqueue_terminal_routed(
         }
         return;
     }
-    let Ok(mut guard) = queue.lock() else { return };
+    let mut holds_reservation = false;
+    if let (Some(lane), Some(op)) = (&lane, op) {
+        match lane.lock().map(|mut lane| lane.route_final(op)) {
+            Ok(opoutcome::Route::Duplicate | opoutcome::Route::Settled) => return,
+            Ok(opoutcome::Route::Final) => holds_reservation = true,
+            Ok(opoutcome::Route::Legacy) => {}
+            Err(_) => return,
+        }
+    }
+    let Ok(mut guard) = queue.lock() else {
+        if holds_reservation {
+            if let (Some(lane), Some(op)) = (&lane, op) {
+                if let Ok(mut lane) = lane.lock() {
+                    lane.abandon(op);
+                }
+            }
+        }
+        return;
+    };
     while guard.len() >= COMMAND_QUEUE_CAP {
-        if let Some(dropped) = guard.pop_front() {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&dropped) {
-                if let Some(op) = v.get("op_id").and_then(|o| o.as_u64()) {
-                    let owned_by_personal = v
-                        .get("type")
-                        .and_then(|t| t.as_str())
-                        .is_some_and(|t| t.starts_with("personal_background"));
-                    let owner = if owned_by_personal { personal } else { media };
-                    if let Some(map) = owner {
-                        if let Ok(mut results) = map.lock() {
-                            results.remove(&op);
+        match evict_unreserved(&mut guard, lane.as_deref()) {
+            Some(dropped) => cleanup_owned_payload(&dropped, media, personal),
+            None => {
+                if let Some(lane) = &lane {
+                    if let Ok(mut lane) = lane.lock() {
+                        lane.note_dropped_when_full();
+                        if holds_reservation {
+                            if let Some(op) = op {
+                                lane.abandon(op);
+                            }
                         }
                     }
                 }
+                return;
             }
         }
     }
     guard.push_back(value.to_string());
+}
+
+/// Releases the reserved slot once its final record leaves the command lane.
+pub(crate) fn release_consumed_terminal(queue: &EventQueueRef, event: &str) {
+    if event.is_empty() {
+        return;
+    }
+    let LaneLookup::Lane(lane) = terminal_delivery(queue) else {
+        return;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(event) else {
+        return;
+    };
+    let Some(op) = event_op_id(&value) else { return };
+    if let Ok(mut lane) = lane.lock() {
+        lane.consumed(op);
+    };
 }
 
 pub(crate) fn sync_trace_stamp_ms() -> Option<u64> {
@@ -16405,6 +17065,144 @@ mod tests {
         assert!(reported, "a panicking action produced no error event");
     }
 
+
+    fn correlated_terminals(bridge: &super::RustClient) -> Vec<serde_json::Value> {
+        bridge
+            .command_events
+            .lock()
+            .expect("command events")
+            .iter()
+            .filter_map(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+            .filter(|event| event["type"] == "op_outcome")
+            .collect()
+    }
+
+    fn assert_one_panicked_terminal(
+        bridge: &super::RustClient, op_id: u64, lifecycle: u64, sentinel: &str,
+    ) {
+        let terminals = correlated_terminals(bridge);
+        assert_eq!(terminals.len(), 1, "exactly one terminal for op {op_id}");
+        assert_eq!(terminals[0]["op_id"].as_u64(), Some(op_id));
+        assert_eq!(terminals[0]["lifecycle"].as_u64(), Some(lifecycle));
+        assert_eq!(terminals[0]["family"].as_str(), Some("generic"));
+        assert_eq!(terminals[0]["outcome"].as_str(), Some("panicked"));
+        assert!(
+            !terminals[0].to_string().contains(sentinel),
+            "the raw panic payload reached the terminal"
+        );
+    }
+
+    #[test]
+    fn correlated_spawn_panic_before_first_poll_settles_one_terminal() {
+        let bridge = test_bridge();
+        let lifecycle = bridge.timelines.lifecycle();
+        let sentinel = "LIGHTNING_PANIC_PAYLOAD-before-poll";
+        assert!(bridge.spawn_correlated_action(
+            "test_action",
+            super::opoutcome::Family::Generic, 61,
+            async move { panic!("{sentinel}") },
+        ));
+        bridge.shutdown_managed_tasks();
+        assert_one_panicked_terminal(&bridge, 61, lifecycle, sentinel);
+    }
+
+    #[test]
+    fn correlated_spawn_panic_after_yield_settles_one_terminal() {
+        let bridge = test_bridge();
+        let lifecycle = bridge.timelines.lifecycle();
+        let sentinel = "LIGHTNING_PANIC_PAYLOAD-after-yield";
+        assert!(bridge.spawn_correlated_action(
+            "test_action",
+            super::opoutcome::Family::Generic, 62,
+            async move {
+                tokio::task::yield_now().await;
+                panic!("{sentinel}");
+            },
+        ));
+        bridge.shutdown_managed_tasks();
+        assert_one_panicked_terminal(&bridge, 62, lifecycle, sentinel);
+    }
+
+    #[test]
+    fn correlated_spawn_pool_failure_settles_one_terminal() {
+        let bridge = test_bridge();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _poison = bridge.room_action_tasks.lock().expect("fresh pool");
+            panic!("poison the room-action pool for the test");
+        }));
+        assert!(bridge.room_action_tasks.lock().is_err());
+        let lifecycle = bridge.timelines.lifecycle();
+        let sentinel = "LIGHTNING_PANIC_PAYLOAD-never-polled";
+        assert!(bridge.spawn_correlated_action(
+            "test_action",
+            super::opoutcome::Family::Generic, 63,
+            async move { panic!("{sentinel}") },
+        ));
+        assert_one_panicked_terminal(&bridge, 63, lifecycle, sentinel);
+    }
+
+    #[test]
+    fn correlated_spawn_normal_completion_emits_no_generic_terminal() {
+        let bridge = test_bridge();
+        let key = super::opoutcome::OperationKey::new(
+            bridge.bridge_id,
+            bridge.timelines.lifecycle(),
+            64,
+        );
+        assert!(bridge.spawn_correlated_action(
+            "test_action",
+            super::opoutcome::Family::Generic, 64,
+            async {},
+        ));
+        bridge.shutdown_managed_tasks();
+        assert!(
+            correlated_terminals(&bridge).is_empty(),
+            "a typed success must not also emit a generic terminal"
+        );
+        assert_eq!(
+            bridge.completions.state(&key),
+            None,
+            "a typed success released its ledger slot"
+        );
+        assert_eq!(bridge.completions.reserved(), 0);
+    }
+
+    #[test]
+    fn correlated_spawn_waits_for_its_writer_at_shutdown() {
+        let bridge = test_bridge();
+        let released = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = ReleaseFlag(std::sync::Arc::clone(&released));
+        let (release, hold) = tokio::sync::oneshot::channel::<()>();
+        assert!(bridge.spawn_correlated_action(
+            "test_action",
+            super::opoutcome::Family::Generic, 65,
+            async move {
+                let _flag = flag;
+                let _ = hold.await;
+            },
+        ));
+        assert_eq!(
+            bridge.room_action_tasks.lock().expect("pool").len(),
+            1,
+            "the correlated action left the tracked pool"
+        );
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let _ = release.send(());
+        });
+        let began = std::time::Instant::now();
+        bridge.shutdown_managed_tasks();
+        assert!(
+            released.load(std::sync::atomic::Ordering::SeqCst),
+            "shutdown returned before the correlated writer finished"
+        );
+        assert!(
+            began.elapsed() >= std::time::Duration::from_millis(200),
+            "shutdown did not wait for the correlated writer"
+        );
+        releaser.join().expect("releaser");
+    }
+
     #[test]
     fn catch_panic_passes_a_future_that_does_not_panic_straight_through() {
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -16517,6 +17315,27 @@ mod tests {
             source.contains("fn spawn_reported_action"),
             "the scan is not reading the file it thinks it is"
         );
+        assert!(
+            source.contains("fn spawn_correlated_action"),
+            "the correlated spawn helper is gone"
+        );
+        for label in [
+            "send_text",
+            "probe_encrypted_send",
+            "recover_backup",
+            "backup_progress",
+        ] {
+            assert!(
+                source.contains(&format!("spawn_reported_action(\"{label}\"")),
+                "{label} no longer rides the tracked room-action pool"
+            );
+        }
+        for label in ["rename_device", "backup_action"] {
+            assert!(
+                source.contains(&format!("spawn_correlated_action(\"{label}\"")),
+                "{label} lost its correlated tracked spawn"
+            );
+        }
         for label in [
             "send_text",
             "probe_encrypted_send",
@@ -16525,10 +17344,6 @@ mod tests {
             "backup_action",
             "backup_progress",
         ] {
-            assert!(
-                source.contains(&format!("spawn_reported_action(\"{label}\"")),
-                "{label} no longer rides the tracked room-action pool"
-            );
             assert!(
                 !source.contains(&format!("run_async(runtime_events, \"{label}\"")),
                 "{label} went back to a detached thread and a throwaway runtime"
@@ -16941,6 +17756,86 @@ mod tests {
         assert!(parked.lock().unwrap().contains_key(&2));
         let front = queue.lock().unwrap().front().cloned().unwrap();
         assert!(front.contains("\"op_id\":2"));
+    }
+
+    #[test]
+    fn delivery_reserved_terminals_survive_a_legacy_flood_and_consume_once() {
+        use std::collections::{HashMap, VecDeque};
+        use std::sync::{Arc, Mutex};
+        let queue: super::EventQueueRef = Arc::new(Mutex::new(VecDeque::new()));
+        let lane = super::register_terminal_delivery(&queue);
+        let media: Arc<Mutex<HashMap<u64, Vec<u8>>>> = Arc::new(Mutex::new(HashMap::new()));
+        let personal: Arc<Mutex<HashMap<u64, Vec<u8>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let cap = super::COMMAND_QUEUE_CAP as u64;
+
+        for op in 1..=cap {
+            assert!(super::reserve_terminal(&queue, op), "reservation {op}");
+            media.lock().unwrap().insert(op, vec![op as u8]);
+        }
+        assert_eq!(lane.lock().unwrap().reserved() as u64, cap);
+
+        for _ in 0..1_000 {
+            let mut lane = lane.lock().unwrap();
+            for op in 1..=cap {
+                assert!(lane.note_progress(op));
+            }
+        }
+        assert!(lane.lock().unwrap().progress_len() <= super::opoutcome::PROGRESS_CAP);
+        assert_eq!(
+            lane.lock().unwrap().reserved() as u64,
+            cap,
+            "progress never frees a terminal reservation"
+        );
+
+        let mut order: Vec<u64> = (1..=cap).collect();
+        order.sort_by_key(|op| op.wrapping_mul(2_654_435_761) % 1_009);
+        for op in &order {
+            super::enqueue_terminal_routed(
+                &queue,
+                Some(&media),
+                Some(&personal),
+                serde_json::json!({ "kind": "done", "op_id": op }),
+            );
+        }
+        assert_eq!(queue.lock().unwrap().len(), super::COMMAND_QUEUE_CAP);
+
+        for op in 100_000..100_000 + 2 * cap {
+            super::enqueue_terminal_routed(
+                &queue,
+                Some(&media),
+                Some(&personal),
+                serde_json::json!({ "kind": "progress", "op_id": op }),
+            );
+        }
+        assert!(queue.lock().unwrap().len() <= super::COMMAND_QUEUE_CAP);
+
+        let mut seen = HashMap::<u64, usize>::new();
+        loop {
+            let event = queue.lock().unwrap().pop_front();
+            let Some(event) = event else { break };
+            super::release_consumed_terminal(&queue, &event);
+            let value: serde_json::Value = serde_json::from_str(&event).unwrap();
+            if value["kind"] == "done" {
+                *seen.entry(value["op_id"].as_u64().unwrap()).or_default() += 1;
+            }
+        }
+        for op in 1..=cap {
+            assert_eq!(seen.get(&op), Some(&1), "op {op} polled exactly once");
+        }
+        assert_eq!(
+            media.lock().unwrap().len(),
+            cap as usize,
+            "no reserved payload was evicted"
+        );
+        assert_eq!(lane.lock().unwrap().undelivered(), 0);
+        assert!(!lane.lock().unwrap().consumed(1), "a terminal is pollable once");
+
+        for op in 1_000..1_000 + cap {
+            assert!(super::reserve_terminal(&queue, op), "re-admit {op}");
+        }
+        assert!(!super::reserve_terminal(&queue, 9_999));
+        super::unregister_terminal_delivery(&queue);
     }
 
     #[test]
@@ -22872,6 +23767,114 @@ mod forged_edit_tests;
 
 #[cfg(test)]
 mod event_cache_burst_tests;
+
+#[cfg(test)]
+mod product_event_ffi_tests {
+    use super::*;
+    use crate::productevents::{plan, Refusal, RoomFacts};
+
+    const ROOM: &str = "!docs:localhost";
+    const ROOT: &str = "$document:localhost";
+    const SESSION: &str = "$session:localhost";
+    const HEX32: &str = "0123456789abcdef0123456789abcdef";
+    const HEX64: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const TXN: &str = "txn-0123456789abcdef0123456789abcdef";
+
+    fn joined() -> RoomFacts {
+        RoomFacts { joined: true }
+    }
+
+    #[test]
+    fn typed_document_builders_match_the_closed_schema() {
+        let created = product_document_content(HEX32, "Meeting notes", HEX32, "AAAA");
+        assert_eq!(created["format"], "automerge-text-v1");
+        assert_eq!(created["title"], "Meeting notes");
+        assert!(plan("org.lightning.document", ROOM, joined(), &created, None).is_ok());
+
+        let changes = product_document_change_content(
+            ROOT,
+            HEX32,
+            HEX32,
+            &["AAAA".to_owned()],
+        );
+        assert_eq!(changes["m.relates_to"]["event_id"], ROOT);
+        assert!(plan("org.lightning.document.change", ROOM, joined(), &changes, None).is_ok());
+
+        let version = product_document_version_content(
+            ROOT,
+            "Before review",
+            &[HEX64.to_owned()],
+        );
+        assert_eq!(version["heads"][0], HEX64);
+        assert!(plan("org.lightning.document.version", ROOM, joined(), &version, None).is_ok());
+    }
+
+    #[test]
+    fn typed_playback_builders_match_the_closed_schema() {
+        let session =
+            product_playback_session_content("$media:localhost", HEX64, 14_400_000);
+        assert!(plan("org.lightning.playback.session", ROOM, joined(), &session, Some(TXN))
+            .is_ok());
+        for (kind, txn) in [
+            ("control", Some(TXN)),
+            ("sample", Some(TXN)),
+            ("request_sample", Some(TXN)),
+            ("end", Some(TXN)),
+        ] {
+            let content = product_playback_control_content(
+                SESSION, kind, 7, HEX32, HEX64, 42_000, true, 1000, 3, HEX32,
+            )
+            .unwrap_or_else(|err| panic!("{kind}: {err}"));
+            assert!(plan("org.lightning.playback", ROOM, joined(), &content, txn).is_ok());
+        }
+        assert!(product_playback_control_content(
+            SESSION, "rewind", 7, HEX32, HEX64, 0, false, 1000, 0, HEX32,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn typed_builders_still_hit_the_shared_limits() {
+        let long_title = "x".repeat(121);
+        let created = product_document_content(HEX32, &long_title, HEX32, "AAAA");
+        assert_eq!(
+            plan("org.lightning.document", ROOM, joined(), &created, None),
+            Err(Refusal::InvalidContent)
+        );
+
+        let many = vec!["AAAA".to_owned(); 9];
+        let changes = product_document_change_content(ROOT, HEX32, HEX32, &many);
+        assert_eq!(
+            plan("org.lightning.document.change", ROOM, joined(), &changes, None),
+            Err(Refusal::InvalidContent)
+        );
+
+        let bad_head = product_document_version_content(ROOT, "Before review", &["nothex".to_owned()]);
+        assert_eq!(
+            plan("org.lightning.document.version", ROOM, joined(), &bad_head, None),
+            Err(Refusal::InvalidContent)
+        );
+    }
+
+    #[test]
+    fn typed_direct_playback_needs_a_transaction_id() {
+        let session =
+            product_playback_session_content("$media:localhost", HEX64, 14_400_000);
+        assert_eq!(
+            plan("org.lightning.playback.session", ROOM, joined(), &session, None),
+            Err(Refusal::MissingTransactionId)
+        );
+        let control = product_playback_control_content(
+            SESSION, "control", 7, HEX32, HEX64, 42_000, true, 1000, 0, HEX32,
+        )
+        .unwrap();
+        assert_eq!(
+            plan("org.lightning.playback", ROOM, joined(), &control, None),
+            Err(Refusal::MissingTransactionId)
+        );
+        assert!(plan("org.lightning.playback", ROOM, joined(), &control, Some(TXN)).is_ok());
+    }
+}
 
 mod community;
 mod modqueue;
