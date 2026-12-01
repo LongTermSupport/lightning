@@ -129,37 +129,29 @@ fn report_request_config() -> RequestConfig {
     RequestConfig::new().disable_retry()
 }
 
-fn report_failure_category(err: &matrix_sdk::Error) -> &'static str {
-    match err {
-        matrix_sdk::Error::Timeout | matrix_sdk::Error::ConcurrentRequestFailed => {
-            "uncertain"
+fn report_failure_category(http: &matrix_sdk::HttpError) -> &'static str {
+    let http = match http {
+        matrix_sdk::HttpError::Cached(inner) => inner.as_ref(),
+        other => other,
+    };
+    if let Some(api) = http.as_client_api_error() {
+        let status = api.status_code.as_u16();
+        if status == 404 || status == 405 {
+            return "unsupported";
         }
-        matrix_sdk::Error::Http(http) => {
-            let http = match http.as_ref() {
-                matrix_sdk::HttpError::Cached(inner) => inner.as_ref(),
-                other => other,
-            };
-            if let Some(api) = http.as_client_api_error() {
-                let status = api.status_code.as_u16();
-                if status == 404 || status == 405 {
-                    return "unsupported";
-                }
-                if status == 429 {
-                    return "rate_limited";
-                }
-                if status >= 500 {
-                    return "uncertain";
-                }
-                if (400..500).contains(&status) {
-                    return "forbidden";
-                }
-                return "uncertain";
-            }
-            // A gateway/proxy answer, a lost connection or an unreadable body.
-            "uncertain"
+        if status == 429 {
+            return "rate_limited";
         }
-        _ => "uncertain",
+        if status >= 500 {
+            return "uncertain";
+        }
+        if (400..500).contains(&status) {
+            return "forbidden";
+        }
+        return "uncertain";
     }
+    // A gateway/proxy answer, a lost connection or an unreadable body.
+    "uncertain"
 }
 
 fn report_result_payload(
