@@ -535,6 +535,7 @@ void SharedPlaybackController::applySample(const QString &eventId,
     Stamp stamp;
     if (!parseStamp(content, &stamp))
         return;
+    stamp.sender = senderId;
     if (senderId != winner->stamp.sender || !(stamp == winner->stamp))
         return;
 
