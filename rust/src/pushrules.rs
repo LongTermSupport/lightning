@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 
 use crate::push_verdict::fallback_room_ctx;
 use crate::rooms::{classify_room_error, require_client};
-use crate::{enqueue, notification_settings_handle, RustClient};
+use crate::{enqueue, notification_settings_handle, opoutcome, RustClient};
 
 const MAX_KEYWORD_CHARS: usize = 120;
 const MAX_KEYWORDS: usize = 200;
@@ -523,10 +523,10 @@ fn failure_event(op_id: u64, lifecycle: u64, category: &str) -> Value {
 
 pub(crate) fn request_snapshot(bridge: &RustClient, op_id: u64) -> Result<(), String> {
     let client = require_client(bridge)?;
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let result = client.account().push_rules().await;
         if !timelines.lifecycle_current(lifecycle) {
             return;
@@ -535,8 +535,12 @@ pub(crate) fn request_snapshot(bridge: &RustClient, op_id: u64) -> Result<(), St
             Ok(rules) => snapshot_event(op_id, lifecycle, &rules),
             Err(err) => failure_event(op_id, lifecycle, classify_room_error(&err.to_string())),
         };
-        enqueue(&events, event);
-    });
+        crate::enqueue_terminal_routed(&terminal, None, None, event);
+    };
+    if !bridge.spawn_correlated_action(
+        "push_rules_snapshot", opoutcome::Family::SettingsSync, op_id, action) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -665,10 +669,10 @@ pub(crate) fn simulate(
 ) -> Result<(), String> {
     let client = require_client(bridge)?;
     let room_id = RoomId::parse(room_id).map_err(|_| "invalid room id".to_owned())?;
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let outcome = async {
             let room = client.get_room(&room_id).ok_or("room_not_found")?;
             let context = match room.push_condition_room_ctx().await {
@@ -700,8 +704,12 @@ pub(crate) fn simulate(
         if event.get("ok").is_none() {
             event["ok"] = json!(true);
         }
-        enqueue(&events, event);
-    });
+        crate::enqueue_terminal_routed(&terminal, None, None, event);
+    };
+    if !bridge.spawn_correlated_action(
+        "push_rules_simulation", opoutcome::Family::SettingsSync, op_id, action) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 

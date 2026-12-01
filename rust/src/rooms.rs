@@ -6076,7 +6076,7 @@ pub(crate) fn media_fetch_mxc(
     let size_cap = mxc_fetch_cap(width, height);
     let use_cache = crate::mediastore::active(&bridge.store_path).persists();
     let health_identity = crate::mediahealth::identify(&uri);
-    bridge.spawn_media_fetch(op_id, async move {
+    let action = async move {
         let format = if width == 0 || height == 0 {
             MediaFormat::File
         } else {
@@ -6151,7 +6151,11 @@ pub(crate) fn media_fetch_mxc(
                 );
             }
         }
-    });
+    };
+    if !bridge.spawn_correlated_media_fetch(
+        "media_fetch_mxc", opoutcome::Family::Media, op_id, action) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
