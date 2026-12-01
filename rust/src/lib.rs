@@ -19621,7 +19621,9 @@ mod event_lookup_outcome_tests {
                 .await
                 .expect("restore test session");
             client
-        })
+        });
+        *bridge.client.lock().expect("client slot") = Some(client.clone());
+        client
     }
 
     fn attach_mock_joined(
