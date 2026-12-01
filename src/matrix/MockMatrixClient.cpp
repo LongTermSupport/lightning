@@ -72,6 +72,8 @@ void MockMatrixClient::login(const QString &homeserver,
 
 void MockMatrixClient::logout()
 {
+    indexAllJobOp = 0;
+    mockIndexAllPending = false;
     stopSync();
     closeThread();
     // As the Rust backend: the record is gone before loggedOut is delivered.
@@ -119,6 +121,8 @@ bool MockMatrixClient::restoreSession()
 
 bool MockMatrixClient::detachSession()
 {
+    indexAllJobOp = 0;
+    mockIndexAllPending = false;
     stopSync();
     closeThread();
     m_loggedIn = false;
@@ -3520,6 +3524,8 @@ quint64 MockMatrixClient::requestUserClients(const QString &userId)
 
 bool MockMatrixClient::clearSearchIndex()
 {
+    indexAllJobOp = 0;
+    mockIndexAllPending = false;
     indexCleared = true;
     forgottenIndexEvents.clear();
     forgottenIndexRooms.clear();

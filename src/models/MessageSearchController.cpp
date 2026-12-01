@@ -553,7 +553,8 @@ void MessageSearchController::trackIndexAllStart(quint64 op, bool mayResume)
         return;
     m_indexAllStartOp = op;
     m_indexAllStatusOp = 0;
-    if (!indexAllActive() && !indexAllResumable() && !mayResume)
+    if (m_indexAllJobOp == 0 && !indexAllActive()
+        && !indexAllResumable() && !mayResume)
         m_indexAllJobOp = op;
 }
 
@@ -586,11 +587,12 @@ void MessageSearchController::onIndexAllProgress(quint64 opId,
     if (state.isEmpty())
         return;
     // A resume reaches us on the job's identity, not on the control it started.
-    if (opId != 0 && opId == m_indexAllStartOp && m_indexAllJobOp == 0)
+    if (opId != 0 && opId == m_indexAllStartOp) {
         m_indexAllJobOp = opId;
-    if (opId != 0 && opId == m_indexAllJobOp)
         m_indexAllStartOp = 0;
-    if (opId == m_indexAllStatusOp)
+    }
+    if (opId == m_indexAllStatusOp
+        || (opId != 0 && opId == m_indexAllJobOp))
         m_indexAllStatusOp = 0;
     const bool wasActive = indexAllActive();
     if (state != m_indexAllState)
@@ -626,6 +628,9 @@ void MessageSearchController::onIndexAllProgress(quint64 opId,
                        && elapsed > 0)
         ? elapsed / m_indexAllPosition * left : -1;
 
+    // Retire this job before observers can start its successor.
+    if (!indexAllActive() && !indexAllResumable())
+        m_indexAllJobOp = 0;
     if (status.contains(QStringLiteral("messages"))) {
         const qint64 messages =
             status.value(QStringLiteral("messages")).toLongLong();
@@ -645,11 +650,6 @@ void MessageSearchController::onIndexAllProgress(quint64 opId,
     if (wasActive && !indexAllActive() && !m_query.trimmed().isEmpty()
         && effectiveSource() == QLatin1String("local")) {
         dispatch(false);
-    }
-
-    if (!indexAllActive() && !indexAllResumable()) {
-        m_indexAllJobOp = 0;
-        m_indexAllStartOp = 0;
     }
 }
 

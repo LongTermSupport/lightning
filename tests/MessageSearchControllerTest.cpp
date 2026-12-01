@@ -176,7 +176,10 @@ class IndexJobClient final : public MockMatrixClient
     Q_OBJECT
 public:
     quint64 jobOp = 0;
+    quint64 statusOp = 0;
     bool confirmPause = true;
+    bool confirmCancel = true;
+    bool emitStartProgress = true;
 
     quint64 indexAllRooms(bool resumeOnly) override
     {
@@ -185,6 +188,8 @@ public:
             return ++m_controlOp;
         jobOp = ++m_startOp;
         const quint64 op = jobOp;
+        if (!emitStartProgress)
+            return op;
         QTimer::singleShot(0, this, [this, op] {
             Q_EMIT searchIndexAllProgress(
                 op, indexStatus(QStringLiteral("running"), 0, 10));
@@ -218,7 +223,7 @@ public:
         const quint64 control = ++m_controlOp;
         const quint64 job = jobOp;
         jobOp = 0;
-        if (job == 0)
+        if (!confirmCancel || job == 0)
             return control;
         QTimer::singleShot(0, this, [this, job] {
             Q_EMIT searchIndexAllProgress(
@@ -227,7 +232,7 @@ public:
         return control;
     }
 
-    quint64 requestIndexAllStatus() override { return ++m_controlOp; }
+    quint64 requestIndexAllStatus() override { return statusOp = ++m_controlOp; }
 
 private:
     static QVariantMap indexStatus(const QString &state, int position, int total)
@@ -1052,6 +1057,152 @@ private Q_SLOTS:
             opA, progress(QStringLiteral("done"), 0, 0));
         QCOMPARE(model.indexAllState(), QStringLiteral("running"));
         QVERIFY(model.indexAllActive());
+        QCOMPARE(model.indexAllPosition(), 2);
+    }
+
+    void repeatedStartsBeforeProgressKeepTheExistingJob()
+    {
+        IndexJobClient client;
+        QVERIFY(login(client));
+        MessageSearchController model;
+        model.setClient(&client);
+        model.indexAllRooms();
+        const quint64 job = client.jobOp;
+        model.indexAllRooms();
+        QCOMPARE(client.jobOp, job);
+        QTRY_COMPARE(model.indexAllState(), QStringLiteral("running"));
+        Q_EMIT client.searchIndexAllProgress(
+            job, progress(QStringLiteral("running"), 2, 8));
+        QCOMPARE(model.indexAllPosition(), 2);
+    }
+
+    void anOlderStatusSnapshotCannotResurrectACompletedJob()
+    {
+        IndexJobClient client;
+        QVERIFY(login(client));
+        MessageSearchController model;
+        model.setClient(&client);
+        model.indexAllRooms();
+        QTRY_COMPARE(model.indexAllState(), QStringLiteral("running"));
+        model.refreshIndexAllStatus();
+        const quint64 statusOp = client.statusOp;
+        Q_EMIT client.searchIndexAllProgress(
+            client.jobOp, progress(QStringLiteral("done"), 8, 8));
+        QCOMPARE(model.indexAllState(), QStringLiteral("done"));
+        Q_EMIT client.searchIndexAllProgress(
+            statusOp, progress(QStringLiteral("running"), 2, 8));
+        QCOMPARE(model.indexAllState(), QStringLiteral("done"));
+        QCOMPARE(model.indexAllPosition(), 8);
+        QVERIFY(!model.indexAllActive());
+    }
+
+    void aPendingSuccessorSurvivesOlderJobEvents_data()
+    {
+        QTest::addColumn<bool>("terminalFirst");
+        QTest::newRow("terminal-before-successor") << true;
+        QTest::newRow("terminal-after-successor") << false;
+    }
+
+    void aPendingSuccessorSurvivesOlderJobEvents()
+    {
+        QFETCH(bool, terminalFirst);
+        IndexJobClient client;
+        QVERIFY(login(client));
+        MessageSearchController model;
+        model.setClient(&client);
+        model.indexAllRooms();
+        QTRY_COMPARE(model.indexAllState(), QStringLiteral("running"));
+        const quint64 opA = client.jobOp;
+
+        client.confirmCancel = false;
+        client.emitStartProgress = false;
+        model.cancelIndexAll();
+        model.indexAllRooms();
+        const quint64 opB = client.jobOp;
+        QVERIFY(opA != opB);
+        Q_EMIT client.searchIndexAllProgress(
+            opA, progress(QStringLiteral("running"), 4, 10));
+        if (terminalFirst)
+            Q_EMIT client.searchIndexAllProgress(
+                opA, progress(QStringLiteral("cancelled"), 0, 0));
+        Q_EMIT client.searchIndexAllProgress(
+            opB, progress(QStringLiteral("running"), 2, 8));
+        QCOMPARE(model.indexAllState(), QStringLiteral("running"));
+        QCOMPARE(model.indexAllPosition(), 2);
+        QCOMPARE(model.indexAllTotal(), 8);
+        if (!terminalFirst)
+            Q_EMIT client.searchIndexAllProgress(
+                opA, progress(QStringLiteral("cancelled"), 0, 0));
+        Q_EMIT client.searchIndexAllProgress(
+            opA, progress(QStringLiteral("done"), 0, 0));
+        QCOMPARE(model.indexAllState(), QStringLiteral("running"));
+        QCOMPARE(model.indexAllPosition(), 2);
+        Q_EMIT client.searchIndexAllProgress(
+            opB, progress(QStringLiteral("running"), 3, 8));
+        QCOMPARE(model.indexAllPosition(), 3);
+    }
+
+    void aTerminalObserverCanStartTheNextJob()
+    {
+        IndexJobClient client;
+        QVERIFY(login(client));
+        MessageSearchController model;
+        model.setClient(&client);
+        model.indexAllRooms();
+        QTRY_COMPARE(model.indexAllState(), QStringLiteral("running"));
+        const quint64 opA = client.jobOp;
+        connect(&model, &MessageSearchController::indexAllChanged, &model, [&] {
+            if (model.indexAllState() == QLatin1String("cancelled"))
+                model.indexAllRooms();
+        });
+        model.cancelIndexAll();
+        QTRY_VERIFY(client.jobOp != 0 && client.jobOp != opA);
+        QTRY_COMPARE(model.indexAllState(), QStringLiteral("running"));
+        Q_EMIT client.searchIndexAllProgress(
+            client.jobOp, progress(QStringLiteral("running"), 2, 8));
+        QCOMPARE(model.indexAllPosition(), 2);
+    }
+
+    void mockIndexJobIdentityEndsWithItsLifecycle_data()
+    {
+        QTest::addColumn<QString>("action");
+        QTest::newRow("clear") << QStringLiteral("clear");
+        QTest::newRow("logout") << QStringLiteral("logout");
+        QTest::newRow("detach") << QStringLiteral("detach");
+    }
+
+    void mockIndexJobIdentityEndsWithItsLifecycle()
+    {
+        QFETCH(QString, action);
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        MessageSearchController model;
+        model.setClient(&client);
+        model.indexAllRooms();
+        QTRY_COMPARE(model.indexAllState(), QStringLiteral("running"));
+        const quint64 opA = client.indexAllJobOp;
+        if (action == QLatin1String("clear")) {
+            QVERIFY(model.clearIndex());
+        } else {
+            if (action == QLatin1String("logout"))
+                client.logout();
+            else
+                QVERIFY(client.detachSession());
+            QVERIFY(login(client));
+        }
+        model.indexAllRooms();
+        const quint64 opB = client.indexAllJobOp;
+        QVERIFY(opB != 0);
+        QVERIFY(opB != opA);
+        QSignalSpy answers(&client, &MatrixClient::searchIndexAllProgress);
+        QTRY_VERIFY(!answers.isEmpty());
+        Q_EMIT client.searchIndexAllProgress(
+            opB, progress(QStringLiteral("running"), 2, 8));
+        QCOMPARE(model.indexAllState(), QStringLiteral("running"));
+        QCOMPARE(model.indexAllPosition(), 2);
+        Q_EMIT client.searchIndexAllProgress(
+            opA, progress(QStringLiteral("done"), 0, 0));
+        QCOMPARE(model.indexAllState(), QStringLiteral("running"));
         QCOMPARE(model.indexAllPosition(), 2);
     }
 
