@@ -1,8 +1,10 @@
 
 #include "app/AppController.h"
+#include "accounts/StoreOwnershipRegistry.h"
 #include "app/SettingsManager.h"
 #include "matrix/MatrixClient.h"
 #include "matrix/MockMatrixClient.h"
+#include "matrix/RustSdkMatrixClient.h"
 #include "storage/AppDataPaths.h"
 #include "storage/SecretStore.h"
 
@@ -64,6 +66,74 @@ public:
 private:
     QHash<QString, QString> m_values;
     bool m_failClear = false;
+    QString m_lastError;
+};
+
+class TwoBackendSecretStore final : public SecretStore
+{
+    Q_OBJECT
+
+public:
+    explicit TwoBackendSecretStore(QObject *parent = nullptr)
+        : SecretStore(parent) {}
+
+    bool isSecure() const override { return true; }
+    bool isAvailable() const override { return true; }
+    QString backendName() const override { return m_defaultBackend; }
+    QString backendKind() const override { return m_defaultBackend; }
+
+    bool storeSecret(const QString &userId, const QString &key,
+                     const QString &value) override
+    {
+        m_values[m_defaultBackend].insert(userId + QLatin1Char('/') + key,
+                                          value);
+        return true;
+    }
+    QString readSecret(const QString &userId,
+                       const QString &key) const override
+    {
+        return m_values.value(m_defaultBackend)
+            .value(userId + QLatin1Char('/') + key);
+    }
+    bool deleteSecret(const QString &userId, const QString &key) override
+    {
+        m_values[m_defaultBackend].remove(userId + QLatin1Char('/') + key);
+        return true;
+    }
+    bool clearAccountSecrets(const QString &userId) override
+    {
+        QString backend = recordedBackendKind(userId);
+        if (backend.isEmpty())
+            backend = m_defaultBackend;
+        if (m_fail.value(backend)) {
+            m_lastError = QStringLiteral("test keyring %1 failure").arg(backend);
+            return false;
+        }
+        const QString prefix = userId + QLatin1Char('/');
+        for (auto it = m_values[backend].begin(); it != m_values[backend].end();) {
+            if (it.key().startsWith(prefix))
+                it = m_values[backend].erase(it);
+            else
+                ++it;
+        }
+        return true;
+    }
+    QString lastError() const override { return m_lastError; }
+    void setDefaultBackend(const QString &backend) { m_defaultBackend = backend; }
+    void setFailBackend(const QString &backend, bool fail)
+    {
+        m_fail[backend] = fail;
+    }
+    QString tokenIn(const QString &backend, const QString &userId) const
+    {
+        return m_values.value(backend)
+            .value(userId + QLatin1Char('/') + QStringLiteral("accessToken"));
+    }
+
+private:
+    QHash<QString, QHash<QString, QString>> m_values;
+    QString m_defaultBackend = QStringLiteral("backend-a");
+    QHash<QString, bool> m_fail;
     QString m_lastError;
 };
 
@@ -344,6 +414,204 @@ private slots:
         lock->resetForForgottenPasscode(QStringLiteral("SIGN OUT"));
         QTRY_VERIFY_WITH_TIMEOUT(!lock->locked(), 5000);
         QVERIFY(!lock->enabled());
+    }
+
+    void aRefusedRemovalLeavesNoAutomaticReplayJournal()
+    {
+        auto &registry = lightning::accounts::StoreOwnershipRegistry::process();
+        const auto cleanup = qScopeGuard([&registry] {
+            registry.clearForTest();
+            registry.setEnforced(false);
+        });
+        registry.clearForTest();
+        registry.setEnforced(true);
+        FailingSecretStore secrets;
+        const QString server = QStringLiteral("https://example.org");
+        const QString uid = QStringLiteral("@refused:example.org");
+        matrix::app_data::AccountIdentity identity;
+        QVERIFY(matrix::app_data::resolveAccountIdentity(server, uid, &identity));
+        const QString marker = identity.rustStorePath + QStringLiteral("/marker");
+        QVERIFY(QDir().mkpath(identity.rustStorePath));
+        QFile markerFile(marker);
+        QVERIFY(markerFile.open(QIODevice::WriteOnly));
+        markerFile.write("kept");
+        markerFile.close();
+        {
+            AppController controller(AppController::MockBackend);
+            controller.settings()->setSecretStore(&secrets);
+            QVERIFY(controller.settings()->saveSession(
+                server, uid, QStringLiteral("REFUSEDDEV"),
+                QStringLiteral("refused-token"), QString(),
+                QStringLiteral("password")));
+            const quint64 holder = registry.recordOpen(
+                identity.rustStorePath, identity.slug,
+                lightning::accounts::StoreOwnershipRegistry::Role::Host);
+            registry.noteReleasing(holder);
+            QSignalSpy errors(&controller, &AppController::errorReported);
+
+            controller.removeAccount(uid);
+
+            QVERIFY2(controller.settings()->hasSavedAccount(uid),
+                     "a refused removal must keep the record");
+            QVERIFY2(QFileInfo::exists(marker), "the store was deleted on refusal");
+            QVERIFY2(!secrets.readSecret(uid, QStringLiteral("accessToken")).isEmpty(),
+                     "the keyring credential was deleted on refusal");
+            QVERIFY2(controller.settings()->pendingSignOuts().isEmpty(),
+                     "a refused removal left an automatic replay journal");
+            QVERIFY(!errors.isEmpty());
+            controller.settings()->flushPendingWrites();
+            registry.noteClosed(holder, true);
+        }
+
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        {
+            RustSdkMatrixClient recovery(&settings);
+            Q_UNUSED(recovery);
+        }
+        QVERIFY2(settings.hasSavedAccount(uid),
+                 "Rust startup recovery replayed a refused removal");
+        QVERIFY2(QFileInfo::exists(marker), "startup recovery deleted the store");
+        QVERIFY2(!secrets.readSecret(uid, QStringLiteral("accessToken")).isEmpty(),
+                 "startup recovery deleted the keyring credential");
+    }
+
+    void aRecordGoneRetryUsesTheRecordedKeyringBackend()
+    {
+        TwoBackendSecretStore secrets;
+        const QString server = QStringLiteral("https://example.org");
+        const QString uid = QStringLiteral("@routed:example.org");
+        {
+            AppController controller(AppController::MockBackend);
+            controller.settings()->setSecretStore(&secrets);
+            QVERIFY(controller.settings()->saveSession(
+                server, uid, QStringLiteral("ROUTEDDEV"),
+                QStringLiteral("routed-token"), QString(),
+                QStringLiteral("password")));
+            matrix::app_data::AccountIdentity identity;
+            QVERIFY(matrix::app_data::resolveAccountIdentity(server, uid, &identity));
+            QVERIFY(QDir().mkpath(identity.rustStorePath));
+
+            auto *lock = controller.appLock();
+            lock->setScryptLogNForTest(10);
+            QSignalSpy enabled(lock, &AppLockController::operationFinished);
+            lock->setPasscode(QStringLiteral("secret1"));
+            QVERIFY(enabled.count() > 0 || enabled.wait(8000));
+            QTRY_VERIFY(lock->enabled());
+            lock->lockNow();
+
+            secrets.setFailBackend(QStringLiteral("backend-a"), true);
+            lock->resetForForgottenPasscode(QStringLiteral("SIGN OUT"));
+            QTRY_VERIFY_WITH_TIMEOUT(!lock->resetInProgress(), 5000);
+            QVERIFY(lock->locked());
+            QVERIFY(lock->enabled());
+            QVERIFY(!controller.settings()->hasSavedAccount(uid));
+            QVERIFY2(!secrets.tokenIn(QStringLiteral("backend-a"), uid).isEmpty(),
+                     "the recorded backend still has the credential");
+            controller.settings()->flushPendingWrites();
+        }
+
+        secrets.setDefaultBackend(QStringLiteral("backend-b"));
+        AppController restarted(AppController::MockBackend);
+        restarted.settings()->setSecretStore(&secrets);
+        QVERIFY(restarted.appLock()->enabled());
+        QVERIFY(restarted.appLock()->locked());
+
+        restarted.appLock()->resetForForgottenPasscode(QStringLiteral("SIGN OUT"));
+        QTRY_VERIFY_WITH_TIMEOUT(!restarted.appLock()->resetInProgress(), 5000);
+        QVERIFY2(restarted.appLock()->locked(),
+                 "the other backend must not be treated as the recorded route");
+        QVERIFY2(!secrets.tokenIn(QStringLiteral("backend-a"), uid).isEmpty(),
+                 "the recorded backend credential was not deleted");
+
+        secrets.setFailBackend(QStringLiteral("backend-a"), false);
+        restarted.appLock()->resetForForgottenPasscode(QStringLiteral("SIGN OUT"));
+        QTRY_VERIFY_WITH_TIMEOUT(!restarted.appLock()->locked(), 5000);
+        QVERIFY(!restarted.appLock()->enabled());
+        QVERIFY(secrets.tokenIn(QStringLiteral("backend-a"), uid).isEmpty());
+    }
+
+    void anAccountRootResidueKeepsTheVerifierUntilRetryRemovesIt()
+    {
+        AppController controller(AppController::MockBackend);
+        controller.settings()->setSecretStore(nullptr);
+        const QString server = QStringLiteral("https://example.org");
+        const QString uid = QStringLiteral("@residue:example.org");
+        QVERIFY(controller.settings()->saveSession(
+            server, uid, QStringLiteral("RESIDUEDEV"),
+            QStringLiteral("residue-token"), QString(),
+            QStringLiteral("password")));
+        matrix::app_data::AccountIdentity identity;
+        QVERIFY(matrix::app_data::resolveAccountIdentity(server, uid, &identity));
+        QVERIFY(QDir().mkpath(QFileInfo(identity.accountRoot).absolutePath()));
+        {
+            QFile residue(identity.accountRoot);
+            QVERIFY(residue.open(QIODevice::WriteOnly));
+            residue.write("outside the rust store");
+            residue.close();
+        }
+
+        auto *lock = controller.appLock();
+        lock->setScryptLogNForTest(10);
+        QSignalSpy enabled(lock, &AppLockController::operationFinished);
+        lock->setPasscode(QStringLiteral("secret1"));
+        QVERIFY(enabled.count() > 0 || enabled.wait(8000));
+        QTRY_VERIFY(lock->enabled());
+        lock->lockNow();
+
+        lock->resetForForgottenPasscode(QStringLiteral("SIGN OUT"));
+        QTRY_VERIFY_WITH_TIMEOUT(!lock->resetInProgress(), 5000);
+        QVERIFY(lock->locked());
+        QVERIFY(lock->enabled());
+        QVERIFY(!controller.settings()->hasSavedAccount(uid));
+        QVERIFY2(QFileInfo::exists(identity.accountRoot),
+                 "the test needs the account-root residue to survive");
+
+        QFile::remove(identity.accountRoot);
+        lock->resetForForgottenPasscode(QStringLiteral("SIGN OUT"));
+        QTRY_VERIFY_WITH_TIMEOUT(!lock->locked(), 5000);
+        QVERIFY(!lock->enabled());
+        QVERIFY(!QFileInfo::exists(identity.accountRoot));
+    }
+
+    void aConfirmedCleanupPersistedBeforeAcknowledgementFinishesAfterRestart()
+    {
+        const QString server = QStringLiteral("https://example.org");
+        const QString uid = QStringLiteral("@acked:example.org");
+        matrix::app_data::AccountIdentity identity;
+        QVERIFY(matrix::app_data::resolveAccountIdentity(server, uid, &identity));
+        {
+            AppController controller(AppController::MockBackend);
+            controller.settings()->setSecretStore(nullptr);
+            QVERIFY(controller.settings()->saveSession(
+                server, uid, QStringLiteral("ACKEDDEV"),
+                QStringLiteral("acked-token"), QString(),
+                QStringLiteral("password")));
+            auto *lock = controller.appLock();
+            lock->setScryptLogNForTest(10);
+            QSignalSpy enabled(lock, &AppLockController::operationFinished);
+            lock->setPasscode(QStringLiteral("secret1"));
+            QVERIFY(enabled.count() > 0 || enabled.wait(8000));
+            QTRY_VERIFY(lock->enabled());
+            lock->lockNow();
+            QVERIFY(lock->locked());
+
+            // The cleanup finished but the controller has not acknowledged
+            // it: only the durable identity and pending marker remain.
+            QVERIFY(controller.settings()->clearSessionForAccount(uid));
+            controller.settings()->recordAppLockCleanupIdentity(identity);
+            controller.settings()->setAppLockPendingCleanup({ uid });
+            controller.settings()->flushPendingWrites();
+        }
+
+        AppController restarted(AppController::MockBackend);
+        restarted.settings()->setSecretStore(nullptr);
+        QVERIFY(restarted.appLock()->enabled());
+        QVERIFY(restarted.appLock()->locked());
+        restarted.appLock()->resetForForgottenPasscode(
+            QStringLiteral("SIGN OUT"));
+        QTRY_VERIFY_WITH_TIMEOUT(!restarted.appLock()->locked(), 5000);
+        QVERIFY(!restarted.appLock()->enabled());
     }
 };
 

@@ -1075,7 +1075,12 @@ public:
     void recordAppLockCleanupIdentity(
         const matrix::app_data::AccountIdentity &identity);
     void clearAppLockCleanupIdentity(const QString &userId);
+    QString appLockCleanupBackend(const QString &userId) const;
     QList<matrix::app_data::AccountIdentity> appLockCleanupIdentities();
+    // A retry after the account record is gone must still address the
+    // keyring backend that actually holds the secret.
+    void setKeyringBackendForNextClear(const QString &userId,
+                                       const QString &backend);
 
     // A fresh sign-in whose store the SDK is about to create, before the
     // server has accepted the password (R6). Written and flushed before the
@@ -1254,6 +1259,7 @@ private:
     mutable QSet<QString> m_tokenPresent;
     QString keyringBackendForStore(const QString &userId) const;
     std::pair<QString, QString> m_keyringBackendBeingCleared;
+    std::pair<QString, QString> m_keyringBackendOverride;
     enum class LegacyAdoption { Adopted, CopyFailed, NotAdoptable, Unreadable };
     mutable QMutex m_legacyCopyRefusedMutex;
     mutable QSet<QString> m_legacyCopyRefused;

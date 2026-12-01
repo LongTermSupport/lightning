@@ -5612,6 +5612,8 @@ void SettingsManager::recordPendingSignOut(
     m_store->setValue(base + QLatin1String("storeSlug"), identity.effectiveStoreSlug());
     m_store->setValue(base + QLatin1String("storePath"),
                       QDir::cleanPath(QFileInfo(identity.rustStorePath).absoluteFilePath()));
+    m_store->setValue(base + QLatin1String("keyringBackend"),
+                      keyringBackendFor(identity.userId));
     m_store->sync();
 }
 
@@ -5639,6 +5641,8 @@ void SettingsManager::recordAppLockCleanupIdentity(
     m_store->setValue(base + QLatin1String("storeSlug"), identity.effectiveStoreSlug());
     m_store->setValue(base + QLatin1String("storePath"),
                       QDir::cleanPath(QFileInfo(identity.rustStorePath).absoluteFilePath()));
+    m_store->setValue(base + QLatin1String("keyringBackend"),
+                      keyringBackendFor(identity.userId));
     m_store->sync();
 }
 
@@ -5652,6 +5656,23 @@ void SettingsManager::clearAppLockCleanupIdentity(const QString &userId)
         return;
     m_store->remove(group);
     m_store->sync();
+}
+
+QString SettingsManager::appLockCleanupBackend(const QString &userId) const
+{
+    const QString slug = matrix::app_data::safeUserSlug(userId.trimmed());
+    if (slug.isEmpty())
+        return {};
+    const QString group = QLatin1String(kAppLockCleanupGroup) + QLatin1Char('/') + slug;
+    if (m_store->value(group + QLatin1String("/userId")).toString() != userId.trimmed())
+        return {};
+    return m_store->value(group + QLatin1String("/keyringBackend")).toString();
+}
+
+void SettingsManager::setKeyringBackendForNextClear(const QString &userId,
+                                                    const QString &backend)
+{
+    m_keyringBackendOverride = { userId.trimmed(), backend };
 }
 
 QList<matrix::app_data::AccountIdentity> SettingsManager::appLockCleanupIdentities()
@@ -5882,7 +5903,11 @@ bool SettingsManager::clearSessionForAccount(const QString &uid,
 
     const bool activeAccount =
         !activeAccountUserId().isEmpty() && activeAccountUserId() == recordUserId;
-    const QString recordedBackend = keyringBackendFor(recordUserId);
+    QString recordedBackend = keyringBackendFor(recordUserId);
+    if (recordedBackend.isEmpty()
+        && m_keyringBackendOverride.first == recordUserId) {
+        recordedBackend = m_keyringBackendOverride.second;
+    }
 
     if (!slug.isEmpty()) {
         m_store->beginGroup(QLatin1String(kAccountsGroup));
@@ -5936,6 +5961,7 @@ bool SettingsManager::clearSessionForAccount(const QString &uid,
     }
 
     m_store->sync();
+    m_keyringBackendOverride = {};
 
     if (activeAccount)
         Q_EMIT sessionChanged();

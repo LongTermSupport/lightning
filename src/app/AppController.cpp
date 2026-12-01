@@ -3403,16 +3403,29 @@ true, ringSeconds, acceptOffered,
             if (!m_pendingRemovalUserId.isEmpty()
                 && m_pendingRemovalAwaitBackendCleanup) {
                 const QString target = m_pendingRemovalUserId;
+                const matrix::app_data::AccountIdentity identity =
+                    m_pendingRemovalIdentity;
+                const bool resolved = m_pendingRemovalResolved;
                 m_pendingRemovalUserId.clear();
                 m_pendingRemovalIdentity = {};
                 m_pendingRemovalResolved = false;
                 m_pendingRemovalAwaitBackendCleanup = false;
-                if (ok) {
-                    m_settings->clearPendingSignOut(target);
-                    m_settings->clearAppLockCleanupIdentity(target);
+                bool cleanupOk = ok;
+                // The backend owns the Rust store and the credentials; finish
+                // the guarded account-root remainder here, without touching
+                // the secrets a second time.
+                if (cleanupOk && resolved) {
+                    bool refused = false;
+                    cleanupOk = removeAccountLocalStateFiles(identity, &refused)
+                        && !refused;
                 }
                 if (m_appLock) {
-                    m_appLock->accountRemovalFinished(target, ok, !ok);
+                    m_appLock->accountRemovalFinished(target, cleanupOk,
+                                                     !cleanupOk);
+                }
+                if (cleanupOk) {
+                    m_settings->clearPendingSignOut(target);
+                    m_settings->clearAppLockCleanupIdentity(target);
                 }
             }
             if (m_resetResultPending) {
@@ -7315,6 +7328,7 @@ void AppController::onLoggedOut()
             if (refused) {
                 // Nothing was deleted: the record that names the store stays
                 // with it (§6), and a later removal finishes the job.
+                m_settings->clearPendingSignOut(target);
                 removalRefusedUserId = target;
                 if (m_sessionPool) {
                     noteLiveAccountsStep(QStringLiteral("removal:refused"),
@@ -7326,13 +7340,13 @@ void AppController::onLoggedOut()
             } else {
                 const bool credentialsOk = m_accounts->removeAccount(target);
                 cleanupOk = cleanupOk && credentialsOk;
+                if (m_appLock)
+                    m_appLock->accountRemovalFinished(target, cleanupOk,
+                                                     !cleanupOk);
                 if (cleanupOk) {
                     m_settings->clearPendingSignOut(target);
                     m_settings->clearAppLockCleanupIdentity(target);
                 }
-                if (m_appLock)
-                    m_appLock->accountRemovalFinished(target, cleanupOk,
-                                                     !cleanupOk);
             }
         } else {
             qCWarning(lcApp)
@@ -8222,7 +8236,6 @@ void AppController::recordPendingRemovalIdentity(
 {
     if (!m_settings || !identity.isValid())
         return;
-    m_settings->recordPendingSignOut(identity);
     if (m_appLock && (m_appLock->resetInProgress()
                       || m_appLock->hasPendingCleanup(identity.userId))) {
         m_settings->recordAppLockCleanupIdentity(identity);
@@ -8262,15 +8275,23 @@ bool AppController::retryPendingRemovalCleanup(const QString &userId)
     bool refused = false;
     const bool filesOk = removeAccountLocalState(identity, &refused)
         && !refused;
+    const QString backend = m_settings->appLockCleanupBackend(userId);
+    if (!backend.isEmpty())
+        m_settings->setKeyringBackendForNextClear(userId, backend);
     const bool credentialsOk = m_accounts->removeAccount(userId);
     if (filesOk && credentialsOk) {
         m_settings->clearPendingSignOut(userId);
-        m_settings->clearAppLockCleanupIdentity(userId);
         if (m_removalRetryIdentity.userId == userId) {
             m_removalRetryIdentity = {};
             m_removalLeftovers.clear();
             clearLocalSessionFailure();
         }
+        // Keep the lock-owned identity until the controller has recorded the
+        // outcome; a crash before that acknowledgement can still confirm it.
+        QMetaObject::invokeMethod(this, [this, userId] {
+            if (!m_appLock || !m_appLock->hasPendingCleanup(userId))
+                m_settings->clearAppLockCleanupIdentity(userId);
+        }, Qt::QueuedConnection);
         return true;
     }
     m_removalRetryIdentity = identity;
@@ -8343,8 +8364,12 @@ void AppController::removeAccount(const QString &userId)
         m_pendingRemovalResolved = resolveRemovalIdentity(target, &identity);
         m_pendingRemovalIdentity = identity;
         m_pendingRemovalUserId = target;
+#ifdef ENABLE_RUST_SDK_BACKEND
         m_pendingRemovalAwaitBackendCleanup =
             qobject_cast<RustSdkMatrixClient *>(m_client.get()) != nullptr;
+#else
+        m_pendingRemovalAwaitBackendCleanup = false;
+#endif
         if (m_pendingRemovalResolved)
             recordPendingRemovalIdentity(identity);
         else
@@ -8374,7 +8399,12 @@ void AppController::removeAccount(const QString &userId)
         bool refused = false;
         filesRemoved = removeAccountLocalState(identity, &refused);
         cleanupOk = filesRemoved && !refused;
+        if (filesRemoved && !refused)
+            m_settings->recordPendingSignOut(identity);
         if (refused) {
+            // A refused store is not an authorised interrupted sign-out:
+            // drop the replay journal, keep the record and the lock identity.
+            m_settings->clearPendingSignOut(target);
             if (m_sessionPool) {
                 noteLiveAccountsStep(QStringLiteral("removal:refused"), target);
                 reopenLiveAccountActivity(target);
@@ -8392,12 +8422,12 @@ void AppController::removeAccount(const QString &userId)
     }
     const bool credentialsOk = m_accounts->removeAccount(target);
     cleanupOk = cleanupOk && credentialsOk;
+    if (m_appLock)
+        m_appLock->accountRemovalFinished(target, cleanupOk, !cleanupOk);
     if (cleanupOk) {
         m_settings->clearPendingSignOut(target);
         m_settings->clearAppLockCleanupIdentity(target);
     }
-    if (m_appLock)
-        m_appLock->accountRemovalFinished(target, cleanupOk, !cleanupOk);
     if (isActive) {
         m_lastSessionUserId.clear();
         m_sessionAccountRoot.clear();
@@ -9147,6 +9177,7 @@ void AppController::finishLiveBackgroundRemoval(
                   << "server_sign_out=" << signOutName
                   << "slug=" << matrix::app_data::safeUserSlug(userId);
     if (!storeFree) {
+        m_settings->clearPendingSignOut(userId);
         noteLiveAccountsStep(QStringLiteral("removal:4-still-held"), userId);
         reopenLiveAccountActivity(userId);
         Q_EMIT errorReported(
@@ -9166,6 +9197,7 @@ void AppController::finishLiveBackgroundRemoval(
         cleanupOk = removeAccountLocalStateFiles(identity, &refused)
             && !refused;
         if (refused) {
+            m_settings->clearPendingSignOut(userId);
             noteLiveAccountsStep(QStringLiteral("removal:5-refused"), userId);
             reopenLiveAccountActivity(userId);
             Q_EMIT errorReported(
@@ -9176,16 +9208,17 @@ void AppController::finishLiveBackgroundRemoval(
             return;
         }
         noteLiveAccountsStep(QStringLiteral("removal:5-delete"), userId);
+        m_settings->recordPendingSignOut(identity);
     }
     noteLiveAccountsStep(QStringLiteral("removal:6-record"), userId);
     const bool credentialsOk = m_accounts->removeAccount(userId);
     cleanupOk = cleanupOk && credentialsOk;
+    if (m_appLock)
+        m_appLock->accountRemovalFinished(userId, cleanupOk, !cleanupOk);
     if (cleanupOk) {
         m_settings->clearPendingSignOut(userId);
         m_settings->clearAppLockCleanupIdentity(userId);
     }
-    if (m_appLock)
-        m_appLock->accountRemovalFinished(userId, cleanupOk, !cleanupOk);
     if (signOut == SignOut::Failed || signOut == SignOut::TimedOut) {
         Q_EMIT errorReported(
             tr("The account was removed from this device, but signing it out "

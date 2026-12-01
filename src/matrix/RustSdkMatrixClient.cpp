@@ -5873,8 +5873,13 @@ void RustSdkMatrixClient::finishSignOut(const QString &serverResult,
     if (identity.isValid()) {
         const auto claim = storeOwnershipRegistry().claimForDeletion(identity.rustStorePath);
         claimGranted = claim == lightning::accounts::StoreOwnershipRegistry::ClaimVerdict::Granted;
-        if (!claimGranted)
+        if (!claimGranted) {
             reportStoreClaimRefused(int(claim), identity.slug, "sign_out");
+            // A refused store deletes nothing and keeps the record; do not
+            // leave a journal that a later start would replay as authorised.
+            if (m_settings)
+                m_settings->clearPendingSignOut(identity.userId);
+        }
     }
     bool matchedRecord = false;
     const bool sessionOk = claimGranted && identity.isValid()
