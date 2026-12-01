@@ -979,6 +979,8 @@ set(APP_SOURCES
     src/media/MediaPlaybackController.cpp
     src/media/SharedPlaybackController.h
     src/media/SharedPlaybackController.cpp
+    src/media/SharedPlaybackPlayer.h
+    src/media/SharedPlaybackPlayer.cpp
     src/media/VideoPosterExtractor.h
     src/media/VideoPosterExtractor.cpp
     src/media/VoiceRecorder.h
@@ -6400,6 +6402,19 @@ if(BUILD_TESTING)
     target_include_directories(shared-playback-test PRIVATE src)
     target_link_libraries(shared-playback-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME shared-playback COMMAND shared-playback-test)
+
+    # The app-owned shared player: a paused join loads only a validated local
+    # source, balances its fetch and pin, survives row unloads, and stops on
+    # leave, account switch or source invalidation.
+    qt_add_executable(shared-playback-player-test
+        tests/SharedPlaybackPlayerTest.cpp
+    )
+    lightning_configure_qml_test(shared-playback-player-test)
+    target_link_libraries(shared-playback-player-test
+        PRIVATE Qt6::Multimedia Qt6::Test)
+    add_test(NAME shared-playback-player COMMAND shared-playback-player-test)
+    set_tests_properties(shared-playback-player PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # The app-owned voice/audio player: a clip survives a room switch with its
     # position, a second clip stops the first, sign-out and account switch

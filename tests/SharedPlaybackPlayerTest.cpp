@@ -1,0 +1,406 @@
+// The application-owned shared-playback player: it outlives timeline rows,
+// loads only a validated local playable source, holds exactly one fetch and
+// one pin, claims the existing audible owner and stops on leave, account
+// switch, source invalidation or a late result from a retired load.
+
+#include "media/MediaPlaybackController.h"
+#include "media/SharedPlaybackController.h"
+#include "media/SharedPlaybackPlayer.h"
+
+#include <QDataStream>
+#include <QFile>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QUrl>
+#include <QtTest>
+
+namespace {
+const QString ROOM = QStringLiteral("!playback:example.org");
+const QString SESSION = QStringLiteral("$session:example.org");
+const QString SOURCE = QStringLiteral("$media:example.org");
+const QString REV = QStringLiteral(
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+const QString ALICE = QStringLiteral("@alice:example.org");
+const QString BOB = QStringLiteral("@bob:example.org");
+const QString MID_ID = QStringLiteral("11111111111111111111111111111111");
+const QString MEDIA_KEY = QStringLiteral("mk-shared");
+constexpr quint64 MAX_MS = 14'400'000;
+constexpr quint64 VIEW = 7;
+
+QVariantMap relation()
+{
+    QVariantMap value;
+    value.insert(QStringLiteral("rel_type"), QStringLiteral("m.reference"));
+    value.insert(QStringLiteral("event_id"), SESSION);
+    return value;
+}
+
+QVariantMap control(quint64 clock, qint64 position, bool playing)
+{
+    QVariantMap content;
+    content.insert(QStringLiteral("v"), 1);
+    content.insert(QStringLiteral("kind"), QStringLiteral("control"));
+    content.insert(QStringLiteral("clock"), clock);
+    content.insert(QStringLiteral("control_id"), MID_ID);
+    content.insert(QStringLiteral("source_revision"), REV);
+    content.insert(QStringLiteral("position_ms"), position);
+    content.insert(QStringLiteral("playing"), playing);
+    content.insert(QStringLiteral("rate_milli"), 1000);
+    content.insert(QStringLiteral("m.relates_to"), relation());
+    return content;
+}
+
+QVariantMap sample(quint64 clock, quint64 seq, qint64 position, bool playing,
+                   const QVariantList &replies)
+{
+    QVariantMap content;
+    content.insert(QStringLiteral("v"), 1);
+    content.insert(QStringLiteral("kind"), QStringLiteral("sample"));
+    content.insert(QStringLiteral("clock"), clock);
+    content.insert(QStringLiteral("control_id"), MID_ID);
+    content.insert(QStringLiteral("source_revision"), REV);
+    content.insert(QStringLiteral("position_ms"), position);
+    content.insert(QStringLiteral("sample_seq"), seq);
+    content.insert(QStringLiteral("playing"), playing);
+    content.insert(QStringLiteral("m.relates_to"), relation());
+    if (!replies.isEmpty())
+        content.insert(QStringLiteral("replies"), replies);
+    return content;
+}
+
+QVariantList reply(const QString &nonce)
+{
+    QVariantMap entry;
+    entry.insert(QStringLiteral("request_id"), nonce);
+    entry.insert(QStringLiteral("requester_user_id"), ALICE);
+    return { entry };
+}
+
+bool writeSilentWav(const QString &path)
+{
+    const quint32 rate = 8000;
+    const quint32 dataBytes = rate * 2;
+    QByteArray out;
+    QDataStream stream(&out, QIODevice::WriteOnly);
+    stream.setByteOrder(QDataStream::LittleEndian);
+    stream.writeRawData("RIFF", 4);
+    stream << quint32(36 + dataBytes);
+    stream.writeRawData("WAVE", 4);
+    stream.writeRawData("fmt ", 4);
+    stream << quint32(16) << quint16(1) << quint16(1) << rate << (rate * 2)
+           << quint16(2) << quint16(16);
+    stream.writeRawData("data", 4);
+    stream << dataBytes;
+    out.append(QByteArray(int(dataBytes), '\0'));
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(out) == out.size();
+}
+
+struct Harness {
+    explicit Harness()
+    {
+        controller.setMonotonicClockForTest([this] { return now; });
+        controller.setAccount(ALICE, 1);
+        player.setAudibility(&audibility);
+        player.setSharedPlayback(&controller);
+        player.setPlayableOpsForTest(
+            { [this](const QString &) { return resolved; },
+              [this](const QString &) { ++pins; },
+              [this](const QString &) { ++unpins; },
+              [this](const QString &) { ++cancels; } });
+    }
+
+    quint64 join()
+    {
+        joinGeneration = controller.join(ROOM, SESSION, SOURCE, REV, MAX_MS);
+        controller.setViewGeneration(VIEW);
+        return joinGeneration;
+    }
+
+    quint64 joinAndLoad(const QString &key = MEDIA_KEY)
+    {
+        join();
+        return player.load(joinGeneration, key);
+    }
+
+    void deliver(const QString &eventId, const QString &sender,
+                 const QVariantMap &content)
+    {
+        controller.handlePlaybackEvent(ROOM, SESSION, eventId, sender, content,
+                                       false, false, VIEW);
+    }
+
+    void followPlayback()
+    {
+        deliver(QStringLiteral("$control:example.org"), BOB,
+                control(5, 1'000, true));
+        QVERIFY(controller.armFollow());
+        const QString nonce = controller.pendingNonce();
+        QVERIFY(!nonce.isEmpty());
+        deliver(QStringLiteral("$sample:example.org"), BOB,
+                sample(5, 1, 1'000, true, reply(nonce)));
+    }
+
+    SharedPlaybackController controller;
+    MediaPlaybackController audibility;
+    qint64 now = 1'000;
+    QString resolved;
+    int pins = 0;
+    int unpins = 0;
+    int cancels = 0;
+    quint64 joinGeneration = 0;
+    SharedPlaybackPlayer player;
+};
+} // namespace
+
+class SharedPlaybackPlayerTest : public QObject
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        QVERIFY(m_dir.isValid());
+        m_wav = m_dir.filePath(QStringLiteral("shared.wav"));
+        QVERIFY(writeSilentWav(m_wav));
+    }
+
+    void joinLoadsAPausedSourceWithoutStarting()
+    {
+        Harness h;
+        h.resolved = m_wav;
+        h.joinAndLoad();
+        QCOMPARE(h.controller.state(),
+                 SharedPlaybackController::State::JoinedPaused);
+        QVERIFY(h.player.loaded());
+        QCOMPARE(h.player.playerStartsForTest(), 0);
+        QCOMPARE(h.player.pinCountForTest(), 1);
+        QCOMPARE(h.player.unpinCountForTest(), 0);
+        QCOMPARE(h.player.fetchCancelCountForTest(), 0);
+        QCOMPARE(h.pins, 1);
+        QCOMPARE(h.unpins, 0);
+        QCOMPARE(h.cancels, 0);
+    }
+
+    void loadingTheSameSourceAgainDoesNotAddAPin()
+    {
+        Harness h;
+        h.resolved = m_wav;
+        const quint64 first = h.joinAndLoad();
+        const quint64 second = h.player.load(h.joinGeneration, MEDIA_KEY);
+        QCOMPARE(first, second);
+        QCOMPARE(h.player.pinCountForTest(), 1);
+        QCOMPARE(h.player.unpinCountForTest(), 0);
+    }
+
+    void fetchedSourcePinsOnceAndStaysPaused()
+    {
+        Harness h;
+        h.resolved.clear();
+        const quint64 generation = h.joinAndLoad();
+        QCOMPARE(h.player.fetchState(), QStringLiteral("fetching"));
+        QCOMPARE(h.player.pinCountForTest(), 0);
+
+        h.resolved = m_wav;
+        h.player.handlePlayableReady(MEDIA_KEY, generation);
+        QVERIFY(h.player.loaded());
+        QCOMPARE(h.player.pinCountForTest(), 1);
+        QCOMPARE(h.player.playerStartsForTest(), 0);
+        QCOMPARE(h.controller.state(),
+                 SharedPlaybackController::State::JoinedPaused);
+    }
+
+    void fetchFailureReportsSourceFailureWithoutPinning()
+    {
+        Harness h;
+        h.resolved.clear();
+        const quint64 generation = h.joinAndLoad();
+        h.player.handleFetchFailed(MEDIA_KEY, generation,
+                                   QStringLiteral("unsupported"));
+        QCOMPARE(h.controller.state(), SharedPlaybackController::State::Error);
+        QCOMPARE(h.player.pinCountForTest(), 0);
+        QCOMPARE(h.player.fetchCancelCountForTest(), 0);
+        QVERIFY(!h.player.loaded());
+        QVERIFY(h.player.mediaKey().isEmpty());
+        QCOMPARE(h.player.fetchState(), QStringLiteral("failed"));
+    }
+
+    void replacingALoadedSourceUnpinsItOnce()
+    {
+        Harness h;
+        h.resolved = m_wav;
+        h.joinAndLoad();
+        QCOMPARE(h.player.pinCountForTest(), 1);
+
+        h.player.load(h.joinGeneration, QStringLiteral("mk-other"));
+        QCOMPARE(h.player.unpinCountForTest(), 1);
+        QCOMPARE(h.player.pinCountForTest(), 2);
+        QCOMPARE(h.player.fetchCancelCountForTest(), 0);
+    }
+
+    void replacingAPendingFetchCancelsItOnceAndIgnoresItsLateResult()
+    {
+        Harness h;
+        h.resolved.clear();
+        h.joinAndLoad();
+        const quint64 oldGeneration = h.player.loadGenerationForTest();
+
+        h.player.load(h.joinGeneration, QStringLiteral("mk-other"));
+        QCOMPARE(h.player.fetchCancelCountForTest(), 1);
+        QCOMPARE(h.player.pinCountForTest(), 0);
+
+        h.resolved = m_wav;
+        h.player.handlePlayableReady(MEDIA_KEY, oldGeneration);
+        QCOMPARE(h.player.pinCountForTest(), 0);
+        QCOMPARE(h.player.playerStartsForTest(), 0);
+        QVERIFY(!h.player.loaded());
+    }
+
+    void repeatedUnloadReleasesEachHandleOnce()
+    {
+        Harness h;
+        h.resolved = m_wav;
+        h.joinAndLoad();
+        h.player.unload();
+        QCOMPARE(h.player.unpinCountForTest(), 1);
+        QCOMPARE(h.player.fetchCancelCountForTest(), 0);
+        h.player.unload();
+        QCOMPARE(h.player.unpinCountForTest(), 1);
+        QCOMPARE(h.player.fetchCancelCountForTest(), 0);
+    }
+
+    void remoteSourcesAreNeverHandedToThePlayer()
+    {
+        Harness h;
+        h.resolved = QStringLiteral("https://example.org/media.wav");
+        h.joinAndLoad();
+        QVERIFY(h.player.player() == nullptr);
+        QVERIFY(!h.player.loaded());
+        QCOMPARE(h.player.pinCountForTest(), 0);
+        QCOMPARE(h.player.playerStartsForTest(), 0);
+        QCOMPARE(h.controller.state(), SharedPlaybackController::State::Error);
+    }
+
+    void lateResultAfterLeaveStartsNothingAndLeaksNoPin()
+    {
+        Harness h;
+        h.resolved.clear();
+        h.joinAndLoad();
+        const quint64 generation = h.player.loadGenerationForTest();
+
+        h.controller.leave();
+        QCOMPARE(h.player.fetchCancelCountForTest(), 1);
+
+        h.resolved = m_wav;
+        h.player.handlePlayableReady(MEDIA_KEY, generation);
+        QCOMPARE(h.player.playerStartsForTest(), 0);
+        QCOMPARE(h.player.pinCountForTest(), 0);
+        QVERIFY(!h.player.loaded());
+        QCOMPARE(h.controller.state(), SharedPlaybackController::State::Idle);
+    }
+
+    void lateResultAfterAccountSwitchStartsNothingAndLeaksNoPin()
+    {
+        Harness h;
+        h.resolved.clear();
+        h.joinAndLoad();
+        const quint64 generation = h.player.loadGenerationForTest();
+
+        h.controller.setAccount(BOB, 2);
+        QCOMPARE(h.player.fetchCancelCountForTest(), 1);
+
+        h.resolved = m_wav;
+        h.player.handlePlayableReady(MEDIA_KEY, generation);
+        QCOMPARE(h.player.playerStartsForTest(), 0);
+        QCOMPARE(h.player.pinCountForTest(), 0);
+        QVERIFY(!h.player.loaded());
+    }
+
+    void lateResultAfterRedactionStartsNothingAndLeaksNoPin()
+    {
+        Harness h;
+        h.resolved.clear();
+        h.joinAndLoad();
+        const quint64 generation = h.player.loadGenerationForTest();
+
+        h.player.handleSourceInvalidated(QStringLiteral("redacted"));
+        QCOMPARE(h.controller.state(), SharedPlaybackController::State::Error);
+        QCOMPARE(h.player.fetchCancelCountForTest(), 1);
+
+        h.resolved = m_wav;
+        h.player.handlePlayableReady(MEDIA_KEY, generation);
+        QCOMPARE(h.player.playerStartsForTest(), 0);
+        QCOMPARE(h.player.pinCountForTest(), 0);
+        QVERIFY(!h.player.loaded());
+    }
+
+    void sourceInvalidationWhilePlayingStopsAndUnpinsOnce()
+    {
+        Harness h;
+        h.resolved = m_wav;
+        h.joinAndLoad();
+        h.followPlayback();
+        QCOMPARE(h.player.playerStartsForTest(), 1);
+        QCOMPARE(h.player.pinCountForTest(), 1);
+
+        h.player.handleSourceInvalidated(QStringLiteral("redacted"));
+        QCOMPARE(h.player.unpinCountForTest(), 1);
+        QVERIFY(!h.player.loaded());
+        QCOMPARE(h.controller.state(), SharedPlaybackController::State::Error);
+        QCOMPARE(h.player.playerStartsForTest(), 1);
+    }
+
+    void unloadReleasesAudibleOwnershipOnce()
+    {
+        Harness h;
+        h.resolved = m_wav;
+        h.joinAndLoad();
+        h.followPlayback();
+        QCOMPARE(h.audibility.audibleOwner(), h.player.ownerKey());
+        h.player.unload();
+        QVERIFY(h.audibility.audibleOwner().isEmpty());
+        h.player.unload();
+        QVERIFY(h.audibility.audibleOwner().isEmpty());
+    }
+
+    void followingClaimsTheExistingAudibleOwner()
+    {
+        Harness h;
+        h.resolved = m_wav;
+        h.joinAndLoad();
+        h.followPlayback();
+        QCOMPARE(h.player.playerStartsForTest(), 1);
+        QCOMPARE(h.audibility.audibleOwner(), h.player.ownerKey());
+        QCOMPARE(h.controller.state(),
+                 SharedPlaybackController::State::Following);
+    }
+
+    void ordinaryMediaTakeoverPausesSharedPlaybackLocally()
+    {
+        Harness h;
+        h.resolved = m_wav;
+        h.joinAndLoad();
+        h.followPlayback();
+        QCOMPARE(h.player.playerStartsForTest(), 1);
+        QCOMPARE(h.audibility.audibleOwner(), h.player.ownerKey());
+
+        h.audibility.acquire(QStringLiteral("voice\u001f$clip"));
+        QCOMPARE(h.audibility.audibleOwner(),
+                 QStringLiteral("voice\u001f$clip"));
+        QCOMPARE(h.controller.state(),
+                 SharedPlaybackController::State::PausedLocally);
+        QVERIFY(h.controller.followArmed());
+        QCOMPARE(h.player.playerStartsForTest(), 1);
+        QVERIFY(h.player.loaded());
+        QCOMPARE(h.player.pinCountForTest(), 1);
+        QCOMPARE(h.player.unpinCountForTest(), 0);
+        QCOMPARE(h.controller.sessionId(), SESSION);
+    }
+
+private:
+    QTemporaryDir m_dir;
+    QString m_wav;
+};
+
+QTEST_MAIN(SharedPlaybackPlayerTest)
+#include "SharedPlaybackPlayerTest.moc"
