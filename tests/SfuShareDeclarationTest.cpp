@@ -1077,6 +1077,58 @@ private slots:
         QVERIFY2(failure.isEmpty(), qPrintable(failure));
     }
 
+    void aRetryAfterATimedOutCameraSwitchWaitsForTheReleasedSource()
+    {
+        if (!SfuMediaEngine::firstMissingElement(
+                 {QByteArrayLiteral("vp8enc"), QByteArrayLiteral("rtpvp8pay"),
+                  QByteArrayLiteral("rtpvp8depay"),
+                  QByteArrayLiteral("vp8dec")})
+                 .isEmpty())
+            QSKIP("no VP8 encode/decode chain");
+
+        SfuMediaEngine sender;
+        sender.setTestSourceMode(true);
+        sender.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=white"));
+        const auto stop = qScopeGuard([&] { sender.stop(); });
+        sender.start();
+
+        DeclaringClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        call.setMediaEngine(&sender);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        call.setCameraSwitchWindowForTest(1500);
+        call.setCameraOn(true);
+        QTRY_COMPARE_WITH_TIMEOUT(client.cameras.size(), 1, 10000);
+        const QString first = client.cameras.first();
+        QTRY_VERIFY_WITH_TIMEOUT(sender.cameraCaptureRegistered(first), 15000);
+
+        sender.holdCameraCaptureReleaseForTest(true);
+        sender.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=black"));
+        sender.setPreferredDevices(
+            {QString(), QStringLiteral("Camera B"), false}, {}, {});
+        QVERIFY2(call.cameraSwitchPendingForTest(),
+                 "the lane did not wait for the old camera's release");
+        QTRY_VERIFY_WITH_TIMEOUT(!call.cameraOn(), 6000);
+        QVERIFY(!call.cameraSwitchPendingForTest());
+        QCOMPARE(client.cameras.size(), 1);
+
+        call.setCameraOn(true);
+        QVERIFY(call.cameraOn());
+        QTest::qWait(400);
+        QCOMPARE(client.cameras.size(), 1);
+
+        sender.holdCameraCaptureReleaseForTest(false);
+        sender.releaseHeldCameraCaptureForTest();
+        QTRY_COMPARE_WITH_TIMEOUT(client.cameras.size(), 2, 10000);
+        QCOMPARE(client.cameras.first(), first);
+        QVERIFY(client.cameras.last() != first);
+        QTest::qWait(300);
+        QCOMPARE(client.cameras.size(), 2);
+    }
+
     void aCameraLinkFailureKeepsTheCallAndTheMicrophone()
     {
         if (!SfuMediaEngine::firstMissingElement(
