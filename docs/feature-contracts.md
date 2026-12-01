@@ -4182,7 +4182,8 @@ live, and the server answers presence. Research and design: vault note
   timeline only (`MessageSelectionContext`): K older, J newer, U / D half a
   page, R reply; Ctrl+Shift+Space selects the latest (through the timeline's
   jump-to-latest bookkeeping) and Ctrl+Shift+W resumes the selection.
-  Ctrl+L focuses the composer and hides the selection. Bare keys can shadow no
+  Ctrl+L focuses the composer and ends the selection (same-visit Resume is
+  still available). Bare keys can shadow no
   global or composer binding; Tab, F6, Return, arrows, Backspace, Escape and
   Space are refused for these actions. Full text and rationale:
   `docs/message-keyboard-navigation.md`.
@@ -4200,28 +4201,35 @@ live, and the server answers presence. Research and design: vault note
   (default, unchanged behaviour: the saved anchor, or the live edge when the
   reader left following it), 1 Latest messages, 2 Selected message when
   available. `PaginationController::restoreConversation(room, mode)`; mode 2
-  lands on the saved selection only when it was on screen when the reader left
-  the room (`PaginationController::setSelectionOnScreen`, recorded by the
-  timeline from its cached viewport state at the leave), through the same
-  bounded Restore walk, centred unless the selection IS the saved anchor (then
-  the anchor's offset); a selection the reader had scrolled away from, and an
-  unreachable one, falls back to the previous position, never silently to
-  latest. An explicit target (link, notification, search hit, reply jump)
+  lands on the saved selection only while it is active and was on screen when
+  the reader left the room (`PaginationController::setSelectionOnScreen`
+  discards an offscreen selection), through the same bounded Restore walk,
+  centred unless the selection IS the saved anchor (then the anchor's offset).
+  An ended or unreachable selection falls back to the previous position,
+  including latest when the saved position is following latest. An explicit target (link, notification, search hit, reply jump)
   still wins: those are Reply navigations and the passive restore is dropped
   once the reader or a newer jump owns the view.
-- The keyboard selection a reader leaves in a room is kept per room
-  (`saveSelection`/`savedSelection`) apart from the viewport anchor. Returning
-  restores it as the resume point (Ctrl+Shift+W continues from it) without
-  scrolling or taking focus. **Show the message selection outline when
-  returning** (`ui/showSelectionOnReturn`, default off) also outlines it while
-  focus stays where it was. Both records are memory-only navigation state
-  (event ids). Both they and the scroll anchors are keyed by (account user
-  id, room id), bounded at 64 entries overall: two accounts sharing a room
-  never see each other's place, and A -> B -> A finds A's places again. They
-  survive the local detach of a switch and are forgotten for one account on
-  its real sign-out or removal (`PaginationController::forgetAccount`). A
-  selected event that leaves the model is dropped, not
-  replaced by another event.
+- An active keyboard selection is kept per room (`saveSelection` /
+  `savedSelection`) apart from the viewport anchor. Focusing the composer
+  explicitly (shortcut, click or focus traversal), sending, Escape, jumping
+  to latest or scrolling the selection out of view ends the selection, clears
+  its saved id and removes its outline. Scrolling back to the live edge also
+  ends it. Ctrl+L, Escape and ordinary timeline clicks may keep a separate
+  same-visit Resume target; that target is never saved for room return. An
+  active selection remains outlined even if focus moves to another control.
+  Returning restores the active selection without taking focus; automatic
+  composer focus on entry is not an explicit selection-ending action.
+  **Show the message selection outline when returning**
+  (`ui/showSelectionOnReturn`, default off) controls whether the returned
+  selection is immediately outlined or only available through Resume.
+  Selections are memory-only event ids. They and the scroll anchors are keyed
+  by (account user id, room id), bounded at 64 entries overall: two accounts
+  sharing a room never see each other's place, and A -> B -> A finds A's
+  places again. They survive the local detach of a switch and are forgotten
+  for one account on its real sign-out or removal
+  (`PaginationController::forgetAccount`). A removed selected event is dropped,
+  not replaced by another event; passive idle trimming may retain a pending
+  selection until its row loads again.
 - Not done: "do not move when the selection is already inside the restored
   viewport" (mode 2 centres the selection); thread-panel selections are not
   remembered. Live: NOT TESTED at the time of writing.
