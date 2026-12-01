@@ -19,6 +19,15 @@ on:
   push:
     branches: [lts]
   workflow_dispatch:
+    inputs:
+      restart_history:
+        description: >-
+          Publish without mirroring the published repository, so history starts afresh. Only for a
+          new signing key: the published repository is signed by the old one, which the mirror
+          cannot verify. Clients must remove and re-add the remote to trust the new key.
+        required: false
+        default: false
+        type: boolean
   workflow_call:
     inputs:
       ref:
@@ -136,9 +145,15 @@ jobs:
 
       - name: Mirror the published repository, so the new build continues its history
         if: steps.mode.outputs.publish == 'true'
+        env:
+          RESTART_HISTORY: ${{ github.event_name == 'workflow_dispatch' && inputs.restart_history && 'true' || 'false' }}
         run: |
           set -euo pipefail
           ostree --repo=repo init --mode=archive-z2
+          if [[ "${RESTART_HISTORY}" == "true" ]]; then
+            echo "::warning::restart_history: the published repository is not mirrored; history starts afresh under key ${GPG_KEY_ID}"
+            exit 0
+          fi
           status="$(curl -sS -o /dev/null -w '%{http_code}' "${PAGES_URL}/repo/summary")"
           case "${status}" in
             200)
