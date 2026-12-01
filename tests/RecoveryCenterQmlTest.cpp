@@ -238,9 +238,9 @@ public:
         if (text == QLatin1String("Unavailable"))
             return QStringLiteral("Not available in this build");
         if (text == QLatin1String("How to test recovery"))
-            return QStringLiteral("Test recovery on another device");
+            return QStringLiteral("Test recovery on another device ").repeated(12);
         if (text == QLatin1String("Hide how to test recovery"))
-            return QStringLiteral("Hide recovery test instructions");
+            return QStringLiteral("Hide recovery test instructions ").repeated(12);
         return text;
     }
 };
@@ -1964,18 +1964,20 @@ private slots:
         auto *guideLabel = guide->findChild<QQuickItem *>(
             QStringLiteral("buttonLabel"));
         QVERIFY(guideLabel);
-        QVERIFY(textFits(guideLabel));
+        QTRY_VERIFY(guideLabel->property("truncated").toBool());
+        QCOMPARE(accessibleName(guide), guide->property("text").toString());
         QVERIFY(sceneRect(guide).adjusted(-1, -1, 1, 1)
                     .contains(sceneRect(guideLabel)));
 
         harness.click(QStringLiteral("recoveryReadinessGuide"));
         QCoreApplication::processEvents();
         QCOMPARE(guide->property("text").toString(),
-                 QStringLiteral("Hide recovery test instructions"));
+                 QStringLiteral("Hide recovery test instructions ").repeated(12));
         guideLabel = guide->findChild<QQuickItem *>(
             QStringLiteral("buttonLabel"));
         QVERIFY(guideLabel);
-        QVERIFY(textFits(guideLabel));
+        QTRY_VERIFY(guideLabel->property("truncated").toBool());
+        QCOMPARE(accessibleName(guide), guide->property("text").toString());
         QVERIFY(sceneRect(guide).adjusted(-1, -1, 1, 1)
                     .contains(sceneRect(guideLabel)));
         QTRY_VERIFY_WITH_TIMEOUT(
