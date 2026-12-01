@@ -553,12 +553,13 @@ pub(crate) fn write_rule(
 ) -> Result<(), String> {
     let client = require_client(bridge)?;
     let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let slot = Arc::clone(&bridge.notification_settings);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let report = |ok: bool, category: &str| {
-            enqueue(&events, json!({
+            crate::enqueue_terminal_routed(&terminal, None, None, json!({
                 "type": "push_rules_write",
                 "op_id": op_id,
                 "lifecycle": lifecycle,
@@ -579,11 +580,15 @@ pub(crate) fn write_rule(
         let steps = match plan(&rules, &kind, &key, &value) {
             Ok(steps) => steps,
             Err(PlanError::Invalid) => {
-                report(false, "invalid");
+                if timelines.lifecycle_current(lifecycle) {
+                    report(false, "invalid");
+                }
                 return;
             }
             Err(PlanError::Unsupported) => {
-                report(false, "unsupported");
+                if timelines.lifecycle_current(lifecycle) {
+                    report(false, "unsupported");
+                }
                 return;
             }
         };
@@ -602,13 +607,21 @@ pub(crate) fn write_rule(
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        report(true, "");
+        // Snapshot is a follow-up refresh, not a second terminal for this operation.
         let event = match client.account().push_rules().await {
             Ok(rules) => snapshot_event(op_id, lifecycle, &rules),
             Err(err) => failure_event(op_id, lifecycle, classify_room_error(&err.to_string())),
         };
+        if !timelines.lifecycle_current(lifecycle) {
+            return;
+        }
+        report(true, "");
         enqueue(&events, event);
-    });
+    };
+    if !bridge.spawn_correlated_action(
+        "push_rules_write", opoutcome::Family::SettingsSync, op_id, action) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 

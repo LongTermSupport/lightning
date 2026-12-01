@@ -11381,8 +11381,11 @@ pub unsafe extern "C" fn mx_rust_media_cache_clear(
             cachelayout::kept_files_dir(&bridge.store_path)
         };
         let events = Arc::clone(&bridge.events);
+        let terminal = Arc::clone(&bridge.command_events);
+        let timelines = Arc::clone(&bridge.timelines);
         let store_path = bridge.store_path.clone();
-        bridge.spawn_room_action(async move {
+        let lifecycle = timelines.lifecycle();
+        let action = async move {
             let store_before = {
                 let path = store_path.clone();
                 tokio::task::spawn_blocking(move || aboutinfo::media_store_disk_bytes(&path))
@@ -11390,20 +11393,27 @@ pub unsafe extern "C" fn mx_rust_media_cache_clear(
                     .unwrap_or(0)
             };
             let outcome = rooms::clear_kept_media(&client, kept_dir).await;
+            if !timelines.lifecycle_current(lifecycle) {
+                return;
+            }
             let (ok, files, bytes) = match outcome {
                 Some((files, bytes)) => (true, files, bytes),
                 None => (false, 0, 0),
             };
-            enqueue(&events, json!({
+            crate::enqueue_terminal_routed(&terminal, None, None, json!({
                 "type": "media_cache_cleared", "op_id": op_id,
-                "ok": ok, "files": files, "bytes": bytes,
+                "lifecycle": lifecycle, "ok": ok, "files": files, "bytes": bytes,
             }));
             if ok {
                 let result =
                     aboutinfo::compact_media_store(&client, &store_path, store_before).await;
                 aboutinfo::report_compaction(&events, op_id, "media_store", result);
             }
-        });
+        };
+        if !bridge.spawn_correlated_action(
+            "media_cache_clear", opoutcome::Family::Media, op_id, action) {
+            return Err("the operation queue is busy".to_owned());
+        }
         Ok(String::new())
     })
 }
@@ -21021,6 +21031,402 @@ mod privacy_settings_outcome_tests {
         assert!(!ran.load(Ordering::SeqCst), "the aborted fetch kept running");
         unsafe {
             assert!(drain(handle, true).is_empty(), "a cancelled fetch queued a terminal");
+            finish(handle, dir);
+        }
+    }
+}
+
+#[cfg(test)]
+mod group3_outcome_tests {
+    use std::ffi::{c_void, CStr, CString};
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use matrix_sdk::ruma::push::RuleKind;
+    use matrix_sdk::ruma::room_id;
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use serde_json::Value;
+
+    use super::opoutcome;
+
+    unsafe fn take(ptr: *mut std::ffi::c_char) -> String {
+        if ptr.is_null() {
+            return String::new();
+        }
+        let text = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
+        unsafe { super::mx_rust_free_cstring(ptr) };
+        text
+    }
+
+    fn bridge(prefix: &str) -> (*mut c_void, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "lightning-{prefix}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("store dir");
+        let store = CString::new(dir.to_string_lossy().as_ref()).expect("store path");
+        let handle = unsafe { super::mx_rust_create(store.as_ptr()) };
+        assert!(!handle.is_null(), "bridge handle");
+        (handle, dir)
+    }
+
+    unsafe fn finish(handle: *mut c_void, dir: PathBuf) {
+        let _ = unsafe { take(super::mx_rust_shutdown_tasks(handle)) };
+        unsafe { super::mx_rust_destroy(handle) };
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn state(handle: *mut c_void) -> &'static super::RustClient {
+        unsafe { &*(handle as *const super::RustClient) }
+    }
+
+    fn delivery_reserved(bridge: &super::RustClient) -> usize {
+        if let super::LaneLookup::Lane(lane) =
+            super::terminal_delivery(&bridge.command_events)
+        {
+            lane.lock().map(|lane| lane.reserved()).unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
+    fn delivery_undelivered(bridge: &super::RustClient) -> usize {
+        if let super::LaneLookup::Lane(lane) =
+            super::terminal_delivery(&bridge.command_events)
+        {
+            lane.lock().map(|lane| lane.undelivered()).unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
+    unsafe fn drain(handle: *mut c_void, command: bool) -> Vec<Value> {
+        let mut out = Vec::new();
+        loop {
+            let raw = if command {
+                unsafe { take(super::mx_rust_poll_command_event(handle)) }
+            } else {
+                unsafe { take(super::mx_rust_poll_event(handle)) }
+            };
+            if raw.is_empty() {
+                return out;
+            }
+            out.push(serde_json::from_str(&raw).expect("queued JSON"));
+        }
+    }
+
+    /// Returns whether the match came from the reserved terminal lane.
+    unsafe fn wait_any(
+        handle: *mut c_void,
+        what: &str,
+        mut pred: impl FnMut(&Value) -> bool,
+    ) -> (bool, Value) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(found) = unsafe { drain(handle, true) }
+                .into_iter()
+                .find(|value| pred(value))
+            {
+                return (true, found);
+            }
+            if let Some(found) = unsafe { drain(handle, false) }
+                .into_iter()
+                .find(|value| pred(value))
+            {
+                return (false, found);
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn wait_settled(bridge: &super::RustClient, op_id: u64, lifecycle: u64) {
+        let key = opoutcome::OperationKey::new(bridge.bridge_id, lifecycle, op_id);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if bridge.completions.state(&key).is_none()
+                && bridge.completions.reserved() == 0
+                && delivery_reserved(bridge) == 0
+                && delivery_undelivered(bridge) == 0
+            {
+                return;
+            }
+            assert!(Instant::now() < deadline, "operation {op_id} did not settle");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn attach_mock(bridge: &super::RustClient) -> MatrixMockServer {
+        let server = bridge.runtime.block_on(MatrixMockServer::new());
+        let client = bridge.runtime.block_on(server.client_builder().build());
+        *bridge.client.lock().expect("client slot") = Some(client);
+        server
+    }
+
+    fn attach_mock_joined(
+        bridge: &super::RustClient,
+        room: &matrix_sdk::ruma::RoomId,
+    ) -> MatrixMockServer {
+        let (server, client) = bridge.runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            let _ = server.sync_joined_room(&client, room).await;
+            (server, client)
+        });
+        *bridge.client.lock().expect("client slot") = Some(client);
+        server
+    }
+
+    fn request_count(
+        bridge: &super::RustClient,
+        server: &MatrixMockServer,
+        method: &str,
+        path: &str,
+    ) -> usize {
+        bridge
+            .runtime
+            .block_on(server.server().received_requests())
+            .unwrap_or_default()
+            .iter()
+            .filter(|request| {
+                request.method.as_str() == method && request.url.path().contains(path)
+            })
+            .count()
+    }
+
+    #[test]
+    fn group3_wrappers_refuse_without_a_session_and_queue_nothing() {
+        let (handle, dir) = bridge("ffi-group3-no-session");
+        let kind = CString::new("master_mute").unwrap();
+        let key = CString::new("").unwrap();
+        let value = CString::new("on").unwrap();
+        let room = CString::new("!room:localhost").unwrap();
+        let event = CString::new("$event:localhost").unwrap();
+        let reason = CString::new("spam").unwrap();
+        unsafe {
+            for (label, err) in [
+                ("push rule", take(super::mx_rust_push_rules_write(
+                    handle, kind.as_ptr(), key.as_ptr(), value.as_ptr(), 13001))),
+                ("report", take(super::mx_rust_report_message(
+                    handle, room.as_ptr(), event.as_ptr(),
+                    reason.as_ptr(), 13002))),
+                ("event cache", take(super::mx_rust_event_cache_clear(
+                    handle, 13003))),
+                ("media cache", take(super::mx_rust_media_cache_clear(
+                    handle, 13004))),
+            ] {
+                assert!(err.contains("no active Matrix session"), "{label}: {err}");
+            }
+            let bridge = state(handle);
+            assert_eq!(bridge.completions.reserved(), 0);
+            assert_eq!(delivery_reserved(bridge), 0);
+            assert!(drain(handle, true).is_empty(), "a refusal queued a terminal");
+            assert!(drain(handle, false).is_empty(), "a refusal queued an event");
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn group3_wrappers_refuse_before_mutating_when_terminal_capacity_is_full() {
+        let (handle, dir) = bridge("ffi-group3-busy");
+        let bridge = state(handle);
+        let _server = attach_mock_joined(bridge, room_id!("!busy:localhost"));
+        for op_id in 30_000..30_512 {
+            assert!(
+                super::reserve_terminal(&bridge.command_events, op_id),
+                "the terminal lane refused a reservation below its capacity",
+            );
+        }
+        let kind = CString::new("master_mute").unwrap();
+        let key = CString::new("").unwrap();
+        let value = CString::new("on").unwrap();
+        let room = CString::new("!busy:localhost").unwrap();
+        let event = CString::new("$event:localhost").unwrap();
+        let reason = CString::new("spam").unwrap();
+        unsafe {
+            for (label, err) in [
+                ("push rule", take(super::mx_rust_push_rules_write(
+                    handle, kind.as_ptr(), key.as_ptr(), value.as_ptr(), 30_600))),
+                ("report", take(super::mx_rust_report_message(
+                    handle, room.as_ptr(), event.as_ptr(),
+                    reason.as_ptr(), 30_601))),
+                ("event cache", take(super::mx_rust_event_cache_clear(
+                    handle, 30_602))),
+                ("media cache", take(super::mx_rust_media_cache_clear(
+                    handle, 30_603))),
+            ] {
+                assert_eq!(
+                    err, "error: the operation queue is busy",
+                    "{label} started with no terminal capacity",
+                );
+            }
+            assert_eq!(bridge.completions.reserved(), 0);
+            assert_eq!(delivery_reserved(bridge), 512);
+            assert!(drain(handle, true).is_empty(), "a refusal queued a terminal");
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn a_push_rule_write_succeeds_once_and_still_refreshes_the_snapshot() {
+        let (handle, dir) = bridge("ffi-group3-push-write");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let server = attach_mock(bridge);
+        bridge.runtime.block_on(
+            server.mock_enable_push_rule(RuleKind::Override, ".m.rule.master")
+                .ok()
+                .mount());
+        let kind = CString::new("master_mute").unwrap();
+        let key = CString::new("").unwrap();
+        let value = CString::new("on").unwrap();
+        unsafe {
+            let err = take(super::mx_rust_push_rules_write(
+                handle, kind.as_ptr(), key.as_ptr(), value.as_ptr(), 13101));
+            assert!(err.is_empty(), "push-rule write refused: {err}");
+            let (command, found) = wait_any(handle, "push-rule write", |value| {
+                value["type"] == "push_rules_write" && value["op_id"] == 13101
+            });
+            assert!(command, "the typed result did not use the reserved terminal lane");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert_eq!(found["kind"], "master_mute");
+            assert_eq!(found["ok"], true);
+            let refresh = drain(handle, false)
+                .into_iter()
+                .find(|value| {
+                    value["type"] == "push_rules_snapshot" && value["op_id"] == 13101
+                })
+                .expect("a successful write must still refresh the snapshot");
+            assert_eq!(refresh["lifecycle"].as_u64(), Some(lifecycle));
+            assert_eq!(refresh["ok"], true);
+            assert!(drain(handle, true).iter().all(|value| value["type"] != "op_outcome"));
+            wait_settled(bridge, 13101, lifecycle);
+            assert_eq!(
+                request_count(
+                    bridge, &server, "PUT",
+                    "/pushrules/global/override/.m.rule.master/enabled"),
+                1,
+                "one accepted write is exactly one backend mutation",
+            );
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn a_push_rule_write_plan_failure_is_one_reserved_typed_terminal() {
+        let (handle, dir) = bridge("ffi-group3-push-failure");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let server = attach_mock(bridge);
+        let kind = CString::new("master_mute").unwrap();
+        let key = CString::new("").unwrap();
+        let value = CString::new("bogus").unwrap();
+        unsafe {
+            let err = take(super::mx_rust_push_rules_write(
+                handle, kind.as_ptr(), key.as_ptr(), value.as_ptr(), 13201));
+            assert!(err.is_empty(), "push-rule write refused: {err}");
+            let (command, found) = wait_any(handle, "push-rule failure", |value| {
+                value["type"] == "push_rules_write" && value["op_id"] == 13201
+            });
+            assert!(command, "the typed failure did not use the reserved terminal lane");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert_eq!(found["ok"], false);
+            assert_eq!(found["category"], "invalid");
+            assert!(drain(handle, true).iter().all(|value| value["type"] != "op_outcome"));
+            wait_settled(bridge, 13201, lifecycle);
+            assert_eq!(
+                request_count(bridge, &server, "PUT", "/pushrules/global/"), 0,
+                "a rejected plan must not mutate backend rules",
+            );
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn a_report_message_failure_is_one_reserved_typed_terminal() {
+        let (handle, dir) = bridge("ffi-group3-report-failure");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let server = attach_mock_joined(bridge, room_id!("!report:localhost"));
+        let room = CString::new("!report:localhost").unwrap();
+        let event = CString::new("$event:localhost").unwrap();
+        let reason = CString::new("spam").unwrap();
+        unsafe {
+            let err = take(super::mx_rust_report_message(
+                handle, room.as_ptr(), event.as_ptr(), reason.as_ptr(), 13301));
+            assert!(err.is_empty(), "report refused: {err}");
+            let (command, found) = wait_any(handle, "report result", |value| {
+                value["type"] == "report_message_result" && value["op_id"] == 13301
+            });
+            assert!(command, "the typed failure did not use the reserved terminal lane");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert_eq!(found["room_id"], "!report:localhost");
+            assert_eq!(found["event_id"], "$event:localhost");
+            assert_eq!(found["ok"], false);
+            assert!(!found["category"].as_str().unwrap_or_default().is_empty());
+            assert!(drain(handle, true).iter().all(|value| value["type"] != "op_outcome"));
+            wait_settled(bridge, 13301, lifecycle);
+            assert_eq!(
+                request_count(bridge, &server, "POST", "/report/"), 1,
+                "one accepted report is exactly one backend request",
+            );
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn clearing_the_event_and_media_caches_reports_once_on_the_reserved_lane() {
+        let (handle, dir) = bridge("ffi-group3-cache-clear");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let _server = attach_mock(bridge);
+        unsafe {
+            let err = take(super::mx_rust_event_cache_clear(handle, 13401));
+            assert!(err.is_empty(), "event-cache clear refused: {err}");
+            let (command, found) = wait_any(handle, "event-cache result", |value| {
+                value["type"] == "event_cache_cleared" && value["op_id"] == 13401
+            });
+            assert!(command, "the typed result did not use the reserved terminal lane");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert_eq!(found["ok"], true);
+
+            let err = take(super::mx_rust_media_cache_clear(handle, 13402));
+            assert!(err.is_empty(), "media-cache clear refused: {err}");
+            let (command, found) = wait_any(handle, "media-cache result", |value| {
+                value["type"] == "media_cache_cleared" && value["op_id"] == 13402
+            });
+            assert!(command, "the typed result did not use the reserved terminal lane");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert_eq!(found["ok"], true);
+            assert!(drain(handle, true).iter().all(|value| value["type"] != "op_outcome"));
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn a_late_group3_result_is_dropped_and_releases_its_slot() {
+        let (handle, dir) = bridge("ffi-group3-stale");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let terminal = Arc::clone(&bridge.command_events);
+        let timelines = Arc::clone(&bridge.timelines);
+        assert!(bridge.spawn_correlated_action(
+            "event_cache_clear", opoutcome::Family::Rooms, 13501,
+            async move {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                if !timelines.lifecycle_current(lifecycle) {
+                    return;
+                }
+                super::enqueue_terminal_routed(&terminal, None, None, serde_json::json!({
+                    "type": "event_cache_cleared", "op_id": 13501,
+                    "lifecycle": lifecycle, "ok": true,
+                }));
+            }));
+        bridge.timelines.advance_lifecycle();
+        wait_settled(bridge, 13501, lifecycle);
+        unsafe {
+            assert!(drain(handle, true).is_empty(), "a stale result was delivered");
+            assert!(drain(handle, false).is_empty(), "a stale result was delivered");
             finish(handle, dir);
         }
     }
