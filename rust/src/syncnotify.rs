@@ -131,6 +131,11 @@ impl PendingUtds {
         Some(backlog)
     }
 
+    fn contains(&self, room_id: &RoomId, event_id: &EventId) -> bool {
+        let key = (room_id.to_owned(), event_id.to_owned());
+        self.entries.contains_key(&key)
+    }
+
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
@@ -156,6 +161,19 @@ impl SyncNotify {
 
     pub(crate) fn take_utd(&self, room_id: &RoomId, event_id: &EventId) -> Option<bool> {
         self.pending_utds.lock().ok()?.take(room_id, event_id)
+    }
+
+    /// Publish the placeholder only while the producer still holds the UTD.
+    /// Taking or evicting the entry uses the same lock, so a terminal that
+    /// overtook the sync handler's await cannot be followed by a late
+    /// placeholder that recreates gate/Qt pending state.
+    pub(crate) fn publish_utd<F: FnOnce()>(&self, room_id: &RoomId, event_id: &EventId, publish: F) {
+        let Ok(pending) = self.pending_utds.lock() else {
+            return;
+        };
+        if pending.contains(room_id, event_id) {
+            publish();
+        }
     }
 
     pub(crate) fn reset(&self) {
@@ -318,6 +336,20 @@ mod tests {
             notify.take_utd(room_id!("!other:example.org"), event_id!("$d:example.org")),
             None
         );
+    }
+
+    #[test]
+    fn a_placeholder_is_published_only_while_its_utd_is_pending() {
+        let notify = SyncNotify::default();
+        let room = room_id!("!r:example.org");
+        let id = event_id!("$a:example.org");
+        let _ = notify.remember_utd(room, id, false);
+        let mut calls = 0;
+        notify.publish_utd(room, id, || calls += 1);
+        assert_eq!(calls, 1, "a pending entry publishes");
+        assert_eq!(notify.take_utd(room, id), Some(false));
+        notify.publish_utd(room, id, || calls += 1);
+        assert_eq!(calls, 1, "a taken entry publishes nothing");
     }
 
     #[test]

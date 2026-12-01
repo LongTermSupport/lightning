@@ -12450,14 +12450,18 @@ fn install_event_handlers(
                     verdicts.verdict(&room, &push_actions, &raw).await,
                     &mut event,
                 );
-                enqueue(
-                    &events,
-                    json!({
-                        "type": "timeline_event",
-                        "room_id": room.room_id().to_string(),
-                        "event": event,
-                    }),
-                );
+                let room_id = room.room_id().to_owned();
+                let publish_room_id = room_id.clone();
+                notify.publish_utd(&room_id, &ev.event_id, move || {
+                    enqueue(
+                        &events,
+                        json!({
+                            "type": "timeline_event",
+                            "room_id": publish_room_id,
+                            "event": event,
+                        }),
+                    );
+                });
             }
         },
     );

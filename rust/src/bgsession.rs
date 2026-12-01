@@ -385,6 +385,11 @@ impl BgState {
         self.work_skipped.load(Ordering::Relaxed)
     }
 
+    #[cfg(test)]
+    pub(crate) fn tracked_len(&self) -> usize {
+        self.tracked.lock().map(|ids| ids.len()).unwrap_or(0)
+    }
+
     pub(crate) fn session_state_version(&self) -> u64 {
         self.session_state_version.load(Ordering::SeqCst)
     }
@@ -984,6 +989,8 @@ pub(crate) fn refuses_command(queue: &EventQueueRef) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::syncnotify::{SyncNotify, MAX_PENDING_UTDS};
+    use matrix_sdk::ruma::{event_id, room_id, EventId};
 
     fn profile(floor_ms: u64) -> Profile {
         crate::labs::parse_profile(
@@ -1182,6 +1189,92 @@ mod tests {
                           "redacts": "$edit"}))
             .expect("a tracked pending edit's redaction must cross the gate");
         assert_eq!(redaction["redacts"], "$edit");
+    }
+
+    #[test]
+    fn a_rejected_decryption_that_overtook_the_placeholder_leaves_no_pending_utd() {
+        let (st, _events, _commands) = state(0);
+        let notify = SyncNotify::default();
+        let room = room_id!("!a:hs");
+        let id = event_id!("$late");
+        let _ = notify.remember_utd(room, id, false);
+
+        assert_eq!(notify.take_utd(room, id), Some(false));
+        assert!(
+            st.admit(json!({"type": "event_decrypted", "room_id": "!a:hs",
+                            "event": {"event_id": "$late", "sender": "@s:hs",
+                                      "timestamp_ms": 900, "push_notify": false}}))
+                .is_none(),
+            "the decrypted verdict rejects the event"
+        );
+
+        let mut published = false;
+        notify.publish_utd(room, id, || {
+            published = true;
+            let _ = st.admit(timeline(
+                "!a:hs", "$late", 900,
+                json!({"push_notify": true, "undecryptable": true}),
+            ));
+        });
+        assert!(!published, "a taken producer entry must not publish a late placeholder");
+        assert_eq!(st.tracked_len(), 0, "no orphan gate pending entry");
+    }
+
+    #[test]
+    fn an_expired_utd_cannot_publish_its_placeholder() {
+        let (st, _events, _commands) = state(0);
+        let notify = SyncNotify::default();
+        let room = room_id!("!a:hs");
+        let id = event_id!("$old");
+        let _ = notify.remember_utd(room, id, false);
+        let mut evicted = None;
+        for i in 0..MAX_PENDING_UTDS {
+            let newer = EventId::parse(format!("$new{i}:hs")).unwrap();
+            if let Some((evicted_room, evicted_id)) = notify.remember_utd(room, &newer, false) {
+                evicted = Some((evicted_room, evicted_id));
+            }
+        }
+        let (evicted_room, evicted_id) = evicted.expect("the paused entry is evicted");
+        assert_eq!(evicted_id.as_str(), "$old");
+        assert!(st
+            .admit(json!({"type": "event_utd_expired",
+                          "room_id": evicted_room.to_string(),
+                          "event_id": evicted_id.to_string(),
+                          "reason": "evicted"}))
+            .is_some());
+
+        let mut published = false;
+        notify.publish_utd(room, id, || published = true);
+        assert!(!published, "an expired producer entry must not publish a late placeholder");
+        assert_eq!(st.tracked_len(), 0, "no orphan gate pending entry");
+    }
+
+    #[test]
+    fn a_late_placeholder_cannot_replace_a_valid_decryption() {
+        let (st, _events, _commands) = state(0);
+        let notify = SyncNotify::default();
+        let room = room_id!("!a:hs");
+        let id = event_id!("$late");
+        let _ = notify.remember_utd(room, id, false);
+        assert_eq!(notify.take_utd(room, id), Some(false));
+        let decrypted = st
+            .admit(json!({"type": "event_decrypted", "room_id": "!a:hs",
+                          "event": {"event_id": "$late", "sender": "@s:hs",
+                                    "timestamp_ms": 900, "body": "decrypted body",
+                                    "push_notify": true}}))
+            .expect("a valid decryption is forwarded");
+        assert_eq!(decrypted["event"]["body"], "decrypted body");
+
+        let mut published = false;
+        notify.publish_utd(room, id, || {
+            published = true;
+            let _ = st.admit(timeline(
+                "!a:hs", "$late", 900,
+                json!({"push_notify": true, "undecryptable": true}),
+            ));
+        });
+        assert!(!published, "the late placeholder must not be published");
+        assert_eq!(st.tracked_len(), 0, "no orphan gate pending entry");
     }
 
     #[test]
