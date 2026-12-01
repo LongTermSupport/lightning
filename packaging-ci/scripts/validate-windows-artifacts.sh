@@ -654,7 +654,6 @@ gst_probe=/usr/local/share/lightning-windows/gst-element-probe.exe
 GST_PROBE_HOME="$(mktemp -d "${TMPDIR:-/tmp}/lightning-gst-probe.XXXXXX")"
 cleanup_gst_probe() {
     rm -f -- "$EXTRACTED/gst-element-probe.exe"
-    rm -rf -- "$EXTRACTED/sound-fixtures"
     # Only this prefix: smoke-windows-wine.sh creates its own later.
     [[ "${GST_PROBE_HOME:-}" == */lightning-gst-probe.* ]] && {
         WINEPREFIX="$GST_PROBE_HOME/prefix" wineserver -k >/dev/null 2>&1 || true
@@ -678,23 +677,12 @@ if ! ( cd "$EXTRACTED" && "${gst_probe_env[@]}" \
     cat "$REPORTS/gst-element-probe.txt" >&2
     die "the bundled GStreamer did not provide every element the call engine requires (reports/gst-element-probe.txt)"
 fi
-# A factory can register while its decoder cannot actually decode (a missing
-# dependent DLL, for example). Run every advertised fixture through the same
-# decodebin chain the custom-sound importer uses and require non-empty PCM.
-SOURCE_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-mkdir -p "$EXTRACTED/sound-fixtures"
-fixture_names=()
-for fixture in tone.wav tone.mp3 tone.flac tone.ogg tone.opus tone.m4a \
-                 tone.aac tone.aiff; do
-    cp "$SOURCE_ROOT/tests/data/sounds/$fixture" "$EXTRACTED/sound-fixtures/$fixture"
-    fixture_names+=("sound-fixtures/$fixture")
-done
-if ! ( cd "$EXTRACTED" && "${gst_probe_env[@]}" \
-        xvfb-run -a wine ./gst-element-probe.exe --decode "${fixture_names[@]}" ) \
-        >"$REPORTS/gst-decode-probe.txt" 2>&1; then
-    cat "$REPORTS/gst-decode-probe.txt" >&2
-    die "the bundled GStreamer cannot decode every advertised sound format (reports/gst-decode-probe.txt)"
-fi
+sound_formats_status=0
+( cd "$EXTRACTED" && timeout 300s "${gst_probe_env[@]}" \
+    xvfb-run -a wine ./Lightning.exe --sound-formats-status 2>&1 | tr -d '\r' ) \
+    >"$REPORTS/sound-formats-status.txt" || sound_formats_status=$?
+assert_sound_formats 'Windows (Wine)' "$REPORTS/sound-formats-status.txt" \
+    "$sound_formats_status"
 cleanup_gst_probe
 trap cleanup_portable_root EXIT
 printf 'bundled GStreamer registered all %d required elements under Wine\n' \

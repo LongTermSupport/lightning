@@ -98,6 +98,8 @@ struct AcquiredInput {
 
 AcquiredInput acquireInput(const QString &path)
 {
+    if (!QFileInfo(path).isFile())
+        return {};
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return {};
