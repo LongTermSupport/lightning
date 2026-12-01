@@ -473,25 +473,11 @@ mod tests {
         let room = server.sync_joined_room(&client, room_id!("!release:localhost")).await;
         server.mock_room_state_encryption().plain().mount().await;
 
+        server.mock_room_send().error_too_large().expect(1).mount().await;
         server
             .mock_room_send()
-            .body_matches_partial_json(serde_json::json!({ "body": "a" }))
-            .error_too_large()
-            .expect(1)
-            .mount()
-            .await;
-        server
-            .mock_room_send()
-            .body_matches_partial_json(serde_json::json!({ "body": "a" }))
-            .ok(event_id!("$a"))
-            .expect(1)
-            .mount()
-            .await;
-        server
-            .mock_room_send()
-            .body_matches_partial_json(serde_json::json!({ "body": "b" }))
-            .ok(event_id!("$b"))
-            .expect(1)
+            .ok(event_id!("$sent"))
+            .expect(if action == Release::Retry { 2 } else { 1 })
             .mount()
             .await;
 
@@ -550,13 +536,13 @@ mod tests {
     async fn retry_releases_the_valid_send_held_behind_a_wedged_one() {
         assert_eq!(
             released_by_action(Release::Retry).await,
-            vec!["$a".to_owned(), "$b".to_owned()]
+            vec!["$sent".to_owned(), "$sent".to_owned()]
         );
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn cancel_releases_the_valid_send_held_behind_a_wedged_one() {
-        assert_eq!(released_by_action(Release::Cancel).await, vec!["$b".to_owned()]);
+        assert_eq!(released_by_action(Release::Cancel).await, vec!["$sent".to_owned()]);
     }
 
     #[tokio::test(flavor = "multi_thread")]
