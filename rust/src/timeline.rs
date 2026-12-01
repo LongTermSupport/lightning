@@ -5216,7 +5216,7 @@ async fn poll_start_state(
             tokio::time::sleep(hold).await;
         }
     }
-    if start.event_id().map(|id| id.as_str()) != Some(poll_id) {
+    if !start.event_id().is_some_and(|id| id.as_str() == poll_id) {
         return PollCloseState::Unknown;
     }
     let Some(kind) = start.raw().get_field::<String>("type").ok().flatten()
