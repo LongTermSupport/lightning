@@ -47,7 +47,6 @@ CallCaptionController::CallCaptionController(QObject *parent)
 {
     m_timer.setInterval(kDrainIntervalMs);
     connect(&m_timer, &QTimer::timeout, this, &CallCaptionController::drain);
-    m_timer.start();
 }
 
 QString CallCaptionController::stateText() const
@@ -66,6 +65,8 @@ QString CallCaptionController::stateText() const
         return tr("Captions are behind and some audio was skipped.");
     if (m_state == QStringLiteral("failed"))
         return tr("Captions stopped after an error.");
+    if (m_state == QStringLiteral("unsupported_language"))
+        return tr("The installed speech model doesn't support this language.");
     if (m_state == QStringLiteral("stopped"))
         return tr("Captions are off.");
     return tr("Captions are off.");
@@ -234,6 +235,7 @@ void CallCaptionController::startStream()
     ++m_requestSerial;
     m_mixer.clear();
     m_streamStarted = true;
+    m_timer.start();
     setState(QStringLiteral("loading"));
     m_recognizer->start(streamId(), m_language);
 }
@@ -261,6 +263,7 @@ void CallCaptionController::stopStream()
 {
     const bool wasStarted = m_streamStarted;
     m_streamStarted = false;
+    m_timer.stop();
     if (wasStarted && m_recognizer)
         m_recognizer->stop();
     ++m_requestSerial;
@@ -351,11 +354,14 @@ void CallCaptionController::onFailed(const CaptionStreamId &id,
     if (id != streamId() || !m_streamStarted || m_mixer.tainted())
         return;
     m_streamStarted = false;
+    m_timer.stop();
     if (m_recognizer)
         m_recognizer->stop();
-    qCInfo(lcCallCaptions) << "recognition failed"
-                           << boundedFailureCategory(category);
-    setState(QStringLiteral("failed"));
+    const QString bounded = boundedFailureCategory(category);
+    qCInfo(lcCallCaptions) << "recognition failed" << bounded;
+    setState(bounded == QStringLiteral("unsupported_language")
+                 ? QStringLiteral("unsupported_language")
+                 : QStringLiteral("failed"));
 }
 
 void CallCaptionController::onRecognizerDestroyed()
@@ -363,6 +369,7 @@ void CallCaptionController::onRecognizerDestroyed()
     m_recognizer = nullptr;
     m_userEnabled = false;
     m_streamStarted = false;
+    m_timer.stop();
     ++m_requestSerial;
     m_mixer.clear();
     m_model.clear();

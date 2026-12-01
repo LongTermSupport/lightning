@@ -20,16 +20,17 @@ Rectangle {
     readonly property var segments: root.captions
                                      ? root.captions.segments : null
     readonly property bool failed: root.captionState === "failed"
+    readonly property bool retryable: root.failed
+                                      || root.captionState === "unsupported_language"
     readonly property int maxSegments: 3
     readonly property int rowHeight: AppTheme.scaled(20)
     // Test hook: rows must use this rather than rich-text formatting.
     readonly property int plainTextFormat: Text.PlainText
 
-    property string announcedText: ""
-    property int _lastFinalSequence: -1
+    property string lastAnnouncement: ""
+    property var _announceQueue: []
+    property var _announcedSequences: ({})
     property bool _announceCooling: false
-    property string _pendingAnnouncement: ""
-    property int _pendingSequence: -1
 
     implicitHeight: content.implicitHeight + AppTheme.spacing8 * 2
     color: AppTheme.stormInset
@@ -41,39 +42,41 @@ Rectangle {
         return /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/.test(value || "")
     }
 
-    function announcePending() {
-        if (root._pendingSequence > root._lastFinalSequence) {
-            root.announcedText = root._pendingAnnouncement
-            root._lastFinalSequence = root._pendingSequence
-            root._pendingAnnouncement = ""
-            root._pendingSequence = -1
-            announceTimer.restart()
-            return
-        }
+    function clearAnnouncements() {
+        root._announceQueue = []
+        root._announcedSequences = ({})
         root._announceCooling = false
+        root.lastAnnouncement = ""
+        announceTimer.stop()
     }
 
-    function announceFinalSegments() {
+    function dispatchAnnouncement(text) {
+        root.lastAnnouncement = text
+        // Accessible.announce needs Qt 6.8.
+        if (typeof root.Accessible.announce === "function")
+            root.Accessible.announce(text)
+    }
+
+    function pumpAnnouncements() {
+        if (root._announceCooling || root._announceQueue.length === 0)
+            return
+        root._announceCooling = true
+        root.dispatchAnnouncement(root._announceQueue.shift())
+        announceTimer.restart()
+    }
+
+    function queueFinalSegments() {
         var count = rowRepeater.count
-        for (var i = count - 1; i >= 0; --i) {
+        for (var i = 0; i < count; ++i) {
             var row = rowRepeater.itemAt(i)
             if (!row || row.final !== true)
                 continue
-            if (row.sequence <= root._lastFinalSequence)
-                return
-            if (root._announceCooling) {
-                if (row.sequence > root._pendingSequence) {
-                    root._pendingAnnouncement = row.text
-                    root._pendingSequence = row.sequence
-                }
-            } else {
-                root.announcedText = row.text
-                root._lastFinalSequence = row.sequence
-                root._announceCooling = true
-                announceTimer.restart()
-            }
-            return
+            if (root._announcedSequences[row.sequence] === true)
+                continue
+            root._announcedSequences[row.sequence] = true
+            root._announceQueue.push(row.text)
         }
+        root.pumpAnnouncements()
     }
 
     readonly property string stateText: {
@@ -105,15 +108,28 @@ Rectangle {
 
     Connections {
         target: root.segments
-        function onDataChanged() { root.announceFinalSegments() }
-        function onRowsInserted() { root.announceFinalSegments() }
+        function onDataChanged() { Qt.callLater(root.queueFinalSegments) }
+        function onRowsInserted() { Qt.callLater(root.queueFinalSegments) }
+        function onModelReset() { root.clearAnnouncements() }
+    }
+
+    Connections {
+        target: root.captions
+        function onStateChanged() {
+            if (root.captionState === "stopped"
+                    || root.captionState === "unavailable")
+                root.clearAnnouncements()
+        }
     }
 
     Timer {
         id: announceTimer
         interval: 2000
         repeat: false
-        onTriggered: root.announcePending()
+        onTriggered: {
+            root._announceCooling = false
+            root.pumpAnnouncements()
+        }
     }
 
     ColumnLayout {
@@ -155,8 +171,8 @@ Rectangle {
             Layout.fillWidth: true
             text: root.stateText
             textFormat: Text.PlainText
-            color: root.failed ? AppTheme.stormDanger
-                               : AppTheme.stormTextSecondary
+            color: root.retryable ? AppTheme.stormDanger
+                                  : AppTheme.stormTextSecondary
             font.pixelSize: AppTheme.textMeta
             wrapMode: Text.WordWrap
             Accessible.role: Accessible.StaticText
@@ -203,10 +219,8 @@ Rectangle {
                             font.pixelSize: AppTheme.scaled(13)
                             font.italic: !parent.final
                             wrapMode: Text.WordWrap
-                            horizontalAlignment: LayoutMirroring.enabled
-                                                 ? Text.AlignRight : Text.AlignLeft
+                            horizontalAlignment: Text.AlignLeft
                             LayoutMirroring.enabled: root.textIsRtl(parent.text)
-                            LayoutMirroring.childrenInherit: true
                             Accessible.role: Accessible.StaticText
                         }
                     }
@@ -216,7 +230,7 @@ Rectangle {
 
         AppButton {
             objectName: "callCaptionsRetry"
-            visible: root.failed
+            visible: root.retryable
             text: qsTr("Retry")
             size: "sm"
             storm: true
@@ -224,18 +238,5 @@ Rectangle {
             onClicked: if (root.captions)
                            root.captions.retry()
         }
-    }
-
-    // Announced once per finalized segment, never for a provisional revision;
-    // the timer keeps the live region to at most one update every two seconds.
-    Text {
-        objectName: "callCaptionsAnnouncement"
-        width: 1
-        height: 1
-        opacity: 0
-        text: root.announcedText
-        textFormat: Text.PlainText
-        Accessible.role: Accessible.StaticText
-        Accessible.name: root.announcedText
     }
 }

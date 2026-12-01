@@ -39,6 +39,7 @@ public:
                         bool callActive);
     CaptionAudioMixer *mixer() { return &m_mixer; }
     bool wantsAudio() const;
+    bool drainActive() const { return m_timer.isActive(); }
 
 Q_SIGNALS:
     void stateChanged();

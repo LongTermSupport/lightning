@@ -904,7 +904,8 @@ Rectangle {
             Layout.preferredHeight: active && item ? item.implicitHeight : 0
             active: !root.collapsed && !!root.captions
                     && (root.captions.active
-                        || root.captions.state === "failed")
+                        || root.captions.state === "failed"
+                        || root.captions.state === "unsupported_language")
             visible: active
             sourceComponent: CallCaptions {}
         }
