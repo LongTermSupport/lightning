@@ -11067,7 +11067,10 @@ mod thread_read_tests {
         release_tx.send(()).unwrap();
 
         assert!(!task.await.unwrap(), "a stale receipt was published");
-        assert!(registry.thread_read_covers(room, root.as_str(), "$old:x"));
+        assert!(
+            !registry.thread_read_covers(room, root.as_str(), "$old:x"),
+            "the lifecycle cleanup must forget the old view's receipts"
+        );
         assert!(!registry.thread_read_covers(room, root.as_str(), "$new:x"));
     }
 
