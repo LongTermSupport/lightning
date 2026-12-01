@@ -12877,6 +12877,42 @@ fn install_event_handlers(
         },
     );
 
+    let product_events = Arc::clone(&events);
+    client.add_event_handler(
+        move |ev: matrix_sdk::ruma::events::AnySyncMessageLikeEvent,
+              room: Room,
+              encryption_info: Option<matrix_sdk::deserialized_responses::EncryptionInfo>,
+              raw: matrix_sdk::event_handler::RawEvent| {
+            let events = Arc::clone(&product_events);
+            async move {
+                let event_type = ev.event_type().to_string();
+                if crate::productevents::ProductEventKind::from_event_type(&event_type).is_err() {
+                    return;
+                }
+                // Unknown encryption state must not let a plaintext event
+                // reach the projections.
+                let Ok(room_encrypted) = room
+                    .latest_encryption_state()
+                    .await
+                    .map(|state| state.is_encrypted())
+                else {
+                    return;
+                };
+                let Ok(delivery) = crate::productevents::delivery_from_raw(
+                    &event_type,
+                    room.room_id().as_str(),
+                    raw.get(),
+                    room_encrypted,
+                    encryption_info.is_some(),
+                    false,
+                ) else {
+                    return;
+                };
+                enqueue(&events, delivery);
+            }
+        },
+    );
+
     let encrypted_events = Arc::clone(&events);
     let encrypted_notify = Arc::clone(&sync_notify);
     client.add_event_handler(

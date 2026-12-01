@@ -4971,7 +4971,10 @@ pub(crate) fn send_room_content(
     Ok(())
 }
 
+#[cfg(not(test))]
 const PRODUCT_DIRECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+#[cfg(test)]
+const PRODUCT_DIRECT_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// Validates a closed product event, then sends it through the SDK path for its
 /// mode. Queue admission is reported separately from remote publication.
@@ -9462,6 +9465,231 @@ mod product_event_send_tests {
             })
             .count();
         assert_eq!(count, 1, "a refusal must not duplicate its completion");
+        drop(bridge);
+        drop(server);
+        drop(rt);
+    }
+
+    async fn plain_room_client(room: &str) -> (MatrixMockServer, matrix_sdk::Client) {
+        let server = MatrixMockServer::new().await;
+        server.mock_room_state_encryption().plain().mount().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let mut response = v5::Response::new("pos-1".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.required_state = vec![
+            raw(json!({
+                "type": "m.room.create", "state_key": "", "sender": me,
+                "event_id": "$create", "origin_server_ts": 1_700_000_000_000u64,
+                "content": { "creator": me, "room_version": "10" },
+            })),
+            member(&me).cast(),
+        ];
+        response.rooms.insert(
+            matrix_sdk::ruma::RoomId::parse(room).unwrap(),
+            entry,
+        );
+        client
+            .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+            .await
+            .expect("sync processed");
+        (server, client)
+    }
+
+    fn local_echo_count(bridge: &crate::RustClient) -> usize {
+        let client = bridge.client.lock().unwrap().clone().expect("client");
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        rt.block_on(async {
+            client
+                .send_queue()
+                .local_echoes()
+                .await
+                .map(|rooms| rooms.values().map(Vec::len).sum())
+                .unwrap_or(usize::MAX)
+        })
+    }
+
+    fn next_product_delivery(bridge: &crate::RustClient, event_id: &str) -> serde_json::Value {
+        let started = Instant::now();
+        loop {
+            let found = bridge.events.lock().unwrap().iter().find_map(|raw| {
+                let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+                (value["type"] == "product_event"
+                    && value["event_id"] == json!(event_id))
+                    .then_some(value)
+            });
+            if let Some(value) = found {
+                return value;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "no product delivery for {event_id}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn a_direct_control_timeout_is_indeterminate_queues_nothing_and_the_echo_reconciles() {
+        let room = "!playback-timeout:localhost";
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        let (server, client) = rt.block_on(plain_room_client(room));
+        let dir = std::env::temp_dir()
+            .join(format!("lightning-product-timeout-{}", std::process::id()));
+        let bridge = crate::RustClient::new(dir).expect("bridge");
+        *bridge.client.lock().unwrap() = Some(client.clone());
+        crate::install_event_handlers(
+            &client,
+            Arc::clone(&bridge.events),
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Arc::new(crate::syncnotify::SyncNotify::default()),
+        );
+        let me = client.user_id().unwrap().to_owned();
+        rt.block_on(async {
+            server
+                .mock_room_send()
+                .ok_with_delay(event_id!("$echo:localhost"), Duration::from_secs(1))
+                .mount()
+                .await;
+        });
+        send_product_event(
+            &bridge,
+            PLAYBACK.to_owned(),
+            room.to_owned(),
+            control(),
+            Some(HEX32.to_owned()),
+            93,
+        )
+        .expect("accepted");
+        let result = next_product_result(&bridge, 93);
+        assert_eq!(result["stage"], json!("indeterminate"), "{result}");
+        assert_eq!(result["shared"], json!(false), "{result}");
+        assert_eq!(
+            local_echo_count(&bridge),
+            0,
+            "a timed-out playback control was persisted in the durable send queue"
+        );
+
+        rt.block_on(async {
+            let mut response = v5::Response::new("pos-2".to_owned());
+            let mut entry = v5::response::Room::default();
+            entry.timeline = vec![raw(json!({
+                "type": PLAYBACK,
+                "event_id": "$echo:localhost",
+                "sender": me,
+                "origin_server_ts": 1_700_000_000_002u64,
+                "unsigned": { "transaction_id": HEX32 },
+                "content": control(),
+            }))];
+            response.rooms.insert(
+                matrix_sdk::ruma::RoomId::parse(room).unwrap(),
+                entry,
+            );
+            client
+                .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+                .await
+                .expect("echo processed");
+        });
+        let echo = next_product_delivery(&bridge, "$echo:localhost");
+        assert_eq!(echo["sender"], me.to_string());
+        assert_eq!(echo["session_id"], "$session:localhost");
+        assert_eq!(
+            local_echo_count(&bridge),
+            0,
+            "the echo reconciled but the control was also queued"
+        );
+        drop(bridge);
+        drop(server);
+        drop(rt);
+    }
+
+    #[test]
+    fn a_retried_control_reuses_its_transaction_id() {
+        let room = "!playback-retry:localhost";
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        let (server, client) = rt.block_on(plain_room_client(room));
+        rt.block_on(async {
+            server
+                .mock_room_send()
+                .ok(event_id!("$retry:localhost"))
+                .expect(2)
+                .mount()
+                .await;
+        });
+        let dir = std::env::temp_dir()
+            .join(format!("lightning-product-retry-{}", std::process::id()));
+        let bridge = crate::RustClient::new(dir).expect("bridge");
+        *bridge.client.lock().unwrap() = Some(client);
+        for op_id in [94u64, 95] {
+            send_product_event(
+                &bridge,
+                PLAYBACK.to_owned(),
+                room.to_owned(),
+                control(),
+                Some(HEX32.to_owned()),
+                op_id,
+            )
+            .expect("accepted");
+            assert_eq!(next_product_result(&bridge, op_id)["stage"], json!("published"));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let requests = rt
+            .block_on(server.server().received_requests())
+            .expect("recorded requests");
+        let paths: Vec<String> = requests
+            .iter()
+            .filter(|request| request.url.path().contains("/send/org.lightning.playback"))
+            .map(|request| request.url.path().to_owned())
+            .collect();
+        assert_eq!(paths.len(), 2, "{paths:?}");
+        for path in &paths {
+            assert!(
+                path.ends_with(&format!("/{HEX32}")),
+                "retry changed the transaction id: {path}"
+            );
+        }
+        drop(bridge);
+        drop(server);
+        drop(rt);
+    }
+
+    #[test]
+    fn an_offline_control_fails_without_entering_the_durable_queue() {
+        let room = "!playback-offline:localhost";
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        let (server, client) = rt.block_on(plain_room_client(room));
+        let dir = std::env::temp_dir()
+            .join(format!("lightning-product-offline-{}", std::process::id()));
+        let bridge = crate::RustClient::new(dir).expect("bridge");
+        *bridge.client.lock().unwrap() = Some(client);
+        send_product_event(
+            &bridge,
+            PLAYBACK.to_owned(),
+            room.to_owned(),
+            control(),
+            Some(HEX32.to_owned()),
+            96,
+        )
+        .expect("accepted");
+        let result = next_product_result(&bridge, 96);
+        assert_eq!(result["ok"], json!(false), "{result}");
+        assert_eq!(result["stage"], json!("failed"), "{result}");
+        assert_eq!(
+            local_echo_count(&bridge),
+            0,
+            "an offline playback control was queued for a later reconnect"
+        );
+        rt.block_on(async {
+            server
+                .mock_room_send()
+                .ok(event_id!("$after-reconnect:localhost"))
+                .expect(0)
+                .mount()
+                .await;
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        });
         drop(bridge);
         drop(server);
         drop(rt);
