@@ -369,24 +369,40 @@ AiAdmission ResourcePolicy::requestAiWork(const AiWorkRequest &request,
     const bool interactive = ai::workOriginIsInteractive(request.origin);
 
     if (m_aiPreemptionActive) {
-        const AiWorkRequest pending = m_aiPreemption.requester;
+        AiWorkRequest pending = m_aiPreemption.requester;
         const bool sameRequester = sameAiRequester(request, pending);
         const bool sameRequest = sameAiRequest(request, pending);
+        const bool onlyBytesChanged = sameRequester && !sameRequest
+            && request.origin == pending.origin;
         const quint64 targetJobId = m_aiPreemption.targetJobId;
         const bool targetReleased = targetJobId == 0;
 
-        if (sameRequester && !sameRequest) {
+        if (sameRequester && !sameRequest && !onlyBytesChanged) {
             // A pending request whose identity changed is stale; drop the
             // reservation instead of blocking the new request behind it.
             m_aiPreemptionActive = false;
         } else {
+            if (onlyBytesChanged) {
+                // Revalidate the estimate without moving the target's deadline.
+                m_aiPreemption.requester = request;
+                pending = request;
+            }
             const quint64 boundStart = targetReleased
                 ? m_aiPreemption.releasedMs : m_aiPreemption.startedMs;
             const quint64 elapsed = monotonicMs >= boundStart
                 ? monotonicMs - boundStart : 0;
+            const qint64 holderBytes = targetReleased
+                ? 0 : m_aiGrants.value(targetJobId).preparedBytes;
+            const qint64 projectedBytes = targetReleased
+                ? m_aiPreparedBytes + request.preparedBytes
+                : m_aiPreparedBytes - holderBytes + request.preparedBytes;
+            const bool captionFits =
+                request.preparedBytes <= kAiPreparedByteBudget
+                && projectedBytes <= kAiPreparedByteBudget;
             const bool captionTakesOver = !sameRequester
                 && request.origin == ai::WorkOrigin::CallCaptions
                 && pending.origin != ai::WorkOrigin::CallCaptions
+                && captionFits
                 && (targetReleased
                     || ai::workOriginCanPreempt(
                            request.origin,
