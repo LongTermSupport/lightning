@@ -3344,6 +3344,8 @@ private Q_SLOTS:
         client.roomOverrides.insert(room.id, room);
         CallSignal invite = freshInvite(QStringLiteral("call-answer-expiry"),
                                         room.id);
+        invite.lifetimeMs = 5000;
+        invite.originServerTs = QDateTime::currentMSecsSinceEpoch();
         client.storedDescriptions.insert(invite.eventId,
                                          QStringLiteral("v=0 offer"));
         client.emitSignal(invite);
@@ -3353,9 +3355,9 @@ private Q_SLOTS:
         QVERIFY(calls.answer());
         QCOMPARE(client.memberRequests, 2);
 
-        QVERIFY(QMetaObject::invokeMethod(&calls, "onLifetimeExpired",
-                                          Qt::DirectConnection));
-        QCOMPARE(calls.state(), CallController::State::Ended);
+        QTest::qWait(5300);
+        QTRY_COMPARE_WITH_TIMEOUT(calls.state(), CallController::State::Ended,
+                                  4000);
         QCOMPARE(calls.endReason(), CallController::EndReason::InviteTimeout);
 
         client.flushRoomMembers();
