@@ -409,6 +409,10 @@ private Q_SLOTS:
         const QString paneId = m_controller->focusedPane()->paneId();
         QVERIFY(QMetaObject::invokeMethod(item, "triggered"));
         QTRY_COMPARE_WITH_TIMEOUT(
+            ai()->result(m_rowEventId, QStringLiteral("transcription"))
+                .value(QStringLiteral("state")).toString(),
+            QStringLiteral("done"), 20000);
+        QTRY_COMPARE_WITH_TIMEOUT(
             ai()->resultForPane(paneId, m_rowEventId,
                                 QStringLiteral("transcription"), QString())
                 .value(QStringLiteral("state")).toString(),
