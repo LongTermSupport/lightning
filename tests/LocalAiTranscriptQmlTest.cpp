@@ -36,10 +36,6 @@
 #include "models/TimelineModel.h"
 
 using lightning::ai::AiController;
-using lightning::ai::Capability;
-using lightning::ai::ErrorCode;
-using lightning::ai::JobRequest;
-using lightning::ai::SourcePreparer;
 
 namespace {
 
@@ -73,52 +69,6 @@ ApplicationWindow {
     }
 }
 )QML";
-
-class TranscriptionPreparer final : public SourcePreparer
-{
-public:
-    explicit TranscriptionPreparer(TimelineModel *model) : m_model(model) {}
-
-    bool accepts(const QString &roomId, const QString &eventId) const override
-    {
-        if (!m_model || roomId.isEmpty() || eventId.isEmpty())
-            return false;
-        const int row = rowForEvent(eventId);
-        if (row < 0)
-            return false;
-        const QModelIndex index = m_model->index(row, 0);
-        return m_model->data(index, TimelineModel::MediaIsVoiceRole).toBool()
-            || m_model->data(index, TimelineModel::IsAudioRole).toBool();
-    }
-
-    void prepare(const QString &roomId, const QString &eventId,
-                 const QVariantMap &,
-                 std::function<void(std::optional<JobRequest>, ErrorCode)> done) override
-    {
-        JobRequest request;
-        request.capability = Capability::Transcription;
-        request.source.accountId = QStringLiteral("@alice:mock.local");
-        request.source.roomId = roomId;
-        request.source.eventIds = { eventId };
-        request.source.contentHash = QByteArrayLiteral("hash");
-        request.payload = QByteArrayLiteral("pcm");
-        request.payloadInfo.insert(QStringLiteral("kind"), QStringLiteral("pcm16"));
-        request.payloadInfo.insert(QStringLiteral("durationMs"), 2000);
-        done(request, ErrorCode::None);
-    }
-
-private:
-    int rowForEvent(const QString &eventId) const
-    {
-        for (int row = 0; row < m_model->rowCount(); ++row) {
-            if (m_model->eventIdAt(row) == eventId)
-                return row;
-        }
-        return -1;
-    }
-
-    TimelineModel *m_model = nullptr;
-};
 
 QVariantList transcriptSegments()
 {
@@ -350,9 +300,14 @@ private:
         m_ai->setCapabilityEnabled(QStringLiteral("transcription"), true);
         m_ai->setCapabilityEnabled(QStringLiteral("translation"), true);
         m_ai->setLabsVisible(true);
-        m_ai->registerPreparer(
-            Capability::Transcription,
-            std::make_unique<TranscriptionPreparer>(m_controller->timeline()));
+
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        mock->setSupportsMediaBridgeForTest(true);
+        QFile voice(m_clipOne);
+        QVERIFY(voice.open(QIODevice::ReadOnly));
+        mock->setMediaBytesForTest(QStringLiteral("mk-voice"),
+                                   voice.readAll(), QStringLiteral("audio/wav"));
     }
 
     void showLoaders()
@@ -397,7 +352,7 @@ private:
                                     : type == TimelineEvent::Image
                                       ? QStringLiteral("image/png") : QString();
         event.mediaFilename = body;
-        event.mediaDurationMs = voice ? 2000 : 0;
+        event.mediaDurationMs = voice ? 4000 : 0;
         mock->appendEventForTest(kRoomId, event);
         QTRY_VERIFY([&] {
             const auto *model = m_controller->timeline();
@@ -522,9 +477,10 @@ private:
         QVERIFY(transcribe);
         QTRY_VERIFY(transcribe->isVisible());
         QVERIFY(QMetaObject::invokeMethod(transcribe, "triggered"));
-        QTRY_COMPARE(m_ai->result(kVoiceEvent, QStringLiteral("transcription"))
-                         .value(QStringLiteral("state")).toString(),
-                     QStringLiteral("done"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            m_ai->result(kVoiceEvent, QStringLiteral("transcription"))
+                .value(QStringLiteral("state")).toString(),
+            QStringLiteral("done"), 20000);
     }
 
     QQuickItem *transcriptLoader(QQuickItem *row)

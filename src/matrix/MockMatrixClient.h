@@ -380,6 +380,9 @@ public:
     void setRefuseMediaWhileSignedOutForTest(bool on) { m_refuseMediaSignedOut = on; }
     void setSupportsMediaBridgeForTest(bool on)
     { m_mediaBridgeSupportedForTest = on; }
+    void setMediaBytesForTest(const QString &mediaKey, const QByteArray &bytes,
+                              const QString &mime)
+    { m_mediaBytesForTest.insert(mediaKey, { bytes, mime }); }
     void setAvatarBytesForTest(const QString &mxc, const QByteArray &bytes,
                                const QString &mime)
     { m_avatarBytesForTest.insert(mxc, { bytes, mime }); }
@@ -476,6 +479,7 @@ private:
         QString mime;
     };
     QHash<QString, AvatarBytesFixture> m_avatarBytesForTest;
+    QHash<QString, AvatarBytesFixture> m_mediaBytesForTest;
 
     quint64 m_eventCounter = 0;
     quint64 m_txnCounter = 0;
