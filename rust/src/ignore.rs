@@ -5,6 +5,7 @@ use matrix_sdk::{
     config::RequestConfig,
     ruma::{
         api::client::{
+            error::ErrorKind,
             reporting::report_user,
             room::{report_content, report_room},
         },
@@ -136,7 +137,9 @@ fn report_failure_category(http: &matrix_sdk::HttpError) -> &'static str {
     };
     if let Some(api) = http.as_client_api_error() {
         let status = api.status_code.as_u16();
-        if status == 404 || status == 405 {
+        if status == 404 || status == 405
+            || matches!(api.error_kind(), Some(ErrorKind::Unrecognized))
+        {
             return "unsupported";
         }
         if status == 429 {
@@ -421,9 +424,14 @@ mod tests {
                             "403 Forbidden",
                             r#"{"errcode":"M_FORBIDDEN","error":"no"}"#,
                         ),
-                        Reply::Unsupported => respond(
+                        Reply::Unsupported if path.contains("/rooms/") => respond(
                             &mut stream,
                             "404 Not Found",
+                            r#"{"errcode":"M_NOT_FOUND","error":"not found"}"#,
+                        ),
+                        Reply::Unsupported => respond(
+                            &mut stream,
+                            "400 Bad Request",
                             r#"{"errcode":"M_UNRECOGNIZED","error":"unrecognized"}"#,
                         ),
                         Reply::LostOnce => drop(stream),
