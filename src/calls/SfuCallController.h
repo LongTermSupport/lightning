@@ -496,6 +496,14 @@ public:
     quint64 beginMembershipPublishForTest(const QString &roomId,
                                           const QString &focusUrl,
                                           bool announce = false);
+    QStringList retiredCaptionTracksForTest() const
+    {
+        return m_retiredCaptionTracks;
+    }
+    bool remoteTrackMuteTrackedForTest(const QString &trackSid) const
+    {
+        return m_remoteTrackMuted.contains(trackSid);
+    }
     QStringList connectionFocusUrlsForTest() const
     { return m_connectionFocusUrls; }
     void setConnectionFocusUrlsForTest(const QStringList &urls)
@@ -766,6 +774,11 @@ private:
     bool mergeParticipants(const QVariantList &updates);
     void noteRemoteTrackMutes(const QVariantList &updates,
                               int connection = 0);
+    void retireRemovedCaptionTracks(int connection,
+                                    const QVariantList &previous,
+                                    const QVariantList &current,
+                                    bool snapshot);
+    void retireRemoteCaptionTrack(int connection, const QString &trackKey);
     void rebuildModels();
     void rebuildShareModel();
 
@@ -973,6 +986,7 @@ private:
         int changes = 0;
     };
     QHash<QString, RemoteTrackMute> m_remoteTrackMuted;
+    QStringList m_retiredCaptionTracks;
     bool m_microphoneSilent = false;
     QString m_noiseSuppressionFailedMode;
     bool m_noiseSuppressionFallbackToWebrtc = false;

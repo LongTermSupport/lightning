@@ -239,6 +239,9 @@ public:
     /// A remote track's mute is authoritative from the SFU; a muted track is
     /// fenced off its current mixer generation until it is unmuted.
     void setRemoteTrackMuted(const QString &trackKey, bool muted);
+    /// A publication removed from the participant's track list: fence its
+    /// generation and forget any mute bookkeeping, before the pad retires.
+    void retireCaptionTrack(const QString &trackKey);
 
     /// Start a session. Tears down any previous one; the generation bump
     /// invalidates in-flight callbacks. Media keys are kept: they belong to
@@ -523,6 +526,14 @@ public:
     void setFailCaptionBranchForTest(bool on)
     {
         m_failCaptionBranchForTest = on;
+    }
+    void setInitialAttachDelayForTest(int ms)
+    {
+        m_initialAttachDelayMs.store(ms);
+    }
+    bool initialAttachSleepingForTest() const
+    {
+        return m_initialAttachSleeping.load() != 0;
     }
     void failReceiveRebuildsForTest(bool fail) { m_failReceiveRebuilds = fail; }
     void setFreshRebuildRunAfterForTest(int ms) { m_freshRebuildRunAfterMs = ms; }
@@ -963,6 +974,8 @@ private:
     QHash<GstElement *, std::shared_ptr<CaptionTapState>> m_captionTaps;
     QSet<QString> m_remoteMutedTracks;
     bool m_failCaptionBranchForTest = false;
+    std::atomic<int> m_initialAttachDelayMs{0};
+    std::atomic<int> m_initialAttachSleeping{0};
     std::atomic<bool> m_echoCancel{false};
     bool m_micEchoAfterStart = false;
     bool m_echoGivenUp = false;
@@ -1132,6 +1145,7 @@ private:
     void detachCaptionTap(GstElement *bin, const QString &trackKey);
     void detachAllCaptionTaps();
     void rebuildAudioBinsForCaptionTap();
+    void reconcileCaptionTapForPad(GstPad *pad, quint64 generation);
     bool attachReceiveChain(GstElement *pipeline, GstPad *srcPad,
                             const QString &streamId, const QString &trackKey,
                             const QString &mediaKind, GstElement **binOut,

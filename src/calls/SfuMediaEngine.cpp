@@ -10571,7 +10571,7 @@ void SfuMediaEngine::finishReceiveRebuild(GstPad *pad, quint64 generation,
         }
     }
     gst_pad_remove_probe(pad, probe);
-    if (!entry.captionFallback
+    if (entry.kind == QLatin1String("audio") && !entry.captionFallback
         && captionBranchPresent(bin) != captionTapActive()) {
         qCInfo(lcSfuMedia)
             << "reconciling the caption branch with the latest tap request "
@@ -10783,6 +10783,38 @@ void SfuMediaEngine::rebuildAudioBinsForCaptionTap()
         rebuildReceiveBin(pad, generation, true);
 }
 
+void SfuMediaEngine::reconcileCaptionTapForPad(GstPad *pad, quint64 generation)
+{
+    if (!pad || !m_active || generation != m_generation.load())
+        return;
+    const bool want = captionTapActive();
+    GstElement *bin = nullptr;
+    {
+        QMutexLocker lock(&m_receiveBinMutex);
+        auto it = m_receiveBins.find(pad);
+        if (it == m_receiveBins.end()
+            || it->kind != QLatin1String("audio") || !it->bin
+            || it->isolateProbe != 0 || it->rebuilding)
+            return;
+        bin = it->bin;
+    }
+    if (captionBranchPresent(bin) == want)
+        return;
+    {
+        QMutexLocker lock(&m_receiveBinMutex);
+        auto it = m_receiveBins.find(pad);
+        if (it == m_receiveBins.end() || it->isolateProbe != 0
+            || it->rebuilding)
+            return;
+        it->isolateProbe = gst_pad_add_probe(
+            pad,
+            static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_BUFFER
+                                         | GST_PAD_PROBE_TYPE_BUFFER_LIST),
+            dropRetiredPadProbe, nullptr, nullptr);
+    }
+    rebuildReceiveBin(pad, generation, true);
+}
+
 void SfuMediaEngine::attachCaptionTap(GstElement *bin, const QString &trackKey)
 {
     if (!bin)
@@ -10932,6 +10964,34 @@ void SfuMediaEngine::setRemoteTrackMuted(const QString &trackKey, bool muted)
         // and its clock restarts at the resumed audio rather than the mute.
         tap->generation = ++m_captionGeneration;
         tap->nextArrivalUs = -1;
+    }
+}
+
+void SfuMediaEngine::retireCaptionTrack(const QString &trackKey)
+{
+    if (trackKey.isEmpty())
+        return;
+    std::shared_ptr<CaptionTapState> tap;
+    {
+        QMutexLocker lock(&m_captionMutex);
+        m_remoteMutedTracks.remove(trackKey);
+        for (auto it = m_captionTaps.cbegin(); it != m_captionTaps.cend(); ++it) {
+            if (it.value()->trackKey == trackKey) {
+                tap = it.value();
+                break;
+            }
+        }
+    }
+    if (!tap)
+        return;
+    QMutexLocker lock(&tap->mutex);
+    if (!tap->live.load())
+        return;
+    if (!tap->muted.exchange(true))
+        return;
+    if (tap->mixer) {
+        tap->mixer->removeTrack(tap->trackKey);
+        m_captionTrackRemovals.fetch_add(1);
     }
 }
 
@@ -11291,6 +11351,11 @@ void SfuMediaEngine::onPadAdded(GstElement *webrtc, void *pad, void *userData)
     }
     if (mediaKind == QLatin1String("audio"))
         engine->attachCaptionTap(bin, trackMid);
+    if (const int delay = engine->m_initialAttachDelayMs.load(); delay > 0) {
+        engine->m_initialAttachSleeping.store(1);
+        QThread::msleep(static_cast<unsigned long>(delay));
+        engine->m_initialAttachSleeping.store(0);
+    }
     {
         QMutexLocker lock(&engine->m_receiveBinMutex);
         engine->m_receiveBins.insert(
@@ -11307,9 +11372,12 @@ void SfuMediaEngine::onPadAdded(GstElement *webrtc, void *pad, void *userData)
     qCInfo(lcSfuMedia)
         << "call diagnosis: a receive chain is RUNNING for stream=" << streamId
         << "mid=" << trackMid << "kind=" << mediaKind;
-    marshal(engine, [engine, generation, mediaKind, streamId, trackMid] {
+    auto *captionPad = static_cast<GstPad *>(pad);
+    marshal(engine, [engine, generation, mediaKind, streamId, trackMid,
+                     captionPad] {
         if (engine->m_generation.load() != generation)
             return;
+        engine->reconcileCaptionTapForPad(captionPad, generation);
         if (mediaKind == QLatin1String("audio"))
             engine->engageEchoCancellation();
         Q_EMIT engine->remoteTrackAdded(streamId, trackMid, mediaKind);

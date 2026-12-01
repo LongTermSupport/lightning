@@ -1295,6 +1295,51 @@ private Q_SLOTS:
         QCOMPARE(c.newest(), key);
     }
 
+    void aRemovedAudioPublicationRetiresItsCaptionGeneration()
+    {
+        KeyLaneCall c({QStringLiteral("ADEV")});
+        const QString identity = KeyLaneCall::identityFor(QStringLiteral("ADEV"));
+        QVariantMap audio = sfuTrack(QStringLiteral("microphone"),
+                                     QStringLiteral("TR_caption_audio"), false);
+        audio.insert(QStringLiteral("kind"), QStringLiteral("audio"));
+        QVariantMap video = sfuTrack(QStringLiteral("camera"),
+                                     QStringLiteral("TR_caption_video"), false);
+        video.insert(QStringLiteral("kind"), QStringLiteral("video"));
+        c.deliver({sfuParticipant(identity, QStringLiteral("publisher-sid"),
+                                  {audio, video})});
+        QVERIFY(c.call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("TR_caption_audio")));
+        QVERIFY(c.call.retiredCaptionTracksForTest().isEmpty());
+
+        // The publication disappears while the media pad may still exist.
+        c.deliver({sfuParticipant(identity, QStringLiteral("publisher-sid"),
+                                  {video})});
+        QCOMPARE(c.call.retiredCaptionTracksForTest(),
+                 QStringList{QStringLiteral("TR_caption_audio")});
+        QVERIFY(!c.call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("TR_caption_audio")));
+
+        // Reappearing unmuted is a fresh publication, not another retirement.
+        c.deliver({sfuParticipant(identity, QStringLiteral("publisher-sid"),
+                                  {audio, video})});
+        QCOMPARE(c.call.retiredCaptionTracksForTest(),
+                 QStringList{QStringLiteral("TR_caption_audio")});
+
+        // A disconnection retires everything the participant still published.
+        QVariantMap extra = sfuTrack(QStringLiteral("microphone"),
+                                     QStringLiteral("TR_caption_extra"), false);
+        extra.insert(QStringLiteral("kind"), QStringLiteral("audio"));
+        c.deliver({sfuParticipant(identity, QStringLiteral("publisher-sid"),
+                                  {audio, extra, video})});
+        QVariantMap gone = sfuParticipant(identity, QString(), {});
+        gone.insert(QStringLiteral("state"), QStringLiteral("disconnected"));
+        c.deliver({gone});
+        QVERIFY(c.call.retiredCaptionTracksForTest().contains(
+            QStringLiteral("TR_caption_extra")));
+        QVERIFY(!c.call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("TR_caption_extra")));
+    }
+
     void duplicateTrackRowsPreferAdvertisedFocus()
     {
         KeyLaneCall c({QStringLiteral("ADEV")});
