@@ -171,6 +171,12 @@ private:
         quint64 cameraSwitchSerial = 0;
         // Serial of the switch whose front has proved media and is current.
         quint64 cameraAppliedSerial = 0;
+        // Latest replacement waiting for the old capture to finish releasing.
+        quint64 cameraPendingStartSerial = 0;
+        quintptr cameraReleasingFront = 0;
+        // First-media deadline for the current replacement front.
+        quint64 cameraFrameSerial = 0;
+        quintptr cameraFrameFront = 0;
         int cameraPortalFd = -1;
         QString streamId;
         bool negotiating = false;
@@ -189,6 +195,9 @@ private:
     bool startCameraLocked();
     void stopCameraLocked();
     void closePortalFdLocked();
+    void clearCameraFrameDeadlineLocked();
+    void retireCameraFrontLocked();
+    void dropCameraOutputsLocked(GstElement *front);
     void requestOfferLocked();
     void sendOfferLocked();
     void applyRemoteOfferLocked(const QString &sdp);
@@ -214,6 +223,16 @@ public:
                                 quintptr frontToken, quint64 serial, bool ok);
     void noteCameraFrontFrame(quintptr token, quint64 sessionSerial,
                               quintptr frontToken, quint64 serial);
+    void noteCameraFrontReleased(quintptr token, quint64 sessionSerial,
+                                 quintptr frontToken);
+    void setCameraFrameTimeoutForTest(int ms)
+    {
+        m_cameraFrameTimeoutMs = ms > 0 ? ms : 1;
+    }
+    void setCameraReleaseTimeoutForTest(int ms)
+    {
+        m_cameraReleaseTimeoutMs = ms > 0 ? ms : 1;
+    }
     void handleCameraLost(quintptr token, quint64 sessionSerial,
                           quintptr frontToken, const QString &category);
     void handleFailure(quintptr token, quint64 sessionSerial,
@@ -251,6 +270,8 @@ private:
                                    const QString &candidate);
     Q_SLOT void handleGatheringComplete(quintptr token);
     Q_SLOT void handleConnectionState(quintptr token, int state);
+    Q_SLOT void onCameraFrameTimeout();
+    Q_SLOT void onCameraReleaseTimeout();
     bool tokenMatchesLiveSession(quintptr token) const;
 
     static void onNegotiationNeeded(GstElement *webrtc, void *userData);
@@ -287,6 +308,10 @@ private:
     std::atomic<bool> m_videoReceiveDead{false};
     QTimer *m_negotiationTimer = nullptr;
     QTimer *m_offerDelayTimer = nullptr;
+    QTimer *m_cameraFrameTimer = nullptr;
+    QTimer *m_cameraReleaseTimer = nullptr;
+    int m_cameraFrameTimeoutMs = 5000;
+    int m_cameraReleaseTimeoutMs = 5000;
     int m_calleeOfferDelayMs = 1500;
     int m_negotiationTimeoutMs = 60000;
     std::atomic<bool> m_offerWanted{false};
