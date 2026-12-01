@@ -4659,7 +4659,6 @@ QObject *AppController::ai()
                     });
         }
     }
-#endif
     return m_ai.get();
 #else
     return nullptr;
