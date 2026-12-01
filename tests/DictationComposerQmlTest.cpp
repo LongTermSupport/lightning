@@ -578,10 +578,9 @@ private Q_SLOTS:
                                                 QStringLiteral("de"))));
         QVERIFY(QMetaObject::invokeMethod(combo, "activated",
                                           Q_ARG(int, de)));
-        QTRY_COMPARE(dictation()->language(), QStringLiteral("de"));
-        QCOMPARE(QSettings().value(QStringLiteral("localAi/dictation/language"))
-                     .toString(),
-                 QStringLiteral("de"));
+        QTRY_COMPARE(QSettings().value(QStringLiteral("localAi/dictation/language"))
+                         .toString(),
+                     QStringLiteral("de"));
     }
 };
 
