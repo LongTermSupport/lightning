@@ -47,8 +47,8 @@ specification.
 
 ## Totals
 
-- Exported declarations: **331** (307 string/buffer-returning `char*`/`unsigned char*`, 24 handle/status/void/number returns).
-- Kinds: accepted 151, send 67, auth 35, sub 32, sync 26, control 11, job 9.
+- Exported declarations: **332** (308 string/buffer-returning `char*`/`unsigned char*`, 24 handle/status/void/number returns).
+- Kinds: accepted 151, send 67, auth 35, sub 32, sync 26, control 11, job 10.
 - Asynchronous rows without a usable correlation key: **51** (recorded per row above).
 - Ignored-return call sites in `src/matrix/RustSdkMatrixClient.cpp`: **65**
   (44 legacy-contract, 21 fire-and-forget).
@@ -127,6 +127,7 @@ mx_rust_request_missing_secrets	accepted	requestMissingSecrets	none (bridge-glob
 mx_rust_import_room_keys	job	importRoomKeys	none (bridge-global; additive entry point required)	checked (error string)	room_key_import_started/_progress/_done/_failed	lifecycle	handleRustEvent	ffi-wrapper-contract	Long-running job with progress events.
 mx_rust_room_key_import_active	sync	logout/roomKeyImportActive	none	IGNORED (synchronous query; no terminal)	n/a (synchronous value)	none	none (no poll event)	ffi-wrapper-contract	Synchronous value; no operation identity or poll event.
 mx_rust_export_room_keys	job	exportRoomKeys	op_id	checked (error string)	room_key_export_progress, room_key_export_result	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	Long-running job with progress events.
+mx_rust_export_room_keys_scoped	job	startRoomKeyExport	op_id	checked (error string)	room_key_export_progress, room_key_export_result	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	Long-running job scoped to the supplied room IDs.
 mx_rust_timeline_open	sub	openRoomTimeline	room_id	checked (error string)	timeline_reset, timeline_diff, timeline_pagination, timeline_error, timeline_closed	lifecycle+room	handleRustEvent	ffi-wrapper-contract	Continuous subscription; consumers reject stale generations after close/switch.
 mx_rust_timeline_reload_at_live	sub	reloadRoomTimelineAtLive	room_id	checked (error string)	timeline_reset (trimmed_from)	lifecycle+room	handleRustEvent	ffi-wrapper-contract	Continuous subscription; consumers reject stale generations after close/switch.
 mx_rust_timeline_set_threads_in_live	sub	applyPerHandleSettings/setThreadRepliesInLiveTimeline	none	IGNORED (legacy contract: n/a (synchronous config; applies to next timeline))	n/a (synchronous config; applies to next timeline)	lifecycle+room	none (no poll event)	ffi-wrapper-contract	Continuous subscription; consumers reject stale generations after close/switch.

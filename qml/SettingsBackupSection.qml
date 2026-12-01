@@ -672,16 +672,17 @@ ColumnLayout {
                 }
             }
             Label {
+                readonly property int unsupportedCount:
+                    (backup.profilePreview.unsupported || []).length
                 Layout.fillWidth: true
-                visible: !!backup.profilePreview.unsupported
-                         && backup.profilePreview.unsupported.length > 0
+                visible: unsupportedCount > 0
                 wrapMode: Text.WordWrap
                 textFormat: Text.PlainText
                 color: AppTheme.stormTextMuted
                 font.pixelSize: AppTheme.textMeta
                 text: qsTr("%n entry(ies) were left out: they are not a "
                            + "device setting or would loosen privacy.",
-                           "", backup.profilePreview.unsupported.length)
+                           "", unsupportedCount)
             }
             RowLayout {
                 Layout.alignment: Qt.AlignRight

@@ -5402,8 +5402,9 @@ false);
             !attached(dot, QStringLiteral("ToolTip.visible")).toBool(), 2000);
 
         reportPresence(fake, bob, QStringLiteral("unavailable"), 0);
-        QCOMPARE(disc->property("color").value<QColor>(),
-                 themeColor(root, QStringLiteral("presenceAway")));
+        QColor away = themeColor(root, QStringLiteral("presenceAway"));
+        away.setAlphaF(0.55);
+        QCOMPARE(disc->property("color").value<QColor>(), away);
         QCOMPARE(dot->property("statusText").toString(), QStringLiteral("Away"));
 
         reportPresence(fake, bob, QStringLiteral("offline"), 5 * 60000 + 1000);
