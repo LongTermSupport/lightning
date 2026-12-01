@@ -3110,6 +3110,21 @@ void MockMatrixClient::appendEventForTest(const QString &roomId,
     Q_EMIT eventAppended(roomId, stamped);
 }
 
+void MockMatrixClient::replaceEventForTest(const QString &roomId,
+                                           const QString &oldEventId,
+                                           const TimelineEvent &newEvent)
+{
+    TimelineEvent *event = findEvent(roomId, oldEventId);
+    if (!event)
+        return;
+    TimelineEvent stamped = newEvent;
+    if (stamped.eventId.isEmpty())
+        stamped.eventId = oldEventId;
+    stamped.roomId = roomId;
+    *event = stamped;
+    Q_EMIT eventReplaced(roomId, oldEventId, stamped);
+}
+
 quint64 MockMatrixClient::resolveRoomTarget(const QString &input)
 {
     if (input.trimmed().isEmpty())

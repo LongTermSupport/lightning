@@ -9,6 +9,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQmlExpression>
@@ -30,7 +31,9 @@
 #include "ai/AiModelManager.h"
 #include "app/AppController.h"
 #include "auth/AuthManager.h"
+#include "matrix/MockMatrixClient.h"
 #include "media/VoicePlaybackController.h"
+#include "models/TimelineModel.h"
 
 using lightning::ai::AiController;
 using lightning::ai::Capability;
@@ -40,18 +43,52 @@ using lightning::ai::SourcePreparer;
 
 namespace {
 
-const QString kRoomId = QStringLiteral("!transcript:mock.local");
+const QString kRoomId = QStringLiteral("!general:mock.local");
 const QString kVoiceEvent = QStringLiteral("$voice");
 const QString kTextEvent = QStringLiteral("$text");
 const QString kImageEvent = QStringLiteral("$image");
 const QString kSecondEvent = QStringLiteral("$second");
 
+const char *kTimelineScene = R"QML(
+import QtQuick
+import QtQuick.Controls
+import MatrixClient
+
+ApplicationWindow {
+    width: 640
+    height: 720
+    visible: true
+    Flickable {
+        anchors.fill: parent
+        contentHeight: column.implicitHeight
+        Column {
+            id: column
+            width: parent.width
+            Repeater {
+                objectName: "transcriptRows"
+                model: app.timeline
+                delegate: MessageDelegate { width: column.width }
+            }
+        }
+    }
+}
+)QML";
+
 class TranscriptionPreparer final : public SourcePreparer
 {
 public:
+    explicit TranscriptionPreparer(TimelineModel *model) : m_model(model) {}
+
     bool accepts(const QString &roomId, const QString &eventId) const override
     {
-        return !roomId.isEmpty() && eventId == kVoiceEvent;
+        if (!m_model || roomId.isEmpty() || eventId.isEmpty())
+            return false;
+        const int row = rowForEvent(eventId);
+        if (row < 0)
+            return false;
+        const QModelIndex index = m_model->index(row, 0);
+        return m_model->data(index, TimelineModel::MediaIsVoiceRole).toBool()
+            || m_model->data(index, TimelineModel::IsAudioRole).toBool();
     }
 
     void prepare(const QString &roomId, const QString &eventId,
@@ -69,6 +106,18 @@ public:
         request.payloadInfo.insert(QStringLiteral("durationMs"), 2000);
         done(request, ErrorCode::None);
     }
+
+private:
+    int rowForEvent(const QString &eventId) const
+    {
+        for (int row = 0; row < m_model->rowCount(); ++row) {
+            if (m_model->eventIdAt(row) == eventId)
+                return row;
+        }
+        return -1;
+    }
+
+    TimelineModel *m_model = nullptr;
 };
 
 QVariantList transcriptSegments()
@@ -239,6 +288,7 @@ private:
     std::unique_ptr<FakeApp> m_fakeApp;
     std::unique_ptr<VoicePlaybackController> m_playback;
     std::unique_ptr<QQmlApplicationEngine> m_engine;
+    std::unique_ptr<QObject> m_sceneOwner;
     std::unique_ptr<QQuickWindow> m_window;
     QQuickItem *m_root = nullptr;
     QQuickItem *m_row = nullptr;
@@ -300,8 +350,9 @@ private:
         m_ai->setCapabilityEnabled(QStringLiteral("transcription"), true);
         m_ai->setCapabilityEnabled(QStringLiteral("translation"), true);
         m_ai->setLabsVisible(true);
-        m_ai->registerPreparer(Capability::Transcription,
-                               std::make_unique<TranscriptionPreparer>());
+        m_ai->registerPreparer(
+            Capability::Transcription,
+            std::make_unique<TranscriptionPreparer>(m_controller->timeline()));
     }
 
     void showLoaders()
@@ -325,72 +376,164 @@ private:
         QVERIFY(QTest::qWaitForWindowExposed(m_window.get()));
     }
 
-    void loadRow(const QString &eventId, bool isVoice, bool isImage)
+    void appendModelEvent(const QString &eventId, TimelineEvent::Type type,
+                          const QString &body, const QString &mediaKey,
+                          bool voice)
     {
-        loginController();
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        TimelineEvent event;
+        event.eventId = eventId;
+        event.sender = QStringLiteral("@bob:mock.local");
+        event.senderDisplayName = QStringLiteral("Bob");
+        event.body = body;
+        event.type = type;
+        event.status = TimelineEvent::Sent;
+        event.timestamp = QDateTime::currentDateTimeUtc();
+        event.mediaKey = mediaKey;
+        event.mediaSourceAvailable = !mediaKey.isEmpty();
+        event.mediaIsVoice = voice;
+        event.mediaMimetype = voice ? QStringLiteral("audio/ogg")
+                                    : type == TimelineEvent::Image
+                                      ? QStringLiteral("image/png") : QString();
+        event.mediaFilename = body;
+        event.mediaDurationMs = voice ? 2000 : 0;
+        mock->appendEventForTest(kRoomId, event);
+        QTRY_VERIFY([&] {
+            const auto *model = m_controller->timeline();
+            for (int row = 0; row < model->rowCount(); ++row) {
+                if (model->eventIdAt(row) == eventId)
+                    return true;
+            }
+            return false;
+        }());
+    }
 
-        QVariantMap fixture;
-        const auto roles = m_controller->timeline()->roleNames();
-        for (auto it = roles.cbegin(); it != roles.cend(); ++it)
-            fixture.insert(QString::fromUtf8(it.value()), QVariant{});
-        fixture.insert(QStringLiteral("isVirtual"), false);
-        fixture.insert(QStringLiteral("isStateActivity"), false);
-        fixture.insert(QStringLiteral("stateGroupEntries"), QVariantList{});
-        fixture.insert(QStringLiteral("showSenderIdentity"), true);
-        fixture.insert(QStringLiteral("itemId"), QString{});
-        fixture.insert(QStringLiteral("eventId"), eventId);
-        fixture.insert(QStringLiteral("sender"),
-                       QStringLiteral("@bob:mock.local"));
-        fixture.insert(QStringLiteral("senderDisplayName"), QStringLiteral("Bob"));
-        fixture.insert(QStringLiteral("senderInitials"), QStringLiteral("B"));
-        fixture.insert(QStringLiteral("body"), QStringLiteral("Original body"));
-        fixture.insert(QStringLiteral("eventType"), 0);
-        fixture.insert(QStringLiteral("status"), 0);
-        fixture.insert(QStringLiteral("isOwn"), false);
-        fixture.insert(QStringLiteral("replyToEventId"), QString{});
-        fixture.insert(QStringLiteral("timestamp"),
-                       QDateTime::currentDateTimeUtc());
-        fixture.insert(QStringLiteral("isEncrypted"), false);
-        fixture.insert(QStringLiteral("isDecrypted"), true);
-        fixture.insert(QStringLiteral("undecryptable"), false);
-        fixture.insert(QStringLiteral("redacted"), false);
-        fixture.insert(QStringLiteral("isImage"), isImage);
-        fixture.insert(QStringLiteral("isFile"), isVoice);
-        fixture.insert(QStringLiteral("mediaIsVoice"), isVoice);
-        fixture.insert(QStringLiteral("mediaKey"),
-                       isVoice ? QStringLiteral("mxc://mock/voice")
-                               : isImage ? QStringLiteral("mxc://mock/image")
-                                         : QString{});
-        fixture.insert(QStringLiteral("reactions"), QVariantList{});
+    void appendVoiceRow()
+    {
+        appendModelEvent(kVoiceEvent, TimelineEvent::Audio,
+                         QStringLiteral("voice.ogg"),
+                         QStringLiteral("mk-voice"), true);
+    }
 
+    void appendTextRow()
+    {
+        appendModelEvent(kTextEvent, TimelineEvent::TextMessage,
+                         QStringLiteral("Original body"), QString(), false);
+    }
+
+    void appendImageRow()
+    {
+        appendModelEvent(kImageEvent, TimelineEvent::Image,
+                         QStringLiteral("photo.png"),
+                         QStringLiteral("mk-image"), false);
+    }
+
+    void loadTimelineScene()
+    {
         m_engine = std::make_unique<QQmlApplicationEngine>();
         m_engine->rootContext()->setContextProperty(QStringLiteral("app"),
                                                     m_controller.get());
-        m_engine->rootContext()->setContextProperty(QStringLiteral("model"),
-                                                    fixture);
-        m_engine->loadFromModule(QStringLiteral("MatrixClient"),
-                                 QStringLiteral("MessageDelegate"));
-        QVERIFY(!m_engine->rootObjects().isEmpty());
-        m_row = qobject_cast<QQuickItem *>(m_engine->rootObjects().first());
-        QVERIFY(m_row);
-        m_row->setWidth(640);
-        m_window = std::make_unique<QQuickWindow>();
-        m_row->setParentItem(m_window->contentItem());
-        m_window->resize(640, 360);
-        m_window->show();
-        QVERIFY(QTest::qWaitForWindowExposed(m_window.get()));
+        QQmlComponent component(m_engine.get());
+        component.setData(QByteArray(kTimelineScene),
+                          QUrl(QStringLiteral("qrc:/transcriptTimeline.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        m_sceneOwner.reset(component.create());
+        QVERIFY(m_sceneOwner);
+        auto *window = qobject_cast<QQuickWindow *>(m_sceneOwner.get());
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        m_root = window->contentItem();
         QCoreApplication::processEvents();
+        QTRY_VERIFY(m_root->findChild<QObject *>(
+            QStringLiteral("transcriptRows")));
     }
 
-    void openMenu()
+    QQuickItem *rowForEvent(const QString &eventId)
     {
+        if (!m_root)
+            return nullptr;
+        auto *repeater = m_root->findChild<QObject *>(
+            QStringLiteral("transcriptRows"));
+        if (!repeater)
+            return nullptr;
+        const auto *model = m_controller->timeline();
+        for (int row = 0; row < model->rowCount(); ++row) {
+            if (model->eventIdAt(row) == eventId)
+                return itemAt(repeater, row);
+        }
+        return nullptr;
+    }
+
+    QString modelBody(const QString &eventId)
+    {
+        const auto *model = m_controller->timeline();
+        for (int row = 0; row < model->rowCount(); ++row) {
+            if (model->eventIdAt(row) == eventId) {
+                return model->data(model->index(row, 0),
+                                   TimelineModel::BodyRole).toString();
+            }
+        }
+        return QString();
+    }
+
+    void openMenu(QQuickItem *row)
+    {
+        QVERIFY(row);
         QVERIFY(QMetaObject::invokeMethod(
-            m_row, "openContextMenu",
-            Q_ARG(QVariant, m_row->width() / 2),
-            Q_ARG(QVariant, qMax<qreal>(8, m_row->height() / 2)),
+            row, "openContextMenu",
+            Q_ARG(QVariant, row->width() / 2),
+            Q_ARG(QVariant, qMax<qreal>(8, row->height() / 2)),
             Q_ARG(QVariant, false)));
-        QTRY_VERIFY(m_row->findChild<QQuickItem *>(
+        QTRY_VERIFY(row->findChild<QQuickItem *>(
             QStringLiteral("localAiTranscribeMenuItem")));
+    }
+
+    QQuickItem *transcribeItem(QQuickItem *row)
+    {
+        return row ? row->findChild<QQuickItem *>(
+                         QStringLiteral("localAiTranscribeMenuItem"))
+                   : nullptr;
+    }
+
+    void startUnrelatedPlayback()
+    {
+        m_controller->voicePlayback()->setSourceResolverForTest(
+            [this](const QString &mediaKey) {
+                if (mediaKey == QLatin1String("mk-one"))
+                    return QUrl::fromLocalFile(m_clipOne).toString();
+                if (mediaKey == QLatin1String("mk-two"))
+                    return QUrl::fromLocalFile(m_clipTwo).toString();
+                return QString();
+            });
+        m_controller->voicePlayback()->play(
+            QStringLiteral("$unrelated"), kRoomId, QStringLiteral("mk-one"),
+            voiceMeta());
+        QTRY_VERIFY(m_controller->voicePlayback()->loaded());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            m_controller->voicePlayback()->duration() > 1000, 5000);
+        m_controller->voicePlayback()->pause();
+        QTRY_VERIFY(!m_controller->voicePlayback()->playing());
+    }
+
+    void runVoiceTranscription(QQuickItem *row)
+    {
+        openMenu(row);
+        auto *transcribe = transcribeItem(row);
+        QVERIFY(transcribe);
+        QTRY_VERIFY(transcribe->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(transcribe, "triggered"));
+        QTRY_COMPARE(m_ai->result(kVoiceEvent, QStringLiteral("transcription"))
+                         .value(QStringLiteral("state")).toString(),
+                     QStringLiteral("done"));
+    }
+
+    QQuickItem *transcriptLoader(QQuickItem *row)
+    {
+        return row ? findItem(row,
+                              QStringLiteral("localAiResultLoader_transcription"))
+                   : nullptr;
     }
 
     void loadResultBlock(const QString &capability, const QString &eventId,
@@ -457,6 +600,7 @@ private Q_SLOTS:
         m_root = nullptr;
         m_row = nullptr;
         m_ai = nullptr;
+        m_sceneOwner.reset();
         m_window.reset();
         m_engine.reset();
         m_fakeApp.reset();
@@ -469,13 +613,16 @@ private Q_SLOTS:
 
     void aVoiceRowOffersTranscription()
     {
-        loadRow(kVoiceEvent, true, false);
-        openMenu();
-        auto *transcribe = m_row->findChild<QQuickItem *>(
-            QStringLiteral("localAiTranscribeMenuItem"));
+        loginController();
+        appendVoiceRow();
+        loadTimelineScene();
+        auto *row = rowForEvent(kVoiceEvent);
+        QVERIFY(row);
+        openMenu(row);
+        auto *transcribe = transcribeItem(row);
         QVERIFY(transcribe);
         QTRY_VERIFY(transcribe->isVisible());
-        auto *extract = m_row->findChild<QQuickItem *>(
+        auto *extract = row->findChild<QQuickItem *>(
             QStringLiteral("localAiExtractTextMenuItem"));
         QVERIFY(extract);
         QVERIFY(!extract->isVisible());
@@ -483,60 +630,53 @@ private Q_SLOTS:
 
     void aTextRowDoesNotOfferTranscription()
     {
-        loadRow(kTextEvent, false, false);
-        openMenu();
-        auto *transcribe = m_row->findChild<QQuickItem *>(
-            QStringLiteral("localAiTranscribeMenuItem"));
+        loginController();
+        appendTextRow();
+        loadTimelineScene();
+        auto *row = rowForEvent(kTextEvent);
+        QVERIFY(row);
+        openMenu(row);
+        auto *transcribe = transcribeItem(row);
         QVERIFY(transcribe);
         QTRY_VERIFY(!transcribe->isVisible());
     }
 
     void anImageRowDoesNotOfferTranscription()
     {
-        loadRow(kImageEvent, false, true);
-        openMenu();
-        auto *transcribe = m_row->findChild<QQuickItem *>(
-            QStringLiteral("localAiTranscribeMenuItem"));
+        loginController();
+        appendImageRow();
+        loadTimelineScene();
+        auto *row = rowForEvent(kImageEvent);
+        QVERIFY(row);
+        openMenu(row);
+        auto *transcribe = transcribeItem(row);
         QVERIFY(transcribe);
         QTRY_VERIFY(!transcribe->isVisible());
     }
 
     void transcribingAVoiceRowKeepsTheOriginalAndShowsTheTranscript()
     {
-        loadRow(kVoiceEvent, true, false);
-        const QVariantMap before =
-            m_engine->rootContext()->contextProperty(QStringLiteral("model"))
-                .toMap();
-        auto *bodyBefore = findItem(m_row, QStringLiteral("messageBody"));
-        const QString original = bodyBefore ? bodyBefore->property("text").toString()
-                                            : QString();
-        openMenu();
-        auto *transcribe = m_row->findChild<QQuickItem *>(
-            QStringLiteral("localAiTranscribeMenuItem"));
-        QVERIFY(transcribe);
-        QTRY_VERIFY(transcribe->isVisible());
-        QVERIFY(QMetaObject::invokeMethod(transcribe, "triggered"));
+        loginController();
+        appendVoiceRow();
+        loadTimelineScene();
+        auto *row = rowForEvent(kVoiceEvent);
+        QVERIFY(row);
+        const QString originalBody = modelBody(kVoiceEvent);
+        QCOMPARE(originalBody, QStringLiteral("voice.ogg"));
+        runVoiceTranscription(row);
 
-        QTRY_COMPARE(m_ai->result(kVoiceEvent, QStringLiteral("transcription"))
-                         .value(QStringLiteral("state")).toString(),
-                     QStringLiteral("done"));
-        QQuickItem *loader = nullptr;
-        QTRY_VERIFY((loader = findItem(
-                         m_row,
-                         QStringLiteral("localAiResultLoader_transcription"))));
+        auto *loader = transcriptLoader(row);
+        QVERIFY(loader);
         QTRY_VERIFY(loader->property("active").toBool());
         QQuickItem *block = nullptr;
         QTRY_VERIFY((block = loader->property("item").value<QQuickItem *>()));
         QTRY_VERIFY(accessibleName(block, QStringLiteral("Accessible.name"))
                         .startsWith(QStringLiteral("Transcript:")));
+        QCOMPARE(modelBody(kVoiceEvent), originalBody);
 
-        const QVariantMap after =
-            m_engine->rootContext()->contextProperty(QStringLiteral("model"))
-                .toMap();
-        QCOMPARE(after.value(QStringLiteral("body")).toString(),
-                 before.value(QStringLiteral("body")).toString());
-        if (bodyBefore)
-            QCOMPARE(bodyBefore->property("text").toString(), original);
+        auto *body = findItem(row, QStringLiteral("messageBody"));
+        if (body)
+            QCOMPARE(body->property("text").toString(), originalBody);
     }
 
     void onlyTranscriptionResultsExposeSegmentActions()
@@ -585,6 +725,32 @@ private Q_SLOTS:
         QTRY_VERIFY(qAbs(m_playback->position() - 1500) < 250);
     }
 
+    void aRefreshedTranscriptSwitchesReplacementMediaForTheSameEvent()
+    {
+        loadResultBlock(QStringLiteral("transcription"), kSecondEvent,
+                        QStringLiteral("mk-two"), transcriptSegments());
+        installSources();
+        m_playback->play(kSecondEvent, kRoomId, QStringLiteral("mk-one"),
+                         voiceMeta());
+        QTRY_VERIFY(m_playback->loaded());
+        QTRY_VERIFY_WITH_TIMEOUT(m_playback->duration() > 1000, 5000);
+        m_playback->pause();
+        QCOMPARE(m_playback->mediaKey(), QStringLiteral("mk-one"));
+
+        auto *repeater = m_root->findChild<QObject *>(
+            QStringLiteral("localAiSegments"));
+        QVERIFY(repeater);
+        QTRY_COMPARE(repeater->property("count").toInt(), 2);
+        QQuickItem *second = itemAt(repeater, 1);
+        QVERIFY(second);
+        QVERIFY(QMetaObject::invokeMethod(second, "clicked"));
+
+        QTRY_COMPARE(m_playback->mediaKey(), QStringLiteral("mk-two"));
+        QTRY_VERIFY_WITH_TIMEOUT(m_playback->loaded()
+                                     && m_playback->seekable(), 5000);
+        QTRY_VERIFY(qAbs(m_playback->position() - 1500) < 250);
+    }
+
     void aSegmentWithoutMediaDoesNotSeekAnotherClip()
     {
         loadResultBlock(QStringLiteral("transcription"), kSecondEvent,
@@ -614,59 +780,91 @@ private Q_SLOTS:
                                 .arg(m_playback->position())));
     }
 
-    void aRemovedResultWithdrawsTheSegmentAction()
+    void removingTheEventRowWithdrawsTheSegmentAction()
     {
-        loadResultBlock(QStringLiteral("transcription"), kSecondEvent,
-                        QStringLiteral("mk-two"), transcriptSegments());
-        auto *repeater = m_root->findChild<QObject *>(
+        loginController();
+        appendVoiceRow();
+        loadTimelineScene();
+        auto *row = rowForEvent(kVoiceEvent);
+        QVERIFY(row);
+        runVoiceTranscription(row);
+        auto *loader = transcriptLoader(row);
+        QVERIFY(loader);
+        QQuickItem *block = nullptr;
+        QTRY_VERIFY((block = loader->property("item").value<QQuickItem *>()));
+        auto *repeater = block->findChild<QObject *>(
             QStringLiteral("localAiSegments"));
         QVERIFY(repeater);
         QTRY_COMPARE(repeater->property("count").toInt(), 2);
+        startUnrelatedPlayback();
 
-        m_fakeAi->clearResult();
-        QTRY_COMPARE(repeater->property("count").toInt(), 0);
-        QCOMPARE(m_playback->eventId(), QString());
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        int rowIndex = -1;
+        const auto *model = m_controller->timeline();
+        for (int index = 0; index < model->rowCount(); ++index) {
+            if (model->eventIdAt(index) == kVoiceEvent) {
+                rowIndex = index;
+                break;
+            }
+        }
+        QVERIFY(rowIndex >= 0);
+        QVERIFY(QMetaObject::invokeMethod(
+            mock, "eventRemovedAt", Q_ARG(QString, kRoomId),
+            Q_ARG(int, rowIndex)));
+
+        QTRY_VERIFY(!rowForEvent(kVoiceEvent));
+        QCOMPARE(m_controller->voicePlayback()->eventId(),
+                 QStringLiteral("$unrelated"));
+        QCOMPARE(m_controller->voicePlayback()->mediaKey(),
+                 QStringLiteral("mk-one"));
     }
 
     void redactingTheSourceRemovesTheTranscript()
     {
         loginController();
-        showLoaders();
-        m_ai->runForEvent(QStringLiteral("transcription"), kRoomId, kVoiceEvent);
-        QTRY_COMPARE(m_ai->result(kVoiceEvent, QStringLiteral("transcription"))
-                         .value(QStringLiteral("state")).toString(),
-                     QStringLiteral("done"));
-        auto *loader = findItem(
-            m_root, QStringLiteral("localAiResultLoader_transcription"));
+        appendVoiceRow();
+        loadTimelineScene();
+        auto *row = rowForEvent(kVoiceEvent);
+        QVERIFY(row);
+        runVoiceTranscription(row);
+        auto *loader = transcriptLoader(row);
         QVERIFY(loader);
         QTRY_VERIFY(loader->property("active").toBool());
-        QQuickItem *block = nullptr;
-        QTRY_VERIFY((block = loader->property("item").value<QQuickItem *>()));
-        QVERIFY(accessibleName(block, QStringLiteral("Accessible.name"))
-                    .startsWith(QStringLiteral("Transcript:")));
+        startUnrelatedPlayback();
 
-        m_ai->invalidateSource(kRoomId, kVoiceEvent, true);
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        mock->redactEvent(kRoomId, kVoiceEvent, QStringLiteral("test"));
+
         QTRY_VERIFY(!loader->property("active").toBool());
-        QVERIFY(!m_controller->voicePlayback()->isCurrent(kVoiceEvent));
+        QCOMPARE(m_controller->voicePlayback()->eventId(),
+                 QStringLiteral("$unrelated"));
+        QCOMPARE(m_controller->voicePlayback()->mediaKey(),
+                 QStringLiteral("mk-one"));
     }
 
     void editingTheSourceDropsTheStaleTranscript()
     {
         loginController();
-        showLoaders();
-        m_ai->runForEvent(QStringLiteral("transcription"), kRoomId, kVoiceEvent);
-        QTRY_COMPARE(m_ai->result(kVoiceEvent, QStringLiteral("transcription"))
-                         .value(QStringLiteral("state")).toString(),
-                     QStringLiteral("done"));
-        auto *loader = findItem(
-            m_root, QStringLiteral("localAiResultLoader_transcription"));
+        appendVoiceRow();
+        loadTimelineScene();
+        auto *row = rowForEvent(kVoiceEvent);
+        QVERIFY(row);
+        runVoiceTranscription(row);
+        auto *loader = transcriptLoader(row);
         QVERIFY(loader);
         QQuickItem *block = nullptr;
         QTRY_VERIFY((block = loader->property("item").value<QQuickItem *>()));
         QTRY_VERIFY(block->property("resultText").toString().length() > 0);
+        startUnrelatedPlayback();
 
-        m_ai->invalidateSource(kRoomId, kVoiceEvent, false);
-        QTRY_COMPARE(block->property("state").toMap()
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        mock->editMessage(kRoomId, kVoiceEvent,
+                          QStringLiteral("edited voice.ogg"));
+
+        QTRY_COMPARE(m_ai->result(kVoiceEvent, QStringLiteral("transcription"))
                          .value(QStringLiteral("state")).toString(),
                      QStringLiteral("failed"));
         QCOMPARE(block->property("resultText").toString(), QString());
@@ -674,7 +872,48 @@ private Q_SLOTS:
             QStringLiteral("localAiSegments"));
         if (repeater)
             QTRY_COMPARE(repeater->property("count").toInt(), 0);
-        QVERIFY(!m_controller->voicePlayback()->isCurrent(kVoiceEvent));
+        QCOMPARE(m_controller->voicePlayback()->eventId(),
+                 QStringLiteral("$unrelated"));
+        QCOMPARE(m_controller->voicePlayback()->mediaKey(),
+                 QStringLiteral("mk-one"));
+    }
+
+    void replacingTheSourceDropsTheStaleTranscript()
+    {
+        loginController();
+        appendVoiceRow();
+        loadTimelineScene();
+        auto *row = rowForEvent(kVoiceEvent);
+        QVERIFY(row);
+        runVoiceTranscription(row);
+        auto *loader = transcriptLoader(row);
+        QVERIFY(loader);
+        QQuickItem *block = nullptr;
+        QTRY_VERIFY((block = loader->property("item").value<QQuickItem *>()));
+        QTRY_VERIFY(block->property("resultText").toString().length() > 0);
+        startUnrelatedPlayback();
+
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        TimelineEvent replacement;
+        replacement.eventId = kVoiceEvent;
+        replacement.sender = QStringLiteral("@bob:mock.local");
+        replacement.body = QStringLiteral("replacement.ogg");
+        replacement.type = TimelineEvent::Audio;
+        replacement.mediaKey = QStringLiteral("mk-voice");
+        replacement.mediaSourceAvailable = true;
+        replacement.mediaIsVoice = true;
+        replacement.timestamp = QDateTime::currentDateTimeUtc();
+        mock->replaceEventForTest(kRoomId, kVoiceEvent, replacement);
+
+        QTRY_COMPARE(m_ai->result(kVoiceEvent, QStringLiteral("transcription"))
+                         .value(QStringLiteral("state")).toString(),
+                     QStringLiteral("failed"));
+        QCOMPARE(block->property("resultText").toString(), QString());
+        QCOMPARE(m_controller->voicePlayback()->eventId(),
+                 QStringLiteral("$unrelated"));
+        QCOMPARE(m_controller->voicePlayback()->mediaKey(),
+                 QStringLiteral("mk-one"));
     }
 };
 

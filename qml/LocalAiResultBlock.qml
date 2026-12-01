@@ -148,7 +148,8 @@ Rectangle {
                                        ? app.voicePlayback : null
                         if (!playback || root.mediaKey.length === 0)
                             return
-                        if (playback.isCurrent(root.eventId)) {
+                        if (playback.isCurrent(root.eventId)
+                                && playback.mediaKey === root.mediaKey) {
                             playback.seek(modelData.startMs)
                             return
                         }
