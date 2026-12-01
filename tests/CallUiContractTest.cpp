@@ -6524,6 +6524,7 @@ Item {
         app.auth()->login(QStringLiteral("https://mock.local"),
                           QStringLiteral("alice"), QStringLiteral("unused"));
         QVERIFY(loginSpy.wait(3000));
+        app.groupCall()->setLocalMediaStateForTest(true, false);
 
         QQmlEngine engine;
         engine.rootContext()->setContextProperty("app", &app);
@@ -6593,6 +6594,22 @@ Item {
         QVERIFY(applied != nullptr);
         QTRY_VERIFY(applied->property("active").toBool());
 
+        app.groupCall()->setLocalMediaStateForTest(false, false);
+        QTRY_VERIFY2(!applied->property("active").toBool(),
+                     "the in-use row survived the camera being turned off");
+        QMetaObject::invokeMethod(menu, "close");
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QMetaObject::invokeMethod(chevron, "openMenu");
+        QTRY_VERIFY(menu->property("opened").toBool());
+        auto *systemDefaultBeforeFailure = menu->findChild<QQuickItem *>(
+            QStringLiteral("callMenuCameraSystemDefault"));
+        QVERIFY(systemDefaultBeforeFailure != nullptr);
+        QVERIFY2(!systemDefaultBeforeFailure->property("text").toString()
+                      .contains(QStringLiteral("(in use)")),
+                 qPrintable(systemDefaultBeforeFailure->property("text")
+                                .toString()));
+
+        app.settings()->setPreferredCameraId(QStringLiteral("camera-b"));
         const quint64 second = devices->noteCameraSwitchStarted(
             generation, QStringLiteral("camera-b"));
         QVERIFY(devices->noteCameraSwitchFailed(second, generation,
@@ -6616,9 +6633,15 @@ Item {
         QVERIFY2(systemDefault->property("enabled").toBool(),
                  "a failed switch must leave the system default usable");
 
+        QSignalSpy retries(devices,
+                           SIGNAL(cameraSwitchRetryRequested(QString)));
         QVERIFY(QMetaObject::invokeMethod(retry, "triggered"));
-        QTRY_COMPARE(app.settings()->preferredCameraId(),
-                     QStringLiteral("camera-b"));
+        QTRY_COMPARE(retries.count(), 1);
+        QCOMPARE(retries.at(0).at(0).toString(), QStringLiteral("camera-b"));
+        QCOMPARE(app.settings()->preferredCameraId(),
+                 QStringLiteral("camera-b"));
+        QVERIFY2(!app.groupCall()->cameraOn(),
+                 "the failed camera must stay off until an attempt starts");
     }
 
     void theCameraPanelTellsSelectedFromAppliedAndOffersRetry()
@@ -6628,6 +6651,7 @@ Item {
         app.auth()->login(QStringLiteral("https://mock.local"),
                           QStringLiteral("alice"), QStringLiteral("unused"));
         QVERIFY(loginSpy.wait(3000));
+        app.groupCall()->setLocalMediaStateForTest(true, false);
 
         QQmlEngine engine;
         engine.rootContext()->setContextProperty("app", &app);
@@ -6690,6 +6714,10 @@ Item {
                      .startsWith(QStringLiteral("In use now")),
                  qPrintable(appliedText->property("text").toString()));
 
+        app.groupCall()->setLocalMediaStateForTest(false, false);
+        QTRY_VERIFY2(!applied->property("active").toBool(),
+                     "the in-use line survived the camera being turned off");
+        app.settings()->setPreferredCameraId(QStringLiteral("camera-b"));
         const quint64 failedSerial = devices->noteCameraSwitchStarted(
             generation, QStringLiteral("camera-b"));
         QVERIFY(devices->noteCameraSwitchFailed(
@@ -6706,9 +6734,123 @@ Item {
         auto *retry = panel->findChild<QQuickItem *>(
             QStringLiteral("callDeviceCameraRetry"));
         QVERIFY(retry != nullptr);
+        QSignalSpy retries(devices,
+                           SIGNAL(cameraSwitchRetryRequested(QString)));
         QVERIFY(QMetaObject::invokeMethod(retry, "clicked"));
-        QTRY_COMPARE(app.settings()->preferredCameraId(),
-                     QStringLiteral("camera-b"));
+        QTRY_COMPARE(retries.count(), 1);
+        QCOMPARE(retries.at(0).at(0).toString(), QStringLiteral("camera-b"));
+        QCOMPARE(app.settings()->preferredCameraId(),
+                 QStringLiteral("camera-b"));
+        QVERIFY2(!app.groupCall()->cameraOn(),
+                 "the failed camera must stay off until an attempt starts");
+    }
+
+    void theCameraInUseRowsFollowTheOwningCallsCapture()
+    {
+        CameraSettingsStub settings;
+        CameraDevicesStub devices;
+        CameraUiApp app(&devices, &settings);
+        app.callsStub()->setState(
+            static_cast<int>(CallController::State::Active));
+        app.callsStub()->setCameraOn(true);
+
+        const quint64 serial = devices.noteCameraSwitchStarted(
+            4, QStringLiteral("camera-b"));
+        QVERIFY(devices.noteCameraSwitchApplied(
+            serial, 4, QStringLiteral("camera-b")));
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("app", &app);
+        QQuickWindow window;
+        window.resize(400, 600);
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(R"(
+import QtQuick
+import MatrixClient
+Item {
+    width: 400
+    height: 600
+    CallDeviceChevron {
+        objectName: "fixtureCameraChevron"
+        kind: "camera"
+        x: 20
+        y: 20
+    }
+}
+)"), QUrl(QStringLiteral("qrc:/camerainusecapture.qml")));
+        QVERIFY2(component.errors().isEmpty(),
+                 qPrintable(component.errorString()));
+        std::unique_ptr<QObject> owner(component.create());
+        auto *outer = qobject_cast<QQuickItem *>(owner.get());
+        QVERIFY2(outer != nullptr, "the in-use fixture must instantiate");
+        outer->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        settle();
+
+        auto *chevron =
+            outer->findChild<QQuickItem *>(QStringLiteral("fixtureCameraChevron"));
+        QVERIFY(chevron != nullptr);
+        auto *menu =
+            chevron->findChild<QObject *>(QStringLiteral("callDeviceMenu"));
+        QVERIFY(menu != nullptr);
+        QMetaObject::invokeMethod(chevron, "openMenu");
+        QTRY_VERIFY(menu->property("opened").toBool());
+
+        auto *rows =
+            menu->findChild<QObject *>(QStringLiteral("callMenuCameraRows"));
+        QVERIFY(rows != nullptr);
+        const auto row = [rows](int index) {
+            QQuickItem *item = nullptr;
+            QMetaObject::invokeMethod(rows, "itemAt",
+                                      Q_RETURN_ARG(QQuickItem *, item),
+                                      Q_ARG(int, index));
+            return item;
+        };
+        auto *selectedRow = row(0);
+        auto *appliedRow = row(1);
+        QVERIFY(selectedRow != nullptr);
+        QVERIFY(appliedRow != nullptr);
+        auto *appliedLoader = menu->findChild<QQuickItem *>(
+            QStringLiteral("callMenuCameraApplied"));
+        QVERIFY(appliedLoader != nullptr);
+
+        QTRY_VERIFY(appliedLoader->property("active").toBool());
+        QTRY_VERIFY2(appliedRow->property("text").toString()
+                         .contains(QStringLiteral("(in use)")),
+                     qPrintable(appliedRow->property("text").toString()));
+        QVERIFY(selectedRow->property("radioSelected").toBool());
+
+        app.callsStub()->setCameraOn(false);
+        QTRY_VERIFY(!appliedLoader->property("active").toBool());
+        QTRY_VERIFY2(!appliedRow->property("text").toString()
+                         .contains(QStringLiteral("(in use)")),
+                     qPrintable(appliedRow->property("text").toString()));
+        QMetaObject::invokeMethod(menu, "close");
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QMetaObject::invokeMethod(chevron, "openMenu");
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTRY_VERIFY(!appliedLoader->property("active").toBool());
+        QVERIFY2(!appliedRow->property("text").toString()
+                      .contains(QStringLiteral("(in use)")),
+                 qPrintable(appliedRow->property("text").toString()));
+        QVERIFY2(selectedRow->property("radioSelected").toBool(),
+                 "turning the camera off dropped the selected camera");
+        QCOMPARE(devices.activeCameraId(), QStringLiteral("camera-a"));
+
+        app.callsStub()->setCameraOn(false);
+        app.groupCallStub()->setActive(true);
+        app.groupCallStub()->setCameraOn(true);
+        QTRY_VERIFY(appliedLoader->property("active").toBool());
+        QTRY_VERIFY2(appliedRow->property("text").toString()
+                         .contains(QStringLiteral("(in use)")),
+                     qPrintable(appliedRow->property("text").toString()));
+        app.groupCallStub()->setCameraOn(false);
+        QTRY_VERIFY2(!appliedLoader->property("active").toBool(),
+                     "the SFU lane kept an in-use row with no capture");
+        QTRY_VERIFY2(!appliedRow->property("text").toString()
+                         .contains(QStringLiteral("(in use)")),
+                     qPrintable(appliedRow->property("text").toString()));
     }
 
     void theCameraChevronMenuIsKeyboardOperable()
