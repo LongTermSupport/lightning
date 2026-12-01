@@ -8902,7 +8902,7 @@ pub unsafe extern "C" fn mx_rust_search_index_deep(
                             "indexed_rooms": stats.rooms, "category": "",
                         }));
                     }
-                    Err(error) if cancelled => enqueue_terminal_routed(&terminal, None, None, json!({
+                    Err(_cancelled_error) if cancelled => enqueue_terminal_routed(&terminal, None, None, json!({
                         "type": "search_index_deepened", "op_id": op_id,
                         "ok": false, "room_id": room_id, "pages": 0,
                         "reached_start": false, "written": 0,
@@ -9376,6 +9376,7 @@ pub unsafe extern "C" fn mx_rust_search_index_all_start(
         let task_jobs = Arc::clone(&bridge.index_jobs);
         let task_panic_jobs = Arc::clone(&bridge.index_jobs);
         let task_terminal = Arc::clone(&terminal);
+        let inner_terminal = Arc::clone(&terminal);
         let spawned = bridge.try_spawn_room_action(async move {
             let ran = CatchPanic::new(async move {
                 let ending = drive_index_all(gate, client, timelines, index).await;
@@ -9392,7 +9393,7 @@ pub unsafe extern "C" fn mx_rust_search_index_all_start(
                 if let Some(mut settlements) = settlements {
                     finish_index_job_exits(std::mem::take(&mut settlements.exits));
                     settle_index_controls(
-                        &task_terminal, std::mem::take(&mut settlements.controls));
+                        &inner_terminal, std::mem::take(&mut settlements.controls));
                     detach_index_controls(std::mem::take(&mut settlements.detached));
                 }
             })
