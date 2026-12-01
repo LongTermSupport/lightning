@@ -1164,6 +1164,7 @@ private:
     bool claimCrossAccountOpen(const QString &accountUserId,
                                const QString &roomId, const QString &eventId,
                                const QString &threadRootId);
+    friend class CrossAccountOpenTest;
     struct ParkedOpen;
     void dispatchAccountAction(const ParkedOpen &action);
     void tryFireParkedOpen();
@@ -1336,6 +1337,7 @@ private:
         quint64 request = 0;
     };
     std::optional<ParkedOpen> m_parkedOpen;
+    std::optional<ParkedOpen> m_queuedAccountAction;
     quint64 m_accountActionSerial = 0;
     quint64 m_accountActionRequest = 0;
     std::unique_ptr<QTimer> m_parkedOpenTimer;
