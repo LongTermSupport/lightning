@@ -9522,23 +9522,24 @@ mod product_event_send_tests {
         drop(rt);
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_queued_result_keeps_its_sdk_transaction_under_command_pressure() {
+    #[test]
+    fn a_queued_result_keeps_its_sdk_transaction_under_command_pressure() {
         let room = room_id!("!product:localhost");
-        let server = MatrixMockServer::new().await;
-        server.mock_room_state_encryption().plain().mount().await;
-        server
-            .mock_room_send()
-            .ok(event_id!("$queued:localhost"))
-            .mount()
-            .await;
-        let client = joined_client(&server, room).await;
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        let (server, client) = rt.block_on(async {
+            let server = MatrixMockServer::new().await;
+            server.mock_room_state_encryption().plain().mount().await;
+            server
+                .mock_room_send()
+                .ok(event_id!("$queued:localhost"))
+                .mount()
+                .await;
+            let client = joined_client(&server, room).await;
+            (server, client)
+        });
         let mut updates = {
             let room_handle = client.get_room(room).expect("joined room");
-            room_handle
-                .send_queue()
-                .subscribe()
-                .await
+            rt.block_on(async { room_handle.send_queue().subscribe().await })
                 .expect("subscribe")
                 .1
         };
@@ -9581,6 +9582,7 @@ mod product_event_send_tests {
         );
         drop(bridge);
         drop(server);
+        drop(rt);
     }
 
     #[test]
@@ -9663,13 +9665,12 @@ mod product_event_send_tests {
         let mut admitted = 0usize;
         for (index, (event_type, content, category)) in cases.into_iter().enumerate() {
             let op_id = 100 + index as u64;
-            let txn = (event_type == PLAYBACK).then(|| HEX32.to_owned());
             send_product_event(
                 &bridge,
                 event_type.to_owned(),
                 room.to_string(),
                 content,
-                txn,
+                None,
                 op_id,
             )
             .expect("accepted for admission");
