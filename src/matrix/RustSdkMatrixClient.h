@@ -1055,37 +1055,9 @@ private:
     class OAuthCallbackServer *m_oauthCallback = nullptr;
     QString m_oauthHomeserver;
     bool m_oauthInFlight = false;
-    bool m_oauthFinishing = false;
-    bool m_oauthCancelAfterFinish = false;
     class OAuthCallbackServer *m_ssoCallback = nullptr;
     QString m_ssoHomeserver;
     bool m_ssoInFlight = false;
-    bool m_ssoFinishing = false;
-    bool m_ssoCancelAfterFinish = false;
-    QSet<QString> m_browserAccountsAtStart;
-    struct BrowserAdoption {
-        matrix::app_data::AccountIdentity identity;
-        QString homeserver;
-        QString userId;
-        QString deviceId;
-        QString clientId;
-        QString accessToken;
-        QString refreshToken;
-        QString flow;
-        QString previousAccess;
-        QString previousRefresh;
-        QString previousDeviceId;
-        QString previousAuthType;
-        QString previousClientId;
-        void *signInHandle = nullptr;
-        bool saved = false;
-        bool cancelled = false;
-        bool pending = false;
-    };
-    BrowserAdoption m_browserAdoption;
-    void cancelPendingBrowserAdoption(const QString &flow);
-    void finishCancelledBrowserAdoption();
-    void endBrowserAdoption();
     QString rustStorePathForUser(const QString &userIdForStore) const;
     void pollRustEvents();
     void drainSdkEvents(const std::function<QByteArray()> &next,
