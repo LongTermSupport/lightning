@@ -3530,6 +3530,17 @@ if(BUILD_TESTING)
         add_test(NAME operation-ledger COMMAND operation-ledger-test)
         set_tests_properties(operation-ledger PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+        # Typed product events: one terminal per accepted request, queued
+        # refusal, duplicate/late rejection and view-scoped delivery.
+        qt_add_executable(product-event-bridge-test
+            tests/ProductEventBridgeTest.cpp
+        )
+        lightning_configure_qml_test(product-event-bridge-test)
+        target_include_directories(product-event-bridge-test PRIVATE src)
+        add_test(NAME product-event-bridge COMMAND product-event-bridge-test)
+        set_tests_properties(product-event-bridge PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
     # Live-timeline diff translation and generation tracking. Pure Qt, so it
