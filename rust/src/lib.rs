@@ -19987,6 +19987,42 @@ mod event_lookup_outcome_tests {
         unsafe { finish(handle, dir) };
     }
 
+    unsafe fn wait_room_metadata_terminal(
+        handle: *mut c_void,
+        op_id: u64,
+        event_type: &str,
+    ) -> Value {
+        let bridge = state(handle);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut observed = Vec::new();
+        loop {
+            for command in [true, false] {
+                observed.extend(unsafe { drain(handle, command) }
+                    .into_iter().map(|value| (command, value)));
+            }
+            if bridge.room_action_tasks.lock().expect("room action tasks")
+                .iter().all(|task| task.is_finished())
+            {
+                for command in [true, false] {
+                    observed.extend(unsafe { drain(handle, command) }
+                        .into_iter().map(|value| (command, value)));
+                }
+                break;
+            }
+            assert!(Instant::now() < deadline, "operation {op_id} did not finish");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut terminals: Vec<_> = observed.into_iter().filter(|(_, value)| {
+            value["op_id"] == op_id && matches!(value["type"].as_str(),
+                Some("room_edit_result" | "room_moderation_result" | "op_outcome"))
+        }).collect();
+        assert_eq!(terminals.len(), 1, "operation {op_id} must have one terminal across both lanes");
+        let (command, value) = terminals.pop().unwrap();
+        assert!(command, "the typed result did not use the reserved terminal lane");
+        assert_eq!(value["type"], event_type);
+        value
+    }
+
     #[test]
     fn room_metadata_starts_refuse_without_a_session_and_queue_nothing() {
         let (handle, dir) = bridge("ffi-room-metadata-no-session");
@@ -20075,16 +20111,13 @@ mod event_lookup_outcome_tests {
             let err = take(super::mx_rust_set_room_name(
                 handle, room.as_ptr(), name.as_ptr(), 9301));
             assert!(err.is_empty(), "name refused: {err}");
-            let (command, found) = wait_any(handle, "room name", |value| {
-                value["type"] == "room_edit_result" && value["op_id"] == 9301
-            });
-            assert!(command, "the typed result did not use the reserved terminal lane");
+            let found = wait_room_metadata_terminal(
+                handle, 9301, "room_edit_result");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["room_id"], "!name-ok:localhost");
             assert_eq!(found["field"], "name");
             assert_eq!(found["ok"], true);
             assert_eq!(found["category"], "");
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9301, lifecycle);
             bridge.runtime.block_on(server.server().verify());
             finish(handle, dir);
@@ -20111,13 +20144,10 @@ mod event_lookup_outcome_tests {
             let err = take(super::mx_rust_set_room_topic(
                 handle, room.as_ptr(), topic.as_ptr(), 9401));
             assert!(err.is_empty(), "topic refused: {err}");
-            let (command, found) = wait_any(handle, "room topic", |value| {
-                value["type"] == "room_edit_result" && value["op_id"] == 9401
-            });
-            assert!(command, "the typed result did not use the reserved terminal lane");
+            let found = wait_room_metadata_terminal(
+                handle, 9401, "room_edit_result");
             assert_eq!(found["field"], "topic");
             assert_eq!(found["ok"], true);
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9401, lifecycle);
             bridge.runtime.block_on(server.server().verify());
             finish(handle, dir);
@@ -20160,13 +20190,10 @@ mod event_lookup_outcome_tests {
             let err = take(super::mx_rust_set_room_avatar(
                 handle, room.as_ptr(), path.as_ptr(), 9501));
             assert!(err.is_empty(), "avatar refused: {err}");
-            let (command, found) = wait_any(handle, "room avatar", |value| {
-                value["type"] == "room_edit_result" && value["op_id"] == 9501
-            });
-            assert!(command, "the typed result did not use the reserved terminal lane");
+            let found = wait_room_metadata_terminal(
+                handle, 9501, "room_edit_result");
             assert_eq!(found["field"], "avatar");
             assert_eq!(found["ok"], true);
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9501, lifecycle);
             bridge.runtime.block_on(server.server().verify());
             finish(handle, dir);
@@ -20191,13 +20218,10 @@ mod event_lookup_outcome_tests {
         unsafe {
             let err = take(super::mx_rust_remove_room_avatar(handle, room.as_ptr(), 9601));
             assert!(err.is_empty(), "avatar removal refused: {err}");
-            let (command, found) = wait_any(handle, "avatar removal", |value| {
-                value["type"] == "room_edit_result" && value["op_id"] == 9601
-            });
-            assert!(command, "the typed result did not use the reserved terminal lane");
+            let found = wait_room_metadata_terminal(
+                handle, 9601, "room_edit_result");
             assert_eq!(found["field"], "avatar");
             assert_eq!(found["ok"], true);
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9601, lifecycle);
             bridge.runtime.block_on(server.server().verify());
             finish(handle, dir);
@@ -20216,14 +20240,11 @@ mod event_lookup_outcome_tests {
             let err = take(super::mx_rust_set_room_name(
                 handle, room.as_ptr(), name.as_ptr(), 9701));
             assert!(err.is_empty(), "name refused before the backend: {err}");
-            let (command, found) = wait_any(handle, "room name failure", |value| {
-                value["type"] == "room_edit_result" && value["op_id"] == 9701
-            });
-            assert!(command, "the typed failure did not use the reserved terminal lane");
+            let found = wait_room_metadata_terminal(
+                handle, 9701, "room_edit_result");
             assert_eq!(found["field"], "name");
             assert_eq!(found["ok"], false);
             assert!(!found["category"].as_str().unwrap_or_default().is_empty());
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9701, lifecycle);
             finish(handle, dir);
         }
@@ -20245,16 +20266,13 @@ mod event_lookup_outcome_tests {
             let err = take(super::mx_rust_moderate_user(
                 handle, room.as_ptr(), user.as_ptr(), reason.as_ptr(), 0, 9801));
             assert!(err.is_empty(), "kick refused: {err}");
-            let (command, found) = wait_any(handle, "kick", |value| {
-                value["type"] == "room_moderation_result" && value["op_id"] == 9801
-            });
-            assert!(command, "the typed result did not use the reserved terminal lane");
+            let found = wait_room_metadata_terminal(
+                handle, 9801, "room_moderation_result");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["room_id"], "!kick-ok:localhost");
             assert_eq!(found["user_id"], "@bob:localhost");
             assert_eq!(found["op"], "kick");
             assert_eq!(found["ok"], true);
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9801, lifecycle);
             bridge.runtime.block_on(server.server().verify());
             finish(handle, dir);
@@ -20274,14 +20292,11 @@ mod event_lookup_outcome_tests {
             let err = take(super::mx_rust_moderate_user(
                 handle, room.as_ptr(), user.as_ptr(), reason.as_ptr(), 0, 9901));
             assert!(err.is_empty(), "kick refused before the backend: {err}");
-            let (command, found) = wait_any(handle, "kick failure", |value| {
-                value["type"] == "room_moderation_result" && value["op_id"] == 9901
-            });
-            assert!(command, "the typed failure did not use the reserved terminal lane");
+            let found = wait_room_metadata_terminal(
+                handle, 9901, "room_moderation_result");
             assert_eq!(found["op"], "kick");
             assert_eq!(found["ok"], false);
             assert!(!found["category"].as_str().unwrap_or_default().is_empty());
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9901, lifecycle);
             finish(handle, dir);
         }
