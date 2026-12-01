@@ -1251,7 +1251,7 @@ mod tests {
             assert_eq!(active, Active::Encrypted { admits_encrypted: false });
             let OpenedMedia::Sqlite(media) = media else { panic!("not opened") };
             media
-                .add_media_content(&request(URI), MARKER.to_vec(), IgnoreMediaRetentionPolicy::No)
+                .add_media_content(&request(URI), MARKER.to_vec(), IgnoreMediaRetentionPolicy::Yes)
                 .await
                 .unwrap();
         }
@@ -1264,6 +1264,15 @@ mod tests {
         assert!(!store.0.join(MEDIA_DB).exists(), "fell back to a plaintext file");
         assert_eq!(on_disk(&dir, &KEY_A), OnDisk::Matches, "the key record was touched");
         assert!(dir.join(MEDIA_DB).exists(), "the encrypted store was deleted");
+        set_key(14, &store.0, Some(KeyBytes(KEY_A)), false);
+        let (media, active) = open_media(&store.0, &plain).await.unwrap();
+        assert_eq!(active, Active::Encrypted { admits_encrypted: false });
+        let OpenedMedia::Sqlite(media) = media else { panic!("the preserved store did not reopen") };
+        assert_eq!(
+            media.get_media_content(&request(URI)).await.unwrap().as_deref(),
+            Some(MARKER),
+            "the keyless session discarded the pending payload",
+        );
         forget(14, &store.0);
     }
 

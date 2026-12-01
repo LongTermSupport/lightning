@@ -1167,11 +1167,13 @@ mod tests {
         fn dir_bytes(dir: &Path) -> BTreeMap<String, Vec<u8>> {
             let mut all = BTreeMap::new();
             for entry in fs::read_dir(dir).unwrap().flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                // A closed SQLite store removes its sidecars on its own schedule.
+                if name.ends_with("-wal") || name.ends_with("-shm") || name.ends_with("-journal") {
+                    continue;
+                }
                 if entry.file_type().unwrap().is_file() {
-                    all.insert(
-                        entry.file_name().to_string_lossy().into_owned(),
-                        fs::read(entry.path()).unwrap(),
-                    );
+                    all.insert(name, fs::read(entry.path()).unwrap());
                 }
             }
             all
@@ -1254,6 +1256,65 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn a_read_only_media_move_preserves_the_pending_payload_and_state() {
+            let store = Store::new("rel-s05-read-only-move");
+            let cache = store.cache();
+            let key = [0x6B; 32];
+            crate::mediastore::set_key(903, &store.0, Some(KeyBytes(key)), true);
+            let plain = SqliteStoreConfig::new(&store.0);
+            let (media, active) =
+                crate::mediastore::open_media_in(&store.0, &cache, false, &plain).await.unwrap();
+            assert_eq!(active.state_name(), "encrypted_admits");
+            let crate::mediastore::OpenedMedia::Sqlite(media) = media else {
+                panic!("the keyed fixture was not opened")
+            };
+            media.add_media_content(
+                &request(PIN_URI), PIN_BYTES.to_vec(), IgnoreMediaRetentionPolicy::Yes,
+            ).await.unwrap();
+            media.close().await.unwrap();
+            drop(media);
+            fs::write(store.0.join(LAYOUT_FILE), LAYOUT_SPLIT).unwrap();
+
+            let err = migrate_with_failed_media_rename(&store.0, &mut |_| true).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+            let deferred = prepare(&store.0, false);
+            assert_eq!(deferred.media_store, cache);
+            assert!(!deferred.media_blocked);
+            assert!(!recorded_durable(&store.0));
+            let (media, active) = crate::mediastore::open_media_in(
+                &store.0, &deferred.media_store, deferred.media_blocked, &plain,
+            ).await.unwrap();
+            assert!(active.persists());
+            assert_eq!(active.state_name(), "encrypted_admits");
+            let crate::mediastore::OpenedMedia::Sqlite(media) = media else {
+                panic!("the preserved store was not opened")
+            };
+            assert_eq!(
+                media.get_media_content(&request(PIN_URI)).await.unwrap().as_deref(),
+                Some(PIN_BYTES),
+            );
+            media.close().await.unwrap();
+            drop(media);
+
+            let moved = prepare(&store.0, true);
+            assert_eq!(moved, store.split());
+            assert!(recorded_durable(&store.0));
+            let (media, active) = crate::mediastore::open_media_in(
+                &store.0, &moved.media_store, moved.media_blocked, &plain,
+            ).await.unwrap();
+            assert_eq!(active.state_name(), "encrypted_admits");
+            let crate::mediastore::OpenedMedia::Sqlite(media) = media else {
+                panic!("the migrated store was not opened")
+            };
+            assert_eq!(
+                media.get_media_content(&request(PIN_URI)).await.unwrap().as_deref(),
+                Some(PIN_BYTES),
+            );
+            media.close().await.unwrap();
+            crate::mediastore::forget(903, &store.0);
+        }
+
+        #[tokio::test]
         async fn an_open_media_store_is_not_moved_out_of_the_cache() {
             let store = Store::new("rel-s05-media-held");
             v1_install(&store.0).await;
@@ -1267,10 +1328,12 @@ mod tests {
             assert_eq!(prepare(&store.0, true), store.cache_split());
             assert!(cached.is_dir(), "the open media store was moved");
             assert!(!root.exists(), "the media store was moved under an open handle");
+            assert_media_bytes(&cached).await;
             drop(held);
             assert_eq!(prepare(&store.0, true), store.split());
             assert!(root.is_dir());
             assert!(!cached.exists());
+            assert_media_bytes(&root).await;
         }
 
         #[tokio::test]
