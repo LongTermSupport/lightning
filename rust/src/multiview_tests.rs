@@ -45,6 +45,61 @@ fn insert_thread(registry: &TimelineRegistry, room: &str, root: &str, generation
 }
 
 #[test]
+fn superseded_views_cannot_publish_before_the_first_reset_is_polled() {
+    let registry = registry();
+    let room = "!a:example.org";
+    let other_room = "!b:example.org";
+    let root = "$thread:example.org";
+    let other_root = "$other:example.org";
+    let (old_room, lifecycle) = registry.reserve_room_view(room).unwrap().unwrap();
+    let (old_thread, _) = registry.reserve_thread_view(room, root).unwrap().unwrap();
+    let (other_room_generation, _) = registry.reserve_room_view(other_room).unwrap().unwrap();
+    let (other_thread_generation, _) =
+        registry.reserve_thread_view(other_room, other_root).unwrap().unwrap();
+
+    let event = |kind, room, root, generation| json!({
+        "type": kind, "room_id": room, "thread_root_id": root,
+        "room_generation": generation, "thread_generation": generation,
+    });
+    for (kind, view_room, view_root, generation) in [
+        ("timeline_reset", room, "", old_room),
+        ("thread_error", room, root, old_thread),
+        ("timeline_reset", other_room, "", other_room_generation),
+        ("thread_reset", other_room, other_root, other_thread_generation),
+    ] {
+        enqueue(&registry.events, event(kind, view_room, view_root, generation));
+    }
+
+    registry.close_room_view(None, room);
+    let (new_room, _) = registry.reserve_room_view(room).unwrap().unwrap();
+    let (new_thread, _) = registry.reserve_thread_view(room, root).unwrap().unwrap();
+    assert_eq!(registry.events.lock().unwrap().len(), 2);
+
+    registry.enqueue_room_view_event(
+        room, old_room, lifecycle, event("timeline_error", room, "", old_room),
+    );
+    registry.enqueue_thread_view_event(
+        room, root, old_thread, lifecycle, event("thread_reset", room, root, old_thread),
+    );
+    registry.enqueue_room_view_event(
+        room, new_room, lifecycle, event("timeline_reset", room, "", new_room),
+    );
+    registry.enqueue_thread_view_event(
+        room, root, new_thread, lifecycle, event("thread_reset", room, root, new_thread),
+    );
+
+    let queue = registry.events.lock().unwrap();
+    let events: Vec<serde_json::Value> = queue.iter()
+        .map(|raw| serde_json::from_str(raw).unwrap())
+        .collect();
+    assert_eq!(events.len(), 4);
+    assert_eq!(events[0]["room_id"].as_str(), Some(other_room));
+    assert_eq!(events[1]["thread_root_id"].as_str(), Some(other_root));
+    assert_eq!(events[2]["room_generation"].as_u64(), Some(new_room));
+    assert_eq!(events[3]["thread_generation"].as_u64(), Some(new_thread));
+}
+
+#[test]
 fn opening_a_second_view_keeps_the_first_open_and_current() {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)

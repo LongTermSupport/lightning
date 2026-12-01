@@ -283,6 +283,31 @@ pub const SHUTDOWN_ABORTED_JOIN_MS: u64 = 250;
 
 type EventQueue = Arc<Mutex<VecDeque<String>>>;
 
+const ROOM_VIEW_LIFECYCLE_EVENTS: [&str; 3] =
+    ["timeline_reset", "timeline_error", "timeline_closed"];
+const THREAD_VIEW_LIFECYCLE_EVENTS: [&str; 3] =
+    ["thread_reset", "thread_error", "thread_closed"];
+
+fn discard_previous_view_events(events: &EventQueue, room: &str, root: Option<&str>) {
+    let kinds = if root.is_some() {
+        THREAD_VIEW_LIFECYCLE_EVENTS
+    } else {
+        ROOM_VIEW_LIFECYCLE_EVENTS
+    };
+    let tags = kinds.map(|kind| format!("\"type\":\"{kind}\""));
+    if let Ok(mut queue) = events.lock() {
+        queue.retain(|raw| {
+            if !tags.iter().any(|tag| raw.contains(tag.as_str())) {
+                return true;
+            }
+            let Ok(event) = serde_json::from_str::<serde_json::Value>(raw) else { return true };
+            event["room_id"].as_str() != Some(room)
+                || !event["type"].as_str().is_some_and(|kind| kinds.contains(&kind))
+                || root.is_some_and(|root| event["thread_root_id"].as_str() != Some(root))
+        });
+    }
+}
+
 const SEND_STEP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const CANCEL_IN_FLIGHT_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -816,6 +841,31 @@ impl TimelineRegistry {
             .is_some_and(|view| view.thread_gen == thread_gen)
     }
 
+    fn enqueue_room_view_event(
+        &self, room: &str, generation: u64, lifecycle: u64, event: serde_json::Value,
+    ) {
+        if let Ok(views) = self.views.lock() {
+            if self.lifecycle_current(lifecycle)
+                && views.get(room).is_some_and(|view| view.room_gen == generation)
+            {
+                enqueue(&self.events, event);
+            }
+        }
+    }
+
+    fn enqueue_thread_view_event(
+        &self, room: &str, root: &str, generation: u64, lifecycle: u64, event: serde_json::Value,
+    ) {
+        if let Ok(views) = self.thread_views.lock() {
+            let key = (room.to_owned(), root.to_owned());
+            if self.lifecycle_current(lifecycle)
+                && views.get(&key).is_some_and(|view| view.thread_gen == generation)
+            {
+                enqueue(&self.events, event);
+            }
+        }
+    }
+
     /// Once per room per lifecycle: a start the server confirms again is believed.
     fn claim_start_check(&self, room_id: &str, lifecycle: u64) -> bool {
         let mut claimed = self
@@ -1166,6 +1216,8 @@ impl TimelineRegistry {
         if guard.len() >= MAX_ROOM_VIEWS {
             return Err("view_limit".to_owned());
         }
+        // A view can be replaced before Qt sees its first generation.
+        discard_previous_view_events(&self.events, room_id, None);
         let room_gen = self.room_gen.fetch_add(1, Ordering::SeqCst) + 1;
         guard.insert(
             room_id.to_owned(),
@@ -1407,6 +1459,7 @@ impl TimelineRegistry {
         if guard.len() >= MAX_THREAD_VIEWS {
             return Err("view_limit".to_owned());
         }
+        discard_previous_view_events(&self.events, room_id, Some(root_event_id));
         let thread_gen = self.thread_gen.fetch_add(1, Ordering::SeqCst) + 1;
         guard.insert(
             key,
@@ -3584,7 +3637,16 @@ async fn open_room_task(
     let own_user = client.user_id().map(|u| u.to_string()).unwrap_or_default();
     let fallback_verdicts = crate::push_verdict::SyncVerdicts::default();
     let fail = |category: &str| {
-        emit_timeline_error(&events, &room_id, room_gen, lifecycle, category);
+        registry.enqueue_room_view_event(
+            &room_id, room_gen, lifecycle,
+            json!({
+                "type": "timeline_error",
+                "room_id": room_id,
+                "room_generation": room_gen,
+                "lifecycle": lifecycle,
+                "category": category,
+            }),
+        );
         registry.reclaim_room_view(&room_id, room_gen, lifecycle);
     };
 
@@ -3740,8 +3802,8 @@ send queue owes nothing for them: {in_flight:?}"
     let polls_seen = stable_polls.observe(items.iter());
     let mut tail = LiveTail::new(items.clone());
     let mut send_order = crate::sendorder::SendOrder::new(&items);
-    enqueue(
-        &events,
+    registry.enqueue_room_view_event(
+        &room_id, room_gen, lifecycle,
         json!({
             "type": "timeline_reset",
             "room_id": room_id,
@@ -3962,8 +4024,8 @@ async fn open_thread_task(
     let fallback_verdicts = crate::push_verdict::SyncVerdicts::default();
 
     let emit_error = |category: &str| {
-        enqueue(
-            &events,
+        registry.enqueue_thread_view_event(
+            &room_id, &root_event_id, thread_gen, lifecycle,
             json!({
                 "type": "thread_error",
                 "room_id": room_id,
@@ -4056,8 +4118,8 @@ async fn open_thread_task(
     let has_event_rows = items
         .iter()
         .any(|item| matches!(item.kind(), TimelineItemKind::Event(_)));
-    enqueue(
-        &events,
+    registry.enqueue_thread_view_event(
+        &room_id, &root_event_id, thread_gen, lifecycle,
         json!({
             "type": "thread_reset",
             "room_id": room_id,
@@ -5106,25 +5168,6 @@ async fn build_transient_thread_timeline(
         .await
         .ok()
         .map(Arc::new)
-}
-
-fn emit_timeline_error(
-    events: &EventQueue,
-    room_id: &str,
-    room_gen: u64,
-    lifecycle: u64,
-    category: &str,
-) {
-    enqueue(
-        events,
-        json!({
-            "type": "timeline_error",
-            "room_id": room_id,
-            "room_generation": room_gen,
-            "lifecycle": lifecycle,
-            "category": category,
-        }),
-    );
 }
 
 fn diff_items(diff: &VectorDiff<Arc<TimelineItem>>) -> Vec<Arc<TimelineItem>> {
