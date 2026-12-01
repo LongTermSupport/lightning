@@ -46,6 +46,9 @@ signals:
     void jobProgress(quint64 jobId, double fraction);
     void jobPartial(quint64 jobId, const QString &text);
     void jobFinished(const lightning::ai::JobResult &result);
+    // The process that held loaded models is gone; emitted before any
+    // terminal result so owners drop old-process state first.
+    void processReset();
     void exited();
 };
 
