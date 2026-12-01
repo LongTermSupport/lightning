@@ -753,7 +753,12 @@ void RustSdkMatrixClient::applyStoreProtection(const QString &slug)
     if (owner.isEmpty() && m_storePathOverride.isEmpty() && m_openingIdentity.isValid()
         && m_openingIdentity.effectiveStoreSlug() == slug)
         owner = m_openingIdentity.userId;
-    const bool requested = m_storeProtectionRequested && !owner.isEmpty();
+    // A fresh store may create keys only for an account whose ownership is
+    // proven: a saved record, or the identity this sign-in is opening.
+    const bool provenOwner = !owner.isEmpty()
+        && ((m_settings && m_settings->hasSavedAccount(owner))
+            || (m_openingIdentity.isValid() && m_openingIdentity.userId == owner));
+    const bool requested = m_storeProtectionRequested && provenOwner;
     const QByteArray record = slug.toUtf8();
     const QString applied = takeRustString(mx_rust_set_store_protection(
         m_rustHandle, requested ? 1 : 0, record.constData()));
@@ -763,7 +768,7 @@ void RustSdkMatrixClient::applyStoreProtection(const QString &slug)
     }
     const QString plan = takeRustString(mx_rust_store_protection_plan(m_rustHandle));
     // A recorded keyed store is opened with its keys even when the preference
-    // is off; only a genuinely fresh store may create keys.
+    // is off; only a proven-fresh account may create keys.
     const bool restore = plan == QLatin1String("protected");
     const bool create = plan == QLatin1String("fresh") && requested;
     if (!restore && !create) {

@@ -1333,10 +1333,12 @@ char *mx_rust_set_store_protection(void *client, int requested,
 char *mx_rust_set_store_key(void *client, unsigned int kind,
                             const unsigned char *key,
                             unsigned long long key_len);
-/* Read-only classification before key creation: "fresh" (no state, crypto,
- * event-cache or legacy media bytes and no marker), "existing" (existing
- * bytes or a plain marker), "protected" (a keyed marker) or "refused" (an
- * unreadable or unsupported marker). */
+/* Read-only classification before key creation: "fresh" only when ownership
+ * is proven (no store bytes in either supported layout, no marker, no
+ * recorded layout and no keyed cipher), "existing" (a recognized plaintext
+ * account), "protected" (a supported keyed marker) or "refused" (unreadable,
+ * ambiguous, foreign, unsupported generation or keyed bytes without a
+ * marker). Never creates a key. */
 char *mx_rust_store_protection_plan(void *client);
 /* The protection state the last open actually established, never the
  * requested preference: "unprotected", "partial", "needs_inspection",
