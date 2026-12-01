@@ -4,6 +4,7 @@
 
 #include <QBuffer>
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QImageIOHandler>
 #include <QImageReader>
 #include <QSize>
@@ -134,27 +135,46 @@ inline DecodedPacing decodedPacing(const QByteArray &bytes,
         return out;
     QImageReader reader(&buffer, format);
     const int total = reader.imageCount();
-    if (!reader.supportsOption(QImageIOHandler::Animation) && total <= 1)
+    // A prefix is not a verification: a format that cannot report its frame
+    // count, or reports one frame, stays unavailable.
+    if (total <= 1)
         return out;
-    constexpr int kSample = 8;
+    if (total > kMaxSaneFrames) {
+        // The frame-count limit settles the policy without reading frames.
+        out.verified = true;
+        out.frames = qMin(total, kTimingStop);
+        return out;
+    }
+    // Decode every frame, not just a sample, so a calm prefix cannot hide a
+    // busy tail. Scaled reads and a wall-clock bound keep the check finite;
+    // running out of either leaves the timing unverified.
+    constexpr int kVerifyEdge = 8;
+    constexpr qint64 kVerifyMs = 2000;
+    const QSize natural = reader.size();
+    if (natural.isValid()
+        && (natural.width() > kVerifyEdge || natural.height() > kVerifyEdge))
+        reader.setScaledSize(natural.scaled(kVerifyEdge, kVerifyEdge,
+                                            Qt::KeepAspectRatio));
+    QElapsedTimer clock;
+    clock.start();
     int frames = 0;
     int counted = 0;
     int flashing = 0;
-    while (frames < kSample) {
+    while (frames < total) {
+        if (clock.elapsed() > kVerifyMs)
+            return out;
         if (reader.read().isNull())
-            break;
+            return out;
         ++frames;
         const int delay = reader.nextImageDelay();
-        if (delay >= 0) {
-            ++counted;
-            if (delay > 0 && delay < kFlashingBelowMs)
-                ++flashing;
-        }
+        if (delay < 0)
+            return out;
+        ++counted;
+        if (delay > 0 && delay < kFlashingBelowMs)
+            ++flashing;
     }
-    if (frames < 2)
-        return out;
     out.verified = true;
-    out.frames = total > 1 ? qMin(total, kTimingStop) : frames;
+    out.frames = total;
     out.counted = counted;
     out.flashing = flashing;
     return out;

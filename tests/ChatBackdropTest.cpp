@@ -302,7 +302,8 @@ QByteArray makeGif(int w, int h, int frames, int padding = 0)
     return g;
 }
 
-QByteArray solidFramesGif(int n, const QList<int> &colours, int delayCs = 10)
+QByteArray solidFramesGif(int n, const QList<int> &colours, int delayCs = 10,
+                          const QList<int> &frameDelays = {})
 {
     QByteArray g("GIF89a");
     const auto le16 = [&g](int v) {
@@ -316,10 +317,14 @@ QByteArray solidFramesGif(int n, const QList<int> &colours, int delayCs = 10)
     g.append('\0');
     g.append(QByteArray("\x00\x00\x00\xff\xff\xff", 6));
     g.append(QByteArray("\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00", 19));
+    int frame = 0;
     for (const int colour : colours) {
+        const int cs = frameDelays.isEmpty()
+            ? delayCs : frameDelays.value(frame, delayCs);
+        ++frame;
         g.append(QByteArray("\x21\xf9\x04\x00", 4));
-        g.append(char(delayCs & 0xff));
-        g.append(char((delayCs >> 8) & 0xff));
+        g.append(char(cs & 0xff));
+        g.append(char((cs >> 8) & 0xff));
         g.append(QByteArray("\x00\x00", 2));
         g.append(char(0x2c));
         le16(0);
@@ -1133,6 +1138,39 @@ private Q_SLOTS:
         if (lightning::animsniff::animationTiming(jxl).verified)
             QSKIP("this decoder verifies the fixture's pacing");
         QVERIFY(!lightning::animsniff::backdropAnimationAllowed(jxl));
+    }
+
+    void pacingVerificationReadsTheWholeSequence()
+    {
+        // This helper is what verifies JPEG XL pacing; a GIF carries the same
+        // calm-prefix/busy-tail trap and decodes without a plugin.
+        QList<int> colours;
+        QList<int> delays;
+        for (int i = 0; i < 20; ++i) {
+            colours << i % 2;
+            delays << (i < 8 ? 10 : 3);
+        }
+        const QByteArray gif = solidFramesGif(4, colours, 10, delays);
+
+        const auto complete =
+            lightning::animsniff::decodedPacing(gif, "gif");
+        QVERIFY(complete.verified);
+        QCOMPARE(complete.frames, 20);
+        QCOMPARE(complete.counted, 20);
+        QCOMPARE(complete.flashing, 12);
+        QVERIFY(complete.flashing * 2 > complete.counted);
+
+        QVERIFY(!lightning::animsniff::decodedPacing(
+                     QByteArray("<html>not an image"), "jxl")
+                     .verified);
+
+        QList<int> many;
+        for (int i = 0; i < 301; ++i)
+            many << i % 2;
+        const auto huge = lightning::animsniff::decodedPacing(
+            solidFramesGif(2, many, 10), "gif");
+        QVERIFY(huge.verified);
+        QCOMPARE(huge.frames, 301);
     }
 
     void theWebpPacingStopsAtTheRiffEnd()
