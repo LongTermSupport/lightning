@@ -269,6 +269,28 @@ public:
         return button && QMetaObject::invokeMethod(button, "clicked");
     }
 
+    QPoint centre(QQuickItem *item) const
+    {
+        return item->mapToScene(
+            QPointF(item->width() / 2, item->height() / 2)).toPoint();
+    }
+
+    bool press(QQuickItem *item) const
+    {
+        if (!quick || !item || !item->isVisible() || !item->isEnabled())
+            return false;
+        QTest::mouseClick(quick, Qt::LeftButton, {}, centre(item));
+        return true;
+    }
+
+    void repeatPress(const QPoint &point, int count) const
+    {
+        for (int i = 0; i < count; ++i) {
+            QTest::mouseClick(quick, Qt::LeftButton, {}, point);
+            QTest::qWait(5);
+        }
+    }
+
     QString ticket() const
     {
         return sheet ? sheet->property("ticket").toString() : QString();
@@ -389,11 +411,30 @@ public:
         quick->requestActivate();
         if (!QTest::qWaitForWindowActive(quick))
             return false;
-        // The section tabs hide Widgets when the build cannot show them; force
-        // the section so the three states are observable.
-        panel->setProperty("section", QStringLiteral("widgets"));
         settle();
+        // Production navigation: the Widgets tab is present in both builds, so
+        // the unsupported state is reachable rather than hidden.
+        if (!selectSection(QStringLiteral("widgets")))
+            return false;
         return true;
+    }
+
+    bool selectSection(const QString &value)
+    {
+        const QStringList prefixes{
+            QStringLiteral("roomInfoTabs_"),
+            QStringLiteral("roomInfoTabsRow0_"),
+            QStringLiteral("roomInfoTabsRow1_"),
+        };
+        for (const QString &prefix : prefixes) {
+            QQuickItem *tab = panel->findChild<QQuickItem *>(prefix + value);
+            if (tab && tab->isVisible()) {
+                QMetaObject::invokeMethod(tab, "clicked");
+                settle();
+                return panel->property("section").toString() == value;
+            }
+        }
+        return false;
     }
 
     QQuickItem *item(const QString &name) const
@@ -515,11 +556,14 @@ private Q_SLOTS:
         QVERIFY(h.openRow(0));
         QTRY_VERIFY(h.sheet->property("visible").toBool());
 
-        QVERIFY(QMetaObject::invokeMethod(h.sheet, "submitOpen"));
-        QVERIFY(QMetaObject::invokeMethod(h.sheet, "submitOpen"));
+        QQuickItem *open = h.item(QStringLiteral("widgetSheetOpen"));
+        QVERIFY(open);
+        const QPoint point = h.centre(open);
+        h.repeatPress(point, 2);
         settle();
         QCOMPARE(h.opens, 1);
         QCOMPARE(h.opened.value(0), url);
+        QVERIFY(!h.sheet->property("visible").toBool());
     }
 
     void aChangedWidgetNeedsAFreshReviewOfTheNewTarget()
@@ -547,10 +591,15 @@ private Q_SLOTS:
                    QStringLiteral("Other"));
         QVERIFY(h.rows({moved, changed}, 2));
 
-        // A double activation of the old confirm control must not consume the
-        // preview: the first reports the change, the second is refused.
-        QVERIFY(QMetaObject::invokeMethod(h.sheet, "submitOpen"));
-        QVERIFY(QMetaObject::invokeMethod(h.sheet, "submitOpen"));
+        QQuickItem *open = h.item(QStringLiteral("widgetSheetOpen"));
+        QQuickItem *review = h.item(QStringLiteral("widgetSheetReview"));
+        QVERIFY(open);
+        QVERIFY(review);
+        QVERIFY(open->isVisible());
+
+        // One gestural confirm reports the change; the origin and disclosures
+        // are presented with no opener call.
+        QVERIFY(h.press(open));
         settle();
         QCOMPARE(h.opens, 0);
         QTRY_COMPARE(h.notice(), h.widgets.openOutcomeText(
@@ -566,21 +615,22 @@ private Q_SLOTS:
         QTRY_VERIFY2(h.contentTexts().join(QLatin1Char('|')).contains(disclosure),
                      qPrintable(h.contentTexts().join(QLatin1Char('|'))));
         QVERIFY(h.ticket().isEmpty());
-
-        QQuickItem *open = h.item(QStringLiteral("widgetSheetOpen"));
-        QQuickItem *review = h.item(QStringLiteral("widgetSheetReview"));
-        QVERIFY(open);
-        QVERIFY(review);
         QVERIFY(!open->isVisible());
         QVERIFY(review->isVisible());
 
-        // The fresh confirmation is a separate gesture, and it re-reviews the
-        // stable widget id even though the row moved to index 1.
-        QVERIFY(h.click(QStringLiteral("widgetSheetReview")));
+        // The re-review is the primary action now. A rapid repeat must not
+        // hand the same pointer to the confirm control that replaces it.
+        const QPoint primary = h.centre(review);
+        QVERIFY(h.press(review));
+        h.repeatPress(primary, 2);
+        settle();
         QCOMPARE(h.opens, 0);
         QTRY_VERIFY(open->isVisible());
         QVERIFY(h.ticket() != reviewed);
-        QVERIFY(h.click(QStringLiteral("widgetSheetOpen")));
+
+        // The fresh confirmation is a separate gesture, and it re-reviews the
+        // stable widget id even though the row moved to index 1.
+        QVERIFY(h.press(open));
         settle();
         QCOMPARE(h.opens, 1);
         QCOMPARE(h.opened.value(0), second);

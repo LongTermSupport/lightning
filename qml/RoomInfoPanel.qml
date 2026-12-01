@@ -88,8 +88,10 @@ Rectangle {
         if (!pinnedAvailable && section === "pinned")
             section = "overview"
     }
+    // Present whenever the controller exists, so a build that cannot read
+    // widgets still says so instead of the section being unreachable.
     readonly property bool widgetsAvailable:
-        app.widgets && app.widgets.supported
+        !!app.widgets
     onWidgetsAvailableChanged: {
         if (!widgetsAvailable && section === "widgets")
             section = "overview"

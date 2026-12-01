@@ -232,20 +232,34 @@ Dialog {
                     root.close()
                 }
             }
-            AppButton {
-                objectName: "widgetSheetReview"
-                text: qsTr("Review again")
-                kind: "primary"
-                visible: root.reviewing
-                onClicked: root.reviewChanged()
+            // Both consent controls keep their slots while hidden, so a
+            // repeated click cannot land on the control that replaces one.
+            Item {
+                Layout.preferredWidth: reviewButton.implicitWidth
+                Layout.preferredHeight: reviewButton.implicitHeight
+                AppButton {
+                    id: reviewButton
+                    anchors.fill: parent
+                    objectName: "widgetSheetReview"
+                    text: qsTr("Review again")
+                    kind: "primary"
+                    visible: root.reviewing
+                    onClicked: root.reviewChanged()
+                }
             }
-            AppButton {
-                objectName: "widgetSheetOpen"
-                text: qsTr("Open in browser")
-                kind: "primary"
-                visible: root.openable && root.canConfirm
-                enabled: root.canConfirm
-                onClicked: root.submitOpen()
+            Item {
+                Layout.preferredWidth: openButton.implicitWidth
+                Layout.preferredHeight: openButton.implicitHeight
+                AppButton {
+                    id: openButton
+                    anchors.fill: parent
+                    objectName: "widgetSheetOpen"
+                    text: qsTr("Open in browser")
+                    kind: "primary"
+                    visible: root.openable && root.canConfirm
+                    enabled: root.canConfirm
+                    onClicked: root.submitOpen()
+                }
             }
         }
     }
