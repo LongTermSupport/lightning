@@ -4,6 +4,7 @@
 #include "matrix/MatrixClient.h"
 
 #include <QDateTime>
+#include <QDebug>
 #include <QSet>
 #include <QUuid>
 
@@ -268,6 +269,8 @@ void DraftStore::saveInternal(const QString &draftKey,
     current.insert(QStringLiteral("draftKey"), draftKey);
     if (!realRoomId.isEmpty())
         current.insert(QStringLiteral("roomId"), realRoomId);
+    qDebug() << "store" << draftKey << persist
+             << (m_settings ? m_settings->activeAccountUserId() : QString());
     if (persist) {
         m_memory.remove(draftKey);
         m_settings->setRoomDraft(draftKey, current);
@@ -276,6 +279,8 @@ void DraftStore::saveInternal(const QString &draftKey,
         if (m_settings)
             m_settings->setRoomDraft(draftKey, {});
     }
+    qDebug() << "stored mem" << m_memory.contains(draftKey)
+             << (m_settings ? m_settings->roomDraft(draftKey) : QVariantMap{});
     saveHistory(draftKey, realRoomId, history);
     Q_EMIT changed();
 }
@@ -287,6 +292,8 @@ QVariantMap DraftStore::load(const QString &draftKey)
     const auto it = m_memory.constFind(draftKey);
     if (it != m_memory.constEnd())
         return it.value();
+    qDebug() << "miss" << draftKey << m_memory.keys()
+             << (m_settings ? m_settings->roomDraft(draftKey) : QVariantMap{});
     if (!m_settings)
         return {};
     QVariantMap stored = m_settings->roomDraft(draftKey);
