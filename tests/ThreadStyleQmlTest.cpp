@@ -288,6 +288,7 @@ class ThreadStyleQmlTest : public QObject
             QStringLiteral("(function(id){ var r = viewRowForStableId(id);"
                            " var it = itemAtViewRow(r);"
                            " if (!it) return false;"
+                           " viewAnchorId = ''; viewAnchorOffset = 0;"
                            " var y = anchorPositionForItem(it) - height"
                            " + topMargin;"
                            " var lo = wheelMinY(); var hi = wheelMaxY();"
