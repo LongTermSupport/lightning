@@ -174,7 +174,17 @@ PortableBackupImportAdapter::PortableBackupImportAdapter(QObject *parent)
             &PortableBackupImportAdapter::reconcile);
 }
 
-PortableBackupImportAdapter::~PortableBackupImportAdapter() = default;
+PortableBackupImportAdapter::~PortableBackupImportAdapter()
+{
+    if (m_receiptForget) {
+        for (const RetiredStaging &retired : m_retiredStaging) {
+            if (retired.importReceipt != 0)
+                m_receiptForget(retired.importReceipt);
+        }
+        for (quint64 receipt : std::as_const(m_pendingReceipts))
+            m_receiptForget(receipt);
+    }
+}
 
 void PortableBackupImportAdapter::setBackend(CanStart canStart, Start start,
                                              Active active, Recover recover,
@@ -185,6 +195,13 @@ void PortableBackupImportAdapter::setBackend(CanStart canStart, Start start,
     m_active = std::move(active);
     m_recover = std::move(recover);
     m_handleGeneration = std::move(generation);
+}
+
+void PortableBackupImportAdapter::setRetirementReceipts(ReceiptProbe probe,
+                                                        ReceiptForget forget)
+{
+    m_receiptProbe = std::move(probe);
+    m_receiptForget = std::move(forget);
 }
 
 bool PortableBackupImportAdapter::canImport() const
@@ -281,6 +298,11 @@ void PortableBackupImportAdapter::retire()
         RetiredStaging retired;
         retired.opId = retiredOp;
         retired.handleGeneration = m_opHandleGeneration;
+        auto pending = m_pendingReceipts.find(retired.handleGeneration);
+        if (pending != m_pendingReceipts.end()) {
+            retired.importReceipt = pending.value();
+            m_pendingReceipts.erase(pending);
+        }
         retired.staging = std::move(m_staging);
         m_retiredStaging.push_back(std::move(retired));
     }
@@ -292,21 +314,75 @@ void PortableBackupImportAdapter::retire()
     m_opHandleGeneration = 0;
     m_reconcile.stop();
     ++m_generation;
+    if (hasReceiptWaiter())
+        m_reconcile.start();
     if (retiredOp != 0)
         Q_EMIT failed(emitOp, QStringLiteral("retired"));
 }
 
 void PortableBackupImportAdapter::releaseRetired(quint64 handleGeneration,
-                                                bool importJoined)
+                                                bool importJoined,
+                                                quint64 importReceipt)
 {
-    if (handleGeneration == 0 || !importJoined)
+    if (handleGeneration == 0)
         return;
+    if (!importJoined && importReceipt == 0)
+        return;
+    bool matched = false;
     for (auto it = m_retiredStaging.begin(); it != m_retiredStaging.end();) {
-        if (it->handleGeneration == handleGeneration)
-            it = m_retiredStaging.erase(it);
-        else
+        if (it->handleGeneration != handleGeneration) {
             ++it;
+            continue;
+        }
+        matched = true;
+        if (importJoined) {
+            if (it->importReceipt != 0 && m_receiptForget)
+                m_receiptForget(it->importReceipt);
+            it = m_retiredStaging.erase(it);
+            continue;
+        }
+        it->importReceipt = importReceipt;
+        ++it;
     }
+    if (!importJoined && !matched)
+        m_pendingReceipts.insert(handleGeneration, importReceipt);
+    if (hasReceiptWaiter() || !m_pendingReceipts.isEmpty())
+        m_reconcile.start();
+}
+
+void PortableBackupImportAdapter::releaseCompletedReceipts()
+{
+    if (!m_receiptProbe)
+        return;
+    for (auto it = m_pendingReceipts.begin(); it != m_pendingReceipts.end();) {
+        if (m_receiptProbe(it.value())) {
+            if (m_receiptForget)
+                m_receiptForget(it.value());
+            it = m_pendingReceipts.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = m_retiredStaging.begin(); it != m_retiredStaging.end();) {
+        if (it->importReceipt != 0 && m_receiptProbe(it->importReceipt)) {
+            if (m_receiptForget)
+                m_receiptForget(it->importReceipt);
+            it = m_retiredStaging.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+bool PortableBackupImportAdapter::hasReceiptWaiter() const
+{
+    if (!m_pendingReceipts.isEmpty())
+        return true;
+    for (const RetiredStaging &retired : m_retiredStaging) {
+        if (retired.importReceipt != 0)
+            return true;
+    }
+    return false;
 }
 
 void PortableBackupImportAdapter::cleanupStaging(quint64 opId)
@@ -316,10 +392,13 @@ void PortableBackupImportAdapter::cleanupStaging(quint64 opId)
         m_stagingOp = 0;
     }
     for (auto it = m_retiredStaging.begin(); it != m_retiredStaging.end();) {
-        if (it->opId == opId)
+        if (it->opId == opId) {
+            if (it->importReceipt != 0 && m_receiptForget)
+                m_receiptForget(it->importReceipt);
             it = m_retiredStaging.erase(it);
-        else
+        } else {
             ++it;
+        }
     }
 }
 
@@ -358,10 +437,13 @@ void PortableBackupImportAdapter::settleTerminal(
         // A retired operation's terminal proves its reader has stopped, but it
         // must not touch the current operation.
         for (auto it = m_retiredStaging.begin(); it != m_retiredStaging.end();) {
-            if (it->opId == opId)
+            if (it->opId == opId) {
+                if (it->importReceipt != 0 && m_receiptForget)
+                    m_receiptForget(it->importReceipt);
                 it = m_retiredStaging.erase(it);
-            else
+            } else {
                 ++it;
+            }
         }
         return;
     }
@@ -372,7 +454,10 @@ void PortableBackupImportAdapter::settleTerminal(
     m_controllerOp = 0;
     m_authenticateOnly = false;
     m_opGeneration = 0;
-    m_reconcile.stop();
+    if (hasReceiptWaiter())
+        m_reconcile.start();
+    else
+        m_reconcile.stop();
     emitTerminal(emitOp, terminal.ok, terminal.authentication,
                  terminal.imported, terminal.total, terminal.affectedRooms,
                  terminal.roomIds, terminal.category);
@@ -453,8 +538,10 @@ void PortableBackupImportAdapter::backendAuthFailed(quint64 opId,
 
 void PortableBackupImportAdapter::reconcile()
 {
+    releaseCompletedReceipts();
     if (m_op == 0) {
-        m_reconcile.stop();
+        if (!hasReceiptWaiter())
+            m_reconcile.stop();
         return;
     }
     if (m_recover) {
@@ -477,10 +564,13 @@ void PortableBackupImportAdapter::reconcile()
         if (!m_recover)
             break;
         const PortableBackupImportTerminal terminal = m_recover(it->opId);
-        if (terminal.valid)
+        if (terminal.valid) {
+            if (it->importReceipt != 0 && m_receiptForget)
+                m_receiptForget(it->importReceipt);
             it = m_retiredStaging.erase(it);
-        else
+        } else {
             ++it;
+        }
     }
 }
 

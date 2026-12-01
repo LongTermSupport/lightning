@@ -760,17 +760,89 @@ private Q_SLOTS:
         QVERIFY(QFile::exists(oldPath));
         QVERIFY(QFile::exists(newPath));
 
-        adapter.releaseRetired(handleGeneration, true);
+        adapter.releaseRetired(handleGeneration, true, 0);
         QVERIFY(QFile::exists(oldPath));
-        adapter.releaseRetired(7, false);
+        adapter.releaseRetired(7, false, 0);
         QVERIFY(QFile::exists(oldPath));
         QVERIFY(QFile::exists(newPath));
         QCOMPARE(controller.keyState(), QStringLiteral("importing"));
 
-        adapter.releaseRetired(7, true);
+        adapter.releaseRetired(7, true, 0);
         QVERIFY(!QFile::exists(oldPath));
         QVERIFY(QFile::exists(newPath));
         QCOMPARE(controller.keyState(), QStringLiteral("importing"));
+
+        adapter.backendFinished(adapter.currentOp(), 1, 1, 1,
+                                { QStringLiteral("!room:example.org") });
+        QCOMPARE(controller.keyState(), QStringLiteral("success"));
+        QCOMPARE(settings.textScale(), 125);
+    }
+
+    void retiredStagingAwaitsTheReaderReceiptNotHandleDestruction()
+    {
+        QSettings().clear();
+        SettingsManager settings;
+        settings.setTextScale(100);
+        FakeBackend backend;
+        quint64 handleGeneration = 11;
+        PortableBackupImportAdapter adapter;
+        adapter.setBackend(
+            [&backend] { return backend.canStart; },
+            [&backend](quint64 opId, const QString &path,
+                       const QString &passphrase, bool auth) {
+                return backend.start(opId, path, passphrase, auth);
+            },
+            {}, {}, [&handleGeneration] { return handleGeneration; });
+        bool readerStopped = false;
+        QList<quint64> forgotten;
+        adapter.setRetirementReceipts(
+            [&readerStopped](quint64 receipt) {
+                return receipt == 42 && readerStopped;
+            },
+            [&forgotten](quint64 receipt) { forgotten.append(receipt); });
+        PortableBackupController controller;
+        controller.setImporter(&adapter);
+        controller.setSettings(&settings);
+        controller.setAccountId(QStringLiteral("@alice:example.org"));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QByteArray bundle = recoveryBundle(
+            validKeyExport(),
+            settingsDocument({ { QStringLiteral("textScale"), 125 } }));
+        const QString path = writeFile(dir.path(), QStringLiteral("ok.zip"), bundle);
+        QVERIFY(controller.preview(QUrl::fromLocalFile(path)));
+        QVERIFY(controller.confirm(QStringLiteral("pass"), true, true));
+        const QString oldPath = backend.lastPath;
+        QVERIFY(QFile::exists(oldPath));
+
+        adapter.retire();
+        ++handleGeneration;
+        controller.setAccountId(QStringLiteral("@bob:example.org"));
+        QVERIFY(controller.preview(QUrl::fromLocalFile(path)));
+        QVERIFY(controller.confirm(QStringLiteral("pass"), true, true));
+        const QString newPath = backend.lastPath;
+        QVERIFY(QFile::exists(oldPath));
+        QVERIFY(QFile::exists(newPath));
+
+        // The handle was destroyed without joining the old reader. Only the
+        // receipt can release the old staging, and it has not fired yet.
+        adapter.releaseRetired(11, false, 42);
+        QTest::qWait(400);
+        QVERIFY(QFile::exists(oldPath));
+        QVERIFY(forgotten.isEmpty());
+        QVERIFY(QFile::exists(newPath));
+        QCOMPARE(controller.keyState(), QStringLiteral("importing"));
+        QCOMPARE(settings.textScale(), 100);
+
+        // The retired reader stops: the receipt releases only the old staging.
+        readerStopped = true;
+        QTRY_VERIFY(!QFile::exists(oldPath));
+        QCOMPARE(forgotten.size(), 1);
+        QCOMPARE(forgotten.first(), quint64(42));
+        QVERIFY(QFile::exists(newPath));
+        QCOMPARE(controller.keyState(), QStringLiteral("importing"));
+        QCOMPARE(settings.textScale(), 100);
 
         adapter.backendFinished(adapter.currentOp(), 1, 1, 1,
                                 { QStringLiteral("!room:example.org") });

@@ -1,6 +1,8 @@
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::alphabet;
 use base64::engine::{general_purpose::NO_PAD, DecodePaddingMode, GeneralPurpose};
@@ -90,15 +92,138 @@ impl EncryptedSnapshot {
 }
 
 pub(crate) struct ImportPermit {
-    _private: (),
+    _private: Arc<PermitGuard>,
+}
+
+struct PermitGuard;
+
+impl Drop for PermitGuard {
+    fn drop(&mut self) {
+        IMPORT_PERMIT_HELD.store(false, Ordering::SeqCst);
+    }
 }
 
 impl ImportPermit {
-    // Released only after the SDK import future returns: a dropped waiter may
-    // still have spawn_blocking work, so dropping the token deliberately keeps
-    // the permit held instead of admitting a second KDF.
+    // A detached blocking import can outlive its async waiter, so a share is
+    // moved into the blocking reader; the permit clears only with the last
+    // owner, after the work it guards has stopped.
+    pub(crate) fn share(&self) -> Self {
+        Self {
+            _private: Arc::clone(&self._private),
+        }
+    }
+
     pub(crate) fn release(self) {
-        IMPORT_PERMIT_HELD.store(false, Ordering::SeqCst);
+        drop(self);
+    }
+}
+
+// Ownership of an import reader that can outlive its handle: the async task
+// and every blocking reader hold a clone, so retirement only sees completion
+// after both the task and the actual decrypt have stopped.
+pub(crate) struct ImportReceipt {
+    async_done: AtomicBool,
+    blocking_active: AtomicUsize,
+    retired_token: AtomicU64,
+}
+
+impl ImportReceipt {
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            async_done: AtomicBool::new(false),
+            blocking_active: AtomicUsize::new(0),
+            retired_token: AtomicU64::new(0),
+        })
+    }
+
+    fn ready(&self) -> bool {
+        self.async_done.load(Ordering::SeqCst)
+            && self.blocking_active.load(Ordering::SeqCst) == 0
+    }
+}
+
+// Dropped by the spawned import task whether it finishes, is aborted by a
+// runtime shutdown or is detached by its join handle being dropped.
+pub(crate) struct AsyncReader {
+    receipt: Arc<ImportReceipt>,
+}
+
+impl AsyncReader {
+    pub(crate) fn new(receipt: Arc<ImportReceipt>) -> Self {
+        Self { receipt }
+    }
+}
+
+impl Drop for AsyncReader {
+    fn drop(&mut self) {
+        self.receipt.async_done.store(true, Ordering::SeqCst);
+    }
+}
+
+// Dropped by the blocking decrypt itself; a cancelled async waiter does not
+// clear it, so the receipt stays pending until the reader returns.
+pub(crate) struct BlockingReader {
+    receipt: Arc<ImportReceipt>,
+}
+
+impl ImportReceipt {
+    pub(crate) fn begin_blocking(self: &Arc<Self>) -> BlockingReader {
+        self.blocking_active.fetch_add(1, Ordering::SeqCst);
+        BlockingReader {
+            receipt: Arc::clone(self),
+        }
+    }
+}
+
+impl Drop for BlockingReader {
+    fn drop(&mut self) {
+        self.receipt
+            .blocking_active
+            .fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+static RETIRED_SERIAL: AtomicU64 = AtomicU64::new(1);
+
+fn retired_receipts() -> &'static Mutex<HashMap<u64, Arc<ImportReceipt>>> {
+    static REGISTRY: OnceLock<Mutex<HashMap<u64, Arc<ImportReceipt>>>> =
+        OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+// Registers a receipt that outlived its handle's join budget and returns the
+// stable token the bridge polls after the handle is gone. Idempotent so a
+// second shutdown call cannot orphan an earlier token.
+pub(crate) fn register_retired_receipt(receipt: &Arc<ImportReceipt>) -> u64 {
+    let existing = receipt.retired_token.load(Ordering::SeqCst);
+    if existing != 0 {
+        return existing;
+    }
+    let token = RETIRED_SERIAL.fetch_add(1, Ordering::SeqCst);
+    if receipt
+        .retired_token
+        .compare_exchange(0, token, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return receipt.retired_token.load(Ordering::SeqCst);
+    }
+    if let Ok(mut guard) = retired_receipts().lock() {
+        guard.insert(token, Arc::clone(receipt));
+    }
+    token
+}
+
+pub(crate) fn retired_receipt_complete(token: u64) -> bool {
+    retired_receipts()
+        .lock()
+        .ok()
+        .and_then(|guard| guard.get(&token).map(|receipt| receipt.ready()))
+        .unwrap_or(false)
+}
+
+pub(crate) fn forget_retired_receipt(token: u64) {
+    if let Ok(mut guard) = retired_receipts().lock() {
+        guard.remove(&token);
     }
 }
 
@@ -108,7 +233,9 @@ pub(crate) fn try_acquire_import_permit() -> Option<ImportPermit> {
     IMPORT_PERMIT_HELD
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .ok()
-        .map(|_| ImportPermit { _private: () })
+        .map(|_| ImportPermit {
+            _private: Arc::new(PermitGuard),
+        })
 }
 
 pub(crate) fn prepare_path(path: &Path) -> Result<EncryptedSnapshot, ImportError> {
@@ -259,6 +386,66 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o400))?;
     }
     Ok(())
+}
+
+// Test-only deterministic gate for a reader that outlasts a shutdown budget.
+#[cfg(test)]
+pub(crate) mod test_reader_gate {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Condvar, Mutex};
+    use std::time::{Duration, Instant};
+
+    static ENABLED: AtomicBool = AtomicBool::new(false);
+    static ENTERED: AtomicBool = AtomicBool::new(false);
+    static OPEN: AtomicBool = AtomicBool::new(false);
+    static LOCK: Mutex<bool> = Mutex::new(false);
+    static RELEASED: Condvar = Condvar::new();
+
+    pub(crate) fn reset() {
+        ENABLED.store(false, Ordering::SeqCst);
+        ENTERED.store(false, Ordering::SeqCst);
+        OPEN.store(false, Ordering::SeqCst);
+        *LOCK.lock().unwrap_or_else(|p| p.into_inner()) = false;
+    }
+
+    pub(crate) fn enable() {
+        reset();
+        ENABLED.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn release() {
+        OPEN.store(true, Ordering::SeqCst);
+        *LOCK.lock().unwrap_or_else(|p| p.into_inner()) = true;
+        RELEASED.notify_all();
+    }
+
+    pub(crate) fn enter_if_enabled() {
+        if !ENABLED.load(Ordering::SeqCst) {
+            return;
+        }
+        ENTERED.store(true, Ordering::SeqCst);
+        let mut open = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        while !*open {
+            open = RELEASED.wait(open).unwrap_or_else(|p| p.into_inner());
+        }
+    }
+
+    pub(crate) fn wait_entered(budget: Duration) -> bool {
+        let deadline = Instant::now() + budget;
+        while Instant::now() < deadline {
+            if ENTERED.load(Ordering::SeqCst) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        ENTERED.load(Ordering::SeqCst)
+    }
+}
+
+#[cfg(not(test))]
+pub(crate) mod test_reader_gate {
+    #[inline(always)]
+    pub(crate) fn enter_if_enabled() {}
 }
 
 #[cfg(test)]

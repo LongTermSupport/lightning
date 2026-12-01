@@ -43,6 +43,11 @@ public:
     /// Account switching must never wait.
     static bool waitForRustRetirement(int budgetMs);
 
+    // A retired handle's import that outlived its join budget leaves a receipt
+    // token; these stay valid after the handle is destroyed.
+    static bool importReceiptComplete(quint64 receipt);
+    static void forgetImportReceipt(quint64 receipt);
+
     Q_INVOKABLE void beginQuitRetirement();
 
     static void retireRustHandleAsync(void *handle, const QString &typingRoom);
@@ -916,9 +921,10 @@ Q_SIGNALS:
     void roomKeyAuthDone(quint64 opId);
     void roomKeyAuthFailed(quint64 opId, const QString &category,
                            const QString &message);
-    // Handle retirement can outlive its join budget; only a joined import
-    // proves that its staging reader has stopped.
-    void rustHandleRetired(quint64 handleGeneration, bool importJoined);
+    // Handle retirement can outlive its join budget; a nonzero receipt token
+    // must be polled until importReceiptComplete(token).
+    void rustHandleRetired(quint64 handleGeneration, bool importJoined,
+                           quint64 importReceipt);
 
     void roomKeysApplied(const QString &roomId, int sessionCount);
 

@@ -606,6 +606,13 @@ AppController::AppController(Backend backend, bool screenshotDemo,
             [rust](const QByteArray &bytes, QString *category) {
                 return rust->validateRoomKeyExport(bytes, category);
             });
+        m_portableKeyImporter->setRetirementReceipts(
+            [](quint64 receipt) {
+                return RustSdkMatrixClient::importReceiptComplete(receipt);
+            },
+            [](quint64 receipt) {
+                RustSdkMatrixClient::forgetImportReceipt(receipt);
+            });
         connect(rust, &RustSdkMatrixClient::rustHandleRetired,
                 m_portableKeyImporter.get(),
                 &PortableBackupImportAdapter::releaseRetired);

@@ -3,6 +3,7 @@
 #include "backup/BackupManifest.h"
 
 #include <QByteArray>
+#include <QHash>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -81,12 +82,17 @@ public:
     using Active = std::function<bool()>;
     using Recover = std::function<PortableBackupImportTerminal(quint64 opId)>;
     using Generation = std::function<quint64()>;
+    using ReceiptProbe = std::function<bool(quint64 receipt)>;
+    using ReceiptForget = std::function<void(quint64 receipt)>;
 
     explicit PortableBackupImportAdapter(QObject *parent = nullptr);
     ~PortableBackupImportAdapter() override;
 
     void setBackend(CanStart canStart, Start start, Active active = {},
                     Recover recover = {}, Generation generation = {});
+    // Polls the Rust receipt that survives the old handle and releases it once
+    // the retired reader has actually stopped.
+    void setRetirementReceipts(ReceiptProbe probe, ReceiptForget forget);
 
     bool canImport() const override;
     bool startImport(quint64 opId, const QByteArray &encryptedKeys,
@@ -100,8 +106,10 @@ public:
     // keep any portable snapshot alive until this adapter is destroyed, since
     // the old handle's reader may still be inside the blocking decrypt.
     void retire();
-    // A timed-out retirement must retain staging until its reader stops.
-    void releaseRetired(quint64 handleGeneration, bool importJoined);
+    // A timed-out retirement keeps staging until the reader's receipt proves
+    // it stopped; a zero receipt with no join stays fail-closed.
+    void releaseRetired(quint64 handleGeneration, bool importJoined,
+                        quint64 importReceipt);
     bool idle() const { return m_op == 0; }
     quint64 currentOp() const { return m_op; }
     quint64 generation() const { return m_generation; }
@@ -126,12 +134,16 @@ private:
                       int imported, int total, int affectedRooms,
                       const QStringList &roomIds, const QString &category);
     void cleanupStaging(quint64 opId);
+    void releaseCompletedReceipts();
+    bool hasReceiptWaiter() const;
 
     CanStart m_canStart;
     Start m_start;
     Active m_active;
     Recover m_recover;
     Generation m_handleGeneration;
+    ReceiptProbe m_receiptProbe;
+    ReceiptForget m_receiptForget;
     quint64 m_nextOp = 0;
     quint64 m_op = 0;
     quint64 m_controllerOp = 0;
@@ -145,11 +157,15 @@ private:
     {
         quint64 opId = 0;
         quint64 handleGeneration = 0;
+        quint64 importReceipt = 0;
         std::unique_ptr<QTemporaryDir> staging;
     };
     QTimer m_reconcile;
     std::unique_ptr<QTemporaryDir> m_staging;
     std::vector<RetiredStaging> m_retiredStaging;
+    // A receipt can be announced before the retired staging is moved aside;
+    // keep it keyed by handle generation until then.
+    QHash<quint64, quint64> m_pendingReceipts;
 };
 
 class PortableBackupController : public QObject

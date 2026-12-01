@@ -12,7 +12,7 @@ use std::{
     panic::{catch_unwind, AssertUnwindSafe},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicI32, Ordering},
+        atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering},
         Arc, Mutex,
     },
 };
@@ -241,6 +241,10 @@ struct RustClient {
     verification_shutdown: Arc<AtomicBool>,
     import_active: Arc<AtomicBool>,
     import_terminals: Arc<Mutex<VecDeque<(u64, String)>>>,
+    // The receipt survives this handle so a retired import can still be
+    // proven stopped after the join budget ran out.
+    import_receipt: Mutex<Option<Arc<keyimport::ImportReceipt>>>,
+    retired_import_receipt: AtomicU64,
     // Parked media payloads for the take/free bridge, keyed by op id, between
     // `media_ready` and `mx_rust_media_take`. Cleared on shutdown so decrypted
     // media never outlives the session.
@@ -329,6 +333,8 @@ impl RustClient {
             verification_shutdown: Arc::new(AtomicBool::new(false)),
             import_active: Arc::new(AtomicBool::new(false)),
             import_terminals: Arc::new(Mutex::new(VecDeque::new())),
+            import_receipt: Mutex::new(None),
+            retired_import_receipt: AtomicU64::new(0),
             media_results: Arc::new(Mutex::new(HashMap::new())),
             personal_background_results: Arc::new(Mutex::new(HashMap::new())),
             personal_switch_cache: Arc::new(tokio::sync::Mutex::new(None)),
@@ -562,6 +568,19 @@ impl RustClient {
                     .is_ok()
                 });
                 import_joined = joined;
+            }
+            if !import_joined {
+                // The reader outlived its join budget: publish a receipt the
+                // bridge can poll after this handle is destroyed.
+                if let Some(receipt) = self
+                    .import_receipt
+                    .lock()
+                    .ok()
+                    .and_then(|guard| guard.clone())
+                {
+                    let token = keyimport::register_retired_receipt(&receipt);
+                    self.retired_import_receipt.store(token, Ordering::SeqCst);
+                }
             }
         }
 
@@ -5216,7 +5235,13 @@ pub unsafe extern "C" fn mx_rust_import_room_keys_op(
         let terminals = Arc::clone(&bridge.import_terminals);
         let import_flag = Arc::clone(&bridge.import_active);
         let registry = Arc::clone(&bridge.timelines);
+        let receipt = keyimport::ImportReceipt::new();
+        if let Ok(mut guard) = bridge.import_receipt.lock() {
+            *guard = Some(Arc::clone(&receipt));
+        }
         let handle = bridge.runtime.spawn(async move {
+                let _async_reader =
+                    keyimport::AsyncReader::new(Arc::clone(&receipt));
                 let permit = permit;
                 let started_type = if authenticate_only {
                     "room_key_auth_started"
@@ -5228,21 +5253,29 @@ pub unsafe extern "C" fn mx_rust_import_room_keys_op(
                     "op_id": op_id,
                 }));
                 if authenticate_only {
+                    let reader = Arc::clone(&receipt);
+                    let reader_permit = permit.share();
                     let outcome = keyimport::with_snapshot(
                         Path::new(&file_path),
-                        |snapshot| async move {
-                            tokio::task::spawn_blocking(move || {
-                                let file = std::fs::File::open(snapshot)
-                                    .map_err(|err| err.to_string())?;
-                                matrix_sdk_base::crypto::decrypt_room_key_export(
-                                    file,
-                                    &passphrase,
-                                )
-                                .map(|_| ())
-                                .map_err(|err| err.to_string())
-                            })
-                            .await
-                            .unwrap_or_else(|err| Err(err.to_string()))
+                        move |snapshot| {
+                            let reader = Arc::clone(&reader);
+                            async move {
+                                tokio::task::spawn_blocking(move || {
+                                    let _blocking = reader.begin_blocking();
+                                    let _permit = reader_permit;
+                                    keyimport::test_reader_gate::enter_if_enabled();
+                                    let file = std::fs::File::open(snapshot)
+                                        .map_err(|err| err.to_string())?;
+                                    matrix_sdk_base::crypto::decrypt_room_key_export(
+                                        file,
+                                        &passphrase,
+                                    )
+                                    .map(|_| ())
+                                    .map_err(|err| err.to_string())
+                                })
+                                .await
+                                .unwrap_or_else(|err| Err(err.to_string()))
+                            }
                         },
                     )
                     .await;
@@ -5398,6 +5431,23 @@ pub unsafe extern "C" fn mx_rust_room_key_import_active(
         if bridge.import_active.load(Ordering::SeqCst) { 1 } else { 0 }
     }));
     result.unwrap_or(0)
+}
+
+// Receipt from a retired handle's import. Both calls are keyed by the token in
+// mx_rust_shutdown_tasks' status string and outlive the destroyed handle.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_import_receipt_complete(token: u64) -> c_int {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if keyimport::retired_receipt_complete(token) { 1 } else { 0 }
+    }));
+    result.unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_import_receipt_forget(token: u64) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        keyimport::forget_retired_receipt(token);
+    }));
 }
 
 #[no_mangle]
@@ -10790,8 +10840,10 @@ pub unsafe extern "C" fn mx_rust_shutdown_tasks(ptr: *mut c_void) -> *mut c_char
         let (import_joined, sync_stopped, actions_missed, verifications_missed,
              actions_ms, verifications_ms, total_ms) =
             bridge.shutdown_managed_tasks();
+        let import_receipt = bridge.retired_import_receipt.load(Ordering::SeqCst);
         Ok(format!(
-            "import_joined={import_joined} sync_stopped={sync_stopped} \
+            "import_joined={import_joined} import_receipt={import_receipt} \
+             sync_stopped={sync_stopped} \
              actions_missed={actions_missed} verifications_missed={verifications_missed} \
              actions_ms={actions_ms} verifications_ms={verifications_ms} \
              total_ms={total_ms}"
@@ -23199,5 +23251,90 @@ mod keyimport_ffi_tests {
         if let Some(client) = client {
             bridge.runtime.block_on(async move { drop(client) });
         }
+    }
+
+    #[test]
+    fn a_retired_import_receipt_outlives_the_handle_until_the_reader_stops() {
+        let _lock = IMPORT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        keyimport::test_reader_gate::enable();
+        let scratch = Scratch::new("retired-receipt");
+        let bridge =
+            Box::new(RustClient::new(scratch.0.join("bridge")).expect("bridge"));
+        let client = bridge
+            .runtime
+            .block_on(client_on_store(&scratch.0.join("store"), "DEVICE"));
+        *bridge.client.lock().unwrap() = Some(client);
+        let ptr = Box::into_raw(bridge);
+
+        let file = scratch.0.join("keys.txt");
+        std::fs::write(&file, export_with_rounds(500_000)).unwrap();
+        let path = CString::new(file.to_string_lossy().as_bytes()).unwrap();
+        let passphrase = CString::new("blocked reader passphrase").unwrap();
+        let returned = unsafe {
+            mx_rust_import_room_keys_op(
+                ptr,
+                path.as_ptr(),
+                passphrase.as_ptr(),
+                41,
+                1,
+            )
+        };
+        assert!(!returned.is_null(), "dispatch must return a string");
+        unsafe { mx_rust_free_cstring(returned) };
+        assert!(
+            keyimport::test_reader_gate::wait_entered(Duration::from_secs(10)),
+            "the blocking reader never reached the gate"
+        );
+
+        let status = unsafe { take_cstring(mx_rust_shutdown_tasks(ptr)) };
+        assert!(
+            status.contains("import_joined=false"),
+            "a blocked reader must outlast the shutdown join budget: {status}"
+        );
+        let token = unsafe {
+            (*ptr).retired_import_receipt.load(Ordering::SeqCst)
+        };
+        assert_ne!(token, 0, "a timed-out import must publish a receipt");
+        assert!(
+            status.contains(&format!("import_receipt={token}")),
+            "the retirement status must carry the receipt token: {status}"
+        );
+
+        // The handle is destroyed while the reader is still inside the gate.
+        let _ = unsafe { take_cstring(mx_rust_destroy_and_report(ptr)) };
+        assert_eq!(
+            unsafe { mx_rust_import_receipt_complete(token) },
+            0,
+            "destroying the handle is not proof that the old reader stopped"
+        );
+
+        keyimport::test_reader_gate::release();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while unsafe { mx_rust_import_receipt_complete(token) } == 0 {
+            assert!(
+                Instant::now() < deadline,
+                "the receipt never reported the stopped reader"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        unsafe { mx_rust_import_receipt_forget(token) };
+        assert_eq!(unsafe { mx_rust_import_receipt_complete(token) }, 0);
+        keyimport::try_acquire_import_permit()
+            .expect("the stopped reader must release the KDF permit")
+            .release();
+        keyimport::test_reader_gate::reset();
+    }
+
+    unsafe fn take_cstring(ptr: *mut c_char) -> String {
+        if ptr.is_null() {
+            return String::new();
+        }
+        let value = unsafe { CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { mx_rust_free_cstring(ptr) };
+        value
     }
 }

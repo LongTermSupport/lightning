@@ -536,6 +536,14 @@ char *mx_rust_import_room_key_terminal(void *client,
  * gate sign-out and duplicate imports. Read-only. */
 int mx_rust_room_key_import_active(void *client);
 
+/* A retired handle's import that outlived mx_rust_shutdown_tasks' join budget
+ * leaves a receipt token in its status string. These calls take only the token
+ * and stay valid after the handle is destroyed: complete returns 1 once both
+ * the async import task and its blocking reader have stopped, 0 otherwise.
+ * forget releases the receipt after completion (or when its owner is gone). */
+int  mx_rust_import_receipt_complete(unsigned long long token);
+void mx_rust_import_receipt_forget(unsigned long long token);
+
 /*
  * Room-key export (keyexport.rs), the counterpart of the import above.
  * matrix-sdk's own `Encryption::export_room_keys` writes every inbound
@@ -2611,7 +2619,10 @@ char *mx_rust_fetch_upload_limit(void *client);
  * Deterministic shutdown of all managed async work: timeline subscriptions
  * are cancelled and joined, an in-flight room-key import is joined (bounded
  * last-resort timeout), the sync loop is stopped. Must be called before the
- * SDK store is deleted. Returns a short safe status string for logging.
+ * SDK store is deleted. Returns a short safe status string for logging:
+ * "import_joined=<bool> import_receipt=<token> ...", where a nonzero receipt
+ * means the import outlived the join budget and can be polled with the
+ * receipt calls above after the handle is destroyed.
  */
 char *mx_rust_shutdown_tasks(void *client);
 

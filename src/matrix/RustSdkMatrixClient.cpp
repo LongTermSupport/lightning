@@ -887,6 +887,13 @@ void RustSdkMatrixClient::retireRustHandleAsync(void *handle,
         const QString shutdown = takeRustString(mx_rust_shutdown_tasks(handle));
         const bool importJoined = shutdown.section(QLatin1Char(' '), 0, 0)
             == QLatin1String("import_joined=true");
+        quint64 importReceipt = 0;
+        static const QString receiptPrefix =
+            QStringLiteral("import_receipt=");
+        for (const QString &field : shutdown.split(QLatin1Char(' '))) {
+            if (field.startsWith(receiptPrefix))
+                importReceipt = field.mid(receiptPrefix.size()).toULongLong();
+        }
         const qint64 shutdownMs = teardown.elapsed();
         bool handedBack = false;
         QString handedBackAccess;
@@ -959,9 +966,11 @@ void RustSdkMatrixClient::retireRustHandleAsync(void *handle,
                                       released.startsWith(QLatin1String("store_closed=true")));
         if (handleGeneration != 0 && QCoreApplication::instance()) {
             QMetaObject::invokeMethod(QCoreApplication::instance(),
-                                      [sink, handleGeneration, importJoined] {
+                                      [sink, handleGeneration, importJoined,
+                                       importReceipt] {
                 if (sink)
-                    Q_EMIT sink->rustHandleRetired(handleGeneration, importJoined);
+                    Q_EMIT sink->rustHandleRetired(handleGeneration,
+                                                   importJoined, importReceipt);
             }, Qt::QueuedConnection);
         }
         if (tracked) {
@@ -1135,6 +1144,17 @@ QString RustSdkMatrixClient::tokenOwnerForRunningSession() const
 bool RustSdkMatrixClient::waitForRustRetirement(int budgetMs)
 {
     return rustRetirementPool().waitForDone(budgetMs);
+}
+
+bool RustSdkMatrixClient::importReceiptComplete(quint64 receipt)
+{
+    return receipt != 0 && mx_rust_import_receipt_complete(receipt) != 0;
+}
+
+void RustSdkMatrixClient::forgetImportReceipt(quint64 receipt)
+{
+    if (receipt != 0)
+        mx_rust_import_receipt_forget(receipt);
 }
 
 void RustSdkMatrixClient::applyPerHandleSettings(bool adopted)
