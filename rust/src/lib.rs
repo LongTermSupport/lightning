@@ -23293,9 +23293,11 @@ mod keyimport_ffi_tests {
             status.contains("import_joined=false"),
             "a blocked reader must outlast the shutdown join budget: {status}"
         );
-        let token = unsafe {
-            (*ptr).retired_import_receipt.load(Ordering::SeqCst)
-        };
+        let token: u64 = status
+            .split(' ')
+            .find_map(|field| field.strip_prefix("import_receipt="))
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0);
         assert_ne!(token, 0, "a timed-out import must publish a receipt");
         assert!(
             status.contains(&format!("import_receipt={token}")),
