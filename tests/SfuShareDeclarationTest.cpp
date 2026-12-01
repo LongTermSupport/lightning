@@ -1077,6 +1077,63 @@ private slots:
         QVERIFY2(failure.isEmpty(), qPrintable(failure));
     }
 
+    void aFailedCameraAfterASwitchKeepsItsReleaseBeforeReopening()
+    {
+        if (!SfuMediaEngine::firstMissingElement(
+                 {QByteArrayLiteral("vp8enc"), QByteArrayLiteral("rtpvp8pay"),
+                  QByteArrayLiteral("rtpvp8depay"),
+                  QByteArrayLiteral("vp8dec")})
+                 .isEmpty())
+            QSKIP("no VP8 encode/decode chain");
+
+        SfuMediaEngine sender;
+        sender.setTestSourceMode(true);
+        sender.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=white"));
+        const auto stop = qScopeGuard([&] { sender.stop(); });
+        sender.start();
+
+        DeclaringClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        call.setMediaEngine(&sender);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        call.setCameraOn(true);
+        QTRY_COMPARE_WITH_TIMEOUT(client.cameras.size(), 1, 10000);
+        const QString cameraA = client.cameras.first();
+        QTRY_VERIFY_WITH_TIMEOUT(sender.cameraCaptureRegistered(cameraA),
+                                 15000);
+
+        sender.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=black"));
+        sender.setPreferredDevices(
+            {QString(), QStringLiteral("Camera B"), false}, {}, {});
+        QTRY_COMPARE_WITH_TIMEOUT(client.cameras.size(), 2, 15000);
+        const QString cameraB = client.cameras.last();
+        QVERIFY(cameraA != cameraB);
+        QTRY_VERIFY_WITH_TIMEOUT(!call.cameraSwitchPendingForTest(), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(sender.cameraCaptureRegistered(cameraB),
+                                 15000);
+
+        sender.holdCameraCaptureReleaseForTest(true);
+        QVERIFY(QMetaObject::invokeMethod(
+            &call, "onEnginePublishFailed", Qt::DirectConnection,
+            Q_ARG(QString, cameraB),
+            Q_ARG(QString, QStringLiteral("camera_failed"))));
+        QVERIFY(!call.cameraOn());
+
+        call.setCameraOn(true);
+        QVERIFY(call.cameraOn());
+        QTest::qWait(500);
+        QCOMPARE(client.cameras.size(), 2);
+
+        sender.holdCameraCaptureReleaseForTest(false);
+        sender.releaseHeldCameraCaptureForTest();
+        QTRY_COMPARE_WITH_TIMEOUT(client.cameras.size(), 3, 10000);
+        QTest::qWait(300);
+        QCOMPARE(client.cameras.size(), 3);
+    }
+
     void aRetryAfterATimedOutCameraSwitchWaitsForTheReleasedSource()
     {
         if (!SfuMediaEngine::firstMissingElement(

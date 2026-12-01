@@ -591,6 +591,10 @@ public:
     {
         m_cameraSwitchWindowMs = ms > 0 ? ms : 1;
     }
+    void setCameraRetryWindowForTest(int ms)
+    {
+        m_cameraReopenWindowMs = ms > 0 ? ms : 1;
+    }
     bool cameraSwitchPendingForTest() const { return m_cameraSwitchPending; }
     void setCameraChosenForTest(bool chosen)
     {
@@ -870,6 +874,10 @@ private:
     QString m_cameraSwitchRequestedId;
     QString m_cameraRetiringCid;
     bool m_cameraOpenAfterRelease = false;
+    bool m_cameraFallbackPendingDevice = false;
+    bool m_cameraFallbackPendingPortal = false;
+    quint64 m_cameraReopenToken = 0;
+    int m_cameraReopenWindowMs = 5000;
     quint64 m_cameraSwitchSerial = 0;
     quint64 m_cameraSwitchGeneration = 0;
     quint64 m_cameraSwitchNextSerial = 0;
