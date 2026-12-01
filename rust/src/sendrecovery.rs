@@ -441,7 +441,7 @@ mod tests {
             }
         }
         if failure == Failure::Wedged {
-            let echoes = room.send_queue().local_echoes().await.unwrap();
+            let echoes = client.send_queue().local_echoes().await.unwrap();
             let first = echoes
                 .get(room_id)
                 .and_then(|echoes| echoes.first())

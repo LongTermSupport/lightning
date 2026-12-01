@@ -11043,7 +11043,7 @@ mod thread_read_tests {
                 let mut release_rx = Some(release_rx);
                 super::publish_thread_read_targets(
                     room,
-                    vec![root],
+                    vec![root.clone()],
                     &registry,
                     move || current.load(Ordering::SeqCst),
                     move |_| {
