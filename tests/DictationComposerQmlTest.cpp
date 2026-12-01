@@ -24,9 +24,11 @@
 #include "ai/DictationAudioInput.h"
 #include "ai/DictationController.h"
 #include "app/AppController.h"
+#include "app/SettingsManager.h"
 #include "auth/AuthManager.h"
 #include "matrix/MockMatrixClient.h"
 #include "models/MessageComposer.h"
+#include "support/SettledClick.h"
 #include "threads/ThreadController.h"
 
 using lightning::ai::AiController;
@@ -376,7 +378,7 @@ private Q_SLOTS:
                           QStringLiteral("dictation-compact.qml")));
         setRoomPaneIds();
         m_window->setWidth(400);
-        QQuickItem *bar = composer();
+        QQuickItem *bar = composer(QStringLiteral("composerB"));
         QVERIFY(bar);
         QTRY_VERIFY(bar->property("compactInputRow").toBool());
         QQuickItem *inlineButton = findItem(bar, QStringLiteral("dictationButton"));
@@ -385,20 +387,44 @@ private Q_SLOTS:
         QQuickItem *overflow = findItem(bar, QStringLiteral("composerOverflowButton"));
         QVERIFY(overflow);
         QTRY_VERIFY(overflow->isVisible());
+        auto *menu = bar->findChild<QObject *>(
+            QStringLiteral("composerOverflowMenu"));
+        auto *action = bar->findChild<QQuickItem *>(
+            QStringLiteral("composerOverflowDictationItem"));
+        QVERIFY(menu && action);
         QVERIFY(QMetaObject::invokeMethod(overflow, "clicked"));
-        QQuickItem *action = nullptr;
-        QTRY_VERIFY((action = findItem(m_root,
-                         QStringLiteral("composerOverflowDictationItem")))
-                    && action->isVisible());
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTRY_VERIFY(action->isVisible());
         QVERIFY(action->property("checkable").toBool());
-        QVERIFY(QMetaObject::invokeMethod(action, "triggered"));
+        QCOMPARE(accessibleValue(action, QStringLiteral("Accessible.name")),
+                 QStringLiteral("Dictate (on this device)"));
+        QVERIFY(QQmlProperty::read(action, QStringLiteral("Accessible.checkable"),
+                                   qmlContext(action)).toBool());
+        QVERIFY(!action->property("checked").toBool());
+        QVERIFY(testsupport::clickWhenSettled(m_window, action));
         QTRY_VERIFY(dictation()->active());
         QCOMPARE(input->starts, 1);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(overflow, "clicked"));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTRY_VERIFY(action->isVisible());
         QTRY_VERIFY(action->property("checked").toBool());
-        QVERIFY(QMetaObject::invokeMethod(action, "triggered"));
+        QCOMPARE(accessibleValue(action, QStringLiteral("Accessible.name")),
+                 QStringLiteral("Stop dictation"));
+        QVERIFY(QQmlProperty::read(action, QStringLiteral("Accessible.checked"),
+                                   qmlContext(action)).toBool());
+        QVERIFY(testsupport::clickWhenSettled(m_window, action));
         QTRY_VERIFY(!dictation()->active());
         QCOMPARE(input->stops, 1);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(overflow, "clicked"));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTRY_VERIFY(action->isVisible());
         QTRY_VERIFY(!action->property("checked").toBool());
+        QVERIFY(!QQmlProperty::read(action, QStringLiteral("Accessible.checked"),
+                                    qmlContext(action)).toBool());
+        QVERIFY(QMetaObject::invokeMethod(menu, "close"));
+        QTRY_VERIFY(!menu->property("visible").toBool());
     }
 
     void utteranceInsertsAtTheCursorWithOneSeparatingSpaceAndNoSend()
@@ -491,10 +517,8 @@ private Q_SLOTS:
             m_controller->thread()->openThread(kRoomId, rootId);
             QTRY_COMPARE(m_controller->thread()->state(), ThreadController::Ready);
         }
-        QVERIFY(QQmlProperty::write(m_controller.get(),
-                                    QStringLiteral("settings.composerMode"),
-                                    rich ? QStringLiteral("rich")
-                                         : QStringLiteral("markdown")));
+        m_controller->settings()->setComposerMode(
+            rich ? QStringLiteral("rich") : QStringLiteral("markdown"));
         QVERIFY(loadScene(QByteArray(threadPane ? kThreadScene : kRoomScene),
                           QStringLiteral("dictation-literal.qml")));
         if (!threadPane)
@@ -502,6 +526,7 @@ private Q_SLOTS:
         QQuickItem *surface = threadPane
             ? findItem(m_root, QStringLiteral("threadPanel")) : composer();
         QVERIFY(surface);
+        QCOMPARE(surface->property("richMode").toBool(), rich);
         const QString paneId = threadPane ? QStringLiteral("thread-pane")
                                          : QStringLiteral("pane-a");
         surface->setProperty("paneId", paneId);
@@ -523,9 +548,11 @@ private Q_SLOTS:
             return text;
         };
         QCOMPARE(plainText(), QStringLiteral("Say next"));
-        QVERIFY(QMetaObject::invokeMethod(surface, threadPane
-            ? "captureThreadDictationCursor" : "captureDictationCursor"));
+        const char *capture = threadPane ? "captureThreadDictationCursor"
+                                         : "captureDictationCursor";
+        QVERIFY(QMetaObject::invokeMethod(surface, capture));
         const int before = mock->timeline(kRoomId).size();
+        const int threadSendsBefore = mock->threadTextSendsForTest();
         QSignalSpy sent(m_controller->composer(), &MessageComposer::ownMessageSent);
         const QVariantMap owner = m_controller->dictationOwner(
             threadPane ? QStringLiteral("thread") : QStringLiteral("room"), paneId);
@@ -538,8 +565,41 @@ private Q_SLOTS:
         Q_EMIT dictation()->utteranceReady(owner, QStringLiteral("again"));
         QTRY_COMPARE(plainText(),
                      QStringLiteral("Say <b>literal</b> & words again next"));
+        QCOMPARE(editor->property("cursorPosition").toInt(),
+                 QStringLiteral("Say <b>literal</b> & words again ").size());
+
+        placeCursor(editor, QString(), 0);
+        QCOMPARE(plainText(), QString());
+        QVERIFY(QMetaObject::invokeMethod(surface, capture));
+        const QString literal = QStringLiteral("<img src='dictation-test.png'>");
+        Q_EMIT dictation()->utteranceReady(owner, literal);
+        QTRY_COMPARE(plainText(), literal);
+        QCOMPARE(editor->property("cursorPosition").toInt(), literal.size());
+        Q_EMIT dictation()->utteranceReady(owner, QStringLiteral("end"));
+        const QString appended = literal + QStringLiteral(" end");
+        QTRY_COMPARE(plainText(), appended);
+        QCOMPARE(editor->property("cursorPosition").toInt(), appended.size());
+
+        placeCursor(editor, rich ? QStringLiteral("<p>before <b>old</b> after</p>")
+                                 : QStringLiteral("before old after"), 7);
+        QCOMPARE(plainText(), QStringLiteral("before old after"));
+        QVERIFY(QMetaObject::invokeMethod(editor, "select", Q_ARG(int, 7),
+                                          Q_ARG(int, 10)));
+        QVERIFY(QMetaObject::invokeMethod(surface, capture));
+        Q_EMIT dictation()->utteranceReady(owner, QStringLiteral("new"));
+        QTRY_COMPARE(plainText(), QStringLiteral("before new after"));
+        QCOMPARE(editor->property("cursorPosition").toInt(), 10);
+
+        placeCursor(editor, rich ? QStringLiteral("<p><b>next</b></p>")
+                                 : QStringLiteral("next"), 0);
+        QCOMPARE(plainText(), QStringLiteral("next"));
+        QVERIFY(QMetaObject::invokeMethod(surface, capture));
+        Q_EMIT dictation()->utteranceReady(owner, QStringLiteral("first"));
+        QTRY_COMPARE(plainText(), QStringLiteral("first next"));
+        QCOMPARE(editor->property("cursorPosition").toInt(), 6);
         QCOMPARE(sent.count(), 0);
         QCOMPARE(mock->timeline(kRoomId).size(), before);
+        QCOMPARE(mock->threadTextSendsForTest(), threadSendsBefore);
     }
 
     void anotherPaneOrThreadOwnerCannotReceiveTheUtterance()
