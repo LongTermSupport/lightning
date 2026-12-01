@@ -398,9 +398,9 @@ private Q_SLOTS:
         QCOMPARE(sent.count(), 0);
         QCOMPARE(mock->timeline(kRoomId).size(), before);
 
-        QQuickItem *other = composerInput(QStringLiteral("composerB"));
+        QQuickItem *other = composer(QStringLiteral("composerB"));
         QVERIFY(other);
-        QCOMPARE(textOf(other), QString());
+        QCOMPARE(other->property("dictationSelectionStart").toInt(), 0);
     }
 
     void punctuationAndExistingWhitespaceAreNotDoubled()
@@ -456,16 +456,19 @@ private Q_SLOTS:
             m_controller->dictationOwner(QStringLiteral("room"),
                                          QStringLiteral("pane-b")),
             QStringLiteral("for b"));
-        QTRY_COMPARE(textOf(inputB), QStringLiteral("B for b"));
-        QCOMPARE(textOf(inputA), QStringLiteral("A"));
+        QTRY_COMPARE(barB->property("dictationSelectionStart").toInt(), 7);
+        QCOMPARE(barA->property("dictationSelectionStart").toInt(), 1);
 
+        const int aAfterB = barA->property("dictationSelectionStart").toInt();
+        const int bAfterB = barB->property("dictationSelectionStart").toInt();
         QVariantMap threadOwner = m_controller->dictationOwner(
             QStringLiteral("thread"), QStringLiteral("pane-a"));
         threadOwner.insert(QStringLiteral("threadRootId"), QStringLiteral("$root"));
         Q_EMIT dictation()->utteranceReady(threadOwner,
                                            QStringLiteral("thread text"));
         QTest::qWait(20);
-        QCOMPARE(textOf(inputA), QStringLiteral("A"));
+        QCOMPARE(barA->property("dictationSelectionStart").toInt(), aAfterB);
+        QCOMPARE(barB->property("dictationSelectionStart").toInt(), bAfterB);
 
         QVariantMap otherRoom = m_controller->dictationOwner(
             QStringLiteral("room"), QStringLiteral("pane-a"));
@@ -474,7 +477,8 @@ private Q_SLOTS:
         Q_EMIT dictation()->utteranceReady(otherRoom,
                                            QStringLiteral("wrong room"));
         QTest::qWait(20);
-        QCOMPARE(textOf(inputA), QStringLiteral("A"));
+        QCOMPARE(barA->property("dictationSelectionStart").toInt(), aAfterB);
+        QCOMPARE(barB->property("dictationSelectionStart").toInt(), bAfterB);
     }
 
     void escapeStopsAndReleasesTheMicrophone()

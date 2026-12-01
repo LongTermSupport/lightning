@@ -2754,6 +2754,13 @@ Item {
                                 }
                             }
                             Keys.onPressed: (event) => {
+                                if (event.key === Qt.Key_Escape
+                                        && (root.dictationActive
+                                            || root.dictationProcessing)) {
+                                    root.stopDictation()
+                                    event.accepted = true
+                                    return
+                                }
                                 if (root._vimKey(event, richInput))
                                     return
                                 if (event.key === Qt.Key_F10
@@ -3091,6 +3098,13 @@ Item {
                             }
                         }
                         Keys.onPressed: (event) => {
+                            if (event.key === Qt.Key_Escape
+                                    && (root.dictationActive
+                                        || root.dictationProcessing)) {
+                                root.stopDictation()
+                                event.accepted = true
+                                return
+                            }
                             if (root._vimKey(event, input))
                                 return
                             if (event.key === Qt.Key_F10

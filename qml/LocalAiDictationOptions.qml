@@ -36,14 +36,8 @@ ColumnLayout {
     readonly property var languageRows: {
         var rows = [ { label: qsTr("Automatic"), value: "auto" } ]
         var codes = root.languageCodes
-        for (var i = 0; i < codes.length; ++i) {
-            var code = codes[i]
-            var name = Qt.locale(code).nativeLanguageName
-            rows.push({
-                label: name && name.length > 0 ? name + " (" + code + ")" : code,
-                value: code,
-            })
-        }
+        for (var i = 0; i < codes.length; ++i)
+            rows.push({ label: codes[i], value: codes[i] })
         return rows
     }
 
