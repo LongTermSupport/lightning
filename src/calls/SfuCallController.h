@@ -806,6 +806,8 @@ private:
     void cancelCameraRequest();
     void endCameraSwitchForCall();
     void retireCameraCapture();
+    void armCameraReopenDeadline();
+    void clearCameraReopenPending();
     static QString cameraSwitchFailure(const QString &category);
     void abandonPendingCamera();
     bool cameraDeviceNodeVisible() const;
