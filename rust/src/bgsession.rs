@@ -309,6 +309,10 @@ pub(crate) struct BgState {
     sticky: Mutex<Sticky>,
     session_state_version: AtomicU64,
     forwarded: Mutex<BoundedIds>,
+    // Admitted UTDs whose decryption may still arrive. The producer's terminal
+    // events (event_decrypted / event_utd_expired) remove them, so this is
+    // bounded by its pending-plus-in-flight set, not by a local cap.
+    tracked: Mutex<HashSet<String>>,
     dirty: AtomicBool,
     dirty_rooms: Mutex<HashSet<OwnedRoomId>>,
     rescan: AtomicBool,
@@ -338,6 +342,7 @@ impl BgState {
             sticky: Mutex::new(Sticky::default()),
             session_state_version: AtomicU64::new(0),
             forwarded: Mutex::new(BoundedIds::default()),
+            tracked: Mutex::new(HashSet::new()),
             dirty: AtomicBool::new(false),
             dirty_rooms: Mutex::new(HashSet::new()),
             rescan: AtomicBool::new(false),
@@ -461,6 +466,7 @@ impl BgState {
                 };
                 let event_id = source.get("event_id").and_then(Value::as_str).unwrap_or("");
                 if event_type == "event_decrypted" && self.was_forwarded(event_id) {
+                    self.untrack(event_id);
                     return Some(value);
                 }
                 if event_type == "reaction_event"
@@ -481,8 +487,22 @@ impl BgState {
                 };
                 let Some(reason) = should_forward(&facts, self.profile.floor_ms) else {
                     self.gate_dropped.fetch_add(1, Ordering::Relaxed);
+                    if event_type == "event_decrypted" && self.is_tracked(event_id) {
+                        self.untrack(event_id);
+                        return Some(json!({
+                            "type": "event_utd_expired",
+                            "room_id": room_id,
+                            "event_id": event_id,
+                            "reason": "gated",
+                        }));
+                    }
                     return None;
                 };
+                if event_type == "event_decrypted" {
+                    self.untrack(event_id);
+                } else if source.get("undecryptable").and_then(Value::as_bool) == Some(true) {
+                    self.track(event_id);
+                }
                 if let Ok(mut ids) = self.forwarded.lock() {
                     ids.insert(event_id);
                 }
@@ -503,7 +523,7 @@ impl BgState {
             }
             "event_redacted" => {
                 let id = value.get("redacts").and_then(Value::as_str).unwrap_or("");
-                if self.was_forwarded(id) {
+                if self.was_forwarded(id) || self.is_tracked(id) {
                     Some(value)
                 } else {
                     self.gate_dropped.fetch_add(1, Ordering::Relaxed);
@@ -512,9 +532,32 @@ impl BgState {
             }
             // Bound to the producer's own pending-UTD bookkeeping, so it is
             // forwarded even when the mirrored id set no longer holds it.
-            "event_utd_expired" => Some(value),
+            "event_utd_expired" => {
+                let id = value.get("event_id").and_then(Value::as_str).unwrap_or("");
+                self.untrack(id);
+                Some(value)
+            }
             _ => None,
         }
+    }
+
+    fn track(&self, event_id: &str) {
+        if !event_id.is_empty() {
+            if let Ok(mut ids) = self.tracked.lock() {
+                ids.insert(event_id.to_owned());
+            }
+        }
+    }
+
+    fn untrack(&self, event_id: &str) {
+        if let Ok(mut ids) = self.tracked.lock() {
+            ids.remove(event_id);
+        }
+    }
+
+    fn is_tracked(&self, event_id: &str) -> bool {
+        !event_id.is_empty()
+            && self.tracked.lock().map(|ids| ids.contains(event_id)).unwrap_or(false)
     }
 
     fn was_forwarded(&self, event_id: &str) -> bool {
@@ -1089,6 +1132,56 @@ mod tests {
                           "event": {"event_id": "$older", "timestamp_ms": 100,
                                     "mentions_me": true}}))
             .is_none());
+    }
+
+    #[test]
+    fn a_tracked_utd_gets_a_terminal_event_after_forwarded_id_churn() {
+        let (st, _, _) = state(0);
+        assert!(st
+            .admit(timeline("!a:hs", "$tracked", 900,
+                json!({"push_notify": true, "undecryptable": true})))
+            .is_some());
+        for i in 0..(FORWARDED_IDS_CAP + 10) {
+            assert!(st
+                .admit(timeline("!a:hs", &format!("$fill{i}"), 10 + i as u64,
+                    json!({"push_notify": true})))
+                .is_some());
+        }
+        // The decrypted content does not pass the gate, but the producer took
+        // the id and Qt still tracks it.
+        let terminal = st
+            .admit(json!({"type": "event_decrypted", "room_id": "!a:hs",
+                          "event": {"event_id": "$tracked", "sender": "@s:hs",
+                                    "timestamp_ms": 900, "push_notify": false}}))
+            .expect("a tracked UTD must get a terminal outcome");
+        assert_eq!(terminal["type"], "event_utd_expired");
+        assert_eq!(terminal["event_id"], "$tracked");
+        assert_eq!(terminal["reason"], "gated");
+        assert!(st
+            .admit(json!({"type": "event_decrypted", "room_id": "!a:hs",
+                          "event": {"event_id": "$tracked", "push_notify": false}}))
+            .is_none(), "the terminal event is delivered once");
+    }
+
+    #[test]
+    fn a_tracked_edit_redaction_survives_forwarded_id_churn() {
+        let (st, _, _) = state(0);
+        assert!(st
+            .admit(timeline("!a:hs", "$edit", 900,
+                json!({"push_notify": true, "undecryptable": true,
+                       "replaces_event_id": "$original"})))
+            .is_some());
+        for i in 0..(FORWARDED_IDS_CAP + 10) {
+            assert!(st
+                .admit(timeline("!a:hs", &format!("$fill{i}"), 10 + i as u64,
+                    json!({"push_notify": true})))
+                .is_some());
+        }
+        let redaction = st
+            .admit(json!({"type": "event_redacted", "room_id": "!a:hs",
+                          "redacts": "$edit"}))
+            .expect("a tracked pending edit's redaction must cross the gate");
+        assert_eq!(redaction["redacts"], "$edit");
     }
 
     #[test]
