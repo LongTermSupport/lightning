@@ -5234,7 +5234,8 @@ async fn hidden_thread_replies(
             reads.push(root.to_string());
         }
     }
-    let event_cache = room.client().event_cache().expect("event cache");
+    let client = room.client();
+    let event_cache = client.event_cache().expect("event cache");
     let (thread_cache, _handles) = event_cache.thread(room.room_id(), root).await.ok()?;
     let (_, replies) = thread_cache
         .find_event_with_relations(root, Some(vec![RelationType::Thread]))
