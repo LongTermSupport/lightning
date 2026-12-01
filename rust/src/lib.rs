@@ -211,6 +211,8 @@ struct RustClient {
     uia_pending: Arc<Mutex<Option<uia::UiaPending>>>,
     import_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     room_action_tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    #[cfg(test)]
+    correlated_action_fault: Mutex<Option<CorrelatedActionFault>>,
     active_typing_room: Arc<Mutex<Option<String>>>,
     receipt_targets: Arc<Mutex<HashMap<String, OwnedEventId>>>,
     receipt_privacy: Arc<AtomicI32>,
@@ -316,6 +318,8 @@ impl RustClient {
             uia_pending: Arc::new(Mutex::new(None)),
             import_task: Mutex::new(None),
             room_action_tasks: Mutex::new(Vec::new()),
+            #[cfg(test)]
+            correlated_action_fault: Mutex::new(None),
             active_typing_room: Arc::new(Mutex::new(None)),
             receipt_targets: Arc::new(Mutex::new(HashMap::new())),
             receipt_privacy: Arc::new(AtomicI32::new(0)),
@@ -708,7 +712,7 @@ impl RustClient {
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
-        let _ = self.spawn_reported_action_inner(label, None, false, future);
+        let _ = self.spawn_reported_action_inner(label, None, false, None, future);
     }
 
     /// The correlated form settles exactly one terminal, so a panic or a pool
@@ -724,7 +728,24 @@ impl RustClient {
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
-        self.spawn_reported_action_inner(label, Some((family, op_id)), false, future)
+        self.spawn_reported_action_inner(label, Some((family, op_id)), false, None, future)
+    }
+
+    // These actions deliver their typed terminal on the reserved lane, before
+    // any follow-up work. An exception must not replace that terminal.
+    fn spawn_scoped_correlated_action<F>(
+        &self,
+        label: &'static str,
+        family: opoutcome::Family,
+        op_id: u64,
+        lifecycle: u64,
+        future: F,
+    ) -> bool
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        self.spawn_reported_action_inner(
+            label, Some((family, op_id)), false, Some(lifecycle), future)
     }
 
     /// Correlated form for an abortable download: `mx_rust_media_cancel`
@@ -739,7 +760,7 @@ impl RustClient {
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
-        self.spawn_reported_action_inner(label, Some((family, op_id)), true, future)
+        self.spawn_reported_action_inner(label, Some((family, op_id)), true, None, future)
     }
 
     fn spawn_reported_action_inner<F>(
@@ -747,11 +768,15 @@ impl RustClient {
         label: &'static str,
         correlation: Option<(opoutcome::Family, u64)>,
         track_media: bool,
+        scoped_lifecycle: Option<u64>,
         future: F,
     ) -> bool
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
+        if scoped_lifecycle.is_some_and(|generation| !self.timelines.lifecycle_current(generation)) {
+            return false;
+        }
         let correlation = match correlation {
             Some((family, op_id)) => {
                 if !reserve_terminal(&self.command_events, op_id) {
@@ -765,7 +790,7 @@ impl RustClient {
             Some((family, op_id)) => {
                 let key = opoutcome::OperationKey::new(
                     self.bridge_id,
-                    self.timelines.lifecycle(),
+                    scoped_lifecycle.unwrap_or_else(|| self.timelines.lifecycle()),
                     op_id,
                 );
                 match self.completions.admit(key, family) {
@@ -792,18 +817,21 @@ impl RustClient {
         let terminal = Arc::clone(&self.command_events);
         let failed_events = Arc::clone(&events);
         let failed_terminal = Arc::clone(&terminal);
+        let scope = scoped_lifecycle.map(|_| Arc::clone(&self.timelines));
+        #[cfg(test)]
+        let fault = self.correlated_action_fault.lock().expect("action fault").take();
         let body = async move {
-            if CatchPanic::new(future).await.is_err() {
+            let action = async move {
+                #[cfg(test)]
+                if let Some(fault) = fault {
+                    fault.before_action().await;
+                }
+                future.await;
+            };
+            if CatchPanic::new(action).await.is_err() {
                 match &report_admitted {
                     Some((guard, key, family)) => {
-                        if guard.finish(opoutcome::Terminal::Panicked)
-                            == opoutcome::Settlement::Won
-                        {
-                            report_terminal(
-                                &terminal, *key, *family,
-                                opoutcome::Terminal::Panicked,
-                            );
-                        }
+                        report_correlated_panic(&terminal, guard, *key, *family, scope.as_deref());
                     }
                     None => enqueue(
                         &events,
@@ -830,10 +858,10 @@ impl RustClient {
         };
         match admitted {
             Some((guard, key, family)) => {
-                drop(guard);
                 if !spawned {
-                    report_terminal(
-                        &failed_terminal, key, family, opoutcome::Terminal::Panicked,
+                    report_correlated_panic(
+                        &failed_terminal, &guard, key, family,
+                        scoped_lifecycle.map(|_| self.timelines.as_ref()),
                     );
                 }
             }
@@ -885,6 +913,54 @@ fn release_reserved_terminal(queue: &EventQueueRef, op_id: u64) {
     if let LaneLookup::Lane(lane) = terminal_delivery(queue) {
         if let Ok(mut lane) = lane.lock() {
             lane.release_reserved(op_id);
+        }
+    }
+}
+
+fn report_correlated_panic(
+    queue: &EventQueueRef,
+    guard: &opoutcome::CompletionGuard,
+    key: opoutcome::OperationKey,
+    family: opoutcome::Family,
+    scope: Option<&timeline::TimelineRegistry>,
+) {
+    if let Some(timelines) = scope {
+        let still_reserved = match terminal_delivery(queue) {
+            LaneLookup::Lane(lane) => lane.lock()
+                .map(|lane| lane.is_reserved(key.op_id)).unwrap_or(false),
+            _ => false,
+        };
+        if !timelines.lifecycle_current(key.lifecycle) || !still_reserved {
+            guard.finish_typed();
+            release_reserved_terminal(queue, key.op_id);
+            return;
+        }
+    }
+    if guard.finish(opoutcome::Terminal::Panicked) == opoutcome::Settlement::Won {
+        report_terminal(queue, key, family, opoutcome::Terminal::Panicked);
+    }
+}
+
+#[cfg(test)]
+enum CorrelatedActionFault {
+    InitialPoll,
+    AfterYield {
+        parked: std::sync::mpsc::Sender<()>,
+        resume: tokio::sync::oneshot::Receiver<()>,
+    },
+}
+
+#[cfg(test)]
+impl CorrelatedActionFault {
+    async fn before_action(self) {
+        match self {
+            Self::InitialPoll => panic!("injected initial poll panic"),
+            Self::AfterYield { parked, resume } => {
+                tokio::task::yield_now().await;
+                parked.send(()).expect("test receiver");
+                resume.await.expect("test release");
+                panic!("injected post-yield panic");
+            }
         }
     }
 }
@@ -11411,8 +11487,8 @@ pub unsafe extern "C" fn mx_rust_media_cache_clear(
                     &events, &timelines, lifecycle, op_id, "media_store", result);
             }
         };
-        if !bridge.spawn_correlated_action(
-            "media_cache_clear", opoutcome::Family::Media, op_id, action) {
+        if !bridge.spawn_scoped_correlated_action(
+            "media_cache_clear", opoutcome::Family::Media, op_id, lifecycle, action) {
             return Err("the operation queue is busy".to_owned());
         }
         Ok(String::new())
@@ -21116,6 +21192,20 @@ mod group3_outcome_tests {
         }
     }
 
+    fn action_owners_finished(bridge: &super::RustClient) -> bool {
+        // The rejected-spawn regression deliberately poisons this mutex.
+        bridge.room_action_tasks.lock().unwrap_or_else(|error| error.into_inner())
+            .iter().all(|task| task.is_finished())
+    }
+
+    fn wait_action_owners(bridge: &super::RustClient) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !action_owners_finished(bridge) {
+            assert!(Instant::now() < deadline, "action owner did not finish");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     unsafe fn wait_any(
         handle: *mut c_void,
         what: &str,
@@ -21129,8 +21219,7 @@ mod group3_outcome_tests {
                 observed.extend(unsafe { drain(handle, command) }
                     .into_iter().map(|value| (command, value)));
             }
-            let finished = state(handle).room_action_tasks.lock().expect("action tasks")
-                .iter().all(|task| task.is_finished());
+            let finished = action_owners_finished(state(handle));
             if finished && observed.iter().any(|(_, value)| pred(value)) {
                 for command in [true, false] {
                     observed.extend(unsafe { drain(handle, command) }
@@ -21252,6 +21341,196 @@ mod group3_outcome_tests {
                 request.method.as_str() == method && request.url.path().contains(path)
             })
             .count()
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Wrapper {
+        PushRule,
+        Report,
+        EventCache,
+        MediaCache,
+    }
+
+    impl Wrapper {
+        const ALL: [Self; 4] = [Self::PushRule, Self::Report, Self::EventCache, Self::MediaCache];
+
+        fn family(self) -> opoutcome::Family {
+            match self {
+                Self::PushRule => opoutcome::Family::SettingsSync,
+                Self::Report | Self::EventCache => opoutcome::Family::Rooms,
+                Self::MediaCache => opoutcome::Family::Media,
+            }
+        }
+
+        unsafe fn start(self, handle: *mut c_void, op_id: u64) -> String {
+            unsafe {
+                match self {
+                    Self::PushRule => {
+                        let kind = CString::new("master_mute").unwrap();
+                        let key = CString::new("").unwrap();
+                        let value = CString::new("on").unwrap();
+                        take(super::mx_rust_push_rules_write(
+                            handle, kind.as_ptr(), key.as_ptr(), value.as_ptr(), op_id))
+                    }
+                    Self::Report => {
+                        let room = CString::new("!report:localhost").unwrap();
+                        let event = CString::new("$event:localhost").unwrap();
+                        let reason = CString::new("spam").unwrap();
+                        take(super::mx_rust_report_message(
+                            handle, room.as_ptr(), event.as_ptr(), reason.as_ptr(), op_id))
+                    }
+                    Self::EventCache => take(super::aboutinfo::mx_rust_event_cache_clear(handle, op_id)),
+                    Self::MediaCache => take(super::mx_rust_media_cache_clear(handle, op_id)),
+                }
+            }
+        }
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Exception {
+        InitialPoll,
+        AfterYield,
+        SpawnRefused,
+    }
+
+    fn check_exception(wrapper: Wrapper, exception: Exception, retire: bool) {
+        let (handle, dir) = bridge(&format!("ffi-group3-{wrapper:?}-{exception:?}-{retire}"));
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let server = if matches!(wrapper, Wrapper::Report) {
+            attach_mock_joined(bridge, room_id!("!report:localhost"))
+        } else {
+            attach_mock(bridge)
+        };
+        let op_id = 13801;
+        let (parked_tx, parked_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = tokio::sync::oneshot::channel();
+        match exception {
+            Exception::InitialPoll => {
+                *bridge.correlated_action_fault.lock().expect("action fault") =
+                    Some(super::CorrelatedActionFault::InitialPoll);
+            }
+            Exception::AfterYield => {
+                *bridge.correlated_action_fault.lock().expect("action fault") =
+                    Some(super::CorrelatedActionFault::AfterYield {
+                        parked: parked_tx,
+                        resume: resume_rx,
+                    });
+            }
+            Exception::SpawnRefused => {
+                let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let _pool = bridge.room_action_tasks.lock().expect("action pool");
+                    panic!("injected refused pool spawn");
+                }));
+                assert!(poisoned.is_err());
+                assert!(bridge.room_action_tasks.is_poisoned());
+            }
+        }
+        let err = unsafe { wrapper.start(handle, op_id) };
+        assert!(err.is_empty(), "{wrapper:?} {exception:?} refused: {err}");
+        if matches!(exception, Exception::AfterYield) {
+            parked_rx.recv_timeout(Duration::from_secs(10)).expect("owner reached yield");
+            assert_eq!(bridge.completions.reserved(), 1);
+            assert_eq!(delivery_reserved(bridge), 1);
+            if retire {
+                bridge.timelines.advance_lifecycle();
+            }
+            resume_tx.send(()).expect("owner waiting for release");
+        }
+        if retire {
+            wait_action_owners(bridge);
+            wait_settled(bridge, op_id, lifecycle);
+            for command in [true, false] {
+                let observed = unsafe { drain(handle, command) };
+                assert!(observed.iter().all(|value| {
+                    value["op_id"].as_u64() != Some(op_id) && value["type"] != "error"
+                }), "stale operation event for {wrapper:?}: {observed:?}");
+            }
+        } else {
+            let (command, found, observed) = unsafe {
+                wait_any(handle, "exceptional group3 completion", op_id, |value| {
+                    value["type"] == "op_outcome" && value["op_id"] == op_id
+                })
+            };
+            assert!(command, "exception escaped the reserved terminal lane");
+            assert_eq!(found, serde_json::json!({
+                "type": "op_outcome", "op_id": op_id, "lifecycle": lifecycle,
+                "family": wrapper.family().label(), "outcome": "panicked",
+            }));
+            assert!(observed.iter().all(|(_, value)| {
+                value == &found || (value["op_id"].as_u64() != Some(op_id) && value["type"] != "error")
+            }), "unexpected follow-up or global failure for {wrapper:?}: {observed:?}");
+            wait_settled(bridge, op_id, lifecycle);
+        }
+        assert_eq!(request_count(bridge, &server, "PUT", "/pushrules/global/"), 0);
+        assert_eq!(request_count(bridge, &server, "POST", "/report/"), 0);
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn each_group3_wrapper_panics_on_initial_poll_once() {
+        for wrapper in Wrapper::ALL {
+            check_exception(wrapper, Exception::InitialPoll, false);
+        }
+    }
+
+    #[test]
+    fn each_group3_wrapper_panics_after_yield_once() {
+        for wrapper in Wrapper::ALL {
+            check_exception(wrapper, Exception::AfterYield, false);
+        }
+    }
+
+    #[test]
+    fn each_group3_wrapper_refused_pool_spawn_is_an_accepted_failure() {
+        for wrapper in Wrapper::ALL {
+            check_exception(wrapper, Exception::SpawnRefused, false);
+        }
+    }
+
+    #[test]
+    fn each_group3_wrapper_drops_a_panic_after_lifecycle_retirement() {
+        for wrapper in Wrapper::ALL {
+            check_exception(wrapper, Exception::AfterYield, true);
+        }
+    }
+
+    #[test]
+    fn a_panic_after_a_typed_terminal_does_not_leak_a_generic_terminal() {
+        for consume_first in [false, true] {
+            let (handle, dir) = bridge(&format!("ffi-group3-panic-after-terminal-{consume_first}"));
+            let bridge = state(handle);
+            let lifecycle = bridge.timelines.lifecycle();
+            let terminal = Arc::clone(&bridge.command_events);
+            let op_id = 13802;
+            let (parked_tx, parked_rx) = std::sync::mpsc::channel();
+            let (resume_tx, resume_rx) = tokio::sync::oneshot::channel();
+            let typed = serde_json::json!({
+                "type": "event_cache_cleared", "op_id": op_id, "lifecycle": lifecycle, "ok": true,
+            });
+            let result = typed.clone();
+            assert!(bridge.spawn_scoped_correlated_action(
+                "event_cache_clear", opoutcome::Family::Rooms, op_id, lifecycle,
+                async move {
+                    super::enqueue_terminal_routed(&terminal, None, None, result);
+                    parked_tx.send(()).expect("test receiver");
+                    resume_rx.await.expect("test release");
+                    panic!("injected follow-up panic");
+                }));
+            parked_rx.recv_timeout(Duration::from_secs(10)).expect("typed terminal routed");
+            let mut observed = Vec::new();
+            if consume_first {
+                observed.extend(unsafe { drain(handle, true) });
+                assert_eq!(observed, vec![typed.clone()]);
+            }
+            resume_tx.send(()).expect("owner waiting for release");
+            wait_action_owners(bridge);
+            observed.extend(unsafe { drain(handle, true) });
+            assert_eq!(observed, vec![typed]);
+            assert!(unsafe { drain(handle, false) }.is_empty());
+            wait_settled(bridge, op_id, lifecycle);
+            unsafe { finish(handle, dir) };
+        }
     }
 
     #[test]
@@ -21431,6 +21710,17 @@ mod group3_outcome_tests {
         }
     }
 
+    fn assert_compaction_followup(observed: &[(bool, Value)], op_id: u64, store: &str) {
+        let compactions: Vec<_> = observed.iter().filter(|(_, value)| {
+            value["type"] == "cache_compacted" && value["op_id"] == op_id
+        }).collect();
+        assert_eq!(compactions.len(), 1, "one compaction report per successful clear");
+        assert!(!compactions[0].0, "compaction report consumed a terminal reservation");
+        assert_eq!(compactions[0].1["store"], store);
+        assert!(compactions[0].1["bytes_before"].is_u64());
+        assert!(compactions[0].1["bytes_after"].is_u64());
+    }
+
     #[test]
     fn clearing_the_event_and_media_caches_reports_once_on_the_reserved_lane() {
         let (handle, dir) = bridge("ffi-group3-cache-clear");
@@ -21440,21 +21730,27 @@ mod group3_outcome_tests {
         unsafe {
             let err = take(super::aboutinfo::mx_rust_event_cache_clear(handle, 13401));
             assert!(err.is_empty(), "event-cache clear refused: {err}");
-            let (command, found, _) = wait_any(handle, "event-cache result", 13401, |value| {
+            let (command, found, observed) = wait_any(handle, "event-cache result", 13401, |value| {
                 value["type"] == "event_cache_cleared" && value["op_id"] == 13401
             });
             assert!(command, "the typed result did not use the reserved terminal lane");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["ok"], true);
+            assert_compaction_followup(&observed, 13401, "event_cache");
+            wait_settled(bridge, 13401, lifecycle);
 
             let err = take(super::mx_rust_media_cache_clear(handle, 13402));
             assert!(err.is_empty(), "media-cache clear refused: {err}");
-            let (command, found, _) = wait_any(handle, "media-cache result", 13402, |value| {
+            let (command, found, observed) = wait_any(handle, "media-cache result", 13402, |value| {
                 value["type"] == "media_cache_cleared" && value["op_id"] == 13402
             });
             assert!(command, "the typed result did not use the reserved terminal lane");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["ok"], true);
+            assert_eq!(found["files"], 0);
+            assert_eq!(found["bytes"], 0);
+            assert_compaction_followup(&observed, 13402, "media_store");
+            wait_settled(bridge, 13402, lifecycle);
             finish(handle, dir);
         }
     }

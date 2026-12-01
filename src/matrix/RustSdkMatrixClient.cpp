@@ -1234,6 +1234,7 @@ void RustSdkMatrixClient::releaseRustHandle()
     clearTimelineInsertBatch();
     if (!m_rustHandle)
         return;
+    retireOperationLifecycle(m_handleGeneration);
     Q_EMIT sendsAbandoned();
 
     void *retiring = m_rustHandle;
@@ -5948,6 +5949,29 @@ void RustSdkMatrixClient::finishSignOut(const QString &serverResult,
     }
 }
 
+quint64 RustSdkMatrixClient::startLedgerOperation(
+    matrix::operations::Family family, const matrix::operations::Context &context,
+    const std::function<QString(quint64)> &start)
+{
+    if (!m_rustHandle || !m_lifecycle.acceptsActive(m_handleGeneration))
+        return 0;
+    const quint64 opId = nextOpId();
+    if (m_operations.begin(opId, m_handleGeneration, family, context)
+        != matrix::operations::Admission::Accepted)
+        return 0;
+#ifdef LIGHTNING_OPERATION_LEDGER_TEST
+    const QString result = m_operationStartForTest ? m_operationStartForTest(opId) : start(opId);
+#else
+    const QString result = start(opId);
+#endif
+    if (!result.isEmpty()) {
+        m_operations.refuse(opId);
+        return 0;
+    }
+    m_operations.accept(opId);
+    return opId;
+}
+
 void RustSdkMatrixClient::retireOperationLifecycle(quint64 lifecycle)
 {
     if (lifecycle == 0)
@@ -5968,6 +5992,10 @@ bool RustSdkMatrixClient::operationTerminalAccepted(const QString &type,
         { "own_avatar_result", matrix::operations::Family::Identity },
         { "room_widgets", matrix::operations::Family::RoomWidgets },
         { "room_widget_written", matrix::operations::Family::RoomWidgets },
+        { "push_rules_write", matrix::operations::Family::SettingsSync },
+        { "report_message_result", matrix::operations::Family::Rooms },
+        { "event_cache_cleared", matrix::operations::Family::Rooms },
+        { "media_cache_cleared", matrix::operations::Family::Media },
     };
     const WiredTerminal *wired = nullptr;
     for (const WiredTerminal &row : kWired) {
@@ -5986,7 +6014,7 @@ bool RustSdkMatrixClient::operationTerminalAccepted(const QString &type,
         ? matrix::operations::Outcome::Succeeded
         : matrix::operations::Outcome::Failed;
     const matrix::operations::Settled settled =
-        m_operations.settle(opId, eventGeneration, wired->family, outcome);
+        m_operations.settle(opId, eventGeneration, wired->family, outcome, type);
     if (settled.verdict == matrix::operations::Settlement::Won)
         return true;
     qCInfo(lcRust) << "rejected operation terminal"
@@ -6051,6 +6079,21 @@ void RustSdkMatrixClient::dispatchGenericOperationTerminal(
             Q_EMIT roomWidgetWritten(opId, settled.context.roomId, ok, error);
         else
             Q_EMIT roomWidgetsReceived(opId, settled.context.roomId, ok, false, {});
+        break;
+    case matrix::operations::Family::SettingsSync:
+        if (settled.context.terminalType == QLatin1String("push_rules_write"))
+            Q_EMIT pushRuleWriteFinished(opId, settled.context.kind, ok, error);
+        break;
+    case matrix::operations::Family::Rooms:
+        if (settled.context.terminalType == QLatin1String("report_message_result"))
+            Q_EMIT reportMessageFinished(opId, settled.context.roomId,
+                                         settled.context.eventId, ok, error);
+        else if (settled.context.terminalType == QLatin1String("event_cache_cleared"))
+            Q_EMIT eventCacheCleared(opId, ok);
+        break;
+    case matrix::operations::Family::Media:
+        if (settled.context.terminalType == QLatin1String("media_cache_cleared"))
+            Q_EMIT storedMediaCleared(opId, ok, 0, 0);
         break;
     default:
         qCInfo(lcRust) << "operation outcome has no family signal"
@@ -9178,12 +9221,11 @@ quint64 RustSdkMatrixClient::closeRoom(const QString &roomId,
 
 quint64 RustSdkMatrixClient::clearEventCache()
 {
-    if (!m_rustHandle)
-        return 0;
-    const quint64 opId = nextOpId();
-    const QString result = takeRustString(mx_rust_event_cache_clear(
-        m_rustHandle, static_cast<unsigned long long>(opId)));
-    return result.isEmpty() ? opId : 0;
+    return startLedgerOperation(matrix::operations::Family::Rooms,
+        { {}, {}, {}, QStringLiteral("event_cache_cleared") }, [this](quint64 opId) {
+            return takeRustString(mx_rust_event_cache_clear(
+                m_rustHandle, static_cast<unsigned long long>(opId)));
+        });
 }
 
 quint64 RustSdkMatrixClient::requestHomeserverInfo()
@@ -9658,16 +9700,14 @@ quint64 RustSdkMatrixClient::roomBridges(const QString &roomId,
 
 quint64 RustSdkMatrixClient::clearStoredMedia()
 {
-    if (!m_rustHandle)
-        return 0;
-    const quint64 opId = nextOpId();
-    const QString result = takeRustString(mx_rust_media_cache_clear(
-        m_rustHandle, static_cast<unsigned long long>(opId)));
-    if (!result.isEmpty()) {
-        qCWarning(lcRust) << "clear stored media rejected";
-        return 0;
-    }
-    return opId;
+    return startLedgerOperation(matrix::operations::Family::Media,
+        { {}, {}, {}, QStringLiteral("media_cache_cleared") }, [this](quint64 opId) {
+            const QString result = takeRustString(mx_rust_media_cache_clear(
+                m_rustHandle, static_cast<unsigned long long>(opId)));
+            if (!result.isEmpty())
+                qCWarning(lcRust) << "clear stored media rejected";
+            return result;
+        });
 }
 
 quint64 RustSdkMatrixClient::searchIndexStats()
@@ -10640,31 +10680,32 @@ quint64 RustSdkMatrixClient::writePushRule(const QString &kind,
                                            const QString &key,
                                            const QString &value)
 {
-    if (!m_rustHandle || kind.isEmpty())
+    if (kind.isEmpty())
         return 0;
-    const quint64 opId = nextOpId();
-    const QByteArray k = kind.toUtf8();
-    const QByteArray ky = key.toUtf8();
-    const QByteArray v = value.toUtf8();
-    const QString result = takeRustString(mx_rust_push_rules_write(
-        m_rustHandle, k.constData(), ky.constData(), v.constData(), opId));
-    return result.isEmpty() ? opId : 0;
+    return startLedgerOperation(matrix::operations::Family::SettingsSync,
+        { kind, {}, {}, QStringLiteral("push_rules_write") }, [&](quint64 opId) {
+            const QByteArray k = kind.toUtf8();
+            const QByteArray ky = key.toUtf8();
+            const QByteArray v = value.toUtf8();
+            return takeRustString(mx_rust_push_rules_write(
+                m_rustHandle, k.constData(), ky.constData(), v.constData(), opId));
+        });
 }
 
 quint64 RustSdkMatrixClient::reportMessage(const QString &roomId,
                                            const QString &eventId,
                                            const QString &reason)
 {
-    if (!m_rustHandle || roomId.isEmpty() || eventId.isEmpty())
+    if (roomId.isEmpty() || eventId.isEmpty())
         return 0;
-    const quint64 opId = nextOpId();
-    const QByteArray room = roomId.toUtf8();
-    const QByteArray event = eventId.toUtf8();
-    const QByteArray reasonBytes = reason.toUtf8();
-    const QString result = takeRustString(mx_rust_report_message(
-        m_rustHandle, room.constData(), event.constData(),
-        reasonBytes.constData(), opId));
-    return result.isEmpty() ? opId : 0;
+    return startLedgerOperation(matrix::operations::Family::Rooms,
+        { {}, roomId, eventId, QStringLiteral("report_message_result") }, [&](quint64 opId) {
+            const QByteArray room = roomId.toUtf8();
+            const QByteArray event = eventId.toUtf8();
+            const QByteArray reasonBytes = reason.toUtf8();
+            return takeRustString(mx_rust_report_message(
+                m_rustHandle, room.constData(), event.constData(), reasonBytes.constData(), opId));
+        });
 }
 
 quint64 RustSdkMatrixClient::deleteDevices(const QStringList &deviceIds)

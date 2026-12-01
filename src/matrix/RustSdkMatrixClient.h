@@ -1082,6 +1082,9 @@ private:
                                           quint64 opId,
                                           matrix::operations::Outcome outcome,
                                           matrix::operations::Category category);
+    quint64 startLedgerOperation(matrix::operations::Family family,
+                                 const matrix::operations::Context &context,
+                                 const std::function<QString(quint64)> &start);
     void retireOperationLifecycle(quint64 lifecycle);
 
     int drainEventsForTest(QList<QByteArray> events)
@@ -1264,6 +1267,9 @@ private:
     SessionLifecycleGuard m_lifecycle;
     quint64 m_handleGeneration = 0;
     matrix::operations::OperationLedger m_operations;
+#ifdef LIGHTNING_OPERATION_LEDGER_TEST
+    std::function<QString(quint64)> m_operationStartForTest;
+#endif
     matrix::app_data::AccountIdentity m_signOutIdentity;
     QString m_signOutDeviceId;
     QTimer m_pollTimer;

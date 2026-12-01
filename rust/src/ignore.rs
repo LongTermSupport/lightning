@@ -165,8 +165,8 @@ pub(crate) fn report_message(
             "category": category,
         }));
     };
-    if !bridge.spawn_correlated_action(
-        "report_message", opoutcome::Family::Rooms, op_id, action) {
+    if !bridge.spawn_scoped_correlated_action(
+        "report_message", opoutcome::Family::Rooms, op_id, lifecycle, action) {
         return Err("the operation queue is busy".to_owned());
     }
     Ok(())

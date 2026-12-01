@@ -469,8 +469,8 @@ pub(crate) fn clear_event_cache(bridge: &RustClient, op_id: u64) -> Result<(), S
             report_current_compaction(&events, &timelines, lifecycle, op_id, "event_cache", result);
         }
     };
-    if !bridge.spawn_correlated_action(
-        "event_cache_clear", crate::opoutcome::Family::Rooms, op_id, action) {
+    if !bridge.spawn_scoped_correlated_action(
+        "event_cache_clear", crate::opoutcome::Family::Rooms, op_id, lifecycle, action) {
         return Err("the operation queue is busy".to_owned());
     }
     Ok(())

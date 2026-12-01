@@ -58,6 +58,7 @@ enum class Settlement {
     Duplicate,
     Stale,
     ForeignFamily,
+    ForeignContext,
     Tentative,
     Unknown,
 };
@@ -67,12 +68,15 @@ enum class Settlement {
 struct Context {
     QString kind;
     QString roomId;
+    QString eventId = {};
+    QString terminalType = {};
 };
 
 struct Diagnostics {
     quint64 duplicate = 0;
     quint64 stale = 0;
     quint64 foreignFamily = 0;
+    quint64 foreignContext = 0;
     quint64 refusedBusy = 0;
     quint64 refusedDuplicate = 0;
     quint64 refusedRetired = 0;
@@ -117,7 +121,7 @@ public:
     bool markIndeterminate(quint64 opId);
 
     Settled settle(quint64 opId, quint64 lifecycle, Family family,
-                   Outcome outcome);
+                   Outcome outcome, const QString &terminalType = {});
 
     // Drops every record for one ended generation and refuses it for the rest
     // of the bridge.

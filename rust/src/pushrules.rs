@@ -618,8 +618,8 @@ pub(crate) fn write_rule(
         report(true, "");
         enqueue(&events, event);
     };
-    if !bridge.spawn_correlated_action(
-        "push_rules_write", opoutcome::Family::SettingsSync, op_id, action) {
+    if !bridge.spawn_scoped_correlated_action(
+        "push_rules_write", opoutcome::Family::SettingsSync, op_id, lifecycle, action) {
         return Err("the operation queue is busy".to_owned());
     }
     Ok(())
