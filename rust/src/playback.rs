@@ -291,7 +291,8 @@ impl ReplyBatcher {
         if requester.is_empty() || requester.len() > MAX_USER_ID_BYTES {
             return Err(PlaybackError::InvalidReplies);
         }
-        if self.seen.contains(nonce) {
+        let request_key = format!("{nonce}:{requester}");
+        if self.seen.contains(&request_key) {
             return Ok(false);
         }
         self.expire(now);
@@ -328,7 +329,7 @@ impl ReplyBatcher {
                 requester: requester.to_owned(),
                 received_at: now,
             });
-        self.seen.insert(nonce);
+        self.seen.insert(&request_key);
         Ok(true)
     }
 
@@ -617,6 +618,7 @@ impl PlaybackReducer {
                 self.lease_live = false;
                 self.lease_until = None;
                 self.outstanding = None;
+                self.batcher.retire();
             }
         }
         if let Some(deadline) = self.lease_until {
@@ -844,7 +846,17 @@ impl PlaybackReducer {
         now: u64,
         from_history: bool,
     ) -> Result<bool, PlaybackError> {
-        for reply in replies {
+        if from_history {
+            return Ok(false);
+        }
+        // A batch can include earlier attempts from the same requester.
+        let matching = self.outstanding.as_ref().and_then(|outstanding| {
+            replies.iter().find(|reply| {
+                reply.request_id == outstanding.nonce
+                    && reply.requester_user_id == self.account
+            })
+        });
+        for reply in matching.map(std::slice::from_ref).unwrap_or(replies) {
             let Some(outstanding) = self.outstanding.clone() else {
                 if reply.requester_user_id == self.account {
                     return Err(if self.used_nonces.contains(&reply.request_id) {
@@ -879,9 +891,6 @@ impl PlaybackReducer {
             if outstanding.stamp != *stamp {
                 return Err(PlaybackError::WrongStamp);
             }
-            if from_history {
-                continue;
-            }
             if now > outstanding.sent_at.saturating_add(CHALLENGE_TTL_MS) {
                 return Err(PlaybackError::StaleNonce);
             }
@@ -903,6 +912,9 @@ impl PlaybackReducer {
         sender: &str,
         now: u64,
     ) -> Result<Ingest, PlaybackError> {
+        if self.session_expired {
+            return Err(PlaybackError::Ended);
+        }
         let Some(winner) = self.controls.values().next_back().cloned() else {
             return Ok(Ingest::default());
         };
@@ -1294,6 +1306,20 @@ mod tests {
         assert_eq!(r.state().position_ms, 9_000);
         assert!(!r.state().lease_live);
         assert!(!r.state().playing);
+
+        r.revoke_follow();
+        let older_reply = sample_json(5, MID_ID, 11, 10_000, true, Some(reply(&hex32(90), ALICE)));
+        let ingest = r
+            .ingest(history(&older_reply, BOB, "$retired-history:localhost"), 200)
+            .unwrap();
+        assert!(ingest.applied);
+        assert!(!ingest.renewed_lease);
+        assert_eq!(r.state().position_ms, 10_000);
+        assert_eq!(r.state().last_sample_seq, Some(11));
+        assert!(!r.state().lease_live);
+        assert!(!r.state().playing);
+        assert!(!r.state().follow_armed);
+        assert_eq!(r.lease_deadline_ms(), None);
     }
 
     #[test]
@@ -1333,6 +1359,37 @@ mod tests {
         assert!(r.state().lease_live);
         assert!(r.state().playing);
         assert_eq!(r.lease_deadline_ms(), Some(100 + LEASE_MS));
+    }
+
+    #[test]
+    fn a_current_reply_is_not_masked_by_an_earlier_attempt_in_the_batch() {
+        for reverse in [false, true] {
+            let mut r = reducer(ALICE);
+            winner_control(&mut r, 5, BOB, MID_ID);
+            r.arm_follow();
+            let first = hex32(60);
+            let current = hex32(61);
+            request_nonce(&mut r, &first, 0);
+            request_nonce(&mut r, &current, REQUEST_INTERVAL_MS);
+            let mut replies = json!([
+                { "request_id": first, "requester_user_id": ALICE },
+                { "request_id": current, "requester_user_id": ALICE },
+            ]);
+            if reverse {
+                replies.as_array_mut().unwrap().reverse();
+            }
+            let sample = sample_json(5, MID_ID, 1, 4_000, true, Some(replies));
+            let ingest = r
+                .ingest(live(&sample, BOB, "$batched-reply:localhost"), 6_000)
+                .unwrap();
+            assert!(ingest.renewed_lease);
+            assert!(ingest.applied);
+            assert!(r.state().playing);
+            assert_eq!(r.lease_deadline_ms(), Some(6_000 + LEASE_MS));
+            assert!(r.outstanding.is_none());
+            assert!(r.used_nonces.contains(&current));
+            assert!(!r.used_nonces.contains(&first));
+        }
     }
 
     #[test]
@@ -1444,6 +1501,29 @@ mod tests {
         assert!(!r.state().follow_armed);
         assert_eq!(r.begin_resync(max), Err(PlaybackError::Ended));
         assert_eq!(r.issue_request(&hex32(40), max), Err(PlaybackError::Ended));
+    }
+
+    #[test]
+    fn an_expired_controller_discards_pending_replies_and_refuses_new_requests() {
+        let mut r = reducer(ALICE);
+        winner_control(&mut r, 5, ALICE, MID_ID);
+        r.join(0);
+        let max = r.session().max_duration_ms;
+        let pending = request_json(5, MID_ID, &hex32(70));
+        assert!(r
+            .ingest(live(&pending, BOB, "$pending:localhost"), max - 1)
+            .unwrap()
+            .applied);
+        assert_eq!(r.batcher.pending_count(), 1);
+        assert!(r.due_sample(max).is_none());
+        assert!(r.state().session_expired);
+        assert_eq!(r.batcher.pending_count(), 0);
+        let later = request_json(5, MID_ID, &hex32(71));
+        assert_eq!(
+            r.ingest(live(&later, BOB, "$after-expiry:localhost"), max + 1),
+            Err(PlaybackError::Ended)
+        );
+        assert!(r.due_sample(max + SAMPLE_INTERVAL_MS).is_none());
     }
 
     #[test]
@@ -1617,6 +1697,29 @@ mod tests {
         late.expire(CHALLENGE_TTL_MS);
         assert_eq!(late.pending_count(), 0);
         assert!(late.buckets.is_empty());
+    }
+
+    #[test]
+    fn a_copied_nonce_cannot_suppress_another_requesters_reply() {
+        let mut batcher = ReplyBatcher::default();
+        let stamp = Stamp {
+            clock: 1,
+            sender: ALICE.to_owned(),
+            control_id: MID_ID.to_owned(),
+        };
+        batcher.set_stamp(Some(stamp.clone()));
+        let nonce = hex32(80);
+        assert_eq!(batcher.admit(&nonce, CAROL, &stamp, 0), Ok(true));
+        assert_eq!(batcher.admit(&nonce, BOB, &stamp, 0), Ok(true));
+        assert_eq!(batcher.admit(&nonce, BOB, &stamp, 1), Ok(false));
+        let replies = batcher.take_batch(1).unwrap();
+        assert_eq!(replies.len(), 2);
+        for requester in [BOB, CAROL] {
+            assert!(replies.iter().any(|reply| {
+                reply.request_id == nonce && reply.requester_user_id == requester
+            }));
+        }
+        assert_eq!(batcher.pending_count(), 0);
     }
 
     #[test]
