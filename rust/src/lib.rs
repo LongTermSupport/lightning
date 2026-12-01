@@ -132,6 +132,7 @@ mod policy;
 mod presence;
 mod qrlogin;
 mod profile;
+mod productevents;
 mod push_verdict;
 mod rooms;
 mod route;
