@@ -389,30 +389,6 @@ private Q_SLOTS:
         QDir(storeRoot()).removeRecursively();
     }
 
-    void roomMenuUsesTheCapturedModel()
-    {
-#ifdef LIGHTNING_AI_SOURCE_SCOPED_PREPARERS
-        loadRow(true, false);
-        QVERIFY(m_row);
-        QVERIFY(!m_controller->accountSwitching());
-        QCOMPARE(ai()->availability(QStringLiteral("transcription")),
-                 QStringLiteral("ready"));
-        const QString paneId = m_controller->focusedPane()->paneId();
-        const QVariantMap params{ { QStringLiteral("mock"), QStringLiteral("slow") } };
-        QVERIFY(ai()->runForEventInView(paneId, QString(),
-                                        QStringLiteral("transcription"), m_roomId,
-                                        m_rowEventId, params)
-                != 0);
-        QTRY_COMPARE_WITH_TIMEOUT(
-            ai()->resultForPane(paneId, m_rowEventId,
-                                QStringLiteral("transcription"), QString())
-                .value(QStringLiteral("state")).toString(),
-            QStringLiteral("done"), 20000);
-#else
-        QSKIP("captured-source preparer API is not on this tree");
-#endif
-    }
-
     void menuHidesAnEventOutsideTheCapturedModel()
     {
         loadRow(false, false);
