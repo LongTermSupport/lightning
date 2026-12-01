@@ -208,7 +208,7 @@ impl fmt::Display for WorkerError {
 
 impl std::error::Error for WorkerError {}
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct RequestHeader {
     v: u32,
     id: u64,
@@ -606,7 +606,7 @@ impl EngineHost {
                 request.generation,
                 "open",
                 "applied",
-                &change.hash.to_hex_string(),
+                &change.hash.to_string(),
                 change.bytes,
             ),
             Ok(Some(_)) => {
@@ -647,7 +647,7 @@ impl EngineHost {
         };
         let body = HeadsBody {
             state: state.into(),
-            heads: heads.iter().map(ChangeHash::to_hex_string).collect(),
+            heads: heads.iter().map(|hash| hash.to_string()).collect(),
         };
         let payload = match serde_json::to_vec(&body) {
             Ok(payload) if payload.len() <= MAX_PAYLOAD_BYTES => payload,
@@ -1186,7 +1186,7 @@ impl DocumentWorker {
     pub fn restore_text(&mut self, heads: &[ChangeHash]) -> Result<String, WorkerError> {
         self.ensure_started()?;
         let mut header = self.next_request("restore_text");
-        header.heads = heads.iter().map(ChangeHash::to_hex_string).collect();
+        header.heads = heads.iter().map(|hash| hash.to_string()).collect();
         let (reply, payload) = self.send(&header, &[])?;
         if reply.state.as_deref() != Some("open") {
             return Err(self.fail(WorkerError::MalformedReply));
