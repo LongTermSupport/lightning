@@ -1924,6 +1924,20 @@ private slots:
                  QStringLiteral("Verify this session elsewhere"));
 
         QTest::qWait(300);
+        {
+            auto *group =
+                harness.find(QStringLiteral("recoveryReadinessGroup"));
+            auto *button =
+                harness.find(QStringLiteral("recoveryReadinessGuide"));
+            qWarning("readiness group w=%f h=%f vis=%d button parent=%s w=%f",
+                     group ? group->width() : -1.0,
+                     group ? group->height() : -1.0,
+                     group && group->isVisible(),
+                     button ? button->parentItem()->metaObject()->className()
+                            : "none",
+                     button && button->parentItem()
+                         ? button->parentItem()->width() : -1.0);
+        }
         const QString initialContainment =
             recoveryCardContainmentError(harness, QStringLiteral("longText"));
         QVERIFY2(initialContainment.isEmpty(), qPrintable(initialContainment));
