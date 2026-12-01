@@ -284,6 +284,21 @@ private Q_SLOTS:
         QVERIFY(!segmenter.inUtterance());
     }
 
+    void receiverResetAtLimitDropsTheResumingFrame()
+    {
+        UtteranceSegmenter segmenter(2000);
+        QSignalSpy ready(&segmenter, &UtteranceSegmenter::utteranceReady);
+        connect(&segmenter, &UtteranceSegmenter::utteranceReady, &segmenter,
+                &UtteranceSegmenter::reset);
+
+        segmenter.push(toneS16(1900, 0.3));
+        segmenter.push(silenceS16(200));
+        segmenter.push(toneS16(20, 0.3));
+
+        QCOMPARE(ready.count(), 1);
+        QCOMPARE(segmenter.bufferedBytesForTest(), qint64(0));
+    }
+
     void flushFinishesActiveUtterance()
     {
         UtteranceSegmenter segmenter;

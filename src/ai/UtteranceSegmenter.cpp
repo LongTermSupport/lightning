@@ -39,9 +39,10 @@ void UtteranceSegmenter::push(const QByteArray &pcm16le16kMono)
         m_pending.append(pcm16le16kMono.constData(), take);
         at += take;
         if (m_pending.size() == kFrameBytes) {
+            QByteArray frame;
+            std::swap(frame, m_pending);
             processFrame(
-                reinterpret_cast<const qint16 *>(m_pending.constData()));
-            m_pending.clear();
+                reinterpret_cast<const qint16 *>(frame.constData()));
         }
         if (generation != m_generation || at >= pcm16le16kMono.size())
             return;
@@ -112,8 +113,10 @@ void UtteranceSegmenter::processFrame(const qint16 *samples)
         return;
     }
     if (m_activeFrames >= m_maxFrames) {
+        const quint64 generation = m_generation;
         finishUtterance();
-        beginCandidate(samples, now, level, voiced, speech);
+        if (generation == m_generation)
+            beginCandidate(samples, now, level, voiced, speech);
         return;
     }
     if (!voiced) {
@@ -133,8 +136,10 @@ void UtteranceSegmenter::processFrame(const qint16 *samples)
                 m_utterance.append(m_trailingSilence.constData(),
                                    qsizetype(room) * kFrameBytes);
             m_activeFrames += room;
+            const quint64 generation = m_generation;
             finishUtterance();
-            beginCandidate(samples, now, level, true, true);
+            if (generation == m_generation)
+                beginCandidate(samples, now, level, true, true);
             return;
         }
         m_utterance.append(m_trailingSilence);
