@@ -652,6 +652,10 @@ private Q_SLOTS:
         // A late admission does not undo the delay or announce it again.
         recorder.admit(first);
         settle();
+        QVERIFY2(card->property("voteDelayed").toBool(),
+                 "a late admission cleared the delay");
+        QCOMPARE(pending->property("text").toString(),
+                 QStringLiteral("Your vote is still being sent."));
         QCOMPARE(card->property("lastVoteAnnouncement").toString(),
                  QStringLiteral("Your vote is still being sent."));
         QCOMPARE(s_announcements.count(
