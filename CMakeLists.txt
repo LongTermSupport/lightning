@@ -4816,6 +4816,9 @@ if(BUILD_TESTING)
         src/calls/CallSoundPcm.cpp
         src/calls/CallSoundMixer.h
         src/calls/CallSoundMixer.cpp
+        src/calls/CallSoundWav.h
+        src/calls/SoundSourceSnapshot.h
+        src/calls/SoundSourceSnapshot.cpp
         src/app/AsyncLogSink.h
         src/app/AsyncLogSink.cpp
     )
