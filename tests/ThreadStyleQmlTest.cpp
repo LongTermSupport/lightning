@@ -279,6 +279,23 @@ class ThreadStyleQmlTest : public QObject
         QTest::qWait(100);
     }
 
+    void moveRoomToRow(const QString &eventId)
+    {
+        auto *view = item("timelineListView");
+        QVERIFY(view);
+        QQmlExpression move(
+            qmlContext(view), view,
+            QStringLiteral("(function(id){ var r = viewRowForStableId(id);"
+                           " var it = itemAtViewRow(r);"
+                           " if (!it) return false;"
+                           " setPositionY(anchorPositionForItem(it) - height"
+                           " + topMargin, 'test-move');"
+                           " return true; })('%1')").arg(eventId));
+        QVERIFY2(move.evaluate().toBool(), "the movement row is not loaded");
+        QVERIFY(!move.hasError());
+        QTest::qWait(50);
+    }
+
     enum BackPath { BackShortcut, BackEscape, BackButton, BackHistory };
 
     void closeVia(BackPath path)
@@ -310,6 +327,10 @@ class ThreadStyleQmlTest : public QObject
         const qreal savedOffset = before.at(1).toReal();
 
         openThreadForRoom(room.root);
+        // The covered room column is what the report found parked on the
+        // thread root; the saved row must win over that.
+        moveRoomToRow(room.root);
+        QTRY_VERIFY(roomAnchor().value(0).toString() != savedAnchor);
         closeVia(path);
 
         QTRY_VERIFY_WITH_TIMEOUT(!m_controller->thread()->active(), 4000);
@@ -667,6 +688,8 @@ ApplicationWindow {
         QVERIFY(!expected.toString().isEmpty());
         QVERIFY(expected.toString() != reduced.last().eventId);
 
+        moveRoomToRow(reduced.last().eventId);
+        QTRY_VERIFY(roomAnchor().value(0).toString() != expected.toString());
         m_controller->thread()->close();
         QTRY_VERIFY_WITH_TIMEOUT(!m_controller->thread()->active(), 4000);
         QTRY_VERIFY_WITH_TIMEOUT(item("roomColumn")->isVisible(), 4000);
