@@ -360,8 +360,8 @@ private Q_SLOTS:
         r.settings.setTextScale(110);
         QTRY_VERIFY(r.client.reads.size() >= 2);
         const QString first = QStringLiteral(
-            "{\"version\":1,\"settings\":{\"textScale\":{\"v\":135,\"t\":%1}},"
-            "\"futureField\":{\"keep\":true}}").arg(kT0 + 5000);
+            "{\"version\":1,\"settings\":{\"textScale\":{\"v\":135,\"t\":%1},"
+            "\"futureField\":{\"v\":7,\"t\":%1}}}").arg(kT0 + 5000);
         r.answerRead("present", first, 1);
         QCOMPARE(r.settings.textScale(), 135);
 
@@ -377,8 +377,8 @@ private Q_SLOTS:
         Q_EMIT r.client.syncedSettingsChanged();
         QTRY_COMPARE(r.client.reads.size(), beforeSecond + 1);
         const QString second = QStringLiteral(
-            "{\"version\":1,\"settings\":{\"textScale\":{\"v\":140,\"t\":%1}},"
-            "\"futureField\":{\"keep\":true}}").arg(kT0 + 6000);
+            "{\"version\":1,\"settings\":{\"textScale\":{\"v\":140,\"t\":%1},"
+            "\"futureField\":{\"v\":7,\"t\":%1}}}").arg(kT0 + 6000);
         r.answerRead("present", second, 1);
         QCOMPARE(r.settings.textScale(), 140);
         details = r.sync.property("conflictDetails").toList();
@@ -402,8 +402,8 @@ private Q_SLOTS:
         r.answerRead("present", second, 1);
         const QList<Write> w = r.client.writesOf(0);
         QCOMPARE(w.size(), 1);
-        const QJsonObject body = QJsonDocument::fromJson(w.first().json.toUtf8()).object();
-        QCOMPARE(body.value("futureField").toObject().value("keep").toBool(), true);
+        QCOMPARE(settingsOf(w.first()).value("futureField").toObject().value("v").toInt(),
+                 7);
         QCOMPARE(settingsOf(w.first()).value("textScale").toObject().value("v").toInt(),
                  110);
     }
