@@ -9552,7 +9552,7 @@ mod product_event_send_tests {
             queue.clear();
             for op in 0..crate::COMMAND_QUEUE_CAP as u64 {
                 queue.push_back(
-                    json!({"type": "legacy_noise", "op_id": op}).to_string(),
+                    json!({"type": "custom", "op_id": op}).to_string(),
                 );
             }
         }
