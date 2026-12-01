@@ -1310,6 +1310,7 @@ void SfuMediaEngine::start()
     m_publishedMedia.store(0);
     m_publisherEverPublished = false;
     m_cameraEverLive = false;
+    m_cameraPublishCids.clear();
     Q_EMIT connectionStateChanged(QStringLiteral("connecting"));
 }
 
@@ -1448,6 +1449,7 @@ true);
     m_publishedMedia.store(0);
     m_publisherEverPublished = false;
     m_cameraEverLive = false;
+    m_cameraPublishCids.clear();
     if (endOfCall)
         clearKeys();
     else
@@ -6033,8 +6035,17 @@ void SfuMediaEngine::publishVideo(const QString &cid, bool screenShare,
             }, Qt::QueuedConnection);
             return;
         }
-        Q_EMIT failed(screenShare ? QStringLiteral("screen_share_failed")
-                                  : QStringLiteral("camera_failed"));
+        if (screenShare) {
+            Q_EMIT failed(QStringLiteral("screen_share_failed"));
+        } else {
+            QMetaObject::invokeMethod(
+                this,
+                [this, cid] {
+                    Q_EMIT publishFailed(cid,
+                                         QStringLiteral("camera_failed"));
+                },
+                Qt::QueuedConnection);
+        }
         return;
     }
     if (screenShare) {
@@ -6097,7 +6108,13 @@ void SfuMediaEngine::publishVideo(const QString &cid, bool screenShare,
             g_error_free(error);
             if (bin)
                 gst_object_unref(bin);
-            Q_EMIT failed(QStringLiteral("camera_failed"));
+            QMetaObject::invokeMethod(
+                this,
+                [this, cid] {
+                    Q_EMIT publishFailed(cid,
+                                         QStringLiteral("camera_failed"));
+                },
+                Qt::QueuedConnection);
             return;
         }
         if (!cameraBinding.isEmpty()
@@ -6115,10 +6132,22 @@ void SfuMediaEngine::publishVideo(const QString &cid, bool screenShare,
     }
     gst_element_set_name(bin, cid.toUtf8().constData());
     if (!gst_bin_add(GST_BIN(m_publisher.pipeline), bin)) {
-        Q_EMIT failed(QStringLiteral("camera_failed"));
+        if (screenShare) {
+            Q_EMIT failed(QStringLiteral("screen_share_failed"));
+        } else {
+            QMetaObject::invokeMethod(
+                this,
+                [this, cid] {
+                    Q_EMIT publishFailed(cid,
+                                         QStringLiteral("camera_failed"));
+                },
+                Qt::QueuedConnection);
+        }
         return;
     }
     m_publishedBins.insert(cid, bin);
+    if (!screenShare)
+        m_cameraPublishCids.insert(cid);
     if (pipewireFd >= 0)
         m_publishedFds.insert(cid, pipewireFd);
     portalFd.release();
@@ -6382,7 +6411,17 @@ void SfuMediaEngine::publishVideo(const QString &cid, bool screenShare,
         releasePublishedFd(cid);
         gst_element_set_state(bin, GST_STATE_NULL);
         gst_bin_remove(GST_BIN(m_publisher.pipeline), bin);
-        Q_EMIT failed(QStringLiteral("publish_link_failed"));
+        if (screenShare) {
+            Q_EMIT failed(QStringLiteral("publish_link_failed"));
+            return;
+        }
+        m_cameraPublishCids.remove(cid);
+        QMetaObject::invokeMethod(
+            this,
+            [this, cid] {
+                Q_EMIT publishFailed(cid, QStringLiteral("camera_failed"));
+            },
+            Qt::QueuedConnection);
         return;
     }
     if (sinkPad)
@@ -6794,7 +6833,7 @@ void finishAbandonedStart(GstElement *bin, gpointer data)
         SfuMediaEngine *engine = ctx->engine;
         const QString cid = ctx->cid;
         marshal(engine, [engine, cid] {
-            Q_EMIT engine->cameraPortalReleased(cid);
+            engine->noteAbandonedStartFinished(cid);
         });
     }
 }
@@ -6992,6 +7031,8 @@ void SfuMediaEngine::unpublish(const QString &cid)
         releasePublishedFd(cid);
         if (portal)
             Q_EMIT cameraPortalReleased(cid);
+        if (m_cameraPublishCids.remove(cid))
+            emitCameraCaptureReleased(cid);
         return;
     }
     if (m_publishedMedia.load() > 0)
@@ -7013,6 +7054,8 @@ void SfuMediaEngine::unpublish(const QString &cid)
         releasePublishedFd(cid);
         if (portal)
             Q_EMIT cameraPortalReleased(cid);
+        if (m_cameraPublishCids.remove(cid))
+            emitCameraCaptureReleased(cid);
         renegotiatePublisher();
         return;
     }
@@ -7115,7 +7158,35 @@ void SfuMediaEngine::noteTeardownComplete(const QString &cid,
     releasePublishedFd(cid);
     if (portal)
         Q_EMIT cameraPortalReleased(cid);
+    if (m_cameraPublishCids.remove(cid))
+        emitCameraCaptureReleased(cid);
     renegotiatePublisher();
+}
+
+void SfuMediaEngine::emitCameraCaptureReleased(const QString &cid)
+{
+    if (m_holdCameraCaptureReleaseForTest) {
+        m_heldCameraCaptureReleases.append(cid);
+        return;
+    }
+    Q_EMIT cameraCaptureReleased(cid);
+}
+
+void SfuMediaEngine::releaseHeldCameraCaptureForTest()
+{
+    const QStringList held = m_heldCameraCaptureReleases;
+    m_heldCameraCaptureReleases.clear();
+    for (const QString &cid : held)
+        Q_EMIT cameraCaptureReleased(cid);
+}
+
+void SfuMediaEngine::noteAbandonedStartFinished(const QString &cid)
+{
+    if (cid.isEmpty())
+        return;
+    Q_EMIT cameraPortalReleased(cid);
+    if (m_cameraPublishCids.remove(cid))
+        emitCameraCaptureReleased(cid);
 }
 
 void SfuMediaEngine::renegotiateAfterResume()

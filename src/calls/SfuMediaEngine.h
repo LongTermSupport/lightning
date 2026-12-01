@@ -72,6 +72,12 @@ public:
     DeviceChoice cameraChoice() const;
     DeviceChoice microphoneChoice() const;
     DeviceChoice speakerChoice() const;
+    /// A camera publication that has reached the point of holding a capture
+    /// (or waiting for one); a pick that never got here needs no release.
+    bool cameraCaptureRegistered(const QString &cid) const
+    {
+        return m_cameraPublishCids.contains(cid);
+    }
 
     static QString shareLimitsCaps(int maxHeight, int fps,
                                    bool glMemory = false);
@@ -650,6 +656,12 @@ public:
     void setRetireBoundForTest(int ms) { m_retirer.setBoundForTest(ms); }
 
     void noteTeardownComplete(const QString &cid, quint64 generation);
+    void noteAbandonedStartFinished(const QString &cid);
+    void holdCameraCaptureReleaseForTest(bool hold)
+    {
+        m_holdCameraCaptureReleaseForTest = hold;
+    }
+    void releaseHeldCameraCaptureForTest();
 
     void noteMicrophoneStarted(const QString &cid, quint64 generation,
                                bool ok, qint64 tookMs);
@@ -750,6 +762,7 @@ public:
 Q_SIGNALS:
     void shareTrackReady(const QString &cid, const QString &backupCid);
     void cameraPortalReleased(const QString &cid);
+    void cameraCaptureReleased(const QString &cid);
     void cameraCaptureReady(const QString &cid);
     /// The camera preference changed while this session is active. The lane
     /// decides whether a capture is wanted; the engine only reports it.
@@ -781,6 +794,7 @@ Q_SIGNALS:
 
 private:
     friend class SfuMediaEngineTest;
+    void emitCameraCaptureReleased(const QString &cid);
     bool publishShareBackup(const QString &cid, GstElement *primary, bool glMemory);
     static QString offerForSfu(const QString &sdp, bool multiCodec);
     static QString offerIdentity(const QString &sdp);
@@ -1007,6 +1021,7 @@ private:
     QString m_lastDspFollowUp;
     QHash<QString, GstElement *> m_publishedBins;
     QHash<QString, int> m_publishedFds;
+    QSet<QString> m_cameraPublishCids;
     struct AsyncStart {
         std::shared_ptr<ProbeGate> gate;
         std::shared_ptr<std::atomic<bool>> pending;
@@ -1104,6 +1119,8 @@ private:
         = std::make_shared<std::atomic<int>>(0);
     bool m_failNextPublishLink = false;
     bool m_failNextShareBackup = false;
+    bool m_holdCameraCaptureReleaseForTest = false;
+    QStringList m_heldCameraCaptureReleases;
     int m_offersDropped = 0;
     mutable QMutex m_receiveBinMutex;
     struct ReceiveBin {
