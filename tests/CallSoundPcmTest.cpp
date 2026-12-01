@@ -210,6 +210,40 @@ private slots:
         }
     }
 
+    void aBrokenCustomCueFallsBackToTheBundledBytes()
+    {
+        QHash<QString, bool> ready;
+        CueEngine::Hooks h;
+        h.resolveOutput = [](const QString &) -> std::optional<QByteArray> {
+            return QByteArrayLiteral("default");
+        };
+        h.supports = [](const QByteArray &, const QAudioFormat &) {
+            return true;
+        };
+        h.open = [](const QByteArray &id, const QAudioFormat &format,
+                    QObject *parent) -> CueOutput * {
+            return new FakeOutput(id, format, parent);
+        };
+        h.wav = [](const QString &sound) -> std::optional<QByteArray> {
+            return sound == QLatin1String("a")
+                ? std::optional<QByteArray>(QByteArrayLiteral("not audio"))
+                : std::nullopt;
+        };
+        h.bundledWav = [](const QString &sound) -> std::optional<QByteArray> {
+            return sound == QLatin1String("a")
+                ? std::optional<QByteArray>(wavOf(2, {16384, -16384}))
+                : std::nullopt;
+        };
+        h.setReady = [&ready](const QString &sound, bool r) {
+            ready[sound] = r;
+        };
+        CueEngine engine(QStringList{QStringLiteral("a")}, h);
+        engine.preload();
+        QVERIFY(ready.value(QStringLiteral("a")));
+        engine.play(QStringLiteral("a"), 1.0f, QString());
+        QCOMPARE(engine.voicesForTest(), 1);
+    }
+
     void theDecoderRefusesWhatItWasNotMadeFor()
     {
         auto le16 = [](quint16 v) {

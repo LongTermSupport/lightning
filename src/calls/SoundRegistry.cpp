@@ -9,9 +9,19 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLoggingCategory>
+#include <QMetaObject>
+#include <QMutexLocker>
+#include <QPointer>
+#include <QRunnable>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QThread>
+#include <QThreadPool>
 #include <QtEndian>
+
+#include <atomic>
+#include <cstring>
+#include <functional>
 
 #ifdef HAVE_LIGHTNING_WEBRTC
 #include "calls/GstBootstrap.h"
@@ -31,6 +41,11 @@ constexpr int kSampleRate = 48000;
 constexpr int kChannels = 2;
 constexpr int kBytesPerFrame = kChannels * 2;
 constexpr int kTranscodeTimeoutMs = 30000;
+constexpr int kHeaderReadBytes = 64 * 1024;
+constexpr int kSinkMaxBuffers = 16;
+
+std::atomic<bool> g_forceFallback{false};
+std::atomic<int> g_importDelayMs{0};
 
 int maxDurationMs(const QString &event)
 {
@@ -73,6 +88,62 @@ QByteArray wavBytes(const QByteArray &pcm)
     return out;
 }
 
+// Only the format the cue player can actually mix: 16-bit PCM, one or two
+// channels, 48 kHz, with complete fmt and data chunks.
+bool inspectWav(const QByteArray &head, qint64 fileSize)
+{
+    if (fileSize < 44 || head.size() < 12
+        || std::memcmp(head.constData(), "RIFF", 4) != 0
+        || std::memcmp(head.constData() + 8, "WAVE", 4) != 0) {
+        return false;
+    }
+    auto u16 = [&head](qint64 at) {
+        return qFromLittleEndian<quint16>(
+            reinterpret_cast<const uchar *>(head.constData() + at));
+    };
+    auto u32 = [&head](qint64 at) {
+        return qFromLittleEndian<quint32>(
+            reinterpret_cast<const uchar *>(head.constData() + at));
+    };
+    bool haveFormat = false;
+    bool haveData = false;
+    int frameBytes = 0;
+    qint64 at = 12;
+    while (at + 8 <= head.size()) {
+        const QByteArray id = head.mid(qsizetype(at), 4);
+        const quint32 size = u32(at + 4);
+        const qint64 body = at + 8;
+        if (qint64(size) > fileSize - body)
+            return false;
+        if (id == "fmt ") {
+            if (size < 16 || body + 16 > head.size())
+                return false;
+            const quint16 encoding = u16(body);
+            const quint16 channels = u16(body + 2);
+            const quint32 sampleRate = u32(body + 4);
+            const quint16 blockAlign = u16(body + 12);
+            const quint16 bits = u16(body + 14);
+            if (encoding != 1 || bits != 16
+                || (channels != 1 && channels != 2)
+                || sampleRate != kSampleRate
+                || blockAlign != channels * 2) {
+                return false;
+            }
+            frameBytes = int(channels) * 2;
+            haveFormat = true;
+        } else if (id == "data") {
+            if (!haveFormat || size == 0 || frameBytes <= 0
+                || size % quint32(frameBytes) != 0) {
+                return false;
+            }
+            haveData = true;
+            break;
+        }
+        at = body + qint64(size) + (size & 1u);
+    }
+    return haveFormat && haveData;
+}
+
 struct Decoded {
     SoundRegistry::ImportError error = SoundRegistry::ImportError::Undecodable;
     QByteArray bytes;
@@ -84,6 +155,8 @@ Decoded decodeWavFile(const QString &path, int maxMs)
     if (!file.open(QIODevice::ReadOnly))
         return {};
     const QByteArray raw = file.readAll();
+    if (!inspectWav(raw, raw.size()))
+        return {};
     const auto pcm = callsound::decodeWav(raw);
     if (!pcm)
         return {};
@@ -109,6 +182,8 @@ Decoded transcodeWithGStreamer(const QString &path, int maxMs)
             g_error_free(error);
         return {};
     }
+    if (error)
+        g_error_free(error);
     auto *src = gst_bin_get_by_name(GST_BIN(pipeline), "src");
     auto *sinkElement = gst_bin_get_by_name(GST_BIN(pipeline), "sink");
     if (!src || !sinkElement) {
@@ -124,36 +199,46 @@ Decoded transcodeWithGStreamer(const QString &path, int maxMs)
     g_object_set(src, "location", encoded.constData(), nullptr);
     GstAppSink *sink = GST_APP_SINK(sinkElement);
     gst_app_sink_set_drop(sink, FALSE);
-    gst_app_sink_set_max_buffers(sink, 0);
+    gst_app_sink_set_max_buffers(sink, kSinkMaxBuffers);
     GstBus *bus = gst_element_get_bus(pipeline);
 
-    Decoded result;
     QByteArray pcm;
     const qint64 maxBytes = qint64(maxMs) * kSampleRate * kBytesPerFrame / 1000;
     const qint64 deadline =
         g_get_monotonic_time() + qint64(kTranscodeTimeoutMs) * 1000;
     bool tooLong = false;
     bool failed = false;
+    bool cleanEnd = false;
     gst_element_set_state(pipeline, GST_STATE_PLAYING);
     for (;;) {
+        if (g_get_monotonic_time() > deadline) {
+            failed = true;
+            break;
+        }
         GstSample *sample = gst_app_sink_try_pull_sample(sink, 100 * GST_MSECOND);
         if (sample) {
             GstBuffer *buffer = gst_sample_get_buffer(sample);
             GstMapInfo map;
+            bool appended = false;
             if (buffer && gst_buffer_map(buffer, &map, GST_MAP_READ)) {
-                pcm.append(reinterpret_cast<const char *>(map.data),
-                           qsizetype(map.size));
+                if (pcm.size() + qsizetype(map.size) > maxBytes) {
+                    tooLong = true;
+                } else {
+                    pcm.append(reinterpret_cast<const char *>(map.data),
+                               qsizetype(map.size));
+                    appended = true;
+                }
                 gst_buffer_unmap(buffer, &map);
             }
             gst_sample_unref(sample);
-            if (pcm.size() > maxBytes) {
-                tooLong = true;
+            if (tooLong)
+                break;
+            if (!appended) {
+                failed = true;
                 break;
             }
             continue;
         }
-        if (gst_app_sink_is_eos(sink))
-            break;
         GstMessage *message = bus
             ? gst_bus_timed_pop_filtered(bus, 0, GST_MESSAGE_ERROR)
             : nullptr;
@@ -162,8 +247,8 @@ Decoded transcodeWithGStreamer(const QString &path, int maxMs)
             failed = true;
             break;
         }
-        if (g_get_monotonic_time() > deadline) {
-            failed = true;
+        if (gst_app_sink_is_eos(sink)) {
+            cleanEnd = true;
             break;
         }
     }
@@ -176,20 +261,22 @@ Decoded transcodeWithGStreamer(const QString &path, int maxMs)
 
     if (tooLong)
         return { SoundRegistry::ImportError::TooLong, {} };
-    if (failed || pcm.isEmpty())
+    if (failed || !cleanEnd || pcm.isEmpty()
+        || pcm.size() % kBytesPerFrame != 0) {
         return {};
-    result.error = SoundRegistry::ImportError::None;
-    result.bytes = wavBytes(pcm);
-    return result;
+    }
+    return { SoundRegistry::ImportError::None, wavBytes(pcm) };
 }
 #endif
 
 Decoded decodeFile(const QString &path, int maxMs)
 {
 #ifdef HAVE_LIGHTNING_WEBRTC
-    const Decoded gst = transcodeWithGStreamer(path, maxMs);
-    if (gst.error != SoundRegistry::ImportError::Undecodable)
-        return gst;
+    if (!g_forceFallback.load()) {
+        const Decoded gst = transcodeWithGStreamer(path, maxMs);
+        if (gst.error != SoundRegistry::ImportError::Undecodable)
+            return gst;
+    }
 #endif
     return decodeWavFile(path, maxMs);
 }
@@ -201,6 +288,16 @@ QString defaultDataDir()
         root = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     return root.isEmpty() ? QString() : root + QStringLiteral("/sounds");
 }
+
+class ImportJob : public QRunnable
+{
+public:
+    explicit ImportJob(std::function<void()> job) : m_job(std::move(job)) {}
+    void run() override { m_job(); }
+
+private:
+    std::function<void()> m_job;
+};
 
 }
 
@@ -236,6 +333,50 @@ QString SoundRegistry::builtinPath(const QString &event)
     return QStringLiteral(":/sounds/%1.wav").arg(event);
 }
 
+QStringList SoundRegistry::decoderElements()
+{
+    return {
+        QStringLiteral("filesrc"),        QStringLiteral("decodebin"),
+        QStringLiteral("audioconvert"),   QStringLiteral("audioresample"),
+        QStringLiteral("capsfilter"),     QStringLiteral("appsink"),
+        QStringLiteral("wavparse"),       QStringLiteral("wavenc"),
+        QStringLiteral("mpg123audiodec"), QStringLiteral("flacdec"),
+        QStringLiteral("oggdemux"),       QStringLiteral("vorbisdec"),
+        QStringLiteral("opusdec"),        QStringLiteral("qtdemux"),
+        QStringLiteral("faad"),           QStringLiteral("aiffparse"),
+    };
+}
+
+QStringList SoundRegistry::missingDecoderElements()
+{
+#ifdef HAVE_LIGHTNING_WEBRTC
+    if (!lightning::gst::ensureInitialised())
+        return decoderElements();
+    QStringList missing;
+    for (const QString &name : decoderElements()) {
+        GstElementFactory *factory =
+            gst_element_factory_find(name.toUtf8().constData());
+        if (factory)
+            gst_object_unref(factory);
+        else
+            missing << name;
+    }
+    return missing;
+#else
+    return decoderElements();
+#endif
+}
+
+void SoundRegistry::setFallbackDecodeForTest(bool on)
+{
+    g_forceFallback.store(on);
+}
+
+void SoundRegistry::setImportDelayForTest(int ms)
+{
+    g_importDelayMs.store(qMax(0, ms));
+}
+
 QString SoundRegistry::storedPath(const QString &event) const
 {
     const QString name = m_custom.value(event);
@@ -263,17 +404,17 @@ bool SoundRegistry::looksLikeWav(const QString &path)
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return false;
-    if (file.size() < 44)
+    const qint64 size = file.size();
+    if (size < 44)
         return false;
-    const QByteArray head = file.read(12);
-    return head.startsWith("RIFF") && head.mid(8, 4) == QByteArrayLiteral("WAVE");
+    const QByteArray head = file.read(qMin<qint64>(size, kHeaderReadBytes));
+    return inspectWav(head, size);
 }
 
 QString SoundRegistry::sourcePath(const QString &event) const
 {
     if (!events().contains(event))
         return {};
-    QString fallback;
     {
         QMutexLocker lock(&m_mutex);
         const QString path = storedPath(event);
@@ -288,9 +429,8 @@ QString SoundRegistry::sourcePath(const QString &event) const
                    "built-in sound event="
                 << event;
         }
-        fallback = builtinPath(event);
+        return builtinPath(event);
     }
-    return fallback;
 }
 
 QUrl SoundRegistry::sourceUrl(const QString &event) const
@@ -324,6 +464,33 @@ QString SoundRegistry::errorText(ImportError error)
     return {};
 }
 
+SoundRegistry::ImportError SoundRegistry::store(const QString &event,
+                                                const QByteArray &wav)
+{
+    if (wav.isEmpty())
+        return ImportError::Undecodable;
+    if (m_dataDir.isEmpty())
+        return ImportError::StoreFailed;
+    if (!QDir().mkpath(m_dataDir))
+        return ImportError::StoreFailed;
+
+    const QString fileName = event + QStringLiteral(".wav");
+    const QString target = m_dataDir + QLatin1Char('/') + fileName;
+    QSaveFile out(target);
+    if (!out.open(QIODevice::WriteOnly)
+        || out.write(wav) != qint64(wav.size()) || !out.commit()) {
+        return ImportError::StoreFailed;
+    }
+    if (m_settings)
+        m_settings->setCustomSoundFile(event, fileName);
+    {
+        QMutexLocker lock(&m_mutex);
+        m_missingLogged.remove(event);
+    }
+    publish();
+    return ImportError::None;
+}
+
 SoundRegistry::ImportError SoundRegistry::importFile(const QString &event,
                                                      const QUrl &source)
 {
@@ -341,37 +508,91 @@ SoundRegistry::ImportError SoundRegistry::importFile(const QString &event,
     const Decoded decoded = decodeFile(sourcePath, maxDurationMs(event));
     if (decoded.error != ImportError::None)
         return decoded.error;
-    if (m_dataDir.isEmpty())
-        return ImportError::StoreFailed;
-    if (!QDir().mkpath(m_dataDir))
-        return ImportError::StoreFailed;
-
-    const QString fileName = event + QStringLiteral(".wav");
-    const QString target = m_dataDir + QLatin1Char('/') + fileName;
-    QSaveFile out(target);
-    if (!out.open(QIODevice::WriteOnly) || out.write(decoded.bytes) < 0
-        || !out.commit()) {
-        return ImportError::StoreFailed;
-    }
-    if (m_settings)
-        m_settings->setCustomSoundFile(event, fileName);
-    {
-        QMutexLocker lock(&m_mutex);
-        m_missingLogged.remove(event);
-    }
-    publish();
-    return ImportError::None;
+    return store(event, decoded.bytes);
 }
 
-QString SoundRegistry::importSound(const QString &event, const QUrl &source)
+int SoundRegistry::importSound(const QString &event, const QUrl &source)
 {
-    return errorText(importFile(event, source));
+    quint64 id = 0;
+    {
+        QMutexLocker lock(&m_mutex);
+        id = ++m_nextImport;
+        m_latestImport.insert(event, id);
+    }
+    const int requestId = int(id);
+    if (!events().contains(event)) {
+        reportImport(requestId, event, ImportError::UnknownEvent);
+        return requestId;
+    }
+    if (!source.isLocalFile()) {
+        reportImport(requestId, event, ImportError::Unreadable);
+        return requestId;
+    }
+    const QString path = source.toLocalFile();
+    const QFileInfo info(path);
+    if (!info.isFile() || !info.isReadable() || info.size() <= 0) {
+        reportImport(requestId, event, ImportError::Unreadable);
+        return requestId;
+    }
+    if (info.size() > kMaxSourceBytes) {
+        reportImport(requestId, event, ImportError::TooLarge);
+        return requestId;
+    }
+
+    const int maxMs = maxDurationMs(event);
+    QPointer<SoundRegistry> self(this);
+    QThreadPool::globalInstance()->start(new ImportJob(
+        [self, event, path, requestId, maxMs] {
+            const int delay = g_importDelayMs.load();
+            if (delay > 0)
+                QThread::msleep(static_cast<unsigned long>(delay));
+            const Decoded decoded = decodeFile(path, maxMs);
+            if (!self)
+                return;
+            QMetaObject::invokeMethod(
+                self.data(),
+                [self, event, requestId, decoded] {
+                    if (self)
+                        self->finishImport(requestId, event, decoded.error,
+                                           decoded.bytes);
+                },
+                Qt::QueuedConnection);
+        }));
+    return requestId;
+}
+
+void SoundRegistry::finishImport(int requestId, const QString &event,
+                                 ImportError error, const QByteArray &wav)
+{
+    {
+        QMutexLocker lock(&m_mutex);
+        if (m_latestImport.value(event) != quint64(requestId))
+            return;
+    }
+    if (error == ImportError::None)
+        error = store(event, wav);
+    Q_EMIT importFinished(requestId, event, errorText(error));
+}
+
+void SoundRegistry::reportImport(int requestId, const QString &event,
+                                 ImportError error)
+{
+    QMetaObject::invokeMethod(
+        this,
+        [this, requestId, event, error] {
+            Q_EMIT importFinished(requestId, event, errorText(error));
+        },
+        Qt::QueuedConnection);
 }
 
 void SoundRegistry::resetSound(const QString &event)
 {
     if (!events().contains(event))
         return;
+    {
+        QMutexLocker lock(&m_mutex);
+        m_latestImport.remove(event);
+    }
     const QString path = m_dataDir.isEmpty()
         ? QString()
         : m_dataDir + QLatin1Char('/') + event + QStringLiteral(".wav");

@@ -253,6 +253,11 @@ RUN set -eu; \
         libgstaudiotestsrc.dll libgstautodetect.dll libgstcoreelements.dll \
         libgstdirectsound.dll libgstdirectsoundsrc.dll libgstdtls.dll \
         libgstnice.dll libgstopus.dll libgstrtp.dll libgstrtpmanager.dll \
+        libgstplayback.dll libgsttypefindfunctions.dll \
+        libgstaudioparsers.dll libgstogg.dll libgstvorbis.dll \
+        libgstwavparse.dll libgstwavenc.dll libgstflac.dll \
+        libgstisomp4.dll libgstmpg123.dll libgstfaad.dll \
+        libgstaiff.dll libgstid3demux.dll \
         libgstsctp.dll \
         libgstjpeg.dll \
         libgstlevel.dll \
@@ -278,6 +283,22 @@ RUN set -eu; \
             exit 1; \
         fi; \
         install -m 0755 "$src/bin/$runtime" "$sysroot/bin/$runtime"; \
+    done; \
+    for codec_plugin in libgstplayback.dll libgsttypefindfunctions.dll \
+        libgstaudioparsers.dll libgstogg.dll libgstvorbis.dll \
+        libgstwavparse.dll libgstwavenc.dll libgstflac.dll \
+        libgstisomp4.dll libgstmpg123.dll libgstfaad.dll \
+        libgstaiff.dll libgstid3demux.dll; do \
+        for codec_dep in $(x86_64-w64-mingw32-objdump -p \
+            "$sysroot/lib/gstreamer-1.0/$codec_plugin" \
+            | sed -n 's/^[[:space:]]*DLL Name: //p'); do \
+            if [ -e "$sysroot/bin/$codec_dep" ]; then \
+                continue; \
+            fi; \
+            if [ -e "$src/bin/$codec_dep" ]; then \
+                install -m 0755 "$src/bin/$codec_dep" "$sysroot/bin/$codec_dep"; \
+            fi; \
+        done; \
     done; \
     # The opengl plugin's own dependencies (libgstcontroller, libgraphene,
     # libjpeg-8, libpng16, and libgmodule for libgstgl), found with objdump.
@@ -319,7 +340,8 @@ RUN set -eu; \
     ls -1 "$src/share/licenses"; \
     echo "--- end licence directories ---"; \
     for licensed in \
-        gstreamer-1.0 gst-plugins-base-1.0 gst-plugins-bad-1.0 gst-plugins-rs \
+        gstreamer-1.0 gst-plugins-base-1.0 gst-plugins-good-1.0 \
+        gst-plugins-bad-1.0 gst-plugins-rs \
         libnice opus libvpx libsrtp orc zlib webrtc-audio-processing \
         mingw-runtime; do \
         cp -a "$src/share/licenses/$licensed" /usr/share/licenses/lightning-gstreamer/; \
@@ -353,7 +375,7 @@ RUN chmod 0755 /usr/local/libexec/lightning-windows/cargo \
          gstreamer-app-1.0 gstreamer-video-1.0 gstreamer-rtp-1.0 \
     && test "$(x86_64-w64-mingw32-pkg-config --modversion gstreamer-webrtc-1.0)" \
          = "${GSTREAMER_VERSION}" \
-    && { expected=30; \
+    && { expected=43; \
          staged="$(ls /usr/x86_64-w64-mingw32/sys-root/mingw/lib/gstreamer-1.0/*.dll | wc -l)"; \
          test "$staged" = "$expected" \
            || { echo "staged plugin count is $staged, expected $expected -- the install loop above and this literal are ONE fact in two places" >&2; \
@@ -373,6 +395,11 @@ RUN chmod 0755 /usr/local/libexec/lightning-windows/cargo \
          jpegdec:libgstjpeg \
          level:libgstlevel \
          audiomixer:libgstaudiomixer \
+         decodebin:libgstplayback wavparse:libgstwavparse \
+         wavenc:libgstwavenc mpg123audiodec:libgstmpg123 \
+         flacdec:libgstflac oggdemux:libgstogg vorbisdec:libgstvorbis \
+         qtdemux:libgstisomp4 faad:libgstfaad aiffparse:libgstaiff \
+         aacparse:libgstaudioparsers id3demux:libgstid3demux \
          glupload:libgstopengl glcolorconvert:libgstopengl \
          glcolorscale:libgstopengl gldownload:libgstopengl; do \
          element="${pair%%:*}"; plugin="${pair##*:}"; \

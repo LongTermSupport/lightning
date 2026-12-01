@@ -87,6 +87,7 @@ Item {
         { event: "share-stop", label: qsTr("Screen share stopped") }
     ]
     property string soundImportError: ""
+    property int soundImportRequest: -1
     readonly property var searchIndex: [
         { title: qsTr("Account"), keywords: QT_TR_NOOP("account profile"),
           section: "account", breadcrumb: qsTr("Account"),
@@ -8217,6 +8218,14 @@ Item {
                                     }
                                 }
                                 Label {
+                                    objectName: "soundImportWaitingLabel"
+                                    visible: root.soundImportRequest >= 0
+                                    Layout.fillWidth: true
+                                    text: qsTr("Adding the sound…")
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                }
+                                Label {
                                     objectName: "soundImportErrorLabel"
                                     visible: root.soundImportError !== ""
                                     Layout.fillWidth: true
@@ -8242,9 +8251,20 @@ Item {
                             ]
                             currentFolder: app.defaultFileDialogFolder()
                             onAccepted: {
-                                root.soundImportError =
+                                root.soundImportError = ""
+                                root.soundImportRequest =
                                     app.soundRegistry.importSound(
                                         targetEvent, selectedFile)
+                            }
+                        }
+                        Connections {
+                            target: app.soundRegistry
+                            function onImportFinished(requestId, event,
+                                                      errorText) {
+                                if (requestId !== root.soundImportRequest)
+                                    return
+                                root.soundImportRequest = -1
+                                root.soundImportError = errorText
                             }
                         }
                         }

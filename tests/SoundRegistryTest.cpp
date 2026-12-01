@@ -1,10 +1,12 @@
 #include "app/SettingsManager.h"
+#include "calls/CallSoundPcm.h"
 #include "calls/SoundEvents.h"
 #include "calls/SoundRegistry.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtEndian>
 #include <QtTest/QtTest>
@@ -37,6 +39,26 @@ QByteArray wavOf(int seconds, int sampleRate, int channels)
     u32(quint32(data.size()));
     out.append(data);
     return out;
+}
+
+QByteArray brokenDataChunk(const QByteArray &wav)
+{
+    QByteArray broken = wav;
+    // The data chunk size at byte 40 claims far more than the file carries.
+    broken[40] = char(0xff);
+    broken[41] = char(0xff);
+    broken[42] = char(0xff);
+    broken[43] = char(0x7f);
+    return broken;
+}
+
+qint64 storedDurationMs(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return -1;
+    const auto pcm = callsound::decodeWav(file.readAll());
+    return pcm ? pcm->durationMs() : -1;
 }
 
 void writeFile(const QString &path, const QByteArray &bytes)
@@ -180,6 +202,108 @@ private slots:
                      .isEmpty());
     }
 
+    void anInvalidChunkBehindTheRiffPrefixFallsBack()
+    {
+        SettingsManager settings;
+        SoundRegistry registry(&settings, m_sounds.path());
+        const QByteArray broken = brokenDataChunk(wavOf(1, 48000, 2));
+        writeFile(m_sounds.filePath(QStringLiteral("message.wav")), broken);
+        settings.setCustomSoundFile(QStringLiteral("message"),
+                                    QStringLiteral("message.wav"));
+        QCOMPARE(registry.sourcePath(QStringLiteral("message")),
+                 QStringLiteral(":/sounds/message.wav"));
+
+        QByteArray badFormat = wavOf(1, 48000, 2);
+        badFormat[20] = 3;
+        badFormat[21] = 0;
+        writeFile(m_sounds.filePath(QStringLiteral("message.wav")), badFormat);
+        QCOMPARE(registry.sourcePath(QStringLiteral("message")),
+                 QStringLiteral(":/sounds/message.wav"));
+
+        const QString source = m_sounds.filePath(QStringLiteral("broken.wav"));
+        writeFile(source, broken);
+        SoundRegistry::setFallbackDecodeForTest(true);
+        QCOMPARE(registry.importFile(QStringLiteral("message"),
+                                     QUrl::fromLocalFile(source)),
+                 SoundRegistry::ImportError::Undecodable);
+        SoundRegistry::setFallbackDecodeForTest(false);
+    }
+
+    void theFallbackRejectsANon48kWav()
+    {
+        SettingsManager settings;
+        SoundRegistry registry(&settings, m_sounds.path());
+        const QString source = m_sounds.filePath(QStringLiteral("8k.wav"));
+        writeFile(source, wavOf(1, 8000, 1));
+        SoundRegistry::setFallbackDecodeForTest(true);
+        QCOMPARE(registry.importFile(QStringLiteral("ring"),
+                                     QUrl::fromLocalFile(source)),
+                 SoundRegistry::ImportError::Undecodable);
+        SoundRegistry::setFallbackDecodeForTest(false);
+        QVERIFY(!registry.hasCustom(QStringLiteral("ring")));
+        QVERIFY(!QFileInfo::exists(m_sounds.filePath(QStringLiteral("ring.wav"))));
+    }
+
+    void aFailedAsyncImportKeepsThePreviousSound()
+    {
+        SettingsManager settings;
+        SoundRegistry registry(&settings, m_sounds.path());
+        QSignalSpy finished(&registry, &SoundRegistry::importFinished);
+
+        const int first = registry.importSound(
+            QStringLiteral("message"),
+            QUrl::fromLocalFile(fixture("tone.wav")));
+        QVERIFY(first > 0);
+        QTRY_VERIFY(finished.count() >= 1);
+        QCOMPARE(finished.last().at(0).toInt(), first);
+        QVERIFY(finished.last().at(2).toString().isEmpty());
+        const QString previous = registry.sourcePath(QStringLiteral("message"));
+        QVERIFY(previous != QStringLiteral(":/sounds/message.wav"));
+        QVERIFY(QFileInfo::exists(previous));
+
+        const QString junk = m_sounds.filePath(QStringLiteral("junk-async.dat"));
+        writeFile(junk, QByteArrayLiteral("this is not audio"));
+        const int second = registry.importSound(
+            QStringLiteral("message"), QUrl::fromLocalFile(junk));
+        QTRY_VERIFY(finished.count() >= 2);
+        QCOMPARE(finished.last().at(0).toInt(), second);
+        QVERIFY(!finished.last().at(2).toString().isEmpty());
+        QCOMPARE(registry.sourcePath(QStringLiteral("message")), previous);
+        QVERIFY(QFileInfo::exists(previous));
+    }
+
+    void aSupersededImportDoesNotReplaceTheNewerChoice()
+    {
+        SettingsManager settings;
+        SoundRegistry registry(&settings, m_sounds.path());
+        QSignalSpy finished(&registry, &SoundRegistry::importFinished);
+        const QString firstPath = m_sounds.filePath(QStringLiteral("first.wav"));
+        const QString secondPath = m_sounds.filePath(QStringLiteral("second.wav"));
+        writeFile(firstPath, wavOf(1, 48000, 1));
+        writeFile(secondPath, wavOf(2, 48000, 1));
+
+        SoundRegistry::setImportDelayForTest(500);
+        const int first = registry.importSound(
+            QStringLiteral("message"), QUrl::fromLocalFile(firstPath));
+        SoundRegistry::setImportDelayForTest(0);
+        const int second = registry.importSound(
+            QStringLiteral("message"), QUrl::fromLocalFile(secondPath));
+        QVERIFY(first != second);
+        QTRY_VERIFY(([&finished, second] {
+            for (const QList<QVariant> &args : finished) {
+                if (args.at(0).toInt() == second)
+                    return true;
+            }
+            return false;
+        }()));
+        QTest::qWait(700);
+        SoundRegistry::setImportDelayForTest(0);
+        const qint64 duration =
+            storedDurationMs(m_sounds.filePath(QStringLiteral("message.wav")));
+        QVERIFY2(duration >= 1900 && duration <= 2100,
+                 qPrintable(QString::number(duration)));
+    }
+
     void theChosenFileNamePersistsInSettings()
     {
         {
@@ -215,7 +339,9 @@ private slots:
                                     "app.soundRegistry.importSound",
                                     "app.soundRegistry.resetSound",
                                     "app.callSounds.preview",
-                                    "soundFilePicker" }) {
+                                    "soundFilePicker",
+                                    "soundImportRequest",
+                                    "onImportFinished" }) {
             QVERIFY2(qml.contains(QLatin1String(needle)), needle);
         }
         for (const char *extension : { "wav", "mp3", "flac", "ogg", "opus",

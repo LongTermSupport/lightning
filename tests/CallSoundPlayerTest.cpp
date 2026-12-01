@@ -348,6 +348,27 @@ false);
                  "the mixed cues use QSoundEffect");
     }
 
+    void aFailedCustomCueFallsBackToTheBundledSource()
+    {
+        QFile file(QStringLiteral(SOUNDS_DIR "/../../src/calls/CallSoundPlayer.cpp"));
+        QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.fileName()));
+        const QString code = QString::fromUtf8(file.readAll());
+        const int begin = code.indexOf(QStringLiteral("class QSoundEffectCues"));
+        const int end = code.indexOf(QStringLiteral("\nclass AudioSinkOutput"), begin);
+        QVERIFY(begin >= 0 && end > begin);
+        const QString cues = code.mid(begin, end - begin);
+        QVERIFY2(cues.contains(QStringLiteral("m_fellBack")),
+                 "a failed custom cue is retried on every play");
+        QVERIFY2(cues.contains(QStringLiteral("e->setSource(bundledUrl(sound))")),
+                 "a custom cue that cannot load leaves the event silent");
+        QVERIFY2(cues.contains(QStringLiteral(
+                     "custom call sound could not be loaded; using the ")),
+                 "the fallback is not reported once per failure");
+
+        const int mixer = code.indexOf(QStringLiteral("h.bundledWav ="));
+        QVERIFY2(mixer > end, "the mixer has no bundled-cue fallback");
+    }
+
     void thePulseServerSocketIsFoundAsLibpulseFindsIt()
     {
         using lightning::calls::pulseServerSockets;

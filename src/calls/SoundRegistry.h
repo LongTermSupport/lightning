@@ -38,6 +38,11 @@ public:
 
     static const QStringList &events();
     static QString builtinPath(const QString &event);
+    // Elements the importer needs to decode every advertised format.
+    static QStringList decoderElements();
+    static QStringList missingDecoderElements();
+    static void setFallbackDecodeForTest(bool on);
+    static void setImportDelayForTest(int ms);
 
     QString dataDir() const { return m_dataDir; }
     QString sourcePath(const QString &event) const;
@@ -48,7 +53,7 @@ public:
     ImportError importFile(const QString &event, const QUrl &source);
     static QString errorText(ImportError error);
 
-    Q_INVOKABLE QString importSound(const QString &event, const QUrl &source);
+    Q_INVOKABLE int importSound(const QString &event, const QUrl &source);
     Q_INVOKABLE void resetSound(const QString &event);
     Q_INVOKABLE bool hasCustomSound(const QString &event) const;
     Q_INVOKABLE QUrl soundUrl(const QString &event) const;
@@ -57,10 +62,16 @@ public:
 
 Q_SIGNALS:
     void changed();
+    void importFinished(int requestId, const QString &event,
+                        const QString &errorText);
 
 private:
     void reload();
     void publish();
+    ImportError store(const QString &event, const QByteArray &wav);
+    void finishImport(int requestId, const QString &event,
+                      ImportError error, const QByteArray &wav);
+    void reportImport(int requestId, const QString &event, ImportError error);
     QString storedPath(const QString &event) const;
     static bool looksLikeWav(const QString &path);
 
@@ -69,5 +80,7 @@ private:
     mutable QMutex m_mutex;
     QHash<QString, QString> m_custom;
     mutable QSet<QString> m_missingLogged;
+    QHash<QString, quint64> m_latestImport;
+    quint64 m_nextImport = 0;
     int m_revision = 0;
 };

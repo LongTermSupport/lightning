@@ -1,6 +1,7 @@
 #include "app/AppController.h"
 #include "app/DesktopEntryQuoting.h"
 #include "calls/CallSoundPlayer.h"
+#include "calls/SoundRegistry.h"
 #ifdef HAVE_LIGHTNING_WEBRTC
 #include "calls/GstBootstrap.h"
 #ifdef HAVE_LIGHTNING_MAC_SYSTEM_AUDIO
@@ -443,6 +444,7 @@ struct PreflightResult {
         RunCallQueueSelfTest,
         RunCallSoundsStatus,
         RunCallSoundsDemo,
+        RunSoundFormatsStatus,
         RunImageFormatStatus,
         RunSpellStatus,
         RunSpellSelfTest,
@@ -559,6 +561,11 @@ PreflightResult preflightParse(int argc, char *argv[])
                 "                       isolated storage. Rejected unless compiled with\n"
                 "                       -DLIGHTNING_ENABLE_SCREENSHOT_DEMO=ON (never a\n"
                 "                       release build). See docs/screenshot-demo.md.\n"
+                "  --sound-formats-status\n"
+                "                       Probe the elements custom sound files are\n"
+                "                       decoded with, then exit. Exit 0 only when\n"
+                "                       every advertised format is decodable. No\n"
+                "                       network, no GUI, no window.\n"
                 "  --call-media-status  Probe the call media engines exactly as a\n"
                 "                       normal launch does and print the result, then\n"
                 "                       exit. Exit 0 only when the group-call (SFU)\n"
@@ -760,6 +767,10 @@ PreflightResult preflightParse(int argc, char *argv[])
         }
         if (a == QLatin1String("--call-sounds-demo")) {
             r.action = PreflightResult::RunCallSoundsDemo;
+            return r;
+        }
+        if (a == QLatin1String("--sound-formats-status")) {
+            r.action = PreflightResult::RunSoundFormatsStatus;
             return r;
         }
         if (a == QLatin1String("--call-media-status")) {
@@ -1938,6 +1949,31 @@ int main(int argc, char *argv[])
             << "\nRESULT: nothing was measured — this build has no media "
                "engine (configured\nwithout GStreamer).\n"
             << "VERDICT: unmeasurable\n";
+        return 2;
+#endif
+    }
+    if (pf.action == PreflightResult::RunSoundFormatsStatus) {
+        QCoreApplication::setOrganizationName(QStringLiteral("MatrixClient"));
+        QCoreApplication::setApplicationName(QStringLiteral("matrix-client"));
+        QCoreApplication probeApp(argc, argv);
+        DiagnosticStream out(stdout);
+#ifdef HAVE_LIGHTNING_WEBRTC
+        const QStringList missing = SoundRegistry::missingDecoderElements();
+        for (const QString &element : SoundRegistry::decoderElements()) {
+            out << "  " << element << ": "
+                << (missing.contains(element) ? "MISSING" : "available")
+                << "\n";
+        }
+        if (missing.isEmpty()) {
+            out << "\nRESULT: every advertised sound format is decodable\n";
+            return 0;
+        }
+        out << "\nRESULT: sound formats missing: "
+            << missing.join(QStringLiteral(", ")) << "\n";
+        return 1;
+#else
+        out << "sound decoding: unavailable (configured without GStreamer)\n"
+            << "\nRESULT: sound formats missing: this build has no decoder\n";
         return 2;
 #endif
     }

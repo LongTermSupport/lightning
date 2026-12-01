@@ -129,6 +129,16 @@ public:
         return QStringLiteral(":/sounds/%1.wav").arg(sound);
     }
 
+    static QString bundledPath(const QString &sound)
+    {
+        return QStringLiteral(":/sounds/%1.wav").arg(sound);
+    }
+
+    static QUrl bundledUrl(const QString &sound)
+    {
+        return QUrl(QStringLiteral("qrc:/sounds/%1.wav").arg(sound));
+    }
+
 protected:
     static QAudioDevice resolveOutput(const QString &wanted)
     {
@@ -211,6 +221,7 @@ public:
 
     int reloadUnusable() override
     {
+        m_fellBack.clear();
         bool loopLost = false;
         if (QSoundEffect *old = m_effects.value(m_loopSound)) {
             loopLost =
@@ -258,17 +269,30 @@ private:
         auto *e = new QSoundEffect(this);
         m_effects.insert(sound, e);
         std::shared_ptr<CallSoundReadiness> readiness = m_readiness;
-        connect(e, &QSoundEffect::statusChanged, this, [e, sound, readiness] {
-            {
-                QMutexLocker lock(&readiness->mutex);
-                if (e->status() == QSoundEffect::Ready)
-                    readiness->ready.insert(sound);
-                else
-                    readiness->ready.remove(sound);
-            }
-            if (e->status() == QSoundEffect::Error)
-                qCWarning(lcCallSound) << "call sound unusable sound=" << sound;
-        });
+        connect(e, &QSoundEffect::statusChanged, this,
+                [this, e, sound, readiness] {
+                    {
+                        QMutexLocker lock(&readiness->mutex);
+                        if (e->status() == QSoundEffect::Ready)
+                            readiness->ready.insert(sound);
+                        else
+                            readiness->ready.remove(sound);
+                    }
+                    if (e->status() != QSoundEffect::Error)
+                        return;
+                    qCWarning(lcCallSound)
+                        << "call sound unusable sound=" << sound;
+                    if (m_fellBack.contains(sound)
+                        || m_sources.value(sound) == bundledPath(sound)) {
+                        return;
+                    }
+                    m_fellBack.insert(sound);
+                    qCWarning(lcCallSound)
+                        << "custom call sound could not be loaded; using the "
+                           "bundled sound event="
+                        << sound;
+                    e->setSource(bundledUrl(sound));
+                });
         e->setSource(sourceUrl(sound));
         m_sources.insert(sound, sourcePath(sound));
         return e;
@@ -302,6 +326,7 @@ private:
     std::shared_ptr<CallSoundReadiness> m_readiness;
     QHash<QString, QSoundEffect *> m_effects;
     QHash<QString, QString> m_sources;
+    QSet<QString> m_fellBack;
     QString m_loopSound;
     float m_loopGain = 1.0f;
     QString m_loopDevice;
@@ -462,6 +487,12 @@ private:
         };
         h.wav = [this](const QString &sound) -> std::optional<QByteArray> {
             QFile file(sourcePath(sound));
+            if (!file.open(QIODevice::ReadOnly))
+                return std::nullopt;
+            return file.readAll();
+        };
+        h.bundledWav = [](const QString &sound) -> std::optional<QByteArray> {
+            QFile file(bundledPath(sound));
             if (!file.open(QIODevice::ReadOnly))
                 return std::nullopt;
             return file.readAll();
