@@ -28,6 +28,7 @@
 #include "app/ApplicationBadge.h"
 #include "app/SessionDiagnostics.h"
 #include "app/SettingsManager.h"
+#include "app/ClipboardWriteNotifier.h"
 #include "auth/AccountManager.h"
 #include "auth/AuthManager.h"
 #include "crypto/CryptoManager.h"
@@ -84,6 +85,8 @@
 #include "storage/AppDataPaths.h"
 
 #include <QClipboard>
+#include <QCryptographicHash>
+#include <QImage>
 #include <QMimeData>
 
 #include <cstring>
@@ -121,6 +124,30 @@
 #ifdef Q_OS_MACOS
 #include <climits>
 #endif
+
+namespace {
+
+QByteArray clipboardContentHash()
+{
+    QClipboard *clipboard = QGuiApplication::clipboard();
+    if (!clipboard)
+        return {};
+    const QMimeData *mime = clipboard->mimeData();
+    if (mime && mime->hasText()) {
+        return QCryptographicHash::hash(mime->text().toUtf8(),
+                                        QCryptographicHash::Sha256);
+    }
+    const QImage image = clipboard->image();
+    if (image.isNull())
+        return {};
+    QByteArray png;
+    QBuffer buffer(&png);
+    if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "PNG"))
+        return {};
+    return QCryptographicHash::hash(png, QCryptographicHash::Sha256);
+}
+
+} // namespace
 
 Q_LOGGING_CATEGORY(lcApp, "matrix.app")
 
@@ -320,10 +347,16 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     connect(m_timeline.get(), &QAbstractItemModel::rowsInserted, this,
             &AppController::armIdleLiveTrim);
     m_composer     = std::make_unique<MessageComposer>(this);
+    const auto noteCopy = [this] { noteClipboardCopy(); };
+    m_composer->vim()->setClipboardWriteNotifier(noteCopy);
+    m_composer->threadVim()->setClipboardWriteNotifier(noteCopy);
+    lightning::clipboard::writeNotifier() = noteCopy;
     m_policy       = std::make_unique<PolicyListController>(this);
     m_roomCards    = std::make_unique<RoomCardsController>(this);
     m_moderationQueue = std::make_unique<ModerationQueueController>(this);
     m_about        = std::make_unique<AboutController>(this);
+    connect(m_about.get(), &AboutController::clipboardCopied, this,
+            &AppController::noteClipboardCopy);
     connect(m_localization.get(), &LocalizationManager::languageChanged,
             m_about.get(), &AboutController::versionSummaryChanged);
     m_qrLogin      = std::make_unique<QrLoginController>(this);
@@ -436,6 +469,92 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_mentionSuggestions = std::make_unique<MentionSuggestionModel>(this);
     m_emojiCatalog = std::make_unique<EmojiCatalog>(m_settings.get(), this);
     m_notifications= std::make_unique<NotificationManager>(this);
+    m_appLock = std::make_unique<AppLockController>(m_settings.get(), this);
+    m_appLock->setAccountSource([this] {
+        QStringList ids = m_accounts ? m_accounts->knownUserIds() : QStringList{};
+        const QString active = m_settings->activeAccountUserId();
+        ids.removeAll(active);
+        if (!active.isEmpty())
+            ids.append(active);
+        return ids;
+    });
+    m_appLock->setAccountRemover([this](const QString &userId) {
+        removeAccount(userId);
+    });
+    m_appLock->setCleanupRetrier([this](const QString &userId) {
+        return retryPendingRemovalCleanup(userId);
+    });
+    m_appLock->setShortcutAllowedCheck([this](const QString &sequence) {
+        const QString action = m_shortcuts
+            ? m_shortcuts->actionForSequence(sequence) : QString{};
+        return action == QLatin1String("call.toggleMute")
+            || action == QLatin1String("call.leave")
+            || action == QLatin1String("app.lock")
+            || action == QLatin1String("app.quit");
+    });
+    connect(m_accounts.get(), &AccountManager::accountsChanged,
+            m_appLock.get(), &AppLockController::refreshAccountCount);
+    m_notifications->setAppLocked(m_appLock->locked());
+    m_tray.setLocked(m_appLock->locked());
+    connect(m_appLock.get(), &AppLockController::lockedChanged, this, [this] {
+        const bool locked = m_appLock->locked();
+        m_notifications->setAppLocked(locked);
+        m_tray.setLocked(locked);
+        if (m_mpris)
+            m_mpris->refreshMetadata();
+        if (locked) {
+            if (m_voicePlayback)
+                m_voicePlayback->pause();
+            if (m_playback)
+                m_playback->stopAll();
+            if (m_moderation)
+                m_moderation->clearForLock();
+            if (auto *clipboard = QGuiApplication::clipboard()) {
+                const QByteArray hash = clipboardContentHash();
+                if (m_appLock->shouldClearClipboard(hash)) {
+                    clipboard->clear();
+                    m_appLock->forgetClipboardHashes();
+                }
+            }
+        } else {
+            const QString ringingId = m_calls ? m_calls->activeCallId()
+                                              : QString{};
+            if (!ringingId.isEmpty() && m_calls
+                && m_calls->state() == CallController::State::Ringing) {
+                const QString roomId = m_calls->activeRoomId();
+                const bool rtcLane = m_calls->rtcRing();
+                m_notifications->setCallAcceptOffered(
+                    ringingId, callAcceptOffered(roomId, rtcLane), rtcLane);
+                QTimer::singleShot(0, this, [this, ringingId] {
+                    if (!m_appLock || m_appLock->locked() || !m_calls
+                        || m_calls->activeCallId() != ringingId
+                        || m_calls->state() != CallController::State::Ringing)
+                        return;
+                    const QString room = m_calls->activeRoomId();
+                    const bool rtc = m_calls->rtcRing();
+                    m_notifications->setCallAcceptOffered(
+                        ringingId, callAcceptOffered(room, rtc), rtc);
+                });
+            }
+            const AppLockController::PendingActivation pending =
+                m_appLock->takePendingActivation();
+            if (pending.valid()) {
+                Q_EMIT trayShowRequested();
+                if (m_sessionPool && !pending.accountUserId.isEmpty()
+                    && pending.accountUserId
+                        != m_settings->activeAccountUserId()) {
+                    claimCrossAccountOpen(pending.accountUserId,
+                                          pending.roomId, pending.eventId,
+                                          pending.threadRootId);
+                } else {
+                    routeNotificationOpen(pending.roomId, pending.eventId,
+                                          pending.threadRootId);
+                }
+            }
+        }
+        refreshTrayAccountLabel();
+        refreshTrayUnread();
+    });
     m_media        = std::make_unique<MediaManager>(this);
     m_crypto       = std::make_unique<CryptoManager>(this);
     m_cryptoHealth = std::make_unique<CryptoHealthModel>(this);
@@ -917,6 +1036,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     connect(m_mpris.get(), &MprisServer::raiseRequested, this,
             &AppController::trayShowRequested);
     m_mpris->setPreviewPolicy([this](const QString &roomId) {
+        if (m_appLock && m_appLock->locked())
+            return notices::kPreviewPrivate;
         return noticePreviewFor(roomId);
     });
     connect(m_settings.get(), &SettingsManager::notificationPreviewChanged,
@@ -1118,6 +1239,12 @@ AppController::AppController(Backend backend, bool screenshotDemo,
             && accountUserId != m_settings->activeAccountUserId()) {
             qCInfo(lcApp) << "notification open for another account acct="
                           << matrix::app_data::safeUserSlug(accountUserId);
+            if (m_appLock && m_appLock->locked()) {
+                m_appLock->setPendingActivation(accountUserId, roomId, eventId,
+                                                threadRootId);
+                Q_EMIT trayShowRequested();
+                return;
+            }
             if (m_sessionPool)
                 claimCrossAccountOpen(accountUserId, roomId, eventId,
                                       threadRootId);
@@ -1794,6 +1921,7 @@ true, ringSeconds, acceptOffered,
         m_pendingRemovalUserId.clear();
         m_pendingRemovalIdentity = {};
         m_pendingRemovalResolved = false;
+        m_pendingRemovalAwaitBackendCleanup = false;
         if (m_resetResultPending) {
             m_resetResultPending = false;
             Q_EMIT localRustStoreResetResult(
@@ -1916,6 +2044,15 @@ true, ringSeconds, acceptOffered,
                 if (m_calls->activeCallId() != callId)
                     return;
                 const QString roomId = m_calls->activeRoomId();
+                if (m_appLock && m_appLock->locked()) {
+                    if (!roomId.isEmpty()) {
+                        m_appLock->setPendingActivation(
+                            m_settings->activeAccountUserId(), roomId,
+                            QString());
+                    }
+                    Q_EMIT trayShowRequested();
+                    return;
+                }
                 routeNotificationOpen(roomId, QString(), QString());
                 const bool rtcLane = m_calls->rtcRing();
                 const bool ok = rtcLane
@@ -3305,6 +3442,21 @@ true, ringSeconds, acceptOffered,
             setLocalRustResetRequired(!ok);
             if (ok)
                 clearLocalSessionFailure();
+            if (!m_pendingRemovalUserId.isEmpty()
+                && m_pendingRemovalAwaitBackendCleanup) {
+                const QString target = m_pendingRemovalUserId;
+                m_pendingRemovalUserId.clear();
+                m_pendingRemovalIdentity = {};
+                m_pendingRemovalResolved = false;
+                m_pendingRemovalAwaitBackendCleanup = false;
+                if (ok) {
+                    m_settings->clearPendingSignOut(target);
+                    m_settings->clearAppLockCleanupIdentity(target);
+                }
+                if (m_appLock) {
+                    m_appLock->accountRemovalFinished(target, ok, !ok);
+                }
+            }
             if (m_resetResultPending) {
                 m_resetResultPending = false;
                 Q_EMIT localRustStoreResetResult(ok, message);
@@ -3428,6 +3580,7 @@ void AppController::refreshAnimationsSuspended()
 
 AppController::~AppController()
 {
+    lightning::clipboard::writeNotifier() = {};
     // Live accounts (Labs): the pool may be destroyed only after its hosts
     // were retired and awaited (SessionPool's contract), and it points at
     // members destroyed before m_client. A quit has done both already
@@ -5060,6 +5213,8 @@ void AppController::applyControlPalette(const QVariantMap &roles)
 bool AppController::callAcceptOffered(const QString &roomId,
                                       bool rtcLane) const
 {
+    if (m_appLock && m_appLock->locked())
+        return false;
     if (roomId.isEmpty())
         return false;
     if (!rtcLane) {
@@ -5159,7 +5314,7 @@ NotificationManager::Context AppController::notificationContextFor(
 
 int AppController::noticePreviewFor(const QString &roomId) const
 {
-    if (!m_settings)
+    if (!m_settings || (m_appLock && m_appLock->locked()))
         return notices::kPreviewPrivate;
     const RoomInfo info =
         (m_client && !roomId.isEmpty()) ? m_client->roomInfo(roomId)
@@ -5301,6 +5456,12 @@ void AppController::routeNotificationOpen(const QString &roomId,
                                           const QString &eventId,
                                           const QString &threadRootId)
 {
+    if (m_appLock && m_appLock->locked()) {
+        m_appLock->setPendingActivation(m_settings->activeAccountUserId(),
+                                        roomId, eventId, threadRootId);
+        Q_EMIT trayShowRequested();
+        return;
+    }
     // A notification click must open the room, not merely select it: only
     // openRoom() starts the live SDK timeline, and openRoom() skips that once
     // currentRoomId already matches.
@@ -6035,6 +6196,7 @@ void AppController::copyImageBytesToClipboard(const QList<quint64> &requestIds,
         mime->setImageData(image);
     mime->setData(identified, bytes);
     guiApp->clipboard()->setMimeData(mime);
+    noteClipboardCopy();
     report(true, QString());
 }
 
@@ -6842,6 +7004,49 @@ void AppController::copySessionDiagnostics()
 {
     if (auto *clipboard = QGuiApplication::clipboard())
         clipboard->setText(sessionDiagnosticsText());
+    noteClipboardCopy();
+}
+
+void AppController::noteClipboardCopy()
+{
+    if (m_appLock)
+        m_appLock->rememberClipboardHash(clipboardContentHash());
+}
+
+void AppController::closeTransientPopupsForLock(QObject *window)
+{
+    m_lockHiddenPopups.clear();
+    if (!window)
+        return;
+    const QList<QObject *> objects = window->findChildren<QObject *>();
+    for (QObject *object : objects) {
+        if (!object->inherits("QQuickPopup")
+            || !object->property("visible").toBool())
+            continue;
+        if (object->property("lockPreserveDraft").toBool()) {
+            object->setProperty("lockHidden", true);
+            object->setProperty("visible", false);
+            m_lockHiddenPopups.append(object);
+        } else {
+            QMetaObject::invokeMethod(object, "close", Qt::DirectConnection);
+        }
+    }
+}
+
+void AppController::reopenTransientPopupsAfterUnlock()
+{
+    for (const QPointer<QObject> &object : std::as_const(m_lockHiddenPopups)) {
+        if (!object)
+            continue;
+        const QVariant requestActive = object->property("lockRequestActive");
+        if (requestActive.isValid() && !requestActive.toBool()) {
+            object->setProperty("lockHidden", false);
+            continue;
+        }
+        object->setProperty("visible", true);
+        object->setProperty("lockHidden", false);
+    }
+    m_lockHiddenPopups.clear();
 }
 
 void AppController::setLocalRustResetRequired(bool required)
@@ -7074,6 +7279,10 @@ void AppController::refreshTrayAccountLabel()
 {
     if (!m_tray.enabled())
         return;
+    if (m_appLock && m_appLock->locked()) {
+        m_tray.setAccountLabel(QString());
+        return;
+    }
     const QString displayName = m_accounts && !m_lastSessionUserId.isEmpty()
         ? m_accounts->account(m_lastSessionUserId)
               .value(QStringLiteral("displayName")).toString()
@@ -7139,9 +7348,12 @@ void AppController::onLoggedOut()
     m_imageCrop.clearSession();
     Q_EMIT currentRoomIdChanged();
     if (m_accountSwitching) {
+        if (m_appLock && !m_pendingRemovalUserId.isEmpty())
+            m_appLock->accountRemovalFinished(m_pendingRemovalUserId, false);
         m_pendingRemovalUserId.clear();
         m_pendingRemovalIdentity = {};
         m_pendingRemovalResolved = false;
+        m_pendingRemovalAwaitBackendCleanup = false;
         return;
     }
     if (m_revokedDetach) {
@@ -7157,7 +7369,11 @@ void AppController::onLoggedOut()
         signOutAccountResidue(m_lastSessionUserId);
     }
     QString removalRefusedUserId;
-    if (!m_pendingRemovalUserId.isEmpty()) {
+    if (m_pendingRemovalUserId.isEmpty()
+        || m_pendingRemovalAwaitBackendCleanup) {
+        // A Rust foreground removal reports its own file and credential
+        // outcome in localSessionCleanupFinished(); do not delete twice.
+    } else {
         const QString target = m_pendingRemovalUserId;
         const bool resolved = m_pendingRemovalResolved;
         const matrix::app_data::AccountIdentity identity =
@@ -7167,12 +7383,15 @@ void AppController::onLoggedOut()
         m_pendingRemovalResolved = false;
         if (m_lastSessionUserId.isEmpty() || m_lastSessionUserId == target) {
             bool refused = false;
-            if (resolved)
-                removeAccountLocalState(identity, &refused);
-            else
+            bool cleanupOk = false;
+            if (resolved) {
+                cleanupOk = removeAccountLocalState(identity, &refused)
+                    && !refused;
+            } else {
                 qCWarning(lcApp) << "account removal completed without a "
                                     "resolvable local layout — record and "
                                     "secrets only";
+            }
             if (refused) {
                 // Nothing was deleted: the record that names the store stays
                 // with it (§6), and a later removal finishes the job.
@@ -7182,13 +7401,25 @@ void AppController::onLoggedOut()
                                          target);
                     reopenLiveAccountActivity(target);
                 }
+                if (m_appLock)
+                    m_appLock->accountRemovalFinished(target, false);
             } else {
-                m_accounts->removeAccount(target);
+                const bool credentialsOk = m_accounts->removeAccount(target);
+                cleanupOk = cleanupOk && credentialsOk;
+                if (cleanupOk) {
+                    m_settings->clearPendingSignOut(target);
+                    m_settings->clearAppLockCleanupIdentity(target);
+                }
+                if (m_appLock)
+                    m_appLock->accountRemovalFinished(target, cleanupOk,
+                                                     !cleanupOk);
             }
         } else {
             qCWarning(lcApp)
                 << "pending account removal abandoned: the session that "
                    "ended is not the account that was being removed";
+            if (m_appLock)
+                m_appLock->accountRemovalFinished(target, false);
         }
     }
     m_accounts->clearActiveUser();
@@ -8091,19 +8322,91 @@ bool AppController::removeAccountLocalStateFiles(
     return rootsFailed == 0 && removed.failed == 0;
 }
 
+void AppController::recordPendingRemovalIdentity(
+    const matrix::app_data::AccountIdentity &identity)
+{
+    if (!m_settings || !identity.isValid())
+        return;
+    m_settings->recordPendingSignOut(identity);
+    if (m_appLock && (m_appLock->resetInProgress()
+                      || m_appLock->hasPendingCleanup(identity.userId))) {
+        m_settings->recordAppLockCleanupIdentity(identity);
+    }
+}
+
+bool AppController::retryPendingRemovalCleanup(const QString &userId)
+{
+    if (!m_settings || userId.isEmpty() || !m_accounts)
+        return false;
+    matrix::app_data::AccountIdentity identity;
+    bool resolved = false;
+    for (const auto &candidate : m_settings->appLockCleanupIdentities()) {
+        if (candidate.userId == userId) {
+            identity = candidate;
+            resolved = true;
+            break;
+        }
+    }
+    if (!resolved) {
+        for (const auto &candidate : m_settings->pendingSignOuts()) {
+            if (candidate.userId == userId) {
+                identity = candidate;
+                resolved = true;
+                break;
+            }
+        }
+    }
+    if (!resolved && m_removalRetryIdentity.isValid()
+        && m_removalRetryIdentity.userId == userId) {
+        identity = m_removalRetryIdentity;
+        resolved = true;
+    }
+    if (!resolved)
+        return false;
+
+    bool refused = false;
+    const bool filesOk = removeAccountLocalState(identity, &refused)
+        && !refused;
+    const bool credentialsOk = m_accounts->removeAccount(userId);
+    if (filesOk && credentialsOk) {
+        m_settings->clearPendingSignOut(userId);
+        m_settings->clearAppLockCleanupIdentity(userId);
+        if (m_removalRetryIdentity.userId == userId) {
+            m_removalRetryIdentity = {};
+            m_removalLeftovers.clear();
+            clearLocalSessionFailure();
+        }
+        return true;
+    }
+    m_removalRetryIdentity = identity;
+    m_removalLeftovers = accountRemovalLeftoversFor(identity);
+    setLocalSessionFailure(QStringLiteral("removal_incomplete"), userId,
+                           identity.homeserver);
+    Q_EMIT localSessionFailureChanged();
+    return false;
+}
+
 void AppController::removeAccount(const QString &userId)
 {
     const QString target = userId.trimmed();
     if (!target.isEmpty() && target == m_queuedSwitchTarget)
         clearQueuedAccountSwitch("removed-target");
-    if (target.isEmpty() || m_accountSwitching)
-        return;
-    if (m_auth->logoutPending()) {
-        qCInfo(lcApp) << "removal refused: a sign-out is in progress";
+    if (target.isEmpty() || m_accountSwitching) {
+        if (!target.isEmpty() && m_appLock)
+            m_appLock->accountRemovalFinished(target, false);
         return;
     }
-    if (!m_settings->hasSavedAccount(target))
+    if (m_auth->logoutPending()) {
+        qCInfo(lcApp) << "removal refused: a sign-out is in progress";
+        if (m_appLock)
+            m_appLock->accountRemovalFinished(target, false);
         return;
+    }
+    if (!m_settings->hasSavedAccount(target)) {
+        if (m_appLock)
+            m_appLock->accountRemovalFinished(target, false);
+        return;
+    }
     if (m_pagination)
         m_pagination->forgetAccount(target);
     if (m_stickers)
@@ -8128,6 +8431,8 @@ void AppController::removeAccount(const QString &userId)
             tr("This account can't be removed while the system keyring can't "
                "be read: its saved sign-in is there and would be left behind. "
                "Unlock the keyring, or start it, and try again."));
+        if (m_appLock)
+            m_appLock->accountRemovalFinished(target, false);
         return;
     }
 
@@ -8143,19 +8448,37 @@ void AppController::removeAccount(const QString &userId)
         m_pendingRemovalResolved = resolveRemovalIdentity(target, &identity);
         m_pendingRemovalIdentity = identity;
         m_pendingRemovalUserId = target;
-        if (!m_pendingRemovalResolved) {
+        m_pendingRemovalAwaitBackendCleanup =
+            qobject_cast<RustSdkMatrixClient *>(m_client.get()) != nullptr;
+        if (m_pendingRemovalResolved)
+            recordPendingRemovalIdentity(identity);
+        else
             qCWarning(lcApp) << "removal could not resolve an account layout"
                              << "slug=" << matrix::app_data::safeUserSlug(target);
-        }
         m_auth->logout();
+        if (!m_pendingRemovalResolved) {
+            // The Rust backend resolves and records the store it actually
+            // opened; keep that authoritative identity for the lock retry.
+            for (const auto &recorded : m_settings->pendingSignOuts()) {
+                if (recorded.userId == target) {
+                    if (m_appLock && (m_appLock->resetInProgress()
+                                      || m_appLock->hasPendingCleanup(target)))
+                        m_settings->recordAppLockCleanupIdentity(recorded);
+                    break;
+                }
+            }
+        }
         return;
     }
 
     matrix::app_data::AccountIdentity identity;
     bool filesRemoved = false;
+    bool cleanupOk = false;
     if (resolveRemovalIdentity(target, &identity)) {
+        recordPendingRemovalIdentity(identity);
         bool refused = false;
         filesRemoved = removeAccountLocalState(identity, &refused);
+        cleanupOk = filesRemoved && !refused;
         if (refused) {
             if (m_sessionPool) {
                 noteLiveAccountsStep(QStringLiteral("removal:refused"), target);
@@ -8164,13 +8487,22 @@ void AppController::removeAccount(const QString &userId)
             Q_EMIT errorReported(
                 tr("Removal did not finish: the account's data is still in "
                    "use. Nothing was deleted."));
+            if (m_appLock)
+                m_appLock->accountRemovalFinished(target, false);
             return;
         }
     } else {
         qCWarning(lcApp) << "removal could not resolve an account layout"
                          << "slug=" << matrix::app_data::safeUserSlug(target);
     }
-    m_accounts->removeAccount(target);
+    const bool credentialsOk = m_accounts->removeAccount(target);
+    cleanupOk = cleanupOk && credentialsOk;
+    if (cleanupOk) {
+        m_settings->clearPendingSignOut(target);
+        m_settings->clearAppLockCleanupIdentity(target);
+    }
+    if (m_appLock)
+        m_appLock->accountRemovalFinished(target, cleanupOk, !cleanupOk);
     if (isActive) {
         m_lastSessionUserId.clear();
         m_sessionAccountRoot.clear();
@@ -8180,7 +8512,7 @@ void AppController::removeAccount(const QString &userId)
     if (m_localSessionFailureUserId == target && !m_settings->hasSavedAccount(target)) {
         setLocalRustResetRequired(false);
         m_auth->clearLastError();
-        if (filesRemoved) {
+        if (cleanupOk) {
             m_removalRetryIdentity = {};
             m_removalLeftovers.clear();
             clearLocalSessionFailure();
@@ -8854,8 +9186,11 @@ void AppController::cancelParkedOpenFor(const QString &accountUserId)
 
 void AppController::removeLiveBackgroundAccount(const QString &userId)
 {
-    if (m_liveRemovals.contains(userId))
+    if (m_liveRemovals.contains(userId)) {
+        if (m_appLock)
+            m_appLock->accountRemovalFinished(userId, false);
         return;
+    }
     // As today's removal: a keyring that cannot answer would keep the
     // sign-in it holds after the record goes. Asked of the settings file
     // only; a live background account is never read from here.
@@ -8866,6 +9201,8 @@ void AppController::removeLiveBackgroundAccount(const QString &userId)
             tr("This account can't be removed while the system keyring can't "
                "be read: its saved sign-in is there and would be left behind. "
                "Unlock the keyring, or start it, and try again."));
+        if (m_appLock)
+            m_appLock->accountRemovalFinished(userId, false);
         return;
     }
     m_liveRemovals.insert(userId);
@@ -8878,10 +9215,11 @@ void AppController::removeLiveBackgroundAccount(const QString &userId)
     matrix::app_data::AccountIdentity identity;
     const bool resolved = resolveRemovalIdentity(userId, &identity);
     noteLiveAccountsStep(QStringLiteral("removal:2-identity"), userId);
-    if (!resolved) {
+    if (resolved)
+        recordPendingRemovalIdentity(identity);
+    else
         qCWarning(lcApp) << "removal could not resolve an account layout"
                          << "slug=" << matrix::app_data::safeUserSlug(userId);
-    }
     noteLiveAccountsStep(QStringLiteral("removal:3-retire"), userId);
     QPointer<AppController> self(this);
     m_sessionPool->retireForRemoval(
@@ -8919,27 +9257,40 @@ void AppController::finishLiveBackgroundRemoval(
         Q_EMIT errorReported(
             tr("Removal did not finish: the account's data is still in use. "
                "Nothing was deleted."));
+        if (m_appLock)
+            m_appLock->accountRemovalFinished(userId, false);
         return;
     }
     noteLiveAccountsStep(QStringLiteral("removal:4-released"), userId);
     // (5) Its local state, only if the store registry agrees the store is
     // free (removeAccountLocalStateFiles() asks claimForDeletion() before it
     // deletes anything); a refusal deletes nothing and keeps the record.
+    bool cleanupOk = false;
     if (resolved) {
         bool refused = false;
-        removeAccountLocalStateFiles(identity, &refused);
+        cleanupOk = removeAccountLocalStateFiles(identity, &refused)
+            && !refused;
         if (refused) {
             noteLiveAccountsStep(QStringLiteral("removal:5-refused"), userId);
             reopenLiveAccountActivity(userId);
             Q_EMIT errorReported(
                 tr("Removal did not finish: the account's data is still in "
                    "use. Nothing was deleted."));
+            if (m_appLock)
+                m_appLock->accountRemovalFinished(userId, false);
             return;
         }
         noteLiveAccountsStep(QStringLiteral("removal:5-delete"), userId);
     }
     noteLiveAccountsStep(QStringLiteral("removal:6-record"), userId);
-    m_accounts->removeAccount(userId);
+    const bool credentialsOk = m_accounts->removeAccount(userId);
+    cleanupOk = cleanupOk && credentialsOk;
+    if (cleanupOk) {
+        m_settings->clearPendingSignOut(userId);
+        m_settings->clearAppLockCleanupIdentity(userId);
+    }
+    if (m_appLock)
+        m_appLock->accountRemovalFinished(userId, cleanupOk, !cleanupOk);
     if (signOut == SignOut::Failed || signOut == SignOut::TimedOut) {
         Q_EMIT errorReported(
             tr("The account was removed from this device, but signing it out "

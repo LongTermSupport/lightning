@@ -718,6 +718,8 @@ set(APP_SOURCES
     # implementation exists in the tree (the media seam — tests use a fake).
     src/calls/CallMediaBackend.h
     src/calls/SdpStore.h
+    src/app/AppLockController.h
+    src/app/AppLockController.cpp
     src/app/SettingsManager.h
     src/app/SettingsManager.cpp
 
@@ -1216,6 +1218,8 @@ set(APP_QML_FILES
     qml/AppScrollBar.qml
     qml/LoginScreen.qml
     qml/SettingsScreen.qml
+    qml/AppLockSettings.qml
+    qml/LockScreen.qml
     qml/SmoothWheelArea.qml
     qml/MiddleClickScroller.qml
     qml/MessageDragSelection.qml
@@ -2292,6 +2296,26 @@ if(BUILD_TESTING)
     target_compile_definitions(settings-session-test PRIVATE
         REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME settings-session COMMAND settings-session-test)
+
+    qt_add_executable(app-lock-test
+        tests/AppLockControllerTest.cpp
+        src/app/AppLockController.h
+        src/app/AppLockController.cpp
+        src/app/SettingsManager.h
+        src/app/SettingsManager.cpp
+        src/media/MediaVisibilityStore.h
+        src/media/MediaVisibilityStore.cpp
+        src/storage/SecretStore.h
+        src/storage/AppDataPaths.cpp
+        src/storage/PortableMode.cpp
+    )
+    target_include_directories(app-lock-test PRIVATE src)
+    target_link_libraries(app-lock-test PRIVATE Qt6::Core Qt6::Gui Qt6::Test OpenSSL::Crypto)
+    target_compile_definitions(app-lock-test PRIVATE
+        LIGHTNING_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME app-lock COMMAND app-lock-test)
+    set_tests_properties(app-lock PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # Two installs on one Secret Service (the Flatpak and a .deb) keep their
     # own tokens; sessions saved before install scoping are copied, never taken
@@ -5151,6 +5175,8 @@ if(BUILD_TESTING)
             message-search-ignored:MessageSearchIgnoredTest
             message-spoiler-selection-qml:MessageSpoilerSelectionQmlTest
             privacy-settings-qml:PrivacySettingsQmlTest
+            lock-screen-qml:LockScreenQmlTest
+            main-lock-qml:MainLockQmlTest
             quick-switcher-keyboard-qml:QuickSwitcherKeyboardQmlTest
             room-info-keyboard-qml:RoomInfoKeyboardQmlTest
             room-list-classic-qml:RoomListClassicQmlTest

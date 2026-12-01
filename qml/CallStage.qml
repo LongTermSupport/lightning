@@ -79,6 +79,11 @@ Rectangle {
         root.syncFullScreenWindow();
     }
 
+    Connections {
+        target: app.appLock
+        function onLockedChanged() { root.syncFullScreenWindow() }
+    }
+
     readonly property bool voiceOnly:
         root.shareCount === 0 && root.camerasOn === 0
 
@@ -185,7 +190,9 @@ Rectangle {
     function syncFullScreenWindow() {
         if (!fullScreenWindow)
             return;
-        if (root.fullScreenActive) {
+        const locked = typeof app !== "undefined" && app.appLock
+            && app.appLock.locked;
+        if (root.fullScreenActive && !locked) {
             root.placeOnThisApplicationsScreen();
             fullScreenWindow.showFullScreen();
             fullScreenSurface.forceActiveFocus();

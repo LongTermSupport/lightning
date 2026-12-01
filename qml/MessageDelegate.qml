@@ -891,6 +891,7 @@ Item {
         helper.text = value
         helper.selectAll()
         helper.copy()
+        if (typeof app !== "undefined" && typeof app.noteClipboardCopy === "function") app.noteClipboardCopy()
         helper.destroy()
     }
     function copyInlineCode(code) {
@@ -2318,6 +2319,17 @@ Item {
                             selectionColor: AppTheme.textSelection
                             selectedTextColor: AppTheme.text
                             Accessible.name: model.body || ""
+                            Keys.onPressed: (event) => {
+                                if (!event.matches(StandardKey.Copy))
+                                    return
+                                if (bodyLabel.selectedText.length > 0) {
+                                    bodyLabel.copy()
+                                    if (typeof app !== "undefined"
+                                            && typeof app.noteClipboardCopy === "function")
+                                        app.noteClipboardCopy()
+                                }
+                                event.accepted = true
+                            }
 
                             ParagraphDirection {
                                 id: bodyDirection
@@ -2458,6 +2470,17 @@ Item {
                                             onLinkHovered: function(link) {}
                                             onLinkActivated: function(link) {
                                                 root.openMessageLink(link)
+                                            }
+                                            Keys.onPressed: (event) => {
+                                                if (!event.matches(StandardKey.Copy))
+                                                    return
+                                                if (segmentText.selectedText.length > 0) {
+                                                    segmentText.copy()
+                                                    if (typeof app !== "undefined"
+                                                            && typeof app.noteClipboardCopy === "function")
+                                                        app.noteClipboardCopy()
+                                                }
+                                                event.accepted = true
                                             }
                                             ParagraphDirection {
                                                 document: segmentText.textDocument
@@ -4160,31 +4183,31 @@ Item {
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.reply
-                enabled: moreMenu.opened
+                enabled: moreMenu.opened && !app.appLock.locked
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(replyMenuItem)
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.replyInThread
-                enabled: moreMenu.opened
+                enabled: moreMenu.opened && !app.appLock.locked
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(replyInThreadMenuItem)
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.edit
-                enabled: moreMenu.opened
+                enabled: moreMenu.opened && !app.appLock.locked
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(editMenuItem)
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.save
-                enabled: moreMenu.opened
+                enabled: moreMenu.opened && !app.appLock.locked
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(saveMenuItem)
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.copyText
-                enabled: moreMenu.opened
+                enabled: moreMenu.opened && !app.appLock.locked
                 context: Qt.ApplicationShortcut
                 onActivated: copySelectionMenuItem.visible
                              ? moreMenu.runItem(copySelectionMenuItem)
@@ -4192,37 +4215,37 @@ Item {
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.copyMessages
-                enabled: moreMenu.opened
+                enabled: moreMenu.opened && !app.appLock.locked
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(copyMessagesMenuItem)
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.copyImage
-                enabled: moreMenu.opened
+                enabled: moreMenu.opened && !app.appLock.locked
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(copyImageMenuItem)
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.copyUserId
-                enabled: moreMenu.opened
+                enabled: moreMenu.opened && !app.appLock.locked
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(copyUserIdMenuItem)
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.viewDetails
-                enabled: moreMenu.opened
+                enabled: moreMenu.opened && !app.appLock.locked
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(viewDetailsMenuItem)
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.viewSource
-                enabled: moreMenu.opened
+                enabled: moreMenu.opened && !app.appLock.locked
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(viewSourceMenuItem)
             }
             Shortcut {
                 sequence: moreMenu.menuKeys.forward
-                enabled: moreMenu.opened
+                enabled: moreMenu.opened && !app.appLock.locked
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(forwardMenuItem)
             }

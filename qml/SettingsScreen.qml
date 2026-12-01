@@ -584,6 +584,17 @@ Item {
           breadcrumb: qsTr("Notifications · Account notification rules"),
           anchor: "troubleshooterRunButton" },
 
+        { title: qsTr("App lock"),
+          keywords: QT_TR_NOOP("app lock passcode pin unlock idle timeout "
+                         + "screen privacy"),
+          section: "privacy",
+          breadcrumb: qsTr("Privacy & security · App lock"),
+          anchor: "appLockState" },
+        { title: qsTr("Lock now"),
+          keywords: QT_TR_NOOP("app lock passcode lock screen now"),
+          section: "privacy",
+          breadcrumb: qsTr("Privacy & security · App lock"),
+          anchor: "appLockState" },
         { title: qsTr("Only exchange messages with verified devices"),
           keywords: QT_TR_NOOP("invisible crypto msc4153 cross-signed verified "
                          + "device trust insecure exclude encryption"),
@@ -1699,6 +1710,7 @@ Item {
         settingsClipboardHelper.text = value
         settingsClipboardHelper.selectAll()
         settingsClipboardHelper.copy()
+        if (typeof app !== "undefined" && typeof app.noteClipboardCopy === "function") app.noteClipboardCopy()
         settingsClipboardHelper.text = ""
     }
     TextEdit {
@@ -1715,8 +1727,8 @@ Item {
         // is dead. `root.visible` is required: the screen is kept alive when
         // hidden, and a second enabled Escape in the window would make Qt fire
         // neither.
-        enabled: root.visible && !root.identityEditing
-                 && root.renamingSessionDeviceId === ""
+        enabled: (!app.appLock.locked) && (root.visible && !root.identityEditing
+                 && root.renamingSessionDeviceId === "")
         onActivated: root.dismissLayer()
     }
     function dismissLayer() {
@@ -1893,7 +1905,7 @@ Item {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("app.openSettings")]
         }
-        enabled: root.visible
+        enabled: (!app.appLock.locked) && (root.visible)
         onActivated: settingsSearchField.forceActiveFocus()
     }
 
@@ -6355,6 +6367,11 @@ Item {
                             }
                         }
 
+                        AppLockSettings {
+                            objectName: "appLockSettingsSection"
+                            Layout.fillWidth: true
+                        }
+
                         // The local message index stores decrypted message text
                         // (the sanctioned exception in CLAUDE.md §6), so the
                         // user must be able to see it and clear it.
@@ -8681,6 +8698,21 @@ Item {
                                             enabled: !!(app.bio && app.bio.supported
                                                      && !app.bio.busy)
                                             wrapMode: TextArea.Wrap
+                                            Keys.onPressed: (event) => {
+                                                if (!event.matches(StandardKey.Copy)
+                                                        && !event.matches(StandardKey.Cut))
+                                                    return
+                                                if (ownBioField.selectedText.length > 0) {
+                                                    if (event.matches(StandardKey.Cut))
+                                                        ownBioField.cut()
+                                                    else
+                                                        ownBioField.copy()
+                                                    if (typeof app !== "undefined"
+                                                            && typeof app.noteClipboardCopy === "function")
+                                                        app.noteClipboardCopy()
+                                                    event.accepted = true
+                                                }
+                                            }
                                             placeholderText: qsTr("Say something about yourself")
                                             placeholderTextColor: AppTheme.placeholderInk
                                             color: AppTheme.stormText
@@ -9805,6 +9837,7 @@ Item {
                                             text: qsTr("Your new recovery key. Write it down now: Lightning does not keep it, and it will not be shown again once you leave this card.")
                                         }
                                         TextEdit {
+                                            id: backupRecoveryKeyText
                                             objectName: "backupRecoveryKeyText"
                                             Layout.fillWidth: true
                                             readOnly: true
@@ -9814,6 +9847,17 @@ Item {
                                             font.family: AppTheme.monoFont
                                             font.pixelSize: AppTheme.settingsOptionSize
                                             text: app.backup.recoveryKey
+                                            Keys.onPressed: (event) => {
+                                                if (!event.matches(StandardKey.Copy))
+                                                    return
+                                                if (backupRecoveryKeyText.selectedText.length > 0) {
+                                                    backupRecoveryKeyText.copy()
+                                                    if (typeof app !== "undefined"
+                                                            && typeof app.noteClipboardCopy === "function")
+                                                        app.noteClipboardCopy()
+                                                }
+                                                event.accepted = true
+                                            }
                                         }
                                         RowLayout {
                                             Item { Layout.fillWidth: true }

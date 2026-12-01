@@ -1114,6 +1114,17 @@ Rectangle {
                                ? AppTheme.textMuted : AppTheme.text
                         font.pixelSize: AppTheme.textBody
                         wrapMode: Text.Wrap
+                        Keys.onPressed: (event) => {
+                            if (!event.matches(StandardKey.Copy))
+                                return
+                            if (rootBody.selectedText.length > 0) {
+                                rootBody.copy()
+                                if (typeof app !== "undefined"
+                                        && typeof app.noteClipboardCopy === "function")
+                                    app.noteClipboardCopy()
+                            }
+                            event.accepted = true
+                        }
                         // The masked rendering, so a hidden spoiler is not read aloud.
                         Accessible.name: panel.rootIsPlaceholder ? panel.rootBodyText
                             : (rootLineSource.text, rootLineSource
@@ -2790,12 +2801,20 @@ Rectangle {
                                 AppMenuItem {
                                     text: qsTr("Cut")
                                     enabled: panel.activeThreadEditor().selectedText.length > 0
-                                    onTriggered: panel.activeThreadEditor().cut()
+                                    onTriggered: {
+                                        panel.activeThreadEditor().cut()
+                                        if (typeof app !== "undefined" && typeof app.noteClipboardCopy === "function")
+                                            app.noteClipboardCopy()
+                                    }
                                 }
                                 AppMenuItem {
                                     text: qsTr("Copy")
                                     enabled: panel.activeThreadEditor().selectedText.length > 0
-                                    onTriggered: panel.activeThreadEditor().copy()
+                                    onTriggered: {
+                                        panel.activeThreadEditor().copy()
+                                        if (typeof app !== "undefined" && typeof app.noteClipboardCopy === "function")
+                                            app.noteClipboardCopy()
+                                    }
                                 }
                                 AppMenuItem {
                                     objectName: "threadComposerPasteItem"
@@ -2840,6 +2859,19 @@ Rectangle {
                             Keys.onPressed: (event) => {
                                 if (panel.vimKey(event, threadComposerInput))
                                     return
+                                if (event.matches(StandardKey.Copy)
+                                        || event.matches(StandardKey.Cut)) {
+                                    if (threadComposerInput.selectedText.length > 0) {
+                                        if (event.matches(StandardKey.Cut))
+                                            threadComposerInput.cut()
+                                        else
+                                            threadComposerInput.copy()
+                                        if (typeof app !== "undefined" && typeof app.noteClipboardCopy === "function")
+                                            app.noteClipboardCopy()
+                                        event.accepted = true
+                                    }
+                                    return
+                                }
                                 if (threadComposerInput.preeditText !== "")
                                     return
                                 if (panel.undoThreadEmojiAutoConvert(

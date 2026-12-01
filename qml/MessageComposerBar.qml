@@ -1448,7 +1448,8 @@ Item {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("composer.emojiPicker")]
         }
-        enabled: app.currentScreen === 1 && app.currentRoomId !== ""
+        enabled: !app.appLock.locked && app.currentScreen === 1
+                 && app.currentRoomId !== ""
         onActivated: root.openEmojiPicker(false)
     }
     Shortcut {
@@ -1456,7 +1457,8 @@ Item {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("composer.gifPicker")]
         }
-        enabled: app.currentScreen === 1 && app.currentRoomId !== ""
+        enabled: !app.appLock.locked && app.currentScreen === 1
+                 && app.currentRoomId !== ""
                  && !app.timeline.searchActive
                  && (app.gif.available || app.stickers.available)
         onActivated: {
@@ -1470,7 +1472,8 @@ Item {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("composer.attach")]
         }
-        enabled: app.currentScreen === 1 && app.currentRoomId !== ""
+        enabled: !app.appLock.locked && app.currentScreen === 1
+                 && app.currentRoomId !== ""
         onActivated: root.openAttachFiles()
     }
 
@@ -2617,6 +2620,19 @@ Item {
                             Keys.onPressed: (event) => {
                                 if (root._vimKey(event, richInput))
                                     return
+                                if (event.matches(StandardKey.Copy)
+                                        || event.matches(StandardKey.Cut)) {
+                                    if (richInput.selectedText.length > 0) {
+                                        if (event.matches(StandardKey.Cut))
+                                            richInput.cut()
+                                        else
+                                            richInput.copy()
+                                        if (typeof app !== "undefined" && typeof app.noteClipboardCopy === "function")
+                                            app.noteClipboardCopy()
+                                        event.accepted = true
+                                    }
+                                    return
+                                }
                                 if (event.key === Qt.Key_F10
                                         && (event.modifiers & Qt.ShiftModifier)) {
                                     event.accepted = true
@@ -2923,12 +2939,20 @@ Item {
                             AppMenuItem {
                                 text: qsTr("Cut")
                                 enabled: root.activeEditor().selectedText.length > 0
-                                onTriggered: root.activeEditor().cut()
+                                onTriggered: {
+                                    root.activeEditor().cut()
+                                    if (typeof app !== "undefined" && typeof app.noteClipboardCopy === "function")
+                                        app.noteClipboardCopy()
+                                }
                             }
                             AppMenuItem {
                                 text: qsTr("Copy")
                                 enabled: root.activeEditor().selectedText.length > 0
-                                onTriggered: root.activeEditor().copy()
+                                onTriggered: {
+                                    root.activeEditor().copy()
+                                    if (typeof app !== "undefined" && typeof app.noteClipboardCopy === "function")
+                                        app.noteClipboardCopy()
+                                }
                             }
                             AppMenuItem {
                                 objectName: "composerPasteItem"
@@ -2948,6 +2972,19 @@ Item {
                         Keys.onPressed: (event) => {
                             if (root._vimKey(event, input))
                                 return
+                            if (event.matches(StandardKey.Copy)
+                                    || event.matches(StandardKey.Cut)) {
+                                if (input.selectedText.length > 0) {
+                                    if (event.matches(StandardKey.Cut))
+                                        input.cut()
+                                    else
+                                        input.copy()
+                                    if (typeof app !== "undefined" && typeof app.noteClipboardCopy === "function")
+                                        app.noteClipboardCopy()
+                                    event.accepted = true
+                                }
+                                return
+                            }
                             if (event.key === Qt.Key_F10
                                     && (event.modifiers & Qt.ShiftModifier)) {
                                 event.accepted = true
