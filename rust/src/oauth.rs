@@ -1778,6 +1778,50 @@ mod token_persistence_tests {
     }
 
     #[test]
+    fn a_fresh_restore_reads_the_persisted_rotated_refresh_token() {
+        let (homeserver, _) = serve();
+        let first = store_dir("restart-rotation-first");
+        let second = store_dir("restart-rotation-second");
+        runtime().block_on(async {
+            let events = Arc::new(Mutex::new(VecDeque::new()));
+            let (client, _) = crate::restore_client_with_session_then(
+                &homeserver,
+                &first,
+                MatrixSession { meta: meta(), tokens: tokens() },
+                &events,
+                None,
+                |client| async move {
+                    client.refresh_access_token().await.expect("refresh");
+                },
+            )
+            .await
+            .expect("first restore");
+            let persisted = client.session_tokens().expect("rotated session");
+            assert_ne!(persisted.refresh_token.as_deref(), Some("refresh-0"),
+                       "the fixture did not rotate the refresh token");
+            drop(client);
+
+            // A restart reads the pair the custody layer persisted, never the
+            // consumed one the first client started with.
+            let (restored, _) = crate::restore_client_with_session_then(
+                &homeserver,
+                &second,
+                MatrixSession { meta: meta(), tokens: persisted.clone() },
+                &events,
+                None,
+                |_| async {},
+            )
+            .await
+            .expect("fresh restore");
+            let read = restored.session_tokens().expect("restored session");
+            assert_eq!(read.refresh_token, persisted.refresh_token);
+            assert_eq!(read.access_token, persisted.access_token);
+        });
+        let _ = std::fs::remove_dir_all(&first);
+        let _ = std::fs::remove_dir_all(&second);
+    }
+
+    #[test]
     fn the_adoption_check_names_the_device_or_says_it_cannot_tell() {
         let (homeserver, _) = serve();
         runtime().block_on(async {
