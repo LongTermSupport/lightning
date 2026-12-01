@@ -1412,7 +1412,10 @@ mod cross_signing_server_tests {
         let (owner, victim) = two_sessions(&server).await;
         owner.encryption().bootstrap_cross_signing(None).await.expect("owner identity");
         assert!(victim.encryption().reset_cross_signing().await.is_err());
-        assert!(keys_complete(&victim).await);
+        assert!(
+            !keys_complete(&victim).await,
+            "a refused reset must not write new keys before the server accepts them"
+        );
 
         let mut job = CrossSigningJob::new(
             CrossSigningKind::Setup,
@@ -1513,7 +1516,10 @@ mod cross_signing_server_tests {
         let mut job = job_with(CrossSigningKind::Reset);
         let first = drive_cross_signing(&victim, &mut job, None, &no_approval()).await;
         assert!(matches!(first, Drive::Challenge { .. }));
-        assert!(keys_complete(&victim).await, "the parked reset holds its new keys");
+        assert!(
+            !keys_complete(&victim).await,
+            "a parked reset must not write new keys before authentication"
+        );
 
         let slot = std::sync::Mutex::new(Some(UiaPending {
             uia_id: 1,

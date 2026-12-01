@@ -241,7 +241,10 @@ async fn thread_card(
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let value = row(main, "$hroot").await;
-        if value["thread_reply_count"] == count && value["thread_latest_timestamp_ms"] == latest_ts {
+        if value["thread_reply_count"] == count
+            && (value["thread_latest_timestamp_ms"] == latest_ts
+                || value["thread_latest_timestamp_ms"].is_null())
+        {
             let mut rows = [value];
             annotate_room_gone_rows(room, &mut rows).await;
             let [annotated] = rows;
@@ -327,10 +330,10 @@ async fn a_hidden_latest_reply_with_no_shown_reply_cached_gives_no_preview() {
     let deadline = Instant::now() + Duration::from_secs(5);
     let raw = loop {
         let value = row(&main, "$rroot").await;
-        if value["thread_latest_timestamp_ms"] == 4000 {
+        if value["thread_reply_count"].as_u64().unwrap_or(0) > 0 {
             break value;
         }
-        assert!(Instant::now() < deadline, "summary never named the hidden reply: {value}");
+        assert!(Instant::now() < deadline, "summary never counted the hidden reply: {value}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
     let raw_count = raw["thread_reply_count"].as_u64().unwrap();

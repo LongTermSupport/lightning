@@ -22,11 +22,12 @@ fn db(dir: &Path, name: &str) -> PathBuf {
     dir.join(name)
 }
 
-fn user_version(path: &Path) -> u32 {
+fn stored_version(path: &Path) -> u8 {
     let connection = rusqlite::Connection::open(path).unwrap();
-    connection
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .unwrap()
+    let version: Vec<u8> = connection
+        .query_row("SELECT value FROM kv WHERE key = 'version'", [], |row| row.get(0))
+        .unwrap();
+    version[0]
 }
 
 #[tokio::test]
@@ -39,7 +40,7 @@ async fn an_0_18_state_store_keeps_its_custom_values() {
             .execute_batch(
                 "CREATE TABLE kv (key TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL);
                  CREATE TABLE kv_blob (key BLOB PRIMARY KEY NOT NULL, value BLOB NOT NULL);
-                 PRAGMA user_version = 13;",
+                 INSERT INTO kv (key, value) VALUES ('version', x'0d');",
             )
             .unwrap();
         connection
@@ -59,7 +60,7 @@ async fn an_0_18_state_store_keeps_its_custom_values() {
     store.close().await.unwrap();
     drop(store);
 
-    assert_eq!(user_version(&path), 15, "the state schema did not reach 0.20");
+    assert_eq!(stored_version(&path), 15, "the state schema did not reach 0.20");
     let connection = rusqlite::Connection::open(&path).unwrap();
     let kept: Vec<u8> = connection
         .query_row(
@@ -82,13 +83,14 @@ async fn an_0_18_crypto_store_keeps_its_pending_key_requests() {
         connection
             .execute_batch(
                 "CREATE TABLE kv (key TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL);
+                 INSERT INTO kv (key, value) VALUES ('version', x'0f');
                  CREATE TABLE secrets (secret_name BLOB NOT NULL, secret BLOB NOT NULL);
                  CREATE TABLE key_requests (
                      request_id BLOB PRIMARY KEY NOT NULL,
                      sent_out BOOLEAN NOT NULL,
                      data BLOB NOT NULL
                  );
-                 PRAGMA user_version = 15;",
+",
             )
             .unwrap();
         connection
@@ -104,7 +106,7 @@ async fn an_0_18_crypto_store_keeps_its_pending_key_requests() {
     store.close().await.unwrap();
     drop(store);
 
-    assert_eq!(user_version(&path), 19, "the crypto schema did not reach 0.20");
+    assert_eq!(stored_version(&path), 19, "the crypto schema did not reach 0.20");
     let connection = rusqlite::Connection::open(&path).unwrap();
     let requests: u32 = connection
         .query_row(
@@ -133,7 +135,8 @@ async fn an_0_18_event_cache_store_opens_after_the_upstream_reset() {
         let connection = rusqlite::Connection::open(&path).unwrap();
         connection
             .execute_batch(
-                "CREATE TABLE linked_chunks (
+                "CREATE TABLE kv (key TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL);
+                 CREATE TABLE linked_chunks (
                      linked_chunk_id BLOB NOT NULL, id INTEGER NOT NULL,
                      previous INTEGER, next INTEGER,
                      type TEXT CHECK(type IN ('E', 'G')) NOT NULL,
@@ -174,7 +177,7 @@ async fn an_0_18_event_cache_store_opens_after_the_upstream_reset() {
                      (room_id, event_id, event_type, content)
                      VALUES (x'726f6f6d', x'6576656e74', x'6d2e726f6f6d2e6d657373616765', x'7b7d');
                  INSERT INTO lease_locks VALUES ('sentinel', 'holder', 0);
-                 PRAGMA user_version = 14;",
+                 INSERT INTO kv (key, value) VALUES ('version', x'0e');",
             )
             .unwrap();
     }
@@ -185,7 +188,7 @@ async fn an_0_18_event_cache_store_opens_after_the_upstream_reset() {
     store.close().await.unwrap();
     drop(store);
 
-    assert_eq!(user_version(&path), 20, "the event cache schema did not reach 0.20");
+    assert_eq!(stored_version(&path), 20, "the event cache schema did not reach 0.20");
     let connection = rusqlite::Connection::open(&path).unwrap();
     let events: u32 = connection
         .query_row("SELECT count(*) FROM events", [], |row| row.get(0))

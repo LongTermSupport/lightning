@@ -742,8 +742,10 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_message_queued_behind_a_wedged_one_is_still_sent() {
-        assert!(delivered_without_user_action(Failure::Wedged, true).await);
+    async fn a_message_queued_behind_a_wedged_one_waits_for_the_user() {
+        // 0.20 keeps the room's queue blocked by the wedged request, preserving
+        // order; only Retry/Cancel releases the messages behind it.
+        assert!(!delivered_without_user_action(Failure::Wedged, true).await);
     }
 
     #[tokio::test(flavor = "multi_thread")]

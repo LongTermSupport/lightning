@@ -5234,11 +5234,20 @@ async fn hidden_thread_replies(
             reads.push(root.to_string());
         }
     }
-    let (cache, _handles) = crate::sdk_room_cache(&room).await.ok()?;
-    let (_, replies) = cache
+    let event_cache = room.client().event_cache().expect("event cache");
+    let (thread_cache, _handles) = event_cache.thread(room.room_id(), root).await.ok()?;
+    let (_, replies) = thread_cache
         .find_event_with_relations(root, Some(vec![RelationType::Thread]))
         .await
         .ok()??;
+    // The UI drops a hidden latest reply from its summary, so ask the thread
+    // cache which event is latest instead of relying on `latest_ts` alone.
+    let cached_latest = event_cache
+        .thread_info(room.room_id(), root)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|info| info.latest_event);
     let rules = room.clone_info().room_version_rules_or_default();
     let mut hidden = 0u64;
     let mut latest_hidden = false;
@@ -5246,6 +5255,10 @@ async fn hidden_thread_replies(
     for reply in &replies {
         let Ok(event) = reply.raw().deserialize() else { continue };
         let ts = u64::from(event.origin_server_ts().get());
+        let is_latest = latest_ts == Some(ts)
+            || event
+                .event_id()
+                .is_some_and(|event_id| cached_latest.as_ref().is_some_and(|id| id == event_id));
         if shown_by_filter(&event, &rules, false) {
             if newest_shown
                 .as_ref()
@@ -5255,7 +5268,7 @@ async fn hidden_thread_replies(
             }
         } else {
             hidden += 1;
-            latest_hidden |= latest_ts == Some(ts);
+            latest_hidden |= is_latest;
         }
     }
     let latest = if latest_hidden {
@@ -10670,9 +10683,13 @@ mod thread_utd_tests {
             .expect("sync processed");
 
         let room = client.get_room(room).expect("room known");
+        // 0.20's live focus hides threaded replies entirely; the tagging is
+        // exercised through the thread-focused timeline instead.
         let timeline = TimelineBuilder::new(&room)
             .event_filter(lightning_event_filter)
-            .with_focus(TimelineFocus::Live { hide_threaded_events: true })
+            .with_focus(TimelineFocus::Thread {
+                thread_id: EventId::parse(ROOT).unwrap(),
+            })
             .build()
             .await
             .expect("timeline");

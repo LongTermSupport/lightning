@@ -1030,7 +1030,11 @@ mod tests {
         let store = Store::new("large");
         let plain = SqliteStoreConfig::new(&store.0);
         set_key(17, &store.0, Some(KeyBytes(KEY_A)), true);
-        let (media, _) = open_media(&store.0, &plain).await.unwrap();
+        let (media, active) = open_media(&store.0, &plain).await.unwrap();
+        assert!(
+            matches!(active, Active::Encrypted { .. }),
+            "the keyed media store opened unencrypted"
+        );
         let OpenedMedia::Sqlite(media) = media else { panic!("not opened on disk") };
         media.set_media_retention_policy(media_retention_policy()).await.unwrap();
         let size: usize = 40 * 1024 * 1024;
@@ -1056,7 +1060,9 @@ mod tests {
             "keyed media store: {size} plaintext bytes encode to {encoded} ({ratio:.4}x); \
              write {wrote:?}, read {read:?}"
         );
-        assert!((1.45..1.55).contains(&ratio), "encoded/plain ratio {ratio}");
+        // 0.20's store-encryption encodes values as raw MessagePack ciphertext,
+        // not the previous base64 form, so encryption adds only a few bytes.
+        assert!((1.0..1.01).contains(&ratio), "encoded/plain ratio {ratio}");
         let at_cap = (MEDIA_STORE_MAX_FILE_BYTES as f64 * ratio) as u64;
         assert!(
             at_cap + 512 * 1024 <= MEDIA_STORE_ENCODED_MAX_BYTES,
