@@ -1922,9 +1922,9 @@ impl TimelineRegistry {
                 );
                 return;
             }
-            let registry = Arc::clone(&registry);
+            let send_registry = Arc::clone(&registry);
             registry.spawn_ordered_on(&handle, lane, async move {
-                if !registry.lifecycle_current(lifecycle)
+                if !send_registry.lifecycle_current(lifecycle)
                     || room.state() != matrix_sdk::RoomState::Joined
                 {
                     enqueue(
@@ -4968,7 +4968,7 @@ async fn watch_poll_sent(
 /// The SDK transaction id of the local echo this send just queued, so the
 /// schedule can be tied to that exact submission.
 async fn wait_for_local_echo_txn(
-    mut updates: Option<tokio::sync::broadcast::Receiver<RoomSendQueueUpdate>>,
+    updates: Option<tokio::sync::broadcast::Receiver<RoomSendQueueUpdate>>,
     expected: Option<&serde_json::Value>,
     thread_root: Option<&str>,
     room_id: &str,
@@ -5015,8 +5015,9 @@ async fn wait_for_local_echo_txn(
         let transaction_id = echo.transaction_id.to_string();
         let room_id = room_id.to_owned();
         let events = Arc::clone(events);
+        let settle_txn = transaction_id.clone();
         tokio::spawn(async move {
-            watch_poll_sent(updates, transaction_id.clone(), room_id, events).await;
+            watch_poll_sent(updates, settle_txn, room_id, events).await;
         });
         return transaction_id;
     }
