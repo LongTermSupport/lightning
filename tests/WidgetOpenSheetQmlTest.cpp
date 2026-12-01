@@ -5,6 +5,7 @@
 #include <QtTest/QtTest>
 
 #include <QElapsedTimer>
+#include <QMouseEvent>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QNetworkAccessManager>
@@ -285,8 +286,18 @@ public:
 
     void repeatPress(const QPoint &point, int count) const
     {
-        for (int i = 0; i < count; ++i)
-            QTest::mouseClick(quick, Qt::LeftButton, {}, point);
+        // Deliver to the window directly so repeated input is not separated by
+        // an event-loop turn that would run a layout pass.
+        for (int i = 0; i < count; ++i) {
+            QMouseEvent press(QEvent::MouseButtonPress, QPointF(point),
+                              quick->mapToGlobal(point), Qt::LeftButton,
+                              Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(quick, &press);
+            QMouseEvent release(QEvent::MouseButtonRelease, QPointF(point),
+                                quick->mapToGlobal(point), Qt::LeftButton,
+                                Qt::NoButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(quick, &release);
+        }
     }
 
     QString ticket() const
@@ -648,8 +659,7 @@ private Q_SLOTS:
         // The re-review is the primary action now. A rapid repeat must not
         // hand the same pointer to the confirm control that replaces it.
         const QPoint primary = h.centre(review);
-        QVERIFY(h.press(review));
-        h.repeatPress(primary, 2);
+        h.repeatPress(primary, 3);
         settle();
         QCOMPARE(h.opens, 0);
         QTRY_VERIFY(open->isVisible());
