@@ -432,8 +432,13 @@ void BackgroundSessionHost::handleQueued(const QString &raw)
         if (!eventId.isEmpty()) {
             forgetPendingDecryption(eventId);
             m_forwardedUtds.remove(eventId);
-            if (m_deps.inbox)
+            if (m_deps.inbox) {
+                if (event.value(QStringLiteral("reason")).toString() == QLatin1String("gated"))
+                    m_deps.inbox->dropRoomPlaceholder(
+                        m_identity.userId, event.value(QStringLiteral("room_id")).toString(),
+                        eventId);
                 m_deps.inbox->pendingDecryptionRetired(m_identity.userId, eventId);
+            }
         }
         return;
     }

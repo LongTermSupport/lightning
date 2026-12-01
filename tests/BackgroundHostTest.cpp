@@ -153,6 +153,7 @@ private Q_SLOTS:
     void aDismissedPlaceholderSurvivesProducerWindowEviction();
     void aRoomReadDismissalSurvivesInFlightProducerEviction();
     void producerExpiryRetiresSuppressionButInFlightRemains();
+    void aGatedDecryptionDropsOnlyItsInboxPlaceholder();
     void aRedactedInFlightEditSurvivesInvalidationChurn();
 
 private:
@@ -1541,6 +1542,53 @@ void BackgroundHostTest::producerExpiryRetiresSuppressionButInFlightRemains()
     QVERIFY(ids.contains(QStringLiteral("$b")));
     QVERIFY(ids.contains(QStringLiteral("$c")));
     QVERIFY(!ids.contains(QStringLiteral("$a")));
+}
+
+void BackgroundHostTest::aGatedDecryptionDropsOnlyItsInboxPlaceholder()
+{
+    m_settings->setActiveAccountUserId(kBob);
+    m_activity->setActiveUserId(kBob);
+    auto host = makeHost(kAlice, QStringLiteral("Alice"));
+    m_activity->setLiveState(kAlice, AccountActivityModel::Running);
+    const QString room = QStringLiteral("!gated-utd:example.org");
+    const QString originalId = QStringLiteral("$original");
+    const QString gatedId = QStringLiteral("$gated");
+    const QString pendingId = QStringLiteral("$pending");
+
+    m_fake->pushEvent(handleOf(*host),
+                      timelineEvent(room, originalId, QStringLiteral("@carol:example.org")));
+    m_fake->pushEvent(handleOf(*host), undecryptableEvent(room, gatedId));
+    m_fake->pushEvent(handleOf(*host), undecryptableEvent(room, pendingId));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 3);
+
+    const auto expire = [&](const QString &eventId, const QString &reason) {
+        m_fake->pushEvent(handleOf(*host),
+                          QJsonObject{{QStringLiteral("type"), QStringLiteral("event_utd_expired")},
+                                      {QStringLiteral("room_id"), room},
+                                      {QStringLiteral("event_id"), eventId},
+                                      {QStringLiteral("reason"), reason}});
+        host->drainOnce();
+    };
+    expire(gatedId, QStringLiteral("gated"));
+    QCOMPARE(m_inbox->count(), 2);
+    expire(pendingId, QStringLiteral("evicted"));
+    QCOMPARE(m_inbox->count(), 2);
+    expire(originalId, QStringLiteral("gated"));
+    QCOMPARE(m_inbox->count(), 2);
+
+    QStringList ids;
+    for (int row = 0; row < m_inbox->count(); ++row) {
+        const QVariantMap entry = m_inbox->entryAt(row);
+        const QString id = entry.value(QStringLiteral("eventId")).toString();
+        ids.append(id);
+        if (id == originalId)
+            QCOMPARE(entry.value(QStringLiteral("preview")).toString(),
+                     QStringLiteral("fixture body"));
+    }
+    QVERIFY(ids.contains(originalId));
+    QVERIFY(ids.contains(pendingId));
+    QVERIFY(!ids.contains(gatedId));
 }
 
 void BackgroundHostTest::aRedactedInFlightEditSurvivesInvalidationChurn()
