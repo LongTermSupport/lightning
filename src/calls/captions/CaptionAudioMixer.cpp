@@ -110,12 +110,12 @@ void CaptionAudioMixer::pushLocked(const QString &trackKey,
     // Sum the coverage and frame storage each frame would have after the merge
     // without allocating sample storage for frames that the cap will discard.
     QMap<qint64, int> totals;
-    QMap<qint64, int> slots;
+    QMap<qint64, int> frameSlots;
     for (const auto &track : std::as_const(m_tracks)) {
         for (auto fit = track.frames.cbegin(); fit != track.frames.cend();
              ++fit) {
             totals[fit.key()] += int(fit.value().coverage.count());
-            slots[fit.key()] += 1;
+            frameSlots[fit.key()] += 1;
         }
     }
     int consumed = 0;
@@ -141,7 +141,7 @@ void CaptionAudioMixer::pushLocked(const QString &trackKey,
         }
         totals[f] += merged - existingSame;
         if (!existing)
-            slots[f] += 1;
+            frameSlots[f] += 1;
         consumed += take;
     }
 
@@ -149,7 +149,7 @@ void CaptionAudioMixer::pushLocked(const QString &trackKey,
     for (const int value : std::as_const(totals))
         coverageTotal += value;
     qint64 slotTotal = 0;
-    for (const int value : std::as_const(slots))
+    for (const int value : std::as_const(frameSlots))
         slotTotal += value;
 
     qint64 cutoff = kNoCutoff;
@@ -162,8 +162,8 @@ void CaptionAudioMixer::pushLocked(const QString &trackKey,
         }
     }
     if (slotTotal > kMaxPendingFrames) {
-        for (auto sit = slots.cbegin();
-             sit != slots.cend() && slotTotal > kMaxPendingFrames; ++sit) {
+        for (auto sit = frameSlots.cbegin();
+             sit != frameSlots.cend() && slotTotal > kMaxPendingFrames; ++sit) {
             slotTotal -= sit.value();
             cutoff = std::max(cutoff, sit.key() + 1);
         }
