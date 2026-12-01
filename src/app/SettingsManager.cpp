@@ -5366,11 +5366,14 @@ QString SettingsManager::clockTimeFormat() const
     default:
         break;
     }
+    std::optional<bool> desktopClock;
+#ifdef HAVE_QT_DBUS
+    if (m_desktopClock)
+        desktopClock = m_desktopClock->twentyFourHour();
+#endif
     return i18n::followSystemClockFormat(
         QLocale(), i18n::timeCategoryLocale(),
-        QLocale::system().timeFormat(QLocale::ShortFormat),
-        m_desktopClock ? m_desktopClock->twentyFourHour()
-                       : std::optional<bool>{});
+        QLocale::system().timeFormat(QLocale::ShortFormat), desktopClock);
 }
 
 bool SettingsManager::enterInsertsNewline() const
