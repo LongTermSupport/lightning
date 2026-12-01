@@ -18632,6 +18632,17 @@ mod room_outcome_adapter_tests {
                 assert!(terminal_of_type(&bridge, "space_child_suggested_result").is_empty());
                 answer
             },
+            {
+                let bridge = bridge_with_sessionless_client();
+                let _guards = fill_completion_ledger(&bridge);
+                let answer = rooms::remove_room_from_space(
+                    &bridge, space.clone(), room.clone(), 204,
+                );
+                assert!(bridge.room_action_tasks.lock().expect("pool").is_empty(),
+                        "a refused start still spawned a room action");
+                assert!(terminal_of_type(&bridge, "space_child_removed_result").is_empty());
+                answer
+            },
         ] {
             assert_eq!(result, Err("the operation queue is busy".to_owned()));
         }
@@ -18685,6 +18696,24 @@ mod room_outcome_adapter_tests {
         assert_eq!(events[0]["room_id"].as_str(), Some(room.as_str()));
         assert_eq!(events[0]["suggested"].as_bool(), Some(true));
         assert_eq!(events[0]["ok"].as_bool(), Some(false));
+
+        let bridge = bridge_with_sessionless_client();
+        assert!(rooms::remove_room_from_space(
+            &bridge, space.clone(), room.clone(), 214,
+        )
+        .is_ok());
+        bridge.shutdown_managed_tasks();
+        let events = terminal_of_type(&bridge, "space_child_removed_result");
+        assert_eq!(events.len(), 1, "one typed terminal");
+        assert_eq!(events[0]["op_id"].as_u64(), Some(214));
+        assert_eq!(events[0]["space_id"].as_str(), Some(space.as_str()));
+        assert_eq!(events[0]["room_id"].as_str(), Some(room.as_str()));
+        assert_eq!(events[0]["ok"].as_bool(), Some(false));
+        assert!(bridge.events.lock().expect("events").iter().all(|raw| {
+            serde_json::from_str::<serde_json::Value>(raw)
+                .map(|event| event["type"] != "space_child_removed_result")
+                .unwrap_or(true)
+        }));
     }
 }
 #[cfg(test)]
@@ -20234,6 +20263,48 @@ mod event_lookup_outcome_tests {
 
             assert!(drain(handle, true).iter().all(|value| value["type"] != "op_outcome"));
             assert!(drain(handle, false).is_empty());
+        }
+        drop(server);
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn space_child_removal_writes_once_and_answers_on_the_terminal_lane() {
+        let (handle, dir) = bridge("ffi-space-remove-ok");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let space = room_id!("!space-remove:localhost");
+        let child = room_id!("!child-remove:localhost");
+        let server = attach_mock_joined(bridge, space);
+        bridge.runtime.block_on(async {
+            server
+                .mock_room_send_state()
+                .for_type(StateEventType::SpaceChild)
+                .ok(event_id!("$removed:localhost"))
+                .expect(1)
+                .mount()
+                .await;
+        });
+        let space_c = CString::new(space.as_str()).unwrap();
+        let child_c = CString::new(child.as_str()).unwrap();
+        unsafe {
+            let err = take(super::mx_rust_remove_room_from_space(
+                handle, space_c.as_ptr(), child_c.as_ptr(), 9151));
+            assert!(err.is_empty(), "space child removal refused: {err}");
+            let (command, found) = wait_any(handle, "space child removal", |value| {
+                value["type"] == "space_child_removed_result"
+                    && value["op_id"] == 9151
+            });
+            assert!(command, "the typed result did not use the reserved terminal lane");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert_eq!(found["space_id"].as_str(), Some(space.as_str()));
+            assert_eq!(found["room_id"].as_str(), Some(child.as_str()));
+            assert_eq!(found["ok"], true);
+            assert!(drain(handle, true)
+                .iter()
+                .all(|value| value["type"] != "op_outcome"));
+            assert!(drain(handle, false).is_empty());
+            wait_settled(bridge, 9151, lifecycle);
         }
         drop(server);
         unsafe { finish(handle, dir) };

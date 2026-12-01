@@ -1518,15 +1518,15 @@ pub(crate) fn remove_room_from_space(
     op_id: u64,
 ) -> Result<(), String> {
     let client = require_client(bridge)?;
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let ok = remove_space_child(&client, &space_id, &room_id).await.is_ok();
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        enqueue(&events, json!({
+        enqueue_terminal_routed(&terminal, None, None, json!({
             "type": "space_child_removed_result",
             "op_id": op_id,
             "lifecycle": lifecycle,
@@ -1534,8 +1534,8 @@ pub(crate) fn remove_room_from_space(
             "room_id": room_id,
             "ok": ok,
         }));
-    });
-    Ok(())
+    };
+    spawn_room_terminal(bridge, "remove_room_from_space", op_id, action)
 }
 
 pub(crate) fn add_room_to_space(

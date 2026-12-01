@@ -5980,7 +5980,8 @@ bool RustSdkMatrixClient::operationTerminalAccepted(const QString &type,
                    || type == QLatin1String("room_upgrade_result")
                    || type == QLatin1String("space_child_result")
                    || type == QLatin1String("space_child_order_result")
-                   || type == QLatin1String("space_child_suggested_result"))) {
+                   || type == QLatin1String("space_child_suggested_result")
+                   || type == QLatin1String("space_child_removed_result"))) {
         // These families are produced by both owned (ledger-admitted) and
         // legacy wrappers; only an operation this bridge admitted is
         // normalized here.
@@ -6102,6 +6103,10 @@ void RustSdkMatrixClient::dispatchGenericOperationTerminal(
             Q_EMIT spaceChildSuggestedFinished(opId, settled.context.roomId,
                                                settled.context.detail,
                                                settled.context.value != 0, ok);
+        } else if (settled.context.kind
+                   == QLatin1String("space_child_removed")) {
+            Q_EMIT spaceChildRemoveFinished(opId, settled.context.roomId,
+                                            settled.context.detail, ok);
         } else {
             qCInfo(lcRust) << "operation outcome has no family signal"
                            << "family=" << matrix::operations::familyLabel(settled.family);
@@ -11009,11 +11014,22 @@ quint64 RustSdkMatrixClient::removeRoomFromSpace(const QString &spaceId,
     if (!m_rustHandle || spaceId.isEmpty() || roomId.isEmpty())
         return 0;
     const quint64 opId = nextOpId();
+    if (m_operations.begin(opId, m_lifecycle.activeGeneration(),
+                           matrix::operations::Family::Rooms,
+                           { QStringLiteral("space_child_removed"), spaceId,
+                             roomId })
+        != matrix::operations::Admission::Accepted)
+        return 0;
     const QByteArray space = spaceId.toUtf8();
     const QByteArray room = roomId.toUtf8();
     const QString result = takeRustString(mx_rust_remove_room_from_space(
         m_rustHandle, space.constData(), room.constData(), opId));
-    return result.isEmpty() ? opId : 0;
+    if (!result.isEmpty()) {
+        m_operations.refuse(opId);
+        return 0;
+    }
+    m_operations.accept(opId);
+    return opId;
 }
 
 quint64 RustSdkMatrixClient::sendAttachment(const QString &roomId,
