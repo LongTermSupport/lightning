@@ -177,12 +177,14 @@ PortableBackupImportAdapter::PortableBackupImportAdapter(QObject *parent)
 PortableBackupImportAdapter::~PortableBackupImportAdapter() = default;
 
 void PortableBackupImportAdapter::setBackend(CanStart canStart, Start start,
-                                             Active active, Recover recover)
+                                             Active active, Recover recover,
+                                             Generation generation)
 {
     m_canStart = std::move(canStart);
     m_start = std::move(start);
     m_active = std::move(active);
     m_recover = std::move(recover);
+    m_handleGeneration = std::move(generation);
 }
 
 bool PortableBackupImportAdapter::canImport() const
@@ -222,6 +224,7 @@ bool PortableBackupImportAdapter::startCrypto(quint64 controllerOp,
     m_controllerOp = controllerOp;
     m_authenticateOnly = authenticateOnly;
     m_opGeneration = m_generation;
+    m_opHandleGeneration = m_handleGeneration ? m_handleGeneration() : 0;
     m_stagingOp = internal;
     if (!m_start || !m_start(internal, path, passphrase, authenticateOnly)) {
         m_op = 0;
@@ -259,6 +262,7 @@ quint64 PortableBackupImportAdapter::startStandaloneImport(
     m_controllerOp = 0;
     m_authenticateOnly = false;
     m_opGeneration = m_generation;
+    m_opHandleGeneration = m_handleGeneration ? m_handleGeneration() : 0;
     if (!m_start(internal, path, passphrase, false)) {
         m_op = 0;
         return 0;
@@ -269,14 +273,36 @@ quint64 PortableBackupImportAdapter::startStandaloneImport(
 
 void PortableBackupImportAdapter::retire()
 {
-    if (m_op != 0 && m_stagingOp == m_op && m_staging)
-        m_retiredStaging.emplace_back(m_op, std::move(m_staging));
+    const quint64 retiredOp = m_op;
+    if (retiredOp != 0 && m_stagingOp == retiredOp && m_staging) {
+        RetiredStaging retired;
+        retired.opId = retiredOp;
+        retired.handleGeneration = m_opHandleGeneration;
+        retired.staging = std::move(m_staging);
+        m_retiredStaging.push_back(std::move(retired));
+    }
+    const quint64 emitOp = m_controllerOp != 0 ? m_controllerOp : retiredOp;
     m_op = 0;
     m_controllerOp = 0;
     m_stagingOp = 0;
     m_opGeneration = 0;
+    m_opHandleGeneration = 0;
     m_reconcile.stop();
     ++m_generation;
+    if (retiredOp != 0)
+        Q_EMIT failed(emitOp, QStringLiteral("retired"));
+}
+
+void PortableBackupImportAdapter::releaseRetired(quint64 handleGeneration)
+{
+    if (handleGeneration == 0)
+        return;
+    for (auto it = m_retiredStaging.begin(); it != m_retiredStaging.end();) {
+        if (it->handleGeneration == handleGeneration)
+            it = m_retiredStaging.erase(it);
+        else
+            ++it;
+    }
 }
 
 void PortableBackupImportAdapter::cleanupStaging(quint64 opId)
@@ -286,7 +312,7 @@ void PortableBackupImportAdapter::cleanupStaging(quint64 opId)
         m_stagingOp = 0;
     }
     for (auto it = m_retiredStaging.begin(); it != m_retiredStaging.end();) {
-        if (it->first == opId)
+        if (it->opId == opId)
             it = m_retiredStaging.erase(it);
         else
             ++it;
@@ -321,7 +347,7 @@ void PortableBackupImportAdapter::settleTerminal(
         // A retired operation's terminal proves its reader has stopped, but it
         // must not touch the current operation.
         for (auto it = m_retiredStaging.begin(); it != m_retiredStaging.end();) {
-            if (it->first == opId)
+            if (it->opId == opId)
                 it = m_retiredStaging.erase(it);
             else
                 ++it;
@@ -427,7 +453,7 @@ void PortableBackupImportAdapter::reconcile()
     for (auto it = m_retiredStaging.begin(); it != m_retiredStaging.end();) {
         if (!m_recover)
             break;
-        const PortableBackupImportTerminal terminal = m_recover(it->first);
+        const PortableBackupImportTerminal terminal = m_recover(it->opId);
         if (terminal.valid)
             it = m_retiredStaging.erase(it);
         else
@@ -474,6 +500,11 @@ void PortableBackupController::setSettings(SettingsManager *settings)
 void PortableBackupController::setSettingsApplier(SettingsApplier applier)
 {
     m_settingsApplier = std::move(applier);
+}
+
+void PortableBackupController::setKeyPreflight(KeyPreflight preflight)
+{
+    m_keyPreflight = std::move(preflight);
 }
 
 void PortableBackupController::setAccountId(const QString &accountId)
@@ -549,7 +580,10 @@ bool PortableBackupController::preview(const QUrl &fileUrl)
         setError(category);
         return false;
     }
-    if (!preflightKeyExport(m_keyBytes, &category)) {
+    const bool keysAdmissible = m_keyPreflight
+        ? m_keyPreflight(m_keyBytes, &category)
+        : preflightKeyExport(m_keyBytes, &category);
+    if (!keysAdmissible) {
         setError(category);
         return false;
     }

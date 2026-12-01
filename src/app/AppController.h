@@ -1450,6 +1450,7 @@ private:
     std::unique_ptr<RoomKeyExportController> m_roomKeyExport;
     std::unique_ptr<PortableBackupController> m_portableBackup;
     std::unique_ptr<PortableBackupImportAdapter> m_portableKeyImporter;
+    quint64 m_standaloneImportOp = 0;
     std::unique_ptr<RoomExportController> m_roomExport;
     std::unique_ptr<OfflinePackController> m_offlinePacks;
     std::unique_ptr<ModerationController> m_moderation;

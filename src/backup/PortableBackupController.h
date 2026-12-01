@@ -80,12 +80,13 @@ public:
                                      bool authenticateOnly)>;
     using Active = std::function<bool()>;
     using Recover = std::function<PortableBackupImportTerminal(quint64 opId)>;
+    using Generation = std::function<quint64()>;
 
     explicit PortableBackupImportAdapter(QObject *parent = nullptr);
     ~PortableBackupImportAdapter() override;
 
     void setBackend(CanStart canStart, Start start, Active active = {},
-                    Recover recover = {});
+                    Recover recover = {}, Generation generation = {});
 
     bool canImport() const override;
     bool startImport(quint64 opId, const QByteArray &encryptedKeys,
@@ -99,6 +100,9 @@ public:
     // keep any portable snapshot alive until this adapter is destroyed, since
     // the old handle's reader may still be inside the blocking decrypt.
     void retire();
+    // Called after the retired SDK handle's worker has joined the import and
+    // closed the handle; no GUI terminal is required for this cleanup.
+    void releaseRetired(quint64 handleGeneration);
     bool idle() const { return m_op == 0; }
     quint64 currentOp() const { return m_op; }
     quint64 generation() const { return m_generation; }
@@ -128,16 +132,24 @@ private:
     Start m_start;
     Active m_active;
     Recover m_recover;
+    Generation m_handleGeneration;
     quint64 m_nextOp = 0;
     quint64 m_op = 0;
     quint64 m_controllerOp = 0;
     bool m_authenticateOnly = false;
     quint64 m_stagingOp = 0;
+    quint64 m_opHandleGeneration = 0;
     quint64 m_generation = 1;
     quint64 m_opGeneration = 0;
+    struct RetiredStaging
+    {
+        quint64 opId = 0;
+        quint64 handleGeneration = 0;
+        std::unique_ptr<QTemporaryDir> staging;
+    };
     QTimer m_reconcile;
     std::unique_ptr<QTemporaryDir> m_staging;
-    std::vector<std::pair<quint64, std::unique_ptr<QTemporaryDir>>> m_retiredStaging;
+    std::vector<RetiredStaging> m_retiredStaging;
 };
 
 class PortableBackupController : public QObject
@@ -165,6 +177,7 @@ class PortableBackupController : public QObject
 
 public:
     using SettingsApplier = std::function<QStringList(const QVariantMap &)>;
+    using KeyPreflight = std::function<bool(const QByteArray &, QString *category)>;
 
     explicit PortableBackupController(QObject *parent = nullptr);
 
@@ -173,6 +186,7 @@ public:
     // Tests and presentation adapters can replace the settings write; the
     // default writes the validated portable document through SettingsManager.
     void setSettingsApplier(SettingsApplier applier);
+    void setKeyPreflight(KeyPreflight preflight);
     void setAccountId(const QString &accountId);
     QString accountId() const { return m_accountId; }
     void setImportTimeoutMs(int ms);
@@ -238,6 +252,7 @@ private:
     PortableBackupKeyImporter *m_importer = nullptr;
     SettingsManager *m_settings = nullptr;
     SettingsApplier m_settingsApplier;
+    KeyPreflight m_keyPreflight;
 
     QString m_accountId;
     quint64 m_generation = 1;

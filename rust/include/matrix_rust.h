@@ -513,6 +513,10 @@ char *mx_rust_import_room_keys(void *client,
                                const char *file_path,
                                const char *passphrase);
 
+/* PJ-BAK-25 structural/work-factor preflight for an immutable key-export
+ * byte slice. Returns "" when admissible, otherwise the rejection category. */
+char *mx_rust_validate_room_key_export(const unsigned char *data, size_t len);
+
 /* Same import slot, with a caller-provided operation id included in every
  * room_key_import_* event and in the durable terminal record. When
  * authenticate_only is nonzero the SDK decrypts and authenticates the same

@@ -865,7 +865,8 @@ void RustSdkMatrixClient::retireRustHandleAsync(void *handle,
                                                 const RetiringSignIn &signIn,
                                                 QPointer<RustSdkMatrixClient> sink,
                                                 quint64 storeOwnershipSerial,
-                                                lightning::accounts::StoreOwnershipRegistry *storeRegistry)
+                                                lightning::accounts::StoreOwnershipRegistry *storeRegistry,
+                                                quint64 handleGeneration)
 {
     if (!handle)
         return;
@@ -875,7 +876,8 @@ void RustSdkMatrixClient::retireRustHandleAsync(void *handle,
         ++retiredSignIns().retiring[signIn.userId];
     }
     rustRetirementPool().start([handle, typingRoom, signIn, sink, tracked,
-                                storeOwnershipSerial, storeRegistry] {
+                                storeOwnershipSerial, storeRegistry,
+                                handleGeneration] {
         QElapsedTimer teardown;
         teardown.start();
         if (!typingRoom.isEmpty()) {
@@ -953,6 +955,13 @@ void RustSdkMatrixClient::retireRustHandleAsync(void *handle,
         if (storeRegistry && storeOwnershipSerial != 0)
             storeRegistry->noteClosed(storeOwnershipSerial,
                                       released.startsWith(QLatin1String("store_closed=true")));
+        if (handleGeneration != 0 && QCoreApplication::instance()) {
+            QMetaObject::invokeMethod(QCoreApplication::instance(),
+                                      [sink, handleGeneration] {
+                if (sink)
+                    Q_EMIT sink->rustHandleRetired(handleGeneration);
+            }, Qt::QueuedConnection);
+        }
         if (tracked) {
             QMutexLocker lock(&retiredSignIns().mutex);
             auto &retiring = retiredSignIns().retiring;
@@ -1228,6 +1237,7 @@ void RustSdkMatrixClient::releaseRustHandle()
     Q_EMIT sendsAbandoned();
 
     void *retiring = m_rustHandle;
+    const quint64 retiringGeneration = m_handleGeneration;
     const QString typingRoom = m_typingRoom;
     m_typingRoom.clear();
     RetiringSignIn signIn;
@@ -1259,7 +1269,7 @@ void RustSdkMatrixClient::releaseRustHandle()
 
     retireRustHandleAsync(retiring, typingRoom, signIn,
                           QPointer<RustSdkMatrixClient>(this), storeSerial,
-                          storeRegistry);
+                          storeRegistry, retiringGeneration);
 }
 
 void RustSdkMatrixClient::login(const QString &homeserver,
@@ -8509,6 +8519,19 @@ QVariantMap RustSdkMatrixClient::roomKeyImportTerminal(quint64 opId) const
     if (!doc.isObject())
         return {};
     return doc.object().toVariantMap();
+}
+
+bool RustSdkMatrixClient::validateRoomKeyExport(const QByteArray &bytes,
+                                                QString *category) const
+{
+    const QString result = takeRustString(mx_rust_validate_room_key_export(
+        reinterpret_cast<const unsigned char *>(bytes.constData()),
+        size_t(bytes.size())));
+    if (result.isEmpty())
+        return true;
+    if (category)
+        *category = result;
+    return false;
 }
 
 bool RustSdkMatrixClient::roomKeyImportActive() const

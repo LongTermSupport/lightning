@@ -58,7 +58,8 @@ public:
                                       QPointer<RustSdkMatrixClient> sink,
                                       quint64 storeOwnershipSerial = 0,
                                       lightning::accounts::StoreOwnershipRegistry *storeRegistry
-                                      = nullptr);
+                                      = nullptr,
+                                      quint64 handleGeneration = 0);
 
     void persistRetiredSessionTokens();
 
@@ -94,6 +95,7 @@ public:
 
     QString rustStorePath() const;
     bool    rustStorePathIsOverride() const;
+    quint64 handleGeneration() const { return m_handleGeneration; }
     QString currentDeviceId() const override;
 
     // Testing hook for persistent smoke mismatch recovery. Destroys the Rust
@@ -159,6 +161,8 @@ public:
     bool roomKeyImportActive() const;
     // Last durable terminal record for opId, as JSON, or empty.
     QVariantMap roomKeyImportTerminal(quint64 opId) const;
+    // PJ-BAK-25 structural/work-factor preflight; the SDK still authenticates.
+    bool validateRoomKeyExport(const QByteArray &bytes, QString *category) const;
 
     void login(const QString &homeserver,
                const QString &user,
@@ -912,6 +916,9 @@ Q_SIGNALS:
     void roomKeyAuthDone(quint64 opId);
     void roomKeyAuthFailed(quint64 opId, const QString &category,
                            const QString &message);
+    // The worker that joined the old import task and closed the handle has
+    // finished. Any retired staging for this generation is now safe to remove.
+    void rustHandleRetired(quint64 handleGeneration);
 
     void roomKeysApplied(const QString &roomId, int sessionCount);
 

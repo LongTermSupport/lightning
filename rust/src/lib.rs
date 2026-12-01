@@ -5146,6 +5146,23 @@ pub unsafe extern "C" fn mx_rust_request_missing_secrets(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn mx_rust_validate_room_key_export(
+    data: *const c_uchar,
+    len: usize,
+) -> *mut c_char {
+    ffi_string(|| {
+        if len == 0 || data.is_null() {
+            return Ok("invalid_file".to_owned());
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(data, len) };
+        match keyimport::validate_export(bytes) {
+            Ok(_) => Ok(String::new()),
+            Err(error) => Ok(error.category().to_owned()),
+        }
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn mx_rust_import_room_keys_op(
     ptr: *mut c_void,
     file_path: *const c_char,

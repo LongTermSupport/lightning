@@ -600,7 +600,15 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                      record.value(QStringLiteral("room_ids")).toList())
                     terminal.roomIds.append(id.toString());
                 return terminal;
+            },
+            [rust] { return rust->handleGeneration(); });
+        m_portableBackup->setKeyPreflight(
+            [rust](const QByteArray &bytes, QString *category) {
+                return rust->validateRoomKeyExport(bytes, category);
             });
+        connect(rust, &RustSdkMatrixClient::rustHandleRetired,
+                m_portableKeyImporter.get(),
+                &PortableBackupImportAdapter::releaseRetired);
         connect(rust, &RustSdkMatrixClient::roomKeyImportStarted,
                 m_portableKeyImporter.get(),
                 &PortableBackupImportAdapter::backendStarted);
@@ -3278,8 +3286,10 @@ true, ringSeconds, acceptOffered,
                 matchesServer ? matrix::crypto::KeyAgreement::Matches
                               : matrix::crypto::KeyAgreement::Mismatch);
         });
-        connect(rust, &RustSdkMatrixClient::roomKeyImportStarted,
-                this, [this](quint64) {
+        connect(m_portableKeyImporter.get(), &PortableBackupKeyImporter::started,
+                this, [this](quint64 opId) {
+            if (opId != m_standaloneImportOp)
+                return;
             m_roomKeyImportState = QStringLiteral("importing");
             m_roomKeyImportImported = 0;
             m_roomKeyImportTotal = 0;
@@ -3289,15 +3299,20 @@ true, ringSeconds, acceptOffered,
             m_roomKeyImportAffectedRoomIds.clear();
             Q_EMIT roomKeyImportStateChanged();
         });
-        connect(rust, &RustSdkMatrixClient::roomKeyImportProgress,
-                this, [this](quint64, int imported, int total) {
+        connect(m_portableKeyImporter.get(), &PortableBackupKeyImporter::progress,
+                this, [this](quint64 opId, int imported, int total) {
+            if (opId != m_standaloneImportOp)
+                return;
             m_roomKeyImportImported = imported;
             m_roomKeyImportTotal = total;
             Q_EMIT roomKeyImportStateChanged();
         });
-        connect(rust, &RustSdkMatrixClient::roomKeyImportDone,
-                this, [this, rust](quint64, int imported, int total, int affected,
-                                   const QStringList &roomIds) {
+        connect(m_portableKeyImporter.get(), &PortableBackupKeyImporter::finished,
+                this, [this](quint64 opId, int imported, int total, int affected,
+                             const QStringList &roomIds) {
+            if (opId != m_standaloneImportOp)
+                return;
+            m_standaloneImportOp = 0;
             m_roomKeyImportImported = imported;
             m_roomKeyImportTotal = total;
             m_roomKeyImportAffected = affected;
@@ -3307,7 +3322,36 @@ true, ringSeconds, acceptOffered,
             m_roomKeyImportState = QStringLiteral("done");
             Q_EMIT roomKeyImportStateChanged();
             Q_EMIT roomKeyImportCompleted(imported, total, affected);
-            Q_UNUSED(rust);
+        });
+        connect(m_portableKeyImporter.get(), &PortableBackupKeyImporter::failed,
+                this, [this](quint64 opId, const QString &category) {
+            if (opId != m_standaloneImportOp)
+                return;
+            m_standaloneImportOp = 0;
+            m_roomKeyImportRunning = false;
+            m_roomKeyImportState = QStringLiteral("failed");
+            if (category == QLatin1String("bad_passphrase")) {
+                m_roomKeyImportMessage = tr(
+                    "The passphrase is incorrect or the key export is corrupted.");
+            } else if (category == QLatin1String("invalid_file")) {
+                m_roomKeyImportMessage = tr(
+                    "The selected file is not a supported encrypted Matrix "
+                    "room-key export.");
+            } else if (category == QLatin1String("read_failed")) {
+                m_roomKeyImportMessage = tr(
+                    "Lightning could not read the selected file.");
+            } else if (category == QLatin1String("already_running")) {
+                m_roomKeyImportMessage = tr(
+                    "A room-key import is already in progress.");
+            } else if (category == QLatin1String("not_signed_in")) {
+                m_roomKeyImportMessage = tr("Not signed in.");
+            } else if (category == QLatin1String("retired")) {
+                m_roomKeyImportMessage = tr(
+                    "The room-key import stopped because the account changed.");
+            } else {
+                m_roomKeyImportMessage = tr("Room-key import failed.");
+            }
+            Q_EMIT roomKeyImportStateChanged();
         });
         connect(rust, &RustSdkMatrixClient::roomKeysApplied,
                 this, [this](const QString &roomId, int sessionCount) {
@@ -6485,6 +6529,7 @@ void AppController::importRoomKeys(const QUrl &fileUrl, const QString &passphras
     const quint64 op = m_portableKeyImporter
         ? m_portableKeyImporter->startStandaloneImport(path, passphrase)
         : 0;
+    m_standaloneImportOp = op;
     if (op == 0) {
         m_roomKeyImportState = QStringLiteral("failed");
         m_roomKeyImportRunning = false;
