@@ -4026,10 +4026,10 @@ pub(crate) fn set_room_join_rule(
         "knock_restricted" => JoinRule::KnockRestricted(restricted()?),
         _ => return Err("unsupported join rule".to_owned()),
     };
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let result = room
             .send_state_event(RoomJoinRulesEventContent::new(join_rule))
             .await
@@ -4038,9 +4038,14 @@ pub(crate) fn set_room_join_rule(
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        emit_edit_result(&events, op_id, lifecycle, &room_id, "join_rule", result);
-    });
-    Ok(())
+        enqueue_terminal_routed(
+            &terminal,
+            None,
+            None,
+            edit_result_event(op_id, lifecycle, &room_id, "join_rule", result),
+        );
+    };
+    spawn_room_terminal(bridge, "set_room_join_rule", op_id, action)
 }
 
 /// Set or clear (empty `alias`) the room's canonical alias.
@@ -4126,10 +4131,10 @@ pub(crate) fn set_room_history_visibility(
         "world_readable" => HistoryVisibility::WorldReadable,
         _ => return Err("unsupported history visibility".to_owned()),
     };
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let result = room
             .privacy_settings()
             .update_room_history_visibility(value)
@@ -4138,11 +4143,14 @@ pub(crate) fn set_room_history_visibility(
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        emit_edit_result(
-            &events, op_id, lifecycle, &room_id, "history_visibility", result,
+        enqueue_terminal_routed(
+            &terminal,
+            None,
+            None,
+            edit_result_event(op_id, lifecycle, &room_id, "history_visibility", result),
         );
-    });
-    Ok(())
+    };
+    spawn_room_terminal(bridge, "set_room_history_visibility", op_id, action)
 }
 
 pub(crate) fn set_room_guest_access(
@@ -4161,10 +4169,10 @@ pub(crate) fn set_room_guest_access(
         "forbidden" => GuestAccess::Forbidden,
         _ => return Err("unsupported guest access".to_owned()),
     };
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let result = room
             .send_state_event(RoomGuestAccessEventContent::new(value))
             .await
@@ -4173,9 +4181,14 @@ pub(crate) fn set_room_guest_access(
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        emit_edit_result(&events, op_id, lifecycle, &room_id, "guest_access", result);
-    });
-    Ok(())
+        enqueue_terminal_routed(
+            &terminal,
+            None,
+            None,
+            edit_result_event(op_id, lifecycle, &room_id, "guest_access", result),
+        );
+    };
+    spawn_room_terminal(bridge, "set_room_guest_access", op_id, action)
 }
 
 pub(crate) fn request_room_directory_visibility(
@@ -4228,10 +4241,10 @@ pub(crate) fn set_room_directory_visibility(
     use matrix_sdk::ruma::api::client::room::Visibility;
     let client = require_client(bridge)?;
     let room = joined_room(&client, &room_id)?;
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let result = room
             .privacy_settings()
             .update_room_visibility(if published {
@@ -4244,11 +4257,14 @@ pub(crate) fn set_room_directory_visibility(
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        emit_edit_result(
-            &events, op_id, lifecycle, &room_id, "directory_visibility", result,
+        enqueue_terminal_routed(
+            &terminal,
+            None,
+            None,
+            edit_result_event(op_id, lifecycle, &room_id, "directory_visibility", result),
         );
-    });
-    Ok(())
+    };
+    spawn_room_terminal(bridge, "set_room_directory_visibility", op_id, action)
 }
 
 pub(crate) fn set_room_alt_aliases(
@@ -4378,41 +4394,36 @@ pub(crate) fn upgrade_room(
         .trim()
         .parse()
         .map_err(|_| "invalid room version".to_owned())?;
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let request = upgrade_room::v3::Request::new(room.room_id().to_owned(), version);
         let answer = client.send(request).await;
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        match answer {
-            Ok(response) => enqueue(
-                &events,
-                json!({
-                    "type": "room_upgrade_result",
-                    "op_id": op_id,
-                    "lifecycle": lifecycle,
-                    "room_id": room_id,
-                    "ok": true,
-                    "replacement_room_id": response.replacement_room.to_string(),
-                }),
-            ),
-            Err(err) => enqueue(
-                &events,
-                json!({
-                    "type": "room_upgrade_result",
-                    "op_id": op_id,
-                    "lifecycle": lifecycle,
-                    "room_id": room_id,
-                    "ok": false,
-                    "category": classify_room_error(&err.to_string()),
-                }),
-            ),
-        }
-    });
-    Ok(())
+        let event = match answer {
+            Ok(response) => json!({
+                "type": "room_upgrade_result",
+                "op_id": op_id,
+                "lifecycle": lifecycle,
+                "room_id": room_id,
+                "ok": true,
+                "replacement_room_id": response.replacement_room.to_string(),
+            }),
+            Err(err) => json!({
+                "type": "room_upgrade_result",
+                "op_id": op_id,
+                "lifecycle": lifecycle,
+                "room_id": room_id,
+                "ok": false,
+                "category": classify_room_error(&err.to_string()),
+            }),
+        };
+        enqueue_terminal_routed(&terminal, None, None, event);
+    };
+    spawn_room_terminal(bridge, "upgrade_room", op_id, action)
 }
 
 pub(crate) fn request_edit_history(
@@ -5021,6 +5032,24 @@ pub(crate) fn update_scheduled(
     Ok(())
 }
 
+fn edit_result_event(
+    op_id: u64,
+    lifecycle: u64,
+    room_id: &str,
+    field: &str,
+    result: Result<(), String>,
+) -> serde_json::Value {
+    json!({
+        "type": "room_edit_result",
+        "op_id": op_id,
+        "lifecycle": lifecycle,
+        "room_id": room_id,
+        "field": field,
+        "ok": result.is_ok(),
+        "category": result.err().unwrap_or_default(),
+    })
+}
+
 fn emit_edit_result(
     events: &crate::EventQueueRef,
     op_id: u64,
@@ -5029,15 +5058,22 @@ fn emit_edit_result(
     field: &str,
     result: Result<(), String>,
 ) {
-    enqueue(events, json!({
-        "type": "room_edit_result",
-        "op_id": op_id,
-        "lifecycle": lifecycle,
-        "room_id": room_id,
-        "field": field,
-        "ok": result.is_ok(),
-        "category": result.err().unwrap_or_default(),
-    }));
+    enqueue(events, edit_result_event(op_id, lifecycle, room_id, field, result));
+}
+
+fn spawn_room_terminal<F>(
+    bridge: &RustClient,
+    label: &'static str,
+    op_id: u64,
+    action: F,
+) -> Result<(), String>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    if !bridge.spawn_correlated_action(label, opoutcome::Family::Rooms, op_id, action) {
+        return Err("the operation queue is busy".to_owned());
+    }
+    Ok(())
 }
 
 pub(crate) fn set_room_name(
