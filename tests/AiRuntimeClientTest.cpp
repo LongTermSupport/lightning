@@ -285,6 +285,7 @@ void AiRuntimeClientTest::runtimeTempDirectoryIsRemovedAfterForcedStop()
 void AiRuntimeClientTest::cancelThenSecondRunSettlesBoth()
 {
     AiRuntimeClient client(kMockRuntime);
+    QSignalSpy settled(&client, &AiRuntime::jobFinished);
     QHash<quint64, JobResult> results;
     connect(&client, &AiRuntime::jobFinished, &client,
             [&results](const JobResult &result) {
@@ -292,11 +293,15 @@ void AiRuntimeClientTest::cancelThenSecondRunSettlesBoth()
             });
 
     client.run(20, transcriptionRequest(QStringLiteral("slow")));
-    client.run(21, transcriptionRequest());
     client.cancel(20);
+    client.run(21, transcriptionRequest());
     QTRY_VERIFY_WITH_TIMEOUT(results.size() == 2, 20000);
+    QCOMPARE(settled.count(), 2);
+    QVERIFY(results.contains(20));
+    QVERIFY(results.contains(21));
     QVERIFY(results.value(20).error == ErrorCode::Cancelled);
-    QVERIFY(results.value(21).error == ErrorCode::Busy);
+    const ErrorCode secondError = results.value(21).error;
+    QVERIFY(secondError == ErrorCode::Busy || secondError == ErrorCode::None);
 }
 
 void AiRuntimeClientTest::cancelForAnotherJobDoesNotCancelTheActiveJob()

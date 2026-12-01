@@ -336,8 +336,8 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                             result.capability = capability;
                             result.error = ErrorCode::EngineFailed;
                         }
-                        writeFrame(output, resultHeader(result, job));
                         runActive.store(false);
+                        writeFrame(output, resultHeader(result, job));
                     });
                 continue;
             }
