@@ -1390,7 +1390,7 @@ Rectangle {
                     Item { Layout.fillHeight: true }
                     TapHandler {
                         objectName: "roomHeaderIdentityTap"
-                        enabled: pane.roomId !== ""
+                        enabled: pane.roomId !== "" && app.roomInfo.supported
                         onTapped: (eventPoint) => {
                             if (header.dmPeerId !== ""
                                     && roomHeaderTitle.contains(
