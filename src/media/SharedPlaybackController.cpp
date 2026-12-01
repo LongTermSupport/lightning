@@ -311,6 +311,11 @@ bool SharedPlaybackController::armFollow()
         || m_disconnected) {
         return false;
     }
+    if (!m_syncClock.seekable()) {
+        m_lastError = QStringLiteral("nonseekable");
+        Q_EMIT synchronizationChanged();
+        return false;
+    }
     if (m_followArmed)
         return true;
     m_followArmed = true;
@@ -444,7 +449,7 @@ void SharedPlaybackController::setViewGeneration(quint64 generation)
 bool SharedPlaybackController::issueRequest(qint64 nowMs)
 {
     if (!m_followArmed || m_sessionId.isEmpty() || m_outstanding
-        || m_bootstrapAttempts >= kMaxBootstrapAttempts) {
+        || (!m_leaseLive && m_bootstrapAttempts >= kMaxBootstrapAttempts)) {
         return false;
     }
     if (m_lastRequestAt >= 0
@@ -462,7 +467,8 @@ bool SharedPlaybackController::issueRequest(qint64 nowMs)
     outstanding.consentGeneration = m_consentGeneration;
     outstanding.sentAt = nowMs;
     m_outstanding = outstanding;
-    ++m_bootstrapAttempts;
+    if (!m_leaseLive)
+        ++m_bootstrapAttempts;
     m_lastRequestAt = nowMs;
     Q_EMIT consentChanged();
     Q_EMIT sampleRequested(m_roomId, m_sessionId, m_sourceRevision,
@@ -494,12 +500,7 @@ void SharedPlaybackController::tick(qint64 nowMs)
         m_outstanding.reset();
         Q_EMIT consentChanged();
     }
-    if (m_followArmed && !m_leaseLive && !m_outstanding
-        && m_bootstrapAttempts < kMaxBootstrapAttempts
-        && (m_lastRequestAt < 0
-            || nowMs - m_lastRequestAt >= kRequestIntervalMs)) {
-        issueRequest(nowMs);
-    }
+    issueRequest(nowMs);
     if (m_leaseLive && m_playing)
         applyCorrection(nowMs);
     if (m_leaseLive)
@@ -536,7 +537,6 @@ bool SharedPlaybackController::acceptReply(const QString &requestId,
         m_leaseLive = true;
         m_bootstrapAttempts = 0;
         *renewed = true;
-        m_syncClock.reset();
         Q_EMIT leaseChanged();
         Q_EMIT synchronizationChanged();
         return true;
@@ -559,6 +559,12 @@ void SharedPlaybackController::applySample(const QString &eventId,
     stamp.sender = senderId;
     if (senderId != winner->stamp.sender || !(stamp == winner->stamp))
         return;
+    if (m_leaseLive && nowMs >= m_leaseUntil) {
+        revokeConsent();
+        refreshState();
+        updatePlayback();
+        return;
+    }
 
     const QVariantList replies = content.value(QStringLiteral("replies")).toList();
     if (replies.size() > kMaxReplies)

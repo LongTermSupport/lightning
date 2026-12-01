@@ -412,6 +412,39 @@ private Q_SLOTS:
         QVERIFY(!h.controller.followArmed());
     }
 
+    void liveLeaseRenewsOnlyWithItsPeriodicChallenge()
+    {
+        Harness h;
+        h.joinReady();
+        h.deliverControl(5, MID_ID, BOB, 1'000, true,
+                         QStringLiteral("$control:example.org"));
+        QVERIFY(h.controller.armFollow());
+        const QString first = h.controller.pendingNonce();
+        h.deliverSample(5, MID_ID, 1, BOB, 1'000, true, reply(first, ALICE),
+                        QStringLiteral("$first:example.org"));
+
+        h.now = 5'999;
+        h.controller.tick(h.now);
+        QCOMPARE(h.requests.count(), 1);
+        ++h.now;
+        h.controller.tick(h.now);
+        QCOMPARE(h.requests.count(), 2);
+        const QString second = h.controller.pendingNonce();
+        QVERIFY(!second.isEmpty());
+        QVERIFY(second != first);
+        h.deliverSample(5, MID_ID, 2, BOB, 6'000, true, reply(second, ALICE),
+                        QStringLiteral("$renewal:example.org"));
+
+        h.now = 21'000;
+        h.controller.tick(h.now);
+        QVERIFY(h.controller.leaseLive());
+        QCOMPARE(h.starts.count(), 1);
+        h.now = 26'000;
+        h.controller.tick(h.now);
+        QVERIFY(!h.controller.leaseLive());
+        QCOMPARE(h.pauses.count(), 1);
+    }
+
     void historySampleNeverRenewsTheLease()
     {
         Harness h;
@@ -776,6 +809,7 @@ private Q_SLOTS:
                         QStringLiteral("$large:example.org"));
         QCOMPARE(h.seeks.count(), 1);
         QCOMPARE(h.seeks.at(0).at(0).toLongLong(), qint64(6'000));
+        h.controller.reportSeekResult(true);
 
         h.now = 4'000;
         h.deliverSample(5, MID_ID, 4, BOB, 9'000, true, {},
@@ -829,9 +863,15 @@ private Q_SLOTS:
         QCOMPARE(h.seeks.count(), 1);
 
         h.controller.reportSeekResult(false);
+        h.now = 4'000;
+        h.controller.tick(h.now);
+        QCOMPARE(h.seeks.count(), 2);
         h.controller.reportSeekResult(false);
         QVERIFY(h.controller.leaseLive());
         QVERIFY(h.controller.followArmed());
+        h.now = 6'000;
+        h.controller.tick(h.now);
+        QCOMPARE(h.seeks.count(), 3);
         h.controller.reportSeekResult(false);
         QVERIFY(!h.controller.leaseLive());
         QVERIFY(!h.controller.followArmed());
@@ -841,10 +881,10 @@ private Q_SLOTS:
         QCOMPARE(h.controller.lastError(),
                  QStringLiteral("synchronization-failed"));
 
-        h.now = 3'000;
+        h.now = 7'000;
         h.deliverSample(5, MID_ID, 3, BOB, 9'000, true, {},
                         QStringLiteral("$late:example.org"));
-        QCOMPARE(h.seeks.count(), 1);
+        QCOMPARE(h.seeks.count(), 3);
         QCOMPARE(h.starts.count(), 1);
     }
 
@@ -868,6 +908,7 @@ private Q_SLOTS:
                  SharedPlaybackController::State::JoinedPaused);
         QCOMPARE(h.controller.lastError(), QStringLiteral("nonseekable"));
         QCOMPARE(h.seeks.count(), 0);
+        QVERIFY(!h.controller.armFollow());
     }
 
     void synchronizationUncertaintyAndDisconnectAreExposed()
