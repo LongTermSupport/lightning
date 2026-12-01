@@ -8,6 +8,8 @@
 #include <QStringList>
 #include <QUrl>
 
+#include <memory>
+
 class SettingsManager;
 
 // Resolves each bundled sound event to a file the player can open: the user's
@@ -66,6 +68,12 @@ Q_SIGNALS:
                         const QString &errorText);
 
 private:
+    struct ImportGate
+    {
+        QMutex mutex;
+        QObject *target = nullptr;
+    };
+
     void reload();
     void publish();
     ImportError store(const QString &event, const QByteArray &wav);
@@ -81,6 +89,7 @@ private:
     QHash<QString, QString> m_custom;
     mutable QSet<QString> m_missingLogged;
     QHash<QString, quint64> m_latestImport;
+    std::shared_ptr<ImportGate> m_importGate;
     quint64 m_nextImport = 0;
     int m_revision = 0;
 };

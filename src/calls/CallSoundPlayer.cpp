@@ -1,6 +1,7 @@
 #include "calls/CallSoundPlayer.h"
 
 #include "app/AsyncLogSink.h"
+#include "calls/CallSoundFallback.h"
 #include "calls/SoundEvents.h"
 #include "calls/CallSoundMixer.h"
 #include "calls/CallSoundRebuild.h"
@@ -187,6 +188,7 @@ public:
         QSoundEffect *e = effect(sound);
         if (!e)
             return;
+        m_fallbacks[sound].oneShot(gain, device);
         route(e, device);
         e->setLoopCount(1);
         e->setVolume(gain);
@@ -200,10 +202,13 @@ public:
         if (sound == m_loopSound) {
             if (QSoundEffect *e = m_effects.value(sound))
                 e->setVolume(gain);
+            m_fallbacks[sound].setLoopGain(gain);
             return;
         }
         if (QSoundEffect *old = m_effects.value(m_loopSound))
             old->stop();
+        if (!m_loopSound.isEmpty())
+            m_fallbacks[m_loopSound].stop();
         m_loopSound.clear();
         if (sound.isEmpty())
             return;
@@ -213,6 +218,7 @@ public:
         m_loopSound = sound;
         m_loopGain = gain;
         m_loopDevice = device;
+        m_fallbacks[sound].loop(gain, device);
         route(e, device);
         e->setLoopCount(QSoundEffect::Infinite);
         e->setVolume(gain);
@@ -222,6 +228,7 @@ public:
     int reloadUnusable() override
     {
         m_fellBack.clear();
+        m_fallbacks.clear();
         bool loopLost = false;
         if (QSoundEffect *old = m_effects.value(m_loopSound)) {
             loopLost =
@@ -237,6 +244,7 @@ public:
             [this](const QString &sound) { return effect(sound) != nullptr; });
         if (loopLost) {
             if (QSoundEffect *e = m_effects.value(m_loopSound)) {
+                m_fallbacks[m_loopSound].loop(m_loopGain, m_loopDevice);
                 route(e, m_loopDevice);
                 e->setLoopCount(QSoundEffect::Infinite);
                 e->setVolume(m_loopGain);
@@ -250,6 +258,8 @@ public:
 
     void stopAll() override
     {
+        for (callsound::SourceFallback &fallback : m_fallbacks)
+            fallback.stop();
         for (QSoundEffect *e : std::as_const(m_effects))
             e->stop();
     }
@@ -278,6 +288,20 @@ private:
                         else
                             readiness->ready.remove(sound);
                     }
+                    if (e->status() == QSoundEffect::Ready) {
+                        const callsound::PlaybackRequest replay =
+                            m_fallbacks[sound].takeReplay();
+                        if (!replay.valid)
+                            return;
+                        if (e->isPlaying())
+                            return;
+                        route(e, replay.device);
+                        e->setLoopCount(replay.loop ? QSoundEffect::Infinite
+                                                    : 1);
+                        e->setVolume(replay.gain);
+                        e->play();
+                        return;
+                    }
                     if (e->status() != QSoundEffect::Error)
                         return;
                     qCWarning(lcCallSound)
@@ -291,6 +315,7 @@ private:
                         << "custom call sound could not be loaded; using the "
                            "bundled sound event="
                         << sound;
+                    m_fallbacks[sound].sourceFailed();
                     e->setSource(bundledUrl(sound));
                 });
         e->setSource(sourceUrl(sound));
@@ -327,6 +352,7 @@ private:
     QHash<QString, QSoundEffect *> m_effects;
     QHash<QString, QString> m_sources;
     QSet<QString> m_fellBack;
+    QHash<QString, callsound::SourceFallback> m_fallbacks;
     QString m_loopSound;
     float m_loopGain = 1.0f;
     QString m_loopDevice;

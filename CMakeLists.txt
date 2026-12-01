@@ -697,6 +697,7 @@ set(APP_SOURCES
     src/calls/CallSoundRebuild.h
     src/calls/CallSoundPcm.h
     src/calls/CallSoundPcm.cpp
+    src/calls/CallSoundFallback.h
     src/calls/SoundEvents.h
     src/calls/SoundRegistry.h
     src/calls/SoundRegistry.cpp

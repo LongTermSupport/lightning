@@ -311,7 +311,9 @@ SoundRegistry::SoundRegistry(SettingsManager *settings, const QString &dataDir,
     : QObject(parent)
     , m_settings(settings)
     , m_dataDir(dataDir.isEmpty() ? defaultDataDir() : dataDir)
+    , m_importGate(std::make_shared<ImportGate>())
 {
+    m_importGate->target = this;
     reload();
     if (m_settings) {
         connect(m_settings, &SettingsManager::customSoundsChanged, this,
@@ -319,7 +321,13 @@ SoundRegistry::SoundRegistry(SettingsManager *settings, const QString &dataDir,
     }
 }
 
-SoundRegistry::~SoundRegistry() = default;
+SoundRegistry::~SoundRegistry()
+{
+    if (m_importGate) {
+        QMutexLocker lock(&m_importGate->mutex);
+        m_importGate->target = nullptr;
+    }
+}
 
 const QStringList &SoundRegistry::events()
 {
@@ -541,16 +549,18 @@ int SoundRegistry::importSound(const QString &event, const QUrl &source)
 
     const int maxMs = maxDurationMs(event);
     QPointer<SoundRegistry> self(this);
+    std::shared_ptr<ImportGate> gate = m_importGate;
     QThreadPool::globalInstance()->start(new ImportJob(
-        [self, event, path, requestId, maxMs] {
+        [self, gate, event, path, requestId, maxMs] {
             const int delay = g_importDelayMs.load();
             if (delay > 0)
                 QThread::msleep(static_cast<unsigned long>(delay));
             const Decoded decoded = decodeFile(path, maxMs);
-            if (!self)
+            QMutexLocker lock(&gate->mutex);
+            if (!gate->target)
                 return;
             QMetaObject::invokeMethod(
-                self.data(),
+                gate->target,
                 [self, event, requestId, decoded] {
                     if (self)
                         self->finishImport(requestId, event, decoded.error,
@@ -568,6 +578,7 @@ void SoundRegistry::finishImport(int requestId, const QString &event,
         QMutexLocker lock(&m_mutex);
         if (m_latestImport.value(event) != quint64(requestId))
             return;
+        m_latestImport.remove(event);
     }
     if (error == ImportError::None)
         error = store(event, wav);
@@ -580,6 +591,12 @@ void SoundRegistry::reportImport(int requestId, const QString &event,
     QMetaObject::invokeMethod(
         this,
         [this, requestId, event, error] {
+            {
+                QMutexLocker lock(&m_mutex);
+                if (m_latestImport.value(event) != quint64(requestId))
+                    return;
+                m_latestImport.remove(event);
+            }
             Q_EMIT importFinished(requestId, event, errorText(error));
         },
         Qt::QueuedConnection);
@@ -589,9 +606,10 @@ void SoundRegistry::resetSound(const QString &event)
 {
     if (!events().contains(event))
         return;
+    quint64 cancelled = 0;
     {
         QMutexLocker lock(&m_mutex);
-        m_latestImport.remove(event);
+        cancelled = m_latestImport.take(event);
     }
     const QString path = m_dataDir.isEmpty()
         ? QString()
@@ -606,6 +624,8 @@ void SoundRegistry::resetSound(const QString &event)
         m_custom.remove(event);
     }
     publish();
+    if (cancelled)
+        Q_EMIT importFinished(int(cancelled), event, QString());
 }
 
 bool SoundRegistry::hasCustomSound(const QString &event) const

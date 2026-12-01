@@ -245,6 +245,20 @@ private slots:
             m_sounds.filePath(QStringLiteral("connected.wav"))));
     }
 
+    void destroyingTheRegistryDropsOutstandingImportWork()
+    {
+        SettingsManager settings;
+        auto *registry = new SoundRegistry(&settings, m_sounds.path());
+        SoundRegistry::setImportDelayForTest(300);
+        registry->importSound(QStringLiteral("hand-raised"),
+                              QUrl::fromLocalFile(fixture("tone.wav")));
+        delete registry;
+        SoundRegistry::setImportDelayForTest(0);
+        QTest::qWait(500);
+        QVERIFY(!QFileInfo::exists(
+            m_sounds.filePath(QStringLiteral("hand-raised.wav"))));
+    }
+
     void aFailedAsyncImportKeepsThePreviousSound()
     {
         SettingsManager settings;

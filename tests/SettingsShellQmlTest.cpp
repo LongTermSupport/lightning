@@ -1778,6 +1778,53 @@ private slots:
         }
     }
 
+    void aResetCancelsThePendingSoundImportWithoutRestoringIt()
+    {
+        m_controller->showSettingsSection(QStringLiteral("sound"));
+        QCoreApplication::processEvents();
+        auto *registry = m_controller->soundRegistry();
+        auto *root = item("settingsScreenRoot");
+        auto *reset = item("soundReset_message");
+        auto *waiting = item("soundImportWaitingLabel");
+        QVERIFY(registry);
+        QVERIFY(root);
+        QVERIFY(reset);
+        QVERIFY(waiting);
+
+        const QString source = QStringLiteral(QML_DIR "/../data/sounds/connected.wav");
+        QCOMPARE(registry->importFile(QStringLiteral("message"),
+                                      QUrl::fromLocalFile(source)),
+                 SoundRegistry::ImportError::None);
+        QTRY_VERIFY(reset->property("enabled").toBool());
+        QVERIFY(!waiting->isVisible());
+
+        SoundRegistry::setImportDelayForTest(400);
+        const int oldRequest = registry->importSound(
+            QStringLiteral("message"), QUrl::fromLocalFile(source));
+        SoundRegistry::setImportDelayForTest(600);
+        root->setProperty("soundImportRequest", oldRequest);
+        QTRY_VERIFY(waiting->isVisible());
+
+        QVERIFY(QMetaObject::invokeMethod(reset, "clicked"));
+        QTRY_VERIFY(!waiting->isVisible());
+        QTRY_VERIFY(!reset->property("enabled").toBool());
+
+        const int newer = registry->importSound(
+            QStringLiteral("mention"), QUrl::fromLocalFile(source));
+        root->setProperty("soundImportRequest", newer);
+        QTRY_VERIFY(waiting->isVisible());
+        QTest::qWait(500);
+        QVERIFY2(waiting->isVisible(),
+                 "the cancelled import cleared the newer import's progress");
+        QVERIFY(!registry->hasCustom(QStringLiteral("message")));
+        QCOMPARE(registry->sourcePath(QStringLiteral("message")),
+                 QStringLiteral(":/sounds/message.wav"));
+        QTRY_VERIFY(!waiting->isVisible());
+        QVERIFY(registry->hasCustom(QStringLiteral("mention")));
+        SoundRegistry::setImportDelayForTest(0);
+        registry->resetSound(QStringLiteral("mention"));
+    }
+
     void searchingForAMicrophoneFindsTheSoundSection()
     {
         m_controller->showSettings();

@@ -1,3 +1,4 @@
+#include "calls/CallSoundFallback.h"
 #include "calls/CallSoundMixer.h"
 #include "calls/CallSoundPcm.h"
 
@@ -208,6 +209,40 @@ private slots:
             QVERIFY2(callsound::decodeWav(each.readAll(), 60).has_value(),
                      qPrintable(name));
         }
+    }
+
+    void aLoadErrorReplaysTheRequestedPlayback()
+    {
+        callsound::SourceFallback oneShot;
+        oneShot.oneShot(0.25f, QStringLiteral("dev-a"));
+        oneShot.sourceFailed();
+        const callsound::PlaybackRequest replay = oneShot.takeReplay();
+        QVERIFY(replay.valid);
+        QVERIFY(!replay.loop);
+        QCOMPARE(replay.gain, 0.25f);
+        QCOMPARE(replay.device, QStringLiteral("dev-a"));
+        QVERIFY(!oneShot.takeReplay().valid);
+
+        callsound::SourceFallback loop;
+        loop.loop(0.5f, QStringLiteral("dev-b"));
+        loop.sourceFailed();
+        const callsound::PlaybackRequest loopReplay = loop.takeReplay();
+        QVERIFY(loopReplay.valid);
+        QVERIFY(loopReplay.loop);
+        QCOMPARE(loopReplay.gain, 0.5f);
+        QCOMPARE(loopReplay.device, QStringLiteral("dev-b"));
+
+        callsound::SourceFallback stopped;
+        stopped.loop(1.0f, QStringLiteral("dev-c"));
+        stopped.sourceFailed();
+        stopped.stop();
+        QVERIFY(!stopped.takeReplay().valid);
+
+        callsound::SourceFallback superseded;
+        superseded.oneShot(1.0f, QStringLiteral("old"));
+        superseded.sourceFailed();
+        superseded.oneShot(0.2f, QStringLiteral("new"));
+        QVERIFY(!superseded.takeReplay().valid);
     }
 
     void aBrokenCustomCueFallsBackToTheBundledBytes()
