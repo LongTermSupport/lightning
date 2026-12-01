@@ -275,7 +275,7 @@ async fn server_has_older_history(timeline: &Timeline, start: &CachedStart) -> R
 // next back-pagination asks `/messages` from the live end again.
 async fn reopen_history(timeline: &Timeline) -> bool {
     let room = timeline.room();
-    match room.client().event_cache().expect("event cache").forget_room(room.room_id()).await {
+    match room.client().event_cache().expect("event cache").clear_room(room.room_id()).await {
         Ok(()) => true,
         Err(_) => false,
     }

@@ -744,7 +744,7 @@ async fn an_open_thread_refills_after_its_room_cache_is_cleared() {
     client
         .event_cache()
         .expect("event cache")
-        .forget_room(room.room_id())
+        .clear_room(room.room_id())
         .await
         .unwrap();
 

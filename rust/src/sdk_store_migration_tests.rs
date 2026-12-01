@@ -40,7 +40,7 @@ async fn an_0_18_state_store_keeps_its_custom_values() {
             .execute_batch(
                 "CREATE TABLE kv (key TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL);
                  CREATE TABLE kv_blob (key BLOB PRIMARY KEY NOT NULL, value BLOB NOT NULL);
-                 INSERT INTO kv (key, value) VALUES ('version', x'0d');",
+                 INSERT INTO kv (key, value) VALUES ('version', x'0f');",
             )
             .unwrap();
         connection
@@ -60,7 +60,7 @@ async fn an_0_18_state_store_keeps_its_custom_values() {
     store.close().await.unwrap();
     drop(store);
 
-    assert_eq!(stored_version(&path), 15, "the state schema did not reach 0.20");
+    assert_eq!(stored_version(&path), 17, "the state schema did not reach 0.20");
     let connection = rusqlite::Connection::open(&path).unwrap();
     let kept: Vec<u8> = connection
         .query_row(
@@ -84,7 +84,7 @@ async fn an_0_18_crypto_store_keeps_its_pending_key_requests() {
             .execute_batch(
                 "CREATE TABLE kv (key TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL);
                  INSERT INTO kv (key, value) VALUES ('version', x'0f');
-                 CREATE TABLE secrets (secret_name BLOB NOT NULL, secret BLOB NOT NULL);
+                 CREATE TABLE secrets (secret_name BLOB NOT NULL, data BLOB NOT NULL);
                  CREATE TABLE key_requests (
                      request_id BLOB PRIMARY KEY NOT NULL,
                      sent_out BOOLEAN NOT NULL,

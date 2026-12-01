@@ -275,13 +275,6 @@ impl StateLock {
         // by reloading them.
         guard.reload(ReloadPreprocessing::ForgetAll, room_id).await?;
 
-        // Lightning: forget_room removed the room's caches from the outer map,
-        // so its state must go too or the next room() reports
-        // CacheStateAlreadyExists. clear_all_rooms passes None and keeps state.
-        if let Some(room_id) = room_id {
-            guard.state.by_room.remove(room_id);
-        }
-
         if EventCacheStoreLockGuard::is_dirty(&guard.store) {
             // All good because the state has been reloaded, mark the
             // cross-process lock as non-dirty.

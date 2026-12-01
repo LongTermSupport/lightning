@@ -544,6 +544,13 @@ impl EventCache {
         self.inner.forget_room(room_id).await
     }
 
+    /// Clear a single room's events while keeping its cache and subscribers.
+    ///
+    /// Lightning addition: the room can keep syncing and reopening in place.
+    pub async fn clear_room(&self, room_id: &RoomId) -> Result<()> {
+        self.inner.clear_room(room_id).await
+    }
+
     /// Cleanly clear all the rooms' event caches.
     ///
     /// This will notify any live observers that the room has been cleared.
@@ -696,6 +703,11 @@ impl EventCacheInner {
         caches_for_all_rooms.remove(room_id);
 
         Ok(())
+    }
+
+    async fn clear_room(&self, room_id: &RoomId) -> Result<()> {
+        let caches_for_all_rooms = self.by_room.write().await;
+        self.state.clear_and_reload(&caches_for_all_rooms, Some(room_id)).await
     }
 
     /// Clears all the rooms' data.

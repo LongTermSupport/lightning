@@ -13330,7 +13330,7 @@ async fn repair_classic_event_cache_once(
         let ok = client
             .event_cache()
             .expect("event cache")
-            .forget_room(room.room_id())
+            .clear_room(room.room_id())
             .await
             .is_ok();
         if !ok {
