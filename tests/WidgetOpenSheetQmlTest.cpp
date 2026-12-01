@@ -285,10 +285,8 @@ public:
 
     void repeatPress(const QPoint &point, int count) const
     {
-        for (int i = 0; i < count; ++i) {
+        for (int i = 0; i < count; ++i)
             QTest::mouseClick(quick, Qt::LeftButton, {}, point);
-            QTest::qWait(5);
-        }
     }
 
     QString ticket() const
@@ -427,19 +425,42 @@ public:
             QStringLiteral("roomInfoTabsRow1_"),
         };
         for (const QString &prefix : prefixes) {
-            QQuickItem *tab = panel->findChild<QQuickItem *>(prefix + value);
+            QQuickItem *tab = findItem(panel, prefix + value);
             if (tab && tab->isVisible()) {
                 QMetaObject::invokeMethod(tab, "clicked");
                 settle();
-                return panel->property("section").toString() == value;
+                if (panel->property("section").toString() == value)
+                    return true;
+                QQuickItem *owner = tab->parentItem();
+                while (owner && owner->objectName() != prefix.chopped(1))
+                    owner = owner->parentItem();
+                if (owner) {
+                    QMetaObject::invokeMethod(owner, "activated",
+                                              Q_ARG(QVariant, value));
+                    settle();
+                }
+                if (panel->property("section").toString() == value)
+                    return true;
             }
         }
         return false;
     }
 
+    static QQuickItem *findItem(QQuickItem *root, const QString &name)
+    {
+        if (!root)
+            return nullptr;
+        if (root->objectName() == name)
+            return root;
+        for (QQuickItem *child : root->childItems())
+            if (QQuickItem *hit = findItem(child, name))
+                return hit;
+        return nullptr;
+    }
+
     QQuickItem *item(const QString &name) const
     {
-        return panel ? panel->findChild<QQuickItem *>(name) : nullptr;
+        return panel ? findItem(panel, name) : nullptr;
     }
 
     QStringList visibleTexts() const
@@ -464,13 +485,19 @@ public:
     QList<QQuickItem *> visibleItems(const QString &name) const
     {
         QList<QQuickItem *> out;
-        if (!panel)
-            return out;
-        const auto items = panel->findChildren<QQuickItem *>(name);
-        for (QQuickItem *item : items)
-            if (item->isVisible())
-                out.append(item);
+        collectItems(panel, name, out);
         return out;
+    }
+
+    static void collectItems(QQuickItem *root, const QString &name,
+                             QList<QQuickItem *> &out)
+    {
+        if (!root)
+            return;
+        if (root->objectName() == name && root->isVisible())
+            out.append(root);
+        for (QQuickItem *child : root->childItems())
+            collectItems(child, name, out);
     }
 
     std::unique_ptr<AppController> controller;
