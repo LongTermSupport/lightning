@@ -296,6 +296,7 @@ ApplicationWindow {
 
 const char *kControlScene = R"QML(
 import QtQuick
+import QtQuick.Controls
 import MatrixClient
 
 ApplicationWindow {
