@@ -43,6 +43,26 @@ int characterCount(const QString &text)
     return count;
 }
 
+bool isSentenceTerminator(QChar character)
+{
+    return character == QLatin1Char('.') || character == QLatin1Char('!')
+        || character == QLatin1Char('?') || character == QChar(0x3002)
+        || character == QChar(0xFF01) || character == QChar(0xFF1F);
+}
+
+int preferredChunkEnd(const QString &text, int start, int hardEnd)
+{
+    for (int i = hardEnd - 1; i > start; --i) {
+        if (isSentenceTerminator(text.at(i)))
+            return i + 1;
+    }
+    for (int i = hardEnd - 1; i > start; --i) {
+        if (text.at(i).isSpace())
+            return i + 1;
+    }
+    return hardEnd;
+}
+
 QList<TextChunk> chunkText(const QString &text)
 {
     QList<TextChunk> chunks;
@@ -53,6 +73,8 @@ QList<TextChunk> chunkText(const QString &text)
         const int paragraph = text.indexOf(QStringLiteral("\n\n"), start);
         if (paragraph > start && paragraph < end)
             end = paragraph;
+        else if (end < size)
+            end = preferredChunkEnd(text, start, end);
         if (end < size && text.at(end - 1).isHighSurrogate())
             --end;
         if (end <= start)
@@ -206,7 +228,8 @@ QJsonObject BergamotBackend::hello() const
     QString version;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        version = m_version;
+        if (!m_loaded.isEmpty())
+            version = m_loaded.first().version;
     }
     return {{QStringLiteral("protocol"), 1},
             {QStringLiteral("engine"), QStringLiteral("bergamot")},
@@ -308,8 +331,12 @@ bool BergamotBackend::load(const QString &modelPath, Capability capability,
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_loadedPaths.contains(modelPath))
-            return true;
+        for (const LoadedModel &model : m_loaded) {
+            if (model.path == modelPath)
+                return true;
+        }
+        if (m_loaded.size() >= kMaxLoadedModels)
+            m_loaded.removeFirst();
     }
 
     std::shared_ptr<TranslationEngine> engine;
@@ -319,30 +346,27 @@ bool BergamotBackend::load(const QString &modelPath, Capability capability,
     const QString version = boundedVersion(engine->version());
 
     std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_loadedPaths.contains(modelPath))
-        return true;
-    // A distinct third directory starts a new job's model set.
-    if (m_loadedPaths.size() >= kMaxLoadedModels) {
-        m_engines.clear();
-        m_pairs.clear();
-        m_loadedPaths.clear();
-        m_version.clear();
+    for (const LoadedModel &model : m_loaded) {
+        if (model.path == modelPath)
+            return true;
     }
-    m_engines.append(engine);
-    m_pairs.append(info);
-    m_loadedPaths.append(modelPath);
-    if (m_version.isEmpty())
-        m_version = version;
+    while (m_loaded.size() >= kMaxLoadedModels)
+        m_loaded.removeFirst();
+    m_loaded.append({modelPath, engine, info, version});
     return true;
 }
 
 void BergamotBackend::unload()
 {
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_engines.clear();
-    m_pairs.clear();
-    m_loadedPaths.clear();
-    m_version.clear();
+    m_loaded.clear();
+}
+
+void BergamotBackend::retainOneIdle()
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    while (m_loaded.size() > 1)
+        m_loaded.removeFirst();
 }
 
 bool BergamotBackend::validateChain(const QList<PairInfo> &stages,
@@ -470,7 +494,10 @@ JobResult BergamotBackend::run(Capability capability,
         }
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            sameSet = requested == m_loadedPaths;
+            QStringList loadedPaths;
+            for (const LoadedModel &model : m_loaded)
+                loadedPaths.append(model.path);
+            sameSet = requested == loadedPaths;
         }
         if (!sameSet) {
             QList<PairInfo> records;
@@ -491,25 +518,44 @@ JobResult BergamotBackend::run(Capability capability,
                 return fail(errorFor(preflightError, ErrorCode::ModelIncompatible));
             }
 
-            QList<std::shared_ptr<TranslationEngine>> engines;
-            QList<PairInfo> stages;
-            QStringList paths;
-            QString version;
+            QList<LoadedModel> reusable;
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                for (int i = m_loaded.size() - 1; i >= 0; --i) {
+                    if (!requested.contains(m_loaded.at(i).path))
+                        m_loaded.removeAt(i);
+                }
+                reusable = m_loaded;
+                m_loaded.clear();
+            }
+
+            QList<LoadedModel> next;
             for (const QString &path : requested) {
                 if (context.cancelled.load())
                     return fail(ErrorCode::Cancelled);
+                std::optional<LoadedModel> reused;
+                for (int i = 0; i < reusable.size(); ++i) {
+                    if (reusable.at(i).path == path) {
+                        reused = reusable.takeAt(i);
+                        break;
+                    }
+                }
+                if (reused) {
+                    next.append(std::move(*reused));
+                    continue;
+                }
                 std::shared_ptr<TranslationEngine> engine;
                 PairInfo info;
                 QString error;
                 if (!loadModel(path, &engine, &info, &error))
                     return fail(errorFor(error, ErrorCode::ModelIncompatible));
-                if (version.isEmpty())
-                    version = boundedVersion(engine->version());
-                engines.append(engine);
-                stages.append(info);
-                paths.append(path);
+                next.append(
+                    {path, engine, info, boundedVersion(engine->version())});
             }
 
+            QList<PairInfo> stages;
+            for (const LoadedModel &model : next)
+                stages.append(model.pair);
             QList<QPair<QString, QString>> selected;
             QString chainError;
             if (!validateChain(stages, requestedSource, requestedTarget,
@@ -520,23 +566,23 @@ JobResult BergamotBackend::run(Capability capability,
                 return fail(ErrorCode::Cancelled);
 
             std::lock_guard<std::mutex> lock(m_mutex);
-            m_engines = engines;
-            m_pairs = stages;
-            m_loadedPaths = paths;
-            m_version = version;
+            m_loaded = next;
         }
     }
 
-    QList<std::shared_ptr<TranslationEngine>> engines;
-    QList<PairInfo> stages;
-    QStringList paths;
-    QString version;
+    QList<LoadedModel> active;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        engines = m_engines;
-        stages = m_pairs;
-        paths = m_loadedPaths;
-        version = m_version;
+        active = m_loaded;
+    }
+
+    QList<PairInfo> stages;
+    QList<std::shared_ptr<TranslationEngine>> engines;
+    QStringList paths;
+    for (const LoadedModel &model : active) {
+        stages.append(model.pair);
+        engines.append(model.engine);
+        paths.append(model.path);
     }
 
     QList<QPair<QString, QString>> selected;
@@ -546,11 +592,17 @@ JobResult BergamotBackend::run(Capability capability,
         return fail(errorFor(chainError, ErrorCode::ModelIncompatible));
     }
 
+    struct SettleIdle
+    {
+        std::function<void()> release;
+        ~SettleIdle() { release(); }
+    } settle{[this] { retainOneIdle(); }};
+
     JobResult result;
     result.capability = capability;
     result.engineId = QStringLiteral("bergamot");
-    result.engineVersion = version;
-    result.modelId = stages.last().modelId;
+    result.engineVersion = active.isEmpty() ? QString() : active.first().version;
+    result.modelId = active.last().pair.modelId;
     result.language = selected.isEmpty()
         ? requestedTarget
         : selected.last().second;

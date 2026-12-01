@@ -39,6 +39,14 @@ private:
         bool invalidRecord = false;
     };
 
+    struct LoadedModel
+    {
+        QString path;
+        std::shared_ptr<TranslationEngine> engine;
+        PairInfo pair;
+        QString version;
+    };
+
     static bool validateModelDir(const QString &modelDir, QString *error);
     static PairInfo readPairInfo(const QString &modelDir);
     static bool validateChain(const QList<PairInfo> &stages,
@@ -49,13 +57,11 @@ private:
     bool loadModel(const QString &modelPath,
                    std::shared_ptr<TranslationEngine> *engine, PairInfo *info,
                    QString *error);
+    void retainOneIdle();
 
     EngineFactory m_factory;
     mutable std::mutex m_mutex;
-    QList<std::shared_ptr<TranslationEngine>> m_engines;
-    QList<PairInfo> m_pairs;
-    QStringList m_loadedPaths;
-    QString m_version;
+    QList<LoadedModel> m_loaded;
 };
 
 } // namespace lightning::ai::bergamot

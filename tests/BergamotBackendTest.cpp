@@ -75,6 +75,9 @@ struct FakeState
         return loadOrder;
     }
 
+    int liveInstances() const { return live.load(); }
+    int peakInstances() const { return peak.load(); }
+
     mutable QMutex mutex;
     QStringList loadOrder;
     QStringList texts;
@@ -83,6 +86,8 @@ struct FakeState
     QString failLoadPath;
     int failLoadCount = 0;
     QString expansion;
+    std::atomic_int live{0};
+    std::atomic_int peak{0};
 };
 
 class FakeTranslationEngine final : public TranslationEngine
@@ -91,7 +96,14 @@ public:
     explicit FakeTranslationEngine(std::shared_ptr<FakeState> state)
         : m_state(std::move(state))
     {
+        const int now = ++m_state->live;
+        int seen = m_state->peak.load();
+        while (now > seen
+               && !m_state->peak.compare_exchange_weak(seen, now)) {
+        }
     }
+
+    ~FakeTranslationEngine() override { --m_state->live; }
 
     bool loadPair(const QString &modelDir, QString *errorId) override
     {
@@ -233,6 +245,8 @@ private Q_SLOTS:
     void oversizedJobDoesNotLoadUncachedModels();
     void invalidChainDoesNotLoadUncachedModels_data();
     void invalidChainDoesNotLoadUncachedModels();
+    void pivotJobsSettleToAtMostOneIdleModel();
+    void explicitLoadsCannotConstructAThirdModel();
     void invalidModelEntryIsRejected();
     void duplicateDirectoryIsRejected();
     void reversedDirectionIsRejected();
@@ -248,6 +262,8 @@ private Q_SLOTS:
     void cancelBetweenPivotStagesStops();
     void chunksSplitAtParagraphBreaks();
     void chunksAreCappedAtTwoThousandChars();
+    void chunkSplitsAtSentenceBeforeTheLimit();
+    void chunkAvoidsSplittingAWordAcrossTheLimit();
     void cancelBetweenChunksStopsTranslation();
     void cancelBeforeWorkReturnsCancelled();
     void inputAtCapIsAccepted();
@@ -772,6 +788,79 @@ void BergamotBackendTest::invalidChainDoesNotLoadUncachedModels()
     QCOMPARE(stillCached.text, QStringLiteral("de:en:hello"));
 }
 
+void BergamotBackendTest::pivotJobsSettleToAtMostOneIdleModel()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString firstToEnglish = temp.filePath(QStringLiteral("lt-en"));
+    const QString firstFromEnglish = temp.filePath(QStringLiteral("en-de"));
+    const QString secondToEnglish = temp.filePath(QStringLiteral("fr-en"));
+    const QString secondFromEnglish = temp.filePath(QStringLiteral("en-it"));
+    QVERIFY(writeModel(firstToEnglish, QStringLiteral("lt-en"),
+                       QStringLiteral("lt"), QStringLiteral("en")));
+    QVERIFY(writeModel(firstFromEnglish, QStringLiteral("en-de"),
+                       QStringLiteral("en"), QStringLiteral("de")));
+    QVERIFY(writeModel(secondToEnglish, QStringLiteral("fr-en"),
+                       QStringLiteral("fr"), QStringLiteral("en")));
+    QVERIFY(writeModel(secondFromEnglish, QStringLiteral("en-it"),
+                       QStringLiteral("en"), QStringLiteral("it")));
+
+    const auto state = std::make_shared<FakeState>();
+    BergamotBackend backend([state] {
+        return std::make_unique<FakeTranslationEngine>(state);
+    });
+
+    std::atomic_bool cancelled{false};
+    const JobResult first = runText(
+        backend, QStringLiteral("hello"), cancelled,
+        parameters({firstToEnglish, firstFromEnglish}, QStringLiteral("lt"),
+                   QStringLiteral("de")));
+    QCOMPARE(first.error, ErrorCode::None);
+    QCOMPARE(first.text, QStringLiteral("de:en:hello"));
+    QCOMPARE(state->peakInstances(), 2);
+    QVERIFY(state->liveInstances() <= 1);
+
+    const JobResult second = runText(
+        backend, QStringLiteral("hello"), cancelled,
+        parameters({secondToEnglish, secondFromEnglish}, QStringLiteral("fr"),
+                   QStringLiteral("it")));
+    QCOMPARE(second.error, ErrorCode::None);
+    QCOMPARE(second.text, QStringLiteral("it:en:hello"));
+    QCOMPARE(state->peakInstances(), 2);
+    QVERIFY(state->liveInstances() <= 1);
+}
+
+void BergamotBackendTest::explicitLoadsCannotConstructAThirdModel()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString first = temp.filePath(QStringLiteral("first"));
+    const QString second = temp.filePath(QStringLiteral("second"));
+    const QString third = temp.filePath(QStringLiteral("third"));
+    QVERIFY(writeModel(first, QStringLiteral("lt-en"), QStringLiteral("lt"),
+                       QStringLiteral("en")));
+    QVERIFY(writeModel(second, QStringLiteral("en-de"), QStringLiteral("en"),
+                       QStringLiteral("de")));
+    QVERIFY(writeModel(third, QStringLiteral("fr-it"), QStringLiteral("fr"),
+                       QStringLiteral("it")));
+
+    const auto state = std::make_shared<FakeState>();
+    BergamotBackend backend([state] {
+        return std::make_unique<FakeTranslationEngine>(state);
+    });
+
+    QString error;
+    QVERIFY2(backend.load(first, Capability::Translation, 0, &error),
+             qPrintable(error));
+    QVERIFY2(backend.load(second, Capability::Translation, 0, &error),
+             qPrintable(error));
+    QVERIFY2(backend.load(third, Capability::Translation, 0, &error),
+             qPrintable(error));
+
+    QCOMPARE(state->peakInstances(), 2);
+    QVERIFY(state->liveInstances() <= 2);
+}
+
 void BergamotBackendTest::invalidModelEntryIsRejected()
 {
     QTemporaryDir temp;
@@ -1191,6 +1280,67 @@ void BergamotBackendTest::chunksAreCappedAtTwoThousandChars()
     QCOMPARE(texts.at(1).size(), 500);
     QCOMPARE(texts.at(2), QStringLiteral("b"));
     QCOMPARE(result.extra.value(QStringLiteral("chunks")).toInt(), 3);
+}
+
+void BergamotBackendTest::chunkSplitsAtSentenceBeforeTheLimit()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString dir = temp.filePath(QStringLiteral("direct"));
+    QVERIFY(writeModel(dir, QStringLiteral("lt-de"), QStringLiteral("lt"),
+                       QStringLiteral("de")));
+
+    const auto state = std::make_shared<FakeState>();
+    BergamotBackend backend([state] {
+        return std::make_unique<FakeTranslationEngine>(state);
+    });
+    QString error;
+    QVERIFY2(backend.load(dir, Capability::Translation, 0, &error),
+             qPrintable(error));
+
+    const QString first = QString(1990, QLatin1Char('a')) + QLatin1Char('.');
+    const QString second = QLatin1Char(' ') + QString(100, QLatin1Char('b'));
+    std::atomic_bool cancelled{false};
+    const JobResult result = runText(
+        backend, first + second, cancelled,
+        direction(QStringLiteral("lt"), QStringLiteral("de")));
+
+    QCOMPARE(result.error, ErrorCode::None);
+    QCOMPARE(state->translatedTexts(), (QStringList{first, second}));
+    QCOMPARE(result.text, QStringLiteral("de:") + first + QStringLiteral("de:")
+                            + second);
+    QCOMPARE(result.extra.value(QStringLiteral("chunks")).toInt(), 2);
+}
+
+void BergamotBackendTest::chunkAvoidsSplittingAWordAcrossTheLimit()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString dir = temp.filePath(QStringLiteral("direct"));
+    QVERIFY(writeModel(dir, QStringLiteral("lt-de"), QStringLiteral("lt"),
+                       QStringLiteral("de")));
+
+    const auto state = std::make_shared<FakeState>();
+    BergamotBackend backend([state] {
+        return std::make_unique<FakeTranslationEngine>(state);
+    });
+    QString error;
+    QVERIFY2(backend.load(dir, Capability::Translation, 0, &error),
+             qPrintable(error));
+
+    const QString prefix = QString(1995, QLatin1Char('a'));
+    const QString word = QStringLiteral("abcdefghijklmnopqrstuvwxyz");
+    std::atomic_bool cancelled{false};
+    const JobResult result = runText(
+        backend, prefix + QLatin1Char(' ') + word, cancelled,
+        direction(QStringLiteral("lt"), QStringLiteral("de")));
+
+    QCOMPARE(result.error, ErrorCode::None);
+    QCOMPARE(state->translatedTexts(),
+             (QStringList{prefix + QLatin1Char(' '), word}));
+    QCOMPARE(result.text, QStringLiteral("de:") + prefix + QStringLiteral(" ")
+                            + QStringLiteral("de:") + word);
+    QCOMPARE(result.extra.value(QStringLiteral("chunks")).toInt(), 2);
 }
 
 void BergamotBackendTest::cancelBetweenChunksStopsTranslation()
