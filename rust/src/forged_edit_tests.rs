@@ -1,5 +1,5 @@
 use super::*;
-use matrix_sdk::ruma::{api::client::sync::sync_events::v5, room_id, serde::Raw, RoomId};
+use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id, serde::Raw, RoomId};
 use matrix_sdk::test_utils::mocks::MatrixMockServer;
 use matrix_sdk_base::crypto::{olm::EncryptionSettings, OlmMachine};
 use matrix_sdk_base::RequestedRequiredStates;
@@ -45,7 +45,7 @@ async fn sync(client: &Client, events: Vec<serde_json::Value>, pos: &str) {
 }
 
 async fn cached(client: &Client, id: &str) -> matrix_sdk::deserialized_responses::TimelineEvent {
-    let (cache, _handles) = client.get_room(room()).unwrap().event_cache().await.unwrap();
+    let (cache, _handles) = crate::sdk_room_cache(&client.get_room(room()).unwrap()).await.unwrap();
     let id = EventId::parse(id).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -109,7 +109,6 @@ async fn encrypted_room(server: &MatrixMockServer) -> (Client, OlmMachine) {
     use matrix_sdk::ruma::{device_id, user_id};
     let client = server.client_builder().build().await;
     client.encryption().wait_for_e2ee_initialization_tasks().await;
-    client.event_cache().subscribe().unwrap();
     let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("FIRST")).await;
     alice.share_room_key(room(), std::iter::empty(), EncryptionSettings::default()).await.unwrap();
     let keys = alice.store().export_room_keys(|_| true).await.unwrap();
@@ -122,7 +121,6 @@ async fn encrypted_room(server: &MatrixMockServer) -> (Client, OlmMachine) {
 
 async fn plain_room(server: &MatrixMockServer) -> Client {
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     client
 }
 

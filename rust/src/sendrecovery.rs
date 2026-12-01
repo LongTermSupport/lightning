@@ -128,9 +128,8 @@ pub(crate) enum QueuedSend {
     Unresolved,
 }
 
-// shortcut: SendHandle exposes no transaction id in 0.18, so it is read from its Debug output; use SendHandle::transaction_id() once the SDK has it.
 fn handle_names(handle: &matrix_sdk::send_queue::SendHandle, txn: &matrix_sdk::ruma::TransactionId) -> bool {
-    format!("{handle:?}").contains(&format!("transaction_id: {txn:?}"))
+    handle.transaction_id() == txn
 }
 
 fn is_ours(
@@ -264,7 +263,7 @@ pub(crate) async fn cancel_unsent(
     // abort() of an event already in flight queues this redaction and reports success.
     let Some(redact) = dependents.into_iter().find(|dep| {
         &*dep.parent_transaction_id == txn
-            && matches!(dep.kind, DependentQueuedRequestKind::RedactEvent)
+            && matches!(dep.kind, DependentQueuedRequestKind::RedactEventWithReason { .. })
     }) else {
         return CancelOutcome::Aborted;
     };
@@ -601,7 +600,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_send_handle_debug_names_its_transaction_id() {
+    async fn a_send_handle_names_its_transaction_id() {
         let server = MatrixMockServer::new().await;
         let client = server.client_builder().build().await;
         let room = server.sync_joined_room(&client, room_id!("!dbg:localhost")).await;
@@ -615,7 +614,7 @@ mod tests {
         };
         assert!(
             handle_names(&handle, &echo.transaction_id),
-            "SendHandle's Debug output changed: {handle:?}"
+            "SendHandle's transaction id changed: {handle:?}"
         );
         assert!(!handle_names(&handle, matrix_sdk::ruma::TransactionId::new().as_ref()));
     }

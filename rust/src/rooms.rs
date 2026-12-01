@@ -2073,7 +2073,7 @@ async fn scan_member_events(
     room: &matrix_sdk::Room,
     since: Option<&EventId>,
 ) -> MemberScan {
-    let Ok((cache, _drop_handles)) = room.event_cache().await else {
+    let Ok((cache, _drop_handles)) = crate::sdk_room_cache(&room).await else {
         return MemberScan::default();
     };
     let mut newest: Option<matrix_sdk::ruma::OwnedEventId> = None;
@@ -4858,7 +4858,7 @@ pub(crate) fn schedule_content(
             refuse(&events, "encrypted_unsupported");
             return;
         }
-        let request = delayed_message_event::unstable::Request::new_raw(
+        let request = delayed_message_event::msc4140::Request::new_raw(
             room.room_id().to_owned(),
             TransactionId::new(),
             MessageLikeEventType::RoomMessage,
@@ -4980,9 +4980,9 @@ pub(crate) fn update_scheduled(
     use matrix_sdk::ruma::api::client::delayed_events::update_delayed_event;
     let client = require_client(bridge)?;
     let update = match action.as_str() {
-        "cancel" => update_delayed_event::unstable::UpdateAction::Cancel,
-        "send" => update_delayed_event::unstable::UpdateAction::Send,
-        "restart" => update_delayed_event::unstable::UpdateAction::Restart,
+        "cancel" => update_delayed_event::UpdateAction::Cancel,
+        "send" => update_delayed_event::UpdateAction::Send,
+        "restart" => update_delayed_event::UpdateAction::Restart,
         _ => return Err("unknown scheduled-send action".to_owned()),
     };
     if delay_id.trim().is_empty() {
@@ -4992,7 +4992,7 @@ pub(crate) fn update_scheduled(
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
     bridge.spawn_room_action(async move {
-        let request = update_delayed_event::unstable::Request::new(delay_id.clone(), update);
+        let request = update_delayed_event::msc4140_v2::Request::new(delay_id.clone(), update);
         let answer = client.send(request).await;
         if !timelines.lifecycle_current(lifecycle) {
             return;
@@ -6651,7 +6651,7 @@ mod tests {
 
     #[test]
     fn an_invitation_marked_is_direct_is_a_direct_message() {
-        use matrix_sdk::ruma::{api::client::sync::sync_events::v5, room_id};
+        use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id};
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         use matrix_sdk_base::RequestedRequiredStates;
 
@@ -6700,7 +6700,7 @@ mod tests {
 
     #[test]
     fn leave_room_rejects_a_pending_invitation() {
-        use matrix_sdk::ruma::{api::client::sync::sync_events::v5, room_id};
+        use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id};
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         use matrix_sdk_base::RequestedRequiredStates;
 
@@ -7836,7 +7836,7 @@ mod activity_seed_tests {
 #[cfg(test)]
 mod member_freshness_tests {
     use super::*;
-    use matrix_sdk::ruma::{api::client::sync::sync_events::v5, room_id};
+    use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id};
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use matrix_sdk_base::RequestedRequiredStates;
 
@@ -7928,7 +7928,6 @@ mod member_freshness_tests {
         let (server, client) = rt.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().expect("event cache");
             server.mock_invite_user_by_id().ok().mock_once().mount().await;
             let me = client.user_id().unwrap().to_string();
             let create = json!({
@@ -7965,7 +7964,6 @@ mod member_freshness_tests {
         let (server, client) = rt.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().expect("event cache");
             let me = client.user_id().unwrap().to_string();
             let parent = |space: &RoomId, id: &str, content: serde_json::Value| json!({
                 "type": "m.space.parent", "state_key": space.as_str(), "sender": me,
@@ -8012,7 +8010,6 @@ mod member_freshness_tests {
         let (server, client, me) = rt.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().expect("event cache");
             let me = client.user_id().unwrap().to_string();
             server
                 .mock_get_members()
@@ -8640,7 +8637,6 @@ mod member_freshness_tests {
         let (server, client) = rt.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().expect("event cache");
             let me = client.user_id().unwrap().to_string();
             server
                 .mock_get_members()
@@ -8728,7 +8724,6 @@ mod member_freshness_tests {
         let (server, client) = rt.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().expect("event cache");
             let me = client.user_id().unwrap().to_string();
             server
                 .mock_get_members()
@@ -8817,7 +8812,6 @@ mod member_freshness_tests {
         let (server, client) = rt.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().expect("event cache");
             let me = client.user_id().unwrap().to_string();
             for (alice_name, times) in [("Alice", Some(1)), ("Alicia", Some(1)), ("Alix", None)] {
                 let mock = server.mock_get_members().ok(vec![
@@ -8917,7 +8911,6 @@ mod member_freshness_tests {
         let (server, client) = rt.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().expect("event cache");
             let me = client.user_id().unwrap().to_string();
             for (alice_name, times) in [("Alice", Some(1)), ("Alicia", Some(1)), ("Alix", None)] {
                 let mock = server.mock_get_members().ok(vec![
@@ -9024,7 +9017,6 @@ mod member_freshness_tests {
         let (server, client) = rt.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().expect("event cache");
             let me = client.user_id().unwrap().to_string();
             server
                 .mock_get_members()

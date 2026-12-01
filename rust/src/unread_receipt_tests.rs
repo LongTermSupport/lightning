@@ -154,7 +154,6 @@ async fn client() -> (Srv, Client) {
         )
         .await
         .unwrap();
-    client.event_cache().subscribe().unwrap();
     (srv, client)
 }
 

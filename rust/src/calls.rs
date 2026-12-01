@@ -321,7 +321,7 @@ async fn subscribe_call_room(
     if let Some(service) = service {
         let refs: Vec<&matrix_sdk::ruma::RoomId> =
             desired.iter().map(|r| r.as_ref()).collect();
-        service.subscribe_to_rooms(&refs).await;
+        service.set_room_subscriptions(&refs).await;
     }
 }
 

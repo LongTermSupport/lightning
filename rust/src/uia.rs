@@ -802,22 +802,24 @@ async fn identity_step(
                     Ok(Some(handle)) => {
                         let handle = Arc::new(handle);
                         job.handle = Some(Arc::clone(&handle));
-                        match handle.auth_type().clone() {
-                            CrossSigningResetAuthType::Uiaa(info) => {
-                                return Step::Challenge { info, wrong_password: false }
-                            }
-                            CrossSigningResetAuthType::OAuth(oauth_info) => {
-                                on_approval(oauth_info.approval_url.to_string());
-                                job.cancel.attach(&handle).await;
-                                let mut oauth = uiaa::OAuth::new();
-                                oauth.session = oauth_info.session;
-                                let polled = handle.auth(Some(AuthData::OAuth(oauth))).await;
-                                return reset_oauth_outcome(client, &job.cancel, polled).await;
-                            }
-                        }
+                        handle
                     }
                     Err(err) => return Step::Failed(classify_room_error(&err.to_string())),
                 },
+            };
+            let Some(auth) = auth else {
+                return match handle.auth_type().clone() {
+                    CrossSigningResetAuthType::Uiaa(info) => Step::Challenge {
+                        info: info.auth_info().clone(),
+                        wrong_password: false,
+                    },
+                    CrossSigningResetAuthType::OAuth(oauth_info) => {
+                        on_approval(oauth_info.approval_url.to_string());
+                        job.cancel.attach(&handle).await;
+                        let polled = handle.auth(oauth_info.as_auth_data()).await;
+                        reset_oauth_outcome(client, &job.cancel, polled).await
+                    }
+                };
             };
             match handle.auth(auth).await {
                 Ok(()) => Step::Ready,

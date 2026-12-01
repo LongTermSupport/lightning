@@ -7,9 +7,8 @@ pub const WARM_ROOM_LIMIT: usize = 16;
 pub struct SubscriptionSet {
     recent: Vec<OwnedRoomId>,
     active: Option<OwnedRoomId>,
-    /// The membership last handed to the SDK. `subscribe_to_rooms` replaces
-    /// the whole map and flags every room in it for a member refetch, and the
-    /// public API has no incremental add, so an unchanged membership (a
+    /// The membership last handed to the SDK. `set_room_subscriptions`
+    /// updates that map non-destructively, so an unchanged membership (a
     /// reopen of a warm room, a close) is not sent at all.
     sent: std::collections::BTreeSet<OwnedRoomId>,
 }

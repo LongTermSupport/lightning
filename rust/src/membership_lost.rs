@@ -366,7 +366,7 @@ pub(crate) async fn run_membership_reconciler(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+    use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
     use matrix_sdk::ruma::{room_id, user_id, RoomId};
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use matrix_sdk_base::RequestedRequiredStates;

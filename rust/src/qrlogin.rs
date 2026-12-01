@@ -192,7 +192,10 @@ pub(crate) fn grant_generate(bridge: &RustClient) -> Result<u64, String> {
                         }
                         emit(&stream_events, gen, json!({ "step": "check_code_needed" }));
                     }
-                    GrantLoginProgress::WaitingForAuth { verification_uri } => {
+                    GrantLoginProgress::WaitingForAuth {
+                        verification_uri,
+                        continuation_sender,
+                    } => {
                         // An https URL from the user's own homeserver's authorization server; C++
                         // opens it via UrlLauncher, which allows only http/https.
                         emit(
@@ -203,6 +206,9 @@ pub(crate) fn grant_generate(bridge: &RustClient) -> Result<u64, String> {
                                 "verification_uri": verification_uri.to_string(),
                             }),
                         );
+                        // Opening the URI is C++'s job and this step used to
+                        // continue on its own; keep that hand-off immediate.
+                        let _ = continuation_sender.confirm().await;
                     }
                     GrantLoginProgress::SyncingSecrets => {
                         emit(&stream_events, gen, json!({ "step": "syncing_secrets" }));
@@ -269,11 +275,14 @@ pub(crate) fn grant_scan(bridge: &RustClient, payload: String) -> Result<u64, St
                             gen,
                             json!({
                                 "step": "check_code_shown",
-                                "check_code": check_code.to_digit(),
+                                "check_code": check_code,
                             }),
                         );
                     }
-                    GrantLoginProgress::WaitingForAuth { verification_uri } => {
+                    GrantLoginProgress::WaitingForAuth {
+                        verification_uri,
+                        continuation_sender,
+                    } => {
                         emit(
                             &stream_events,
                             gen,
@@ -282,6 +291,7 @@ pub(crate) fn grant_scan(bridge: &RustClient, payload: String) -> Result<u64, St
                                 "verification_uri": verification_uri.to_string(),
                             }),
                         );
+                        let _ = continuation_sender.confirm().await;
                     }
                     GrantLoginProgress::SyncingSecrets => {
                         emit(&stream_events, gen, json!({ "step": "syncing_secrets" }));

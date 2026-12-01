@@ -1,6 +1,6 @@
 use super::*;
 use crate::ectrace::{Counted, Snapshot, Stats};
-use matrix_sdk::ruma::{api::client::sync::sync_events::v5, room_id, serde::Raw};
+use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id, serde::Raw};
 use matrix_sdk::test_utils::mocks::MatrixMockServer;
 use matrix_sdk_base::RequestedRequiredStates;
 use std::time::{Duration, Instant};
@@ -72,7 +72,6 @@ async fn counted_client(server: &MatrixMockServer, dir: &std::path::Path, stats:
         })
         .build()
         .await;
-    client.event_cache().subscribe().unwrap();
     client
 }
 
@@ -89,7 +88,7 @@ async fn sync_history(client: &Client) {
         .await
         .unwrap();
     let room = client.get_room(room_id!("!reads:localhost")).unwrap();
-    let (cache, _handles) = room.event_cache().await.unwrap();
+    let (cache, _handles) = crate::sdk_room_cache(&room).await.unwrap();
     let last = EventId::parse("$x5").unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while cache.find_event(&last).await.unwrap().is_none() {

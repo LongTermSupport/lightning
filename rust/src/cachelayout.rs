@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 pub(crate) const CACHE_DIR: &str = "cache";
-/// SqliteEventCacheStore's file name (matrix-sdk-sqlite 0.18
+/// SqliteEventCacheStore's file name (matrix-sdk-sqlite 0.20
 /// event_cache_store.rs `DATABASE_NAME`), the same in both places.
 pub(crate) const EVENT_CACHE_DB: &str = "matrix-sdk-event-cache.sqlite3";
 const SQLITE_SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];

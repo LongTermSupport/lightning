@@ -640,7 +640,7 @@ pub(crate) async fn open_account_stores_with(
     })
 }
 
-/// The crypto store's file name (matrix-sdk-sqlite 0.18 `crypto_store.rs`).
+/// The crypto store's file name (matrix-sdk-sqlite 0.20 `crypto_store.rs`).
 pub(crate) const CRYPTO_DATABASE_NAME: &str = "matrix-sdk-crypto.sqlite3";
 
 fn reserve_store(

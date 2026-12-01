@@ -284,7 +284,7 @@ pub(crate) fn server_admin_status(bridge: &RustClient, op_id: u64) -> Result<(),
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
     bridge.spawn_room_action(async move {
-        let request = client.http_client().get(url).timeout(ADMIN_REQUEST_TIMEOUT);
+        let request = client.http_client().raw().get(url).timeout(ADMIN_REQUEST_TIMEOUT);
         let (admin, detail) = match send(&client, request).await {
             Ok((200, None)) => (false, "unavailable"),
             Ok((status, body)) => admin_answer(status, body.as_deref().unwrap_or("")),
@@ -334,7 +334,7 @@ pub(crate) fn admin_delete_room(
             })
         };
         let request = client
-            .http_client()
+            .http_client().raw()
             .delete(delete_url)
             .timeout(ADMIN_REQUEST_TIMEOUT)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -372,7 +372,7 @@ pub(crate) fn admin_delete_room(
                 return;
             }
             let request = client
-                .http_client()
+                .http_client().raw()
                 .get(status_url.clone())
                 .timeout(ADMIN_REQUEST_TIMEOUT);
             let answer = match send(&client, request).await {

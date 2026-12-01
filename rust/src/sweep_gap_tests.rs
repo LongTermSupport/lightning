@@ -1,5 +1,5 @@
 use super::*;
-use matrix_sdk::ruma::{api::client::sync::sync_events::v5, room_id, serde::Raw};
+use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id, serde::Raw};
 use matrix_sdk::test_utils::mocks::{MatrixMockServer, RoomMessagesResponseTemplate};
 use matrix_sdk_base::RequestedRequiredStates;
 use std::sync::atomic::AtomicBool;
@@ -79,7 +79,6 @@ async fn sweep_until(
 async fn messages_behind_a_limited_sync_are_indexed_by_the_next_sweep() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     let index = Arc::new(Mutex::new(Some(SearchIndex::open_in_memory().unwrap())));
 
     sync(&client, vec![message("$m1", "an older line", 1000)], "1", None).await;
@@ -123,7 +122,6 @@ fn rooms_active_since_the_last_sweep_come_first() {
 async fn an_own_message_is_indexed_as_sync_delivers_it_without_a_sweep() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     let index = Arc::new(Mutex::new(Some(SearchIndex::open_in_memory().unwrap())));
     let _guard = register_live_index_handler(&client, &index);
     let me = client.user_id().unwrap().to_string();
@@ -142,7 +140,6 @@ async fn an_own_message_is_indexed_as_sync_delivers_it_without_a_sweep() {
 async fn a_limited_sync_gap_is_filled_without_waiting_for_a_sweep() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     let index = Arc::new(Mutex::new(Some(SearchIndex::open_in_memory().unwrap())));
     let _live = register_live_index_handler(&client, &index);
     let events = Arc::new(Mutex::new(std::collections::VecDeque::new()));
@@ -188,7 +185,6 @@ async fn a_limited_sync_gap_is_filled_without_waiting_for_a_sweep() {
 async fn a_message_redacted_in_the_same_sync_is_never_indexed() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     let index = Arc::new(Mutex::new(Some(SearchIndex::open_in_memory().unwrap())));
     let _live = register_live_index_handler(&client, &index);
     let _redactions = register_redaction_handler(&client, &index);
@@ -210,7 +206,6 @@ async fn a_message_redacted_in_the_same_sync_is_never_indexed() {
 async fn redacting_the_shown_edit_falls_back_to_the_previous_one_without_a_sweep() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     let index = Arc::new(Mutex::new(Some(SearchIndex::open_in_memory().unwrap())));
     let _live = register_live_index_handler(&client, &index);
     let _redactions = register_redaction_handler(&client, &index);
@@ -265,7 +260,6 @@ async fn redacting_the_shown_edit_falls_back_to_the_previous_one_without_a_sweep
 async fn a_gap_fill_applies_the_redactions_it_fetches() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     let index = Arc::new(Mutex::new(Some(SearchIndex::open_in_memory().unwrap())));
     let _live = register_live_index_handler(&client, &index);
     let events = Arc::new(Mutex::new(std::collections::VecDeque::new()));
@@ -300,7 +294,6 @@ async fn a_gap_fill_applies_the_redactions_it_fetches() {
 async fn a_gap_fill_applies_edits_paged_before_their_original() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     let index = Arc::new(Mutex::new(Some(SearchIndex::open_in_memory().unwrap())));
     let _live = register_live_index_handler(&client, &index);
     let events = Arc::new(Mutex::new(std::collections::VecDeque::new()));
@@ -352,7 +345,6 @@ async fn a_gap_fill_applies_edits_paged_before_their_original() {
 async fn a_plaintext_edit_in_an_encrypted_room_is_not_indexed() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     let index = Arc::new(Mutex::new(Some(SearchIndex::open_in_memory().unwrap())));
     let _live = register_live_index_handler(&client, &index);
 
@@ -416,7 +408,6 @@ fn the_gap_queue_holds_a_room_until_its_limited_syncs_settle() {
 async fn a_deep_walk_releases_the_history_it_paged_into_memory() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     let index = Arc::new(Mutex::new(Some(SearchIndex::open_in_memory().unwrap())));
     sync(&client, vec![message("$live", "the newest line", 1_000_000)], "1", Some("p0")).await;
 
@@ -438,7 +429,7 @@ async fn a_deep_walk_releases_the_history_it_paged_into_memory() {
     assert!(outcome.reached_start);
     assert!(indexed(&index, "$p2e99"));
 
-    let (room_cache, _handles) = room.event_cache().await.unwrap();
+    let (room_cache, _handles) = crate::sdk_room_cache(&room).await.unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
         let held = room_cache.events().await.unwrap().len();
@@ -457,7 +448,6 @@ async fn a_deep_walk_releases_the_history_it_paged_into_memory() {
 async fn a_sweep_releases_what_sync_piled_up_in_a_room_nobody_opened() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     let index = Arc::new(Mutex::new(Some(SearchIndex::open_in_memory().unwrap())));
     for batch in 0..4u64 {
         let events = (0..100u64)
@@ -466,7 +456,7 @@ async fn a_sweep_releases_what_sync_piled_up_in_a_room_nobody_opened() {
         sync(&client, events, &batch.to_string(), None).await;
     }
     let room = client.get_room(room_id!("!dm:localhost")).unwrap();
-    let (room_cache, _handles) = room.event_cache().await.unwrap();
+    let (room_cache, _handles) = crate::sdk_room_cache(&room).await.unwrap();
     let piled = room_cache.events().await.unwrap().len();
     assert!(piled >= 300, "only {piled} synced events in memory");
 
@@ -549,7 +539,6 @@ async fn search_index_matches_derived_fixtures() {
 async fn a_room_still_receiving_limited_syncs_is_not_paged() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     let index = Arc::new(Mutex::new(Some(SearchIndex::open_in_memory().unwrap())));
     let _live = register_live_index_handler(&client, &index);
     let events = Arc::new(Mutex::new(std::collections::VecDeque::new()));
@@ -597,7 +586,6 @@ async fn room_scan_receipt_survives_a_refused_page_and_targeted_repair() {
     use crate::indexall::{Control, ScanState};
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     sync(&client, vec![message("$live", "a newer message", 2000)], "1", Some("page")).await;
     let older: Raw<matrix_sdk::ruma::events::AnyTimelineEvent> =
         serde_json::from_value(message("$old", "an earlier message", 1000)).unwrap();
@@ -633,7 +621,6 @@ async fn bounded_room_scans_distinguish_page_key_and_fetch_gaps() {
     use crate::indexall::{Control, ScanState};
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     sync(&client, vec![message("$recent", "recent", 2000)], "1", Some("older")).await;
     let index = Arc::new(Mutex::new(Some(SearchIndex::open_in_memory().unwrap())));
     let control = Arc::new(Control::new(Path::new("")));
