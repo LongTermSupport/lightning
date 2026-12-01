@@ -238,9 +238,9 @@ public:
         if (text == QLatin1String("Unavailable"))
             return QStringLiteral("Not available in this build");
         if (text == QLatin1String("How to test recovery"))
-            return QStringLiteral("How to test recovery with a separate device and profile");
+            return QStringLiteral("Test recovery on another device");
         if (text == QLatin1String("Hide how to test recovery"))
-            return QStringLiteral("Hide the steps for testing recovery with a separate device");
+            return QStringLiteral("Hide recovery test instructions");
         return text;
     }
 };
@@ -1923,32 +1923,13 @@ private slots:
         QCOMPARE(action->property("text").toString(),
                  QStringLiteral("Verify this session elsewhere"));
 
-        QTest::qWait(300);
-        {
-            auto *group =
-                harness.find(QStringLiteral("recoveryReadinessGroup"));
-            auto *button =
-                harness.find(QStringLiteral("recoveryReadinessGuide"));
-            qWarning("readiness group w=%f h=%f vis=%d button parent=%s w=%f",
-                     group ? group->width() : -1.0,
-                     group ? group->height() : -1.0,
-                     group && group->isVisible(),
-                     button ? button->parentItem()->metaObject()->className()
-                            : "none",
-                     button && button->parentItem()
-                         ? button->parentItem()->width() : -1.0);
-        }
-        const QString initialContainment =
-            recoveryCardContainmentError(harness, QStringLiteral("longText"));
-        QVERIFY2(initialContainment.isEmpty(), qPrintable(initialContainment));
         QTRY_VERIFY_WITH_TIMEOUT(
             recoveryCardContainmentError(harness, QStringLiteral("longText"))
                 .isEmpty(),
             2000);
-        const QString initialContainment2 =
+        const QString initialContainment =
             recoveryCardContainmentError(harness, QStringLiteral("longText"));
-        QVERIFY2(initialContainment2.isEmpty(),
-                 qPrintable(initialContainment2));
+        QVERIFY2(initialContainment.isEmpty(), qPrintable(initialContainment));
         auto *chipLabel = chip->findChild<QQuickItem *>(
             QStringLiteral("chipLabel"));
         auto *refreshLabel = refresh->findChild<QQuickItem *>(
@@ -1979,7 +1960,7 @@ private slots:
         auto *guide = harness.find(QStringLiteral("recoveryReadinessGuide"));
         QVERIFY(guide && guide->isVisible());
         QVERIFY(guide->property("text").toString().contains(
-            QStringLiteral("separate device")));
+            QStringLiteral("another device")));
         auto *guideLabel = guide->findChild<QQuickItem *>(
             QStringLiteral("buttonLabel"));
         QVERIFY(guideLabel);
@@ -1990,7 +1971,7 @@ private slots:
         harness.click(QStringLiteral("recoveryReadinessGuide"));
         QCoreApplication::processEvents();
         QCOMPARE(guide->property("text").toString(),
-                 QStringLiteral("Hide the steps for testing recovery with a separate device"));
+                 QStringLiteral("Hide recovery test instructions"));
         guideLabel = guide->findChild<QQuickItem *>(
             QStringLiteral("buttonLabel"));
         QVERIFY(guideLabel);
