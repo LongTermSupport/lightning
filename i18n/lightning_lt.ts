@@ -3615,7 +3615,7 @@ EXIF orientacija: %4</translation>
 <context>
     <name>CallHeaderBar</name>
     <message>
-        <location filename="../qml/CallHeaderBar.qml" line="+75"/>
+        <location filename="../qml/CallHeaderBar.qml" line="+100"/>
         <location line="+10"/>
         <source>Connecting…</source>
         <translation>Jungiamasi…</translation>
@@ -3642,7 +3642,17 @@ EXIF orientacija: %4</translation>
         <translation>Vaizdo skambutis</translation>
     </message>
     <message>
-        <location line="+109"/>
+        <location line="+172"/>
+        <source>Unmute here</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Mute here</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+22"/>
         <source>The chosen device isn&apos;t connected</source>
         <translation>Pasirinktas įrenginys neprijungtas</translation>
     </message>
@@ -3766,7 +3776,17 @@ EXIF orientacija: %4</translation>
         <translation>Įjungti mikrofono garsą</translation>
     </message>
     <message>
-        <location line="-111"/>
+        <location line="-220"/>
+        <source>You&apos;re in this call on another device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Mute and leave here only affect this device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+21"/>
         <source>MatrixRTC</source>
         <translation>MatrixRTC</translation>
     </message>
@@ -3786,7 +3806,7 @@ EXIF orientacija: %4</translation>
         <translation>Tiesioginis skambutis (m.call): medija eina tiesiai kitam asmeniui</translation>
     </message>
     <message>
-        <location line="+108"/>
+        <location line="+194"/>
         <source>Mute microphone</source>
         <translation>Nutildyti mikrofoną</translation>
     </message>
@@ -3822,6 +3842,11 @@ EXIF orientacija: %4</translation>
     </message>
     <message>
         <location line="+289"/>
+        <source>Leave here</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Leave call</source>
         <translation>Palikite skambutį</translation>
     </message>
@@ -19773,7 +19798,7 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
 <context>
     <name>RoomCallBanner</name>
     <message>
-        <location filename="../qml/RoomCallBanner.qml" line="+33"/>
+        <location filename="../qml/RoomCallBanner.qml" line="+38"/>
         <source>This build can&apos;t join Matrix calls</source>
         <translation>Ši versija negali prisijungti prie Matrix skambučių</translation>
     </message>
@@ -19823,7 +19848,12 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Prisijungti negalima</translation>
     </message>
     <message>
-        <location line="+94"/>
+        <location line="+95"/>
+        <source>You&apos;re in this call on another device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>You are in a call</source>
         <translation>Dalyvaujate skambutyje</translation>
     </message>

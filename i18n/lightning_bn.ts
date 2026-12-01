@@ -3594,7 +3594,7 @@ EXIF ওরিয়েন্টেশন: %4</translation>
 <context>
     <name>CallHeaderBar</name>
     <message>
-        <location filename="../qml/CallHeaderBar.qml" line="+75"/>
+        <location filename="../qml/CallHeaderBar.qml" line="+100"/>
         <location line="+10"/>
         <source>Connecting…</source>
         <translation>সংযোগ করা হচ্ছে…</translation>
@@ -3621,7 +3621,17 @@ EXIF ওরিয়েন্টেশন: %4</translation>
         <translation>ভিডিও কল</translation>
     </message>
     <message>
-        <location line="+109"/>
+        <location line="+172"/>
+        <source>Unmute here</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Mute here</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+22"/>
         <source>The chosen device isn&apos;t connected</source>
         <translation>নির্বাচিত ডিভাইসটি সংযুক্ত নেই৷</translation>
     </message>
@@ -3745,7 +3755,17 @@ EXIF ওরিয়েন্টেশন: %4</translation>
         <translation>মাইক্রোফোন আনমিউট করুন</translation>
     </message>
     <message>
-        <location line="-111"/>
+        <location line="-220"/>
+        <source>You&apos;re in this call on another device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Mute and leave here only affect this device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+21"/>
         <source>MatrixRTC</source>
         <translation>MatrixRTC</translation>
     </message>
@@ -3765,7 +3785,7 @@ EXIF ওরিয়েন্টেশন: %4</translation>
         <translation>সরাসরি কল (m.call): মিডিয়া সরাসরি অন্য ব্যক্তির কাছে যায়</translation>
     </message>
     <message>
-        <location line="+108"/>
+        <location line="+194"/>
         <source>Mute microphone</source>
         <translation>মাইক্রোফোন নিঃশব্দ করুন</translation>
     </message>
@@ -3801,6 +3821,11 @@ EXIF ওরিয়েন্টেশন: %4</translation>
     </message>
     <message>
         <location line="+289"/>
+        <source>Leave here</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Leave call</source>
         <translation>কল ছেড়ে দিন</translation>
     </message>
@@ -19685,7 +19710,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>RoomCallBanner</name>
     <message>
-        <location filename="../qml/RoomCallBanner.qml" line="+33"/>
+        <location filename="../qml/RoomCallBanner.qml" line="+38"/>
         <source>This build can&apos;t join Matrix calls</source>
         <translation>এই বিল্ডটি Matrix কলে যোগ দিতে পারে না</translation>
     </message>
@@ -19735,7 +19760,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>যোগদান উপলব্ধ নয়</translation>
     </message>
     <message>
-        <location line="+94"/>
+        <location line="+95"/>
+        <source>You&apos;re in this call on another device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>You are in a call</source>
         <translation>আপনি একটি কল আছে</translation>
     </message>

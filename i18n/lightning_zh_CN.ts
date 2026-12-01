@@ -3573,7 +3573,7 @@ EXIF 方向：%4</translation>
 <context>
     <name>CallHeaderBar</name>
     <message>
-        <location filename="../qml/CallHeaderBar.qml" line="+75"/>
+        <location filename="../qml/CallHeaderBar.qml" line="+100"/>
         <location line="+10"/>
         <source>Connecting…</source>
         <translation>正在连接…</translation>
@@ -3600,7 +3600,17 @@ EXIF 方向：%4</translation>
         <translation>视频通话</translation>
     </message>
     <message>
-        <location line="+109"/>
+        <location line="+172"/>
+        <source>Unmute here</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Mute here</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+22"/>
         <source>The chosen device isn&apos;t connected</source>
         <translation>所选设备未连接</translation>
     </message>
@@ -3724,7 +3734,17 @@ EXIF 方向：%4</translation>
         <translation>取消麦克风静音</translation>
     </message>
     <message>
-        <location line="-111"/>
+        <location line="-220"/>
+        <source>You&apos;re in this call on another device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Mute and leave here only affect this device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+21"/>
         <source>MatrixRTC</source>
         <translation>MatrixRTC</translation>
     </message>
@@ -3744,7 +3764,7 @@ EXIF 方向：%4</translation>
         <translation>直连通话（m.call）：媒体直接发送给对方</translation>
     </message>
     <message>
-        <location line="+108"/>
+        <location line="+194"/>
         <source>Mute microphone</source>
         <translation>麦克风静音</translation>
     </message>
@@ -3780,6 +3800,11 @@ EXIF 方向：%4</translation>
     </message>
     <message>
         <location line="+289"/>
+        <source>Leave here</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Leave call</source>
         <translation>留下电话</translation>
     </message>
@@ -19597,7 +19622,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>RoomCallBanner</name>
     <message>
-        <location filename="../qml/RoomCallBanner.qml" line="+33"/>
+        <location filename="../qml/RoomCallBanner.qml" line="+38"/>
         <source>This build can&apos;t join Matrix calls</source>
         <translation>此版本无法加入 Matrix 调用</translation>
     </message>
@@ -19647,7 +19672,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>无法加入</translation>
     </message>
     <message>
-        <location line="+94"/>
+        <location line="+95"/>
+        <source>You&apos;re in this call on another device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>You are in a call</source>
         <translation>您正在通话中</translation>
     </message>

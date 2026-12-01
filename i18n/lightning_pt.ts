@@ -3594,7 +3594,7 @@ Orientação EXIF: %4</translation>
 <context>
     <name>CallHeaderBar</name>
     <message>
-        <location filename="../qml/CallHeaderBar.qml" line="+75"/>
+        <location filename="../qml/CallHeaderBar.qml" line="+100"/>
         <location line="+10"/>
         <source>Connecting…</source>
         <translation>A ligar…</translation>
@@ -3621,7 +3621,17 @@ Orientação EXIF: %4</translation>
         <translation>Videochamada</translation>
     </message>
     <message>
-        <location line="+109"/>
+        <location line="+172"/>
+        <source>Unmute here</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Mute here</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+22"/>
         <source>The chosen device isn&apos;t connected</source>
         <translation>O dispositivo escolhido não está conectado</translation>
     </message>
@@ -3745,7 +3755,17 @@ Orientação EXIF: %4</translation>
         <translation>Ativar microfone</translation>
     </message>
     <message>
-        <location line="-111"/>
+        <location line="-220"/>
+        <source>You&apos;re in this call on another device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Mute and leave here only affect this device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+21"/>
         <source>MatrixRTC</source>
         <translation>MatrixRTC</translation>
     </message>
@@ -3765,7 +3785,7 @@ Orientação EXIF: %4</translation>
         <translation>Chamada direta (m.call): a multimédia vai diretamente para a outra pessoa</translation>
     </message>
     <message>
-        <location line="+108"/>
+        <location line="+194"/>
         <source>Mute microphone</source>
         <translation>Microfone mudo</translation>
     </message>
@@ -3801,6 +3821,11 @@ Orientação EXIF: %4</translation>
     </message>
     <message>
         <location line="+289"/>
+        <source>Leave here</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Leave call</source>
         <translation>Sair da chamada</translation>
     </message>
@@ -19685,7 +19710,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
 <context>
     <name>RoomCallBanner</name>
     <message>
-        <location filename="../qml/RoomCallBanner.qml" line="+33"/>
+        <location filename="../qml/RoomCallBanner.qml" line="+38"/>
         <source>This build can&apos;t join Matrix calls</source>
         <translation>Esta compilação não pode ingressar em chamadas Matrix</translation>
     </message>
@@ -19735,7 +19760,12 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
         <translation>A adesão não está disponível</translation>
     </message>
     <message>
-        <location line="+94"/>
+        <location line="+95"/>
+        <source>You&apos;re in this call on another device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>You are in a call</source>
         <translation>Você está em uma chamada</translation>
     </message>

@@ -3678,7 +3678,7 @@ EXIF orientation: %4</source>
 <context>
     <name>CallHeaderBar</name>
     <message>
-        <location filename="../qml/CallHeaderBar.qml" line="+75"/>
+        <location filename="../qml/CallHeaderBar.qml" line="+100"/>
         <location line="+10"/>
         <source>Connecting…</source>
         <translation>جارٍ الاتصال…</translation>
@@ -3705,7 +3705,17 @@ EXIF orientation: %4</source>
         <translation>مكالمة فيديو</translation>
     </message>
     <message>
-        <location line="+109"/>
+        <location line="+172"/>
+        <source>Unmute here</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Mute here</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+22"/>
         <source>The chosen device isn&apos;t connected</source>
         <translation>الجهاز المختار غير متصل</translation>
     </message>
@@ -3829,7 +3839,17 @@ EXIF orientation: %4</source>
         <translation>إلغاء كتم صوت الميكروفون</translation>
     </message>
     <message>
-        <location line="-111"/>
+        <location line="-220"/>
+        <source>You&apos;re in this call on another device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Mute and leave here only affect this device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+21"/>
         <source>MatrixRTC</source>
         <translation>MatrixRTC</translation>
     </message>
@@ -3849,7 +3869,7 @@ EXIF orientation: %4</source>
         <translation>مكالمة مباشرة (m.call): تذهب الوسائط مباشرة إلى الشخص الآخر</translation>
     </message>
     <message>
-        <location line="+108"/>
+        <location line="+194"/>
         <source>Mute microphone</source>
         <translation>كتم صوت الميكروفون</translation>
     </message>
@@ -3885,6 +3905,11 @@ EXIF orientation: %4</source>
     </message>
     <message>
         <location line="+289"/>
+        <source>Leave here</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Leave call</source>
         <translation>اترك المكالمة</translation>
     </message>
@@ -20037,7 +20062,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>RoomCallBanner</name>
     <message>
-        <location filename="../qml/RoomCallBanner.qml" line="+33"/>
+        <location filename="../qml/RoomCallBanner.qml" line="+38"/>
         <source>This build can&apos;t join Matrix calls</source>
         <translation>لا يمكن لهذا الإصدار الانضمام إلى مكالمات Matrix</translation>
     </message>
@@ -20087,7 +20112,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>الانضمام غير متاح</translation>
     </message>
     <message>
-        <location line="+94"/>
+        <location line="+95"/>
+        <source>You&apos;re in this call on another device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>You are in a call</source>
         <translation>أنت في مكالمة</translation>
     </message>
