@@ -2211,6 +2211,19 @@ if(BUILD_TESTING)
             COMMAND local-ai-transcript-qml-test)
         set_tests_properties(local-ai-transcript-qml PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+        qt_add_executable(local-ai-dictation-qml-test
+            tests/DictationComposerQmlTest.cpp)
+        lightning_configure_qml_test(local-ai-dictation-qml-test)
+        target_include_directories(local-ai-dictation-qml-test PRIVATE src)
+        target_compile_definitions(local-ai-dictation-qml-test PRIVATE
+            AI_MOCK_RUNTIME="$<TARGET_FILE:lightning-ai-mock>")
+        target_link_libraries(local-ai-dictation-qml-test PRIVATE Qt6::Test)
+        add_dependencies(local-ai-dictation-qml-test lightning-ai-mock)
+        add_test(NAME local-ai-dictation-qml
+            COMMAND local-ai-dictation-qml-test)
+        set_tests_properties(local-ai-dictation-qml PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
     # SignPath Foundation code-signing prerequisites kept in this repository

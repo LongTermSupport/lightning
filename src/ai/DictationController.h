@@ -47,6 +47,8 @@ class DictationController : public QObject
     Q_PROPERTY(QString owner READ owner NOTIFY stateChanged)
     Q_PROPERTY(QString errorId READ errorId NOTIFY errorChanged)
     Q_PROPERTY(QString errorText READ errorText NOTIFY errorChanged)
+    Q_PROPERTY(QString language READ language WRITE setLanguage
+                   NOTIFY languageChanged)
 
 public:
     static constexpr int kCaptureCapMs = 5 * 60 * 1000;
@@ -60,6 +62,8 @@ public:
     QString owner() const;
     QString errorId() const { return m_errorId; }
     QString errorText() const { return m_errorText; }
+    QString language() const;
+    void setLanguage(const QString &language);
 
     Q_INVOKABLE bool start(const QVariantMap &owner);
     Q_INVOKABLE void stop();
@@ -100,6 +104,7 @@ Q_SIGNALS:
     void stateChanged();
     void levelChanged();
     void errorChanged();
+    void languageChanged();
 
 private:
     void onPcm(const QByteArray &pcm);

@@ -152,6 +152,20 @@ QString DictationController::owner() const
     return m_owner.kind();
 }
 
+QString DictationController::language() const
+{
+    if (!m_ai || !m_ai->settings())
+        return QStringLiteral("auto");
+    return m_ai->settings()->language(Capability::Dictation);
+}
+
+void DictationController::setLanguage(const QString &language)
+{
+    if (!m_ai || !m_ai->settings() || language.isEmpty())
+        return;
+    m_ai->settings()->setLanguage(Capability::Dictation, language);
+}
+
 void DictationController::setSettingsManager(SettingsManager *settings)
 {
     if (m_input)
@@ -505,6 +519,7 @@ void DictationController::onSettingsChanged()
 {
     if (!m_ai)
         return;
+    Q_EMIT languageChanged();
     if (!m_ai->enabled()
         || !m_ai->capabilityEnabled(QStringLiteral("dictation"))) {
         if (m_active || m_processing || m_micHeld) {
