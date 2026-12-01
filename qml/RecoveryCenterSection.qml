@@ -13,8 +13,6 @@ ColumnLayout {
     readonly property var center: (typeof app !== "undefined" && app)
                                   ? app.recoveryCenter : null
     readonly property var readiness: root.center ? root.center.readiness : null
-    readonly property real contentMaxWidth:
-        Math.max(0, root.width - 2 * AppTheme.spacing8)
     property bool guideOpen: false
     readonly property var readinessRows: [
         { key: "sessionVerified",
@@ -470,7 +468,6 @@ ColumnLayout {
                     objectName: "recoveryReadinessGuide"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    Layout.maximumWidth: root.contentMaxWidth
                     storm: true
                     size: "sm"
                     text: guideMetrics.text
