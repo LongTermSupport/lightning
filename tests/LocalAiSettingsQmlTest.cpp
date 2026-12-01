@@ -338,7 +338,7 @@ private Q_SLOTS:
         QQuickItem *remove = nullptr;
         QTRY_VERIFY((remove = item(QStringLiteral("localAiRemove_dialog-a"))));
         QVERIFY(QMetaObject::invokeMethod(remove, "clicked"));
-        QVERIFY(m_window->findChild<QQuickItem *>(
+        QTRY_VERIFY(m_window->findChild<QObject *>(
             QStringLiteral("localAiRemoveConfirm_dialog-a")));
     }
 };
