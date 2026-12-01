@@ -26,15 +26,31 @@ void UtteranceSegmenter::push(const QByteArray &pcm16le16kMono)
 {
     if (pcm16le16kMono.isEmpty())
         return;
-    m_pending.append(pcm16le16kMono);
 
     qsizetype at = 0;
-    while (m_pending.size() - at >= kFrameBytes) {
-        processFrame(reinterpret_cast<const qint16 *>(m_pending.constData() + at));
+    if (!m_pending.isEmpty()) {
+        const qsizetype take =
+            std::min(qsizetype(kFrameBytes - m_pending.size()),
+                     pcm16le16kMono.size());
+        m_pending.append(pcm16le16kMono.constData(), take);
+        at += take;
+        if (m_pending.size() == kFrameBytes) {
+            processFrame(
+                reinterpret_cast<const qint16 *>(m_pending.constData()));
+            m_pending.clear();
+        }
+        if (at >= pcm16le16kMono.size())
+            return;
+    }
+
+    while (pcm16le16kMono.size() - at >= kFrameBytes) {
+        processFrame(reinterpret_cast<const qint16 *>(
+            pcm16le16kMono.constData() + at));
         at += kFrameBytes;
     }
-    if (at > 0)
-        m_pending.remove(0, at);
+    if (at < pcm16le16kMono.size())
+        m_pending.append(pcm16le16kMono.constData() + at,
+                         pcm16le16kMono.size() - at);
 }
 
 void UtteranceSegmenter::flush()

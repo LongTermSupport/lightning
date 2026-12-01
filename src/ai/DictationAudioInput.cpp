@@ -86,6 +86,15 @@ public:
             if (!bytes.isEmpty())
                 m_data(bytes);
         });
+        QObject::connect(m_source.get(), &QAudioSource::stateChanged,
+                         m_source.get(), [this](QAudio::State state) {
+                             if (state != QAudio::StoppedState || !m_source
+                                 || m_source->error() == QAudio::NoError)
+                                 return;
+                             QMetaObject::invokeMethod(
+                                 m_source.get(), [this] { fail(); },
+                                 Qt::QueuedConnection);
+                         });
     }
 
     void stop() override
@@ -107,6 +116,8 @@ public:
 private:
     void fail()
     {
+        if (m_released)
+            return;
         std::function<void()> failed = std::move(m_failed);
         stop();
         if (failed)
