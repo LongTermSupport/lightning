@@ -9471,7 +9471,10 @@ quint64 RustSdkMatrixClient::requestEventSource(const QString &roomId,
         m_rustHandle, room.constData(), ev.constData(), opId));
     if (!result.isEmpty()) {
         qCWarning(lcRust) << "event source request rejected";
-        QMetaObject::invokeMethod(this, [this, roomId, eventId] {
+        const quint64 generation = m_lifecycle.activeGeneration();
+        QMetaObject::invokeMethod(this, [this, generation, roomId, eventId] {
+            if (!m_lifecycle.acceptsActive(generation))
+                return;
             Q_EMIT eventSourceReceived(roomId, eventId, false, QString(),
                                        QVariantMap{
                                            { QStringLiteral("opId"), 0 },

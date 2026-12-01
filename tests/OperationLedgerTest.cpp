@@ -1,6 +1,7 @@
 #include "app/SettingsManager.h"
 #include "matrix/OperationLedger.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -339,6 +340,7 @@ private Q_SLOTS:
             mx_rust_destroy(client.m_rustHandle);
             client.m_rustHandle = nullptr;
         });
+        client.m_lifecycle.beginSession();
 
         QSignalSpy source(&client, &MatrixClient::eventSourceReceived);
         QSignalSpy timestamp(&client, &MatrixClient::eventAtTimestampReceived);
@@ -378,6 +380,11 @@ private Q_SLOTS:
         QCOMPARE(widgets.count(), 0);
         QCOMPARE(bridges.count(), 0);
         QCOMPARE(backup.count(), 0);
+
+        QCOMPARE(client.requestEventSource(room, QStringLiteral("$stale")), 0ull);
+        client.m_lifecycle.invalidate();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        QCOMPARE(source.count(), 1);
     }
 
     void refusedIndexReadsReturnZeroWithoutPendingLedger()
