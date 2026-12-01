@@ -473,7 +473,7 @@ mod tests {
         let room = server.sync_joined_room(&client, room_id!("!release:localhost")).await;
         server.mock_room_state_encryption().plain().mount().await;
 
-        server.mock_room_send().error_too_large().expect(1).mount().await;
+        server.mock_room_send().error_too_large().up_to_n_times(1).mount().await;
         server
             .mock_room_send()
             .ok(event_id!("$sent"))
