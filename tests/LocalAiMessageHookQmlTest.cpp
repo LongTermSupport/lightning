@@ -209,27 +209,19 @@ private:
         if (!threadView) {
             m_roomId = QStringLiteral("!general:mock.local");
             m_controller->setCurrentRoomId(m_roomId);
+            QTRY_VERIFY_WITH_TIMEOUT(
+                m_controller->timeline()->rowCount() > 0, 5000);
             m_rowEventId.clear();
-            for (const TimelineEvent &event : mockForRow->timeline(m_roomId)) {
-                if (!event.eventId.isEmpty() && !event.body.isEmpty()) {
-                    m_rowEventId = event.eventId;
+            auto *model = m_controller->timeline();
+            for (int row = 0; row < model->rowCount(); ++row) {
+                const QString id =
+                    model->index(row, 0).data(TimelineModel::EventIdRole).toString();
+                if (!id.isEmpty() && !model->messageDetails(id).isEmpty()) {
+                    m_rowEventId = id;
                     break;
                 }
             }
             QVERIFY(!m_rowEventId.isEmpty());
-            QTRY_VERIFY_WITH_TIMEOUT(
-                [this] {
-                    auto *model = m_controller->timeline();
-                    for (int row = 0; row < model->rowCount(); ++row) {
-                        if (model->index(row, 0)
-                                .data(TimelineModel::EventIdRole)
-                                .toString()
-                            == m_rowEventId)
-                            return true;
-                    }
-                    return false;
-                }(),
-                5000);
         } else {
             m_controller->setCurrentRoomId(kRoomId);
         }
