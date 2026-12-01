@@ -13,6 +13,8 @@ ColumnLayout {
     readonly property var center: (typeof app !== "undefined" && app)
                                   ? app.recoveryCenter : null
     readonly property var readiness: root.center ? root.center.readiness : null
+    readonly property real contentMaxWidth:
+        Math.max(0, root.width - 2 * AppTheme.spacing8)
     property bool guideOpen: false
     readonly property var readinessRows: [
         { key: "sessionVerified",
@@ -470,10 +472,8 @@ ColumnLayout {
                         Math.max(AppTheme.buttonMinWidth,
                                  Math.ceil(guideMetrics.advanceWidth) + 1
                                      + 2 * AppTheme.buttonPaddingHSm),
-                        readinessGroup.parent
-                            ? readinessGroup.parent.width : 1e9)
-                    Layout.maximumWidth: readinessGroup.parent
-                        ? readinessGroup.parent.width : 1e9
+                        root.contentMaxWidth)
+                    Layout.maximumWidth: root.contentMaxWidth
                     Layout.alignment: Qt.AlignRight
                     storm: true
                     size: "sm"
