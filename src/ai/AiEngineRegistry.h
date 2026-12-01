@@ -23,6 +23,8 @@ struct EngineInfo {
     QStringList modelFormats;
     bool installed = false;
     bool verified = false;
+
+    bool operator==(const EngineInfo &) const = default;
 };
 
 class AiEngineRegistry : public QObject

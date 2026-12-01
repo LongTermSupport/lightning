@@ -247,6 +247,7 @@ void AiEngineRegistryTest::replacementRequiresAFreshProcessAnswer()
                          [&](const EngineInfo &info) { first = info; });
     QCOMPARE(first.version, QStringLiteral("1.0.0"));
     QCOMPARE(factory.runtime.helloCalls, 1);
+    factory.runtime.restartCalls = 0;
 
     factory.runtime.version = QStringLiteral("2.0.0");
     QVERIFY(writeFile(path, QByteArrayLiteral("a-brand-new-executable")));

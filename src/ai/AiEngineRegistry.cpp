@@ -151,8 +151,20 @@ void AiEngineRegistry::refresh()
         }
     }
 
-    m_engines = found;
-    emit enginesChanged();
+    bool changed = m_engines.size() != found.size();
+    if (!changed) {
+        for (auto it = found.constBegin(); it != found.constEnd(); ++it) {
+            const auto current = m_engines.constFind(it.key());
+            if (current == m_engines.constEnd() || !(current.value() == it.value())) {
+                changed = true;
+                break;
+            }
+        }
+    }
+    if (changed) {
+        m_engines = found;
+        emit enginesChanged();
+    }
 }
 
 QList<EngineInfo> AiEngineRegistry::engines(Capability capability) const
