@@ -991,13 +991,12 @@ void AiRuntimeClientTest::failedLaunchSettlesDeferredJobAndRequestOnce()
     client.load(QStringLiteral("/models/a.gguf"), Capability::Transcription, 0);
     client.run(121, transcriptionRequest());
     client.setLaunchFailureForTest(true);
-    QTest::qWait(300);
+    QTRY_COMPARE_WITH_TIMEOUT(loads.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(jobs.count(), 1, 5000);
 
-    QCOMPARE(loads.count(), 1);
     const QList<QVariant> loadArgs = loads.takeFirst();
     QVERIFY(!loadArgs.at(1).toBool());
     QCOMPARE(loadArgs.at(2).toString(), QStringLiteral("runtime_crashed"));
-    QCOMPARE(jobs.count(), 1);
     QCOMPARE(takeResult(jobs).error, ErrorCode::RuntimeCrashed);
     QCOMPARE(client.spawnCount(), spawns + 1);
 
