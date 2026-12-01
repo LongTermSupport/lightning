@@ -73,6 +73,22 @@ bool replyFits(const QJsonObject &reply)
         <= runtime::kMaxHeaderBytes - kMaxHeaderMargin;
 }
 
+QStringList supportedLanguages(const WhisperEngine &engine)
+{
+    QStringList codes;
+    if (engine.multilingual()) {
+        const int count = engine.languageCount();
+        for (int id = 0; id < count; ++id) {
+            const QString code = engine.languageCode(id);
+            if (!code.isEmpty())
+                codes.append(code);
+        }
+    } else {
+        codes.append(QStringLiteral("en"));
+    }
+    return codes;
+}
+
 } // namespace
 
 WhisperBackend::WhisperBackend(WhisperEngineFactory factory)
@@ -84,12 +100,6 @@ bool WhisperBackend::speechCapability(Capability capability)
 {
     return capability == Capability::Transcription
         || capability == Capability::Dictation;
-}
-
-std::shared_ptr<WhisperEngine> WhisperBackend::currentEngine() const
-{
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_engine;
 }
 
 QJsonObject WhisperBackend::hello() const
@@ -135,17 +145,7 @@ QJsonObject WhisperBackend::probe(const QString &modelPath,
                  error.isEmpty() ? lightning::ai::errorId(ErrorCode::ModelIncompatible) : error}};
     }
 
-    QStringList languages;
-    if (engine->multilingual()) {
-        const int count = engine->languageCount();
-        for (int id = 0; id < count; ++id) {
-            const QString code = engine->languageCode(id);
-            if (!code.isEmpty())
-                languages.append(code);
-        }
-    } else {
-        languages.append(QStringLiteral("en"));
-    }
+    const QStringList languages = supportedLanguages(*engine);
     engine->unload();
 
     if (languages.isEmpty()) {
@@ -213,7 +213,13 @@ JobResult WhisperBackend::run(Capability capability, const QJsonObject &params,
                               const QByteArray &payload,
                               const runtime::RunContext &context)
 {
-    const std::shared_ptr<WhisperEngine> engine = currentEngine();
+    std::shared_ptr<WhisperEngine> engine;
+    QString modelId;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        engine = m_engine;
+        modelId = m_modelId;
+    }
     if (!engine)
         return failure(capability, ErrorCode::ModelMissing);
     if (!speechCapability(capability))
@@ -243,7 +249,8 @@ JobResult WhisperBackend::run(Capability capability, const QJsonObject &params,
         if (id < 0)
             return failure(capability, ErrorCode::UnsupportedLanguage);
         language = engine->languageCode(id);
-        if (language.isEmpty())
+        if (language.isEmpty()
+            || !supportedLanguages(*engine).contains(language))
             return failure(capability, ErrorCode::UnsupportedLanguage);
     }
 
@@ -275,10 +282,7 @@ JobResult WhisperBackend::run(Capability capability, const QJsonObject &params,
     result.segments = decoded.segments.mid(0, kMaxSegments);
     if (result.text.size() > kMaxTextChars)
         result.text.truncate(kMaxTextChars);
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        result.modelId = QFileInfo(m_modelId).fileName();
-    }
+    result.modelId = QFileInfo(modelId).fileName();
 
     if (!resultFits(result)) {
         JobResult bounded = failure(capability, ErrorCode::InputTooLarge);

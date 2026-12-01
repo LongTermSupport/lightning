@@ -189,7 +189,6 @@ void AiJobManager::cancelRunning(AiRuntime *runtime, quint64 jobId)
         schedule();
         return;
     }
-    m_running.remove(runtime);
     runtime->cancel(jobId);
 }
 

@@ -26,7 +26,6 @@ public:
 
 private:
     static bool speechCapability(Capability capability);
-    std::shared_ptr<WhisperEngine> currentEngine() const;
 
     WhisperEngineFactory m_factory;
     mutable std::mutex m_mutex;

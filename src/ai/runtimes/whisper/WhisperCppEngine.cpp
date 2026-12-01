@@ -1,5 +1,7 @@
 #include "ai/runtimes/whisper/WhisperCppEngine.h"
 
+#include "ai/runtimes/whisper/WhisperParams.h"
+
 #include <QByteArray>
 #include <QString>
 #include <QStringList>
@@ -143,9 +145,9 @@ public:
         params.print_timestamps = false;
         params.print_special = false;
 
-        const QByteArray languageUtf8 = language.toUtf8();
-        params.language = languageUtf8.constData();
-        params.detect_language = language == QLatin1String("auto");
+        const WhisperDecodeLanguage decode = whisperDecodeLanguage(language);
+        params.language = decode.language.constData();
+        params.detect_language = decode.detectOnly;
         params.abort_callback = abortThunk;
         params.abort_callback_user_data =
             const_cast<std::atomic_bool *>(&cancelled);

@@ -1,10 +1,12 @@
 #include "ai/AiCatalog.h"
+#include "ai/AiJobManager.h"
 #include "ai/AiModelDownloader.h"
 #include "ai/AiModelManager.h"
 #include "ai/AiRuntimeClient.h"
 #include "ai/AiSettings.h"
 #include "ai/runtime/AiFrame.h"
 #include "ai/runtimes/whisper/WhisperBackend.h"
+#include "ai/runtimes/whisper/WhisperParams.h"
 
 #include <QDir>
 #include <QFile>
@@ -20,19 +22,26 @@
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QUrl>
+#include <QWaitCondition>
 #include <QtTest>
 
 #include <atomic>
 #include <memory>
+#include <optional>
+#include <thread>
+#include <utility>
 
 using lightning::ai::AiCatalog;
+using lightning::ai::AiJobManager;
 using lightning::ai::AiModelDownloader;
 using lightning::ai::AiModelManager;
 using lightning::ai::AiRuntime;
 using lightning::ai::AiRuntimeClient;
+using lightning::ai::AiRuntimeFactory;
 using lightning::ai::AiSettings;
 using lightning::ai::Capability;
 using lightning::ai::CatalogFile;
+using lightning::ai::EngineInfo;
 using lightning::ai::ErrorCode;
 using lightning::ai::JobRequest;
 using lightning::ai::JobResult;
@@ -45,23 +54,31 @@ using lightning::ai::whisper::TranscriptionResult;
 using lightning::ai::whisper::WhisperBackend;
 using lightning::ai::whisper::WhisperEngine;
 using lightning::ai::whisper::WhisperEngineFactory;
+using lightning::ai::whisper::whisperDecodeLanguage;
 
 namespace {
 
 const QString kWhisperRuntime = QString::fromUtf8(AI_WHISPER_RUNTIME);
+const QString kMockRuntime = QString::fromUtf8(AI_MOCK_RUNTIME);
 const QString kCatalogDir = QString::fromUtf8(LIGHTNING_AI_TEST_CATALOG_DIR);
 constexpr qint64 kMaxInputBytes = 20LL * 60 * 16000 * 2;
 
 struct FakeState
 {
     mutable QMutex mutex;
+    QWaitCondition changed;
     int loadCount = 0;
     int transcribeCount = 0;
     qsizetype lastPayloadBytes = 0;
     QString lastLanguage;
+    QString servedModel;
     bool rejectLoad = false;
     bool cancelDuring = false;
     bool failTranscription = false;
+    bool englishOnly = false;
+    bool holdTranscribe = false;
+    bool inTranscribe = false;
+    bool releaseTranscribe = false;
 };
 
 class FakeWhisperEngine final : public WhisperEngine
@@ -81,16 +98,20 @@ public:
             return false;
         }
         ++m_state->loadCount;
+        m_model = QFileInfo(modelPath).fileName();
         return true;
     }
 
     void unload() override {}
 
-    bool multilingual() const override { return true; }
+    bool multilingual() const override { return !m_state->englishOnly; }
 
     QString version() const override { return QStringLiteral("fake-1"); }
 
-    int languageCount() const override { return 2; }
+    int languageCount() const override
+    {
+        return m_state->englishOnly ? 1 : 2;
+    }
 
     int languageId(const QString &code) const override
     {
@@ -120,6 +141,13 @@ public:
             ++m_state->transcribeCount;
             m_state->lastPayloadBytes = pcm16.size();
             m_state->lastLanguage = language;
+            m_state->servedModel = m_model;
+            if (m_state->holdTranscribe) {
+                m_state->inTranscribe = true;
+                m_state->changed.wakeAll();
+                while (!m_state->releaseTranscribe)
+                    m_state->changed.wait(&m_state->mutex);
+            }
             if (m_state->failTranscription) {
                 if (errorId)
                     *errorId = QStringLiteral("engine_failed");
@@ -146,6 +174,7 @@ public:
 
 private:
     std::shared_ptr<FakeState> m_state;
+    QString m_model;
 };
 
 WhisperEngineFactory fakeFactory(std::shared_ptr<FakeState> state)
@@ -238,6 +267,79 @@ bool readWavPcm16kMono(const QString &path, QByteArray *pcm, QString *reason)
 
 } // namespace
 
+class HeldRuntime final : public AiRuntime
+{
+    Q_OBJECT
+
+public:
+    using AiRuntime::AiRuntime;
+
+    void hello() override
+    {
+        emit helloFinished(true, QJsonObject{{QStringLiteral("protocol"), 1}});
+    }
+    quint64 probe(const QString &, Capability) override { return 0; }
+    quint64 load(const QString &path, Capability capability, int threads) override
+    {
+        return loadModels({ path }, capability, threads);
+    }
+    quint64 loadModels(const QStringList &paths, Capability, int) override
+    {
+        loads.append(paths);
+        m_loadedModel = paths.value(0);
+        const quint64 id = ++m_nextLoad;
+        emit loadFinished(id, true, QString());
+        return id;
+    }
+    void run(quint64 jobId, const JobRequest &request) override
+    {
+        runs.append(jobId);
+        if (holdNext) {
+            holdNext = false;
+            m_held = jobId;
+            return;
+        }
+        JobResult result;
+        result.jobId = jobId;
+        result.capability = request.capability;
+        result.text = QStringLiteral("done");
+        result.modelId = m_loadedModel;
+        emit jobFinished(result);
+    }
+    void cancel(quint64 jobId) override { cancels.append(jobId); }
+    void shutdown() override {}
+
+    void finishHeld(ErrorCode error)
+    {
+        JobResult result;
+        result.jobId = m_held;
+        result.error = error;
+        m_held = 0;
+        emit jobFinished(result);
+    }
+
+    QList<QStringList> loads;
+    QList<quint64> runs;
+    QList<quint64> cancels;
+    bool holdNext = false;
+
+private:
+    QString m_loadedModel;
+    quint64 m_held = 0;
+    quint64 m_nextLoad = 0;
+};
+
+class HeldRuntimeFactory final : public AiRuntimeFactory
+{
+public:
+    AiRuntime *runtimeFor(const QString &, const QString &) override
+    {
+        return &runtime;
+    }
+
+    HeldRuntime runtime;
+};
+
 class WhisperRuntimeTest : public QObject
 {
     Q_OBJECT
@@ -281,6 +383,11 @@ private Q_SLOTS:
     void cancelBeforeRunIsCancelled();
     void cancelDuringInferenceIsCancelled();
     void autoLanguageIsForwarded();
+    void autoLanguageUsesDecodeNotDetectionOnly();
+    void englishOnlyModelRejectsOtherLanguages();
+    void runKeepsEngineAndModelSnapshot();
+    void runtimeCancelsOnlyTheNamedJob();
+    void managerKeepsRuntimeBusyUntilCancelledJobSettles();
 
     void realRuntimeHelloProbeAndStdoutAreFramed();
     void realRuntimeLoadOfGarbageFails();
@@ -544,6 +651,202 @@ void WhisperRuntimeTest::autoLanguageIsForwarded()
     QCOMPARE(state->lastPayloadBytes, qsizetype(3200));
 }
 
+void WhisperRuntimeTest::autoLanguageUsesDecodeNotDetectionOnly()
+{
+    const auto automatic = whisperDecodeLanguage(QStringLiteral("auto"));
+    QCOMPARE(automatic.language, QByteArrayLiteral("auto"));
+    QVERIFY(!automatic.detectOnly);
+
+    const auto defaulted = whisperDecodeLanguage(QString());
+    QCOMPARE(defaulted.language, QByteArrayLiteral("auto"));
+    QVERIFY(!defaulted.detectOnly);
+
+    const auto explicitChoice = whisperDecodeLanguage(QStringLiteral("de"));
+    QCOMPARE(explicitChoice.language, QByteArrayLiteral("de"));
+    QVERIFY(!explicitChoice.detectOnly);
+}
+
+void WhisperRuntimeTest::englishOnlyModelRejectsOtherLanguages()
+{
+    auto state = std::make_shared<FakeState>();
+    state->englishOnly = true;
+    WhisperBackend backend(fakeFactory(state));
+    QString error;
+    QVERIFY(backend.load(QStringLiteral("/tmp/model.bin"),
+                         Capability::Transcription, 0, &error));
+
+    const QJsonObject probe =
+        backend.probe(QStringLiteral("/tmp/model.bin"), Capability::Transcription);
+    QVERIFY(probe.value(QStringLiteral("ok")).toBool());
+    QStringList languages;
+    for (const QJsonValue &value :
+         probe.value(QStringLiteral("languages")).toArray())
+        languages.append(value.toString());
+    QCOMPARE(languages, QStringList{QStringLiteral("en")});
+
+    std::atomic_bool cancelled{false};
+    RunContext context{cancelled, {}, {}};
+    const JobResult result = backend.run(
+        Capability::Transcription,
+        QJsonObject{{QStringLiteral("language"), QStringLiteral("de")}}, {},
+        QByteArray(3200, '\0'), context);
+    QVERIFY(result.error == ErrorCode::UnsupportedLanguage);
+    QCOMPARE(state->transcribeCount, 0);
+}
+
+void WhisperRuntimeTest::runKeepsEngineAndModelSnapshot()
+{
+    auto state = std::make_shared<FakeState>();
+    WhisperBackend backend(fakeFactory(state));
+    QString error;
+    QVERIFY(backend.load(QStringLiteral("/tmp/a.bin"),
+                         Capability::Transcription, 0, &error));
+
+    {
+        QMutexLocker lock(&state->mutex);
+        state->holdTranscribe = true;
+    }
+    std::atomic_bool cancelled{false};
+    RunContext context{cancelled, {}, {}};
+    JobResult held;
+    std::thread worker([&backend, &context, &held] {
+        held = backend.run(Capability::Transcription, {}, {},
+                           QByteArray(3200, '\0'), context);
+    });
+    const auto inTranscribe = [&state] {
+        QMutexLocker lock(&state->mutex);
+        return state->inTranscribe;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(inTranscribe(), 5000);
+
+    QVERIFY(backend.load(QStringLiteral("/tmp/b.bin"),
+                         Capability::Transcription, 0, &error));
+    {
+        QMutexLocker lock(&state->mutex);
+        state->releaseTranscribe = true;
+        state->changed.wakeAll();
+    }
+    worker.join();
+
+    QVERIFY(held.error == ErrorCode::None);
+    QCOMPARE(held.modelId, QStringLiteral("a.bin"));
+    QCOMPARE(state->servedModel, QStringLiteral("a.bin"));
+
+    const JobResult next = backend.run(Capability::Transcription, {}, {},
+                                       QByteArray(3200, '\0'), context);
+    QVERIFY(next.error == ErrorCode::None);
+    QCOMPARE(next.modelId, QStringLiteral("b.bin"));
+    QCOMPARE(state->servedModel, QStringLiteral("b.bin"));
+}
+
+void WhisperRuntimeTest::runtimeCancelsOnlyTheNamedJob()
+{
+    QVERIFY2(QFileInfo::exists(kMockRuntime), qPrintable(kMockRuntime));
+    AiRuntimeClient client(kMockRuntime);
+    QSignalSpy loadFinished(&client, &AiRuntime::loadFinished);
+    client.load(QStringLiteral("/models/a"), Capability::Transcription, 0);
+    QVERIFY(loadFinished.wait(20000));
+    QVERIFY(loadFinished.takeFirst().at(1).toBool());
+
+    QSignalSpy progress(&client, &AiRuntime::jobProgress);
+    QSignalSpy finished(&client, &AiRuntime::jobFinished);
+
+    JobRequest first = transcriptionRequest();
+    first.params.insert(QStringLiteral("mock"), QStringLiteral("slow"));
+    client.run(11, first);
+    QVERIFY(progress.wait(10000));
+
+    JobRequest second = transcriptionRequest();
+    second.params.insert(QStringLiteral("mock"), QStringLiteral("slow"));
+    client.run(12, second);
+    client.cancel(11);
+
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 2, 20000);
+    JobResult firstResult;
+    JobResult secondResult;
+    bool gotFirst = false;
+    bool gotSecond = false;
+    while (finished.count() > 0) {
+        const JobResult result = takeResult(finished);
+        if (result.jobId == 11) {
+            firstResult = result;
+            gotFirst = true;
+        } else if (result.jobId == 12) {
+            secondResult = result;
+            gotSecond = true;
+        }
+    }
+    QVERIFY(gotFirst);
+    QVERIFY(gotSecond);
+    QVERIFY(firstResult.error == ErrorCode::Cancelled);
+    QVERIFY2(secondResult.error == ErrorCode::None,
+             qPrintable(lightning::ai::errorId(secondResult.error)));
+    QCOMPARE(secondResult.text, QStringLiteral("mock transcript"));
+    QCOMPARE(secondResult.modelId, QStringLiteral("/models/a"));
+}
+
+void WhisperRuntimeTest::managerKeepsRuntimeBusyUntilCancelledJobSettles()
+{
+    HeldRuntimeFactory factory;
+    AiJobManager manager(
+        &factory, [](Capability capability) {
+            EngineInfo info;
+            info.id = QStringLiteral("mock");
+            info.path = QStringLiteral("/runtimes/mock");
+            info.version = QStringLiteral("1");
+            info.installed = true;
+            info.capabilities = {capability};
+            const QString model = capability == Capability::Transcription
+                ? QStringLiteral("/models/a") : QStringLiteral("/models/b");
+            return std::make_optional(std::make_pair(info, model));
+        });
+    manager.setCapabilityEnabled(Capability::Transcription, true);
+    manager.setCapabilityEnabled(Capability::Dictation, true);
+    QSignalSpy finished(&manager, &AiJobManager::jobFinished);
+
+    factory.runtime.holdNext = true;
+    const quint64 first = manager.submit(transcriptionRequest());
+    QCOMPARE(factory.runtime.runs, QList<quint64>{first});
+    QVERIFY(manager.isRunning(first));
+
+    manager.cancel(first);
+    QCOMPARE(factory.runtime.cancels, QList<quint64>{first});
+    QVERIFY(manager.isRunning(first));
+
+    JobRequest second;
+    second.capability = Capability::Dictation;
+    second.payloadInfo.insert(QStringLiteral("kind"), QStringLiteral("pcm16"));
+    second.payloadInfo.insert(QStringLiteral("sampleRate"), 16000);
+    second.payload = QByteArray(3200, '\0');
+    const quint64 secondId = manager.submit(second);
+    QCOMPARE(factory.runtime.loads.size(), 1);
+    QCOMPARE(factory.runtime.runs.size(), 1);
+
+    factory.runtime.finishHeld(ErrorCode::Cancelled);
+    QCOMPARE(finished.count(), 2);
+    JobResult firstResult;
+    JobResult secondResult;
+    bool gotFirst = false;
+    bool gotSecond = false;
+    while (finished.count() > 0) {
+        const JobResult result = takeResult(finished);
+        if (result.jobId == first) {
+            firstResult = result;
+            gotFirst = true;
+        } else if (result.jobId == secondId) {
+            secondResult = result;
+            gotSecond = true;
+        }
+    }
+    QVERIFY(gotFirst);
+    QVERIFY(gotSecond);
+    QVERIFY(firstResult.error == ErrorCode::Cancelled);
+    QVERIFY(secondResult.error == ErrorCode::None);
+    QCOMPARE(secondResult.modelId, QStringLiteral("/models/b"));
+    QCOMPARE(factory.runtime.loads.at(1), QStringList{QStringLiteral("/models/b")});
+    QCOMPARE(factory.runtime.runs.at(1), secondId);
+}
+
 void WhisperRuntimeTest::realRuntimeHelloProbeAndStdoutAreFramed()
 {
     QVERIFY2(QFileInfo::exists(kWhisperRuntime), qPrintable(kWhisperRuntime));
@@ -650,16 +953,21 @@ void WhisperRuntimeTest::realModelTranscription()
     QVERIFY(loadFinished.wait(120000));
     QVERIFY(loadFinished.takeFirst().at(1).toBool());
 
+    const JobRequest request = transcriptionRequest(pcm);
+    QVERIFY(!request.params.contains(QStringLiteral("language")));
     QSignalSpy finished(&client, &AiRuntime::jobFinished);
-    client.run(1, transcriptionRequest(pcm));
+    client.run(1, request);
     QVERIFY(finished.wait(600000));
     const JobResult result = takeResult(finished);
     QVERIFY2(result.error == ErrorCode::None,
              qPrintable(lightning::ai::errorId(result.error)));
     QVERIFY(!result.text.trimmed().isEmpty());
     QVERIFY(!result.segments.isEmpty());
-    QVERIFY(result.segments.first().startMs >= 0);
-    QVERIFY(result.segments.first().endMs >= result.segments.first().startMs);
+    for (const Segment &segment : result.segments) {
+        QVERIFY(segment.startMs >= 0);
+        QVERIFY(segment.endMs >= segment.startMs);
+    }
+    QVERIFY(result.segments.last().endMs > result.segments.first().startMs);
 }
 
 void WhisperRuntimeTest::catalogPinsVerifiedWhisperModels()
