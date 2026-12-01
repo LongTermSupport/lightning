@@ -471,8 +471,8 @@ public:
         if (!QTest::qWaitForWindowActive(quick))
             return false;
         settle();
-        // Production navigation: the header overflow carries the room
-        // information action when the backend cannot manage rooms.
+        // Production navigation: the header overflow carries the widget
+        // status when the backend cannot manage rooms.
         QObject *menu = quick->findChild<QObject *>(
             QStringLiteral("roomHeaderOverflowMenu"));
         if (!menu)
@@ -482,11 +482,11 @@ public:
                 return menu->property("opened").toBool();
             }, kSignalTimeoutMs))
             return false;
-        QObject *roomInfoRow = menu->findChild<QObject *>(
-            QStringLiteral("overflowRoomInfo"));
-        if (!roomInfoRow || !roomInfoRow->property("visible").toBool())
+        QObject *statusRow = menu->findChild<QObject *>(
+            QStringLiteral("overflowWidgetStatus"));
+        if (!statusRow || !statusRow->property("visible").toBool())
             return false;
-        QMetaObject::invokeMethod(roomInfoRow, "triggered");
+        QMetaObject::invokeMethod(statusRow, "triggered");
         if (!QTest::qWaitFor([&] {
                 return pane->property("infoOpen").toBool();
             }, kSignalTimeoutMs))

@@ -528,7 +528,7 @@ Rectangle {
     }
 
     function toggleRoomInfo() {
-        if (!root.isFocusedPane || pane.roomId === "")
+        if (!root.isFocusedPane || pane.roomId === "" || !app.roomInfo.supported)
             return
         if (infoOpen) {
             infoOpen = false
@@ -541,10 +541,21 @@ Rectangle {
     }
 
     function openRoomOverview() {
-        if (!root.isFocusedPane || pane.roomId === "")
+        if (!root.isFocusedPane || pane.roomId === "" || !app.roomInfo.supported)
             return
         infoPanel.openForRoom(pane.roomId)
         infoPanel.section = "overview"
+        infoOpen = true
+        rememberMemberPanel()
+    }
+
+    // The room information icon needs room management; without it the
+    // overflow menu still reaches the widgets status.
+    function openWidgetStatus() {
+        if (!root.isFocusedPane || pane.roomId === "" || !app.widgets)
+            return
+        infoPanel.openForRoom(pane.roomId)
+        infoPanel.section = "widgets"
         infoOpen = true
         rememberMemberPanel()
     }
@@ -1728,11 +1739,17 @@ Rectangle {
                         AppMenuItem {
                             objectName: "overflowRoomInfo"
                             visible: roomInfoButton.folded
-                                     || (app.roomInfo
-                                         && !app.roomInfo.supported)
                             iconName: "info"
                             text: roomInfoButton.actionLabel
                             onTriggered: roomInfoButton.clicked()
+                        }
+                        AppMenuItem {
+                            objectName: "overflowWidgetStatus"
+                            visible: app.widgets
+                                     && !app.roomInfo.supported
+                            iconName: "info"
+                            text: qsTr("Room information")
+                            onTriggered: root.openWidgetStatus()
                         }
                         AppMenuSeparator {
                             visible: roomHeaderActions.foldedActions.length > 0
