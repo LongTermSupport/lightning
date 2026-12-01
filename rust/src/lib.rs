@@ -20441,7 +20441,7 @@ mod media_family_outcome_tests {
             assert!(command, "the typed failure did not use the reserved terminal lane");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["ok"], false);
-            assert_eq!(found["category"], "blocked");
+            assert_eq!(found["category"], "blocked_destination");
             assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9701, lifecycle);
             finish(handle, dir);
