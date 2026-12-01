@@ -9593,6 +9593,7 @@ mod product_event_send_tests {
             server.mock_room_state_encryption().error500().mount().await;
             server
                 .mock_room_send()
+                .ok(event_id!("$never:localhost"))
                 .expect(0)
                 .mount()
                 .await;
@@ -9631,7 +9632,12 @@ mod product_event_send_tests {
         let (server, client) = rt.block_on(async {
             let server = MatrixMockServer::new().await;
             server.mock_room_state_encryption().plain().mount().await;
-            server.mock_room_send().expect(0).mount().await;
+            server
+                .mock_room_send()
+                .ok(event_id!("$never:localhost"))
+                .expect(0)
+                .mount()
+                .await;
             let client = joined_client(&server, room).await;
             (server, client)
         });
