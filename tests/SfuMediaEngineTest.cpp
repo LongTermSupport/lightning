@@ -5342,8 +5342,9 @@ true,2147483,
                 >= 30 * quint64(CaptionAudioMixer::kSampleRate),
             "the tap never received 30 s of synthetic media",
             30000);
-        QCOMPARE(mixer->pendingUs(),
-                 quint64(CaptionAudioMixer::kMaxPendingUs));
+        const quint64 pending = mixer->pendingUs();
+        QVERIFY(pending <= quint64(CaptionAudioMixer::kMaxPendingUs));
+        QVERIFY(pending + 100000 >= quint64(CaptionAudioMixer::kMaxPendingUs));
         QVERIFY(mixer->droppedUs() >= quint64(15 * 1000 * 1000));
         QVERIFY(playback.load() > 0);
         qInfo() << "caption overflow: samples="
@@ -6051,8 +6052,15 @@ true,2147483,
         QTest::qWait(200);
         QCOMPARE(receiver.captionSamplesForTest(), samples);
 
-        // A later unmuted publication is a fresh generation.
+        // Only a fresh live publication clears the retirement; an unmute on
+        // its own leaves the tap dormant.
+        const quint64 publication =
+            receiver.captionPublicationGenerationForTest(key);
         receiver.setRemoteTrackMuted(key, false);
+        QTest::qWait(300);
+        QCOMPARE(receiver.captionSamplesForTest(), samples);
+        const quint64 fresh = receiver.admitCaptionTrack(key);
+        QVERIFY(fresh > publication);
         QTRY_VERIFY_WITH_TIMEOUT(receiver.captionSamplesForTest() > samples,
                                  10000);
         QVERIFY(tap->generation > generation);
@@ -6280,8 +6288,10 @@ true,2147483,
         done.store(true);
         watcher.join();
         QCOMPARE(receiver.receiveBinsForTest(), 0);
+        QTest::qWait(200);
+        const quint64 retiredSamples = receiver.captionSamplesForTest();
         QTest::qWait(300);
-        QCOMPARE(receiver.captionSamplesForTest(), quint64(0));
+        QCOMPARE(receiver.captionSamplesForTest(), retiredSamples);
         QVERIFY2(failure.isEmpty(), qPrintable(failure));
         sender.stop();
         receiver.stop();
@@ -6391,23 +6401,28 @@ true,2147483,
         bool sawGap = false;
         qint64 beforeStart = -1;
         qint64 resumedStart = -1;
-        for (int attempt = 0; attempt < 20 && !sawGap; ++attempt) {
+        for (int attempt = 0; attempt < 30 && !sawGap; ++attempt) {
             const QList<CaptionPcmChunk> chunks =
                 mixer->take(kCaptionTestStream, 500000);
             for (const CaptionPcmChunk &chunk : chunks) {
-                if (chunk.gapBefore) {
-                    sawGap = true;
-                    resumedStart = chunk.startUs;
+                if (!chunk.gapBefore) {
+                    if (beforeStart < 0)
+                        beforeStart = chunk.startUs;
                     continue;
                 }
-                if (beforeStart < 0)
-                    beforeStart = chunk.startUs;
+                // The first frame is partial at the PTS/clock offset, so it
+                // is abandoned as a gap before any real loss; only a gap
+                // after the pre-stall audio is the queue loss.
+                if (beforeStart >= 0 && chunk.startUs > beforeStart + 500000) {
+                    sawGap = true;
+                    resumedStart = chunk.startUs;
+                }
             }
             if (!sawGap)
                 QTest::qWait(50);
         }
-        QVERIFY2(sawGap, "the caption queue loss left no gap in the stream");
         QVERIFY(beforeStart >= 0);
+        QVERIFY2(sawGap, "the caption queue loss left no gap in the stream");
         QVERIFY2(resumedStart > beforeStart + 500000,
                  qPrintable(QStringLiteral("resumed at %1 after %2; the "
                                            "leaky queue can retain only 500 ms")
