@@ -2353,11 +2353,11 @@ Item {
                             clip: (model.formattedBody || "").indexOf("<table") >= 0
                             selectByMouse: !/spoiler:toggle[^>]*><span[^>]*;color:/.test(
                                                model.formattedBody || "")
+                            selectionColor: AppTheme.textSelection
+                            selectedTextColor: AppTheme.text
                             selectByKeyboard: selectByMouse
                             Keys.onPressed: (event) => root.forwardTimelinePagingKey(event)
                             onSelectedTextChanged: root.textSelectionTick++
-                            selectionColor: AppTheme.textSelection
-                            selectedTextColor: AppTheme.text
                             Accessible.name: model.body || ""
 
                             ParagraphDirection {
@@ -2494,11 +2494,11 @@ Item {
                                                    || "").indexOf("<table") >= 0
                                             selectByMouse: !/spoiler:toggle[^>]*><span[^>]*;color:/.test(
                                                                segmentRow.modelData.text || "")
+                                            selectionColor: AppTheme.textSelection
+                                            selectedTextColor: AppTheme.text
                                             selectByKeyboard: selectByMouse
                                             Keys.onPressed: (event) => root.forwardTimelinePagingKey(event)
                                             onSelectedTextChanged: root.textSelectionTick++
-                                            selectionColor: AppTheme.textSelection
-                                            selectedTextColor: AppTheme.text
                                             onLinkHovered: function(link) {}
                                             onLinkActivated: function(link) {
                                                 root.openMessageLink(link)
