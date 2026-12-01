@@ -22218,7 +22218,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>RoomInfoPanel</name>
     <message>
-        <location filename="../qml/RoomInfoPanel.qml" line="+283"/>
+        <location filename="../qml/RoomInfoPanel.qml" line="+285"/>
         <source>Choose room avatar</source>
         <translation>اختر صورة الغرفة الرمزية</translation>
     </message>
@@ -22248,7 +22248,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>إغلاق معلومات الغرفة</translation>
     </message>
     <message>
-        <location line="-305"/>
+        <location line="-307"/>
         <source>Overview</source>
         <translation>نظرة عامة</translation>
     </message>
@@ -22268,7 +22268,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>الوسائط</translation>
     </message>
     <message>
-        <location line="+413"/>
+        <location line="+415"/>
         <source>Notifications</source>
         <translation>الإشعارات</translation>
     </message>
@@ -22331,17 +22331,17 @@ Signing out and signing in again is the only fix.</source>
         <translation>غير معمّاة</translation>
     </message>
     <message>
-        <location line="-592"/>
+        <location line="-594"/>
         <source>Widgets</source>
         <translation>الودجات</translation>
     </message>
     <message>
-        <location line="+2183"/>
+        <location line="+2195"/>
         <source>Open</source>
         <translation>فتح</translation>
     </message>
     <message>
-        <location line="-1485"/>
+        <location line="-1495"/>
         <source>Export room…</source>
         <translation>تصدير الغرفة…</translation>
     </message>
@@ -22610,13 +22610,13 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+21"/>
-        <location line="+773"/>
-        <location line="+99"/>
+        <location line="+783"/>
+        <location line="+100"/>
         <source>Remove</source>
         <translation>إزالة</translation>
     </message>
     <message>
-        <location line="-852"/>
+        <location line="-863"/>
         <source>#another-name</source>
         <translation>#اسم-آخر</translation>
     </message>
@@ -22954,7 +22954,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>محظور</translation>
     </message>
     <message>
-        <location line="+37"/>
+        <location line="+38"/>
+        <source>Widgets are not supported by this build.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+9"/>
         <source>No widgets in this room.</source>
         <translation>لا ودجات في هذه الغرفة.</translation>
     </message>
@@ -22974,7 +22979,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>إضافة ودجة…</translation>
     </message>
     <message>
-        <location line="+111"/>
+        <location line="+112"/>
         <source>Remove widget?</source>
         <translation>إزالة الودجة؟</translation>
     </message>
@@ -40123,7 +40128,7 @@ Proposed audience
 <context>
     <name>TimelinePane</name>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="+871"/>
+        <location filename="../qml/TimelinePane.qml" line="+882"/>
         <source>Seen by 1 person</source>
         <translation>قرأها شخص واحد</translation>
     </message>
@@ -40147,12 +40152,12 @@ Proposed audience
     <message>
         <location filename="../qml/SpaceLobby.qml" line="-520"/>
         <location filename="../qml/TimelinePane.qml" line="+320"/>
-        <location line="+5495"/>
+        <location line="+5503"/>
         <source>Space</source>
         <translation>فضاء</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-5494"/>
+        <location filename="../qml/TimelinePane.qml" line="-5502"/>
         <source>Home</source>
         <translation>الرئيسية</translation>
     </message>
@@ -40192,12 +40197,12 @@ Proposed audience
     </message>
     <message>
         <location line="+20"/>
-        <location line="+287"/>
+        <location line="+295"/>
         <source>Show thread replies</source>
         <translation>إظهار ردود الخيوط</translation>
     </message>
     <message>
-        <location line="-286"/>
+        <location line="-294"/>
         <source>Hide thread replies</source>
         <translation>إخفاء ردود الخيوط</translation>
     </message>
@@ -40254,12 +40259,13 @@ Proposed audience
     <message>
         <location line="+16"/>
         <location line="+2"/>
-        <location line="+3929"/>
+        <location line="+105"/>
+        <location line="+3832"/>
         <source>Room information</source>
         <translation>معلومات الغرفة</translation>
     </message>
     <message>
-        <location line="-3918"/>
+        <location line="-3926"/>
         <location line="+1"/>
         <source>More room actions</source>
         <translation>المزيد من إجراءات الغرفة</translation>
@@ -40275,7 +40281,7 @@ Proposed audience
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="+32"/>
         <source>Chat background…</source>
         <translation>خلفية المحادثة…</translation>
     </message>
@@ -40895,8 +40901,8 @@ Proposed audience
     </message>
     <message>
         <location line="+299"/>
-        <location filename="../qml/TimelinePane.qml" line="-6837"/>
-        <location line="+7014"/>
+        <location filename="../qml/TimelinePane.qml" line="-6856"/>
+        <location line="+7033"/>
         <source>Room</source>
         <translation>غرفة</translation>
     </message>
@@ -40975,13 +40981,13 @@ Proposed audience
         <translation>إلغاء</translation>
     </message>
     <message>
-        <location line="-6094"/>
+        <location line="-6102"/>
         <location line="+65"/>
         <source>View profile</source>
         <translation>عرض الملف الشخصي</translation>
     </message>
     <message>
-        <location line="+5314"/>
+        <location line="+5322"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
         <translation>الصور (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
     </message>
@@ -42586,12 +42592,12 @@ Proposed audience
 <context>
     <name>WidgetController</name>
     <message>
-        <location filename="../src/models/WidgetController.cpp" line="+350"/>
+        <location filename="../src/models/WidgetController.cpp" line="+351"/>
         <source>Opens the Jitsi meeting directly at %1</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+88"/>
+        <location line="+104"/>
         <source>The widget list changed while this was open. Review the widget again before Lightning opens it.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -42704,7 +42710,7 @@ Proposed audience
 <context>
     <name>WidgetOpenSheet</name>
     <message>
-        <location filename="../qml/WidgetOpenSheet.qml" line="+70"/>
+        <location filename="../qml/WidgetOpenSheet.qml" line="+113"/>
         <source>Open this widget?</source>
         <translation>فتح هذه الودجة؟</translation>
     </message>
@@ -42714,7 +42720,7 @@ Proposed audience
         <translation>يفتح Lightning الودجات في متصفحك لا داخل التطبيق، فلا تستطيع الصفحة الوصول إلى حسابك أو مفاتيحك أو رسائلك.</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+45"/>
         <source>Added by %1</source>
         <translation>أضافها %1</translation>
     </message>
@@ -42724,12 +42730,17 @@ Proposed audience
         <translation>سيتلقى الموقع:</translation>
     </message>
     <message>
-        <location line="+34"/>
+        <location line="+63"/>
+        <source>Review again</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+11"/>
         <source>Cancel</source>
         <translation>إلغاء</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+16"/>
         <source>Open in browser</source>
         <translation>فتح في المتصفح</translation>
     </message>

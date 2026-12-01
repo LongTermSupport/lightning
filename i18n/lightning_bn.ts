@@ -21822,7 +21822,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>RoomInfoPanel</name>
     <message>
-        <location filename="../qml/RoomInfoPanel.qml" line="+283"/>
+        <location filename="../qml/RoomInfoPanel.qml" line="+285"/>
         <source>Choose room avatar</source>
         <translation>রুমের অবতার বেছে নিন</translation>
     </message>
@@ -21852,7 +21852,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>রুমের তথ্য বন্ধ করুন</translation>
     </message>
     <message>
-        <location line="-305"/>
+        <location line="-307"/>
         <source>Overview</source>
         <translation>সংক্ষিপ্ত বিবরণ</translation>
     </message>
@@ -21872,7 +21872,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>মিডিয়া</translation>
     </message>
     <message>
-        <location line="+413"/>
+        <location line="+415"/>
         <source>Notifications</source>
         <translation>বিজ্ঞপ্তি</translation>
     </message>
@@ -21935,17 +21935,17 @@ Signing out and signing in again is the only fix.</source>
         <translation>এনক্রিপ্টেড নয়</translation>
     </message>
     <message>
-        <location line="-592"/>
+        <location line="-594"/>
         <source>Widgets</source>
         <translation>উইজেট</translation>
     </message>
     <message>
-        <location line="+2183"/>
+        <location line="+2195"/>
         <source>Open</source>
         <translation>খুলুন</translation>
     </message>
     <message>
-        <location line="-1485"/>
+        <location line="-1495"/>
         <source>Export room…</source>
         <translation>রুম এক্সপোর্ট করুন…</translation>
     </message>
@@ -22206,13 +22206,13 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+21"/>
-        <location line="+773"/>
-        <location line="+99"/>
+        <location line="+783"/>
+        <location line="+100"/>
         <source>Remove</source>
         <translation>সরান</translation>
     </message>
     <message>
-        <location line="-852"/>
+        <location line="-863"/>
         <source>#another-name</source>
         <translation>#another-name</translation>
     </message>
@@ -22546,7 +22546,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>নিষিদ্ধ</translation>
     </message>
     <message>
-        <location line="+37"/>
+        <location line="+38"/>
+        <source>Widgets are not supported by this build.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+9"/>
         <source>No widgets in this room.</source>
         <translation>এই রুমে কোনো উইজেট নেই।</translation>
     </message>
@@ -22566,7 +22571,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>উইজেট যোগ করুন…</translation>
     </message>
     <message>
-        <location line="+111"/>
+        <location line="+112"/>
         <source>Remove widget?</source>
         <translation>উইজেট সরাবেন?</translation>
     </message>
@@ -39323,7 +39328,7 @@ Proposed audience
 <context>
     <name>TimelinePane</name>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="+871"/>
+        <location filename="../qml/TimelinePane.qml" line="+882"/>
         <source>Seen by 1 person</source>
         <translation>১ জন দেখেছেন</translation>
     </message>
@@ -39343,12 +39348,12 @@ Proposed audience
     <message>
         <location filename="../qml/SpaceLobby.qml" line="-520"/>
         <location filename="../qml/TimelinePane.qml" line="+320"/>
-        <location line="+5495"/>
+        <location line="+5503"/>
         <source>Space</source>
         <translation>স্পেস</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-5494"/>
+        <location filename="../qml/TimelinePane.qml" line="-5502"/>
         <source>Home</source>
         <translation>হোম</translation>
     </message>
@@ -39388,12 +39393,12 @@ Proposed audience
     </message>
     <message>
         <location line="+20"/>
-        <location line="+287"/>
+        <location line="+295"/>
         <source>Show thread replies</source>
         <translation>থ্রেডের উত্তর দেখান</translation>
     </message>
     <message>
-        <location line="-286"/>
+        <location line="-294"/>
         <source>Hide thread replies</source>
         <translation>থ্রেডের উত্তর লুকান</translation>
     </message>
@@ -39450,12 +39455,13 @@ Proposed audience
     <message>
         <location line="+16"/>
         <location line="+2"/>
-        <location line="+3929"/>
+        <location line="+105"/>
+        <location line="+3832"/>
         <source>Room information</source>
         <translation>রুমের তথ্য</translation>
     </message>
     <message>
-        <location line="-3918"/>
+        <location line="-3926"/>
         <location line="+1"/>
         <source>More room actions</source>
         <translation>রুমের আরও কাজ</translation>
@@ -39471,7 +39477,7 @@ Proposed audience
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="+32"/>
         <source>Chat background…</source>
         <translation>চ্যাট ব্যাকগ্রাউন্ড…</translation>
     </message>
@@ -40071,8 +40077,8 @@ Proposed audience
     </message>
     <message>
         <location line="+299"/>
-        <location filename="../qml/TimelinePane.qml" line="-6837"/>
-        <location line="+7014"/>
+        <location filename="../qml/TimelinePane.qml" line="-6856"/>
+        <location line="+7033"/>
         <source>Room</source>
         <translation>রুম</translation>
     </message>
@@ -40139,13 +40145,13 @@ Proposed audience
         <translation>বাতিল</translation>
     </message>
     <message>
-        <location line="-6094"/>
+        <location line="-6102"/>
         <location line="+65"/>
         <source>View profile</source>
         <translation>প্রোফাইল দেখুন</translation>
     </message>
     <message>
-        <location line="+5314"/>
+        <location line="+5322"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
         <translation>ছবি (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
     </message>
@@ -41742,12 +41748,12 @@ Proposed audience
 <context>
     <name>WidgetController</name>
     <message>
-        <location filename="../src/models/WidgetController.cpp" line="+350"/>
+        <location filename="../src/models/WidgetController.cpp" line="+351"/>
         <source>Opens the Jitsi meeting directly at %1</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+88"/>
+        <location line="+104"/>
         <source>The widget list changed while this was open. Review the widget again before Lightning opens it.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -41860,7 +41866,7 @@ Proposed audience
 <context>
     <name>WidgetOpenSheet</name>
     <message>
-        <location filename="../qml/WidgetOpenSheet.qml" line="+70"/>
+        <location filename="../qml/WidgetOpenSheet.qml" line="+113"/>
         <source>Open this widget?</source>
         <translation>এই উইজেট খুলবেন?</translation>
     </message>
@@ -41870,7 +41876,7 @@ Proposed audience
         <translation>Lightning উইজেট অ্যাপের ভেতরে না খুলে আপনার ব্রাউজারে খোলে, তাই পেজটি আপনার অ্যাকাউন্ট, কী বা বার্তায় পৌঁছাতে পারে না।</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+45"/>
         <source>Added by %1</source>
         <translation>%1 যোগ করেছেন</translation>
     </message>
@@ -41880,12 +41886,17 @@ Proposed audience
         <translation>সাইট যা পাবে:</translation>
     </message>
     <message>
-        <location line="+34"/>
+        <location line="+63"/>
+        <source>Review again</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+11"/>
         <source>Cancel</source>
         <translation>বাতিল</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+16"/>
         <source>Open in browser</source>
         <translation>ব্রাউজারে খুলুন</translation>
     </message>

@@ -21847,7 +21847,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Widgets</translation>
     </message>
     <message>
-        <location line="+87"/>
+        <location line="+89"/>
         <source>Anyone can read this room&apos;s history without joining, even though not everyone can join it.</source>
         <translation>Jeder kann den Verlauf dieses Raums lesen, ohne beizutreten, auch wenn nicht jeder beitreten kann.</translation>
     </message>
@@ -22281,13 +22281,13 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
     </message>
     <message>
         <location line="+21"/>
-        <location line="+773"/>
-        <location line="+99"/>
+        <location line="+783"/>
+        <location line="+100"/>
         <source>Remove</source>
         <translation>Entfernen</translation>
     </message>
     <message>
-        <location line="-852"/>
+        <location line="-863"/>
         <source>#another-name</source>
         <translation>#anderer-name</translation>
     </message>
@@ -22541,7 +22541,12 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Gebannt</translation>
     </message>
     <message>
-        <location line="+37"/>
+        <location line="+38"/>
+        <source>Widgets are not supported by this build.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+9"/>
         <source>No widgets in this room.</source>
         <translation>Keine Widgets in diesem Raum.</translation>
     </message>
@@ -22566,7 +22571,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Öffnen</translation>
     </message>
     <message>
-        <location line="+48"/>
+        <location line="+49"/>
         <source>Remove widget?</source>
         <translation>Widget entfernen?</translation>
     </message>
@@ -39337,7 +39342,7 @@ Vorgeschlagene Zielgruppe
     </message>
     <message>
         <location line="+21"/>
-        <location filename="../qml/TimelinePane.qml" line="+7292"/>
+        <location filename="../qml/TimelinePane.qml" line="+7311"/>
         <source>Remove</source>
         <translation>Entfernen</translation>
     </message>
@@ -39381,8 +39386,8 @@ Vorgeschlagene Zielgruppe
     </message>
     <message>
         <location line="+29"/>
-        <location filename="../qml/TimelinePane.qml" line="-5987"/>
-        <location line="+5495"/>
+        <location filename="../qml/TimelinePane.qml" line="-5995"/>
+        <location line="+5503"/>
         <source>Space</source>
         <translation>Space</translation>
     </message>
@@ -39406,8 +39411,8 @@ Vorgeschlagene Zielgruppe
     </message>
     <message>
         <location filename="../qml/SpaceLobby.qml" line="+142"/>
-        <location filename="../qml/TimelinePane.qml" line="-6370"/>
-        <location line="+7014"/>
+        <location filename="../qml/TimelinePane.qml" line="-6389"/>
+        <location line="+7033"/>
         <source>Room</source>
         <translation>Raum</translation>
     </message>
@@ -39461,7 +39466,7 @@ Vorgeschlagene Zielgruppe
         <translation>%1 auswählen</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-6598"/>
+        <location filename="../qml/TimelinePane.qml" line="-6606"/>
         <source>Seen by 1 person</source>
         <translation>Von 1 Person gesehen</translation>
     </message>
@@ -39525,12 +39530,12 @@ Vorgeschlagene Zielgruppe
     </message>
     <message>
         <location line="+20"/>
-        <location line="+287"/>
+        <location line="+295"/>
         <source>Show thread replies</source>
         <translation>Thread-Antworten anzeigen</translation>
     </message>
     <message>
-        <location line="-286"/>
+        <location line="-294"/>
         <source>Hide thread replies</source>
         <translation>Thread-Antworten ausblenden</translation>
     </message>
@@ -39587,12 +39592,13 @@ Vorgeschlagene Zielgruppe
     <message>
         <location line="+16"/>
         <location line="+2"/>
-        <location line="+3929"/>
+        <location line="+105"/>
+        <location line="+3832"/>
         <source>Room information</source>
         <translation>Rauminformationen</translation>
     </message>
     <message>
-        <location line="-3918"/>
+        <location line="-3926"/>
         <location line="+1"/>
         <source>More room actions</source>
         <translation>Weitere Raumaktionen</translation>
@@ -39608,7 +39614,7 @@ Vorgeschlagene Zielgruppe
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="+32"/>
         <source>Chat background…</source>
         <translation>Chat-Hintergrund …</translation>
     </message>
@@ -41742,12 +41748,12 @@ Vorgeschlagene Zielgruppe
 <context>
     <name>WidgetController</name>
     <message>
-        <location filename="../src/models/WidgetController.cpp" line="+350"/>
+        <location filename="../src/models/WidgetController.cpp" line="+351"/>
         <source>Opens the Jitsi meeting directly at %1</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+88"/>
+        <location line="+104"/>
         <source>The widget list changed while this was open. Review the widget again before Lightning opens it.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -41860,7 +41866,7 @@ Vorgeschlagene Zielgruppe
 <context>
     <name>WidgetOpenSheet</name>
     <message>
-        <location filename="../qml/WidgetOpenSheet.qml" line="+70"/>
+        <location filename="../qml/WidgetOpenSheet.qml" line="+113"/>
         <source>Open this widget?</source>
         <translation>Dieses Widget öffnen?</translation>
     </message>
@@ -41870,7 +41876,7 @@ Vorgeschlagene Zielgruppe
         <translation>Lightning öffnet Widgets in deinem Browser statt in der App, daher kann die Seite weder dein Konto noch deine Schlüssel oder deine Nachrichten erreichen.</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+45"/>
         <source>Added by %1</source>
         <translation>Hinzugefügt von %1</translation>
     </message>
@@ -41880,12 +41886,17 @@ Vorgeschlagene Zielgruppe
         <translation>Die Seite erhält:</translation>
     </message>
     <message>
-        <location line="+34"/>
+        <location line="+63"/>
+        <source>Review again</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+11"/>
         <source>Cancel</source>
         <translation>Abbrechen</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+16"/>
         <source>Open in browser</source>
         <translation>Im Browser öffnen</translation>
     </message>
