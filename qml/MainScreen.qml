@@ -108,20 +108,6 @@ Item {
         }
         return false
     }
-    readonly property string closeThreadSequence: {
-        var _rev = app.shortcuts.bindingRevision
-        return app.shortcuts.sequenceFor("thread.close")
-    }
-    // Copy owns Ctrl+C in a text field; in a read-only body only with a
-    // selection, since with nothing selected the key closes the thread.
-    function closeThreadKeyCopies() {
-        if (shellRoot.closeThreadSequence !== "Ctrl+C")
-            return false
-        var focused = Window.activeFocusItem
-        if (focused instanceof TextInput || focused instanceof TextEdit)
-            return !focused.readOnly || focused.selectedText !== ""
-        return false
-    }
 
     Shortcut {
         sequences: {
@@ -346,9 +332,11 @@ Item {
         onActivated: timelinePane.openThreadRootInRoom(app.thread.rootEventId)
     }
     Shortcut {
-        sequences: [shellRoot.closeThreadSequence]
-        enabled: app.loggedIn && app.currentScreen === 1 && app.thread.active
-                 && !quickSwitcher.visible && !shellRoot.closeThreadKeyCopies()
+        sequences: {
+            var _rev = app.shortcuts.bindingRevision
+            return [app.shortcuts.sequenceFor("thread.close")]
+        }
+        enabled: app.loggedIn && app.thread.active && !quickSwitcher.visible
         onActivated: app.thread.close()
     }
 

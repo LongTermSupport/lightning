@@ -205,18 +205,12 @@ QString ShortcutRegistry::blockingReservedOwner(const QString &portable,
             || portable == QStringLiteral("E")
             || portable == QStringLiteral("Ctrl+C")))
         return {};
-    if (portable == QStringLiteral("Ctrl+C")) {
-        if (context == DialogContext && actionId == QStringLiteral("dialog.close"))
-            return {};
-        // The menu exists only while its popup is open, which blocks window
-        // shortcuts, so only app-wide ones conflict.
-        if (context == MessageMenuContext && actionId == QStringLiteral("menu.copyText"))
-            return {};
-        // Enabled only on the main screen with a thread open, and the menu's
-        // popup blocks this window shortcut while it is up.
-        if (context == GlobalContext && actionId == QStringLiteral("thread.close"))
-            return {};
-    }
+    if (context == DialogContext
+        && actionId == QStringLiteral("dialog.close")
+        && portable == QStringLiteral("Ctrl+C"))
+        return {};
+    if (context == MessageMenuContext && portable == QStringLiteral("Ctrl+C"))
+        return {};
     if (const Action *action = find(actionId); action && popupReserved(portable, *action))
         return {};
     return owner;
