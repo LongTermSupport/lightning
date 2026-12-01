@@ -1927,6 +1927,9 @@ private slots:
             recoveryCardContainmentError(harness, QStringLiteral("longText"))
                 .isEmpty(),
             2000);
+        const QString initialContainment =
+            recoveryCardContainmentError(harness, QStringLiteral("longText"));
+        QVERIFY2(initialContainment.isEmpty(), qPrintable(initialContainment));
         auto *chipLabel = chip->findChild<QQuickItem *>(
             QStringLiteral("chipLabel"));
         auto *refreshLabel = refresh->findChild<QQuickItem *>(
@@ -1979,6 +1982,10 @@ private slots:
             recoveryCardContainmentError(harness, QStringLiteral("longText"))
                 .isEmpty(),
             2000);
+        const QString expandedContainment =
+            recoveryCardContainmentError(harness, QStringLiteral("longText"));
+        QVERIFY2(expandedContainment.isEmpty(),
+                 qPrintable(expandedContainment));
     }
 
     void settingsKeepsOneRecoveryKeyEntryAndTheCenterAddsNone()

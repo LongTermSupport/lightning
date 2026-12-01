@@ -397,10 +397,12 @@ ColumnLayout {
                                          + root.readinessValueText(
                                                row.key, readinessRow.entry)
 
-                        RowLayout {
+                        GridLayout {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
-                            spacing: AppTheme.spacing8
+                            columns: root.width < 480 ? 1 : 2
+                            columnSpacing: AppTheme.spacing8
+                            rowSpacing: AppTheme.spacing4
                             Label {
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
