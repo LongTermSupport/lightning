@@ -149,6 +149,8 @@ private:
     bool m_rereadWanted = false;
     quint64 m_abandonedPutOp = 0;
     settingsport::State m_abandonedAfterWrite;
+    bool m_abandonedObsolete = false;
+    bool m_writeSuperseded = false;
     settingsport::State m_afterWrite;
     bool m_afterWriteBaseline = false;
 

@@ -388,7 +388,23 @@ private Q_SLOTS:
         QCOMPARE(details.first().toMap().value("serverText").toString(),
                  QStringLiteral("140"));
 
-        r.sync.setClockForTesting(kT0 + 7000);
+        // The same account value confirmed again with a newer timestamp still
+        // refreshes the row's provenance.
+        const int beforeThird = r.client.reads.size();
+        Q_EMIT r.client.syncedSettingsChanged();
+        QTRY_COMPARE(r.client.reads.size(), beforeThird + 1);
+        const QString third = QStringLiteral(
+            "{\"version\":1,\"settings\":{\"textScale\":{\"v\":140,\"t\":%1},"
+            "\"futureField\":{\"v\":7,\"t\":%1}}}").arg(kT0 + 7000);
+        r.answerRead("present", third, 1);
+        QCOMPARE(r.settings.textScale(), 140);
+        details = r.sync.property("conflictDetails").toList();
+        QCOMPARE(details.size(), 1);
+        QCOMPARE(details.first().toMap().value("local").toInt(), 110);
+        QCOMPARE(details.first().toMap().value("server").toInt(), 140);
+        QCOMPARE(details.first().toMap().value("serverTs").toLongLong(), kT0 + 7000);
+
+        r.sync.setClockForTesting(kT0 + 8000);
         bool ok = false;
         QVERIFY(QMetaObject::invokeMethod(&r.sync, "restoreConflict",
                                           Q_RETURN_ARG(bool, ok),
@@ -399,7 +415,7 @@ private Q_SLOTS:
 
         const int reads = r.client.reads.size();
         QTRY_COMPARE(r.client.reads.size(), reads + 1);
-        r.answerRead("present", second, 1);
+        r.answerRead("present", third, 1);
         const QList<Write> w = r.client.writesOf(0);
         QCOMPARE(w.size(), 1);
         QCOMPARE(settingsOf(w.first()).value("futureField").toObject().value("v").toInt(),
@@ -590,6 +606,112 @@ private Q_SLOTS:
         QVERIFY(!r.sync.property("recovering").toBool());
         QCOMPARE(r.client.writesOf(1).size(), 1);
         QCOMPARE(removalOf(r.sync), QString());
+    }
+
+    void aReadDuringAPutKeepsTheOlderPutInFlight()
+    {
+        Rig r;
+        r.settleOn({ { "textScale", 100 } });
+        r.settings.setReducedMotion(true);
+        QTRY_VERIFY(r.client.reads.size() >= 2);
+        r.answerRead("present", blobOf({ { "textScale", 100 } }, kT0 - 5000), 1);
+        QCOMPARE(r.client.writesOf(0).size(), 1);
+        const Write first = r.client.writesOf(0).first();
+
+        const int reads = r.client.reads.size();
+        Q_EMIT r.client.syncedSettingsChanged();
+        QTRY_COMPARE(r.client.reads.size(), reads + 1);
+        r.answerRead("present", blobOf({ { "textScale", 100 } }, kT0 - 2000), 1);
+        QCOMPARE(r.client.writesOf(0).size(), 1);
+
+        Q_EMIT r.client.syncedSettingsWritten(first.opId, 0, true, QString());
+        const int after = r.client.reads.size();
+        QTRY_VERIFY2(r.client.reads.size() > after,
+                     "a superseded PUT did not ask for a fresh merge");
+        r.answerRead("present", blobOf({ { "textScale", 100 } }, kT0 - 2000), 1);
+        QTRY_COMPARE(r.client.writesOf(0).size(), 2);
+        QCOMPARE(settingsOf(r.client.writesOf(0).last())
+                     .value("reducedMotion").toObject().value("v").toBool(),
+                 true);
+    }
+
+    void aLatePutSuccessCannotOverwriteANewerBaseline()
+    {
+        Rig r;
+        r.settleOn({ { "textScale", 100 } });
+        r.settings.setReducedMotion(true);
+        QTRY_VERIFY(r.client.reads.size() >= 2);
+        r.answerRead("present", blobOf({ { "textScale", 100 } }, kT0 - 5000), 1);
+        QCOMPARE(r.client.writesOf(0).size(), 1);
+        const Write first = r.client.writesOf(0).first();
+
+        r.sync.setSyncEnabled(false);
+        r.answerWrite();
+        QVERIFY(!r.sync.enabled());
+        r.sync.setSyncEnabled(true);
+        r.answerWrite();
+        QVERIFY(r.sync.enabled());
+        const int reads = r.client.reads.size();
+        QTRY_COMPARE(r.client.reads.size(), reads + 1);
+        r.answerRead("present", blobOf({ { "reducedMotion", true } }, kT0 + 6000), 1);
+        const qint64 baselineTs =
+            r.sync.stateForTesting().lastTs.value(QStringLiteral("reducedMotion"));
+        QCOMPARE(baselineTs, kT0 + 6000);
+
+        Q_EMIT r.client.syncedSettingsWritten(first.opId, 0, true, QString());
+        QCOMPARE(r.sync.stateForTesting().lastTs.value(QStringLiteral("reducedMotion")),
+                 baselineTs);
+        QVERIFY(r.sync.enabled());
+    }
+
+    void aStalePutAfterReEnableStillSignalsCleanup()
+    {
+        Rig r;
+        r.settleOn({ { "textScale", 100 } });
+        r.settings.setReducedMotion(true);
+        QTRY_VERIFY(r.client.reads.size() >= 2);
+        r.answerRead("present", blobOf({ { "textScale", 100 } }, kT0 - 5000), 1);
+        const Write first = r.client.writesOf(0).first();
+
+        r.sync.setSyncEnabled(false);
+        r.answerWrite();
+        r.sync.setSyncEnabled(true);
+        r.answerWrite();
+        QVERIFY(r.sync.enabled());
+        const int reads = r.client.reads.size();
+        QTRY_COMPARE(r.client.reads.size(), reads + 1);
+        r.answerRead("present", blobOf({ { "reducedMotion", true } }, kT0 + 6000), 1);
+
+        Q_EMIT r.client.syncedSettingsWritten(first.opId, 0, false,
+                                              QStringLiteral("sync_disabled_after_write"));
+        QVERIFY(r.sync.property("recovering").toBool());
+        QCOMPARE(r.client.writesOf(2).size(), 1);
+        QCOMPARE(r.client.writesOf(1).size(), 2);
+    }
+
+    void removalWaitsForADisabledPutToSettle()
+    {
+        Rig r;
+        r.settleOn({ { "textScale", 100 } });
+        r.settings.setReducedMotion(true);
+        QTRY_VERIFY(r.client.reads.size() >= 2);
+        r.answerRead("present", blobOf({ { "textScale", 100 } }, kT0 - 5000), 1);
+        const Write first = r.client.writesOf(0).first();
+
+        r.sync.setSyncEnabled(false);
+        r.answerWrite();
+        QVERIFY(!r.sync.enabled());
+        r.sync.removeFromServer();
+        QCOMPARE(removalOf(r.sync), QStringLiteral("pending"));
+        QCOMPARE(r.client.writesOf(1).size(), 1);
+
+        Q_EMIT r.client.syncedSettingsWritten(first.opId, 0, true, QString());
+        QTRY_COMPARE(r.client.writesOf(1).size(), 2);
+        QCOMPARE(removalOf(r.sync), QStringLiteral("pending"));
+        r.answerWrite();
+        QCOMPARE(r.client.writesOf(2).size(), 1);
+        r.answerWrite();
+        QCOMPARE(removalOf(r.sync), QStringLiteral("confirmed"));
     }
 
     void aStaleCleanupAfterReEnableNeverClearsTheNewUpload()
