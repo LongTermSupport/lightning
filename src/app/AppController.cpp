@@ -4434,6 +4434,20 @@ SpaceChannelModel *AppController::spaceChannels() const
 QuickSwitcherModel *AppController::quickSwitcher() const
 { return m_quickSwitcher.get(); }
 #ifdef LIGHTNING_ENABLE_LOCAL_AI
+namespace {
+bool modelContainsEvent(TimelineModel *model, const QString &eventId)
+{
+    if (!model)
+        return false;
+    for (int row = 0; row < model->rowCount(); ++row) {
+        if (model->index(row, 0).data(TimelineModel::EventIdRole).toString()
+            == eventId)
+            return true;
+    }
+    return false;
+}
+}
+
 TimelineModel *AppController::aiModelForSource(
     const lightning::ai::SourceScope &source, const QString &eventId) const
 {
@@ -4446,11 +4460,11 @@ TimelineModel *AppController::aiModelForSource(
     if (!source.threadRootId.isEmpty()) {
         if (thread && thread->active()
             && thread->rootEventId() == source.threadRootId
-            && !thread->model()->messageDetails(eventId).isEmpty())
+            && modelContainsEvent(thread->model(), eventId))
             return thread->model();
         return nullptr;
     }
-    if (!pane->timeline()->messageDetails(eventId).isEmpty())
+    if (modelContainsEvent(pane->timeline(), eventId))
         return pane->timeline();
     return nullptr;
 }
@@ -4488,20 +4502,6 @@ bool AppController::aiActionForModel(QObject *timelineModel, const QString &even
     return false;
 }
 
-namespace {
-bool modelContainsEvent(TimelineModel *model, const QString &eventId)
-{
-    if (!model)
-        return false;
-    for (int row = 0; row < model->rowCount(); ++row) {
-        if (model->index(row, 0).data(TimelineModel::EventIdRole).toString()
-            == eventId)
-            return true;
-    }
-    return false;
-}
-}
-
 QString AppController::aiSourceKey(const QString &paneId,
                                     const QString &viewRootId,
                                     const QString &roomId,
@@ -4535,6 +4535,16 @@ QByteArray AppController::aiFingerprintForModel(QObject *timelineModel,
 int AppController::aiSourceTrackingCountForTest() const
 {
     return int(m_aiSourceContent.size());
+}
+
+QString AppController::localAiPaneIdForModel(QObject *timelineModel,
+                                               const QString &eventId) const
+{
+    ConversationPane *pane = nullptr;
+    QString viewRootId;
+    TimelineModel *model = nullptr;
+    return aiActionForModel(timelineModel, eventId, &pane, &viewRootId, &model)
+        ? pane->paneId() : QString();
 }
 
 bool AppController::canRunLocalAiForModel(const QString &capability,
@@ -4611,6 +4621,11 @@ int AppController::aiSourceTrackingCountForTest() const
     return 0;
 }
 
+QString AppController::localAiPaneIdForModel(QObject *, const QString &) const
+{
+    return {};
+}
+
 bool AppController::canRunLocalAiForModel(const QString &, QObject *,
                                           const QString &) const
 {
@@ -4670,13 +4685,13 @@ QObject *AppController::ai()
                     scope.threadRootId = inThread ? thread->rootEventId()
                                                   : ref.threadRootId;
                 } else if (viewRootId.isEmpty()) {
-                    if (pane->timeline()->messageDetails(eventId).isEmpty())
+                    if (!modelContainsEvent(pane->timeline(), eventId))
                         return scope;
                     scope.threadRootId.clear();
                 } else {
                     if (!thread || !thread->active()
                         || thread->rootEventId() != viewRootId
-                        || thread->model()->messageDetails(eventId).isEmpty())
+                        || !modelContainsEvent(thread->model(), eventId))
                         return scope;
                     scope.threadRootId = viewRootId;
                 }
@@ -4713,7 +4728,10 @@ QObject *AppController::ai()
                 if (!model)
                     return {};
                 return lightning::ai::TranscriptionPreparer::sourceRevision(
-                    model, scope.accountId, scope.roomId, eventId);
+                    model,
+                    scope.accountId.isEmpty() && m_client
+                        ? m_client->currentUserId() : scope.accountId,
+                    scope.roomId, eventId);
             });
 
         connect(m_ai.get(), &lightning::ai::AiController::operationDiscarded,

@@ -44,7 +44,6 @@ using lightning::ai::SourcePreparer;
 namespace {
 
 const QString kRoomId = QStringLiteral("!room:mock.local");
-const QString kEventId = QStringLiteral("$event");
 
 class TestPreparer final : public SourcePreparer
 {
@@ -261,8 +260,6 @@ private:
                 }
             }
             QVERIFY(!m_rowEventId.isEmpty());
-        } else {
-            m_rowEventId = kEventId;
         }
 
         ai()->engineRegistry()->setSearchDirectoriesForTest(

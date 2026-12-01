@@ -253,7 +253,7 @@ QString TranscriptionPreparer::sourceRevision(TimelineModel *model,
                                               const QString &eventId)
 {
     RowInfo info;
-    if (!readRow(model, eventId, &info))
+    if (!readRow(model, eventId, &info) || !info.usable())
         return {};
     return revisionFor(info, accountId, roomId);
 }
@@ -424,6 +424,10 @@ void TranscriptionPreparer::finishDecode(const Pending &pending,
     request.source.accountId = pending.accountId;
     request.source.roomId = pending.roomId;
     request.source.threadRootId = info.threadRootId;
+#ifdef LIGHTNING_AI_SOURCE_SCOPED_PREPARERS
+    if (pending.scope.isValid())
+        request.source.threadRootId = pending.scope.threadRootId;
+#endif
     request.source.eventIds = { pending.eventId };
     request.source.contentHash = contentHash;
     request.source.revision = pending.revision;

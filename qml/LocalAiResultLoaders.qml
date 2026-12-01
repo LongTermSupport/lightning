@@ -25,7 +25,7 @@ ColumnLayout {
     }
 
     function resultState(capability) {
-        if (!root.ai)
+        if (!root.ai || root.paneId.length === 0)
             return "none"
         root.revisionTick
         return root.ai.resultForPane(root.paneId, root.eventId, capability,

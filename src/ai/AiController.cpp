@@ -843,9 +843,8 @@ void AiController::onJobFinished(const JobResult &result)
         return;
     }
     if (m_sourceRevision && !it->revision.isEmpty()) {
-        const QString eventId = result.source.eventIds.value(0);
-        const QString current = m_sourceRevision(it->scope, eventId);
-        if (!current.isEmpty() && current != it->revision) {
+        const QString current = m_sourceRevision(it->scope, it->eventId);
+        if (current != it->revision) {
             m_pending.erase(it);
             bump();
             return;

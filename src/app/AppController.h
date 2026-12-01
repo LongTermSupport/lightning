@@ -1260,6 +1260,8 @@ public:
                                         QObject *timelineModel,
                                         const QString &eventId,
                                         const QVariantMap &params = {});
+    Q_INVOKABLE QString localAiPaneIdForModel(QObject *timelineModel,
+                                              const QString &eventId) const;
     Q_INVOKABLE bool canRunLocalAiForModel(const QString &capability,
                                            QObject *timelineModel,
                                            const QString &eventId) const;

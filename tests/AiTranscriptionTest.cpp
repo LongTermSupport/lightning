@@ -729,8 +729,10 @@ private Q_SLOTS:
         scopeA.accountId = QStringLiteral("@me:example.org");
         scopeA.paneId = QStringLiteral("paneA");
         scopeA.roomId = m_room;
+        scopeA.threadRootId = QStringLiteral("$threadA");
         lightning::ai::SourceScope scopeB = scopeA;
         scopeB.paneId = QStringLiteral("paneB");
+        scopeB.threadRootId.clear();
 
         int doneA = 0;
         int doneB = 0;
@@ -738,6 +740,7 @@ private Q_SLOTS:
         ErrorCode errorB = ErrorCode::None;
         QString threadA;
         QString threadB;
+        bool preparedB = false;
         preparer->prepareForSource(
             scopeA, m_room, m_event, {},
             [&](std::optional<JobRequest> request, ErrorCode error) {
@@ -751,6 +754,7 @@ private Q_SLOTS:
             [&](std::optional<JobRequest> request, ErrorCode error) {
                 ++doneB;
                 errorB = error;
+                preparedB = request.has_value();
                 if (request)
                     threadB = request->source.threadRootId;
             });
@@ -766,11 +770,20 @@ private Q_SLOTS:
         QCOMPARE(errorA, ErrorCode::SourceChanged);
         QVERIFY(threadA.isEmpty());
         QCOMPARE(errorB, ErrorCode::None);
-        QCOMPARE(threadB, QStringLiteral("$threadB"));
+        QVERIFY(preparedB);
+        QVERIFY(threadB.isEmpty());
+    }
+
+    void heldInferenceRejectsAChangedSourceRevision_data()
+    {
+        QTest::addColumn<QString>("changedRevision");
+        QTest::newRow("replaced") << QStringLiteral("r2");
+        QTest::newRow("unavailable") << QString();
     }
 
     void heldInferenceRejectsAChangedSourceRevision()
     {
+        QFETCH(QString, changedRevision);
         writeModel();
         makeAi();
         m_ai->registerPreparer(
@@ -802,12 +815,12 @@ private Q_SLOTS:
                          .value(QStringLiteral("state")).toString(),
                      QStringLiteral("done"));
 
-        revision = QStringLiteral("r2");
         QVERIFY(m_ai->runForEventInView(
                     QStringLiteral("paneA"), QString(),
                     QStringLiteral("transcription"), m_room, m_event, {})
                 != 0);
         QTRY_COMPARE(m_factory.runtime.runs.size(), 2);
+        revision = changedRevision;
         m_factory.runtime.finishNext();
         QTRY_COMPARE(m_ai->resultForPane(QStringLiteral("paneA"), m_event,
                                          QStringLiteral("transcription"), QString())

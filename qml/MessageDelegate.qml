@@ -972,7 +972,8 @@ Item {
         root.inThreadPanel && root.timelineView
             ? (root.timelineView.suppressRootEventId || "") : ""
     readonly property string aiPaneId:
-        app.focusedPane ? app.focusedPane.paneId : ""
+        typeof app !== "undefined" && app && app.localAiPaneIdForModel
+            ? app.localAiPaneIdForModel(root.timelineModel, model.eventId || "") : ""
     function beginReply(eventId) {
         if (root.postForbiddenFor(eventId))
             return
@@ -4375,7 +4376,7 @@ Item {
                                                 root.menuEventId)
                 onTriggered: app.runLocalAiForModel(
                     "transcription", root.timelineModel,
-                    root.menuEventId, ({ revealed: !root.spoilerHidden }))
+                    model.eventId || "", ({ revealed: !root.spoilerHidden }))
             }
             AppMenuItem {
                 id: localAiExtractTextMenuItem
@@ -4390,7 +4391,7 @@ Item {
                                                 root.menuEventId)
                 onTriggered: app.runLocalAiForModel(
                     "ocr", root.timelineModel,
-                    root.menuEventId, ({ revealed: !root.spoilerHidden }))
+                    model.eventId || "", ({ revealed: !root.spoilerHidden }))
             }
             AppMenuItem {
                 id: localAiTranslateMenuItem
@@ -4404,7 +4405,7 @@ Item {
                                                 root.menuEventId)
                 onTriggered: app.runLocalAiForModel(
                     "translation", root.timelineModel,
-                    root.menuEventId, ({ revealed: !root.spoilerHidden }))
+                    model.eventId || "", ({ revealed: !root.spoilerHidden }))
             }
             AppMenuItem {
                 iconName: "arrow_forward"
