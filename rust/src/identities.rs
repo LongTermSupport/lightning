@@ -398,6 +398,15 @@ mod tests {
         }
     }
 
+    fn request_lines(runtime: &tokio::runtime::Runtime, server: &MatrixMockServer) -> Vec<String> {
+        runtime
+            .block_on(server.server().received_requests())
+            .expect("requests")
+            .iter()
+            .map(|request| format!("{} {}", request.method, request.url.path()))
+            .collect()
+    }
+
     async fn crypto_client(server: &MatrixMockServer, user: &str, device: &str) -> Client {
         let user = UserId::parse(user).expect("user id");
         let device: &DeviceId = device.into();
@@ -507,8 +516,19 @@ mod tests {
 
         let started = wait_for_event(
             &bridge,
-            |event| event["type"] == "verification_request_started",
+            |event| {
+                matches!(
+                    event["type"].as_str(),
+                    Some("verification_request_started" | "verification_failed")
+                )
+            },
             Duration::from_secs(30),
+        );
+        assert_eq!(
+            started["type"],
+            "verification_request_started",
+            "start failed: {started}; requests: {:?}",
+            request_lines(&runtime, &server)
         );
         assert_eq!(started["flow_tag"], OTHER_USER_FLOW_TAG);
         assert_eq!(started["target_user_id"], bob_id.as_str());
@@ -568,8 +588,19 @@ mod tests {
         assert!(reply.is_empty(), "start dispatch: {reply}");
         let started = wait_for_event(
             &bridge,
-            |event| event["type"] == "verification_request_started",
+            |event| {
+                matches!(
+                    event["type"].as_str(),
+                    Some("verification_request_started" | "verification_failed")
+                )
+            },
             Duration::from_secs(30),
+        );
+        assert_eq!(
+            started["type"],
+            "verification_request_started",
+            "start failed: {started}; requests: {:?}",
+            request_lines(&runtime, &server)
         );
         assert_eq!(started["flow_tag"], OTHER_USER_FLOW_TAG);
         assert_eq!(started["target_user_id"], bob_id.as_str());
@@ -630,8 +661,19 @@ mod tests {
         assert!(reply.is_empty(), "start dispatch: {reply}");
         let started = wait_for_event(
             &bridge,
-            |event| event["type"] == "verification_request_started",
+            |event| {
+                matches!(
+                    event["type"].as_str(),
+                    Some("verification_request_started" | "verification_failed")
+                )
+            },
             Duration::from_secs(30),
+        );
+        assert_eq!(
+            started["type"],
+            "verification_request_started",
+            "start failed: {started}; requests: {:?}",
+            request_lines(&runtime, &server)
         );
         assert_eq!(started["target_user_id"], bob_id.as_str());
 
