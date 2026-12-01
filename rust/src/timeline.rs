@@ -5155,10 +5155,7 @@ async fn poll_start_state(
         Ok(relations) => relations,
         Err(()) => return PollCloseState::Unknown,
     };
-    let mut power_levels: Option<
-        matrix_sdk::ruma::events::room::power_levels::RoomPowerLevels,
-    > = None;
-    let mut power_loaded = false;
+    let power_levels = room.power_levels_or_default().await;
     for relation in &relations {
         if is_redacted(relation.raw()) {
             continue;
@@ -5178,19 +5175,7 @@ async fn poll_start_state(
         else {
             continue;
         };
-        if sender == creator {
-            return PollCloseState::Terminal;
-        }
-        if !power_loaded {
-            power_levels = room.power_levels().await.ok();
-            power_loaded = true;
-        }
-        let Some(levels) = power_levels.as_ref() else {
-            // A possible moderator end with unreadable power levels is not
-            // proof that the poll is still open.
-            return PollCloseState::Unknown;
-        };
-        if levels.user_can_redact_event_of_other(&sender) {
+        if end_is_authorized(&creator, &sender, Some(&power_levels)) {
             return PollCloseState::Terminal;
         }
     }
