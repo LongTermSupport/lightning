@@ -1450,11 +1450,13 @@ mod profile_directory_outcome_tests {
 
         use matrix_sdk::authentication::matrix::MatrixSession;
         use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+        use matrix_sdk::ruma::events::AnySyncStateEvent;
         use matrix_sdk::ruma::serde::Raw;
         use matrix_sdk::store::RoomLoadSettings;
         use matrix_sdk_base::RequestedRequiredStates;
+        use serde_json::json;
 
-        fn raw_state(value: Value) -> Raw<matrix_sdk::ruma::events::AnyStateEvent> {
+        fn raw_state(value: Value) -> Raw<AnySyncStateEvent> {
             Raw::from_json_string(value.to_string()).expect("raw state")
         }
 
