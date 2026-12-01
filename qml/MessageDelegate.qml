@@ -5410,7 +5410,7 @@ Item {
                                 objectName: "issueContextTitle"
                                 text: card.contextKind + " · " + card.contextTitle
                                 color: AppTheme.stormText
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                                font.pixelSize: AppTheme.textMeta
                                 font.weight: AppTheme.weightStrong
                                 elide: Label.ElideRight
                                 Layout.fillWidth: true
@@ -5419,7 +5419,7 @@ Item {
                                 objectName: "issueContextEgress"
                                 text: qsTr("No request was made. Opening it shows the site your IP address.")
                                 color: AppTheme.textMuted
-                                font.pixelSize: AppTheme.scaled(AppTheme.textMicro)
+                                font.pixelSize: AppTheme.textMicro
                                 wrapMode: Text.WordWrap
                                 Layout.fillWidth: true
                             }
