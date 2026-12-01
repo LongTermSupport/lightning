@@ -1,6 +1,7 @@
 #include "app/SettingsManager.h"
 #include "matrix/OperationLedger.h"
 
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSettings>
@@ -255,6 +256,170 @@ private Q_SLOTS:
                                        QStringLiteral("failed"),
                                        QStringLiteral("network")));
         QCOMPARE(changed.count(), 2);
+    }
+
+    void profileDirectoryTypedTerminalsSettleOnce()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+
+        QSignalSpy search(&client, &MatrixClient::userSearchFinished);
+        QCOMPARE(client.admitOperationForTest(
+                     50, matrix::operations::Family::Search,
+                     QStringLiteral("user_search")),
+                 50ull);
+        QJsonObject searchEvent = typedResult(
+            QStringLiteral("user_search_result"), 50, true);
+        searchEvent.insert(QStringLiteral("limited"), false);
+        searchEvent.insert(
+            QStringLiteral("results"),
+            QJsonArray{ QJsonObject{
+                { QStringLiteral("user_id"), QStringLiteral("@test:example.me") },
+                { QStringLiteral("display_name"), QStringLiteral("Test") },
+                { QStringLiteral("avatar_url"), QString() },
+            } });
+        deliver(client, searchEvent);
+        QCOMPARE(search.count(), 1);
+        QCOMPARE(search.at(0).at(0).toULongLong(), 50ull);
+        QCOMPARE(search.at(0).at(1).toBool(), true);
+        QCOMPARE(search.at(0).at(2).toList().size(), 1);
+        deliver(client, searchEvent);
+        QCOMPARE(search.count(), 1);
+
+        QSignalSpy profile(&client, &MatrixClient::userProfileFinished);
+        QCOMPARE(client.admitOperationForTest(
+                     51, matrix::operations::Family::Rooms,
+                     QStringLiteral("user_profile"),
+                     QStringLiteral("@bob:example.org")),
+                 51ull);
+        QJsonObject profileEvent = typedResult(
+            QStringLiteral("user_profile_result"), 51, true);
+        profileEvent.insert(QStringLiteral("user_id"),
+                            QStringLiteral("@bob:example.org"));
+        profileEvent.insert(QStringLiteral("display_name"),
+                            QStringLiteral("Bob"));
+        profileEvent.insert(QStringLiteral("avatar_url"), QString());
+        deliver(client, profileEvent);
+        QCOMPARE(profile.count(), 1);
+        QCOMPARE(profile.at(0).at(0).toULongLong(), 51ull);
+        QCOMPARE(profile.at(0).at(1).toBool(), true);
+        QCOMPARE(profile.at(0).at(2).toString(),
+                 QStringLiteral("@bob:example.org"));
+        deliver(client, profileEvent);
+        QCOMPARE(profile.count(), 1);
+
+        QSignalSpy mutual(&client, &MatrixClient::mutualRoomsReceived);
+        QCOMPARE(client.admitOperationForTest(
+                     52, matrix::operations::Family::Rooms,
+                     QStringLiteral("mutual_rooms"),
+                     QStringLiteral("@bob:example.org")),
+                 52ull);
+        QJsonObject mutualEvent = typedResult(
+            QStringLiteral("mutual_rooms_result"), 52, true);
+        mutualEvent.insert(QStringLiteral("user_id"),
+                           QStringLiteral("@bob:example.org"));
+        mutualEvent.insert(QStringLiteral("complete"), true);
+        mutualEvent.insert(
+            QStringLiteral("rooms"),
+            QJsonArray{ QJsonObject{
+                { QStringLiteral("room_id"), QStringLiteral("!shared:example.org") },
+                { QStringLiteral("name"), QStringLiteral("Shared") },
+                { QStringLiteral("avatar_url"), QString() },
+                { QStringLiteral("is_direct"), false },
+            } });
+        deliver(client, mutualEvent);
+        QCOMPARE(mutual.count(), 1);
+        QCOMPARE(mutual.at(0).at(0).toULongLong(), 52ull);
+        QCOMPARE(mutual.at(0).at(1).toString(),
+                 QStringLiteral("@bob:example.org"));
+        QCOMPARE(mutual.at(0).at(2).toList().size(), 1);
+        deliver(client, mutualEvent);
+        QCOMPARE(mutual.count(), 1);
+
+        QSignalSpy joinDate(&client, &MatrixClient::memberJoinDateReceived);
+        QCOMPARE(client.admitOperationForTest(
+                     53, matrix::operations::Family::Rooms,
+                     QStringLiteral("member_join_date:@bob:example.org"),
+                     QStringLiteral("!room:example.org")),
+                 53ull);
+        QJsonObject joinEvent = typedResult(
+            QStringLiteral("member_join_date_result"), 53, true);
+        joinEvent.insert(QStringLiteral("room_id"),
+                         QStringLiteral("!room:example.org"));
+        joinEvent.insert(QStringLiteral("user_id"),
+                         QStringLiteral("@bob:example.org"));
+        joinEvent.insert(QStringLiteral("joined_at_ms"), 1700000000000.0);
+        deliver(client, joinEvent);
+        QCOMPARE(joinDate.count(), 1);
+        QCOMPARE(joinDate.at(0).at(0).toULongLong(), 53ull);
+        QCOMPARE(joinDate.at(0).at(1).toString(),
+                 QStringLiteral("!room:example.org"));
+        QCOMPARE(joinDate.at(0).at(2).toString(),
+                 QStringLiteral("@bob:example.org"));
+        QCOMPARE(joinDate.at(0).at(3).toLongLong(), 1700000000000ll);
+        deliver(client, joinEvent);
+        QCOMPARE(joinDate.count(), 1);
+
+        QSignalSpy recent(&client, &MatrixClient::userRecentEventsReceived);
+        QCOMPARE(client.admitOperationForTest(
+                     54, matrix::operations::Family::Rooms,
+                     QStringLiteral("user_recent_events:@bob:example.org"),
+                     QStringLiteral("!room:example.org")),
+                 54ull);
+        QJsonObject recentEvent = typedResult(
+            QStringLiteral("user_recent_events"), 54, true);
+        recentEvent.insert(QStringLiteral("room_id"),
+                           QStringLiteral("!room:example.org"));
+        recentEvent.insert(QStringLiteral("user_id"),
+                           QStringLiteral("@bob:example.org"));
+        recentEvent.insert(QStringLiteral("next_from"), QString());
+        recentEvent.insert(QStringLiteral("messages"),
+                           QJsonArray{ QStringLiteral("$one") });
+        recentEvent.insert(QStringLiteral("state"), QJsonArray{});
+        deliver(client, recentEvent);
+        QCOMPARE(recent.count(), 1);
+        QCOMPARE(recent.at(0).at(0).toULongLong(), 54ull);
+        QCOMPARE(recent.at(0).at(3).toBool(), true);
+        QCOMPARE(recent.at(0).at(4).toStringList().size(), 1);
+        deliver(client, recentEvent);
+        QCOMPARE(recent.count(), 1);
+    }
+
+    void profileDirectoryGenericFailureKeepsOnePublicSignal()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+
+        QSignalSpy search(&client, &MatrixClient::userSearchFinished);
+        QCOMPARE(client.admitOperationForTest(
+                     55, matrix::operations::Family::Search,
+                     QStringLiteral("user_search")),
+                 55ull);
+        deliver(client, genericOutcome(55, QStringLiteral("search"),
+                                       QStringLiteral("failed"),
+                                       QStringLiteral("network")));
+        QCOMPARE(search.count(), 1);
+        QCOMPARE(search.at(0).at(0).toULongLong(), 55ull);
+        QCOMPARE(search.at(0).at(1).toBool(), false);
+        QCOMPARE(search.at(0).at(4).toString(), QStringLiteral("network"));
+
+        QSignalSpy joinDate(&client, &MatrixClient::memberJoinDateReceived);
+        QCOMPARE(client.admitOperationForTest(
+                     56, matrix::operations::Family::Rooms,
+                     QStringLiteral("member_join_date:@bob:example.org"),
+                     QStringLiteral("!room:example.org")),
+                 56ull);
+        deliver(client, genericOutcome(56, QStringLiteral("rooms"),
+                                       QStringLiteral("panicked")));
+        QCOMPARE(joinDate.count(), 1);
+        QCOMPARE(joinDate.at(0).at(0).toULongLong(), 56ull);
+        QCOMPARE(joinDate.at(0).at(1).toString(),
+                 QStringLiteral("!room:example.org"));
+        QCOMPARE(joinDate.at(0).at(2).toString(),
+                 QStringLiteral("@bob:example.org"));
+        QCOMPARE(joinDate.at(0).at(3).toLongLong(), 0ll);
     }
 #endif
 };

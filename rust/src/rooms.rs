@@ -150,10 +150,10 @@ pub(crate) fn search_users(
     op_id: u64,
 ) -> Result<(), String> {
     let client = require_client(bridge)?;
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let result = client.search_users(&query, limit.clamp(1, 50)).await;
         if !timelines.lifecycle_current(lifecycle) {
             return;
@@ -175,7 +175,7 @@ pub(crate) fn search_users(
                         })
                     })
                     .collect();
-                enqueue(&events, json!({
+                enqueue_terminal_routed(&terminal, None, None, json!({
                     "type": "user_search_result",
                     "op_id": op_id,
                     "lifecycle": lifecycle,
@@ -185,7 +185,7 @@ pub(crate) fn search_users(
                 }));
             }
             Err(err) => {
-                enqueue(&events, json!({
+                enqueue_terminal_routed(&terminal, None, None, json!({
                     "type": "user_search_result",
                     "op_id": op_id,
                     "lifecycle": lifecycle,
@@ -195,7 +195,11 @@ pub(crate) fn search_users(
                 }));
             }
         }
-    });
+    };
+    if !bridge.spawn_correlated_action(
+        "search_users", opoutcome::Family::Search, op_id, action) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -209,10 +213,10 @@ pub(crate) fn fetch_user_profile(
     let client = require_client(bridge)?;
     let uid: OwnedUserId =
         UserId::parse(&user_id).map_err(|_| "invalid Matrix user id".to_owned())?;
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         // Bounded: matrix-sdk's default config retries and honours
         // M_LIMIT_EXCEEDED's retry_after_ms, and DirectAvatarResolver fires one per
         // DM peer right after restore. Room actions are joined on the GUI thread at
@@ -227,7 +231,7 @@ pub(crate) fn fetch_user_profile(
             Ok(inner) => inner,
             Err(_) => {
                 if timelines.lifecycle_current(lifecycle) {
-                    enqueue(&events, json!({
+                    enqueue_terminal_routed(&terminal, None, None, json!({
                         "type": "user_profile_result",
                         "op_id": op_id,
                         "lifecycle": lifecycle,
@@ -254,7 +258,7 @@ pub(crate) fn fetch_user_profile(
                     .and_then(|v| v.as_str())
                     .unwrap_or_default()
                     .to_owned();
-                enqueue(&events, json!({
+                enqueue_terminal_routed(&terminal, None, None, json!({
                     "type": "user_profile_result",
                     "op_id": op_id,
                     "lifecycle": lifecycle,
@@ -265,7 +269,7 @@ pub(crate) fn fetch_user_profile(
                 }));
             }
             Err(err) => {
-                enqueue(&events, json!({
+                enqueue_terminal_routed(&terminal, None, None, json!({
                     "type": "user_profile_result",
                     "op_id": op_id,
                     "lifecycle": lifecycle,
@@ -275,7 +279,11 @@ pub(crate) fn fetch_user_profile(
                 }));
             }
         }
-    });
+    };
+    if !bridge.spawn_correlated_action(
+        "fetch_user_profile", opoutcome::Family::Rooms, op_id, action) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
