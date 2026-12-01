@@ -10,6 +10,7 @@ Rectangle {
     property string eventId: ""
     property string capability: ""
     property string mediaKey: ""
+    property string viewRootId: ""
     property bool hidden: false
 
     readonly property var ai: (typeof app !== "undefined" && app && app.ai)
@@ -19,7 +20,7 @@ Rectangle {
         if (!ai)
             return ({ state: "none" })
         revisionTick
-        return ai.result(eventId, capability)
+        return ai.resultForView(eventId, capability, viewRootId)
     }
     readonly property string titlePrefix: capability === "transcription"
         ? qsTr("Transcript:") : capability === "ocr" ? qsTr("Text in image:")
@@ -168,7 +169,7 @@ Rectangle {
                 objectName: "localAiRetry"
                 visible: root.state.state === "failed"
                 text: qsTr("Retry")
-                onClicked: if (root.ai) root.ai.retry(root.eventId, root.capability)
+                onClicked: if (root.ai) root.ai.retryForView(root.eventId, root.capability, root.viewRootId)
             }
             AppButton {
                 objectName: "localAiCopy"
@@ -187,7 +188,7 @@ Rectangle {
                 text: qsTr("Discard")
                 onClicked: {
                     if (root.ai)
-                        root.ai.discard(root.eventId, root.capability)
+                        root.ai.discardForView(root.eventId, root.capability, root.viewRootId)
                 }
             }
         }

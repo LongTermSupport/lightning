@@ -78,6 +78,9 @@ public:
                                       bool selected);
     Q_INVOKABLE bool canRun(const QString &capability, const QString &roomId,
                             const QString &eventId) const;
+    Q_INVOKABLE bool canRunInView(const QString &capability, const QString &roomId,
+                                  const QString &eventId,
+                                  const QString &viewRootId) const;
     Q_INVOKABLE quint64 runForEvent(const QString &capability, const QString &roomId,
                                     const QString &eventId,
                                     const QVariantMap &params = {});
@@ -90,9 +93,18 @@ public:
         const QString &eventId, const QVariantMap &params = {});
     Q_INVOKABLE QVariantMap result(const QString &eventId,
                                    const QString &capability) const;
+    Q_INVOKABLE QVariantMap resultForView(const QString &eventId,
+                                          const QString &capability,
+                                          const QString &viewRootId) const;
     Q_INVOKABLE void cancel(quint64 jobId);
     Q_INVOKABLE void discard(const QString &eventId, const QString &capability);
+    Q_INVOKABLE void discardForView(const QString &eventId,
+                                    const QString &capability,
+                                    const QString &viewRootId);
     Q_INVOKABLE void retry(const QString &eventId, const QString &capability);
+    Q_INVOKABLE void retryForView(const QString &eventId,
+                                  const QString &capability,
+                                  const QString &viewRootId);
     Q_INVOKABLE void setLabsVisible(bool visible);
     Q_INVOKABLE void downloadModel(const QString &modelId);
     Q_INVOKABLE void cancelModelDownload(const QString &modelId);
@@ -147,7 +159,8 @@ private:
         quint64 pendingId = 0;
     };
 
-    static QString resultKey(const QString &eventId, const QString &capability);
+    static QString resultKey(const QString &eventId, const QString &capability,
+                             const QString &viewRootId = {});
     void refreshRegistry();
     void bump();
     std::optional<ModelInfo> selectedInfo(Capability capability) const;

@@ -27,6 +27,9 @@
 #include "app/AppController.h"
 #include "auth/AuthManager.h"
 #include "media/VoicePlaybackController.h"
+#include "matrix/MockMatrixClient.h"
+#include "models/TimelineModel.h"
+#include "threads/ThreadController.h"
 
 using lightning::ai::AiController;
 using lightning::ai::Capability;
@@ -52,6 +55,21 @@ public:
         return !roomId.isEmpty() && !eventId.isEmpty();
     }
 
+#ifdef LIGHTNING_AI_SOURCE_SCOPED_PREPARERS
+    bool acceptsCapturedSource() const override { return true; }
+
+    void prepareForSource(
+        const lightning::ai::SourceScope &source, const QString &roomId,
+        const QString &eventId, const QVariantMap &params,
+        std::function<void(std::optional<JobRequest>, ErrorCode)> done) override
+    {
+        m_source = source;
+        prepare(roomId, eventId, params, std::move(done));
+    }
+
+    const lightning::ai::SourceScope &source() const { return m_source; }
+#endif
+
     void prepare(const QString &roomId, const QString &eventId,
                  const QVariantMap &params,
                  std::function<void(std::optional<JobRequest>, ErrorCode)> done) override
@@ -70,6 +88,36 @@ public:
 
 private:
     Capability m_capability;
+#ifdef LIGHTNING_AI_SOURCE_SCOPED_PREPARERS
+    lightning::ai::SourceScope m_source;
+#endif
+};
+
+class FakeTimelineView : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(bool threadContext READ threadContext CONSTANT)
+    Q_PROPERTY(QObject *timelineModel READ timelineModel CONSTANT)
+    Q_PROPERTY(QString suppressRootEventId READ suppressRootEventId CONSTANT)
+
+public:
+    FakeTimelineView(bool threadContext, QObject *timelineModel,
+                     const QString &rootEventId, QObject *parent = nullptr)
+        : QObject(parent)
+        , m_threadContext(threadContext)
+        , m_timelineModel(timelineModel)
+        , m_suppressRootEventId(rootEventId)
+    {
+    }
+
+    bool threadContext() const { return m_threadContext; }
+    QObject *timelineModel() const { return m_timelineModel; }
+    QString suppressRootEventId() const { return m_suppressRootEventId; }
+
+private:
+    bool m_threadContext = false;
+    QObject *m_timelineModel = nullptr;
+    QString m_suppressRootEventId;
 };
 
 QQuickItem *findItem(QQuickItem *root, const QString &name)
@@ -103,6 +151,8 @@ private:
     std::unique_ptr<QQmlApplicationEngine> m_engine;
     QQuickItem *m_row = nullptr;
     QQuickWindow *m_window = nullptr;
+    QString m_rowEventId = QStringLiteral("$event");
+    QString m_threadRoot;
 
     QString storeRoot() const
     {
@@ -144,7 +194,7 @@ private:
         modelJson.write(QJsonDocument(record).toJson());
     }
 
-    void loadRow(bool withPreparers)
+    void loadRow(bool withPreparers, bool threadView = false)
     {
         m_controller = std::make_unique<AppController>(AppController::MockBackend);
         QSignalSpy loginSpy(m_controller->auth(), &AuthManager::loginSucceeded);
@@ -153,6 +203,38 @@ private:
                                     QStringLiteral("unused"));
         QVERIFY(loginSpy.wait(5000));
         m_controller->setCurrentRoomId(kRoomId);
+
+        QObject *threadModel = nullptr;
+        if (threadView) {
+            auto *mock = m_controller->findChild<MockMatrixClient *>();
+            QVERIFY(mock);
+            for (const TimelineEvent &event : mock->timeline(kRoomId)) {
+                if (!event.threadRootId.isEmpty()) {
+                    m_threadRoot = event.threadRootId;
+                    break;
+                }
+            }
+            QVERIFY(!m_threadRoot.isEmpty());
+            ThreadController *thread = m_controller->focusedPane()->thread();
+            QVERIFY(thread);
+            thread->openThread(kRoomId, m_threadRoot);
+            QTRY_VERIFY_WITH_TIMEOUT(thread->active(), 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(thread->model()->rowCount() > 0, 5000);
+            threadModel = thread->model();
+            for (int row = 0; row < thread->model()->rowCount(); ++row) {
+                const QString id = thread->model()
+                                       ->index(row, 0)
+                                       .data(TimelineModel::EventIdRole)
+                                       .toString();
+                if (!id.isEmpty()) {
+                    m_rowEventId = id;
+                    break;
+                }
+            }
+            QVERIFY(!m_rowEventId.isEmpty());
+        } else {
+            m_rowEventId = kEventId;
+        }
 
         ai()->engineRegistry()->setSearchDirectoriesForTest(
             { QFileInfo(QString::fromUtf8(AI_MOCK_RUNTIME)).absolutePath() });
@@ -181,7 +263,7 @@ private:
         fixture.insert(QStringLiteral("stateGroupEntries"), QVariantList{});
         fixture.insert(QStringLiteral("showSenderIdentity"), true);
         fixture.insert(QStringLiteral("itemId"), QString{});
-        fixture.insert(QStringLiteral("eventId"), kEventId);
+        fixture.insert(QStringLiteral("eventId"), m_rowEventId);
         fixture.insert(QStringLiteral("sender"),
                        QStringLiteral("@bob:mock.local"));
         fixture.insert(QStringLiteral("senderDisplayName"),
@@ -213,6 +295,11 @@ private:
         QVERIFY(!objects.isEmpty());
         m_row = qobject_cast<QQuickItem *>(objects.first());
         QVERIFY(m_row);
+        if (threadView && threadModel) {
+            auto *view = new FakeTimelineView(true, threadModel, m_threadRoot, m_row);
+            m_row->setProperty("timelineView",
+                               QVariant::fromValue(static_cast<QObject *>(view)));
+        }
         m_row->setWidth(640);
         m_window = new QQuickWindow;
         m_row->setParentItem(m_window->contentItem());
@@ -258,6 +345,30 @@ private Q_SLOTS:
         m_controller.reset();
         QSettings().clear();
         QDir(storeRoot()).removeRecursively();
+    }
+
+    void threadReplyMenuUsesTheCapturedView()
+    {
+#ifdef LIGHTNING_AI_SOURCE_SCOPED_PREPARERS
+        loadRow(true, true);
+        QQuickItem *item = m_row->findChild<QQuickItem *>(
+            QStringLiteral("localAiTranscribeMenuItem"));
+        QVERIFY(item);
+        QTRY_VERIFY_WITH_TIMEOUT(item->isVisible(), 3000);
+
+        QVERIFY(QMetaObject::invokeMethod(item, "triggered"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            ai()->resultForView(m_rowEventId, QStringLiteral("transcription"),
+                                m_threadRoot)
+                .value(QStringLiteral("state")).toString(),
+            QStringLiteral("done"), 20000);
+        QCOMPARE(ai()->resultForView(m_rowEventId, QStringLiteral("transcription"),
+                                     QString())
+                     .value(QStringLiteral("state")).toString(),
+                 QStringLiteral("none"));
+#else
+        QSKIP("captured-source preparer API is not on this tree");
+#endif
     }
 
     void masterOffHidesTheMenuItems()

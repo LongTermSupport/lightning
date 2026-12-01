@@ -23,6 +23,7 @@
 #include "models/MediaHistoryModel.h"
 
 #include <algorithm>
+#include <QCryptographicHash>
 
 #include "app/CustomAppIcon.h"
 #include "app/ApplicationBadge.h"
@@ -2539,9 +2540,11 @@ true, ringSeconds, acceptOffered,
     connect(this, &AppController::accountSwitchingChanged, this, [this] {
         if (!m_accountSwitching)
             return;
+#ifdef LIGHTNING_ENABLE_LOCAL_AI
         m_aiSourceContent.clear();
         if (m_ai)
             m_ai->clearAll();
+#endif
     });
     m_spaceModeration->setClient(m_client.get());
     m_roomClosure->setClient(m_client.get());
@@ -3666,22 +3669,21 @@ ConversationPane *AppController::createExtraPane(const QString &paneId)
 
 void AppController::wireAiPane(ConversationPane *pane)
 {
+#ifdef LIGHTNING_ENABLE_LOCAL_AI
     if (!pane)
         return;
-    connect(pane, &ConversationPane::targetChanged, this, [this] {
+    const auto invalidated = [this] {
+        m_aiSourceContent.clear();
         if (m_ai)
             m_ai->revalidateSources();
-    });
-    connect(pane, &QObject::destroyed, this, [this] {
-        if (m_ai)
-            m_ai->revalidateSources();
-    });
-    if (ThreadController *thread = pane->thread()) {
-        connect(thread, &ThreadController::stateChanged, this, [this] {
-            if (m_ai)
-                m_ai->revalidateSources();
-        });
-    }
+    };
+    connect(pane, &ConversationPane::targetChanged, this, invalidated);
+    connect(pane, &QObject::destroyed, this, invalidated);
+    if (ThreadController *thread = pane->thread())
+        connect(thread, &ThreadController::stateChanged, this, invalidated);
+#else
+    Q_UNUSED(pane);
+#endif
 }
 
 ConversationPane *AppController::paneForAiEvent(const QString &roomId,
@@ -4378,6 +4380,7 @@ SpaceChannelModel *AppController::spaceChannels() const
 { return m_spaceChannels.get(); }
 QuickSwitcherModel *AppController::quickSwitcher() const
 { return m_quickSwitcher.get(); }
+#ifdef LIGHTNING_ENABLE_LOCAL_AI
 TimelineModel *AppController::aiModelForSource(
     const lightning::ai::SourceScope &source, const QString &eventId) const
 {
@@ -4405,8 +4408,8 @@ QString AppController::aiSourceKey(const QString &roomId,
     return roomId + QChar(0x1f) + eventId;
 }
 
-QString AppController::aiFingerprintForModel(QObject *timelineModel,
-                                             const QString &eventId) const
+QByteArray AppController::aiFingerprintForModel(QObject *timelineModel,
+                                                const QString &eventId) const
 {
     auto *model = qobject_cast<TimelineModel *>(timelineModel);
     if (!model)
@@ -4420,10 +4423,38 @@ QString AppController::aiFingerprintForModel(QObject *timelineModel,
             index.data(TimelineModel::FormattedBodyRole).toString(),
             index.data(TimelineModel::MediaKeyRole).toString(),
         };
-        return parts.join(QChar(0x1e));
+        return QCryptographicHash::hash(parts.join(QChar(0x1e)).toUtf8(),
+                                        QCryptographicHash::Sha256);
     }
     return {};
 }
+
+int AppController::aiSourceTrackingCountForTest() const
+{
+    return int(m_aiSourceContent.size());
+}
+#else
+TimelineModel *AppController::aiModelForSource(
+    const lightning::ai::SourceScope &, const QString &) const
+{
+    return nullptr;
+}
+
+QString AppController::aiSourceKey(const QString &, const QString &) const
+{
+    return {};
+}
+
+QByteArray AppController::aiFingerprintForModel(QObject *, const QString &) const
+{
+    return {};
+}
+
+int AppController::aiSourceTrackingCountForTest() const
+{
+    return 0;
+}
+#endif
 
 void AppController::runLocalAiForModel(const QString &capability,
                                         QObject *timelineModel,
@@ -4453,13 +4484,17 @@ void AppController::runLocalAiForModel(const QString &capability,
     }
     if (!pane || !model || model->messageDetails(eventId).isEmpty())
         return;
-    m_aiSourceContent.insert(aiSourceKey(pane->roomId(), eventId),
-                             aiFingerprintForModel(timelineModel, eventId));
     auto *controller = qobject_cast<lightning::ai::AiController *>(ai());
     if (!controller)
         return;
-    controller->runForEventInView(pane->paneId(), viewRootId, capability,
-                                  pane->roomId(), eventId, params);
+    const QByteArray digest = aiFingerprintForModel(timelineModel, eventId);
+    const quint64 operation = controller->runForEventInView(
+        pane->paneId(), viewRootId, capability, pane->roomId(), eventId, params);
+    const QString key = aiSourceKey(pane->roomId(), eventId);
+    if (operation != 0 && !digest.isEmpty())
+        m_aiSourceContent.insert(key, digest);
+    else
+        m_aiSourceContent.remove(key);
 #else
     Q_UNUSED(capability);
     Q_UNUSED(timelineModel);
@@ -4560,6 +4595,7 @@ QObject *AppController::ai()
             });
             connect(m_client.get(), &MatrixClient::eventRedacted, m_ai.get(),
                     [this](const QString &roomId, const QString &eventId) {
+                        m_aiSourceContent.remove(aiSourceKey(roomId, eventId));
                         if (m_ai)
                             m_ai->invalidateSource(roomId, eventId, true);
                     });
@@ -4586,8 +4622,10 @@ QObject *AppController::ai()
                         if (known != m_aiSourceContent.constEnd()) {
                             const QStringList parts{
                                 event.body, event.formattedBody, event.mediaKey };
-                            const QString content = parts.join(QChar(0x1e));
-                            if (content == known.value())
+                            const QByteArray digest = QCryptographicHash::hash(
+                                parts.join(QChar(0x1e)).toUtf8(),
+                                QCryptographicHash::Sha256);
+                            if (digest == known.value())
                                 return;
                             m_aiSourceContent.erase(known);
                         }
@@ -4598,6 +4636,14 @@ QObject *AppController::ai()
         if (m_roomInfo) {
             connect(m_roomInfo.get(), &RoomInfoController::roomLeft, m_ai.get(),
                     [this](const QString &roomId) {
+                        const QString prefix = roomId + QChar(0x1f);
+                        for (auto it = m_aiSourceContent.begin();
+                             it != m_aiSourceContent.end();) {
+                            if (it.key().startsWith(prefix))
+                                it = m_aiSourceContent.erase(it);
+                            else
+                                ++it;
+                        }
                         if (m_ai)
                             m_ai->invalidateRoom(roomId);
                     });
@@ -4605,13 +4651,19 @@ QObject *AppController::ai()
         if (m_appLock) {
             connect(m_appLock.get(), &AppLockController::lockedChanged, m_ai.get(),
                     [this] {
-                        if (m_ai && m_appLock && m_appLock->locked())
+                        if (!m_appLock || !m_appLock->locked())
+                            return;
+                        m_aiSourceContent.clear();
+                        if (m_ai)
                             m_ai->clearAll();
                     });
         }
     }
 #endif
     return m_ai.get();
+#else
+    return nullptr;
+#endif
 }
 QObject *AppController::backup() const { return m_backup.get(); }
 QObject *AppController::accountPrefs() const { return m_accountPrefs.get(); }
@@ -7538,8 +7590,11 @@ void AppController::onLoginSucceeded()
             m_mediaVisibility->reloadForAccount();
         if (m_moderation)
             m_moderation->resetForAccountChange();
+#ifdef LIGHTNING_ENABLE_LOCAL_AI
+        m_aiSourceContent.clear();
         if (m_ai)
             m_ai->clearAll();
+#endif
         if (m_pushRules)
             m_pushRules->resetForAccountChange();
         if (m_roomClosure)

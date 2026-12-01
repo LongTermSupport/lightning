@@ -56,6 +56,7 @@
 #include "app/NotificationNotices.h"
 #include "text/SpellChecker.h"
 
+#include <QByteArray>
 #include <QElapsedTimer>
 #include <QTimer>
 
@@ -756,6 +757,7 @@ public:
         return m_voiceRecorder.get();
     }
     QObject *ai();
+    int aiSourceTrackingCountForTest() const;
     TimelineModel *aiModelForSource(const lightning::ai::SourceScope &source,
                                     const QString &eventId) const;
     QString voiceOwner() const { return m_voiceOwner; }
@@ -1257,11 +1259,13 @@ private:
     ConversationPane *paneForAiEvent(const QString &roomId,
                                      const QString &eventId) const;
     QString aiSourceKey(const QString &roomId, const QString &eventId) const;
-    QString aiFingerprintForModel(QObject *timelineModel,
-                                  const QString &eventId) const;
+    QByteArray aiFingerprintForModel(QObject *timelineModel,
+                                     const QString &eventId) const;
     bool masterMuteIsOn() const;
     void resetSessionNotificationState();
-    QHash<QString, QString> m_aiSourceContent;
+#ifdef LIGHTNING_ENABLE_LOCAL_AI
+    QHash<QString, QByteArray> m_aiSourceContent;
+#endif
     QSet<QString> m_memberHydratedRooms;
     QHash<QString, bool> m_bridgeReadRooms;
     BridgeLabelStore m_bridgeLabels;
@@ -1512,7 +1516,9 @@ private:
     std::unique_ptr<AccountAvatarStore> m_accountAvatars;
     std::unique_ptr<MediaVisibilityStore> m_mediaVisibility;
     std::unique_ptr<VoiceRecorder> m_voiceRecorder;
+#ifdef LIGHTNING_ENABLE_LOCAL_AI
     std::unique_ptr<lightning::ai::AiController> m_ai;
+#endif
     QString m_voiceOwner;
     void retryFailedNotificationModes();
     void refreshStoredNotificationModes();

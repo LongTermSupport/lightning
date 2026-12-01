@@ -18,7 +18,7 @@ QString AiResultStore::keyFor(const JobSource &source, Capability capability,
     eventIds.sort();
     return source.accountId + QChar(0x1f) + source.roomId + QChar(0x1f)
         + eventIds.join(QChar(0x1e)) + QChar(0x1f) + capabilityId(capability)
-        + QChar(0x1f) + paramsKey;
+        + QChar(0x1f) + paramsKey + QChar(0x1f) + source.threadRootId;
 }
 
 qint64 AiResultStore::textBytesOf(const JobResult &result)
@@ -52,12 +52,14 @@ std::optional<JobResult> AiResultStore::get(const QString &accountId,
                                             const QString &roomId,
                                             const QStringList &eventIds,
                                             Capability capability,
-                                            const QString &paramsKey)
+                                            const QString &paramsKey,
+                                            const QString &viewRootId)
 {
     JobSource source;
     source.accountId = accountId;
     source.roomId = roomId;
     source.eventIds = eventIds;
+    source.threadRootId = viewRootId;
 
     const QString key = keyFor(source, capability, paramsKey);
     auto it = m_entries.find(key);
@@ -75,6 +77,24 @@ void AiResultStore::removeEvent(const QString &roomId, const QString &eventId)
         if (it == m_entries.end())
             continue;
         if (it->result.source.roomId == roomId
+            && it->result.source.eventIds.contains(eventId)) {
+            m_textBytes -= it->bytes;
+            m_entries.erase(it);
+        }
+    }
+}
+
+void AiResultStore::removeEventView(const QString &roomId,
+                                    const QString &eventId,
+                                    const QString &viewRootId)
+{
+    const auto keys = m_entries.keys();
+    for (const QString &key : keys) {
+        auto it = m_entries.find(key);
+        if (it == m_entries.end())
+            continue;
+        if (it->result.source.roomId == roomId
+            && it->result.source.threadRootId == viewRootId
             && it->result.source.eventIds.contains(eventId)) {
             m_textBytes -= it->bytes;
             m_entries.erase(it);

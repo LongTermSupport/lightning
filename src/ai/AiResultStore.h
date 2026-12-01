@@ -16,9 +16,12 @@ public:
     void put(const JobResult &result, const QString &paramsKey = {});
     std::optional<JobResult> get(const QString &accountId, const QString &roomId,
                                  const QStringList &eventIds, Capability capability,
-                                 const QString &paramsKey = {});
+                                 const QString &paramsKey = {},
+                                 const QString &viewRootId = {});
 
     void removeEvent(const QString &roomId, const QString &eventId);
+    void removeEventView(const QString &roomId, const QString &eventId,
+                         const QString &viewRootId);
     void removeRoom(const QString &roomId);
     void clearAccount(const QString &accountId);
     void clearAll();
