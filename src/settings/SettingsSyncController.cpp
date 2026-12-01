@@ -272,6 +272,9 @@ void SettingsSyncController::resetForAccount()
     m_abandonedPutOp = 0;
     m_abandonedObsolete = false;
     m_writeSuperseded = false;
+    m_writeOutcomeInvalid = false;
+    m_pendingKeep = QJsonObject();
+    m_keepInFlight = QJsonObject();
     m_rereadWanted = false;
     m_started = false;
     m_enabled = false;
@@ -519,6 +522,8 @@ void SettingsSyncController::onRead(quint64 opId, bool ok, const QString &catego
     if (m_abandonedPutOp != 0)
         m_abandonedObsolete = true;
     if (!m_enabled) {
+        if (m_writeOp != 0)
+            m_writeOutcomeInvalid = true;
         const bool had = m_hasBaseline;
         m_hasBaseline = false;
         m_choiceNeeded = false;
@@ -593,6 +598,12 @@ void SettingsSyncController::applyMerge(const MergeResult &r, const ParsedBlob &
     Q_UNUSED(server);
     // A merge must not replace the only id and outcome of a PUT still in flight.
     m_writeSuperseded = m_writeOp != 0 || m_abandonedPutOp != 0;
+    for (auto it = r.keep.constBegin(); it != r.keep.constEnd(); ++it) {
+        if (m_writeSuperseded)
+            m_pendingKeep.insert(it.key(), it.value());
+        else
+            m_pendingKeep.remove(it.key());
+    }
     if (!r.applyLocal.isEmpty()) {
         m_applying = true;
         const QStringList failed = writeSettings(m_settings.data(), r.applyLocal);
@@ -650,13 +661,23 @@ void SettingsSyncController::applyMerge(const MergeResult &r, const ParsedBlob &
             Q_EMIT changed();
             return;
         }
-        const QByteArray json = QJsonDocument(composeBlob(r.toWrite, r.keep)).toJson(QJsonDocument::Compact);
+        QJsonObject keep = r.keep;
+        m_keepInFlight = QJsonObject();
+        for (auto it = m_pendingKeep.constBegin(); it != m_pendingKeep.constEnd(); ++it) {
+            if (keep.contains(it.key()))
+                continue;
+            keep.insert(it.key(), it.value());
+            m_keepInFlight.insert(it.key(), it.value());
+        }
+        const QByteArray json = QJsonDocument(composeBlob(r.toWrite, keep)).toJson(QJsonDocument::Compact);
         if (json.size() > kMaxBlobBytes) {
+            m_keepInFlight = QJsonObject();
             persistState();
             failWith(QStringLiteral("upload_too_large"));
             return;
         }
         m_afterWrite = r.afterWrite;
+        m_writeOutcomeInvalid = false;
         m_writeGen = m_gen;
         m_writeOp = ++m_nextOp;
         persistState();
@@ -688,6 +709,13 @@ void SettingsSyncController::sendSwitch(bool on, AfterSwitch after)
         1, on ? QStringLiteral("{\"enabled\":true}") : QStringLiteral("{\"enabled\":false}"), m_switchOp);
 }
 
+void SettingsSyncController::discardWrittenKeep()
+{
+    for (const QString &key : m_keepInFlight.keys())
+        m_pendingKeep.remove(key);
+    m_keepInFlight = QJsonObject();
+}
+
 void SettingsSyncController::onWritten(quint64 opId, int kind, bool ok, const QString &category)
 {
     if (kind == 0 && m_abandonedPutOp != 0 && opId == m_abandonedPutOp) {
@@ -695,10 +723,15 @@ void SettingsSyncController::onWritten(quint64 opId, int kind, bool ok, const QS
         const bool obsolete = m_abandonedObsolete;
         m_abandonedObsolete = false;
         if (m_removal == Removal::Pending) {
+            if (ok)
+                discardWrittenKeep();
+            else
+                m_keepInFlight = QJsonObject();
             tryRemove();
             return;
         }
         if (!ok) {
+            m_keepInFlight = QJsonObject();
             if (category == QLatin1String("sync_disabled_after_write")) {
                 setStaleRecovery(true);
                 Q_EMIT changed();
@@ -714,12 +747,16 @@ void SettingsSyncController::onWritten(quint64 opId, int kind, bool ok, const QS
             return;
         }
         if (!obsolete && !m_writeSuperseded) {
+            if (ok)
+                discardWrittenKeep();
             m_state = m_abandonedAfterWrite;
             m_hasBaseline = true;
             persistState();
             Q_EMIT changed();
             return;
         }
+        if (ok)
+            discardWrittenKeep();
         if (m_writeSuperseded && m_enabled) {
             m_writeSuperseded = false;
             requestRead();
@@ -737,8 +774,10 @@ void SettingsSyncController::onWritten(quint64 opId, int kind, bool ok, const QS
             return;
         }
         if (!ok) {
+            m_keepInFlight = QJsonObject();
             if (category == QLatin1String("sync_disabled")) {
                 m_writeSuperseded = false;
+                m_writeOutcomeInvalid = false;
                 m_enabled = false;
                 m_hasBaseline = false;
                 m_state = State();
@@ -750,6 +789,7 @@ void SettingsSyncController::onWritten(quint64 opId, int kind, bool ok, const QS
             }
             if (category == QLatin1String("sync_disabled_after_write")) {
                 m_writeSuperseded = false;
+                m_writeOutcomeInvalid = false;
                 // Our PUT may have landed after another device turned sync off.
                 // This is not a user removal: never write the switch, only ask
                 // Rust to verify it and clear the blob while it is off.
@@ -769,8 +809,22 @@ void SettingsSyncController::onWritten(quint64 opId, int kind, bool ok, const QS
             failWith(category);
             return;
         }
+        if (m_writeOutcomeInvalid) {
+            m_writeOutcomeInvalid = false;
+            m_writeSuperseded = false;
+            discardWrittenKeep();
+            m_hasBaseline = false;
+            m_state = State();
+            m_conflicts.clear();
+            m_conflictDetails.clear();
+            m_error.clear();
+            persistState();
+            Q_EMIT changed();
+            return;
+        }
         if (m_writeSuperseded) {
             m_writeSuperseded = false;
+            discardWrittenKeep();
             m_hasBaseline = true;
             m_lastSyncedMs = nowMs();
             m_error.clear();
@@ -779,6 +833,7 @@ void SettingsSyncController::onWritten(quint64 opId, int kind, bool ok, const QS
             requestRead();
             return;
         }
+        discardWrittenKeep();
         m_state = m_afterWrite;
         m_hasBaseline = true;
         m_lastSyncedMs = nowMs();

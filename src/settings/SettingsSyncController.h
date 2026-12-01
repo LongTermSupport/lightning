@@ -101,6 +101,7 @@ private:
     void setRemoval(Removal removal);
     void requestStaleRecovery();
     void setStaleRecovery(bool pending);
+    void discardWrittenKeep();
     void resetForAccount();
     void loadState();
     void persistState();
@@ -151,6 +152,9 @@ private:
     settingsport::State m_abandonedAfterWrite;
     bool m_abandonedObsolete = false;
     bool m_writeSuperseded = false;
+    bool m_writeOutcomeInvalid = false;
+    QJsonObject m_pendingKeep;
+    QJsonObject m_keepInFlight;
     settingsport::State m_afterWrite;
     bool m_afterWriteBaseline = false;
 

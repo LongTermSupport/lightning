@@ -713,6 +713,113 @@ private Q_SLOTS:
         QCOMPARE(removalOf(r.sync), QStringLiteral("confirmed"));
     }
 
+    void anOverlappingReadKeepsItsOpaqueEntryThroughTheOlderPut()
+    {
+        Rig r;
+        r.settleOn({ { "textScale", 100 }, { "reducedMotion", false } });
+        r.settings.setTextScale(110);
+        QTRY_VERIFY(r.client.reads.size() >= 2);
+        r.answerRead("present",
+                     blobOf({ { "textScale", 100 }, { "reducedMotion", false } },
+                            kT0 - 5000), 1);
+        QCOMPARE(r.client.writesOf(0).size(), 1);
+        const Write first = r.client.writesOf(0).first();
+        QVERIFY(!settingsOf(first).contains(QStringLiteral("futureField")));
+
+        // The other device changed reducedMotion and wrote an opaque entry
+        // while this device's full-blob PUT was still in flight.
+        const int reads = r.client.reads.size();
+        Q_EMIT r.client.syncedSettingsChanged();
+        QTRY_COMPARE(r.client.reads.size(), reads + 1);
+        const QString overlapping = QStringLiteral(
+            "{\"version\":1,\"settings\":{"
+            "\"textScale\":{\"v\":100,\"t\":%1},"
+            "\"reducedMotion\":{\"v\":true,\"t\":%1},"
+            "\"futureField\":{\"v\":7,\"t\":%1}}}").arg(kT0 - 5000);
+        r.answerRead("present", overlapping, 1);
+        QCOMPARE(r.client.writesOf(0).size(), 1);
+
+        const int beforeAnswer = r.client.reads.size();
+        Q_EMIT r.client.syncedSettingsWritten(first.opId, 0, true, QString());
+        QTRY_COMPARE(r.client.reads.size(), beforeAnswer + 1);
+
+        // The old PUT replaced the blob with its own payload: the other known
+        // choice and the opaque entry are gone from the server.
+        const QString afterPut = QStringLiteral(
+            "{\"version\":1,\"settings\":{\"textScale\":{\"v\":110,\"t\":%1}}}")
+            .arg(kT0);
+        r.answerRead("present", afterPut, 1);
+        QCOMPARE(r.client.writesOf(0).size(), 2);
+        const QJsonObject merged = settingsOf(r.client.writesOf(0).last());
+        QCOMPARE(merged.value("textScale").toObject().value("v").toInt(), 110);
+        QCOMPARE(merged.value("reducedMotion").toObject().value("v").toBool(), true);
+        QCOMPARE(merged.value("futureField").toObject().value("v").toInt(), 7);
+    }
+
+    void anOffStateReadInvalidatesAnOlderPutSuccess()
+    {
+        Rig r;
+        r.settleOn({ { "textScale", 100 } });
+        r.settings.setTextScale(110);
+        QTRY_VERIFY(r.client.reads.size() >= 2);
+        r.answerRead("present", blobOf({ { "textScale", 100 } }, kT0 - 5000), 1);
+        QCOMPARE(r.client.writesOf(0).size(), 1);
+        const Write first = r.client.writesOf(0).first();
+
+        const int reads = r.client.reads.size();
+        Q_EMIT r.client.syncedSettingsChanged();
+        QTRY_COMPARE(r.client.reads.size(), reads + 1);
+        r.answerRead("present", blobOf({ { "textScale", 100 } }, kT0 - 5000), 0);
+        QVERIFY(!r.sync.enabled());
+        QCOMPARE(r.sync.state(), QStringLiteral("off"));
+        QVERIFY(r.sync.stateForTesting().lastSynced.isEmpty());
+
+        Q_EMIT r.client.syncedSettingsWritten(first.opId, 0, true, QString());
+        QVERIFY(!r.sync.enabled());
+        QCOMPARE(r.sync.state(), QStringLiteral("off"));
+        QVERIFY2(r.sync.stateForTesting().lastSynced.isEmpty(),
+                 "an off state resurrected the older PUT baseline");
+        QVERIFY(r.sync.stateForTesting().pending.isEmpty());
+
+        const int reReads = r.client.reads.size();
+        Q_EMIT r.client.syncedSettingsChanged();
+        QTRY_COMPARE(r.client.reads.size(), reReads + 1);
+        r.answerRead("present", blobOf({ { "textScale", 140 } }, kT0 + 5000), 1);
+        QCOMPARE(r.sync.state(), QStringLiteral("choice"));
+    }
+
+    void anOffStateReadInvalidatesASupersededPutSuccess()
+    {
+        Rig r;
+        r.settleOn({ { "textScale", 100 } });
+        r.settings.setTextScale(110);
+        QTRY_VERIFY(r.client.reads.size() >= 2);
+        r.answerRead("present", blobOf({ { "textScale", 100 } }, kT0 - 5000), 1);
+        const Write first = r.client.writesOf(0).first();
+
+        const int reads = r.client.reads.size();
+        Q_EMIT r.client.syncedSettingsChanged();
+        QTRY_COMPARE(r.client.reads.size(), reads + 1);
+        r.answerRead("present", blobOf({ { "textScale", 100 } }, kT0 - 4000), 1);
+        QCOMPARE(r.client.writesOf(0).size(), 1);
+
+        const int offReads = r.client.reads.size();
+        Q_EMIT r.client.syncedSettingsChanged();
+        QTRY_COMPARE(r.client.reads.size(), offReads + 1);
+        r.answerRead("present", blobOf({ { "textScale", 100 } }, kT0 - 4000), 0);
+        QVERIFY(!r.sync.enabled());
+
+        Q_EMIT r.client.syncedSettingsWritten(first.opId, 0, true, QString());
+        QVERIFY(r.sync.stateForTesting().lastSynced.isEmpty());
+        QVERIFY(r.sync.stateForTesting().pending.isEmpty());
+
+        const int reReads = r.client.reads.size();
+        Q_EMIT r.client.syncedSettingsChanged();
+        QTRY_COMPARE(r.client.reads.size(), reReads + 1);
+        r.answerRead("present", blobOf({ { "textScale", 140 } }, kT0 + 5000), 1);
+        QCOMPARE(r.sync.state(), QStringLiteral("choice"));
+    }
+
     void aStaleCleanupAfterReEnableNeverClearsTheNewUpload()
     {
         Rig r;
