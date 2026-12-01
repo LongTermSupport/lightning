@@ -240,12 +240,14 @@ private:
     void invalidateMembership(const QString &roomId);
     void invalidateRoomMembership(const QString &roomId);
     void requestCallerMembershipCheck(const QString &roomId,
-                                      const QString &caller);
+                                      const QString &caller,
+                                      bool forAnswer = false);
     void onRoomMemberCheckFinished(quint64 opId, const QString &roomId,
                                    const QStringList &members,
                                    const QStringList &absent);
     bool membershipHasPair(const MembershipSnapshot &snapshot,
                            const QString &sender) const;
+    void dispatchAnswer(const QString &sdp);
     void beginAnswer(bool camera, const QString &offer);
     void handleAnswer(const CallSignal &signal);
     void handleHangup(const CallSignal &signal);
@@ -326,6 +328,11 @@ private:
     QString m_checkRoom;
     QString m_checkCaller;
     quint64 m_checkOp = 0;
+    quint64 m_checkRevision = 0;
+    bool m_checkForAnswer = false;
+    bool m_answerMembershipStale = false;
+    quint64 m_membershipRevision = 0;
+    QString m_heldAnswerSdp;
     MembershipSnapshot m_membership;
     int m_mediaConnectionTimeoutMs = 30000;
     QStringList m_recentEnded;

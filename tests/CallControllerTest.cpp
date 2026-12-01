@@ -134,6 +134,12 @@ public:
         }
         return op;
     }
+    struct DeferredCheck {
+        quint64 op;
+        QString room;
+        QStringList members;
+        QStringList absent;
+    };
     quint64 requestRoomMemberCheck(const QString &roomId,
                                    const QStringList &userIds) override
     {
@@ -142,8 +148,22 @@ public:
         QStringList members = memberCheckMembers;
         if (members.isEmpty())
             members = userIds;
-        Q_EMIT roomMemberCheckFinished(op, roomId, members, memberCheckAbsent);
+        if (deferMemberChecks) {
+            deferredChecks.append(
+                DeferredCheck{op, roomId, members, memberCheckAbsent});
+        } else {
+            Q_EMIT roomMemberCheckFinished(op, roomId, members,
+                                           memberCheckAbsent);
+        }
         return op;
+    }
+    void flushMemberChecks()
+    {
+        const auto checks = deferredChecks;
+        deferredChecks.clear();
+        for (const auto &check : checks)
+            Q_EMIT roomMemberCheckFinished(check.op, check.room,
+                                           check.members, check.absent);
     }
     void flushRoomMembers()
     {
@@ -157,6 +177,8 @@ public:
     int memberCheckRequests = 0;
     QStringList memberCheckMembers;
     QStringList memberCheckAbsent;
+    QList<DeferredCheck> deferredChecks;
+    bool deferMemberChecks = false;
     bool deferMemberReplies = false;
     bool forcePartialSnapshot = false;
     bool failMemberSnapshots = false;
@@ -5615,11 +5637,120 @@ true));
         client.roomOverrides.insert(room.id, room);
         client.memberCheckMembers = {QStringLiteral("@me:x")};
         client.memberCheckAbsent = {QStringLiteral("@peer:x")};
+        client.deferMemberChecks = true;
         Q_EMIT client.membersChanged(room.id);
-        QCOMPARE(calls.state(), CallController::State::Ended);
-        QCOMPARE(ended.size(), 1);
+        QCOMPARE(calls.state(), CallController::State::Ringing);
+        QCOMPARE(client.memberCheckRequests, 1);
 
         media.deliverAnswer(invite.callId, QStringLiteral("v=0 answer"));
+        QVERIFY(client.sent.isEmpty());
+        QCOMPARE(calls.state(), CallController::State::Ringing);
+
+        client.flushMemberChecks();
+        QCOMPARE(calls.state(), CallController::State::Ended);
+        QCOMPARE(ended.size(), 1);
+        QVERIFY(client.sent.isEmpty());
+    }
+
+    void aRevalidatedAnswerIsReleasedOnce()
+    {
+        RecordingCallClient client;
+        client.simulatedUserId = QStringLiteral("@me:x");
+        FakeMediaBackend media;
+        CallController calls;
+        calls.setClient(&client);
+        calls.setMediaBackend(&media);
+        calls.setOwnUserId(QStringLiteral("@me:x"));
+        RoomInfo room;
+        room.id = QStringLiteral("!revalidated-answer:x");
+        room.joinedMemberCount = 2;
+        MemberInfo self;
+        self.userId = QStringLiteral("@me:x");
+        room.members.insert(self.userId, self);
+        MemberInfo peer;
+        peer.userId = QStringLiteral("@peer:x");
+        peer.displayName = QStringLiteral("Peer");
+        room.members.insert(peer.userId, peer);
+        client.roomOverrides.insert(room.id, room);
+        CallSignal invite =
+            freshInvite(QStringLiteral("call-revalidated-answer"), room.id);
+        client.storedDescriptions.insert(invite.eventId,
+                                         QStringLiteral("v=0 offer"));
+        client.emitSignal(invite);
+        QCOMPARE(calls.state(), CallController::State::Ringing);
+
+        client.deferMemberReplies = true;
+        QVERIFY(calls.answer());
+        client.flushRoomMembers();
+        QCOMPARE(media.answerRequests.size(), 1);
+
+        client.memberCheckMembers = {QStringLiteral("@me:x"),
+                                     QStringLiteral("@peer:x")};
+        client.memberCheckAbsent.clear();
+        client.deferMemberChecks = true;
+        Q_EMIT client.membersChanged(room.id);
+        QCOMPARE(calls.state(), CallController::State::Ringing);
+
+        media.deliverAnswer(invite.callId, QStringLiteral("v=0 answer"));
+        QVERIFY(client.sent.isEmpty());
+        QCOMPARE(calls.state(), CallController::State::Ringing);
+
+        client.flushMemberChecks();
+        QCOMPARE(client.sent.size(), 1);
+        QCOMPARE(client.sent.first().kind, QStringLiteral("answer"));
+        QCOMPARE(calls.state(), CallController::State::Connecting);
+    }
+
+    void anOldMembershipReplyCannotAuthorizeANewerState()
+    {
+        RecordingCallClient client;
+        client.simulatedUserId = QStringLiteral("@me:x");
+        FakeMediaBackend media;
+        CallController calls;
+        calls.setClient(&client);
+        calls.setMediaBackend(&media);
+        calls.setOwnUserId(QStringLiteral("@me:x"));
+        RoomInfo room;
+        room.id = QStringLiteral("!stale-check:x");
+        room.joinedMemberCount = 2;
+        MemberInfo self;
+        self.userId = QStringLiteral("@me:x");
+        room.members.insert(self.userId, self);
+        MemberInfo peer;
+        peer.userId = QStringLiteral("@peer:x");
+        peer.displayName = QStringLiteral("Peer");
+        room.members.insert(peer.userId, peer);
+        client.roomOverrides.insert(room.id, room);
+        CallSignal invite =
+            freshInvite(QStringLiteral("call-stale-check"), room.id);
+        client.storedDescriptions.insert(invite.eventId,
+                                         QStringLiteral("v=0 offer"));
+        client.emitSignal(invite);
+        QCOMPARE(calls.state(), CallController::State::Ringing);
+
+        client.deferMemberReplies = true;
+        QVERIFY(calls.answer());
+        client.flushRoomMembers();
+        QCOMPARE(media.answerRequests.size(), 1);
+        QSignalSpy ended(&calls, &CallController::incomingCallEnded);
+
+        client.deferMemberChecks = true;
+        client.memberCheckMembers = {QStringLiteral("@me:x"),
+                                     QStringLiteral("@peer:x")};
+        client.memberCheckAbsent.clear();
+        Q_EMIT client.membersChanged(room.id);
+        media.deliverAnswer(invite.callId, QStringLiteral("v=0 answer"));
+        QVERIFY(client.sent.isEmpty());
+
+        client.memberCheckMembers = {QStringLiteral("@me:x")};
+        client.memberCheckAbsent = {QStringLiteral("@peer:x")};
+        Q_EMIT client.membersChanged(room.id);
+        QCOMPARE(client.memberCheckRequests, 2);
+        QCOMPARE(calls.state(), CallController::State::Ringing);
+
+        client.flushMemberChecks();
+        QCOMPARE(calls.state(), CallController::State::Ended);
+        QCOMPARE(ended.size(), 1);
         QVERIFY(client.sent.isEmpty());
     }
 
