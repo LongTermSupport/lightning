@@ -9522,24 +9522,23 @@ mod product_event_send_tests {
         drop(rt);
     }
 
-    #[test]
-    fn a_queued_result_keeps_its_sdk_transaction_under_command_pressure() {
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_queued_result_keeps_its_sdk_transaction_under_command_pressure() {
         let room = room_id!("!product:localhost");
-        let rt = tokio::runtime::Runtime::new().expect("runtime");
-        let (server, client) = rt.block_on(async {
-            let server = MatrixMockServer::new().await;
-            server.mock_room_state_encryption().plain().mount().await;
-            server
-                .mock_room_send()
-                .ok(event_id!("$queued:localhost"))
-                .mount()
-                .await;
-            let client = joined_client(&server, room).await;
-            (server, client)
-        });
+        let server = MatrixMockServer::new().await;
+        server.mock_room_state_encryption().plain().mount().await;
+        server
+            .mock_room_send()
+            .ok(event_id!("$queued:localhost"))
+            .mount()
+            .await;
+        let client = joined_client(&server, room).await;
         let mut updates = {
             let room_handle = client.get_room(room).expect("joined room");
-            rt.block_on(room_handle.send_queue().subscribe())
+            room_handle
+                .send_queue()
+                .subscribe()
+                .await
                 .expect("subscribe")
                 .1
         };
@@ -9580,9 +9579,8 @@ mod product_event_send_tests {
             bridge.command_events.lock().unwrap().len() <= crate::COMMAND_QUEUE_CAP,
             "the command lane grew past its bound"
         );
-        rt.block_on(async move { drop(bridge) });
+        drop(bridge);
         drop(server);
-        drop(rt);
     }
 
     #[test]
