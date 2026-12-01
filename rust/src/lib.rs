@@ -9149,6 +9149,48 @@ fn index_jobs_plan(bridge: &RustClient, resume: bool) -> Result<search::StartPla
         .map_err(|_| "the operation queue is busy".to_owned())
 }
 
+async fn index_all_walk(
+    client: &Client,
+    timelines: &Arc<timeline::TimelineRegistry>,
+    index: &Arc<Mutex<Option<localsearch::SearchIndex>>>,
+    room_id: &str,
+    gate: &indexall::RunGate,
+) -> indexall::RoomResult {
+    let Ok(parsed) = RoomId::parse(room_id) else {
+        return indexall::RoomResult::Gone;
+    };
+    let Some(room) = client.get_room(&parsed) else {
+        return indexall::RoomResult::Gone;
+    };
+    if !matches!(room.state(), matrix_sdk::RoomState::Joined)
+        || !room.encryption_state().is_encrypted()
+    {
+        return indexall::RoomResult::Gone;
+    }
+    if (gate.alive)() {
+        timelines.prefetch_backup_keys_for_room(client, room_id).await;
+    }
+    match localsearch::deep_index_room_gated(&room, index, gate, localsearch::DEEP_MAX_PAGES)
+        .await
+    {
+        Ok(outcome) if outcome.busy => indexall::RoomResult::Busy,
+        Ok(outcome) if outcome.interrupted => indexall::RoomResult::Interrupted {
+            written: outcome.written,
+        },
+        Ok(outcome) => {
+            gate.control.note_utd_sessions(room_id, outcome.utd_sessions);
+            indexall::RoomResult::Done {
+                written: outcome.written,
+                undecryptable: outcome.undecryptable,
+            }
+        }
+        Err(error) => indexall::RoomResult::Failed {
+            rate_limited: error.rate_limited,
+            retry_after_ms: error.retry_after_ms,
+        },
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn drive_index_all(
     gate: indexall::RunGate,
