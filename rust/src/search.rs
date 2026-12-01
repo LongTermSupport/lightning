@@ -561,6 +561,8 @@ impl IndexJobs {
                 emit_cancelled_final: false,
             });
         } else {
+            let mut job = job;
+            job.phase = JobPhase::Paused;
             self.job = Some(job);
         }
         let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.controls)
