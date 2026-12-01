@@ -191,6 +191,7 @@ pub(crate) enum State {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Refusal {
     Busy,
+    Invalid,
     Retired,
     Duplicate,
     Poisoned,
@@ -330,6 +331,9 @@ impl Ledger {
     }
 
     pub(crate) fn admit(&self, key: OperationKey, family: Family) -> Admission {
+        if key.op_id == 0 {
+            return Admission::Refused(Refusal::Invalid);
+        }
         if self.is_poisoned() {
             return Admission::Refused(Refusal::Poisoned);
         }
@@ -517,8 +521,7 @@ impl Ledger {
         })
     }
 
-    /// Drop every nonterminal operation and undelivered terminal for one
-    /// lifecycle, then refuse that lifecycle for the rest of the bridge.
+    /// Drop records through this lifecycle and refuse new admissions to them.
     pub(crate) fn retire_lifecycle(&self, bridge: u64, lifecycle: u64) -> usize {
         let Some(mut inner) = self.lock() else {
             return 0;
@@ -526,7 +529,7 @@ impl Ledger {
         let doomed: Vec<OperationKey> = inner
             .entries
             .iter()
-            .filter(|(key, _)| key.bridge == bridge && key.lifecycle == lifecycle)
+            .filter(|(key, _)| key.bridge == bridge && key.lifecycle <= lifecycle)
             .map(|(key, _)| *key)
             .collect();
         let mut detached = 0;
@@ -574,7 +577,7 @@ impl Ledger {
             }
         }
         inner.order.retain(|queued| queued.bridge != bridge);
-        inner.retired.remove(&bridge);
+        inner.retired.insert(bridge, u64::MAX);
         inner.diagnostics = Diagnostics::default();
         detached
     }
@@ -786,7 +789,7 @@ mod tests {
         ];
         for (index, (start, action, expected, accepted)) in table.into_iter().enumerate() {
             let ledger = ledger(4);
-            let key = OperationKey::new(1, 1, index as u64);
+            let key = OperationKey::new(1, 1, index as u64 + 1);
             let guard = admit(&ledger, key, Family::Generic);
             reach(&ledger, &guard, &key, start);
             let (state, got_accepted) = drive(&ledger, &guard, &key, action);
@@ -963,23 +966,42 @@ mod tests {
     fn retirement_releases_capacity_and_resets_bridge_diagnostics() {
         let ledger = ledger(2);
         let first = OperationKey::new(5, 1, 1);
-        let second = OperationKey::new(5, 1, 2);
+        let second = OperationKey::new(5, 2, 2);
         let first_guard = admit(&ledger, first, Family::Media);
-        let _second_guard = admit(&ledger, second, Family::Media);
+        let second_guard = admit(&ledger, second, Family::Media);
         assert_eq!(first_guard.finish(Terminal::Succeeded), Settlement::Won);
-        assert_eq!(ledger.retire_lifecycle(5, 1), 2);
+        assert_eq!(ledger.retire_lifecycle(5, 2), 2);
         assert_eq!(ledger.reserved(), 0);
+        assert_eq!(second_guard.finish(Terminal::Succeeded), Settlement::Stale);
         assert!(
             ledger.poll_terminal().is_none(),
             "retirement drops the terminal"
         );
-        let third = OperationKey::new(5, 2, 3);
-        let _third_guard = admit(&ledger, third, Family::Media);
+        let third = OperationKey::new(5, 3, 3);
+        let third_guard = admit(&ledger, third, Family::Media);
         assert_eq!(ledger.diagnostics().detached, 1);
         assert_eq!(ledger.diagnostics().dropped_terminals, 1);
         assert_eq!(ledger.retire_bridge(5), 1);
         assert_eq!(ledger.reserved(), 0);
         assert_eq!(ledger.diagnostics(), Diagnostics::default());
+        assert!(matches!(
+            ledger.admit(third, Family::Media),
+            Admission::Refused(Refusal::Retired)
+        ));
+        let replacement = OperationKey::new(6, 3, 3);
+        let _replacement_guard = admit(&ledger, replacement, Family::Media);
+        assert_eq!(third_guard.finish(Terminal::Succeeded), Settlement::Stale);
+        assert_eq!(ledger.state(&replacement), Some(State::Pending));
+    }
+
+    #[test]
+    fn zero_operation_id_is_refused_without_reserving_capacity() {
+        let ledger = ledger(1);
+        assert!(matches!(
+            ledger.admit(OperationKey::new(5, 1, 0), Family::Media),
+            Admission::Refused(Refusal::Invalid)
+        ));
+        assert_eq!(ledger.reserved(), 0);
     }
 
     #[test]
