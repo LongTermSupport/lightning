@@ -807,14 +807,18 @@ private Q_SLOTS:
     void wheelingUpStopsFollowingTheNewestReply_data()
     {
         QTest::addColumn<qreal>("stepPx");
+        QTest::addColumn<qreal>("pixelStep");
         // A hi-res or slowed wheel moves less than the follow slack per step.
-        QTest::newRow("small step") << qreal(4);
-        QTest::newRow("full notch") << qreal(0);
+        QTest::newRow("small step") << qreal(4) << qreal(0);
+        QTest::newRow("full notch") << qreal(0) << qreal(0);
+        // A touchpad reports pixel deltas; the same upward move must stop following.
+        QTest::newRow("touchpad pixel delta") << qreal(0) << qreal(24);
     }
 
     void wheelingUpStopsFollowingTheNewestReply()
     {
         QFETCH(qreal, stepPx);
+        QFETCH(qreal, pixelStep);
         AppController controller(AppController::MockBackend);
         QVERIFY(login(controller));
         auto *mock = controller.findChild<MockMatrixClient *>();
@@ -882,12 +886,25 @@ private Q_SLOTS:
         };
         const QPoint centre = replyList->mapToScene(
             QPointF(replyList->width() / 2, replyList->height() / 2)).toPoint();
-        const auto wheel = [&](int angle) {
-            QWheelEvent event(QPointF(centre),
-                              QPointF(window.mapToGlobal(centre)), QPoint(),
-                              QPoint(0, angle), Qt::NoButton, {},
-                              Qt::NoScrollPhase, false);
-            QCoreApplication::sendEvent(&window, &event);
+        const QPointingDevice touchpad(
+            QStringLiteral("thread touchpad"), 17,
+            QInputDevice::DeviceType::TouchPad,
+            QPointingDevice::PointerType::Generic,
+            QInputDevice::Capability::Scroll, 1, 3);
+        const auto wheel = [&](int angle, int pixels = 0) {
+            if (pixels != 0) {
+                QWheelEvent event(QPointF(centre),
+                                  QPointF(window.mapToGlobal(centre)), QPoint(0, pixels),
+                                  QPoint(), Qt::NoButton, {}, Qt::NoScrollPhase, false,
+                                  Qt::MouseEventNotSynthesized, &touchpad);
+                QCoreApplication::sendEvent(&window, &event);
+            } else {
+                QWheelEvent event(QPointF(centre),
+                                  QPointF(window.mapToGlobal(centre)), QPoint(),
+                                  QPoint(0, angle), Qt::NoButton, {},
+                                  Qt::NoScrollPhase, false);
+                QCoreApplication::sendEvent(&window, &event);
+            }
             QTRY_VERIFY_WITH_TIMEOUT(!scroll->motionActive(), kSignalTimeoutMs);
         };
         QTRY_VERIFY_WITH_TIMEOUT(replyList->property("count").toInt() >= 40,
@@ -899,7 +916,10 @@ private Q_SLOTS:
 
         const qreal notch = scroll->notchDistance(replyList->height());
         QVERIFY(notch > stepPx * 2);
-        wheel(stepPx > 0 ? qRound(stepPx / notch * 120.0) : 120);
+        if (pixelStep > 0)
+            wheel(0, qRound(pixelStep));
+        else
+            wheel(stepPx > 0 ? qRound(stepPx / notch * 120.0) : 120);
         if (QTest::currentTestFailed())
             return;
         const qreal moved = distanceFromEnd() - atEnd;
@@ -914,6 +934,30 @@ private Q_SLOTS:
         QVERIFY2(qAbs(replyList->property("contentY").toReal() - before) < 0.5,
                  "a new reply pulled the reader back to the newest reply");
 
+        const auto visibleAnchor = [&] {
+            struct Anchor { QString id; qreal viewportY = 0; };
+            int row = -1;
+            QMetaObject::invokeMethod(
+                replyList, "indexAt", Q_RETURN_ARG(int, row),
+                Q_ARG(qreal, replyList->width() / 2),
+                Q_ARG(qreal, replyList->property("contentY").toReal()
+                             + replyList->property("topMargin").toReal() + 1));
+            QQuickItem *item = nullptr;
+            if (row >= 0)
+                QMetaObject::invokeMethod(
+                    replyList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, item),
+                    Q_ARG(int, row));
+            Anchor anchor;
+            if (item) {
+                anchor.id = controller.thread()->model()->stableIdAt(row);
+                anchor.viewportY =
+                    item->y() - replyList->property("contentY").toReal();
+            }
+            return anchor;
+        };
+        const auto anchorBeforePage = visibleAnchor();
+        QVERIFY(!anchorBeforePage.id.isEmpty());
+
         const int rowsBeforePage = controller.thread()->model()->rowCount();
         controller.thread()->model()->requestOlder();
         QTRY_VERIFY_WITH_TIMEOUT(
@@ -922,6 +966,20 @@ private Q_SLOTS:
         QTest::qWait(300);
         QVERIFY2(!following() && distanceFromEnd() > atEnd + 2,
                  "an older page pulled the reader back to the newest reply");
+        const int anchorRow = controller.thread()->model()->rowForStableId(
+            anchorBeforePage.id);
+        QVERIFY(anchorRow >= 0);
+        QQuickItem *anchorItem = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(
+            replyList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, anchorItem),
+            Q_ARG(int, anchorRow)));
+        QVERIFY(anchorItem != nullptr);
+        const qreal anchorViewportY =
+            anchorItem->y() - replyList->property("contentY").toReal();
+        QVERIFY2(qAbs(anchorViewportY - anchorBeforePage.viewportY) < 1.0,
+                 qPrintable(QStringLiteral("an older page moved the visible anchor "
+                                           "by %1 px")
+                                .arg(anchorViewportY - anchorBeforePage.viewportY)));
 
         wheel(-1200);
         wheel(-1200);
