@@ -93,6 +93,7 @@ Rectangle {
 
     Row {
         id: chipContent
+        width: Math.min(implicitWidth, root.width - 2 * AppTheme.chipPaddingH)
         anchors.centerIn: parent
         spacing: AppTheme.spacing2
 
@@ -117,8 +118,7 @@ Rectangle {
             color: root._ink
             elide: Text.ElideRight
             width: Math.max(0, Math.min(implicitWidth,
-                root.width - 2 * AppTheme.chipPaddingH
-                - root._iconWidth - root._contentGap))
+                chipContent.width - root._iconWidth - root._contentGap))
             anchors.verticalCenter: parent.verticalCenter
         }
     }

@@ -110,6 +110,7 @@ AbstractButton {
 
         Row {
             id: contentRow
+            width: Math.min(implicitWidth, contentBox.width)
             anchors.centerIn: parent
             spacing: (root.iconName.length > 0 || root.busy)
                      ? AppTheme.buttonIconGap : 0
@@ -150,7 +151,7 @@ AbstractButton {
                 verticalAlignment: Text.AlignVCenter
                 elide: Label.ElideRight
                 width: Math.max(0, Math.min(implicitWidth,
-                    contentBox.width - root._leadingWidth - root._contentGap))
+                    contentRow.width - root._leadingWidth - root._contentGap))
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
