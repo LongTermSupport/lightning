@@ -10987,7 +10987,7 @@ void SfuMediaEngine::retireCaptionTrack(const QString &trackKey)
     QMutexLocker lock(&tap->mutex);
     if (!tap->live.load())
         return;
-    if (!tap->muted.exchange(true))
+    if (tap->muted.exchange(true))
         return;
     if (tap->mixer) {
         tap->mixer->removeTrack(tap->trackKey);

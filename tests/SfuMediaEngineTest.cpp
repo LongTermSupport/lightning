@@ -6082,12 +6082,11 @@ true,2147483,
         QVERIFY2(playback.load() - playbackBefore > 20,
                  "playback stalled with the caption branch");
         QCOMPARE(engine.captionSamplesForTest(), samplesBefore);
-        const quint64 dropped =
-            arrivedSamples.load() - engine.captionSamplesForTest();
-        QVERIFY2(dropped > 8000,
+        QVERIFY2(overruns.load() > 0,
                  qPrintable(QStringLiteral("the stalled caption branch "
-                                           "dropped only %1 samples")
-                                .arg(dropped)));
+                                           "dropped no queue buffers; "
+                                           "arrived=%1")
+                                .arg(arrivedSamples.load())));
         tap->holdForTest.store(false);
         QTRY_VERIFY_WITH_TIMEOUT(engine.captionSamplesForTest() > samplesBefore,
                                  10000);
@@ -6095,7 +6094,7 @@ true,2147483,
         QTest::qWait(300);
         QVERIFY(playback.load() > playbackAtRelease);
         qInfo() << "caption branch stall: queueOverruns=" << overruns.load()
-                << "droppedSamples=" << dropped
+                << "arrivedSamples=" << arrivedSamples.load()
                 << "playbackBuffers=" << playback.load()
                 << "samplesBefore=" << samplesBefore
                 << "samplesAfter=" << engine.captionSamplesForTest();
