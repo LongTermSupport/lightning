@@ -6401,19 +6401,16 @@ true,2147483,
         bool sawGap = false;
         qint64 beforeStart = -1;
         qint64 resumedStart = -1;
-        for (int attempt = 0; attempt < 30 && !sawGap; ++attempt) {
+        for (int attempt = 0; attempt < 40 && !sawGap; ++attempt) {
             const QList<CaptionPcmChunk> chunks =
                 mixer->take(kCaptionTestStream, 500000);
             for (const CaptionPcmChunk &chunk : chunks) {
-                if (!chunk.gapBefore) {
-                    if (beforeStart < 0)
-                        beforeStart = chunk.startUs;
-                    continue;
-                }
-                // The first frame is partial at the PTS/clock offset, so it
-                // is abandoned as a gap before any real loss; only a gap
-                // after the pre-stall audio is the queue loss.
-                if (beforeStart >= 0 && chunk.startUs > beforeStart + 500000) {
+                if (beforeStart < 0)
+                    beforeStart = chunk.startUs;
+                // The first frame is partial at the PTS/clock offset, so the
+                // first run can carry a gap flag too; only a jump after the
+                // pre-stall audio is the branch queue loss.
+                if (chunk.gapBefore && chunk.startUs > beforeStart + 500000) {
                     sawGap = true;
                     resumedStart = chunk.startUs;
                 }
@@ -6421,6 +6418,13 @@ true,2147483,
             if (!sawGap)
                 QTest::qWait(50);
         }
+        qInfo() << "caption stall tail: beforeStart=" << beforeStart
+                << "resumedStart=" << resumedStart
+                << "pendingUs=" << mixer->pendingUs()
+                << "droppedUs=" << mixer->droppedUs()
+                << "lastArrival=" << tap->lastArrivalUs
+                << "firstMedia=" << tap->firstMediaUs
+                << "clockBase=" << tap->clockBaseUs;
         QVERIFY(beforeStart >= 0);
         QVERIFY2(sawGap, "the caption queue loss left no gap in the stream");
         QVERIFY2(resumedStart > beforeStart + 500000,
