@@ -512,6 +512,27 @@ fn classify_account(
     if matches!(stored, StoredMarker::Absent) && !protect_requested {
         // Without a protection request no key can be created, so the open
         // keeps its existing plain path and the Labs guards stay in charge.
+        // A keyed database without a marker must still never open plaintext.
+        if let Ok(probe) = probe_layout(store_path) {
+            let cache = store_path.join(crate::cachelayout::CACHE_DIR);
+            let mut databases = vec![
+                store_path.join(STATE_DATABASE_NAME),
+                store_path.join(CRYPTO_DATABASE_NAME),
+            ];
+            for db in [
+                store_path.join(crate::cachelayout::EVENT_CACHE_DB),
+                cache.join(crate::cachelayout::EVENT_CACHE_DB),
+            ] {
+                if path_exists(&db).unwrap_or(false) {
+                    databases.push(db);
+                }
+            }
+            for db in databases {
+                if has_keyed_cipher(&db).unwrap_or(false) {
+                    return (Route::Refuse("a keyed store has no protection record"), probe);
+                }
+            }
+        }
         return (Route::Plain, LayoutProbe::empty());
     }
     let probe = match probe_layout(store_path) {
@@ -2442,6 +2463,16 @@ mod tests {
         assert!(!marker_path(&store.0).exists(), "a marker was invented");
         assert_eq!(cipher_row(&state_db).as_ref(), Some(&cipher_before));
         assert!(fs::metadata(&state_db).unwrap().len() > 0, "the keyed store was rewritten");
+
+        // The protection preference being off must not turn the keyed bytes
+        // into a plaintext open either.
+        set_protection(756, &store.0, false, "acct-protected");
+        assert_eq!(protection_plan(&store.0), PROTECTION_REFUSED);
+        open_in(&store.0, None)
+            .await
+            .err()
+            .expect("keyed bytes must refuse with the preference off");
+        assert_eq!(cipher_row(&state_db).as_ref(), Some(&cipher_before));
 
         forget_store(756, &store.0);
     }
