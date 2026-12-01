@@ -5032,36 +5032,18 @@ pub(crate) fn send_product_event(
             }
             let event = match plan.mode {
                 crate::productevents::SendMode::DurableQueue => {
-                    let queue = room.send_queue();
-                    let updates = match queue.subscribe().await {
-                        Ok((_, updates)) => Some(updates),
-                        Err(_) => None,
-                    };
                     let raw: Raw<matrix_sdk::ruma::events::AnyMessageLikeEventContent> =
                         Raw::from_json(
                             serde_json::value::to_raw_value(&content)
                                 .expect("validated product content is JSON"),
                         );
-                    match queue.send_raw(raw, plan.kind.event_type().to_owned()).await {
-                        Ok(_) => {
-                            let transaction_id = updates
-                                .and_then(|mut updates| loop {
-                                    match updates.try_recv() {
-                                        Ok(matrix_sdk::send_queue::RoomSendQueueUpdate::NewLocalEvent(echo)) => {
-                                            break Some(echo.transaction_id.to_string());
-                                        }
-                                        Ok(_) => continue,
-                                        Err(_) => break None,
-                                    }
-                                })
-                                .unwrap_or_default();
-                            json!({
-                                "type": "product_event_result", "lifecycle": lifecycle,
-                                "op_id": op_id, "room_id": room_id, "ok": true,
-                                "encrypted": encrypted, "stage": "queued", "shared": false,
-                                "transaction_id": transaction_id,
-                            })
-                        }
+                    match room.send_queue().send_raw(raw, plan.kind.event_type().to_owned()).await {
+                        Ok(handle) => json!({
+                            "type": "product_event_result", "lifecycle": lifecycle,
+                            "op_id": op_id, "room_id": room_id, "ok": true,
+                            "encrypted": encrypted, "stage": "queued", "shared": false,
+                            "transaction_id": handle.transaction_id().as_str(),
+                        }),
                         Err(_) => json!({
                             "type": "product_event_result", "lifecycle": lifecycle,
                             "op_id": op_id, "room_id": room_id, "ok": false,
