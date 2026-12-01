@@ -788,6 +788,58 @@ private Q_SLOTS:
         QVERIFY(findEntry(entries, QString::fromLatin1(kRoomKeysEntryName)));
     }
 
+#ifdef Q_OS_LINUX
+    void linuxCommittedSourceSubstitutionIsNotPublished()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString target = dir.filePath(QStringLiteral("bundle.zip"));
+        const QByteArray decoy = QByteArrayLiteral("decoy key bytes");
+        QString substitutePath;
+        QString movedPath;
+        bool substituted = false;
+
+        WriteRequest request = requestFor(target);
+        request.beforePublishCommit = [&] {
+            const QStringList staging = QDir(dir.path()).entryList(
+                { QStringLiteral(".lightning-backup-*") },
+                QDir::Dirs | QDir::Hidden | QDir::System);
+            if (staging.size() != 1)
+                return;
+            const QString stagingPath = QDir(dir.path()).filePath(staging.first());
+            const QStringList temps = QDir(stagingPath).entryList(
+                { QStringLiteral(".publish.tmp-*") },
+                QDir::Files | QDir::Hidden | QDir::System);
+            if (temps.size() != 1)
+                return;
+            substitutePath = QDir(stagingPath).filePath(temps.first());
+            movedPath = substitutePath + QStringLiteral(".moved");
+            if (!QDir().rename(substitutePath, movedPath))
+                return;
+            QFile substitute(substitutePath);
+            if (!substitute.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                return;
+            substitute.write(decoy);
+            substitute.close();
+            substituted = true;
+        };
+        const WriteResult result = writeBundle(request);
+        QVERIFY(substituted);
+        QCOMPARE(result.status, WriteStatus::Ok);
+        QVERIFY(result.cleanupFailed);
+        QCOMPARE(readAll(substitutePath), decoy);
+        QVERIFY(!readAll(target).contains(decoy));
+
+        bool ok = false;
+        const auto entries = readBundle(readAll(target), &ok);
+        QVERIFY(ok);
+        const auto *keys = findEntry(entries, QString::fromLatin1(kRoomKeysEntryName));
+        QVERIFY(keys);
+        QCOMPARE(keys->data, kKeys);
+        QCOMPARE(readAll(movedPath), readAll(target));
+    }
+#endif
+
 #ifdef Q_OS_WIN
     void windowsLateSourceSubstitutionIsRefused()
     {
@@ -857,6 +909,125 @@ private Q_SLOTS:
         QCOMPARE(result.status, WriteStatus::TargetChanged);
         QCOMPARE(readAll(target), replacement);
         QCOMPARE(readAll(moved), QByteArrayLiteral("previous bundle"));
+    }
+
+    void windowsCommittedSourceSubstitutionIsNotPublished()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString target = dir.filePath(QStringLiteral("bundle.zip"));
+        const QByteArray decoy = QByteArrayLiteral("decoy key bytes");
+        QString substitutePath;
+        QString movedPath;
+        bool substituted = false;
+
+        WriteRequest request = requestFor(target);
+        request.beforePublishCommit = [&] {
+            const QStringList staging = QDir(dir.path()).entryList(
+                { QStringLiteral(".lightning-backup-*") },
+                QDir::Dirs | QDir::Hidden | QDir::System);
+            if (staging.size() != 1)
+                return;
+            const QString stagingPath = QDir(dir.path()).filePath(staging.first());
+            const QStringList temps = QDir(stagingPath).entryList(
+                { QStringLiteral(".publish.tmp-*") },
+                QDir::Files | QDir::Hidden | QDir::System);
+            if (temps.size() != 1)
+                return;
+            substitutePath = QDir(stagingPath).filePath(temps.first());
+            movedPath = substitutePath + QStringLiteral(".moved");
+            if (!QDir().rename(substitutePath, movedPath))
+                return;
+            QFile substitute(substitutePath);
+            if (!substitute.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                return;
+            substitute.write(decoy);
+            substitute.close();
+            substituted = true;
+        };
+        const WriteResult result = writeBundle(request);
+        QVERIFY(substituted);
+        QCOMPARE(result.status, WriteStatus::Ok);
+        QVERIFY(result.cleanupFailed);
+        QCOMPARE(readAll(substitutePath), decoy);
+        QVERIFY(!QFileInfo::exists(movedPath));
+        QVERIFY(!readAll(target).contains(decoy));
+
+        bool ok = false;
+        const auto entries = readBundle(readAll(target), &ok);
+        QVERIFY(ok);
+        const auto *keys = findEntry(entries, QString::fromLatin1(kRoomKeysEntryName));
+        QVERIFY(keys);
+        QCOMPARE(keys->data, kKeys);
+    }
+
+    void windowsSubstitutedCleanupEntryIsNotDeleted()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString target = dir.filePath(QStringLiteral("bundle.zip"));
+        const QByteArray decoy = QByteArrayLiteral("decoy key bytes");
+        QString entryPath;
+        QString movedPath;
+        bool substituted = false;
+
+        WriteRequest request = requestFor(target);
+        request.beforeEntryRemoval = [&](const QString &name) {
+            if (substituted || name != QString::fromLatin1(kRoomKeysEntryName))
+                return;
+            const QStringList staging = QDir(dir.path()).entryList(
+                { QStringLiteral(".lightning-backup-*") },
+                QDir::Dirs | QDir::Hidden | QDir::System);
+            if (staging.size() != 1)
+                return;
+            const QString stagingPath = QDir(dir.path()).filePath(staging.first());
+            entryPath = QDir(stagingPath).filePath(name);
+            movedPath = entryPath + QStringLiteral(".moved");
+            if (!QDir().rename(entryPath, movedPath))
+                return;
+            QFile substitute(entryPath);
+            if (!substitute.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                return;
+            substitute.write(decoy);
+            substitute.close();
+            substituted = true;
+        };
+        const WriteResult result = writeBundle(request);
+        QVERIFY(substituted);
+        QCOMPARE(result.status, WriteStatus::Ok);
+        QVERIFY(result.cleanupFailed);
+        QCOMPARE(readAll(entryPath), decoy);
+        QVERIFY(!QFileInfo::exists(movedPath));
+
+        bool ok = false;
+        const auto entries = readBundle(readAll(target), &ok);
+        QVERIFY(ok);
+        const auto *keys = findEntry(entries, QString::fromLatin1(kRoomKeysEntryName));
+        QVERIFY(keys);
+        QCOMPARE(keys->data, kKeys);
+    }
+
+    void windowsPublicationCommitsTheVerifiedSource()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString target = dir.filePath(QStringLiteral("bundle.zip"));
+        bool committed = false;
+
+        WriteRequest request = requestFor(target);
+        request.beforePublishCommit = [&] { committed = true; };
+        const WriteResult result = writeBundle(request);
+        QVERIFY(committed);
+        QCOMPARE(result.status, WriteStatus::Ok);
+        QVERIFY(!result.cleanupFailed);
+        QCOMPARE(leftovers(dir.path()), QStringList{ QStringLiteral("bundle.zip") });
+
+        bool ok = false;
+        const auto entries = readBundle(readAll(target), &ok);
+        QVERIFY(ok);
+        const auto *keys = findEntry(entries, QString::fromLatin1(kRoomKeysEntryName));
+        QVERIFY(keys);
+        QCOMPARE(keys->data, kKeys);
     }
 
     void windowsOwnerOnlyAclIsVerified()

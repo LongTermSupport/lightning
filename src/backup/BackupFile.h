@@ -58,6 +58,12 @@ struct WriteRequest {
 #ifdef LIGHTNING_BACKUP_TEST
     // Runs after staging and checks, immediately before publication.
     std::function<void()> beforePublish;
+    // Runs after the publication source has been verified and immediately
+    // before it is committed to the target.
+    std::function<void()> beforePublishCommit;
+    // Runs after a staged entry has been verified and immediately before it is
+    // removed.
+    std::function<void(const QString &name)> beforeEntryRemoval;
     // Runs after staged entries are checked, immediately before the final
     // staging-directory removal.
     std::function<void()> beforeStagingRemoval;
