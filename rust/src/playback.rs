@@ -1758,6 +1758,7 @@ mod tests {
 
 #[cfg(test)]
 mod live_delivery_tests {
+    use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
