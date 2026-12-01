@@ -468,6 +468,8 @@ ColumnLayout {
                     objectName: "recoveryReadinessGuide"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
+                    Layout.preferredWidth: 0
+                    Layout.maximumWidth: parent ? parent.width : 1e9
                     storm: true
                     size: "sm"
                     text: guideMetrics.text
