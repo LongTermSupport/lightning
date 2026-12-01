@@ -152,6 +152,7 @@ struct NotificationAction
     QString text;
     QString deviceId;
     bool attempted = false;
+    quint64 releaseTicket = 0;
 };
 
 // A notification action outlives the account it was raised for: hold it until
@@ -189,8 +190,17 @@ public:
 
     void pumpNow()
     {
-        if (m_pump)
-            m_pump();
+        if (m_pumping) {
+            m_pumpAgain = true;
+            return;
+        }
+        m_pumping = true;
+        do {
+            m_pumpAgain = false;
+            if (m_pump)
+                m_pump();
+        } while (m_pumpAgain);
+        m_pumping = false;
         if (m_actions.isEmpty())
             m_timeout.stop();
     }
@@ -206,12 +216,29 @@ public:
             m_timeout.stop();
     }
 
-
+    void failFor(const QString &accountUserId)
+    {
+        QList<NotificationAction> failed;
+        for (int i = m_actions.size() - 1; i >= 0; --i) {
+            if (m_actions.at(i).accountUserId == accountUserId)
+                failed.prepend(m_actions.takeAt(i));
+        }
+        if (m_actions.isEmpty())
+            m_timeout.stop();
+        for (const NotificationAction &action : failed)
+            if (m_fail)
+                m_fail(action);
+        if (!m_actions.isEmpty())
+            QMetaObject::invokeMethod(this, [this] { pumpNow(); },
+                                      Qt::QueuedConnection);
+    }
 private:
     QList<NotificationAction> m_actions;
     QTimer m_timeout;
     std::function<void()> m_pump;
     std::function<void(const NotificationAction &)> m_fail;
+    bool m_pumping = false;
+    bool m_pumpAgain = false;
 };
 
 NotificationActionQueue *notificationActionQueue(AppController *app)
@@ -1207,7 +1234,9 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     };
     const auto failAction = [this, tellActionFailed](
                                 const NotificationAction &action) {
-        if (m_liveSwitchTarget == action.accountUserId)
+        if (action.releaseTicket != 0
+            && m_liveSwitchTicket == action.releaseTicket
+            && m_liveSwitchTarget == action.accountUserId)
             cancelLiveSwitchRelease();
         tellActionFailed(action.accountUserId);
     };
@@ -1237,50 +1266,48 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     const auto pumpActions = [this, actionQueue, failAction, performAction] {
         if (!m_client || !m_settings)
             return;
-        const QString current = m_client->currentUserId();
-        bool needsSwitch = false;
-        for (int i = actionQueue->actions().size() - 1; i >= 0; --i) {
-            const NotificationAction action = actionQueue->actions().at(i);
-            if (action.accountUserId == current) {
-                actionQueue->drop(i);
-                if (!performAction(action))
-                    failAction(action);
-                continue;
-            }
+        while (!actionQueue->actions().isEmpty()) {
+            const NotificationAction action = actionQueue->actions().first();
             const QVariantMap record =
                 m_settings->accountRecord(action.accountUserId);
             if (record.isEmpty()
                 || record.value(QStringLiteral("deviceId")).toString()
                        != action.deviceId) {
-                actionQueue->drop(i);
+                actionQueue->drop(0);
                 failAction(action);
                 continue;
             }
-            if (action.attempted) {
-                if (!m_accountSwitching && m_liveSwitchTarget.isEmpty()
-                    && m_queuedSwitchTarget.isEmpty()) {
-                    actionQueue->drop(i);
+            if (action.accountUserId == m_client->currentUserId()) {
+                if (m_accountSwitching || !m_client->isLoggedIn()
+                    || m_settings->activeAccountUserId() != action.accountUserId
+                    || m_client->roomInfo(action.roomId).id.isEmpty())
+                    return;
+                actionQueue->drop(0);
+                if (!performAction(action))
                     failAction(action);
-                }
                 continue;
             }
-            needsSwitch = true;
-        }
-        if (!needsSwitch)
-            return;
-        for (int i = 0; i < actionQueue->actions().size(); ++i) {
-            NotificationAction &action = actionQueue->actions()[i];
-            if (action.attempted)
+            if (m_liveAccountsStopping)
+                return;
+            if (action.attempted) {
+                if (m_accountSwitching || !m_liveSwitchTarget.isEmpty()
+                    || !m_queuedSwitchTarget.isEmpty())
+                    return;
+                actionQueue->drop(0);
+                failAction(action);
                 continue;
-            action.attempted = true;
-            const QString target = action.accountUserId;
-            switchToAccount(target);
-            // A synchronous refusal left no switch to wait for.
-            if (!m_accountSwitching && m_liveSwitchTarget.isEmpty()
-                && m_queuedSwitchTarget.isEmpty()
-                && m_client->currentUserId() != target)
-                actionQueue->pumpNow();
-            return;
+            }
+            actionQueue->actions().first().attempted = true;
+            const quint64 previousTicket = m_liveSwitchTicket;
+            switchToAccount(action.accountUserId);
+            if (m_liveSwitchTicket != 0 && m_liveSwitchTicket != previousTicket
+                && m_liveSwitchTarget == action.accountUserId
+                && !actionQueue->actions().isEmpty()
+                && actionQueue->actions().first().accountUserId == action.accountUserId)
+                actionQueue->actions().first().releaseTicket = m_liveSwitchTicket;
+            if (m_accountSwitching || !m_liveSwitchTarget.isEmpty()
+                || !m_queuedSwitchTarget.isEmpty())
+                return;
         }
     };
     actionQueue->setHandlers(pumpActions, failAction);
@@ -1289,6 +1316,10 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     connect(m_auth.get(), &AuthManager::loginSucceeded, actionQueue,
             [actionQueue] { actionQueue->pumpNow(); });
     connect(m_settings.get(), &SettingsManager::accountsChanged, actionQueue,
+            [actionQueue] { actionQueue->pumpNow(); });
+    connect(m_client.get(), &MatrixClient::roomsChanged, actionQueue,
+            [actionQueue] { actionQueue->pumpNow(); });
+    connect(this, &AppController::liveAccountsActiveChanged, actionQueue,
             [actionQueue] { actionQueue->pumpNow(); });
     connect(m_notifications.get(), &NotificationManager::openRequestedForAccount,
             this, [this](const QString &accountUserId, const QString &roomId,
@@ -8940,9 +8971,13 @@ void AppController::cancelLiveSwitchRelease()
     // switch failing, which ended on the login screen while logged out and
     // flashed it under the newer click (§18 round 2, L-b).
     const quint64 ticket = std::exchange(m_liveSwitchTicket, 0);
-    m_liveSwitchTarget.clear();
+    const QString target = std::exchange(m_liveSwitchTarget, QString{});
     if (ticket != 0 && m_sessionPool)
         m_sessionPool->cancelRelease(ticket);
+    if (!target.isEmpty()) {
+        if (auto *queue = notificationActionQueue(this))
+            queue->failFor(target);
+    }
 }
 
 void AppController::endLiveSwitchWithoutSession()

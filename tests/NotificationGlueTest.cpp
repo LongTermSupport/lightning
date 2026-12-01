@@ -12,6 +12,7 @@
 
 #include "app/AppController.h"
 #include "app/SettingsManager.h"
+#include "auth/AccountManager.h"
 #include "auth/AuthManager.h"
 #include "calls/CallController.h"
 #include "calls/CallSoundController.h"
@@ -150,25 +151,126 @@ private Q_SLOTS:
         AppController app(AppController::MockBackend, false,
                           labstest::inMemoryKeyring());
         labstest::saveAccountsAndSignInAlice(app);
-        app.settings()->setLabsConcurrentAccounts(true);
-        QVERIFY(app.liveAccountsActive());
+        QVERIFY(labstest::startLiveAccounts(app, bridge, { labstest::kBob }));
+        bridge.setStoreHeldForever(labstest::kBob, true);
         auto *client = mock(app);
         QVERIFY(client);
         QStringList senders;
+        QStringList bodies;
+        bool sentWhileSwitching = false;
         QObject::connect(client, &MatrixClient::eventAppended, this,
-                         [&app, &senders](const QString &,
+                         [&app, &senders, &bodies, &sentWhileSwitching](const QString &,
                                           const TimelineEvent &event) {
-                             if (event.body == QStringLiteral("from bob"))
+                             if (event.body.startsWith(QStringLiteral("from bob"))) {
                                  senders << app.auth()->currentUserId();
+                                 bodies << event.body;
+                                 sentWhileSwitching |= app.accountSwitching();
+                             }
                          });
 
         Q_EMIT app.notificationsForTest()->replyRequested(
-            labstest::kBob, kRoom, QString(), QStringLiteral("from bob"));
+            labstest::kBob, kRoom, QString(), QStringLiteral("from bob 1"));
+        Q_EMIT app.notificationsForTest()->replyRequested(
+            labstest::kBob, kRoom, QString(), QStringLiteral("from bob 2"));
+        bridge.setStoreHeldForever(labstest::kBob, false);
 
-        QTRY_COMPARE_WITH_TIMEOUT(senders.size(), 1, 20000);
-        QCOMPARE(senders.first(), labstest::kBob);
+        QTRY_COMPARE_WITH_TIMEOUT(senders.size(), 2, 20000);
+        QCOMPARE(senders, (QStringList{ labstest::kBob, labstest::kBob }));
+        QCOMPARE(bodies, (QStringList{ QStringLiteral("from bob 1"),
+                                      QStringLiteral("from bob 2") }));
+        QVERIFY(!sentWhileSwitching);
         QCOMPARE(app.auth()->currentUserId(), labstest::kBob);
         QVERIFY(!app.accountSwitching());
+    }
+
+    void anUnavailableRoomReportsFailureInsteadOfDiscardingTheRead()
+    {
+        AppController app(AppController::MockBackend, false,
+                          labstest::inMemoryKeyring());
+        QVERIFY(login(app));
+        auto *client = mock(app);
+        QVERIFY(client);
+        const QString room = QStringLiteral("!missing:mock.local");
+        QVERIFY(client->roomInfo(room).id.isEmpty());
+        app.setParkedOpenTimeoutMsForTest(20);
+        app.settings()->setNotificationsEnabled(true);
+        auto *notices = app.notificationsForTest();
+        const int before = notices->genericNoticeCountForTest();
+        QSignalSpy receipts(client, &MatrixClient::readReceiptAccepted);
+
+        Q_EMIT notices->markReadRequested(app.auth()->currentUserId(), room,
+                                         QStringLiteral("$missing:mock.local"));
+
+        QTRY_COMPARE(notices->genericNoticeCountForTest(), before + 1);
+        QCOMPARE(receipts.count(), 0);
+    }
+
+    void aCurrentAccountWithoutItsRecordCannotRunAnAction()
+    {
+        AppController app(AppController::MockBackend, false,
+                          labstest::inMemoryKeyring());
+        labstest::saveAccountsAndSignInAlice(app);
+        auto *client = mock(app);
+        QVERIFY(client);
+        app.accounts()->removeAccount(labstest::kAlice);
+        QVERIFY(!app.settings()->hasSavedAccount(labstest::kAlice));
+        QCOMPARE(client->currentUserId(), labstest::kAlice);
+        app.settings()->setNotificationsEnabled(true);
+        auto *notices = app.notificationsForTest();
+        const int before = notices->genericNoticeCountForTest();
+        QSignalSpy sent(client, &MatrixClient::eventAppended);
+
+        Q_EMIT notices->replyRequested(labstest::kAlice, kRoom, QString(),
+                                       QStringLiteral("must not send"));
+
+        QTRY_COMPARE(notices->genericNoticeCountForTest(), before + 1);
+        QCOMPARE(sent.count(), 0);
+    }
+
+    void aCancelledReleaseCannotReviveAnOldReply()
+    {
+        labstest::ScriptedLabsBridge bridge;
+        labstest::BridgeScope bridgeScope(&bridge);
+        labstest::LabsEnvScope env(true);
+        AppController app(AppController::MockBackend, false,
+                          labstest::inMemoryKeyring());
+        labstest::saveAccountsAndSignInAlice(app);
+        QVERIFY(labstest::startLiveAccounts(app, bridge, { labstest::kBob }));
+        bridge.setStoreHeldForever(labstest::kBob, true);
+        app.setParkedOpenTimeoutMsForTest(60000);
+        app.settings()->setNotificationsEnabled(true);
+        auto *notices = app.notificationsForTest();
+        const int before = notices->genericNoticeCountForTest();
+        auto *client = mock(app);
+        QVERIFY(client);
+        QStringList senders;
+        QStringList bodies;
+        connect(client, &MatrixClient::eventAppended, this,
+                [&app, &senders, &bodies](const QString &, const TimelineEvent &event) {
+            if (event.body == QStringLiteral("cancelled reply")
+                || event.body == QStringLiteral("alice reply")) {
+                senders << app.auth()->currentUserId();
+                bodies << event.body;
+            }
+        });
+
+        Q_EMIT notices->replyRequested(labstest::kBob, kRoom, QString(),
+                                       QStringLiteral("cancelled reply"));
+        Q_EMIT notices->replyRequested(labstest::kAlice, kRoom, QString(),
+                                       QStringLiteral("alice reply"));
+        QVERIFY(app.liveAccountsStepsForTest().contains(
+            QStringLiteral("switch:release ") + labstest::kBob));
+        app.settings()->setLabsConcurrentAccounts(false);
+        QTRY_COMPARE(notices->genericNoticeCountForTest(), before + 1);
+        QTRY_COMPARE(bodies, QStringList{ QStringLiteral("alice reply") });
+        QCOMPARE(senders, QStringList{ labstest::kAlice });
+        bridge.setStoreHeldForever(labstest::kBob, false);
+        QTRY_VERIFY_WITH_TIMEOUT(!app.liveAccountsActive(), 20000);
+        app.switchToAccount(labstest::kBob);
+        QTRY_COMPARE(app.auth()->currentUserId(), labstest::kBob);
+        QTRY_VERIFY(!app.accountSwitching());
+        QCOMPARE(bodies, QStringList{ QStringLiteral("alice reply") });
+        QCOMPARE(senders, QStringList{ labstest::kAlice });
     }
 
     void aMarkReadForAnotherAccountsCardReadsAsThatAccount()

@@ -1556,11 +1556,15 @@ void NotificationManager::noteAccountUsed(const QString &userId)
 
 QString NotificationManager::openAccountFor(const QVariantMap &payload) const
 {
+    const QString selected =
+        payload.value(QStringLiteral("actionAccountUserId")).toString();
+    if (!selected.isEmpty())
+        return selected;
     const QString owner =
         payload.value(QStringLiteral("accountUserId")).toString();
     const QStringList accounts =
         payload.value(QStringLiteral("accountUserIds")).toStringList();
-    if (accounts.size() < 2)
+    if (!m_liveAccountsMode || accounts.size() < 2)
         return owner;
     if (!m_accountUserId.isEmpty() && accounts.contains(m_accountUserId))
         return m_accountUserId;
@@ -2864,9 +2868,7 @@ void NotificationManager::emitOpenFor(const QVariantMap &payload)
         payload.value(QStringLiteral("roomId")).toString(),
         payload.value(QStringLiteral("threadRootId")).toString());
     Q_EMIT openRequestedForAccount(
-        m_liveAccountsMode
-            ? openAccountFor(payload)
-            : payload.value(QStringLiteral("accountUserId")).toString(),
+        openAccountFor(payload),
         roomId, eventId, threadRootId);
     Q_EMIT openRequested(roomId, eventId, threadRootId);
 }
@@ -2933,18 +2935,21 @@ void NotificationManager::onActionInvoked(quint32 id, const QString &action)
         }
         forgetPayload(id);
         closeNotification(id);
-        const QString account =
-            m_liveAccountsMode
-                ? openAccountFor(payload)
-                : payload.value(QStringLiteral("accountUserId")).toString();
+        const QString account = openAccountFor(payload);
         Q_EMIT markReadRequested(
             account,
             routableRoomId(payload.value(QStringLiteral("roomId")).toString()),
             payload.value(QStringLiteral("eventId")).toString());
         return;
     }
-    if (action == QLatin1String("inline-reply"))
+    if (action == QLatin1String("inline-reply")) {
+        if (AccountTable *own = tableHolding(id)) {
+            QVariantMap &payload = own->pendingPayloads[id];
+            payload.insert(QStringLiteral("actionAccountUserId"),
+                           openAccountFor(payload));
+        }
         return;
+    }
     if (action != QLatin1String("default"))
         return;
     const QVariantMap payload = payloadFor(id);
@@ -2971,10 +2976,7 @@ void NotificationManager::onNotificationReplied(quint32 id, const QString &text)
     const QString body = text.trimmed();
     if (body.isEmpty())
         return;
-    const QString account =
-        m_liveAccountsMode
-            ? openAccountFor(payload)
-            : payload.value(QStringLiteral("accountUserId")).toString();
+    const QString account = openAccountFor(payload);
     Q_EMIT replyRequested(
         account,
         routableRoomId(payload.value(QStringLiteral("roomId")).toString()),

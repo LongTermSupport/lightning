@@ -1227,11 +1227,31 @@ void NotificationManagerTest::aMergedCardActsForItsChosenAccount()
     QCOMPARE(reads.first().at(0).toString(), bea);
 
     manager.recordPayloadForTest(22, payload);
+    QVERIFY(QMetaObject::invokeMethod(&manager, "onActionInvoked",
+                                      Q_ARG(quint32, 22u),
+                                      Q_ARG(QString,
+                                            QStringLiteral("inline-reply"))));
+    manager.setAccountUserId(ann);
     QVERIFY(QMetaObject::invokeMethod(&manager, "onNotificationReplied",
                                       Q_ARG(quint32, 22u),
                                       Q_ARG(QString, QStringLiteral("hello"))));
     QCOMPARE(replies.count(), 1);
     QCOMPARE(replies.first().at(0).toString(), bea);
+
+    manager.setAccountUserId(bea);
+    manager.recordPayloadForTest(25, payload);
+    QVERIFY(QMetaObject::invokeMethod(&manager, "onActionInvoked",
+                                      Q_ARG(quint32, 25u),
+                                      Q_ARG(QString,
+                                            QStringLiteral("inline-reply"))));
+    manager.setAccountUserId(ann);
+    manager.setLiveAccountsMode(false);
+    QVERIFY(QMetaObject::invokeMethod(&manager, "onNotificationReplied",
+                                      Q_ARG(quint32, 25u),
+                                      Q_ARG(QString, QStringLiteral("still bea"))));
+    QCOMPARE(replies.count(), 2);
+    QCOMPARE(replies.at(1).at(0).toString(), bea);
+    manager.setLiveAccountsMode(true);
 
     manager.setAccountUserId(ann);
     manager.recordPayloadForTest(23, payload);
