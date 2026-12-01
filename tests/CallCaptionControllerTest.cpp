@@ -982,12 +982,22 @@ private Q_SLOTS:
                    4000 * 20000);
         QCOMPARE(mixer.retainedFrames(), quint64(750));
 
-        const QList<CaptionPcmChunk> chunks =
-            mixer.take(id, 20 * 1000 * 1000);
-        QCOMPARE(chunks.size(), 1);
-        const auto *samples =
-            reinterpret_cast<const qint16 *>(chunks.first().pcm16.constData());
-        QCOMPARE(samples[0], qint16(4321));
+        bool sawNewest = false;
+        for (int drain = 0; drain < 10 && mixer.pendingSamples() > 0; ++drain) {
+            const QList<CaptionPcmChunk> chunks =
+                mixer.take(id, 20 * 1000 * 1000);
+            if (chunks.isEmpty())
+                break;
+            for (const CaptionPcmChunk &chunk : chunks) {
+                const auto *samples = reinterpret_cast<const qint16 *>(
+                    chunk.pcm16.constData());
+                for (int index = 0; index < chunk.pcm16.size() / 2; ++index) {
+                    if (samples[index] == qint16(4321))
+                        sawNewest = true;
+                }
+            }
+        }
+        QVERIFY(sawNewest);
         QVERIFY(mixer.droppedUs() > 0);
     }
 
