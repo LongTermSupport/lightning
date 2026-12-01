@@ -184,7 +184,7 @@ pub(crate) struct Reply {
     pub(crate) requester_user_id: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Control {
     stamp: Stamp,
     event_id: String,
@@ -881,7 +881,7 @@ impl PlaybackReducer {
             if now > outstanding.sent_at.saturating_add(CHALLENGE_TTL_MS) {
                 return Err(PlaybackError::StaleNonce);
             }
-            self.used_nonces.insert(outstanding.nonce);
+            self.used_nonces.insert(&outstanding.nonce);
             self.outstanding = None;
             self.lease_until = Some(now.saturating_add(LEASE_MS));
             self.lease_live = true;
