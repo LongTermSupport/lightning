@@ -226,6 +226,29 @@ QList<OfferedVideoSection> offeredVideoSections(GstSDPMessage *message)
     return out;
 }
 
+GstClockTime captionClockBase(GstElement *element)
+{
+    GstClockTime base = element ? gst_element_get_base_time(element) : 0;
+    if (base != 0 || !element)
+        return base;
+    GstElement *top = GST_ELEMENT(gst_object_ref(element));
+    for (;;) {
+        GstObject *parent = gst_object_get_parent(GST_OBJECT(top));
+        if (!parent)
+            break;
+        if (GST_IS_ELEMENT(parent)) {
+            gst_object_unref(top);
+            top = GST_ELEMENT(parent);
+        } else {
+            gst_object_unref(parent);
+            break;
+        }
+    }
+    base = gst_element_get_base_time(top);
+    gst_object_unref(top);
+    return base;
+}
+
 qint64 monotonicMs()
 {
     static QElapsedTimer timer = [] {
@@ -10879,11 +10902,9 @@ quint64 SfuMediaEngine::admitCaptionTrack(const QString &trackKey)
         if (fresh || tap->retired.load()) {
             tap->generation = nextCaptionGeneration();
             tap->retired.store(false);
-            tap->firstMediaUs = -1;
-            tap->clockBaseUs = -1;
+            tap->firstArrivalUs = -1;
             tap->nextArrivalUs = -1;
             tap->lastArrivalUs = -1;
-            tap->lastCallbackWallUs = -1;
         }
     }
     return publication.generation;
@@ -11019,45 +11040,47 @@ void SfuMediaEngine::attachCaptionTap(GstElement *bin, const QString &trackKey)
                     || tap->streamId != stream) {
                     tap->counters->late.fetch_add(quint64(count));
                 } else {
-                    const qint64 mediaUs = GST_BUFFER_PTS_IS_VALID(buffer)
-                        ? qint64(GST_BUFFER_PTS(buffer) / 1000)
-                        : -1;
-                    const qint64 nowUs = gst_util_get_timestamp() / 1000;
-                    qint64 arrivalUs = -1;
-                    if (mediaUs >= 0) {
-                        if (tap->firstMediaUs < 0) {
-                            tap->firstMediaUs = mediaUs;
-                            tap->clockBaseUs = nowUs;
+                    // PTS is stream time; the sink's segment gives the
+                    // running time, and base time puts it on the same system
+                    // clock as every other receive track and connection.
+                    GstSegment segment;
+                    gboolean haveSegment = FALSE;
+                    if (GstPad *sinkPad = gst_element_get_static_pad(
+                            sinkElement, "sink")) {
+                        GstEvent *event = gst_pad_get_sticky_event(
+                            sinkPad, GST_EVENT_SEGMENT, 0);
+                        if (event) {
+                            gst_event_parse_segment(event, &segment);
+                            haveSegment = TRUE;
+                            gst_event_unref(event);
                         }
-                        arrivalUs = tap->clockBaseUs
-                            + (mediaUs - tap->firstMediaUs);
-                    } else {
-                        if (tap->nextArrivalUs < 0)
-                            tap->nextArrivalUs = nowUs;
-                        arrivalUs = tap->nextArrivalUs;
+                        gst_object_unref(sinkPad);
                     }
-                    // A decoder without PTS (or a constant one) must not walk
-                    // the media clock backwards.
-                    if (tap->lastArrivalUs >= 0
-                        && arrivalUs < tap->lastArrivalUs)
+                    guint64 running = GST_CLOCK_TIME_NONE;
+                    if (haveSegment && GST_BUFFER_PTS_IS_VALID(buffer))
+                        running = gst_segment_to_running_time(
+                            &segment, GST_FORMAT_TIME,
+                            GST_BUFFER_PTS(buffer));
+                    qint64 arrivalUs = -1;
+                    if (running != GST_CLOCK_TIME_NONE) {
+                        const GstClockTime base =
+                            captionClockBase(sinkElement);
+                        arrivalUs = qint64((base + running) / 1000);
+                    } else if (tap->lastArrivalUs >= 0) {
+                        // Missing timestamps continue at one sample rate;
+                        // never bridge a valid timestamp with wall time.
                         arrivalUs = tap->lastArrivalUs;
-                    const qint64 wallGap = tap->lastCallbackWallUs >= 0
-                        ? nowUs - tap->lastCallbackWallUs
-                        : -1;
-                    if (wallGap > 100000 && tap->lastArrivalUs >= 0
-                        && arrivalUs - tap->lastArrivalUs
-                            < wallGap - 100000) {
-                        // The callback was stalled and the branch queue lost
-                        // media: carry the lost wall time as a gap.
-                        arrivalUs = tap->lastArrivalUs + wallGap;
+                    } else {
+                        arrivalUs = gst_util_get_timestamp() / 1000;
                     }
                     if (arrivalUs < 0)
-                        arrivalUs = nowUs;
+                        arrivalUs = 0;
+                    if (tap->firstArrivalUs < 0)
+                        tap->firstArrivalUs = arrivalUs;
                     tap->nextArrivalUs = arrivalUs
                         + qint64(count) * 1000000
                             / CaptionAudioMixer::kSampleRate;
                     tap->lastArrivalUs = tap->nextArrivalUs;
-                    tap->lastCallbackWallUs = nowUs;
                     tap->mixer->push(stream, tap->trackKey, generation,
                                      reinterpret_cast<const qint16 *>(
                                          map.data),
@@ -11091,7 +11114,8 @@ void SfuMediaEngine::detachCaptionTap(GstElement *bin, const QString &trackKey)
         return;
     if (tap->mixer && !tap->muted.load() && !tap->retired.load()) {
         // Retire from the mixer this tap actually fed, not a replacement.
-        tap->mixer->removeTrack(trackKey.isEmpty() ? tap->trackKey : trackKey,
+        tap->mixer->removeTrack(tap->streamId,
+                                trackKey.isEmpty() ? tap->trackKey : trackKey,
                                 tap->generation);
         m_captionTrackRemovals.fetch_add(1);
     }
@@ -11109,7 +11133,8 @@ void SfuMediaEngine::detachAllCaptionTaps()
         if (!tap->live.exchange(false))
             continue;
         if (tap->mixer && !tap->muted.load() && !tap->retired.load()) {
-            tap->mixer->removeTrack(tap->trackKey, tap->generation);
+            tap->mixer->removeTrack(tap->streamId, tap->trackKey,
+                                    tap->generation);
             m_captionTrackRemovals.fetch_add(1);
         }
     }
@@ -11134,7 +11159,8 @@ void SfuMediaEngine::setRemoteTrackMuted(const QString &trackKey, bool muted)
             if (tap->muted.exchange(true))
                 return;
             if (tap->mixer && !tap->retired.load()) {
-                tap->mixer->removeTrack(tap->trackKey, tap->generation);
+                tap->mixer->removeTrack(tap->streamId, tap->trackKey,
+                                        tap->generation);
                 m_captionTrackRemovals.fetch_add(1);
             }
         } else {
@@ -11142,11 +11168,9 @@ void SfuMediaEngine::setRemoteTrackMuted(const QString &trackKey, bool muted)
                 return;
             // The retired generation stays rejected; the resumed one is newer.
             tap->generation = nextCaptionGeneration();
-            tap->firstMediaUs = -1;
-            tap->clockBaseUs = -1;
+            tap->firstArrivalUs = -1;
             tap->nextArrivalUs = -1;
             tap->lastArrivalUs = -1;
-            tap->lastCallbackWallUs = -1;
         }
         return;
     }
@@ -11179,7 +11203,8 @@ void SfuMediaEngine::retireCaptionTrack(const QString &trackKey,
         if (!tap->live.load() || tap->retired.exchange(true))
             return;
         if (tap->mixer && !tap->muted.load()) {
-            tap->mixer->removeTrack(tap->trackKey, tap->generation);
+            tap->mixer->removeTrack(tap->streamId, tap->trackKey,
+                                    tap->generation);
             m_captionTrackRemovals.fetch_add(1);
         }
         return;

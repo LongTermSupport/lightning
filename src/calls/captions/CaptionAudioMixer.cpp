@@ -253,6 +253,32 @@ void CaptionAudioMixer::removeTrack(const QString &trackKey,
     m_gap = true;
 }
 
+void CaptionAudioMixer::removeTrack(const CaptionStreamId &stream,
+                                    const QString &trackKey,
+                                    quint64 trackGeneration)
+{
+    QMutexLocker lock(&m_mutex);
+    if (!m_streamAdmitted || stream != m_streamId)
+        return;
+    quint64 generation = trackGeneration;
+    const auto it = m_tracks.find(trackKey);
+    if (it != m_tracks.end()) {
+        if (it->generation > trackGeneration)
+            return;
+        generation = std::max(generation, it->generation);
+        m_tracks.erase(it);
+    }
+    if (generation > 0) {
+        const auto removed = m_removedGenerations.find(trackKey);
+        if (removed == m_removedGenerations.end()
+            || removed.value() < generation) {
+            m_removedGenerations.insert(trackKey, generation);
+        }
+    }
+    m_tainted = true;
+    m_gap = true;
+}
+
 QList<CaptionPcmChunk> CaptionAudioMixer::take(const CaptionStreamId &id,
                                                qint64 maxUs)
 {

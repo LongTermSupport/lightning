@@ -6144,6 +6144,180 @@ true,2147483,
         receiver.stop();
     }
 
+    void aDelayedOldTapDetachKeepsTheReplacementPcm()
+    {
+        auto mixer = std::make_shared<CaptionAudioMixer>();
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        engine.setCaptionMixer(mixer);
+        admitCaptionStream(engine, *mixer);
+        engine.setCaptionTapEnabled(true);
+        const QString key = QStringLiteral("TR_shared_key");
+
+        GError *error = nullptr;
+        GstElement *pipeline = gst_pipeline_new(nullptr);
+        QVERIFY(pipeline);
+        const auto senderDescription = QStringLiteral(
+            "audiotestsrc is-live=true wave=sine freq=440 volume=0.1 "
+            "samplesperbuffer=960 ! audio/x-raw,rate=48000,channels=1 "
+            "! opusenc ! rtpopuspay name=pay");
+        GstElement *senderA = gst_parse_bin_from_description(
+            senderDescription.toUtf8().constData(), TRUE, &error);
+        QVERIFY2(senderA, error ? error->message : "no sender A");
+        GstElement *senderB = gst_parse_bin_from_description(
+            senderDescription.toUtf8().constData(), TRUE, &error);
+        QVERIFY2(senderB, error ? error->message : "no sender B");
+        QString why;
+        GstElement *binA = SfuMediaEngine::buildReceiveBin(
+            false, QStringLiteral("outvol_old"), true, &why, QString(),
+            nullptr, QString(), true);
+        QVERIFY2(binA, qPrintable(why));
+        GstElement *binB = SfuMediaEngine::buildReceiveBin(
+            false, QStringLiteral("outvol_new"), true, &why, QString(),
+            nullptr, QString(), true);
+        QVERIFY2(binB, qPrintable(why));
+        QVERIFY(gst_bin_add(GST_BIN(pipeline), senderA));
+        QVERIFY(gst_bin_add(GST_BIN(pipeline), senderB));
+        QVERIFY(gst_bin_add(GST_BIN(pipeline), binA));
+        QVERIFY(gst_bin_add(GST_BIN(pipeline), binB));
+        QVERIFY(gst_element_link(senderA, binA));
+        QVERIFY(gst_element_link(senderB, binB));
+        engine.attachCaptionTap(binA, key);
+        std::shared_ptr<SfuMediaEngine::CaptionTapState> oldTap;
+        for (const auto &tap : std::as_const(engine.m_captionTaps)) {
+            if (tap->trackKey == key)
+                oldTap = tap;
+        }
+        QVERIFY(oldTap);
+        oldTap->holdForTest.store(true);
+        const auto cleanup = qScopeGuard([&] {
+            oldTap->holdForTest.store(false);
+            engine.detachCaptionTap(binB, key);
+            gst_element_set_state(pipeline, GST_STATE_NULL);
+            gst_object_unref(pipeline);
+        });
+        const GstStateChangeReturn started =
+            gst_element_set_state(pipeline, GST_STATE_PLAYING);
+        QVERIFY(started == GST_STATE_CHANGE_SUCCESS
+                || started == GST_STATE_CHANGE_ASYNC);
+        QTRY_VERIFY_WITH_TIMEOUT(oldTap->heldForTest.load(), 10000);
+
+        engine.attachCaptionTap(binB, key);
+        std::shared_ptr<SfuMediaEngine::CaptionTapState> newTap;
+        {
+            QMutexLocker lock(&engine.m_captionMutex);
+            for (const auto &tap : std::as_const(engine.m_captionTaps)) {
+                if (tap->trackKey == key && tap != oldTap)
+                    newTap = tap;
+            }
+        }
+        QVERIFY(newTap);
+        QVERIFY(newTap->generation > oldTap->generation);
+        QTRY_VERIFY_WITH_TIMEOUT(mixer->pendingUs() > 0, 10000);
+        QCOMPARE(mixer->trackCount(), 1);
+        QVERIFY(!mixer->tainted());
+        const quint64 pending = mixer->pendingUs();
+
+        // The old bin finishes detaching after the replacement has queued
+        // audio for the same key and stream.
+        engine.detachCaptionTap(binA, key);
+        QCOMPARE(mixer->pendingUs(), pending);
+        QCOMPARE(mixer->trackCount(), 1);
+        QVERIFY2(!mixer->tainted(),
+                 "a delayed old detach tainted the replacement track");
+        oldTap->holdForTest.store(false);
+        QTest::qWait(200);
+        QCOMPARE(mixer->trackCount(), 1);
+        QVERIFY(!mixer->tainted());
+
+        const quint64 publication =
+            engine.captionPublicationGenerationForTest(key);
+        engine.retireCaptionTrack(key, publication);
+        QCOMPARE(mixer->trackCount(), 0);
+        QCOMPARE(mixer->pendingUs(), quint64(0));
+        QVERIFY(mixer->tainted());
+        const QVector<qint16> late(320, qint16(900));
+        mixer->push(kCaptionTestStream, key, newTap->generation,
+                    late.constData(), late.size(), 0);
+        QCOMPARE(mixer->trackCount(), 0);
+        QVERIFY(engine.captionPublicationRetiredForTest(key));
+    }
+
+    void captionTracksWithEqualRunningTimeShareTheClock()
+    {
+        auto mixer = std::make_shared<CaptionAudioMixer>();
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        engine.setCaptionMixer(mixer);
+        admitCaptionStream(engine, *mixer);
+        engine.setCaptionTapEnabled(true);
+
+        GError *error = nullptr;
+        GstElement *pipeline = gst_pipeline_new(nullptr);
+        QVERIFY(pipeline);
+        const auto senderDescription = QStringLiteral(
+            "audiotestsrc is-live=true wave=sine freq=440 volume=0.1 "
+            "samplesperbuffer=960 ! audio/x-raw,rate=48000,channels=1 "
+            "! opusenc ! rtpopuspay name=pay");
+        GstElement *senderA = gst_parse_bin_from_description(
+            senderDescription.toUtf8().constData(), TRUE, &error);
+        QVERIFY2(senderA, error ? error->message : "no sender A");
+        GstElement *senderB = gst_parse_bin_from_description(
+            senderDescription.toUtf8().constData(), TRUE, &error);
+        QVERIFY2(senderB, error ? error->message : "no sender B");
+        QString why;
+        GstElement *binA = SfuMediaEngine::buildReceiveBin(
+            false, QStringLiteral("outvol_clock_a"), true, &why, QString(),
+            nullptr, QString(), true);
+        QVERIFY2(binA, qPrintable(why));
+        GstElement *binB = SfuMediaEngine::buildReceiveBin(
+            false, QStringLiteral("outvol_clock_b"), true, &why, QString(),
+            nullptr, QString(), true);
+        QVERIFY2(binB, qPrintable(why));
+        QVERIFY(gst_bin_add(GST_BIN(pipeline), senderA));
+        QVERIFY(gst_bin_add(GST_BIN(pipeline), senderB));
+        QVERIFY(gst_bin_add(GST_BIN(pipeline), binA));
+        QVERIFY(gst_bin_add(GST_BIN(pipeline), binB));
+        QVERIFY(gst_element_link(senderA, binA));
+        QVERIFY(gst_element_link(senderB, binB));
+        engine.attachCaptionTap(binA, QStringLiteral("TR_clock_a"));
+        engine.attachCaptionTap(binB, QStringLiteral("TR_clock_b"));
+        auto tapFor = [&engine](const QString &key) {
+            QMutexLocker lock(&engine.m_captionMutex);
+            for (const auto &tap : std::as_const(engine.m_captionTaps)) {
+                if (tap->trackKey == key)
+                    return tap;
+            }
+            return std::shared_ptr<SfuMediaEngine::CaptionTapState>();
+        };
+        const auto tapA = tapFor(QStringLiteral("TR_clock_a"));
+        const auto tapB = tapFor(QStringLiteral("TR_clock_b"));
+        QVERIFY(tapA);
+        QVERIFY(tapB);
+        tapB->holdForTest.store(true);
+        const auto cleanup = qScopeGuard([&] {
+            tapB->holdForTest.store(false);
+            engine.detachCaptionTap(binA, QStringLiteral("TR_clock_a"));
+            engine.detachCaptionTap(binB, QStringLiteral("TR_clock_b"));
+            gst_element_set_state(pipeline, GST_STATE_NULL);
+            gst_object_unref(pipeline);
+        });
+        const GstStateChangeReturn started =
+            gst_element_set_state(pipeline, GST_STATE_PLAYING);
+        QVERIFY(started == GST_STATE_CHANGE_SUCCESS
+                || started == GST_STATE_CHANGE_ASYNC);
+        QTRY_VERIFY_WITH_TIMEOUT(tapA->firstArrivalUs > 0, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(tapB->heldForTest.load(), 10000);
+        QTest::qWait(300);
+        tapB->holdForTest.store(false);
+        QTRY_VERIFY_WITH_TIMEOUT(tapB->firstArrivalUs > 0, 10000);
+        QVERIFY2(qAbs(tapA->firstArrivalUs - tapB->firstArrivalUs) <= 100000,
+                 qPrintable(QStringLiteral("equal running time mapped to %1 "
+                                           "and %2 after a delayed callback")
+                                .arg(tapA->firstArrivalUs)
+                                .arg(tapB->firstArrivalUs)));
+    }
+
     void aRetiredPublicationStaysFencedAcrossRebuilds()
     {
         auto mixer = std::make_shared<CaptionAudioMixer>();
@@ -6369,6 +6543,37 @@ true,2147483,
         QVERIFY(heard);
         std::atomic<int> playback{0};
         countBuffersAtPad(heard, &playback);
+        struct PlaybackClock {
+            QMutex mutex;
+            QList<qint64> timesUs;
+            GstElement *pipeline = nullptr;
+        } playbackClock;
+        playbackClock.pipeline = pipeline;
+        gst_pad_add_probe(
+            heard, GST_PAD_PROBE_TYPE_BUFFER,
+            [](GstPad *pad, GstPadProbeInfo *info, gpointer data) {
+                auto *clock = static_cast<PlaybackClock *>(data);
+                GstBuffer *buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+                if (!buffer || !GST_BUFFER_PTS_IS_VALID(buffer))
+                    return GST_PAD_PROBE_OK;
+                GstSegment segment;
+                if (GstEvent *event = gst_pad_get_sticky_event(
+                        pad, GST_EVENT_SEGMENT, 0)) {
+                    gst_event_parse_segment(event, &segment);
+                    gst_event_unref(event);
+                    const guint64 running = gst_segment_to_running_time(
+                        &segment, GST_FORMAT_TIME, GST_BUFFER_PTS(buffer));
+                    if (running != GST_CLOCK_TIME_NONE) {
+                        const GstClockTime base =
+                            gst_element_get_base_time(clock->pipeline);
+                        QMutexLocker lock(&clock->mutex);
+                        clock->timesUs.append(
+                            qint64((base + running) / 1000));
+                    }
+                }
+                return GST_PAD_PROBE_OK;
+            },
+            &playbackClock, nullptr);
         gst_object_unref(heard);
         const GstStateChangeReturn started =
             gst_element_set_state(pipeline, GST_STATE_PLAYING);
@@ -6422,9 +6627,7 @@ true,2147483,
                 << "resumedStart=" << resumedStart
                 << "pendingUs=" << mixer->pendingUs()
                 << "droppedUs=" << mixer->droppedUs()
-                << "lastArrival=" << tap->lastArrivalUs
-                << "firstMedia=" << tap->firstMediaUs
-                << "clockBase=" << tap->clockBaseUs;
+                << "lastArrival=" << tap->lastArrivalUs;
         QVERIFY(beforeStart >= 0);
         QVERIFY2(sawGap, "the caption queue loss left no gap in the stream");
         QVERIFY2(resumedStart > beforeStart + 500000,
@@ -6432,6 +6635,21 @@ true,2147483,
                                            "leaky queue can retain only 500 ms")
                                 .arg(resumedStart)
                                 .arg(beforeStart)));
+        qint64 knownPlaybackUs = -1;
+        {
+            QMutexLocker lock(&playbackClock.mutex);
+            for (const qint64 mapped : std::as_const(playbackClock.timesUs)) {
+                if (mapped / 20000 * 20000 == resumedStart) {
+                    knownPlaybackUs = mapped;
+                    break;
+                }
+            }
+        }
+        QVERIFY2(knownPlaybackUs >= 0,
+                 qPrintable(QStringLiteral("the resumed mixer time %1 does "
+                                           "not match a playback buffer "
+                                           "timestamp")
+                                .arg(resumedStart)));
         qInfo() << "caption branch stall: queueOverruns=" << overruns.load()
                 << "arrivedSamples=" << arrivedSamples.load()
                 << "playbackBuffers=" << playback.load()

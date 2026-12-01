@@ -30,6 +30,10 @@ public:
     void beginStream(const CaptionStreamId &id);
     void endStream();
     void removeTrack(const QString &trackKey, quint64 trackGeneration = 0);
+    // The tap's exact admission: a detach for an older generation or a
+    // superseded stream must leave a replacement's audio and taint intact.
+    void removeTrack(const CaptionStreamId &stream, const QString &trackKey,
+                     quint64 trackGeneration);
     QList<CaptionPcmChunk> take(const CaptionStreamId &id, qint64 maxUs);
     void clear();
 

@@ -1384,6 +1384,22 @@ private Q_SLOTS:
             QStringLiteral("TR_resume_b")));
         QVERIFY(!c.call.remoteTrackMuteTrackedForTest(
             QStringLiteral("TR_resume_b")));
+
+        // An explicit disconnect may still carry the old track list; it is
+        // not a live publication and must not re-admit or re-track A.
+        QVariantMap gone = sfuParticipant(a, QStringLiteral("PA_A"),
+                                          { aAudio });
+        gone.insert(QStringLiteral("state"), QStringLiteral("disconnected"));
+        c.deliver({ gone });
+        QVERIFY(c.call.retiredCaptionTracksForTest().contains(
+            QStringLiteral("TR_resume_a")));
+        QVERIFY(!c.call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("TR_resume_a")));
+
+        // Authoritative live publication state restores the bookkeeping.
+        c.deliver({ sfuParticipant(a, QStringLiteral("PA_A"), { aAudio }) });
+        QVERIFY(c.call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("TR_resume_a")));
     }
 
     void duplicateTrackRowsPreferAdvertisedFocus()

@@ -2946,6 +2946,11 @@ void SfuCallController::noteRemoteTrackMutes(const QVariantList &updates,
             row.value(QStringLiteral("identity")).toString();
         if (identity.isEmpty() || identity == m_ownIdentity)
             continue;
+        // A disconnected row can still carry the previous track list; that is
+        // not a live publication and must not clear its retirement.
+        if (row.value(QStringLiteral("state")).toString()
+            == QLatin1String("disconnected"))
+            continue;
         const QString stream = row.value(QStringLiteral("sid")).toString();
         const QVariantList tracks = row.value(QStringLiteral("tracks")).toList();
         for (const QVariant &trackValue : tracks) {

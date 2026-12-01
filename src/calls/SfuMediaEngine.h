@@ -999,11 +999,9 @@ private:
         quint64 generation = 0;
         QString trackKey;
         CaptionStreamId streamId;
-        qint64 firstMediaUs = -1;
-        qint64 clockBaseUs = -1;
+        qint64 firstArrivalUs = -1;
         qint64 nextArrivalUs = -1;
         qint64 lastArrivalUs = -1;
-        qint64 lastCallbackWallUs = -1;
         std::shared_ptr<CaptionAudioMixer> mixer;
         std::shared_ptr<CaptionTapCounters> counters;
         std::atomic<bool> holdForTest{false};
