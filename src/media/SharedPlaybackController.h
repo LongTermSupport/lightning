@@ -33,7 +33,7 @@ class SharedPlaybackController : public QObject
     Q_PROPERTY(QString lastError READ lastError NOTIFY stateChanged)
 
 public:
-    enum class State {
+    enum State {
         Idle,
         Loading,
         JoinedPaused,
