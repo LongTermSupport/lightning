@@ -15,11 +15,32 @@ use serde_json::{json, Value};
 
 pub(crate) const DEFAULT_CAPACITY: usize = 512;
 
+// A fresh index job borrows its start request's numeric id, not its terminal slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum DeliveryKey {
+    Request(u64),
+    IndexJob(u64),
+}
+
+impl DeliveryKey {
+    pub(crate) fn from_event(value: &Value) -> Option<Self> {
+        let op_id = value.get("op_id")?.as_u64()?;
+        if matches!(value.get("type").and_then(Value::as_str), Some("search_index_all" | "op_outcome"))
+            && value.get("operation_scope").and_then(Value::as_str) == Some("index_job")
+        {
+            Some(Self::IndexJob(op_id))
+        } else {
+            Some(Self::Request(op_id))
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct OperationKey {
     pub(crate) bridge: u64,
     pub(crate) lifecycle: u64,
     pub(crate) op_id: u64,
+    index_job: bool,
 }
 
 impl OperationKey {
@@ -28,6 +49,19 @@ impl OperationKey {
             bridge,
             lifecycle,
             op_id,
+            index_job: false,
+        }
+    }
+
+    pub(crate) const fn index_job(bridge: u64, lifecycle: u64, op_id: u64) -> Self {
+        Self { bridge, lifecycle, op_id, index_job: true }
+    }
+
+    pub(crate) fn delivery_key(self) -> DeliveryKey {
+        if self.index_job {
+            DeliveryKey::IndexJob(self.op_id)
+        } else {
+            DeliveryKey::Request(self.op_id)
         }
     }
 }
@@ -254,6 +288,10 @@ impl TerminalRecord {
             "family": self.family.label(),
             "outcome": self.terminal.label(),
         });
+        if self.key.index_job {
+            payload["operation_scope"] = json!("index_job");
+            payload["job_op_id"] = json!(self.key.op_id);
+        }
         if let Some(category) = self.terminal.category() {
             payload["category"] = json!(category.label());
         }
@@ -699,10 +737,10 @@ impl Default for DeliveryDiagnostics {
 /// slot is released only when that final record is consumed or retired.
 pub(crate) struct Delivery {
     capacity: usize,
-    reserved: HashSet<u64>,
-    undelivered: HashSet<u64>,
-    settled: VecDeque<u64>,
-    settled_set: HashSet<u64>,
+    reserved: HashSet<DeliveryKey>,
+    undelivered: HashSet<DeliveryKey>,
+    settled: VecDeque<DeliveryKey>,
+    settled_set: HashSet<DeliveryKey>,
     progress: HashMap<u64, u32>,
     progress_order: VecDeque<u64>,
     diagnostics: DeliveryDiagnostics,
@@ -723,7 +761,14 @@ impl Delivery {
     }
 
     pub(crate) fn reserve(&mut self, op_id: u64) -> Reservation {
-        if self.reserved.contains(&op_id) || self.undelivered.contains(&op_id) {
+        self.reserve_key(DeliveryKey::Request(op_id))
+    }
+
+    pub(crate) fn reserve_key(&mut self, key: DeliveryKey) -> Reservation {
+        let occupied = |key| self.reserved.contains(&key) || self.undelivered.contains(&key);
+        if occupied(key)
+            || matches!(key, DeliveryKey::Request(id) if occupied(DeliveryKey::IndexJob(id)))
+        {
             self.diagnostics.refused_duplicate =
                 self.diagnostics.refused_duplicate.saturating_add(1);
             return Reservation::Duplicate;
@@ -732,24 +777,28 @@ impl Delivery {
             self.diagnostics.refused_busy = self.diagnostics.refused_busy.saturating_add(1);
             return Reservation::Busy;
         }
-        self.reserved.insert(op_id);
+        self.reserved.insert(key);
         Reservation::Granted
+    }
+
+    pub(crate) fn route_final(&mut self, op_id: u64) -> Route {
+        self.route_final_key(DeliveryKey::Request(op_id))
     }
 
     /// Route an op-scoped command event. `Legacy` means the op holds no
     /// reservation, so the caller keeps the old delivery behaviour.
-    pub(crate) fn route_final(&mut self, op_id: u64) -> Route {
-        if self.reserved.remove(&op_id) {
-            self.remove_progress(op_id);
-            self.undelivered.insert(op_id);
+    pub(crate) fn route_final_key(&mut self, key: DeliveryKey) -> Route {
+        if self.reserved.remove(&key) {
+            self.remove_progress(key);
+            self.undelivered.insert(key);
             self.diagnostics.delivered = self.diagnostics.delivered.saturating_add(1);
             return Route::Final;
         }
-        if self.undelivered.contains(&op_id) {
+        if self.undelivered.contains(&key) {
             self.diagnostics.duplicate_final = self.diagnostics.duplicate_final.saturating_add(1);
             return Route::Duplicate;
         }
-        if self.settled_set.contains(&op_id) {
+        if self.settled_set.contains(&key) || matches!(key, DeliveryKey::IndexJob(_)) {
             self.diagnostics.duplicate_final = self.diagnostics.duplicate_final.saturating_add(1);
             return Route::Settled;
         }
@@ -757,42 +806,55 @@ impl Delivery {
     }
 
     pub(crate) fn is_undelivered(&self, op_id: u64) -> bool {
-        self.undelivered.contains(&op_id)
+        self.is_undelivered_key(DeliveryKey::Request(op_id))
+    }
+
+    pub(crate) fn is_undelivered_key(&self, key: DeliveryKey) -> bool {
+        self.undelivered.contains(&key)
     }
 
     /// Release the slot once the final record has been polled. Returns false
     /// for a repeated or foreign call.
     pub(crate) fn consumed(&mut self, op_id: u64) -> bool {
-        if !self.undelivered.remove(&op_id) {
+        self.consumed_key(DeliveryKey::Request(op_id))
+    }
+
+    pub(crate) fn consumed_key(&mut self, key: DeliveryKey) -> bool {
+        if !self.undelivered.remove(&key) {
             return false;
         }
-        self.remember_settled(op_id);
+        self.remember_settled(key);
         true
     }
 
     /// A typed completion gives back only its unused reservation. A final the
     /// family already routed stays protected until it is consumed.
     pub(crate) fn release_reserved(&mut self, op_id: u64) {
-        if self.reserved.remove(&op_id) {
-            self.remove_progress(op_id);
+        let key = DeliveryKey::Request(op_id);
+        if self.reserved.remove(&key) {
+            self.remove_progress(key);
             self.diagnostics.detached = self.diagnostics.detached.saturating_add(1);
-            self.remember_settled(op_id);
+            self.remember_settled(key);
         }
     }
 
     /// A refused or abandoned operation gives its slot back.
     pub(crate) fn abandon(&mut self, op_id: u64) {
-        let reserved = self.reserved.remove(&op_id);
-        let undelivered = self.undelivered.remove(&op_id);
-        self.remove_progress(op_id);
+        self.abandon_key(DeliveryKey::Request(op_id));
+    }
+
+    pub(crate) fn abandon_key(&mut self, key: DeliveryKey) {
+        let reserved = self.reserved.remove(&key);
+        let undelivered = self.undelivered.remove(&key);
+        self.remove_progress(key);
         if reserved || undelivered {
             self.diagnostics.detached = self.diagnostics.detached.saturating_add(1);
-            self.remember_settled(op_id);
+            self.remember_settled(key);
         }
     }
 
     pub(crate) fn note_progress(&mut self, op_id: u64) -> bool {
-        if !self.reserved.contains(&op_id) {
+        if !self.reserved.contains(&DeliveryKey::Request(op_id)) {
             self.diagnostics.ignored_progress = self.diagnostics.ignored_progress.saturating_add(1);
             return false;
         }
@@ -870,21 +932,23 @@ impl Delivery {
         &self.diagnostics
     }
 
-    fn remove_progress(&mut self, op_id: u64) {
-        if self.progress.remove(&op_id).is_some() {
-            self.progress_order.retain(|queued| *queued != op_id);
+    fn remove_progress(&mut self, key: DeliveryKey) {
+        if let DeliveryKey::Request(op_id) = key {
+            if self.progress.remove(&op_id).is_some() {
+                self.progress_order.retain(|queued| *queued != op_id);
+            }
         }
     }
 
-    fn remember_settled(&mut self, op_id: u64) {
+    fn remember_settled(&mut self, key: DeliveryKey) {
         while self.settled.len() >= self.capacity {
             let Some(oldest) = self.settled.pop_front() else {
                 break;
             };
             self.settled_set.remove(&oldest);
         }
-        if self.settled_set.insert(op_id) {
-            self.settled.push_back(op_id);
+        if self.settled_set.insert(key) {
+            self.settled.push_back(key);
         }
     }
 }
@@ -1358,6 +1422,52 @@ mod tests {
         let mut order = ids.to_vec();
         order.sort_by_key(|id| id.wrapping_mul(2_654_435_761) % 1_009);
         order
+    }
+
+    #[test]
+    fn the_index_start_and_job_have_independent_bounded_terminal_custody() {
+        let ledger = ledger(2);
+        let request = OperationKey::new(1, 1, 42);
+        let job = OperationKey::index_job(1, 1, 42);
+        let request_guard = admit(&ledger, request, Family::Search);
+        let job_guard = admit(&ledger, job, Family::Search);
+        assert_eq!(ledger.reserved(), 2);
+        assert!(matches!(ledger.admit(OperationKey::new(1, 1, 43), Family::Search),
+            Admission::Refused(Refusal::Busy)));
+
+        let mut delivery = Delivery::new(2);
+        let request_key = DeliveryKey::from_event(&json!({
+            "type": "search_index_control", "op_id": 42, "job_op_id": 42,
+        })).expect("request key");
+        let job_key = DeliveryKey::from_event(&json!({
+            "type": "search_index_all", "op_id": 42, "job_op_id": 42,
+            "operation_scope": "index_job",
+        })).expect("job key");
+        assert_eq!(request_key, request.delivery_key());
+        assert_eq!(job_key, job.delivery_key());
+        assert_eq!(delivery.reserve_key(request_key), Reservation::Granted);
+        assert_eq!(delivery.reserve_key(job_key), Reservation::Granted);
+        assert_eq!(delivery.reserve(43), Reservation::Busy);
+        assert_eq!(request_guard.finish_typed(), Settlement::Won);
+        assert_eq!(ledger.state(&job), Some(State::Pending));
+        assert_eq!(delivery.route_final_key(request_key), Route::Final);
+        assert_eq!(delivery.route_final_key(request_key), Route::Duplicate);
+        assert!(delivery.consumed_key(request_key));
+        assert_eq!(delivery.reserved(), 1);
+        assert_eq!(delivery.reserve(42), Reservation::Duplicate);
+        assert_eq!(delivery.route_final_key(request_key), Route::Settled);
+
+        assert_eq!(job_guard.finish(Terminal::Panicked), Settlement::Won);
+        let record = ledger.take_terminal(&job).expect("job terminal");
+        assert_eq!(DeliveryKey::from_event(&record.generic_exception_json().expect("panic payload")), Some(job_key));
+        assert_eq!(delivery.route_final_key(job_key), Route::Final);
+        assert!(delivery.is_undelivered_key(job_key));
+        assert!(!delivery.consumed_key(request_key));
+        assert!(delivery.consumed_key(job_key));
+        assert_eq!(delivery.route_final_key(job_key), Route::Settled);
+        assert_eq!(ledger.reserved(), 0);
+        assert_eq!(delivery.reserved() + delivery.undelivered(), 0);
+        assert_eq!(delivery.reserve(43), Reservation::Granted);
     }
 
     #[test]

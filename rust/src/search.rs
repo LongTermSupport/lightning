@@ -278,7 +278,7 @@ impl ControlResult {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StartPlan {
-    /// No job owns this bridge: this request becomes the job identity.
+    /// No job owns this bridge: a new job takes this request's numeric id.
     Fresh,
     /// A paused job continues; the request is only a control.
     Resume(u64),
@@ -312,8 +312,7 @@ pub(crate) enum ExitDisposition {
 pub(crate) struct JobExit {
     pub(crate) guard: crate::opoutcome::CompletionGuard,
     pub(crate) disposition: ExitDisposition,
-    /// The confirmable stop happened without the worker emitting a final.
-    pub(crate) emit_cancelled_final: bool,
+    pub(crate) cancel_suspended: bool,
 }
 
 pub(crate) struct SettledControl {
@@ -398,6 +397,10 @@ impl IndexJobs {
 
     pub(crate) fn current_job(&self) -> Option<u64> {
         self.job.as_ref().map(|job| job.op_id)
+    }
+
+    pub(crate) fn belongs_to_lifecycle(&self, lifecycle: u64) -> bool {
+        self.job.as_ref().is_none_or(|job| job.lifecycle == lifecycle)
     }
 
     pub(crate) fn plan_start(&self, resume: bool) -> StartPlan {
@@ -526,7 +529,7 @@ impl IndexJobs {
                 Some(JobExit {
                     guard: job.guard,
                     disposition: ExitDisposition::Cancelled,
-                    emit_cancelled_final: true,
+                    cancel_suspended: true,
                 }),
                 Some(SettledControl {
                     op_id,
@@ -571,33 +574,39 @@ impl IndexJobs {
             JobEnding::Paused => ControlResult::Paused,
             JobEnding::Stopped => ControlResult::Cancelled,
         };
-        let mut settlements = Settlements::default();
-        if ending != JobEnding::Paused {
-            settlements.exits.push(JobExit {
-                guard: job.guard,
-                disposition: match ending {
-                    JobEnding::Finished => ExitDisposition::Succeeded,
-                    JobEnding::Cancelled => ExitDisposition::Cancelled,
-                    JobEnding::Stopped => ExitDisposition::Detached,
-                    JobEnding::Paused => unreachable!(),
-                },
-                emit_cancelled_final: false,
-            });
-        } else {
-            let mut job = job;
-            job.phase = JobPhase::Paused;
-            self.job = Some(job);
-        }
         let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.controls)
             .into_iter()
             .partition(|control| control.lifecycle == lifecycle);
         self.controls = rest;
+        let cancel_suspended = ending == JobEnding::Paused
+            && mine.iter().any(|control| control.action == ControlAction::Cancel);
+        let mut settlements = Settlements::default();
+        if ending == JobEnding::Paused && !cancel_suspended {
+            let mut job = job;
+            job.phase = JobPhase::Paused;
+            self.job = Some(job);
+        } else {
+            settlements.exits.push(JobExit {
+                guard: job.guard,
+                disposition: match ending {
+                    JobEnding::Finished => ExitDisposition::Succeeded,
+                    JobEnding::Cancelled | JobEnding::Paused => ExitDisposition::Cancelled,
+                    JobEnding::Stopped => ExitDisposition::Detached,
+                },
+                cancel_suspended,
+            });
+        }
         if ending == JobEnding::Stopped {
             settlements
                 .detached
                 .extend(mine.into_iter().map(|control| control.guard));
         } else {
             for control in mine {
+                let result = if cancel_suspended && control.action == ControlAction::Cancel {
+                    ControlResult::Cancelled
+                } else {
+                    result
+                };
                 settlements.control(control, result, op_id);
             }
         }
@@ -636,7 +645,7 @@ impl IndexJobs {
             settlements.exits.push(JobExit {
                 guard: job.guard,
                 disposition: ExitDisposition::Detached,
-                emit_cancelled_final: false,
+                cancel_suspended: false,
             });
         }
         let pending = std::mem::take(&mut self.controls);
@@ -673,7 +682,9 @@ mod index_job_tests {
 
     fn start(jobs: &mut IndexJobs, ledger: &Ledger, op_id: u64) {
         assert_eq!(jobs.plan_start(false), StartPlan::Fresh);
-        jobs.start_job(op_id, 1, guard(ledger, op_id));
+        let job = ledger.admit(OperationKey::index_job(1, 1, op_id), Family::Search)
+            .accepted().expect("job admission");
+        jobs.start_job(op_id, 1, job);
     }
 
     #[test]
@@ -774,13 +785,42 @@ mod index_job_tests {
             jobs.queue_cancel(51, 1, guard(&ledger, 51), ControlResult::Idle);
         let exit = exit.expect("the paused job is released");
         assert_eq!(exit.disposition, ExitDisposition::Cancelled);
-        assert!(exit.emit_cancelled_final);
+        assert!(exit.cancel_suspended);
         let control = control.expect("control settles");
         assert_eq!(control.result, ControlResult::Cancelled);
         assert_eq!(control.job_op_id, 50);
         assert_eq!(jobs.current_job(), None);
         assert!(!jobs.accepts_progress(50, 1), "an old job cannot continue");
         assert!(paused.controls.is_empty());
+    }
+
+    #[test]
+    fn a_cancel_pending_at_the_pause_ending_retires_the_suspended_job() {
+        let ledger = Ledger::new(16);
+        let mut jobs = IndexJobs::new();
+        start(&mut jobs, &ledger, 55);
+        assert!(jobs.queue_pause(56, 1, guard(&ledger, 56), ControlResult::Idle).is_none());
+        for id in [57, 58] {
+            let (exit, control) = jobs.queue_cancel(id, 1, guard(&ledger, id), ControlResult::Idle);
+            assert!(exit.is_none() && control.is_none());
+        }
+        let settlements = jobs.job_ended(55, 1, JobEnding::Paused).expect("owner ending");
+        assert_eq!(settlements.exits.len(), 1);
+        let exit = settlements.exits.into_iter().next().expect("job exit");
+        assert_eq!(exit.disposition, ExitDisposition::Cancelled);
+        assert!(exit.cancel_suspended);
+        assert_eq!(settlements.controls.iter().map(|control| (control.op_id, control.result, control.job_op_id))
+            .collect::<Vec<_>>(), vec![(56, ControlResult::Paused, 55),
+                (57, ControlResult::Cancelled, 55), (58, ControlResult::Cancelled, 55)]);
+        assert!(jobs.current_job().is_none());
+        assert_eq!(jobs.plan_start(false), StartPlan::Fresh);
+        assert!(jobs.job_ended(55, 1, JobEnding::Paused).is_none());
+        assert_eq!(exit.guard.finish_typed_as(crate::opoutcome::Terminal::Cancelled),
+            crate::opoutcome::Settlement::Won);
+        for control in settlements.controls {
+            control.guard.finish_typed();
+        }
+        assert_eq!(ledger.reserved(), 0);
     }
 
     #[test]
