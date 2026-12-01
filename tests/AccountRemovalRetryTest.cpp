@@ -419,6 +419,7 @@ private slots:
 
     void aRefusedRemovalLeavesNoAutomaticReplayJournal()
     {
+#ifdef ENABLE_RUST_SDK_BACKEND
         auto &registry = lightning::accounts::StoreOwnershipRegistry::process();
         const auto cleanup = qScopeGuard([&registry] {
             registry.clearForTest();
@@ -475,6 +476,9 @@ private slots:
         QVERIFY2(QFileInfo::exists(marker), "startup recovery deleted the store");
         QVERIFY2(!secrets.readSecret(uid, QStringLiteral("accessToken")).isEmpty(),
                  "startup recovery deleted the keyring credential");
+#else
+        QSKIP("Rust startup recovery exists on the Rust backend only.");
+#endif
     }
 
     void aRecordGoneRetryUsesTheRecordedKeyringBackend()
@@ -534,6 +538,7 @@ private slots:
 
     void startupRecoveryUsesThePendingSignoutsRecordedKeyringBackend()
     {
+#ifdef ENABLE_RUST_SDK_BACKEND
         TwoBackendSecretStore secrets;
         const QString server = QStringLiteral("https://example.org");
         const QString uid = QStringLiteral("@routed-recovery:example.org");
@@ -581,10 +586,14 @@ private slots:
             QVERIFY2(secrets.tokenIn(QStringLiteral("backend-a"), uid).isEmpty(),
                      "the recorded backend's credential was not removed");
         }
+#else
+        QSKIP("Rust startup recovery exists on the Rust backend only.");
+#endif
     }
 
     void aPendingSignOutWithoutAJournalBackendUsesTheSavedRecord()
     {
+#ifdef ENABLE_RUST_SDK_BACKEND
         TwoBackendSecretStore secrets;
         const QString server = QStringLiteral("https://example.org");
         const QString uid = QStringLiteral("@unrouted-recovery:example.org");
@@ -625,10 +634,14 @@ private slots:
                  "an old journal entry without a backend was not replayed");
         QVERIFY2(secrets.tokenIn(QStringLiteral("backend-a"), uid).isEmpty(),
                  "the saved record's backend was not used");
+#else
+        QSKIP("Rust startup recovery exists on the Rust backend only.");
+#endif
     }
 
     void aSavedAccountRemovalFailureKeepsAReplayableIdentity()
     {
+#ifdef ENABLE_RUST_SDK_BACKEND
         const QString server = QStringLiteral("https://example.org");
         const QString uid = QStringLiteral("@saved-residue:example.org");
         matrix::app_data::AccountIdentity identity;
@@ -663,6 +676,9 @@ private slots:
                  "startup recovery did not finish the saved-account removal");
         QVERIFY2(!QFileInfo::exists(residue),
                  "startup recovery left the account-root residue");
+#else
+        QSKIP("Rust startup recovery exists on the Rust backend only.");
+#endif
     }
 
     void aRustForegroundCompletionKeepsTheRootCleanupReplayable()
