@@ -1997,6 +1997,26 @@ if(BUILD_TESTING)
             "-DHELPER_PATH=${LIGHTNING_DOCUMENT_WORKER_HELPER_PATH}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/DocumentWorkerLayoutTest.cmake")
 
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Linux platform guard: the helper runs under RLIMIT_AS/RLIMIT_CPU
+        # before the start frame; an over-budget fixture must not survive.
+        add_executable(document-worker-budget-fixture
+            tests/DocumentWorkerBudgetFixture.cpp)
+        qt_add_executable(document-worker-linux-limits-test
+            tests/DocumentWorkerLinuxLimitsTest.cpp
+            src/app/DocumentWorkerLimitsLinux.cpp)
+        target_include_directories(document-worker-linux-limits-test PRIVATE src)
+        target_compile_definitions(document-worker-linux-limits-test PRIVATE
+            LIGHTNING_DOCUMENT_WORKER_PROTOCOL_VERSION=${LIGHTNING_DOCUMENT_WORKER_PROTOCOL_VERSION}
+            DOCUMENT_WORKER_BUDGET_FIXTURE="$<TARGET_FILE:document-worker-budget-fixture>")
+        target_link_libraries(document-worker-linux-limits-test
+            PRIVATE Qt6::Core Qt6::Test)
+        add_dependencies(document-worker-linux-limits-test
+            document-worker-budget-fixture)
+        add_test(NAME document-worker-linux-limits
+            COMMAND document-worker-linux-limits-test)
+    endif()
+
     qt_add_executable(app-data-paths-test
         tests/AppDataPathsTest.cpp
         src/storage/AppDataPaths.cpp
