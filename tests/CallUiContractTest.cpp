@@ -6594,22 +6594,8 @@ Item {
         QVERIFY(applied != nullptr);
         QTRY_VERIFY(applied->property("active").toBool());
 
-        app.groupCall()->setLocalMediaStateForTest(false, false);
-        QTRY_VERIFY2(!applied->property("active").toBool(),
-                     "the in-use row survived the camera being turned off");
-        QMetaObject::invokeMethod(menu, "close");
-        QTRY_VERIFY(!menu->property("visible").toBool());
-        QMetaObject::invokeMethod(chevron, "openMenu");
-        QTRY_VERIFY(menu->property("opened").toBool());
-        auto *systemDefaultBeforeFailure = menu->findChild<QQuickItem *>(
-            QStringLiteral("callMenuCameraSystemDefault"));
-        QVERIFY(systemDefaultBeforeFailure != nullptr);
-        QVERIFY2(!systemDefaultBeforeFailure->property("text").toString()
-                      .contains(QStringLiteral("(in use)")),
-                 qPrintable(systemDefaultBeforeFailure->property("text")
-                                .toString()));
-
         app.settings()->setPreferredCameraId(QStringLiteral("camera-b"));
+        app.groupCall()->setLocalMediaStateForTest(false, false);
         const quint64 second = devices->noteCameraSwitchStarted(
             generation, QStringLiteral("camera-b"));
         QVERIFY(devices->noteCameraSwitchFailed(second, generation,
@@ -6642,6 +6628,28 @@ Item {
                  QStringLiteral("camera-b"));
         QVERIFY2(!app.groupCall()->cameraOn(),
                  "the failed camera must stay off until an attempt starts");
+
+        app.groupCall()->setLocalMediaStateForTest(true, false);
+        const quint64 third = devices->noteCameraSwitchStarted(
+            generation, QStringLiteral("camera-a"));
+        QVERIFY(devices->noteCameraSwitchApplied(
+            third, generation, QStringLiteral("camera-a")));
+        QTRY_VERIFY(applied->property("active").toBool());
+        app.groupCall()->setLocalMediaStateForTest(false, false);
+        QTRY_VERIFY2(!applied->property("active").toBool(),
+                     "the in-use row survived the camera being turned off");
+        QMetaObject::invokeMethod(menu, "close");
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QMetaObject::invokeMethod(chevron, "openMenu");
+        QTRY_VERIFY(menu->property("opened").toBool());
+        auto *systemDefaultAfterOff = menu->findChild<QQuickItem *>(
+            QStringLiteral("callMenuCameraSystemDefault"));
+        QVERIFY(systemDefaultAfterOff != nullptr);
+        QVERIFY2(!systemDefaultAfterOff->property("text").toString()
+                      .contains(QStringLiteral("(in use)")),
+                 qPrintable(systemDefaultAfterOff->property("text").toString()));
+        QCOMPARE(app.settings()->preferredCameraId(),
+                 QStringLiteral("camera-b"));
     }
 
     void theCameraPanelTellsSelectedFromAppliedAndOffersRetry()
@@ -6714,10 +6722,8 @@ Item {
                      .startsWith(QStringLiteral("In use now")),
                  qPrintable(appliedText->property("text").toString()));
 
-        app.groupCall()->setLocalMediaStateForTest(false, false);
-        QTRY_VERIFY2(!applied->property("active").toBool(),
-                     "the in-use line survived the camera being turned off");
         app.settings()->setPreferredCameraId(QStringLiteral("camera-b"));
+        app.groupCall()->setLocalMediaStateForTest(false, false);
         const quint64 failedSerial = devices->noteCameraSwitchStarted(
             generation, QStringLiteral("camera-b"));
         QVERIFY(devices->noteCameraSwitchFailed(
@@ -6743,6 +6749,18 @@ Item {
                  QStringLiteral("camera-b"));
         QVERIFY2(!app.groupCall()->cameraOn(),
                  "the failed camera must stay off until an attempt starts");
+
+        app.groupCall()->setLocalMediaStateForTest(true, false);
+        const quint64 freshSerial = devices->noteCameraSwitchStarted(
+            generation, QStringLiteral("camera-a"));
+        QVERIFY(devices->noteCameraSwitchApplied(
+            freshSerial, generation, QStringLiteral("camera-a")));
+        QTRY_VERIFY(applied->property("active").toBool());
+        app.groupCall()->setLocalMediaStateForTest(false, false);
+        QTRY_VERIFY2(!applied->property("active").toBool(),
+                     "the in-use line survived the camera being turned off");
+        QCOMPARE(app.settings()->preferredCameraId(),
+                 QStringLiteral("camera-b"));
     }
 
     void theCameraInUseRowsFollowTheOwningCallsCapture()
