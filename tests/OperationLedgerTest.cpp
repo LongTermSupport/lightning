@@ -156,6 +156,57 @@ private Q_SLOTS:
         QCOMPARE(changed.at(0).at(1).toBool(), true);
     }
 
+    void callerIdsCanOverlapWithoutLosingACompletion()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy displayName(&client, &MatrixClient::ownDisplayNameChanged);
+        QSignalSpy avatar(&client, &MatrixClient::ownAvatarChanged);
+        QSignalSpy widgets(&client, &MatrixClient::roomWidgetsReceived);
+        const QString room = QStringLiteral("!room:example.org");
+        const quint64 widgetOp = client.nextOpId();
+        QCOMPARE(client.admitOperationForTest(
+                     widgetOp, matrix::operations::Family::RoomWidgets,
+                     QStringLiteral("widget_read"), room), widgetOp);
+
+        quint64 displayWireId = 0;
+        quint64 avatarWireId = 0;
+        client.startIdentityOperation(widgetOp, QStringLiteral("display_name"), true,
+                                      [&displayWireId](quint64 opId) {
+            displayWireId = opId;
+            return QString();
+        });
+        client.startIdentityOperation(widgetOp, QStringLiteral("avatar"), true,
+                                      [&avatarWireId](quint64 opId) {
+            avatarWireId = opId;
+            return QString();
+        });
+        QVERIFY(displayWireId > widgetOp);
+        QVERIFY(avatarWireId > displayWireId);
+
+        deliver(client, typedResult(QStringLiteral("own_avatar_result"), displayWireId, true));
+        QCOMPARE(avatar.count(), 0);
+        deliver(client, typedResult(QStringLiteral("own_display_name_result"), displayWireId, true));
+        deliver(client, genericOutcome(avatarWireId, QStringLiteral("identity"),
+                                       QStringLiteral("failed"), QStringLiteral("network")));
+        QCOMPARE(displayName.count(), 1);
+        QCOMPARE(avatar.count(), 1);
+        QCOMPARE(displayName.at(0).at(0).toULongLong(), widgetOp);
+        QCOMPARE(avatar.at(0).at(0).toULongLong(), widgetOp);
+        QCOMPARE(avatar.at(0).at(1).toBool(), false);
+
+        auto widgetEvent = typedResult(QStringLiteral("room_widgets"), widgetOp, true);
+        widgetEvent.insert(QStringLiteral("room_id"), QStringLiteral("!other:example.org"));
+        deliver(client, widgetEvent);
+        QCOMPARE(widgets.count(), 0);
+        widgetEvent.insert(QStringLiteral("room_id"), room);
+        deliver(client, widgetEvent);
+        QCOMPARE(widgets.count(), 1);
+        QCOMPARE(widgets.at(0).at(0).toULongLong(), widgetOp);
+        QCOMPARE(widgets.at(0).at(1).toString(), room);
+    }
+
     void duplicateTypedAndGenericEventsSettleOnce()
     {
         SettingsManager settings;
@@ -246,11 +297,16 @@ private Q_SLOTS:
                                        QStringLiteral("network")));
         QCOMPARE(changed.count(), 1);
 
+        const quint64 retiredGeneration = client.m_lifecycle.activeGeneration();
         client.retireOperationsBridgeForTest();
+        client.m_lifecycle.beginSession();
         QCOMPARE(client.admitOperationForTest(
                      49, matrix::operations::Family::Identity,
                      QStringLiteral("display_name")),
                  49ull);
+        client.handleRustEvent(typedResult(QStringLiteral("own_display_name_result"), 49, true),
+                               retiredGeneration);
+        QCOMPARE(changed.count(), 1);
         deliver(client, genericOutcome(49, QStringLiteral("identity"),
                                        QStringLiteral("failed"),
                                        QStringLiteral("network")));

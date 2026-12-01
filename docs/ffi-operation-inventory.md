@@ -51,7 +51,7 @@ specification.
 - Kinds: accepted 151, send 67, auth 35, sub 32, sync 26, control 11, job 9.
 - Asynchronous rows without a usable correlation key: **51** (recorded per row above).
 - Ignored-return call sites in `src/matrix/RustSdkMatrixClient.cpp`: **64**
-  (44 legacy-contract, 21 fire-and-forget).
+  (43 legacy-contract, 21 fire-and-forget).
 - Every row names `ffi-wrapper-contract` as its structural test; runtime behaviour belongs to
   the dependent cards.
 

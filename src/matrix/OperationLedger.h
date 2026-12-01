@@ -67,6 +67,7 @@ enum class Settlement {
 struct Context {
     QString kind;
     QString roomId;
+    quint64 callerOpId = 0;
 };
 
 struct Diagnostics {
@@ -117,7 +118,7 @@ public:
     bool markIndeterminate(quint64 opId);
 
     Settled settle(quint64 opId, quint64 lifecycle, Family family,
-                   Outcome outcome);
+                   Outcome outcome, const Context &expected = {});
 
     // Drops every record for one ended generation and refuses it for the rest
     // of the bridge.
