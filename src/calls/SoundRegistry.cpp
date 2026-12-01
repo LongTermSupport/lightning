@@ -2,7 +2,9 @@
 
 #include "app/SettingsManager.h"
 #include "calls/CallSoundPcm.h"
+#include "calls/CallSoundWav.h"
 #include "calls/SoundEvents.h"
+#include "calls/SoundSourceSnapshot.h"
 #include "storage/AppDataPaths.h"
 
 #include <QDir>
