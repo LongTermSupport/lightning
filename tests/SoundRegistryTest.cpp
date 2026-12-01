@@ -369,12 +369,19 @@ private slots:
     }
 
 #ifdef HAVE_LIGHTNING_WEBRTC
+    void theDecoderHasEveryAdvertisedFormat()
+    {
+        const QStringList missing = SoundRegistry::missingDecoderElements();
+        QVERIFY2(missing.isEmpty(), qPrintable(missing.join(QStringLiteral(", "))));
+    }
+
     void commonAudioFormatsDecodeAndResolve()
     {
         SettingsManager settings;
         SoundRegistry registry(&settings, m_sounds.path());
         for (const char *name : { "tone.wav", "tone.mp3", "tone.flac",
-                                  "tone.ogg" }) {
+                                  "tone.ogg", "tone.m4a", "tone.opus",
+                                  "tone.aiff" }) {
             const QString source = fixture(name);
             QVERIFY2(QFileInfo::exists(source), qPrintable(source));
             QCOMPARE(registry.importFile(QStringLiteral("message"),
