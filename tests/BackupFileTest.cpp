@@ -648,6 +648,7 @@ private Q_SLOTS:
         const QString target = dir.filePath(QStringLiteral("bundle.zip"));
         QVERIFY(writeKeyFile(target, QByteArrayLiteral("previous bundle")));
         WriteRequest request = requestFor(target);
+        request.overwrite = true;
         const QString moved = target + QStringLiteral(".moved");
         const QByteArray replacement = QByteArrayLiteral("replacement bytes");
         QVERIFY(QDir().rename(target, moved));
