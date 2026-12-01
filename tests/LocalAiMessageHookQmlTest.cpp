@@ -154,6 +154,7 @@ private:
     QString m_rowEventId = QStringLiteral("$event");
     QString m_threadRoot;
     QString m_threadRoom;
+    QString m_roomId = QStringLiteral("!general:mock.local");
 
     QString storeRoot() const
     {
@@ -203,7 +204,22 @@ private:
                                     QStringLiteral("alice"),
                                     QStringLiteral("unused"));
         QVERIFY(loginSpy.wait(5000));
-        m_controller->setCurrentRoomId(kRoomId);
+        auto *mockForRow = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mockForRow);
+        if (!threadView) {
+            m_roomId = QStringLiteral("!general:mock.local");
+            m_controller->setCurrentRoomId(m_roomId);
+            m_rowEventId.clear();
+            for (const TimelineEvent &event : mockForRow->timeline(m_roomId)) {
+                if (!event.eventId.isEmpty() && !event.body.isEmpty()) {
+                    m_rowEventId = event.eventId;
+                    break;
+                }
+            }
+            QVERIFY(!m_rowEventId.isEmpty());
+        } else {
+            m_controller->setCurrentRoomId(kRoomId);
+        }
 
         QObject *threadModel = nullptr;
         if (threadView) {
@@ -320,6 +336,19 @@ private:
             QStringLiteral("localAiTranslateMenuItem")));
     }
 
+    void openContextMenu()
+    {
+        QVERIFY(m_row);
+        QVERIFY(QMetaObject::invokeMethod(
+            m_row, "openContextMenu",
+            Q_ARG(QVariant, 10.0), Q_ARG(QVariant, 10.0),
+            Q_ARG(QVariant, true)));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            m_row->findChild<QQuickItem *>(
+                QStringLiteral("localAiTranslateMenuItem")),
+            3000);
+    }
+
     void enableOnlyTranslation()
     {
         // The controller starts with both caps on in loadRow; turn transcription
@@ -350,19 +379,52 @@ private Q_SLOTS:
         QDir(storeRoot()).removeRecursively();
     }
 
+    void roomMenuUsesTheCapturedModel()
+    {
+#ifdef LIGHTNING_AI_SOURCE_SCOPED_PREPARERS
+        loadRow(true, false);
+        QVERIFY(m_row);
+        openContextMenu();
+        QQuickItem *item = m_row->findChild<QQuickItem *>(
+            QStringLiteral("localAiTranscribeMenuItem"));
+        QVERIFY(item);
+        QTRY_VERIFY_WITH_TIMEOUT(item->isVisible(), 3000);
+
+        const QString paneId = m_controller->focusedPane()->paneId();
+        QVERIFY(QMetaObject::invokeMethod(item, "triggered"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            ai()->resultForPane(paneId, m_rowEventId,
+                                QStringLiteral("transcription"), QString())
+                .value(QStringLiteral("state")).toString(),
+            QStringLiteral("done"), 20000);
+#else
+        QSKIP("captured-source preparer API is not on this tree");
+#endif
+    }
+
+    void menuHidesAnEventOutsideTheCapturedModel()
+    {
+        loadRow(false, false);
+        QVERIFY(m_row);
+        auto *detached = new TimelineModel(m_row);
+        detached->setRoomId(m_roomId);
+        auto *view = new FakeTimelineView(false, detached, QString(), m_row);
+        m_row->setProperty("timelineView",
+                           QVariant::fromValue(static_cast<QObject *>(view)));
+        openContextMenu();
+        QQuickItem *item = m_row->findChild<QQuickItem *>(
+            QStringLiteral("localAiTranscribeMenuItem"));
+        QVERIFY(item);
+        QTest::qWait(100);
+        QVERIFY(!item->isVisible());
+    }
+
     void threadReplyMenuUsesTheCapturedView()
     {
 #ifdef LIGHTNING_AI_SOURCE_SCOPED_PREPARERS
         loadRow(true, true);
         QVERIFY(m_row);
-        QVERIFY(QMetaObject::invokeMethod(
-            m_row, "openContextMenu",
-            Q_ARG(QVariant, 10.0), Q_ARG(QVariant, 10.0),
-            Q_ARG(QVariant, true)));
-        QTRY_VERIFY_WITH_TIMEOUT(
-            m_row->findChild<QQuickItem *>(
-                QStringLiteral("localAiTranslateMenuItem")),
-            3000);
+        openContextMenu();
         QQuickItem *item = m_row->findChild<QQuickItem *>(
             QStringLiteral("localAiTranscribeMenuItem"));
         QVERIFY(item);
@@ -416,7 +478,7 @@ private Q_SLOTS:
         QVERIFY(bodyBefore);
         const QString original = bodyBefore->property("text").toString();
 
-        ai()->runForEvent(QStringLiteral("translation"), kRoomId, kEventId);
+        ai()->runForEvent(QStringLiteral("translation"), m_roomId, m_rowEventId);
         QQuickItem *loader = nullptr;
         QTRY_VERIFY((loader = findItem(m_row,
                                        QStringLiteral("localAiResultLoader_translation"))));
@@ -436,11 +498,11 @@ private Q_SLOTS:
     void transcriptionSegmentsSeekAndMarkUncertain()
     {
         loadRow(true);
-        ai()->runForEvent(QStringLiteral("transcription"), kRoomId, kEventId);
-        QTRY_COMPARE(ai()->result(kEventId, QStringLiteral("transcription"))
+        ai()->runForEvent(QStringLiteral("transcription"), m_roomId, m_rowEventId);
+        QTRY_COMPARE(ai()->result(m_rowEventId, QStringLiteral("transcription"))
                          .value(QStringLiteral("state")).toString(),
                      QStringLiteral("done"));
-        QCOMPARE(int(ai()->result(kEventId, QStringLiteral("transcription"))
+        QCOMPARE(int(ai()->result(m_rowEventId, QStringLiteral("transcription"))
                      .value(QStringLiteral("segments")).toList().size()), 2);
         QQuickItem *loader = nullptr;
         QTRY_VERIFY((loader = findItem(m_row,

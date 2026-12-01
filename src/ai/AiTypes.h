@@ -67,6 +67,7 @@ struct JobSource {
     QString threadRootId;
     QStringList eventIds;
     QByteArray contentHash;
+    QString paneId;
 };
 
 struct JobRequest {

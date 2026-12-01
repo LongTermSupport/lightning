@@ -903,6 +903,8 @@ Item {
     readonly property string aiViewRootId:
         root.inThreadPanel && root.timelineView
             ? (root.timelineView.suppressRootEventId || "") : ""
+    readonly property string aiPaneId:
+        app.focusedPane ? app.focusedPane.paneId : ""
     function beginReply(eventId) {
         if (root.postForbiddenFor(eventId))
             return
@@ -2509,7 +2511,7 @@ Item {
                         readonly property var aiResult: {
                             if (!app.ai) return null
                             var revision = app.ai.revision
-                            return app.ai.resultForView(model.eventId || "", "transcription", root.aiViewRootId)
+                            return app.ai.resultForPane(root.aiPaneId, model.eventId || "", "transcription", root.aiViewRootId)
                         }
                         active: aiResult !== null && aiResult.state !== "none"
                         visible: active
@@ -2521,6 +2523,7 @@ Item {
                             capability: "transcription"
                             mediaKey: model.mediaKey || ""
                             viewRootId: root.aiViewRootId
+                            paneId: root.aiPaneId
                         }
                     }
                     Loader {
@@ -2529,7 +2532,7 @@ Item {
                         readonly property var aiResult: {
                             if (!app.ai) return null
                             var revision = app.ai.revision
-                            return app.ai.resultForView(model.eventId || "", "ocr", root.aiViewRootId)
+                            return app.ai.resultForPane(root.aiPaneId, model.eventId || "", "ocr", root.aiViewRootId)
                         }
                         active: aiResult !== null && aiResult.state !== "none"
                         visible: active
@@ -2541,6 +2544,7 @@ Item {
                             capability: "ocr"
                             mediaKey: model.mediaKey || ""
                             viewRootId: root.aiViewRootId
+                            paneId: root.aiPaneId
                         }
                     }
                     Loader {
@@ -2549,7 +2553,7 @@ Item {
                         readonly property var aiResult: {
                             if (!app.ai) return null
                             var revision = app.ai.revision
-                            return app.ai.resultForView(model.eventId || "", "translation", root.aiViewRootId)
+                            return app.ai.resultForPane(root.aiPaneId, model.eventId || "", "translation", root.aiViewRootId)
                         }
                         active: aiResult !== null && aiResult.state !== "none"
                         visible: active
@@ -2561,6 +2565,7 @@ Item {
                             capability: "translation"
                             mediaKey: model.mediaKey || ""
                             viewRootId: root.aiViewRootId
+                            paneId: root.aiPaneId
                         }
                     }
                     Loader {
@@ -4358,9 +4363,9 @@ Item {
                 text: qsTr("Transcribe")
                 visible: app.ai && app.ai.revision >= 0
                          && !root.spoilerHidden
-                         && app.ai.canRunInView("transcription",
-                                                root.timelineModel ? root.timelineModel.roomId : "",
-                                                root.menuEventId, root.aiViewRootId)
+                         && app.canRunLocalAiForModel("transcription",
+                                                root.timelineModel,
+                                                root.menuEventId)
                 onTriggered: app.runLocalAiForModel(
                     "transcription", root.timelineModel,
                     root.menuEventId, ({ revealed: !root.spoilerHidden }))
@@ -4373,9 +4378,9 @@ Item {
                 visible: app.ai && app.ai.revision >= 0
                          && !root.spoilerHidden && !root.mediaHidden
                          && !root.collapseEmbedsSetting
-                         && app.ai.canRunInView("ocr",
-                                                root.timelineModel ? root.timelineModel.roomId : "",
-                                                root.menuEventId, root.aiViewRootId)
+                         && app.canRunLocalAiForModel("ocr",
+                                                root.timelineModel,
+                                                root.menuEventId)
                 onTriggered: app.runLocalAiForModel(
                     "ocr", root.timelineModel,
                     root.menuEventId, ({ revealed: !root.spoilerHidden }))
@@ -4387,9 +4392,9 @@ Item {
                 text: qsTr("Translate")
                 visible: app.ai && app.ai.revision >= 0
                          && !root.spoilerHidden
-                         && app.ai.canRunInView("translation",
-                                                root.timelineModel ? root.timelineModel.roomId : "",
-                                                root.menuEventId, root.aiViewRootId)
+                         && app.canRunLocalAiForModel("translation",
+                                                root.timelineModel,
+                                                root.menuEventId)
                 onTriggered: app.runLocalAiForModel(
                     "translation", root.timelineModel,
                     root.menuEventId, ({ revealed: !root.spoilerHidden }))

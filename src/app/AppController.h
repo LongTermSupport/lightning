@@ -1244,6 +1244,9 @@ public:
                                         QObject *timelineModel,
                                         const QString &eventId,
                                         const QVariantMap &params = {});
+    Q_INVOKABLE bool canRunLocalAiForModel(const QString &capability,
+                                           QObject *timelineModel,
+                                           const QString &eventId) const;
 private:
     void handleLiveEvent(const QString &composedRoomId,
                          const TimelineEvent &event);
@@ -1258,7 +1261,11 @@ private:
     void wireAiPane(ConversationPane *pane);
     ConversationPane *paneForAiEvent(const QString &roomId,
                                      const QString &eventId) const;
-    QString aiSourceKey(const QString &roomId, const QString &eventId) const;
+    bool aiActionForModel(QObject *timelineModel, const QString &eventId,
+                          ConversationPane **pane, QString *viewRoot,
+                          TimelineModel **model) const;
+    QString aiSourceKey(const QString &paneId, const QString &viewRootId,
+                        const QString &roomId, const QString &eventId) const;
     QByteArray aiFingerprintForModel(QObject *timelineModel,
                                      const QString &eventId) const;
     bool masterMuteIsOn() const;

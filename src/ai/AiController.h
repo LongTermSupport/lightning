@@ -25,6 +25,7 @@ class AiSettings;
 class ProcessRuntimeFactory;
 
 #define LIGHTNING_AI_SOURCE_SCOPED_PREPARERS 1
+#define LIGHTNING_AI_ADMISSION_GATE 1
 
 class SourcePreparer
 {
@@ -96,13 +97,25 @@ public:
     Q_INVOKABLE QVariantMap resultForView(const QString &eventId,
                                           const QString &capability,
                                           const QString &viewRootId) const;
+    Q_INVOKABLE QVariantMap resultForPane(const QString &paneId,
+                                          const QString &eventId,
+                                          const QString &capability,
+                                          const QString &viewRootId) const;
     Q_INVOKABLE void cancel(quint64 jobId);
     Q_INVOKABLE void discard(const QString &eventId, const QString &capability);
     Q_INVOKABLE void discardForView(const QString &eventId,
                                     const QString &capability,
                                     const QString &viewRootId);
+    Q_INVOKABLE void discardForPane(const QString &paneId,
+                                    const QString &eventId,
+                                    const QString &capability,
+                                    const QString &viewRootId);
     Q_INVOKABLE void retry(const QString &eventId, const QString &capability);
     Q_INVOKABLE void retryForView(const QString &eventId,
+                                  const QString &capability,
+                                  const QString &viewRootId);
+    Q_INVOKABLE void retryForPane(const QString &paneId,
+                                  const QString &eventId,
                                   const QString &capability,
                                   const QString &viewRootId);
     Q_INVOKABLE void setLabsVisible(bool visible);
@@ -121,6 +134,9 @@ public:
         const QString &roomId, const QString &eventId)>;
     using SourceIsCurrent = std::function<bool(const SourceScope &)>;
     void setSourceResolver(SourceCapture capture, SourceIsCurrent isCurrent);
+    // Locks and account switches stop admission until the transition ends.
+    void setAdmissionBlocked(bool blocked);
+    bool admissionBlocked() const { return m_admissionBlocked; }
     // Cancels requests whose originating pane is no longer the captured one.
     void revalidateSources();
     void invalidateRoom(const QString &roomId);
@@ -139,6 +155,8 @@ public:
 
 signals:
     void settingsChanged();
+    void operationDiscarded(const QString &paneId, const QString &viewRootId,
+                            const QString &roomId, const QString &eventId);
     void revisionChanged();
     void resultReady(quint64 jobId);
 
@@ -160,7 +178,12 @@ private:
     };
 
     static QString resultKey(const QString &eventId, const QString &capability,
-                             const QString &viewRootId = {});
+                             const QString &viewRootId = {},
+                             const QString &accountId = {},
+                             const QString &paneId = {});
+    QString pendingKeyFor(const QString &eventId, const QString &capability,
+                          const QString &viewRootId,
+                          const QString &paneId = {}) const;
     void refreshRegistry();
     void bump();
     std::optional<ModelInfo> selectedInfo(Capability capability) const;
@@ -187,6 +210,7 @@ private:
     AiJobManager *m_jobs = nullptr;
     SourceCapture m_captureSource;
     SourceIsCurrent m_sourceIsCurrent;
+    bool m_admissionBlocked = false;
     mutable AiResultStore m_results;
     QHash<Capability, std::shared_ptr<SourcePreparer>> m_preparers;
     struct JobSlot
