@@ -21210,7 +21210,7 @@ mod group3_outcome_tests {
                 ("report", take(super::mx_rust_report_message(
                     handle, room.as_ptr(), event.as_ptr(),
                     reason.as_ptr(), 13002))),
-                ("event cache", take(super::mx_rust_event_cache_clear(
+                ("event cache", take(super::aboutinfo::mx_rust_event_cache_clear(
                     handle, 13003))),
                 ("media cache", take(super::mx_rust_media_cache_clear(
                     handle, 13004))),
@@ -21250,7 +21250,7 @@ mod group3_outcome_tests {
                 ("report", take(super::mx_rust_report_message(
                     handle, room.as_ptr(), event.as_ptr(),
                     reason.as_ptr(), 30_601))),
-                ("event cache", take(super::mx_rust_event_cache_clear(
+                ("event cache", take(super::aboutinfo::mx_rust_event_cache_clear(
                     handle, 30_602))),
                 ("media cache", take(super::mx_rust_media_cache_clear(
                     handle, 30_603))),
@@ -21381,7 +21381,7 @@ mod group3_outcome_tests {
         let lifecycle = bridge.timelines.lifecycle();
         let _server = attach_mock(bridge);
         unsafe {
-            let err = take(super::mx_rust_event_cache_clear(handle, 13401));
+            let err = take(super::aboutinfo::mx_rust_event_cache_clear(handle, 13401));
             assert!(err.is_empty(), "event-cache clear refused: {err}");
             let (command, found) = wait_any(handle, "event-cache result", |value| {
                 value["type"] == "event_cache_cleared" && value["op_id"] == 13401
