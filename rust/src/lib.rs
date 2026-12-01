@@ -8795,7 +8795,6 @@ fn admit_index_job(
     admit_correlated_key(bridge, opoutcome::Family::Search,
         opoutcome::OperationKey::index_job(bridge.bridge_id, lifecycle, job_id))
 }
-}
 
 #[no_mangle]
 pub unsafe extern "C" fn mx_rust_local_search(
