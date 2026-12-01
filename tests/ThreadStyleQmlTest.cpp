@@ -195,6 +195,14 @@ class ThreadStyleQmlTest : public QObject
     // the top of the viewport, so the thread root is a different row.
     BigRoom openScrolledThreadRoom(int *anchorRowOut = nullptr)
     {
+        BigRoom out;
+        prepareScrolledThreadRoom(&out, anchorRowOut);
+        return out;
+    }
+
+    void prepareScrolledThreadRoom(BigRoom *outPtr, int *anchorRowOut)
+    {
+        BigRoom &out = *outPtr;
         setThreadStyle(1);
         openDevRoom();
         const QString room = QString::fromLatin1(kDevRoom);
@@ -211,7 +219,6 @@ class ThreadStyleQmlTest : public QObject
             e.timestamp = base.addSecs(i * 20);
             events.append(e);
         }
-        BigRoom out;
         out.root = events.at(80).eventId;
         events[80].isThreadRoot = true;
         events[80].threadReplyCount = 3;
@@ -239,7 +246,6 @@ class ThreadStyleQmlTest : public QObject
         QTest::qWait(50);
         if (anchorRowOut)
             *anchorRowOut = row.toInt();
-        return out;
     }
 
     QVariantList roomAnchor() const
