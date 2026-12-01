@@ -355,6 +355,7 @@ private Q_SLOTS:
 #ifdef LIGHTNING_AI_SOURCE_SCOPED_PREPARERS
         loadRow(true, true);
         QVERIFY(m_row);
+        openMenu();
         QQuickItem *item = m_row->findChild<QQuickItem *>(
             QStringLiteral("localAiTranscribeMenuItem"));
         QVERIFY(item);
