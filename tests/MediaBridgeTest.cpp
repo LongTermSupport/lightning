@@ -3571,13 +3571,32 @@ true),
                     .endsWith(QStringLiteral(".avif")));
 
         const QString jxl = QStringLiteral("mxc://example.org/wide-jxl");
+        const QByteArray jxlBytes = animatedfixtures::animatedJxl();
         bridge.wideImageSource(jxl);
-        client.succeed(client.fetches.last().opId,
-                       animatedfixtures::animatedJxl(),
+        client.succeed(client.fetches.last().opId, jxlBytes,
                        QStringLiteral("image/jxl"));
         QVERIFY(bridge.wideAnimationSource(jxl)
                     .endsWith(QStringLiteral(".jxl")));
-        QVERIFY(bridge.backdropAnimationSource(jxl)
+        QCOMPARE(!bridge.backdropAnimationSource(jxl).isEmpty(),
+                 lightning::animsniff::backdropAnimationAllowed(jxlBytes));
+    }
+
+    void cachedSlowJxlAutoplaysOnlyWhenTimingIsVerified()
+    {
+        FakeClient client;
+        MediaBridge bridge;
+        bridge.setClient(&client);
+        const QString mxc = QStringLiteral("mxc://example.org/slow-jxl");
+        const QByteArray jxl = animatedfixtures::jxlWithSlowAnimation();
+        bridge.wideImageSource(mxc);
+        client.succeed(client.fetches.last().opId, jxl,
+                       QStringLiteral("image/jxl"));
+        if (!lightning::animsniff::animationTiming(jxl).verified) {
+            QCOMPARE(bridge.backdropAnimationSource(mxc), QString());
+            return;
+        }
+        QVERIFY(lightning::animsniff::backdropAnimationAllowed(jxl));
+        QVERIFY(bridge.backdropAnimationSource(mxc)
                     .endsWith(QStringLiteral(".jxl")));
     }
 

@@ -6,6 +6,8 @@
 
 #include <QByteArray>
 
+#include <cstring>
+
 namespace animatedfixtures {
 
 inline QByteArray animatedAvif()
@@ -80,6 +82,94 @@ inline QByteArray avifWithFrameDelay(int delta)
     bytes[deltaAt + 2] = char((delta >> 8) & 0xff);
     bytes[deltaAt + 3] = char(delta & 0xff);
     return bytes;
+}
+
+// The fixture's animation header declares 100 ticks per second. Switching
+// its denominator selector from Val(1) to Val(1001) keeps every following bit
+// in place and turns a one-tick frame into a calm one.
+inline QByteArray jxlWithSlowAnimation()
+{
+    QByteArray bytes = animatedJxl();
+    const int selectorBit = 52;
+    const int byte = selectorBit / 8;
+    bytes[byte] = char(static_cast<unsigned char>(bytes.at(byte))
+                       | (1u << (selectorBit % 8)));
+    const int next = selectorBit + 1;
+    bytes[next / 8] = char(static_cast<unsigned char>(bytes.at(next / 8))
+                           & ~(1u << (next % 8)));
+    return bytes;
+}
+
+inline void appendBe32(QByteArray &out, quint32 value)
+{
+    out.append(char((value >> 24) & 0xff));
+    out.append(char((value >> 16) & 0xff));
+    out.append(char((value >> 8) & 0xff));
+    out.append(char(value & 0xff));
+}
+
+inline void appendBe64(QByteArray &out, quint64 value)
+{
+    appendBe32(out, quint32(value >> 32));
+    appendBe32(out, quint32(value & 0xffffffffu));
+}
+
+inline QByteArray box(const char *type, const QByteArray &payload)
+{
+    QByteArray out;
+    appendBe32(out, quint32(8 + payload.size()));
+    out.append(type, 4);
+    out.append(payload);
+    return out;
+}
+
+inline QByteArray extendedBox(const char *type, const QByteArray &payload)
+{
+    QByteArray out;
+    appendBe32(out, 1);
+    out.append(type, 4);
+    appendBe64(out, quint64(16 + payload.size()));
+    out.append(payload);
+    return out;
+}
+
+inline QByteArray extendedBoxWithSize(const char *type, quint64 declared,
+                                      const QByteArray &payload)
+{
+    QByteArray out;
+    appendBe32(out, 1);
+    out.append(type, 4);
+    appendBe64(out, declared);
+    out.append(payload);
+    return out;
+}
+
+inline QByteArray extractBox(const QByteArray &container, const char *type)
+{
+    qsizetype at = 0;
+    while (at + 8 <= container.size()) {
+        const quint32 size = quint32(static_cast<unsigned char>(container.at(at))) << 24
+            | quint32(static_cast<unsigned char>(container.at(at + 1))) << 16
+            | quint32(static_cast<unsigned char>(container.at(at + 2))) << 8
+            | quint32(static_cast<unsigned char>(container.at(at + 3)));
+        if (size < 8 || at + qsizetype(size) > container.size())
+            return {};
+        if (std::memcmp(container.constData() + at + 4, type, 4) == 0)
+            return container.mid(at, size);
+        at += size;
+    }
+    return {};
+}
+
+inline QByteArray jxlContainer(const QByteArray &codestream,
+                               const QByteArray &extraBoxes = QByteArray())
+{
+    QByteArray out;
+    out.append(box("JXL ", QByteArray("\x0d\x0a\x87\x0a", 4)));
+    out.append(box("ftyp", QByteArray("jxl \0\0\0\0jxl ", 12)));
+    out.append(box("jxlc", codestream));
+    out.append(extraBoxes);
+    return out;
 }
 
 }

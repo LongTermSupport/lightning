@@ -941,19 +941,69 @@ private Q_SLOTS:
                  "a refused animation uploaded as a still without saying so");
     }
 
-    void anAnimatedJxlIsKeptWhenItsDecoderAnimates()
+    void anAnimatedJxlFollowsTheVerifiedPacingRule()
+    {
+        const QByteArray jxl = animatedfixtures::jxlWithSlowAnimation();
+        if (!canDecode(jxl))
+            QSKIP("this Qt cannot decode the JPEG XL fixture");
+        if (!decoderAnimates(jxl, "jxl"))
+            QSKIP("this Qt's JPEG XL plugin cannot animate the fixture");
+        QVERIFY(lightning::animsniff::animationTiming(jxl).verified);
+        QVERIFY(lightning::animsniff::backdropAnimationAllowed(jxl));
+        ChatBackdropController backdrops;
+        const QVariantMap r = backdrops.prepareBytesForTesting(jxl);
+        QVERIFY(r.value(QStringLiteral("ok")).toBool());
+        QVERIFY(r.value(QStringLiteral("animated")).toBool());
+        QVERIFY(!r.value(QStringLiteral("animationDropped")).toBool());
+        QCOMPARE(r.value(QStringLiteral("width")).toInt(), 50);
+        QCOMPARE(r.value(QStringLiteral("height")).toInt(), 80);
+    }
+
+    void aTooFastJxlStaysAStill()
     {
         const QByteArray jxl = animatedfixtures::animatedJxl();
         if (!canDecode(jxl))
             QSKIP("this Qt cannot decode the JPEG XL fixture");
         if (!decoderAnimates(jxl, "jxl"))
             QSKIP("this Qt's JPEG XL plugin cannot animate the fixture");
+        if (lightning::animsniff::backdropAnimationAllowed(jxl))
+            QSKIP("this fixture is not paced fast enough to exercise the limit");
         ChatBackdropController backdrops;
         const QVariantMap r = backdrops.prepareBytesForTesting(jxl);
         QVERIFY(r.value(QStringLiteral("ok")).toBool());
+        QVERIFY(!r.value(QStringLiteral("animated")).toBool());
+        QVERIFY(r.value(QStringLiteral("animationDropped")).toBool());
+    }
+
+    void anAnimatedJxlBackdropUploadsWithoutContainerMetadata()
+    {
+        const QByteArray jxl = animatedfixtures::jxlWithSlowAnimation();
+        if (!canDecode(jxl))
+            QSKIP("this Qt cannot decode the JPEG XL fixture");
+        if (!decoderAnimates(jxl, "jxl")
+            || !lightning::animsniff::backdropAnimationAllowed(jxl))
+            QSKIP("this decoder cannot verify the fixture's pacing");
+        const QByteArray secret("private-metadata-secret");
+        const QByteArray dirty = animatedfixtures::jxlContainer(
+            jxl, animatedfixtures::box("Exif", secret)
+                + animatedfixtures::box("jumb", secret));
+        FakeBackdropClient client;
+        client.roomList = { room(kRoom) };
+        ChatBackdropController backdrops;
+        backdrops.setClient(&client);
+        const QVariantMap r = backdrops.prepareBytesForTesting(dirty);
+        QVERIFY(r.value(QStringLiteral("ok")).toBool());
         QVERIFY(r.value(QStringLiteral("animated")).toBool());
-        QCOMPARE(r.value(QStringLiteral("width")).toInt(), 50);
-        QCOMPARE(r.value(QStringLiteral("height")).toInt(), 80);
+        backdrops.requestRoom(kRoom);
+        Q_EMIT client.roomBackgroundReceived(client.opFor(kRoom), kRoom,
+                                             QVariantMap(), true, false);
+        backdrops.setShared(kRoom, {});
+        QVERIFY(client.lastPath.endsWith(QStringLiteral(".jxl")));
+        QFile uploaded(client.lastPath);
+        QVERIFY(uploaded.open(QIODevice::ReadOnly));
+        const QByteArray bytes = uploaded.readAll();
+        QVERIFY(!bytes.contains(secret));
+        QCOMPARE(bytes, lightning::animsniff::stripAnimationMetadata(dirty));
     }
 
     void onlyAnAnimationWithinTheBoundsIsKept()
@@ -1072,6 +1122,17 @@ private Q_SLOTS:
                  "extensions after the last frame diluted the pacing");
         QVERIFY(!sniff::timingTooBusy(sniff::animationTiming(
             solidFramesGif(8, { 0, 1, 0, 1 }, 10))));
+        QVERIFY(!sniff::backdropAnimationAllowed(fast));
+        QVERIFY(sniff::backdropAnimationAllowed(
+            solidFramesGif(8, { 0, 1, 0, 1 }, 10)));
+    }
+
+    void anUnverifiedJxlNeverAutoplays()
+    {
+        const QByteArray jxl = animatedfixtures::animatedJxl();
+        if (lightning::animsniff::animationTiming(jxl).verified)
+            QSKIP("this decoder verifies the fixture's pacing");
+        QVERIFY(!lightning::animsniff::backdropAnimationAllowed(jxl));
     }
 
     void theWebpPacingStopsAtTheRiffEnd()

@@ -2,7 +2,10 @@
 
 #include "media/BmffBox.h"
 
+#include <QBuffer>
 #include <QByteArray>
+#include <QImageIOHandler>
+#include <QImageReader>
 #include <QSize>
 #include <QString>
 
@@ -88,6 +91,7 @@ struct AnimationTiming {
     int frames = 0;
     int counted = 0;
     int flashing = 0;
+    bool verified = false;
 };
 constexpr int kTimingStop = 100000;
 constexpr int kMaxSaneFrames = 300;
@@ -108,6 +112,53 @@ struct AvifTiming {
 
 inline AvifTiming avifTiming(const QByteArray &bytes);
 inline bool isAvifSequence(const QByteArray &bytes);
+inline bool isAnimatedJxl(const QByteArray &bytes);
+
+// JPEG XL frame durations live in frame headers, not in the animation header,
+// so the only practical way to verify pacing is to let the image decoder step
+// the frames it is going to play. Anything it cannot step stays unverified.
+struct DecodedPacing {
+    bool verified = false;
+    int frames = 0;
+    int counted = 0;
+    int flashing = 0;
+};
+
+inline DecodedPacing decodedPacing(const QByteArray &bytes,
+                                   const QByteArray &format)
+{
+    DecodedPacing out;
+    QByteArray copy = bytes;
+    QBuffer buffer(&copy);
+    if (!buffer.open(QIODevice::ReadOnly))
+        return out;
+    QImageReader reader(&buffer, format);
+    const int total = reader.imageCount();
+    if (!reader.supportsOption(QImageIOHandler::Animation) && total <= 1)
+        return out;
+    constexpr int kSample = 8;
+    int frames = 0;
+    int counted = 0;
+    int flashing = 0;
+    while (frames < kSample) {
+        if (reader.read().isNull())
+            break;
+        ++frames;
+        const int delay = reader.nextImageDelay();
+        if (delay >= 0) {
+            ++counted;
+            if (delay > 0 && delay < kFlashingBelowMs)
+                ++flashing;
+        }
+    }
+    if (frames < 2)
+        return out;
+    out.verified = true;
+    out.frames = total > 1 ? qMin(total, kTimingStop) : frames;
+    out.counted = counted;
+    out.flashing = flashing;
+    return out;
+}
 
 inline AnimationTiming animationTiming(const QByteArray &bytes)
 {
@@ -165,6 +216,7 @@ inline AnimationTiming animationTiming(const QByteArray &bytes)
                 break;
             }
         }
+        t.verified = t.frames > 0;
     } else if (isAnimatedWebp(bytes)) {
         const qsizetype riff = qsizetype(u8(4) | (u8(5) << 8) | (u8(6) << 16)
                                          | (quint32(u8(7)) << 24));
@@ -185,13 +237,27 @@ inline AnimationTiming animationTiming(const QByteArray &bytes)
             }
             p += 8 + qsizetype(size) + (size & 1u);
         }
+        t.verified = t.frames > 0;
     } else if (isAvifSequence(bytes)) {
         const AvifTiming a = avifTiming(bytes);
         t.frames = a.frames;
         t.counted = a.counted;
         t.flashing = a.flashing;
+        t.verified = a.parsed;
+    } else if (isAnimatedJxl(bytes)) {
+        const DecodedPacing pacing = decodedPacing(bytes, "jxl");
+        t.frames = pacing.frames;
+        t.counted = pacing.counted;
+        t.flashing = pacing.flashing;
+        t.verified = pacing.verified;
     }
     return t;
+}
+
+inline bool backdropAnimationAllowed(const QByteArray &bytes)
+{
+    const AnimationTiming t = animationTiming(bytes);
+    return t.verified && !timingTooBusy(t);
 }
 
 // ---- AVIF sequences ----
@@ -348,7 +414,8 @@ inline void collectAvifIspe(const QByteArray &bytes, qsizetype begin,
         bmff::Box box;
         if (!bmff::readBox(bytes, at, end, box))
             return;
-        if (bmff::typeIs(bytes, box, "ispe") && box.size >= 20) {
+        if (bmff::typeIs(bytes, box, "ispe")
+            && bmff::payloadSize(box) >= 12) {
             const quint32 w = bmff::be32(bytes, box.payload + 4);
             const quint32 h = bmff::be32(bytes, box.payload + 8);
             if (w > 0 && h > 0 && w <= 65535 && h <= 65535
@@ -584,6 +651,7 @@ inline QByteArray jxlCodestream(const QByteArray &bytes)
     if (bytes.size() < 12
         || std::memcmp(bytes.constData() + 4, "JXL ", 4) != 0)
         return {};
+    QByteArray complete;
     QByteArray partial;
     qsizetype at = 0;
     while (at + 8 <= bytes.size()) {
@@ -591,20 +659,19 @@ inline QByteArray jxlCodestream(const QByteArray &bytes)
         if (!bmff::readBox(bytes, at, bytes.size(), box))
             return {};
         if (bmff::typeIs(bytes, box, "jxlc")) {
-            const qsizetype len = box.size - (box.payload - box.offset);
-            return len > 0 ? bytes.mid(box.payload, len) : QByteArray{};
-        }
-        if (bmff::typeIs(bytes, box, "jxlp")) {
-            const qsizetype len = box.size - (box.payload - box.offset);
+            const qsizetype len = bmff::payloadSize(box);
+            complete = len > 0 ? bytes.mid(box.payload, len) : QByteArray{};
+        } else if (bmff::typeIs(bytes, box, "jxlp")) {
+            const qsizetype len = bmff::payloadSize(box);
             if (len < 4)
                 return {};
             partial.append(bytes.mid(box.payload + 4, len - 4));
         }
-        if (box.size <= 0)
-            return {};
         at = box.offset + box.size;
     }
-    return partial;
+    if (at != bytes.size())
+        return {};
+    return complete.isEmpty() ? partial : complete;
 }
 
 inline bool isAnimatedJxl(const QByteArray &bytes)
@@ -633,19 +700,27 @@ inline QByteArray stripJxlMetadata(const QByteArray &in)
         return {};
     QByteArray out;
     qsizetype at = 0;
+    bool haveCodestream = false;
     while (at + 8 <= in.size()) {
         bmff::Box box;
         if (!bmff::readBox(in, at, in.size(), box))
             return {};
-        if (!bmff::typeIs(in, box, "Exif")
-            && !bmff::typeIs(in, box, "xml ")) {
+        const bool keep = bmff::typeIs(in, box, "JXL ")
+            || bmff::typeIs(in, box, "ftyp")
+            || bmff::typeIs(in, box, "jxll")
+            || bmff::typeIs(in, box, "jxlc")
+            || bmff::typeIs(in, box, "jxlp");
+        if (keep) {
             out.append(in.constData() + box.offset, box.size);
+            if (bmff::typeIs(in, box, "jxlc")
+                || bmff::typeIs(in, box, "jxlp"))
+                haveCodestream = true;
         }
-        if (box.size <= 0)
-            return {};
         at = box.offset + box.size;
     }
-    return out.isEmpty() ? QByteArray{} : out;
+    if (at != in.size() || !haveCodestream)
+        return {};
+    return out;
 }
 
 inline bool isAnimation(const QByteArray &bytes)

@@ -135,7 +135,7 @@ fn ftyp_extent(bytes: &[u8]) -> Option<(usize, usize)> {
     } else if declared == 0 {
         return None;
     }
-    if declared < 16 || declared > bytes.len() {
+    if declared < payload + 8 || declared > bytes.len() {
         return None;
     }
     Some((payload, declared))
@@ -7422,6 +7422,27 @@ mod tests {
         let mut sequence = b"\x00\x00\x00\x18ftypmif1\x00\x00\x00\x00avis".to_vec();
         sequence.extend_from_slice(&[0; 4]);
         assert_eq!(sniff_image_mime(&sequence), Some("image/avif"));
+
+        // An extended-size ftyp still needs its complete eight-byte fixed
+        // payload; a brand in the following bytes is not the box's brand.
+        let mut extended_short = vec![0, 0, 0, 1];
+        extended_short.extend_from_slice(b"ftyp");
+        extended_short.extend_from_slice(&16u64.to_be_bytes());
+        extended_short.extend_from_slice(b"avif");
+        assert_eq!(sniff_image_mime(&extended_short), None);
+
+        let mut extended_partial = vec![0, 0, 0, 1];
+        extended_partial.extend_from_slice(b"ftyp");
+        extended_partial.extend_from_slice(&20u64.to_be_bytes());
+        extended_partial.extend_from_slice(b"avif");
+        assert_eq!(sniff_image_mime(&extended_partial), None);
+
+        let mut extended_valid = vec![0, 0, 0, 1];
+        extended_valid.extend_from_slice(b"ftyp");
+        extended_valid.extend_from_slice(&24u64.to_be_bytes());
+        extended_valid.extend_from_slice(b"avif");
+        extended_valid.extend_from_slice(&[0; 4]);
+        assert_eq!(sniff_image_mime(&extended_valid), Some("image/avif"));
 
         assert_eq!(
             sniff_image_mime(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),

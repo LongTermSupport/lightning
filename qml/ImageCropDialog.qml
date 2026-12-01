@@ -489,6 +489,7 @@ AppDialog {
             spacing: AppTheme.spacing8
 
             Label {
+                objectName: "cropAnimationWarning"
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 color: AppTheme.stormTextSecondary

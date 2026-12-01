@@ -242,14 +242,17 @@ QVariantMap ImageCropper::loadBytes(const QByteArray &bytes)
     setError(QString());
 
     namespace sniff = lightning::animsniff;
-    // A sequence is only kept when this process' decoder can actually step
-    // its frames; otherwise the first frame would be uploaded as "animated".
+    // Detection is independent of this decoder: a sequence that can only be
+    // drawn as a still is still reported as animated, so the dialog can warn
+    // before Apply instead of silently flattening it.
     const bool sequenceMime =
         mime == QLatin1String("image/avif") || mime == QLatin1String("image/jxl");
-    const bool animated = sniff::isAnimation(bytes)
-        && (!sequenceMime || sourceSupportsAnimation || sourceFrameCount > 1);
+    const bool animated = sniff::isAnimation(bytes);
+    const bool decoderCanPlay =
+        !sequenceMime || sourceSupportsAnimation || sourceFrameCount > 1;
     const QByteArray clean =
-        animated ? sniff::stripAnimationMetadata(bytes) : QByteArray();
+        (animated && decoderCanPlay) ? sniff::stripAnimationMetadata(bytes)
+                                     : QByteArray();
     if (!clean.isEmpty() && sniff::isAnimation(clean)
         && clean.size() <= kMaxAnimatedUploadBytes) {
         const QSize canvas = sniff::canvasSize(clean);

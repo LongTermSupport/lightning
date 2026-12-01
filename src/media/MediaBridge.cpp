@@ -779,9 +779,8 @@ QString MediaBridge::backdropAnimationSource(const QString &mxcUri)
     const QByteArray bytes = cachedBytes(mxcCacheKey(mxcUri, 0));
     if (bytes.isEmpty())
         return {};
-    if (bytes.size() <= kMotionMaxBytes
-        && lightning::animsniff::timingTooBusy(
-               lightning::animsniff::animationTiming(bytes)))
+    if (bytes.size() > kMotionMaxBytes
+        || !lightning::animsniff::backdropAnimationAllowed(bytes))
         return {};
     return wideAnimationSource(mxcUri);
 }

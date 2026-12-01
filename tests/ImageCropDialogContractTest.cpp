@@ -239,6 +239,11 @@ private Q_SLOTS:
                      && code.contains(QStringLiteral("!root.keepAnimation")),
                  "the warning is not tied to a crop that will flatten the "
                  "sequence");
+        QVERIFY2(code.contains(QStringLiteral("cropAnimationWarning"))
+                     && code.contains(
+                         QStringLiteral("This animation can't be kept")),
+                 "a sequence the decoder can only draw as a still has no "
+                 "warning before Apply");
 
         const QString backdrop =
             withoutComments(read(QStringLiteral("ChatBackgroundEditor.qml")));

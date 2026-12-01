@@ -1387,7 +1387,7 @@ bool ChatBackdropController::encodePicture(const QByteArray &bytes,
                 const backdrop::ImageStats frames =
                     backdrop::measureFrames(sampled.frames);
                 if (frames.measured && sampled.stepped && !sampled.cutShort
-                    && !sniff::timingTooBusy(sniff::animationTiming(stripped))) {
+                    && sniff::backdropAnimationAllowed(stripped)) {
                     const QString keptMime =
                         lightning::imagefmt::sniffRasterMime(stripped);
                     const QString keptSuffix = sniff::animationSuffix(stripped);
