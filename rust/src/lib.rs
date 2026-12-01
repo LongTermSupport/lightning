@@ -18594,6 +18594,22 @@ mod room_outcome_adapter_tests {
             .collect()
     }
 
+    fn wait_terminal(bridge: &RustClient, kind: &str, op_id: u64) -> serde_json::Value {
+        let deadline = std::time::Instant::now()
+            + std::time::Duration::from_secs(10);
+        loop {
+            if let Some(found) = terminal_of_type(bridge, kind)
+                .into_iter()
+                .find(|event| event["op_id"].as_u64() == Some(op_id))
+            {
+                return found;
+            }
+            assert!(std::time::Instant::now() < deadline,
+                    "no {kind} terminal for op {op_id}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn space_child_starts_refuse_before_mutating_when_the_ledger_is_full() {
         let space = "!space:example.org".to_owned();
@@ -18658,6 +18674,7 @@ mod room_outcome_adapter_tests {
             &bridge, space.clone(), room.clone(), 211,
         )
         .is_ok());
+        let _ = wait_terminal(&bridge, "space_child_result", 211);
         bridge.shutdown_managed_tasks();
         let events = terminal_of_type(&bridge, "space_child_result");
         assert_eq!(events.len(), 1, "one typed terminal");
@@ -18676,6 +18693,7 @@ mod room_outcome_adapter_tests {
             &bridge, space.clone(), vec![room.clone()], 212,
         )
         .is_ok());
+        let _ = wait_terminal(&bridge, "space_child_order_result", 212);
         bridge.shutdown_managed_tasks();
         let events = terminal_of_type(&bridge, "space_child_order_result");
         assert_eq!(events.len(), 1, "one typed terminal");
@@ -18688,6 +18706,7 @@ mod room_outcome_adapter_tests {
             &bridge, space.clone(), room.clone(), true, 213,
         )
         .is_ok());
+        let _ = wait_terminal(&bridge, "space_child_suggested_result", 213);
         bridge.shutdown_managed_tasks();
         let events = terminal_of_type(&bridge, "space_child_suggested_result");
         assert_eq!(events.len(), 1, "one typed terminal");
@@ -18702,6 +18721,7 @@ mod room_outcome_adapter_tests {
             &bridge, space.clone(), room.clone(), 214,
         )
         .is_ok());
+        let _ = wait_terminal(&bridge, "space_child_removed_result", 214);
         bridge.shutdown_managed_tasks();
         let events = terminal_of_type(&bridge, "space_child_removed_result");
         assert_eq!(events.len(), 1, "one typed terminal");
