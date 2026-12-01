@@ -503,12 +503,22 @@ enum Route {
     Refuse(&'static str),
 }
 
-fn classify_account(store_path: &Path, recorded: Option<&str>) -> (Route, LayoutProbe) {
+fn classify_account(
+    store_path: &Path,
+    recorded: Option<&str>,
+    protect_requested: bool,
+) -> (Route, LayoutProbe) {
+    let stored = read_marker(store_path);
+    if matches!(stored, StoredMarker::Absent) && !protect_requested {
+        // Without a protection request no key can be created, so the open
+        // keeps its existing plain path and the Labs guards stay in charge.
+        return (Route::Plain, LayoutProbe::empty());
+    }
     let probe = match probe_layout(store_path) {
         Ok(probe) => probe,
         Err(()) => return (Route::Refuse("its store layout cannot be inspected"), LayoutProbe::empty()),
     };
-    let marker = match read_marker(store_path) {
+    let marker = match stored {
         StoredMarker::Refuse(Refuse::MalformedMarker) => {
             return (Route::Refuse("its protection record is malformed"), probe)
         }
@@ -523,8 +533,11 @@ fn classify_account(store_path: &Path, recorded: Option<&str>) -> (Route, Layout
             if probe.all_stores_empty() && !probe.recorded_ownership {
                 return (Route::Fresh, probe);
             }
-            if probe.state != crate::storecrypt::DiskState::Database
-                || probe.crypto != crate::storecrypt::DiskState::Database
+            // The crypto database carries the account identity; a plaintext
+            // store with only it is the background-restore fixture the Labs
+            // precheck accepts. State may be absent until the client builds.
+            if probe.crypto != crate::storecrypt::DiskState::Database
+                || probe.state == crate::storecrypt::DiskState::SidecarOnly
                 || probe.event_cache == crate::storecrypt::DiskState::SidecarOnly
                 || probe.media == crate::storecrypt::DiskState::SidecarOnly
                 || probe.search == crate::storecrypt::DiskState::SidecarOnly
@@ -619,7 +632,7 @@ fn classify_account(store_path: &Path, recorded: Option<&str>) -> (Route, Layout
 pub(crate) fn protection_plan(store_path: &Path) -> &'static str {
     let snapshot = protection_snapshot(store_path);
     let recorded = recorded_account_id(store_path, &snapshot);
-    match classify_account(store_path, recorded.as_deref()).0 {
+    match classify_account(store_path, recorded.as_deref(), snapshot.requested).0 {
         Route::Plain => PROTECTION_EXISTING,
         Route::Fresh => PROTECTION_FRESH,
         Route::Keyed(_) => PROTECTION_PROTECTED,
@@ -808,7 +821,7 @@ fn validate_keyed_marker(
 fn plan_account(store_path: &Path) -> Result<(AccountPlan, LayoutProbe), String> {
     let snapshot = protection_snapshot(store_path);
     let recorded = recorded_account_id(store_path, &snapshot);
-    let (route, probe) = classify_account(store_path, recorded.as_deref());
+    let (route, probe) = classify_account(store_path, recorded.as_deref(), snapshot.requested);
     match route {
         Route::Plain => Ok((AccountPlan::Plain, probe)),
         Route::Refuse(reason) => {
