@@ -19,9 +19,9 @@ set(_snapshot "")
 foreach(_target IN LISTS _targets)
     string(APPEND _snapshot "TARGET ${_target}\n")
     string(APPEND _snapshot
-        "LINK $<JOIN:$<TARGET_GENEX_EVAL:${_target},$<TARGET_PROPERTY:${_target},LINK_LIBRARIES>>,\nLINK >\n")
+        "LINK $<TARGET_GENEX_EVAL:${_target},$<TARGET_PROPERTY:${_target},LINK_LIBRARIES>>\n")
     string(APPEND _snapshot
-        "IFACE $<JOIN:$<TARGET_GENEX_EVAL:${_target},$<TARGET_PROPERTY:${_target},INTERFACE_LINK_LIBRARIES>>,\nIFACE >\n")
+        "IFACE $<TARGET_GENEX_EVAL:${_target},$<TARGET_PROPERTY:${_target},INTERFACE_LINK_LIBRARIES>>\n")
 endforeach()
 file(GENERATE OUTPUT
     "${CMAKE_CURRENT_BINARY_DIR}/ai-gui-link-inputs-$<CONFIG>.txt"
