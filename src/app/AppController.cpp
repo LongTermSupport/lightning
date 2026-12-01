@@ -9214,8 +9214,7 @@ void AppController::finishLiveBackgroundRemoval(
     bool cleanupOk = false;
     if (resolved) {
         bool refused = false;
-        cleanupOk = removeAccountLocalStateFiles(
-            identity, &refused, m_settings->pendingSignOutBackend(userId))
+        cleanupOk = removeAccountLocalStateFiles(identity, &refused)
             && !refused;
         if (refused) {
             m_settings->clearPendingSignOut(userId);
