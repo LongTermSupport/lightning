@@ -472,10 +472,7 @@ fn init_text_op(change: &Change) -> Result<OpId, RejectReason> {
     if op.action != OpType::Make(ObjType::Text) {
         return Err(RejectReason::WrongRoot);
     }
-    Ok(OpId::new(
-        change.start_op().get(),
-        change.actor_id().clone(),
-    ))
+    Ok(OpId::new(change.start_op().get(), change.actor_id()))
 }
 
 fn validate_change_ops(change: &Change, text_op: &OpId) -> Result<(), RejectReason> {
