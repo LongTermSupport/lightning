@@ -658,6 +658,11 @@ private:
     void applyStrictDeviceTrust();
     void applyKeepMediaOnDevice();
     bool notificationActionIsForCurrentAccount(const QString &accountUserId);
+    bool claimAccountBoundOpen(const QString &accountUserId,
+                               const QString &roomId, const QString &eventId,
+                               const QString &threadRootId);
+    struct ParkedOpen;
+    void switchToAccountImpl(const QString &userId, const ParkedOpen *action);
     void copyImageBytesToClipboard(const QList<quint64> &requestIds, bool ok,
                                    const QByteArray &bytes,
                                    const QString &category);
@@ -1160,12 +1165,11 @@ private:
     void stopLiveAccounts();
     void feedLiveAccountsForeground();
     void refreshLiveAccountCount();
-    bool beginLiveAccountSwitch(const QString &target);
+    bool beginLiveAccountSwitch(const QString &target, quint64 actionRequest);
     bool claimCrossAccountOpen(const QString &accountUserId,
                                const QString &roomId, const QString &eventId,
                                const QString &threadRootId);
     friend class CrossAccountOpenTest;
-    struct ParkedOpen;
     void dispatchAccountAction(const ParkedOpen &action);
     void tryFireParkedOpen();
     void cancelParkedOpenFor(const QString &accountUserId);
@@ -1324,6 +1328,7 @@ private:
     int m_liveAccountCount = 0;
     QString m_liveAccountsForeground;
     quint64 m_liveSwitchTicket = 0;
+    quint64 m_liveSwitchActionRequest = 0;
     QString m_liveSwitchTarget;
     QString m_liveSwitchReleased;
     quint64 m_liveFallbackTicket = 0;

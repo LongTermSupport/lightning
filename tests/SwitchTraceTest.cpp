@@ -502,7 +502,7 @@ private Q_SLOTS:
             return end > at ? src.mid(at, end - at) : QString();
         };
 
-        const QString sw = body("void AppController::switchToAccount(");
+        const QString sw = body("void AppController::switchToAccountImpl(");
         QVERIFY2(sw.contains(QStringLiteral("hasSavedAccount(target)")),
                  "the switchToAccount extent is not the switch");
         const int begin = sw.indexOf(QStringLiteral("trace::begin("));
