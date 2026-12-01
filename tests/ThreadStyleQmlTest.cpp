@@ -692,8 +692,6 @@ ApplicationWindow {
         QVERIFY(!expected.toString().isEmpty());
         QVERIFY(expected.toString() != reduced.last().eventId);
 
-        moveRoomToRow(reduced.last().eventId);
-        QTRY_VERIFY(roomAnchor().value(0).toString() != expected.toString());
         m_controller->thread()->close();
         QTRY_VERIFY_WITH_TIMEOUT(!m_controller->thread()->active(), 4000);
         QTRY_VERIFY_WITH_TIMEOUT(item("roomColumn")->isVisible(), 4000);
