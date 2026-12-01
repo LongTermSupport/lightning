@@ -7390,7 +7390,7 @@ mod tests {
     }
 
     #[test]
-    fn avif_reads_brands_only_within_a_valid_ftyp_extent() {
+    fn avif_sniff_reads_brands_only_within_a_valid_ftyp_extent() {
         // Declared box shorter than the 16-byte minimum: a brand after it in
         // the same buffer must not be read.
         let mut undersized = b"\x00\x00\x00\x0cftypmif1\x00\x00\x00\x00".to_vec();
