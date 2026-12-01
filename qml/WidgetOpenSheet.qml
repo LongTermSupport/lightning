@@ -13,13 +13,18 @@ Dialog {
     closePolicy: Popup.CloseOnEscape
     parent: Overlay.overlay
     width: Math.min(560, parent ? parent.width - AppTheme.spacing24 * 2 : 560)
-    anchors.centerIn: parent
+    x: parent ? (parent.width - width) / 2 : 0
+    y: actionBottom >= 0
+       ? Math.min(actionBottom, parent ? parent.height - AppTheme.spacing24
+                                       : actionBottom) - height
+       : (parent ? (parent.height - height) / 2 : 0)
     padding: AppTheme.spacing16
 
     property var prepared: ({})
     property string ticket: ""
     property string notice: ""
     property bool reviewing: false
+    property real actionBottom: -1
     property Item returnFocusItem: null
     onClosed: {
         app.widgets.cancelOpen()
@@ -53,6 +58,7 @@ Dialog {
     }
 
     function openFor(index) {
+        actionBottom = -1
         notice = ""
         reviewing = false
         review(app.widgets.prepareOpen(index))
@@ -62,6 +68,9 @@ Dialog {
     function submitOpen() {
         if (!root.canConfirm)
             return
+        // Content changes must not move either action under the old pointer.
+        if (root.actionBottom < 0)
+            root.actionBottom = root.y + root.height
         var outcome = app.widgets.confirmOpen(root.ticket)
         if (outcome === "opened") {
             root.close()

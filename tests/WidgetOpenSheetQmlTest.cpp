@@ -752,6 +752,68 @@ private Q_SLOTS:
         QCOMPARE(h.opened.value(0), second);
     }
 
+    void rereviewDoesNotMoveOpenUnderThePreviousPointerPosition()
+    {
+        SheetHarness h;
+        QVERIFY(h.build());
+        h.quick->resize(320, 640);
+        QTRY_COMPARE(h.quick->width(), 320);
+        settle();
+        const QString first = QStringLiteral("https://meet.example.org/first");
+        const QString second = QStringLiteral("https://meet.example.org/second");
+        QVERIFY(h.rows({widget(QStringLiteral("w1"), first)}, 1));
+        QVERIFY(h.openRow(0));
+        QTRY_VERIFY(h.sheet->property("visible").toBool());
+        settle();
+
+        QQuickItem *open = h.item(QStringLiteral("widgetSheetOpen"));
+        QQuickItem *review = h.item(QStringLiteral("widgetSheetReview"));
+        QVERIFY(open);
+        QVERIFY(review);
+        const QPoint openPoint = h.centre(open);
+        QVERIFY(h.rows({widget(QStringLiteral("w1"), second)}, 1));
+        h.pressAt(openPoint);
+        settle();
+        QTRY_VERIFY(review->isVisible());
+        QCOMPARE(h.opens, 0);
+        QVERIFY(h.ticket().isEmpty());
+        QVERIFY(!review->contains(review->mapFromScene(QPointF(openPoint))));
+        h.repeatPress(openPoint, 2);
+        settle();
+        QCOMPARE(h.opens, 0);
+        QVERIFY(h.ticket().isEmpty());
+
+        const QPoint reviewPoint = review->mapToScene(
+            QPointF(review->width() / 2, review->height() - 2)).toPoint();
+        h.pressAt(reviewPoint);
+        settle();
+        QTRY_VERIFY(open->isVisible());
+        QVERIFY(!h.ticket().isEmpty());
+        QCOMPARE(h.opens, 0);
+        QVERIFY(!open->contains(open->mapFromScene(QPointF(reviewPoint))));
+        h.repeatPress(reviewPoint, 2);
+        settle();
+        QCOMPARE(h.opens, 0);
+
+        h.quick->resize(640, 360);
+        QTRY_COMPARE(h.quick->width(), 640);
+        QTRY_COMPARE(h.quick->height(), 360);
+        settle();
+        QQuickItem *cancel = h.item(QStringLiteral("widgetSheetCancel"));
+        QVERIFY(cancel);
+        const auto insideWindow = [&h](QQuickItem *item) {
+            const QPointF topLeft = item->mapToScene(QPointF(0, 0));
+            return item->isVisible() && topLeft.x() >= 0 && topLeft.y() >= 0
+                && topLeft.x() + item->width() <= h.quick->width()
+                && topLeft.y() + item->height() <= h.quick->height();
+        };
+        QTRY_VERIFY(insideWindow(open) && insideWindow(cancel));
+        QVERIFY(h.press(open));
+        settle();
+        QCOMPARE(h.opens, 1);
+        QCOMPARE(h.opened.value(0), second);
+    }
+
     void aChangedPreviewIsBoundToItsRoomAndGeneration()
     {
         SheetHarness h;
