@@ -323,6 +323,11 @@ private:
             auto *view = new FakeTimelineView(true, threadModel, m_threadRoot, m_row);
             m_row->setProperty("timelineView",
                                QVariant::fromValue(static_cast<QObject *>(view)));
+        } else if (!threadView) {
+            auto *view = new FakeTimelineView(false, m_controller->timeline(),
+                                              QString(), m_row);
+            m_row->setProperty("timelineView",
+                               QVariant::fromValue(static_cast<QObject *>(view)));
         }
         m_row->setWidth(640);
         m_window = new QQuickWindow;
