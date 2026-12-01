@@ -64,23 +64,14 @@ pub(crate) fn spawn(client: Client, policy: RecoveryPolicy) {
             };
             let room = redact(error.room_id.as_str());
             if !error.is_recoverable {
-                // The SDK wedged the failing item (skipped for good) but ALSO
-                // disabled the room's queue, which strands every message
-                // queued behind it. Re-enabling resends nothing that was
-                // rejected; the wedged one stays for the user's Retry/Cancel.
+                // 0.20 wedges this request and keeps the room queue behind it;
+                // re-enabling cannot advance later sends. Retry unwedges this
+                // item, Cancel removes it, and only then do queued sends move.
                 eprintln!(
                     "lightning.send_queue: room={room} unrecoverable category={} \
-(item wedged for Retry/Cancel); re-enabling the queue for those behind it",
+(request wedged); later sends wait for Retry/Cancel",
                     category(&error.error)
                 );
-                let client = client.clone();
-                let room_id = error.room_id.clone();
-                tokio::spawn(async move {
-                    tokio::time::sleep(policy.base.min(Duration::from_secs(1))).await;
-                    if let Some(room) = client.get_room(&room_id) {
-                        room.send_queue().set_enabled(true);
-                    }
-                });
                 continue;
             }
             let now = std::time::Instant::now();
@@ -448,6 +439,24 @@ mod tests {
                 }
                 _ => {}
             }
+        }
+        if failure == Failure::Wedged {
+            let echoes = room.send_queue().local_echoes().await.unwrap();
+            let first = echoes
+                .get(room_id)
+                .and_then(|echoes| echoes.first())
+                .expect("the wedged event is still queued");
+            assert!(
+                matches!(
+                    first.content,
+                    matrix_sdk::send_queue::LocalEchoContent::Event {
+                        send_error: Some(_),
+                        ..
+                    }
+                ),
+                "the first item did not actually wedge"
+            );
+            assert!(errors >= 1, "the mock never produced the unrecoverable error");
         }
         false
     }

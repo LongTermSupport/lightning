@@ -3410,8 +3410,12 @@ send queue owes nothing for them: {in_flight:?}"
             thread_roots_in(items.iter().map(|item| item.as_ref())),
             own,
             &registry,
+            || registry.is_current(room_gen, lifecycle),
         )
         .await;
+        if !registry.is_current(room_gen, lifecycle) {
+            return;
+        }
     }
     let mut snapshot: Vec<serde_json::Value> =
         items.iter().map(|item| item_to_json(item, &room_id, &own_user, &registry)).collect();
@@ -3475,7 +3479,14 @@ send queue owes nothing for them: {in_flight:?}"
                     let changed_roots = thread_roots_in(changed.iter().map(|item| item.as_ref()));
                     if !changed_roots.is_empty() {
                         if let Some(own) = client.user_id() {
-                            load_thread_read_targets(&room, changed_roots, own, &registry).await;
+                            load_thread_read_targets(
+                                &room,
+                                changed_roots,
+                                own,
+                                &registry,
+                                || registry.is_current(room_gen, lifecycle),
+                            )
+                            .await;
                         }
                     }
                     polls_seen.extend(stable_polls.observe(changed.iter()));
@@ -3536,8 +3547,14 @@ send queue owes nothing for them: {in_flight:?}"
                     .into_iter()
                     .filter_map(|(_, item)| item.as_event()?.event_id().map(ToOwned::to_owned))
                     .collect();
-                let targets_changed =
-                    load_thread_read_targets(&room, delivered_roots, own, &registry).await;
+                let targets_changed = load_thread_read_targets(
+                    &room,
+                    delivered_roots,
+                    own,
+                    &registry,
+                    || registry.is_current(room_gen, lifecycle),
+                )
+                .await;
                 if !registry.is_current(room_gen, lifecycle) {
                     break;
                 }
@@ -3740,8 +3757,12 @@ async fn open_thread_task(
             thread_roots_in(items.iter().map(|item| item.as_ref())),
             own,
             &registry,
+            || registry.thread_current(thread_gen, lifecycle),
         )
         .await;
+        if !registry.thread_current(thread_gen, lifecycle) {
+            return;
+        }
     }
     let mut snapshot: Vec<serde_json::Value> =
         items.iter().map(|item| item_to_json(item, &room_id, &own_user, &registry)).collect();
@@ -3824,7 +3845,14 @@ async fn open_thread_task(
                     let changed_roots = thread_roots_in(changed.iter().map(|item| item.as_ref()));
                     if !changed_roots.is_empty() {
                         if let Some(own) = client.user_id() {
-                            load_thread_read_targets(&room, changed_roots, own, &registry).await;
+                            load_thread_read_targets(
+                                &room,
+                                changed_roots,
+                                own,
+                                &registry,
+                                || registry.thread_current(thread_gen, lifecycle),
+                            )
+                            .await;
                         }
                     }
                     polls_seen.extend(stable_polls.observe(changed.iter()));
@@ -4090,8 +4118,12 @@ async fn open_context_task(
             thread_roots_in(items.iter().map(|item| item.as_ref())),
             own,
             &registry,
+            || registry.context_current(context_gen, lifecycle),
         )
         .await;
+        if !registry.context_current(context_gen, lifecycle) {
+            return;
+        }
     }
     let mut snapshot: Vec<serde_json::Value> =
         items.iter().map(|item| item_to_json(item, &room_id, &own_user, &registry)).collect();
@@ -4117,7 +4149,14 @@ async fn open_context_task(
             let changed_roots = thread_roots_in(changed.iter().map(|item| item.as_ref()));
             if !changed_roots.is_empty() {
                 if let Some(own) = client.user_id() {
-                    load_thread_read_targets(&room, changed_roots, own, &registry).await;
+                    load_thread_read_targets(
+                        &room,
+                        changed_roots,
+                        own,
+                        &registry,
+                        || registry.context_current(context_gen, lifecycle),
+                    )
+                    .await;
                 }
             }
             fetch_missing_reply_details(&timeline, changed.iter(), &reply_details_fetched);
@@ -5610,31 +5649,64 @@ fn thread_roots_in<'a>(items: impl IntoIterator<Item = &'a TimelineItem>) -> Vec
 
 /// Our own public and private thread receipts, keyed by thread root, for the
 /// rows `event_item_to_json` builds outside a thread timeline.
+async fn load_thread_read_targets_for_root(
+    room: &matrix_sdk::Room,
+    root: OwnedEventId,
+    own_user: &UserId,
+) -> Vec<String> {
+    use matrix_sdk::ruma::events::receipt::{ReceiptThread, ReceiptType as StoredReceipt};
+    let mut targets = Vec::new();
+    for receipt_type in [StoredReceipt::Read, StoredReceipt::ReadPrivate] {
+        if let Ok(Some((event_id, _receipt))) = room
+            .load_user_receipt(receipt_type, &ReceiptThread::Thread(root.clone()), own_user)
+            .await
+        {
+            targets.push(event_id.to_string());
+        }
+    }
+    targets
+}
+
+/// Publish each loaded receipt only while the view that asked for it is still
+/// current; a read that finishes after a view/lifecycle switch is dropped.
+async fn publish_thread_read_targets<F, Fut>(
+    room_id: &str,
+    roots: impl IntoIterator<Item = OwnedEventId>,
+    registry: &TimelineRegistry,
+    is_current: impl Fn() -> bool,
+    mut load: F,
+) -> bool
+where
+    F: FnMut(OwnedEventId) -> Fut,
+    Fut: std::future::Future<Output = Vec<String>>,
+{
+    let mut changed = false;
+    for root in roots {
+        let targets = load(root.clone()).await;
+        if !is_current() {
+            return false;
+        }
+        changed |= registry.set_thread_read_targets(room_id, root.as_str(), targets);
+    }
+    changed
+}
+
 async fn load_thread_read_targets(
     room: &matrix_sdk::Room,
     roots: impl IntoIterator<Item = OwnedEventId>,
     own_user: &UserId,
     registry: &TimelineRegistry,
+    is_current: impl Fn() -> bool,
 ) -> bool {
-    use matrix_sdk::ruma::events::receipt::{ReceiptThread, ReceiptType as StoredReceipt};
-    let mut changed = false;
-    for root in roots {
-        let mut targets = Vec::new();
-        for receipt_type in [StoredReceipt::Read, StoredReceipt::ReadPrivate] {
-            if let Ok(Some((event_id, _receipt))) = room
-                .load_user_receipt(receipt_type, &ReceiptThread::Thread(root.clone()), own_user)
-                .await
-            {
-                targets.push(event_id.to_string());
-            }
-        }
-        changed |= registry.set_thread_read_targets(
-            room.room_id().as_str(),
-            root.as_str(),
-            targets,
-        );
-    }
-    changed
+    let room_id = room.room_id().as_str().to_owned();
+    publish_thread_read_targets(
+        &room_id,
+        roots,
+        registry,
+        is_current,
+        |root| async move { load_thread_read_targets_for_root(room, root, own_user).await },
+    )
+    .await
 }
 
 fn item_to_json(
@@ -10948,6 +11020,54 @@ mod thread_read_tests {
         assert_eq!(registry.set_unthreaded_read_cover("!a:x", Some(9)), Some(7));
         assert_eq!(registry.set_unthreaded_read_cover("!b:x", None), None);
         assert_eq!(registry.unthreaded_read_cover_ms("!a:x"), None);
+    }
+
+    #[tokio::test]
+    async fn a_delayed_receipt_cannot_publish_into_a_replaced_view() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tokio::sync::oneshot;
+
+        let registry = Arc::new(TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new()))));
+        let current = Arc::new(AtomicBool::new(true));
+        let room = "!a:x";
+        let root = matrix_sdk::ruma::EventId::parse("$root:x").unwrap();
+        registry.set_thread_read_targets(room, root.as_str(), vec!["$old:x".to_owned()]);
+
+        let (loaded_tx, loaded_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+        let task = {
+            let registry = Arc::clone(&registry);
+            let current = Arc::clone(&current);
+            tokio::spawn(async move {
+                let mut loaded_tx = Some(loaded_tx);
+                let mut release_rx = Some(release_rx);
+                super::publish_thread_read_targets(
+                    room,
+                    vec![root],
+                    &registry,
+                    move || current.load(Ordering::SeqCst),
+                    move |_| {
+                        let loaded_tx = loaded_tx.take();
+                        let release_rx = release_rx.take();
+                        async move {
+                            let _ = loaded_tx.unwrap().send(());
+                            let _ = release_rx.unwrap().await;
+                            vec!["$new:x".to_owned()]
+                        }
+                    },
+                )
+                .await
+            })
+        };
+
+        loaded_rx.await.unwrap();
+        registry.advance_lifecycle();
+        current.store(false, Ordering::SeqCst);
+        release_tx.send(()).unwrap();
+
+        assert!(!task.await.unwrap(), "a stale receipt was published");
+        assert!(registry.thread_read_covers(room, root.as_str(), "$old:x"));
+        assert!(!registry.thread_read_covers(room, root.as_str(), "$new:x"));
     }
 
     #[test]
