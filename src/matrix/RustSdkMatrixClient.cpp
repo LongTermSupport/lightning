@@ -1692,7 +1692,6 @@ void RustSdkMatrixClient::startOAuthAttempt(const QString &homeserver,
 
     m_oauthFinishing = false;
     m_oauthCancelAfterFinish = false;
-    m_cancelledBrowserAdoption = {};
     const QStringList saved = m_settings ? m_settings->savedAccountUserIds()
                                          : QStringList{};
     m_browserAccountsAtStart = QSet<QString>(saved.begin(), saved.end());
@@ -1875,7 +1874,6 @@ void RustSdkMatrixClient::beginSsoLogin(const QString &homeserver,
 
     m_ssoFinishing = false;
     m_ssoCancelAfterFinish = false;
-    m_cancelledBrowserAdoption = {};
     const QStringList saved = m_settings ? m_settings->savedAccountUserIds()
                                          : QStringList{};
     m_browserAccountsAtStart = QSet<QString>(saved.begin(), saved.end());
@@ -2666,12 +2664,8 @@ void RustSdkMatrixClient::cancelPendingBrowserAdoption(const QString &flow)
                    << "flow=" << flow;
     Q_EMIT loginFailed(tr("Sign-in was cancelled."));
 
-    // The restore's answer is dropped by matching this attempt's account; the
-    // session the server issued is still ended through the refused-sign-in path.
-    m_cancelledBrowserAdoption.active = true;
-    m_cancelledBrowserAdoption.userId = m_browserAdoption.userId;
-    m_cancelledBrowserAdoption.deviceId = m_browserAdoption.deviceId;
-
+    // End the issued session now; the record, keyring pair and store stay this
+    // attempt's until its restore reports, so the rollback cannot race it.
     if (void *handle = std::exchange(m_browserAdoption.signInHandle, nullptr)) {
         const QByteArray flowBytes = m_browserAdoption.flow.toUtf8();
         revokeRefusedSignIn(handle, m_browserAdoption.homeserver, flowBytes.constData(),
@@ -2679,8 +2673,11 @@ void RustSdkMatrixClient::cancelPendingBrowserAdoption(const QString &flow)
                             m_browserAdoption.deviceId, m_browserAdoption.accessToken,
                             m_browserAdoption.refreshToken);
     }
+}
 
-    const BrowserAdoption attempt = std::exchange(m_browserAdoption, {});
+void RustSdkMatrixClient::finishCancelledBrowserAdoption()
+{
+    BrowserAdoption attempt = std::exchange(m_browserAdoption, {});
     m_loggedIn = false;
     m_userId.clear();
     m_deviceId.clear();
@@ -6382,21 +6379,15 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
         const bool sentBareUsername = std::exchange(m_loginSentBareUsername, false);
         const QString answerDeviceId =
             event.value(QStringLiteral("device_id")).toString();
-        if (m_cancelledBrowserAdoption.active
-            && m_cancelledBrowserAdoption.userId == answerUserId
-            && (answerDeviceId.isEmpty()
-                || m_cancelledBrowserAdoption.deviceId.isEmpty()
-                || answerDeviceId == m_cancelledBrowserAdoption.deviceId)) {
-            // The user cancelled while this restore was pending. The attempt's
-            // record, keyring pair and store were already rolled back and its
-            // session ended; this stale success must change nothing.
+        if (m_browserAdoption.pending && m_browserAdoption.cancelled
+            && m_browserAdoption.userId == answerUserId
+            && (answerDeviceId.isEmpty() || m_browserAdoption.deviceId.isEmpty()
+                || answerDeviceId == m_browserAdoption.deviceId)) {
+            // The restore settled after the user cancelled: drop its success and
+            // undo only this attempt's provisional record, keyring pair and store.
             qCInfo(lcRust) << "dropped the late completion of a cancelled "
                               "browser sign-in";
-            m_cancelledBrowserAdoption = {};
-            m_loggedIn = false;
-            m_userId.clear();
-            m_deviceId.clear();
-            setState(Error);
+            finishCancelledBrowserAdoption();
             return;
         }
         if (sentBareUsername && m_settings && m_storePathOverride.isEmpty()
@@ -6562,12 +6553,13 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
         }
         m_loginSentBareUsername = false;
         m_loggedIn = false;
-        endBrowserAdoption();
-        if (m_cancelledBrowserAdoption.active) {
-            // The cancel already reported and rolled back this attempt.
-            m_cancelledBrowserAdoption = {};
+        if (m_browserAdoption.pending && m_browserAdoption.cancelled) {
+            // The restore settled after the cancel; it already reported, so
+            // only its provisional writes need undoing.
+            finishCancelledBrowserAdoption();
             return;
         }
+        endBrowserAdoption();
         const bool resumeAttempt = !m_resumeDeviceId.isEmpty();
         m_resumeDeviceId.clear();
     m_ownIdentityKeyMismatchLogged = false;

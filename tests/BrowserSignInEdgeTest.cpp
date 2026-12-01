@@ -504,7 +504,8 @@ private Q_SLOTS:
                 return false;
             raw = QByteArray(event);
             mx_rust_free_cstring(event);
-            return true;
+            // An empty queue answers with an empty string, not a null pointer.
+            return !raw.isEmpty();
         })(), 15000);
         const QJsonObject revocation = QJsonDocument::fromJson(raw).object();
         QCOMPARE(revocation.value(QStringLiteral("type")).toString(),
@@ -560,19 +561,10 @@ private Q_SLOTS:
         QVERIFY2(failed.last().at(0).toString().contains(QStringLiteral("cancelled")),
                  qPrintable(failed.last().at(0).toString()));
 
-        // Deliver the restore's late success by hand so the outcome is checked
-        // without racing the real restore thread that the cancel stopped.
-        client.m_pollTimer.stop();
-        QJsonObject late;
-        late.insert(QStringLiteral("type"), QStringLiteral("login_ok"));
-        late.insert(QStringLiteral("homeserver"), hs);
-        late.insert(QStringLiteral("user_id"), user);
-        late.insert(QStringLiteral("device_id"), device);
-        late.insert(QStringLiteral("access_token"), issuedAccess);
-        late.insert(QStringLiteral("refresh_token"), issuedRefresh);
-        client.handleRustEventForTest(late);
-        QVERIFY2(succeeded.isEmpty(),
-                 "the late completion of a cancelled adoption emitted success");
+        // Wait for the restore's late answer: it must be dropped and the
+        // attempt's provisional record and store removed, never adopted.
+        QTRY_VERIFY_WITH_TIMEOUT(!settings.hasSavedAccount(user), 30000);
+        QVERIFY2(succeeded.isEmpty(), "a cancelled pending adoption emitted success");
 
         QTRY_COMPARE_WITH_TIMEOUT(homeserver.logouts, 1, 30000);
         QCOMPARE(homeserver.lastLogoutAuthorization,

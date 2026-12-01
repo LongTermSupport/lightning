@@ -1083,13 +1083,8 @@ private:
         bool pending = false;
     };
     BrowserAdoption m_browserAdoption;
-    struct CancelledBrowserAdoption {
-        bool active = false;
-        QString userId;
-        QString deviceId;
-    };
-    CancelledBrowserAdoption m_cancelledBrowserAdoption;
     void cancelPendingBrowserAdoption(const QString &flow);
+    void finishCancelledBrowserAdoption();
     void endBrowserAdoption();
     QString rustStorePathForUser(const QString &userIdForStore) const;
     void pollRustEvents();
