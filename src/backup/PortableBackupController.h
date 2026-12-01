@@ -100,9 +100,8 @@ public:
     // keep any portable snapshot alive until this adapter is destroyed, since
     // the old handle's reader may still be inside the blocking decrypt.
     void retire();
-    // Called after the retired SDK handle's worker has joined the import and
-    // closed the handle; no GUI terminal is required for this cleanup.
-    void releaseRetired(quint64 handleGeneration);
+    // A timed-out retirement must retain staging until its reader stops.
+    void releaseRetired(quint64 handleGeneration, bool importJoined);
     bool idle() const { return m_op == 0; }
     quint64 currentOp() const { return m_op; }
     quint64 generation() const { return m_generation; }
@@ -137,6 +136,7 @@ private:
     quint64 m_op = 0;
     quint64 m_controllerOp = 0;
     bool m_authenticateOnly = false;
+    bool m_startingStandalone = false;
     quint64 m_stagingOp = 0;
     quint64 m_opHandleGeneration = 0;
     quint64 m_generation = 1;

@@ -885,6 +885,8 @@ void RustSdkMatrixClient::retireRustHandleAsync(void *handle,
             takeRustString(mx_rust_send_typing(handle, room.constData(), 0));
         }
         const QString shutdown = takeRustString(mx_rust_shutdown_tasks(handle));
+        const bool importJoined = shutdown.section(QLatin1Char(' '), 0, 0)
+            == QLatin1String("import_joined=true");
         const qint64 shutdownMs = teardown.elapsed();
         bool handedBack = false;
         QString handedBackAccess;
@@ -957,9 +959,9 @@ void RustSdkMatrixClient::retireRustHandleAsync(void *handle,
                                       released.startsWith(QLatin1String("store_closed=true")));
         if (handleGeneration != 0 && QCoreApplication::instance()) {
             QMetaObject::invokeMethod(QCoreApplication::instance(),
-                                      [sink, handleGeneration] {
+                                      [sink, handleGeneration, importJoined] {
                 if (sink)
-                    Q_EMIT sink->rustHandleRetired(handleGeneration);
+                    Q_EMIT sink->rustHandleRetired(handleGeneration, importJoined);
             }, Qt::QueuedConnection);
         }
         if (tracked) {

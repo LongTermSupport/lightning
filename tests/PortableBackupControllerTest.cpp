@@ -589,6 +589,63 @@ private Q_SLOTS:
         QCOMPARE(settings.textScale(), 125);
     }
 
+    void standaloneFailuresHaveOneProductionOwner()
+    {
+        const QString path = QFINDTESTDATA("../src/app/AppController.cpp");
+        QVERIFY(!path.isEmpty());
+        QFile source(path);
+        QVERIFY(source.open(QIODevice::ReadOnly));
+        const QByteArray code = source.readAll();
+        QCOMPARE(code.count("&RustSdkMatrixClient::roomKeyImportFailed"), 1);
+    }
+
+    void standaloneUiReceivesSynchronousDispatchFailure()
+    {
+        PortableBackupImportAdapter adapter;
+        adapter.setBackend(
+            [] { return true; },
+            [&adapter](quint64 opId, const QString &, const QString &, bool) {
+                adapter.backendStarted(opId);
+                adapter.backendProgress(opId, 0, 1);
+                adapter.backendFailed(opId, QStringLiteral("import_failed"));
+                return true;
+            });
+        quint64 uiOp = 0;
+        QStringList states;
+        QString failure;
+        int progress = -1;
+        connect(&adapter, &PortableBackupKeyImporter::started,
+                this, [&uiOp, &states](quint64 opId) {
+                    if (opId == uiOp)
+                        states.append(QStringLiteral("importing"));
+                });
+        connect(&adapter, &PortableBackupKeyImporter::progress,
+                this, [&uiOp, &progress](quint64 opId, int, int total) {
+                    if (opId == uiOp)
+                        progress = total;
+                });
+        connect(&adapter, &PortableBackupKeyImporter::failed,
+                this, [&uiOp, &states, &failure](quint64 opId,
+                                                const QString &category) {
+                    if (opId != uiOp)
+                        return;
+                    states.append(QStringLiteral("failed"));
+                    failure = category;
+                    uiOp = 0;
+                });
+
+        uiOp = adapter.startStandaloneImport(QStringLiteral("/tmp/standalone.txt"),
+                                             QStringLiteral("pass"));
+        QVERIFY(uiOp != 0);
+        QTRY_COMPARE(states.size(), 2);
+        QCOMPARE(states, (QStringList{QStringLiteral("importing"),
+                                      QStringLiteral("failed")}));
+        QCOMPARE(progress, 1);
+        QCOMPARE(failure, QStringLiteral("import_failed"));
+        QCOMPARE(uiOp, quint64(0));
+        QVERIFY(adapter.idle());
+    }
+
     void standaloneUiUsesRecoveredTerminalAndIgnoresDuplicate()
     {
         FakeBackend backend;
@@ -653,6 +710,7 @@ private Q_SLOTS:
         QCOMPARE(uiState, QStringLiteral("importing"));
         adapter.backendFinished(oldOp, 99, 99, 99,
                                 { QStringLiteral("!old:example.org") });
+        adapter.backendFailed(oldOp, QStringLiteral("bad_passphrase"));
         QCOMPARE(uiState, QStringLiteral("importing"));
         QCOMPARE(uiImported, 4);
         adapter.backendFinished(uiOp, 2, 2, 1,
@@ -667,6 +725,7 @@ private Q_SLOTS:
         SettingsManager settings;
         settings.setTextScale(100);
         FakeBackend backend;
+        quint64 handleGeneration = 7;
         PortableBackupImportAdapter adapter;
         adapter.setBackend(
             [&backend] { return backend.canStart; },
@@ -674,7 +733,7 @@ private Q_SLOTS:
                        const QString &passphrase, bool auth) {
                 return backend.start(opId, path, passphrase, auth);
             },
-            {}, {}, [] { return quint64(7); });
+            {}, {}, [&handleGeneration] { return handleGeneration; });
         PortableBackupController controller;
         controller.setImporter(&adapter);
         controller.setSettings(&settings);
@@ -692,6 +751,7 @@ private Q_SLOTS:
         QVERIFY(QFile::exists(oldPath));
 
         adapter.retire();
+        ++handleGeneration;
         controller.setAccountId(QStringLiteral("@bob:example.org"));
         QVERIFY(controller.preview(QUrl::fromLocalFile(path)));
         QVERIFY(controller.confirm(QStringLiteral("pass"), true, true));
@@ -700,7 +760,14 @@ private Q_SLOTS:
         QVERIFY(QFile::exists(oldPath));
         QVERIFY(QFile::exists(newPath));
 
-        adapter.releaseRetired(7);
+        adapter.releaseRetired(handleGeneration, true);
+        QVERIFY(QFile::exists(oldPath));
+        adapter.releaseRetired(7, false);
+        QVERIFY(QFile::exists(oldPath));
+        QVERIFY(QFile::exists(newPath));
+        QCOMPARE(controller.keyState(), QStringLiteral("importing"));
+
+        adapter.releaseRetired(7, true);
         QVERIFY(!QFile::exists(oldPath));
         QVERIFY(QFile::exists(newPath));
         QCOMPARE(controller.keyState(), QStringLiteral("importing"));

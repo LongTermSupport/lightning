@@ -263,7 +263,10 @@ quint64 PortableBackupImportAdapter::startStandaloneImport(
     m_authenticateOnly = false;
     m_opGeneration = m_generation;
     m_opHandleGeneration = m_handleGeneration ? m_handleGeneration() : 0;
-    if (!m_start(internal, path, passphrase, false)) {
+    m_startingStandalone = true;
+    const bool accepted = m_start(internal, path, passphrase, false);
+    m_startingStandalone = false;
+    if (!accepted) {
         m_op = 0;
         return 0;
     }
@@ -293,9 +296,10 @@ void PortableBackupImportAdapter::retire()
         Q_EMIT failed(emitOp, QStringLiteral("retired"));
 }
 
-void PortableBackupImportAdapter::releaseRetired(quint64 handleGeneration)
+void PortableBackupImportAdapter::releaseRetired(quint64 handleGeneration,
+                                                bool importJoined)
 {
-    if (handleGeneration == 0)
+    if (handleGeneration == 0 || !importJoined)
         return;
     for (auto it = m_retiredStaging.begin(); it != m_retiredStaging.end();) {
         if (it->handleGeneration == handleGeneration)
@@ -343,6 +347,13 @@ void PortableBackupImportAdapter::settleTerminal(
 {
     if (opId == 0)
         return;
+    if (m_startingStandalone && opId == m_op) {
+        // The caller records the returned operation id after dispatch unwinds.
+        QMetaObject::invokeMethod(this, [this, opId, terminal] {
+            settleTerminal(opId, terminal);
+        }, Qt::QueuedConnection);
+        return;
+    }
     if (opId != m_op || m_op == 0) {
         // A retired operation's terminal proves its reader has stopped, but it
         // must not touch the current operation.
@@ -371,6 +382,12 @@ void PortableBackupImportAdapter::backendStarted(quint64 opId)
 {
     if (m_op == 0 || opId != m_op)
         return;
+    if (m_startingStandalone) {
+        QMetaObject::invokeMethod(this, [this, opId] {
+            backendStarted(opId);
+        }, Qt::QueuedConnection);
+        return;
+    }
     const quint64 emitOp = m_controllerOp != 0 ? m_controllerOp : m_op;
     Q_EMIT started(emitOp);
 }
@@ -380,6 +397,12 @@ void PortableBackupImportAdapter::backendProgress(quint64 opId, int imported,
 {
     if (m_op == 0 || opId != m_op)
         return;
+    if (m_startingStandalone) {
+        QMetaObject::invokeMethod(this, [this, opId, imported, total] {
+            backendProgress(opId, imported, total);
+        }, Qt::QueuedConnection);
+        return;
+    }
     const quint64 emitOp = m_controllerOp != 0 ? m_controllerOp : m_op;
     Q_EMIT progress(emitOp, imported, total);
 }

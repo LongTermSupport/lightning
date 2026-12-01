@@ -3362,33 +3362,6 @@ true, ringSeconds, acceptOffered,
                 tr("Imported room keys applied to the open timeline.");
             Q_EMIT roomKeyImportStateChanged();
         });
-        connect(rust, &RustSdkMatrixClient::roomKeyImportFailed,
-                this, [this](quint64, const QString &category,
-                             const QString &message) {
-            m_roomKeyImportRunning = false;
-            m_roomKeyImportState = QStringLiteral("failed");
-            if (category == QLatin1String("bad_passphrase")) {
-                m_roomKeyImportMessage = tr(
-                    "The passphrase is incorrect or the key export is corrupted.");
-            } else if (category == QLatin1String("invalid_file")) {
-                m_roomKeyImportMessage = tr(
-                    "The selected file is not a supported encrypted Matrix "
-                    "room-key export.");
-            } else if (category == QLatin1String("read_failed")) {
-                m_roomKeyImportMessage = tr(
-                    "Lightning could not read the selected file.");
-            } else if (category == QLatin1String("already_running")) {
-                m_roomKeyImportMessage = tr(
-                    "A room-key import is already in progress.");
-            } else if (category == QLatin1String("not_signed_in")) {
-                m_roomKeyImportMessage = tr("Not signed in.");
-            } else {
-                m_roomKeyImportMessage = tr("Room-key import failed.");
-            }
-            Q_UNUSED(message);
-            Q_EMIT roomKeyImportStateChanged();
-        });
-
         connect(rust, &RustSdkMatrixClient::localSessionResetRequired,
                 this, [this](const QString &reasonCode, const QString &userId,
                              const QString &homeserver) {
@@ -6501,6 +6474,8 @@ void AppController::refreshCryptoHealth()
 void AppController::importRoomKeys(const QUrl &fileUrl, const QString &passphrase)
 {
 #ifdef ENABLE_RUST_SDK_BACKEND
+    if (m_standaloneImportOp != 0)
+        return;
     if (m_backend != RustBackend || !m_client) {
         m_roomKeyImportState = QStringLiteral("failed");
         m_roomKeyImportMessage = tr(

@@ -916,9 +916,9 @@ Q_SIGNALS:
     void roomKeyAuthDone(quint64 opId);
     void roomKeyAuthFailed(quint64 opId, const QString &category,
                            const QString &message);
-    // The worker that joined the old import task and closed the handle has
-    // finished. Any retired staging for this generation is now safe to remove.
-    void rustHandleRetired(quint64 handleGeneration);
+    // Handle retirement can outlive its join budget; only a joined import
+    // proves that its staging reader has stopped.
+    void rustHandleRetired(quint64 handleGeneration, bool importJoined);
 
     void roomKeysApplied(const QString &roomId, int sessionCount);
 
