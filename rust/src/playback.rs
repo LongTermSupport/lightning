@@ -844,10 +844,12 @@ impl PlaybackReducer {
     ) -> Result<bool, PlaybackError> {
         for reply in replies {
             let Some(outstanding) = self.outstanding.clone() else {
-                if reply.requester_user_id == self.account
-                    && self.used_nonces.contains(&reply.request_id)
-                {
-                    return Err(PlaybackError::DuplicateReply);
+                if reply.requester_user_id == self.account {
+                    return Err(if self.used_nonces.contains(&reply.request_id) {
+                        PlaybackError::DuplicateReply
+                    } else {
+                        PlaybackError::StaleNonce
+                    });
                 }
                 continue;
             };
@@ -1440,6 +1442,36 @@ mod tests {
         assert!(!r.state().follow_armed);
         assert_eq!(r.begin_resync(max), Err(PlaybackError::Ended));
         assert_eq!(r.issue_request(&hex32(40), max), Err(PlaybackError::Ended));
+    }
+
+    #[test]
+    fn a_retired_consent_or_stamp_cannot_renew_the_lease() {
+        let mut r = reducer(ALICE);
+        winner_control(&mut r, 5, BOB, MID_ID);
+        r.arm_follow();
+        let first = hex32(50);
+        request_nonce(&mut r, &first, 0);
+        r.revoke_follow();
+        let revoked = sample_json(5, MID_ID, 1, 1_000, true, Some(reply(&first, ALICE)));
+        assert_eq!(
+            r.ingest(live(&revoked, BOB, "$revoked:localhost"), 100),
+            Err(PlaybackError::StaleNonce)
+        );
+        assert!(!r.state().lease_live);
+
+        r.arm_follow();
+        r.begin_resync(200).unwrap();
+        let second = hex32(51);
+        request_nonce(&mut r, &second, 200);
+        let newer = control_json(6, MID_ID, 2_000, true);
+        r.ingest(live(&newer, BOB, "$newer-control:localhost"), 300)
+            .unwrap();
+        let wrong_stamp = sample_json(5, MID_ID, 2, 1_000, true, Some(reply(&second, ALICE)));
+        assert_eq!(
+            r.ingest(live(&wrong_stamp, BOB, "$wrong-stamp:localhost"), 400),
+            Err(PlaybackError::WrongStamp)
+        );
+        assert!(!r.state().lease_live);
     }
 
     #[test]
