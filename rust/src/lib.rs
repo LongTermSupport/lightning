@@ -18583,15 +18583,36 @@ mod room_outcome_adapter_tests {
         guards
     }
 
-    fn terminal_of_type(bridge: &RustClient, kind: &str) -> Vec<serde_json::Value> {
-        bridge
-            .command_events
-            .lock()
-            .expect("command events")
-            .iter()
-            .filter_map(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
-            .filter(|event| event["type"] == kind)
-            .collect()
+    fn terminals_for_operation(
+        bridge: &RustClient,
+        op_id: u64,
+    ) -> Vec<(bool, serde_json::Value)> {
+        let mut terminals = Vec::new();
+        for (command, queue) in [(true, &bridge.command_events), (false, &bridge.events)] {
+            for raw in queue.lock().expect("events").iter() {
+                let event: serde_json::Value = serde_json::from_str(raw).expect("event JSON");
+                if event["op_id"] == op_id {
+                    terminals.push((command, event));
+                }
+            }
+        }
+        terminals
+    }
+
+    fn one_terminal(bridge: &RustClient, op_id: u64, kind: &str) -> serde_json::Value {
+        let tasks = std::mem::take(&mut *bridge.room_action_tasks.lock().expect("pool"));
+        bridge.runtime.block_on(async {
+            for task in tasks {
+                tokio::time::timeout(std::time::Duration::from_secs(10), task)
+                    .await.expect("room action timed out").expect("room action failed");
+            }
+        });
+        let mut terminals = terminals_for_operation(bridge, op_id);
+        assert_eq!(terminals.len(), 1, "operation {op_id}: {terminals:?}");
+        let (command, terminal) = terminals.pop().unwrap();
+        assert!(command, "the typed terminal did not use the reserved lane");
+        assert_eq!(terminal["type"], kind, "{terminal}");
+        terminal
     }
 
     #[test]
@@ -18602,34 +18623,37 @@ mod room_outcome_adapter_tests {
             {
                 let bridge = bridge_with_sessionless_client();
                 let _guards = fill_completion_ledger(&bridge);
+                let op_id = COMMAND_QUEUE_CAP as u64 + 1;
                 let answer = rooms::add_room_to_space(
-                    &bridge, space.clone(), room.clone(), 201,
+                    &bridge, space.clone(), room.clone(), op_id,
                 );
                 assert!(bridge.room_action_tasks.lock().expect("pool").is_empty(),
                         "a refused start still spawned a room action");
-                assert!(terminal_of_type(&bridge, "space_child_result").is_empty());
+                assert!(terminals_for_operation(&bridge, op_id).is_empty());
                 answer
             },
             {
                 let bridge = bridge_with_sessionless_client();
                 let _guards = fill_completion_ledger(&bridge);
+                let op_id = COMMAND_QUEUE_CAP as u64 + 2;
                 let answer = rooms::set_space_child_order(
-                    &bridge, space.clone(), vec![room.clone()], 202,
+                    &bridge, space.clone(), vec![room.clone()], op_id,
                 );
                 assert!(bridge.room_action_tasks.lock().expect("pool").is_empty(),
                         "a refused start still spawned a room action");
-                assert!(terminal_of_type(&bridge, "space_child_order_result").is_empty());
+                assert!(terminals_for_operation(&bridge, op_id).is_empty());
                 answer
             },
             {
                 let bridge = bridge_with_sessionless_client();
                 let _guards = fill_completion_ledger(&bridge);
+                let op_id = COMMAND_QUEUE_CAP as u64 + 3;
                 let answer = rooms::set_space_child_suggested(
-                    &bridge, space.clone(), room.clone(), true, 203,
+                    &bridge, space.clone(), room.clone(), true, op_id,
                 );
                 assert!(bridge.room_action_tasks.lock().expect("pool").is_empty(),
                         "a refused start still spawned a room action");
-                assert!(terminal_of_type(&bridge, "space_child_suggested_result").is_empty());
+                assert!(terminals_for_operation(&bridge, op_id).is_empty());
                 answer
             },
         ] {
@@ -18647,44 +18671,33 @@ mod room_outcome_adapter_tests {
             &bridge, space.clone(), room.clone(), 211,
         )
         .is_ok());
-        bridge.shutdown_managed_tasks();
-        let events = terminal_of_type(&bridge, "space_child_result");
-        assert_eq!(events.len(), 1, "one typed terminal");
-        assert_eq!(events[0]["op_id"].as_u64(), Some(211));
-        assert_eq!(events[0]["space_id"].as_str(), Some(space.as_str()));
-        assert_eq!(events[0]["room_id"].as_str(), Some(room.as_str()));
-        assert_eq!(events[0]["ok"].as_bool(), Some(false));
-        assert!(bridge.events.lock().expect("events").iter().all(|raw| {
-            serde_json::from_str::<serde_json::Value>(raw)
-                .map(|event| event["type"] != "space_child_result")
-                .unwrap_or(true)
-        }));
+        let event = one_terminal(&bridge, 211, "space_child_result");
+        assert_eq!(event["op_id"].as_u64(), Some(211));
+        assert_eq!(event["space_id"].as_str(), Some(space.as_str()));
+        assert_eq!(event["room_id"].as_str(), Some(room.as_str()));
+        assert_eq!(event["ok"].as_bool(), Some(false));
 
         let bridge = bridge_with_sessionless_client();
         assert!(rooms::set_space_child_order(
             &bridge, space.clone(), vec![room.clone()], 212,
         )
         .is_ok());
-        bridge.shutdown_managed_tasks();
-        let events = terminal_of_type(&bridge, "space_child_order_result");
-        assert_eq!(events.len(), 1, "one typed terminal");
-        assert_eq!(events[0]["op_id"].as_u64(), Some(212));
-        assert_eq!(events[0]["space_id"].as_str(), Some(space.as_str()));
-        assert_eq!(events[0]["ok"].as_bool(), Some(false));
+        let event = one_terminal(&bridge, 212, "space_child_order_result");
+        assert_eq!(event["op_id"].as_u64(), Some(212));
+        assert_eq!(event["space_id"].as_str(), Some(space.as_str()));
+        assert_eq!(event["ok"].as_bool(), Some(false));
 
         let bridge = bridge_with_sessionless_client();
         assert!(rooms::set_space_child_suggested(
             &bridge, space.clone(), room.clone(), true, 213,
         )
         .is_ok());
-        bridge.shutdown_managed_tasks();
-        let events = terminal_of_type(&bridge, "space_child_suggested_result");
-        assert_eq!(events.len(), 1, "one typed terminal");
-        assert_eq!(events[0]["op_id"].as_u64(), Some(213));
-        assert_eq!(events[0]["space_id"].as_str(), Some(space.as_str()));
-        assert_eq!(events[0]["room_id"].as_str(), Some(room.as_str()));
-        assert_eq!(events[0]["suggested"].as_bool(), Some(true));
-        assert_eq!(events[0]["ok"].as_bool(), Some(false));
+        let event = one_terminal(&bridge, 213, "space_child_suggested_result");
+        assert_eq!(event["op_id"].as_u64(), Some(213));
+        assert_eq!(event["space_id"].as_str(), Some(space.as_str()));
+        assert_eq!(event["room_id"].as_str(), Some(room.as_str()));
+        assert_eq!(event["suggested"].as_bool(), Some(true));
+        assert_eq!(event["ok"].as_bool(), Some(false));
     }
 }
 #[cfg(test)]

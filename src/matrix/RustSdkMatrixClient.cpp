@@ -5968,6 +5968,9 @@ bool RustSdkMatrixClient::operationTerminalAccepted(const QString &type,
         { "own_avatar_result", matrix::operations::Family::Identity },
         { "room_widgets", matrix::operations::Family::RoomWidgets },
         { "room_widget_written", matrix::operations::Family::RoomWidgets },
+        { "space_child_result", matrix::operations::Family::Rooms },
+        { "space_child_order_result", matrix::operations::Family::Rooms },
+        { "space_child_suggested_result", matrix::operations::Family::Rooms },
     };
     const WiredTerminal *wired = nullptr;
     for (const WiredTerminal &row : kWired) {
@@ -5976,14 +5979,18 @@ bool RustSdkMatrixClient::operationTerminalAccepted(const QString &type,
             break;
         }
     }
+    if (!wired && type == QLatin1String("room_edit_result")) {
+        const QString field = event.value(QStringLiteral("field")).toString();
+        if (field == QLatin1String("alt_aliases")
+            || field == QLatin1String("canonical_alias")) {
+            static constexpr WiredTerminal aliasTerminal{
+                "room_edit_result", matrix::operations::Family::Rooms };
+            wired = &aliasTerminal;
+        }
+    }
     if (!wired && (type == QLatin1String("room_edit_result")
-                   || type == QLatin1String("room_upgrade_result")
-                   || type == QLatin1String("space_child_result")
-                   || type == QLatin1String("space_child_order_result")
-                   || type == QLatin1String("space_child_suggested_result"))) {
-        // These families are produced by both owned (ledger-admitted) and
-        // legacy wrappers; only an operation this bridge admitted is
-        // normalized here.
+                   || type == QLatin1String("room_upgrade_result"))) {
+        // Other room edits still include legacy wrappers without ledger admission.
         const quint64 opId = static_cast<quint64>(
             event.value(QStringLiteral("op_id")).toDouble(0));
         const matrix::operations::Outcome outcome =

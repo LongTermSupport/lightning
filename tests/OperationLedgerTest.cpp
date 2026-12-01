@@ -586,6 +586,63 @@ private Q_SLOTS:
         QCOMPARE(suggested.count(), 1);
     }
 
+    void roomPolicyTerminalsStaySuppressedAfterTombstoneEviction()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        const QString room = QStringLiteral("!room:example.org");
+        const QString space = QStringLiteral("!space:example.org");
+        QSignalSpy edit(&client, &MatrixClient::roomEditFinished);
+        QSignalSpy add(&client, &MatrixClient::spaceChildFinished);
+        QSignalSpy order(&client, &MatrixClient::spaceChildOrderFinished);
+        QSignalSpy suggested(&client,
+                             &MatrixClient::spaceChildSuggestedFinished);
+        struct Case {
+            quint64 op;
+            QString kind;
+            QJsonObject terminal;
+        };
+        const QList<Case> cases{
+            { 120, QStringLiteral("alt_aliases"),
+              roomEditResult(120, room, QStringLiteral("alt_aliases"), true) },
+            { 121, QStringLiteral("canonical_alias"),
+              roomEditResult(121, room, QStringLiteral("canonical_alias"), true) },
+            { 122, QStringLiteral("space_child"),
+              spaceChildResult(122, space, room, true) },
+            { 123, QStringLiteral("space_child_order"),
+              spaceChildOrderResult(123, space, true) },
+            { 124, QStringLiteral("space_child_suggested"),
+              spaceChildSuggestedResult(124, space, room, true, true) },
+        };
+        for (const Case &entry : cases) {
+            QCOMPARE(client.admitOperationForTest(
+                         entry.op, matrix::operations::Family::Rooms,
+                         entry.kind, entry.op < 122 ? room : space),
+                     entry.op);
+            deliver(client, genericOutcome(entry.op, QStringLiteral("rooms"),
+                                           QStringLiteral("failed"),
+                                           QStringLiteral("network")));
+        }
+        const int capacity = matrix::operations::OperationLedger().capacity();
+        for (int index = 0; index <= capacity; ++index) {
+            const quint64 op = 1000 + static_cast<quint64>(index);
+            QCOMPARE(client.admitOperationForTest(
+                         op, matrix::operations::Family::Identity,
+                         QStringLiteral("display_name")),
+                     op);
+            deliver(client, genericOutcome(op, QStringLiteral("identity"),
+                                           QStringLiteral("failed"),
+                                           QStringLiteral("network")));
+        }
+        for (const Case &entry : cases)
+            deliver(client, entry.terminal);
+        QCOMPARE(edit.count(), 2);
+        QCOMPARE(add.count(), 1);
+        QCOMPARE(order.count(), 1);
+        QCOMPARE(suggested.count(), 1);
+    }
+
     void retiredRoomPolicyTerminalsAreDropped()
     {
         SettingsManager settings;
