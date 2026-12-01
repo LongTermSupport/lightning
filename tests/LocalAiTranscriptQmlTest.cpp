@@ -446,16 +446,14 @@ private:
         QVERIFY(QTest::qWaitForWindowExposed(window));
         m_root = window->contentItem();
         QCoreApplication::processEvents();
-        QTRY_VERIFY(m_root->findChild<QObject *>(
-            QStringLiteral("transcriptRows")));
+        QTRY_VERIFY(findItem(m_root, QStringLiteral("transcriptRows")));
     }
 
     QQuickItem *rowForEvent(const QString &eventId)
     {
         if (!m_root)
             return nullptr;
-        auto *repeater = m_root->findChild<QObject *>(
-            QStringLiteral("transcriptRows"));
+        auto *repeater = findItem(m_root, QStringLiteral("transcriptRows"));
         if (!repeater)
             return nullptr;
         const auto *model = m_controller->timeline();
