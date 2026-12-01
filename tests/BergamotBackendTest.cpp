@@ -557,8 +557,9 @@ void BergamotBackendTest::explicitPivotSelectionSurvivesSettledJobs()
 
     std::atomic_bool cancelled{false};
     for (int run = 0; run < 2; ++run) {
-        const JobResult result =
-            runText(backend, QStringLiteral("hello"), cancelled);
+        const JobResult result = runText(
+            backend, QStringLiteral("hello"), cancelled,
+            direction(QStringLiteral("lt"), QStringLiteral("de")));
         QCOMPARE(result.error, ErrorCode::None);
         QCOMPARE(result.text, QStringLiteral("de:en:hello"));
         QCOMPARE(state->peakInstances(), 2);
@@ -592,8 +593,9 @@ void BergamotBackendTest::perRunPivotSelectionSurvivesSettledJobs()
     QCOMPARE(state->peakInstances(), 2);
     QVERIFY(state->liveInstances() <= 1);
 
-    const JobResult second =
-        runText(backend, QStringLiteral("hello"), cancelled);
+    const JobResult second = runText(
+        backend, QStringLiteral("hello"), cancelled,
+        direction(QStringLiteral("lt"), QStringLiteral("de")));
     QCOMPARE(second.error, ErrorCode::None);
     QCOMPARE(second.text, QStringLiteral("de:en:hello"));
     QCOMPARE(state->peakInstances(), 2);
