@@ -168,7 +168,7 @@ private Q_SLOTS:
     void joinLoadsAPausedSourceWithoutStarting()
     {
         Harness h;
-        h.resolved = m_wav;
+        h.resolved = QUrl::fromLocalFile(m_wav).toString();
         h.joinAndLoad();
         QCOMPARE(h.controller.state(),
                  SharedPlaybackController::State::JoinedPaused);
@@ -185,7 +185,7 @@ private Q_SLOTS:
     void loadingTheSameSourceAgainDoesNotAddAPin()
     {
         Harness h;
-        h.resolved = m_wav;
+        h.resolved = QUrl::fromLocalFile(m_wav).toString();
         const quint64 first = h.joinAndLoad();
         const quint64 second = h.player.load(h.joinGeneration, MEDIA_KEY);
         QCOMPARE(first, second);
@@ -201,7 +201,7 @@ private Q_SLOTS:
         QCOMPARE(h.player.fetchState(), QStringLiteral("fetching"));
         QCOMPARE(h.player.pinCountForTest(), 0);
 
-        h.resolved = m_wav;
+        h.resolved = QUrl::fromLocalFile(m_wav).toString();
         h.player.handlePlayableReady(MEDIA_KEY, generation);
         QVERIFY(h.player.loaded());
         QCOMPARE(h.player.pinCountForTest(), 1);
@@ -228,7 +228,7 @@ private Q_SLOTS:
     void replacingALoadedSourceUnpinsItOnce()
     {
         Harness h;
-        h.resolved = m_wav;
+        h.resolved = QUrl::fromLocalFile(m_wav).toString();
         h.joinAndLoad();
         QCOMPARE(h.player.pinCountForTest(), 1);
 
@@ -249,7 +249,7 @@ private Q_SLOTS:
         QCOMPARE(h.player.fetchCancelCountForTest(), 1);
         QCOMPARE(h.player.pinCountForTest(), 0);
 
-        h.resolved = m_wav;
+        h.resolved = QUrl::fromLocalFile(m_wav).toString();
         h.player.handlePlayableReady(MEDIA_KEY, oldGeneration);
         QCOMPARE(h.player.pinCountForTest(), 0);
         QCOMPARE(h.player.playerStartsForTest(), 0);
@@ -259,7 +259,7 @@ private Q_SLOTS:
     void repeatedUnloadReleasesEachHandleOnce()
     {
         Harness h;
-        h.resolved = m_wav;
+        h.resolved = QUrl::fromLocalFile(m_wav).toString();
         h.joinAndLoad();
         h.player.unload();
         QCOMPARE(h.player.unpinCountForTest(), 1);
@@ -291,7 +291,7 @@ private Q_SLOTS:
         h.controller.leave();
         QCOMPARE(h.player.fetchCancelCountForTest(), 1);
 
-        h.resolved = m_wav;
+        h.resolved = QUrl::fromLocalFile(m_wav).toString();
         h.player.handlePlayableReady(MEDIA_KEY, generation);
         QCOMPARE(h.player.playerStartsForTest(), 0);
         QCOMPARE(h.player.pinCountForTest(), 0);
@@ -309,7 +309,7 @@ private Q_SLOTS:
         h.controller.setAccount(BOB, 2);
         QCOMPARE(h.player.fetchCancelCountForTest(), 1);
 
-        h.resolved = m_wav;
+        h.resolved = QUrl::fromLocalFile(m_wav).toString();
         h.player.handlePlayableReady(MEDIA_KEY, generation);
         QCOMPARE(h.player.playerStartsForTest(), 0);
         QCOMPARE(h.player.pinCountForTest(), 0);
@@ -327,7 +327,7 @@ private Q_SLOTS:
         QCOMPARE(h.controller.state(), SharedPlaybackController::State::Error);
         QCOMPARE(h.player.fetchCancelCountForTest(), 1);
 
-        h.resolved = m_wav;
+        h.resolved = QUrl::fromLocalFile(m_wav).toString();
         h.player.handlePlayableReady(MEDIA_KEY, generation);
         QCOMPARE(h.player.playerStartsForTest(), 0);
         QCOMPARE(h.player.pinCountForTest(), 0);
@@ -337,7 +337,7 @@ private Q_SLOTS:
     void sourceInvalidationWhilePlayingStopsAndUnpinsOnce()
     {
         Harness h;
-        h.resolved = m_wav;
+        h.resolved = QUrl::fromLocalFile(m_wav).toString();
         h.joinAndLoad();
         h.followPlayback();
         QCOMPARE(h.player.playerStartsForTest(), 1);
@@ -353,7 +353,7 @@ private Q_SLOTS:
     void unloadReleasesAudibleOwnershipOnce()
     {
         Harness h;
-        h.resolved = m_wav;
+        h.resolved = QUrl::fromLocalFile(m_wav).toString();
         h.joinAndLoad();
         h.followPlayback();
         QCOMPARE(h.audibility.audibleOwner(), h.player.ownerKey());
@@ -366,7 +366,7 @@ private Q_SLOTS:
     void followingClaimsTheExistingAudibleOwner()
     {
         Harness h;
-        h.resolved = m_wav;
+        h.resolved = QUrl::fromLocalFile(m_wav).toString();
         h.joinAndLoad();
         h.followPlayback();
         QCOMPARE(h.player.playerStartsForTest(), 1);
@@ -378,7 +378,7 @@ private Q_SLOTS:
     void ordinaryMediaTakeoverPausesSharedPlaybackLocally()
     {
         Harness h;
-        h.resolved = m_wav;
+        h.resolved = QUrl::fromLocalFile(m_wav).toString();
         h.joinAndLoad();
         h.followPlayback();
         QCOMPARE(h.player.playerStartsForTest(), 1);
