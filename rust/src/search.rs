@@ -247,6 +247,7 @@ pub(crate) enum ControlResult {
     Cancelled,
     Completed,
     Idle,
+    Indeterminate,
 }
 
 impl ControlAction {
@@ -270,6 +271,7 @@ impl ControlResult {
             ControlResult::Cancelled => "cancelled",
             ControlResult::Completed => "completed",
             ControlResult::Idle => "idle",
+            ControlResult::Indeterminate => "indeterminate",
         }
     }
 }
@@ -615,7 +617,7 @@ impl IndexJobs {
         }
         let pending = std::mem::take(&mut self.controls);
         for control in pending {
-            settlements.control(control, ControlResult::Cancelled, 0);
+            settlements.control(control, ControlResult::Indeterminate, 0);
         }
         settlements
     }
@@ -790,7 +792,11 @@ mod index_job_tests {
         assert_eq!(settlements.exits.len(), 1);
         assert_eq!(settlements.exits[0].disposition, ExitDisposition::Detached);
         assert_eq!(settlements.controls.len(), 1);
-        assert_eq!(settlements.controls[0].result, ControlResult::Cancelled);
+        assert_eq!(
+            settlements.controls[0].result,
+            ControlResult::Indeterminate,
+            "clearing the index is not a confirmed worker stop"
+        );
         assert_eq!(jobs.current_job(), None);
     }
 
