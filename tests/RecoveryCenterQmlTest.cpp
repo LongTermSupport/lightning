@@ -1923,13 +1923,18 @@ private slots:
         QCOMPARE(action->property("text").toString(),
                  QStringLiteral("Verify this session elsewhere"));
 
+        QTest::qWait(300);
+        const QString initialContainment =
+            recoveryCardContainmentError(harness, QStringLiteral("longText"));
+        QVERIFY2(initialContainment.isEmpty(), qPrintable(initialContainment));
         QTRY_VERIFY_WITH_TIMEOUT(
             recoveryCardContainmentError(harness, QStringLiteral("longText"))
                 .isEmpty(),
             2000);
-        const QString initialContainment =
+        const QString initialContainment2 =
             recoveryCardContainmentError(harness, QStringLiteral("longText"));
-        QVERIFY2(initialContainment.isEmpty(), qPrintable(initialContainment));
+        QVERIFY2(initialContainment2.isEmpty(),
+                 qPrintable(initialContainment2));
         auto *chipLabel = chip->findChild<QQuickItem *>(
             QStringLiteral("chipLabel"));
         auto *refreshLabel = refresh->findChild<QQuickItem *>(
