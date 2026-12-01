@@ -5026,7 +5026,10 @@ pub(crate) fn send_product_event(
             let event = match plan.mode {
                 crate::productevents::SendMode::DurableQueue => {
                     let raw: Raw<matrix_sdk::ruma::events::AnyMessageLikeEventContent> =
-                        Raw::from_json(content.clone());
+                        Raw::from_json(
+                            serde_json::value::to_raw_value(&content)
+                                .expect("validated product content is JSON"),
+                        );
                     match room.send_queue().send_raw(raw, plan.kind.event_type().to_owned()).await {
                         Ok(_) => json!({
                             "type": "product_event_result", "lifecycle": lifecycle,
@@ -9408,7 +9411,6 @@ mod product_event_send_tests {
     #[test]
     fn a_refused_product_event_has_one_correlated_failure() {
         let room = room_id!("!product:localhost");
-        let alice = user_id!("@alice:localhost");
         let rt = tokio::runtime::Runtime::new().expect("runtime");
         let (server, client) = rt.block_on(async {
             let server = MatrixMockServer::new().await;

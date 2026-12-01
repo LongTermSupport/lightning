@@ -190,7 +190,7 @@ pub(crate) struct RoomFacts {
     pub(crate) joined: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SendPlan<'a> {
     pub(crate) kind: ProductEventKind,
     pub(crate) mode: SendMode,
@@ -220,7 +220,7 @@ pub(crate) fn plan<'a>(
     }
     let transaction_id = match kind.send_mode() {
         SendMode::DurableQueue => None,
-        SendMode::Direct => Some(transaction_id(transaction_id)?),
+        SendMode::Direct => Some(checked_transaction_id(transaction_id)?),
     };
     Ok(SendPlan {
         kind,
@@ -327,7 +327,7 @@ fn position(object: &serde_json::Map<String, Value>) -> Result<(), Refusal> {
     Ok(())
 }
 
-fn transaction_id(value: Option<&str>) -> Result<&str, Refusal> {
+fn checked_transaction_id(value: Option<&str>) -> Result<&str, Refusal> {
     let value = value.ok_or(Refusal::MissingTransactionId)?;
     let valid = !value.is_empty()
         && value.len() <= MAX_TRANSACTION_ID_BYTES
@@ -478,11 +478,12 @@ mod tests {
     #[test]
     fn each_allowed_schema_validates_and_selects_its_send_mode() {
         for kind in ProductEventKind::ALL {
-            let plan = plan(kind.event_type(), ROOM, joined(), &content(kind), Some(TXN))
+            let value = content(kind);
+            let plan = plan(kind.event_type(), ROOM, joined(), &value, Some(TXN))
                 .unwrap_or_else(|refusal| panic!("{kind:?}: {}", refusal.label()));
             assert_eq!(plan.kind, kind);
             assert_eq!(plan.mode, kind.send_mode());
-            assert_eq!(plan.content, &content(kind));
+            assert_eq!(plan.content, &value);
         }
         for kind in [
             ProductEventKind::Document,
@@ -690,11 +691,12 @@ mod tests {
 
     #[test]
     fn the_durable_queue_keeps_the_sdk_transaction_identity() {
+        let value = content(ProductEventKind::Document);
         let plan = plan(
             ProductEventKind::Document.event_type(),
             ROOM,
             joined(),
-            &content(ProductEventKind::Document),
+            &value,
             Some(TXN),
         )
         .unwrap();
