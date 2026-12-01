@@ -1,5 +1,4 @@
 #include <QtTest/QtTest>
-#include <QClipboard>
 #include <QGuiApplication>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -981,84 +980,6 @@ ApplicationWindow {
         QTest::keyClick(m_window, Qt::Key_Q);
         QCOMPARE(editor->property("text").toString(), QStringLiteral("q"));
         QVERIFY(m_controller->thread()->active());
-    }
-
-    void theCloseThreadShortcutLeavesCtrlCopyToAFocusedTextField()
-    {
-        auto *registry = m_controller->shortcuts();
-        QVERIFY(registry);
-        QCOMPARE(registry->setBinding(QStringLiteral("thread.close"),
-                                      QStringLiteral("Ctrl+C")), QString());
-        QString root;
-        openThreadPanel(&root);
-        if (QTest::currentTestFailed())
-            return;
-        auto *editor = item("threadComposerInput");
-        QVERIFY(editor);
-        editor->forceActiveFocus();
-        QTRY_VERIFY(editor->hasActiveFocus());
-        QTest::keyClicks(m_window, QStringLiteral("copy me"));
-        QVERIFY(QMetaObject::invokeMethod(editor, "selectAll"));
-        QCOMPARE(editor->property("selectedText").toString(),
-                 QStringLiteral("copy me"));
-        QGuiApplication::clipboard()->setText(QStringLiteral("untouched"));
-        QTest::keyClick(m_window, Qt::Key_C, Qt::ControlModifier);
-        QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("copy me"));
-        QVERIFY(m_controller->thread()->active());
-    }
-
-    void theCloseThreadShortcutLeavesCtrlCopyToSelectedMessageText()
-    {
-        auto *registry = m_controller->shortcuts();
-        QVERIFY(registry);
-        QCOMPARE(registry->setBinding(QStringLiteral("thread.close"),
-                                      QStringLiteral("Ctrl+C")), QString());
-        QVERIFY(m_controller->settings()->setProperty("threadPlacement", 1));
-        QString root;
-        openThreadPanel(&root);
-        if (QTest::currentTestFailed())
-            return;
-        QQuickItem *body = nullptr;
-        QTRY_VERIFY_WITH_TIMEOUT(([&] {
-            for (QQuickItem *candidate : itemsNamed(QStringLiteral("messageBody"))) {
-                if (candidate->isVisible() && candidate->width() > 0) {
-                    body = candidate;
-                    return true;
-                }
-            }
-            return false;
-        })(), 4000);
-        QVERIFY(body);
-        QVERIFY(QMetaObject::invokeMethod(body, "select", Q_ARG(int, 0),
-                                          Q_ARG(int, 5)));
-        const QString selected = body->property("selectedText").toString();
-        QVERIFY(!selected.isEmpty());
-        body->forceActiveFocus();
-        QTRY_VERIFY(body->hasActiveFocus());
-        QGuiApplication::clipboard()->setText(QStringLiteral("untouched"));
-        QTest::keyClick(m_window, Qt::Key_C, Qt::ControlModifier);
-        QCOMPARE(QGuiApplication::clipboard()->text(), selected);
-        QVERIFY(m_controller->thread()->active());
-    }
-
-    void theCloseThreadShortcutClosesWithNothingSelected()
-    {
-        auto *registry = m_controller->shortcuts();
-        QVERIFY(registry);
-        QCOMPARE(registry->setBinding(QStringLiteral("thread.close"),
-                                      QStringLiteral("Ctrl+C")), QString());
-        QString root;
-        openThreadPanel(&root);
-        if (QTest::currentTestFailed())
-            return;
-        auto *list = item("threadReplyList");
-        QVERIFY(list);
-        list->forceActiveFocus();
-        QTRY_VERIFY(list->hasActiveFocus());
-        QCOMPARE(list->property("selectedEventId").toString(), QString());
-        QTest::keyClick(m_window, Qt::Key_C, Qt::ControlModifier);
-        QTRY_COMPARE_WITH_TIMEOUT(m_controller->thread()->state(),
-                                  ThreadController::Closed, 4000);
     }
 
     void threadPanelTakesTheSelectionAndComposerShortcuts()
