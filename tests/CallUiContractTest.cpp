@@ -37,6 +37,7 @@
 #ifdef HAVE_LIGHTNING_WEBRTC
 #include <QVideoSink>
 
+#include "calls/GstCallMediaBackend.h"
 #include "calls/SfuVideoRouter.h"
 #endif
 
@@ -6762,6 +6763,111 @@ Item {
         QCOMPARE(app.settings()->preferredCameraId(),
                  QStringLiteral("camera-b"));
     }
+
+#ifdef HAVE_LIGHTNING_WEBRTC
+    void aRefusedLegacyReplacementKeepsItsCategoryAndTurnsTheHeaderOff()
+    {
+        QString whyNot;
+        if (!GstCallMediaBackend::runtimeAvailable(&whyNot))
+            QSKIP(qPrintable(
+                QStringLiteral("webrtc runtime unavailable: ") + whyNot));
+        class SignallingMock : public MockMatrixClient
+        {
+        public:
+            using MockMatrixClient::MockMatrixClient;
+            bool supportsCallSignaling() const override { return true; }
+        };
+        SignallingMock client;
+        SettingsManager settings;
+        CallDeviceController devices;
+        devices.setSettings(&settings);
+        GstCallMediaBackend backend;
+        backend.setTestToneMode(true);
+        QString camera = QStringLiteral("red");
+        int attempts = 0;
+        backend.setCameraResolver([&camera, &attempts](int) {
+            ++attempts;
+            GstCallMediaBackend::CameraPlan plan;
+            plan.front = camera == QLatin1String("broken")
+                ? QStringLiteral(
+                      "videotestsrc is-live=true name=capsrc "
+                      "! video/x-raw,width=160,height=120,"
+                      "framerate=(fraction)15/1 ! no-such-element")
+                : QStringLiteral(
+                      "videotestsrc is-live=true pattern=red name=capsrc "
+                      "! video/x-raw,width=160,height=120,"
+                      "framerate=(fraction)15/1");
+            return plan;
+        });
+        CallController calls;
+        calls.setClient(&client);
+        calls.setMediaBackend(&backend);
+
+        quint64 generation = 0;
+        QObject::connect(
+            &backend, &GstCallMediaBackend::cameraSelectionFailed, &devices,
+            [&devices, &generation](const QString &, quint64 serial,
+                                    const QString &category) {
+                devices.noteCameraSwitchFailed(serial, generation, category);
+            });
+        QObject::connect(&calls, &CallController::videoStateChanged, &devices,
+                         [&calls, &devices, &generation] {
+                             if (!calls.cameraOn())
+                                 devices.noteCameraSwitchedOff(generation);
+                         });
+        QObject::connect(
+            &devices, &CallDeviceController::cameraSwitchRetryRequested,
+            &calls, [&calls, &devices, &generation](const QString &requestedId) {
+                const quint64 retrySerial = devices.noteCameraSwitchStarted(
+                    ++generation, requestedId);
+                if (retrySerial != 0 && !calls.retryCameraSelection(retrySerial))
+                    devices.noteCameraSwitchFailed(
+                        retrySerial, generation, QStringLiteral("start_failed"));
+            });
+
+        QVERIFY2(calls.placeCall(QStringLiteral("!r:x"),
+                                 QStringLiteral("@peer:x"), true),
+                 qPrintable(calls.lastRefusal()));
+        const QString callId = calls.activeCallId();
+        QVERIFY(!callId.isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(backend.cameraFrontLiveForTest(), 15000);
+        QVERIFY(calls.cameraOn());
+
+        const quint64 serial = devices.noteCameraSwitchStarted(
+            ++generation, QStringLiteral("camera-b"));
+        QVERIFY(serial != 0);
+        camera = QStringLiteral("broken");
+        backend.cameraSelectionChanged(callId, serial);
+
+        QTRY_COMPARE_WITH_TIMEOUT(devices.cameraSwitchPhase(),
+                                  QStringLiteral("failed"), 6000);
+        QCOMPARE(devices.cameraSwitchFailure(),
+                 QStringLiteral("start_failed"));
+        QVERIFY2(devices.cameraSwitchFailureText().contains(
+                     QStringLiteral("could not be started")),
+                 qPrintable(devices.cameraSwitchFailureText()));
+        QVERIFY2(!calls.cameraOn(),
+                 "the header still reads the camera as on after a refusal");
+        QVERIFY(!backend.cameraFrontLiveForTest());
+
+        const int attemptsBeforeRetry = attempts;
+        QSignalSpy retries(&devices,
+                           SIGNAL(cameraSwitchRetryRequested(QString)));
+        devices.retryCameraSwitch();
+        QCOMPARE(retries.count(), 1);
+        QCOMPARE(retries.at(0).at(0).toString(),
+                 QStringLiteral("camera-b"));
+        QTRY_COMPARE_WITH_TIMEOUT(devices.cameraSwitchPhase(),
+                                  QStringLiteral("failed"), 6000);
+        QVERIFY2(attempts > attemptsBeforeRetry,
+                 "retry did not start a new capture attempt");
+        QVERIFY2(!calls.cameraOn(),
+                 "a refused retry marked the camera on");
+        QVERIFY(!backend.cameraFrontLiveForTest());
+
+        QVERIFY(calls.hangup());
+    }
+#endif
 
     void theCameraInUseRowsFollowTheOwningCallsCapture()
     {
