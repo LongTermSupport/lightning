@@ -58,11 +58,13 @@ AbstractButton {
         font.weight: AppTheme.weightStrong
     }
 
+    readonly property int _naturalLabelWidth:
+        Math.ceil(naturalLabel.advanceWidth) + (root.text.length > 0 ? 1 : 0)
+    readonly property int _naturalContentWidth:
+        _leadingWidth + _contentGap + _naturalLabelWidth
+
     implicitWidth: Math.max(minWidth,
-                            Math.ceil(naturalLabel.advanceWidth)
-                            + (root.text.length > 0 ? 1 : 0)
-                            + _leadingWidth + _contentGap
-                            + leftPadding + rightPadding)
+                            _naturalContentWidth + leftPadding + rightPadding)
     implicitHeight: _height
     leftPadding: _padH
     rightPadding: _padH
@@ -110,7 +112,7 @@ AbstractButton {
 
         Row {
             id: contentRow
-            width: Math.min(implicitWidth, contentBox.width)
+            width: Math.min(root._naturalContentWidth, contentBox.width)
             anchors.centerIn: parent
             spacing: (root.iconName.length > 0 || root.busy)
                      ? AppTheme.buttonIconGap : 0

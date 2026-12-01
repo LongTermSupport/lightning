@@ -69,11 +69,13 @@ Rectangle {
         font.weight: AppTheme.weightBold
     }
 
+    readonly property int _naturalLabelWidth:
+        Math.ceil(naturalLabel.advanceWidth) + (root.label.length > 0 ? 1 : 0)
+    readonly property int _naturalContentWidth:
+        _iconWidth + _contentGap + _naturalLabelWidth
+
     implicitWidth: Math.max(AppTheme.chipHeight,
-                            Math.ceil(naturalLabel.advanceWidth)
-                            + (root.label.length > 0 ? 1 : 0)
-                            + _iconWidth + _contentGap
-                            + 2 * AppTheme.chipPaddingH)
+                            _naturalContentWidth + 2 * AppTheme.chipPaddingH)
     implicitHeight: Math.max(AppTheme.chipHeight,
                              chipContent.implicitHeight + 2 * AppTheme.spacing2)
     radius: AppTheme.chipRadius
@@ -93,7 +95,8 @@ Rectangle {
 
     Row {
         id: chipContent
-        width: Math.min(implicitWidth, root.width - 2 * AppTheme.chipPaddingH)
+        width: Math.min(root._naturalContentWidth,
+                        root.width - 2 * AppTheme.chipPaddingH)
         anchors.centerIn: parent
         spacing: AppTheme.spacing2
 
