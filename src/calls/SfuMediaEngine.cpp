@@ -10883,6 +10883,7 @@ quint64 SfuMediaEngine::admitCaptionTrack(const QString &trackKey)
             tap->clockBaseUs = -1;
             tap->nextArrivalUs = -1;
             tap->lastArrivalUs = -1;
+            tap->lastCallbackWallUs = -1;
         }
     }
     return publication.generation;
@@ -11021,27 +11022,42 @@ void SfuMediaEngine::attachCaptionTap(GstElement *bin, const QString &trackKey)
                     const qint64 mediaUs = GST_BUFFER_PTS_IS_VALID(buffer)
                         ? qint64(GST_BUFFER_PTS(buffer) / 1000)
                         : -1;
+                    const qint64 nowUs = gst_util_get_timestamp() / 1000;
                     qint64 arrivalUs = -1;
                     if (mediaUs >= 0) {
                         if (tap->firstMediaUs < 0) {
                             tap->firstMediaUs = mediaUs;
-                            tap->clockBaseUs =
-                                gst_util_get_timestamp() / 1000;
+                            tap->clockBaseUs = nowUs;
                         }
                         arrivalUs = tap->clockBaseUs
                             + (mediaUs - tap->firstMediaUs);
                     } else {
                         if (tap->nextArrivalUs < 0)
-                            tap->nextArrivalUs =
-                                gst_util_get_timestamp() / 1000;
+                            tap->nextArrivalUs = nowUs;
                         arrivalUs = tap->nextArrivalUs;
                     }
+                    // A decoder without PTS (or a constant one) must not walk
+                    // the media clock backwards.
+                    if (tap->lastArrivalUs >= 0
+                        && arrivalUs < tap->lastArrivalUs)
+                        arrivalUs = tap->lastArrivalUs;
+                    const qint64 wallGap = tap->lastCallbackWallUs >= 0
+                        ? nowUs - tap->lastCallbackWallUs
+                        : -1;
+                    if (wallGap > 100000 && tap->lastArrivalUs >= 0
+                        && arrivalUs - tap->lastArrivalUs
+                            < wallGap - 100000) {
+                        // The callback was stalled and the branch queue lost
+                        // media: carry the lost wall time as a gap.
+                        arrivalUs = tap->lastArrivalUs + wallGap;
+                    }
                     if (arrivalUs < 0)
-                        arrivalUs = gst_util_get_timestamp() / 1000;
+                        arrivalUs = nowUs;
                     tap->nextArrivalUs = arrivalUs
                         + qint64(count) * 1000000
                             / CaptionAudioMixer::kSampleRate;
                     tap->lastArrivalUs = tap->nextArrivalUs;
+                    tap->lastCallbackWallUs = nowUs;
                     tap->mixer->push(stream, tap->trackKey, generation,
                                      reinterpret_cast<const qint16 *>(
                                          map.data),
@@ -11130,6 +11146,7 @@ void SfuMediaEngine::setRemoteTrackMuted(const QString &trackKey, bool muted)
             tap->clockBaseUs = -1;
             tap->nextArrivalUs = -1;
             tap->lastArrivalUs = -1;
+            tap->lastCallbackWallUs = -1;
         }
         return;
     }
