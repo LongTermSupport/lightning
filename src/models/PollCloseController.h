@@ -35,8 +35,7 @@ public:
     // Ties the pending intent to the SDK transaction (or the confirmed event
     // identity) the create operation reported.
     Q_INVOKABLE void bindPending(const QString &token,
-                                 const QString &transactionId,
-                                 const QString &matchKey = QString());
+                                 const QString &transactionId);
     Q_INVOKABLE void cancelPending(const QString &token);
     Q_INVOKABLE int pendingCount() const { return m_pending.size(); }
     Q_INVOKABLE void remove(const QString &roomId, const QString &eventId);
@@ -78,7 +77,6 @@ private:
         qint64 closeAtMs = 0;
         QString userId;
         QString transactionId;
-        QString matchKey;
         QString token;
     };
     QList<Pending> m_pending;
@@ -95,8 +93,6 @@ private:
     void claimPending(int index, const QString &roomId, const QString &eventId);
     void resolveSettled(const QString &transactionId, const QString &roomId,
                         const QString &eventId);
-    void resolveRecovered(const QString &matchKey, const QString &roomId,
-                          const QString &eventId);
     struct Dispatch { QString key; quint64 generation = 0; };
     QHash<quint64, Dispatch> m_dispatchOps;
     QTimer *m_timer = nullptr;

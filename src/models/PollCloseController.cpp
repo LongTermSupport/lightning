@@ -69,9 +69,12 @@ void PollCloseController::setClient(MatrixClient *client)
                     resolveSettled(transactionId, roomId, eventId);
                 });
         connect(m_client, &MatrixClient::pollCreateRecovered, this,
-                [this](const QString &matchKey, const QString &roomId,
-                       const QString &eventId) {
-                    resolveRecovered(matchKey, roomId, eventId);
+                [this](const QString &transactionId, const QString &roomId,
+                       const QString &eventId, const QString &userId) {
+                    if (!userId.isEmpty() && userId == m_userId
+                        && userId == m_client->currentUserId()) {
+                        resolveSettled(transactionId, roomId, eventId);
+                    }
                 });
         connect(m_client, &MatrixClient::pollEndBackgroundFinished, this,
                 [this](quint64 opId, const QString &roomId,
@@ -185,7 +188,6 @@ void PollCloseController::persistPending()
                                 {QStringLiteral("closeAtMs"), static_cast<double>(p.closeAtMs)},
                                 {QStringLiteral("user"), p.userId},
                                 {QStringLiteral("transaction"), p.transactionId},
-                                {QStringLiteral("matchKey"), p.matchKey},
                                 {QStringLiteral("token"), p.token}});
     }
     m_settings->setPendingPollCloses(
@@ -209,7 +211,6 @@ void PollCloseController::reloadPending()
                   static_cast<qint64>(o.value(QStringLiteral("closeAtMs")).toDouble()),
                   o.value(QStringLiteral("user")).toString(),
                   o.value(QStringLiteral("transaction")).toString(),
-                  o.value(QStringLiteral("matchKey")).toString(),
                   o.value(QStringLiteral("token")).toString()};
         if (!p.roomId.startsWith(QLatin1Char('!'))
             || (!p.threadRootId.isEmpty()
@@ -263,15 +264,14 @@ QString PollCloseController::beginPending(const QString &roomId,
         ? m_client->currentUserId() : m_userId;
     const QString token = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_pending.append({roomId, threadRootId, closeAtMs, owner,
-                      QString(), QString(), token});
+                      QString(), token});
     if (m_pending.size() > 20)
         m_pending.removeFirst();
     return token;
 }
 
 void PollCloseController::bindPending(const QString &token,
-                                      const QString &transactionId,
-                                      const QString &matchKey)
+                                      const QString &transactionId)
 {
     if (token.isEmpty() || transactionId.isEmpty())
         return;
@@ -283,8 +283,6 @@ void PollCloseController::bindPending(const QString &token,
             && pending.transactionId != transactionId)
             return;
         pending.transactionId = transactionId;
-        if (!matchKey.isEmpty())
-            pending.matchKey = matchKey;
         persistPending();
         for (int j = 0; j < m_seenEchoes.size(); ++j) {
             const SeenEcho seen = m_seenEchoes.at(j);
@@ -495,28 +493,9 @@ void PollCloseController::resolveSettled(const QString &transactionId,
         const Pending &pending = m_pending.at(i);
         if (pending.transactionId != transactionId)
             continue;
-        if (!roomId.isEmpty() && pending.roomId != roomId)
+        if (pending.roomId != roomId)
             continue;
-        const QString targetRoom = pending.roomId;
-        claimPending(i, targetRoom, eventId);
-        return;
-    }
-}
-
-void PollCloseController::resolveRecovered(const QString &matchKey,
-                                           const QString &roomId,
-                                           const QString &eventId)
-{
-    if (matchKey.isEmpty() || !eventId.startsWith(QLatin1Char('$')))
-        return;
-    for (int i = 0; i < m_pending.size(); ++i) {
-        const Pending &pending = m_pending.at(i);
-        if (pending.matchKey != matchKey)
-            continue;
-        if (!roomId.isEmpty() && pending.roomId != roomId)
-            continue;
-        const QString targetRoom = pending.roomId;
-        claimPending(i, targetRoom, eventId);
+        claimPending(i, roomId, eventId);
         return;
     }
 }

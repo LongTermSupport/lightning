@@ -1829,14 +1829,13 @@ Q_SIGNALS:
     void roomSendFinished(quint64 opId, const QString &roomId, bool ok,
                           const QString &category);
     // The queue accepted a poll create under this SDK transaction id.
-    void pollCreateQueued(quint64 opId, const QString &transactionId,
-                          const QString &matchKey);
+    void pollCreateQueued(quint64 opId, const QString &transactionId);
     // The SDK gave a queued poll create its server event id.
     void pollCreateSettled(const QString &transactionId, const QString &roomId,
                            const QString &eventId);
     // A settled poll recovered from the SDK event cache after a restart.
-    void pollCreateRecovered(const QString &matchKey, const QString &roomId,
-                             const QString &eventId);
+    void pollCreateRecovered(const QString &transactionId, const QString &roomId,
+                             const QString &eventId, const QString &userId);
     // The backend handle went away: no pending send will be answered.
     void sendsAbandoned();
     // `encrypted`: the content carries file keys and must stay in memory.

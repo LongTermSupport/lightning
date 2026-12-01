@@ -180,8 +180,7 @@ void MessageComposer::setClient(MatrixClient *client)
     m_slashJoinOp = 0;
     if (std::exchange(m_pendingPollOp, 0) != 0) {
         const QString transactionId = std::exchange(m_pendingPollTransactionId, QString());
-        const QString matchKey = std::exchange(m_pendingPollMatchKey, QString());
-        Q_EMIT pollCreateFinished(false, transactionId, matchKey);
+        Q_EMIT pollCreateFinished(false, transactionId);
     }
     ++m_dropGeneration;
     m_attachments->setClient(client);
@@ -200,12 +199,9 @@ void MessageComposer::setClient(MatrixClient *client)
         connect(m_client, &MatrixClient::attachmentQueueFinished,
                 this, &MessageComposer::onAttachmentQueueFinished);
         connect(m_client, &MatrixClient::pollCreateQueued, this,
-                [this](quint64 opId, const QString &transactionId,
-                       const QString &matchKey) {
-                    if (opId != 0 && opId == m_pendingPollOp) {
+                [this](quint64 opId, const QString &transactionId) {
+                    if (opId != 0 && opId == m_pendingPollOp)
                         m_pendingPollTransactionId = transactionId;
-                        m_pendingPollMatchKey = matchKey;
-                    }
                 });
         connect(m_client, &MatrixClient::roomSendFinished, this,
                 [this](quint64 opId, const QString &, bool ok, const QString &) {
@@ -213,16 +209,13 @@ void MessageComposer::setClient(MatrixClient *client)
                         return;
                     m_pendingPollOp = 0;
                     Q_EMIT pollCreateFinished(
-                        ok, std::exchange(m_pendingPollTransactionId, QString()),
-                        std::exchange(m_pendingPollMatchKey, QString()));
+                        ok, std::exchange(m_pendingPollTransactionId, QString()));
                 });
         connect(m_client, &MatrixClient::sendsAbandoned, this, [this] {
             if (std::exchange(m_pendingPollOp, 0) != 0) {
                 const QString transactionId =
                     std::exchange(m_pendingPollTransactionId, QString());
-                const QString matchKey =
-                    std::exchange(m_pendingPollMatchKey, QString());
-                Q_EMIT pollCreateFinished(false, transactionId, matchKey);
+                Q_EMIT pollCreateFinished(false, transactionId);
             }
         });
         connect(m_client, &MatrixClient::messageEditsRemoved, this,
@@ -237,8 +230,7 @@ void MessageComposer::setClient(MatrixClient *client)
             ++m_dropGeneration;
             if (std::exchange(m_pendingPollOp, 0) != 0) {
                 m_pendingPollTransactionId.clear();
-                m_pendingPollMatchKey.clear();
-                Q_EMIT pollCreateFinished(false, QString(), QString());
+                Q_EMIT pollCreateFinished(false, QString());
             }
             m_imagePrep.releaseAll();
             discardAllAttachments();

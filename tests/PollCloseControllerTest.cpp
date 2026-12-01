@@ -5,6 +5,9 @@
 #include "models/PollCloseController.h"
 #include "storage/AppDataPaths.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSettings>
 #include <QTemporaryDir>
 
@@ -64,12 +67,11 @@ class PollCloseControllerTest : public QObject
             QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
     }
     QString beginBound(const QString &roomId, const QString &threadRootId,
-                       qint64 closeAtMs, const QString &transactionId,
-                       const QString &matchKey = QString())
+                       qint64 closeAtMs, const QString &transactionId)
     {
         const QString token = m_close->beginPending(
             roomId, threadRootId, closeAtMs);
-        m_close->bindPending(token, transactionId, matchKey);
+        m_close->bindPending(token, transactionId);
         return token;
     }
     void teardown()
@@ -759,9 +761,16 @@ private Q_SLOTS:
         setup();
         m_client->setCurrentUserIdForTest(kUser);
         const QString token = beginBound(
-            kRoom, QString(), m_now + 1000, QStringLiteral("queued"),
-            QStringLiteral("match-key"));
+            kRoom, QStringLiteral("$thread:test.local"), m_now + 1000,
+            QStringLiteral("queued"));
         QVERIFY(!token.isEmpty());
+        const auto saved = QJsonDocument::fromJson(
+            m_settings->pendingPollCloses(kUser).toUtf8()).array();
+        QCOMPARE(saved.size(), 1);
+        auto legacy = saved.at(0).toObject();
+        legacy.insert(QStringLiteral("matchKey"), QStringLiteral("old-content-key"));
+        m_settings->setPendingPollCloses(
+            kUser, QString::fromUtf8(QJsonDocument(QJsonArray{legacy}).toJson()));
         m_close.reset();
         m_close = std::make_unique<PollCloseController>();
         m_close->setClient(m_client.get());
@@ -770,11 +779,30 @@ private Q_SLOTS:
         m_close->setNowForTest(m_now);
         QCOMPARE(m_close->pendingCount(), 1);
         m_client->resetTimelineForTest(kRoom, {}, 0);
+        const QString older = QStringLiteral("$older:test.local");
+        const QString recovered = QStringLiteral("$recovered:test.local");
         m_client->emitPollCreateRecoveredForTest(
-            QStringLiteral("match-key"), kRoom,
-            QStringLiteral("$recovered:test.local"));
-        QCOMPARE(m_close->closeAt(kRoom, QStringLiteral("$recovered:test.local")),
-                 m_now + 1000);
+            QStringLiteral("old-content-key"), kRoom, older, kUser);
+        m_client->emitPollCreateRecoveredForTest(
+            QStringLiteral("older-send"), kRoom, older, kUser);
+        m_client->emitPollCreateRecoveredForTest(
+            QString(), kRoom, older, kUser);
+        m_client->emitPollCreateRecoveredForTest(
+            QStringLiteral("queued"), QStringLiteral("!other:test.local"), older, kUser);
+        m_client->emitPollCreateRecoveredForTest(
+            QStringLiteral("queued"), kRoom, older, QStringLiteral("@other:test.local"));
+        QCOMPARE(m_close->pendingCount(), 1);
+        QVERIFY(m_close->entries().isEmpty());
+
+        m_client->emitPollCreateRecoveredForTest(
+            QStringLiteral("queued"), kRoom, recovered, kUser);
+        QCOMPARE(m_close->closeAt(kRoom, recovered), m_now + 1000);
+        QCOMPARE(m_close->pendingCount(), 0);
+        m_client->emitPollCreateRecoveredForTest(
+            QStringLiteral("queued"), kRoom, recovered, kUser);
+        QCOMPARE(m_close->entries().size(), 1);
+        m_close->reload();
+        QCOMPARE(m_close->closeAt(kRoom, recovered), m_now + 1000);
         QCOMPARE(m_close->pendingCount(), 0);
         teardown();
     }

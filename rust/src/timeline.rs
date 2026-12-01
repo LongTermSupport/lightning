@@ -1697,10 +1697,6 @@ impl TimelineRegistry {
             } else {
                 None
             };
-            let match_key = expected_content
-                .as_ref()
-                .map(poll_match_key)
-                .unwrap_or_default();
             let wants_transaction = report_transaction && op_id != 0;
             self.spawn_ordered(runtime, lane, async move {
                 let watcher = if wants_transaction {
@@ -1722,7 +1718,7 @@ impl TimelineRegistry {
                 if op_id != 0 {
                     registry.report_queued(
                         &room_id, op_id, queued, failure_category, lifecycle,
-                        &transaction_id, &match_key,
+                        &transaction_id,
                     );
                 } else if !queued && registry.is_current(room_gen, lifecycle) {
                     enqueue(
@@ -1751,10 +1747,6 @@ impl TimelineRegistry {
         } else {
             None
         };
-        let match_key = expected_content
-            .as_ref()
-            .map(poll_match_key)
-            .unwrap_or_default();
         let wants_transaction = report_transaction && op_id != 0;
         self.spawn_ordered(runtime, lane, async move {
             let watcher = bounded(watch_thread_send(&client, &room_id))
@@ -1800,7 +1792,7 @@ impl TimelineRegistry {
             if op_id != 0 {
                 registry.report_queued(
                     &room_id, op_id, sent, failure_category, lifecycle,
-                    &transaction_id, &match_key,
+                    &transaction_id,
                 );
             } else if !sent && registry.thread_current(thread_gen, lifecycle) {
                 enqueue(
@@ -2146,8 +2138,15 @@ impl TimelineRegistry {
                     if !subscribed.insert(room_id.clone()) {
                         continue;
                     }
-                    if let Some(own_user) = own_user.as_ref() {
-                        emit_recovered_polls(&room, own_user, &events).await;
+                    if let Some(own_user) = own_user.clone() {
+                        let room = room.clone();
+                        let events = Arc::clone(&events);
+                        let registry = Arc::clone(&registry);
+                        tokio::spawn(async move {
+                            watch_cached_poll_settles(
+                                room, own_user, events, registry, lifecycle, deadline,
+                            ).await;
+                        });
                     }
                     let events = Arc::clone(&events);
                     let registry = Arc::clone(&registry);
@@ -2954,7 +2953,6 @@ impl TimelineRegistry {
         failure_category: &str,
         lifecycle: u64,
         transaction_id: &str,
-        match_key: &str,
     ) {
         if !self.lifecycle_current(lifecycle) {
             return;
@@ -2966,7 +2964,6 @@ impl TimelineRegistry {
                 "op_id": op_id, "room_id": room_id, "ok": queued,
                 "category": if queued { "" } else { failure_category },
                 "transaction_id": transaction_id,
-                "match_key": match_key,
             }),
         );
     }
@@ -4939,61 +4936,94 @@ fn poll_start_txn(echo: matrix_sdk::send_queue::LocalEcho) -> Option<String> {
     (event_type == POLL_START_EVENT_TYPE).then(|| echo.transaction_id.to_string())
 }
 
-/// A stable, non-textual key for matching the sent poll event after a restart.
-fn poll_match_key(content: &serde_json::Value) -> String {
-    use sha2::{Digest, Sha256};
-    let mut content = content.clone();
-    if let Some(object) = content.as_object_mut() {
-        object.remove("m.relates_to");
-    }
-    let mut hasher = Sha256::new();
-    hasher.update(serde_json::to_vec(&content).unwrap_or_default());
-    format!("{:x}", hasher.finalize())
-}
-
-/// Recover poll starts already stored by the SDK before a restart listener
-/// subscribed: the event cache keeps the event id of a settled send.
-async fn emit_recovered_polls(
-    room: &matrix_sdk::Room,
-    own_user: &UserId,
-    events: &Arc<Mutex<VecDeque<String>>>,
+async fn watch_cached_poll_settles(
+    room: matrix_sdk::Room,
+    own_user: OwnedUserId,
+    events: Arc<Mutex<VecDeque<String>>>,
+    registry: Arc<TimelineRegistry>,
+    lifecycle: u64,
+    deadline: tokio::time::Instant,
 ) {
+    use matrix_sdk::event_cache::RoomEventCacheUpdate;
+    use tokio::{sync::broadcast::error::RecvError, time::{timeout_at, Instant}};
+
     let Ok((cache, _drop_handles)) = room.event_cache().await else {
         return;
     };
-    let Ok(stored) = cache.events().await else {
+    let Ok((stored, mut updates)) = cache.subscribe().await else {
         return;
     };
-    for event in stored {
-        let raw = event.raw();
-        let Some(kind) = raw.get_field::<String>("type").ok().flatten() else {
-            continue;
-        };
-        if kind != crate::stablepoll::START_TYPE && kind != POLL_START_EVENT_TYPE {
-            continue;
+    let mut reported = HashSet::new();
+    let mut report = |event| {
+        if registry.lifecycle_current(lifecycle) {
+            emit_recovered_poll(&room, &own_user, &events, &mut reported, event);
         }
-        let Some(sender) = raw.get_field::<OwnedUserId>("sender").ok().flatten()
-        else {
-            continue;
-        };
-        if sender != *own_user {
-            continue;
+    };
+    stored.into_iter().for_each(&mut report);
+    while registry.lifecycle_current(lifecycle) && Instant::now() < deadline {
+        let wake = deadline.min(Instant::now() + std::time::Duration::from_secs(5));
+        match timeout_at(wake, updates.recv()).await {
+            Ok(Ok(RoomEventCacheUpdate::UpdateTimelineEvents(update))) => {
+                for diff in update.diffs {
+                    match diff {
+                        VectorDiff::Append { values } | VectorDiff::Reset { values } => {
+                            values.into_iter().for_each(&mut report);
+                        }
+                        VectorDiff::PushBack { value }
+                        | VectorDiff::PushFront { value }
+                        | VectorDiff::Insert { value, .. }
+                        | VectorDiff::Set { value, .. } => report(value),
+                        _ => {}
+                    }
+                }
+            }
+            Ok(Err(RecvError::Lagged(_))) => {
+                if let Ok(stored) = cache.events().await {
+                    stored.into_iter().for_each(&mut report);
+                }
+            }
+            Ok(Err(RecvError::Closed)) => return,
+            _ => {}
         }
-        let Some(content) = raw
-            .get_field::<serde_json::Value>("content")
-            .ok()
-            .flatten()
-        else {
-            continue;
-        };
-        let Some(event_id) = event.event_id() else {
-            continue;
-        };
+    }
+}
+
+fn emit_recovered_poll(
+    room: &matrix_sdk::Room,
+    own_user: &UserId,
+    events: &Arc<Mutex<VecDeque<String>>>,
+    reported: &mut HashSet<OwnedEventId>,
+    event: matrix_sdk::deserialized_responses::TimelineEvent,
+) {
+    #[derive(serde::Deserialize)]
+    struct Unsigned {
+        transaction_id: Option<matrix_sdk::ruma::OwnedTransactionId>,
+    }
+
+    let raw = event.raw();
+    let kind = raw.get_field::<String>("type").ok().flatten();
+    if !matches!(kind.as_deref(), Some(crate::stablepoll::START_TYPE | POLL_START_EVENT_TYPE))
+        || event.sender().as_deref() != Some(own_user)
+        || is_redacted(raw)
+    {
+        return;
+    }
+    let Some(transaction_id) = raw.get_field::<Unsigned>("unsigned").ok().flatten()
+        .and_then(|unsigned| unsigned.transaction_id)
+        .filter(|id| !id.as_str().is_empty())
+    else {
+        return;
+    };
+    let Some(event_id) = event.event_id() else {
+        return;
+    };
+    if reported.insert(event_id.clone()) {
         enqueue(
             events,
             json!({
                 "type": "poll_create_recovered",
-                "match_key": poll_match_key(&content),
+                "transaction_id": transaction_id,
+                "user_id": own_user,
                 "room_id": room.room_id(),
                 "event_id": event_id,
             }),
@@ -11560,7 +11590,7 @@ mod thread_list_tally_tests {
 #[cfg(test)]
 mod poll_queue_tests {
     use super::{
-        end_is_authorized, hold_poll_lookup_for_test, poll_match_key,
+        end_is_authorized, hold_poll_lookup_for_test,
         ActiveTimeline, TimelineRegistry,
     };
     use matrix_sdk::deserialized_responses::TimelineEvent;
@@ -12065,32 +12095,29 @@ mod poll_queue_tests {
 
     #[test]
     fn a_poll_settled_before_the_restart_listener_is_recovered() {
+        check_poll_restart_recovery(false);
+    }
+
+    #[test]
+    fn a_poll_settled_after_the_restart_snapshot_is_recovered_in_an_unopened_room() {
+        check_poll_restart_recovery(true);
+    }
+
+    fn check_poll_restart_recovery(sync_late: bool) {
         use matrix_sdk::ruma::api::client::sync::sync_events::v5;
         const RECOVERED_ROOM: &str = "!recovered:localhost";
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .expect("runtime");
-        let (registry, recovered, expected_key) = runtime.block_on(async {
-            let server = MatrixMockServer::new().await;
-            let client = server.client_builder().build().await;
-            client.event_cache().subscribe().unwrap();
-            let room = server
-                .sync_joined_room(&client, room_id!("!recovered:localhost"))
-                .await;
-            let mut start = poll_start_event(false, None);
-            start["room_id"] = json!(RECOVERED_ROOM);
-            start["event_id"] = json!("$recovered:localhost");
-            start["sender"] = json!("@example:localhost");
-            let content = start["content"].clone();
-            let expected_key = poll_match_key(&content);
-            let mut response = v5::Response::new("1".to_owned());
+        const OWN_USER: &str = "@example:localhost";
+        const OLD: &str = "$older:localhost";
+        const CORRECT: &str = "$recovered:localhost";
+
+        async fn sync(client: &matrix_sdk::Client, pos: &str, events: Vec<Value>) {
+            let mut response = v5::Response::new(pos.to_owned());
             let mut sync_room = v5::response::Room::default();
-            sync_room.timeline = vec![Raw::from_json_string(start.to_string()).unwrap()];
-            response
-                .rooms
-                .insert(room_id!("!recovered:localhost").to_owned(), sync_room);
+            sync_room.timeline = events
+                .into_iter()
+                .map(|event| Raw::from_json_string(event.to_string()).unwrap())
+                .collect();
+            response.rooms.insert(room_id!("!recovered:localhost").to_owned(), sync_room);
             client
                 .process_sliding_sync_test_helper(
                     &response,
@@ -12098,25 +12125,76 @@ mod poll_queue_tests {
                 )
                 .await
                 .unwrap();
-            let id = matrix_sdk::ruma::EventId::parse("$recovered:localhost").unwrap();
+        }
+
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let registry = runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            client.event_cache().subscribe().unwrap();
+            let room = server
+                .sync_joined_room(&client, room_id!("!recovered:localhost"))
+                .await;
+            let mut correct = poll_start_event(false, None);
+            correct["room_id"] = json!(RECOVERED_ROOM);
+            correct["event_id"] = json!(CORRECT);
+            correct["sender"] = json!(OWN_USER);
+            correct["unsigned"] = json!({"transaction_id": "pending-send"});
+
+            let initial_id = if sync_late {
+                let mut older = correct.clone();
+                older["event_id"] = json!(OLD);
+                older["unsigned"]["transaction_id"] = json!("older-send");
+                let mut unknown = older.clone();
+                unknown["event_id"] = json!("$unknown:localhost");
+                unknown["unsigned"] = json!({});
+                let mut foreign = correct.clone();
+                foreign["event_id"] = json!("$foreign:localhost");
+                foreign["sender"] = json!("@somebody-else:localhost");
+                sync(&client, "1", vec![unknown, foreign, older]).await;
+                OLD
+            } else {
+                sync(&client, "1", vec![correct.clone()]).await;
+                CORRECT
+            };
+            let id = matrix_sdk::ruma::EventId::parse(initial_id).unwrap();
             let (cache, _handles) = room.event_cache().await.unwrap();
             let deadline = Instant::now() + Duration::from_secs(10);
             while cache.find_event(&id).await.unwrap().is_none() {
                 assert!(Instant::now() < deadline, "the sent poll never reached the cache");
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
+            let (echoes, _) = room.send_queue().subscribe().await.unwrap();
+            assert!(echoes.is_empty());
+
             let events = Arc::new(Mutex::new(VecDeque::new()));
             let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
-            // The listener starts only after the SDK has already settled the send.
             registry.spawn_poll_settle_reconcile(
-                &runtime, client, Arc::clone(&events),
+                &runtime, client.clone(), Arc::clone(&events),
             );
-            let recovered = wait_event_type(&events, "poll_create_recovered").await;
-            (registry, recovered, expected_key)
+            let initial = wait_event_type(&events, "poll_create_recovered").await;
+            assert_eq!(initial["event_id"], initial_id);
+            assert_eq!(initial["room_id"], RECOVERED_ROOM);
+            assert_eq!(initial["user_id"], OWN_USER);
+            if sync_late {
+                assert_eq!(initial["transaction_id"], "older-send");
+                events.lock().unwrap().clear();
+                correct["origin_server_ts"] = json!(2000);
+                sync(&client, "2", vec![correct]).await;
+                let recovered = wait_event_type(&events, "poll_create_recovered").await;
+                assert_eq!(recovered["event_id"], CORRECT);
+                assert_eq!(recovered["transaction_id"], "pending-send");
+                assert_eq!(recovered["room_id"], RECOVERED_ROOM);
+                assert_eq!(recovered["user_id"], OWN_USER);
+            } else {
+                assert_eq!(initial["transaction_id"], "pending-send");
+            }
+            registry
         });
-        assert_eq!(recovered["event_id"], "$recovered:localhost");
-        assert_eq!(recovered["room_id"], RECOVERED_ROOM);
-        assert_eq!(recovered["match_key"], expected_key);
         registry.shutdown(&runtime);
     }
 

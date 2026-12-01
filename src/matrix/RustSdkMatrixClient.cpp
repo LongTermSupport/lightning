@@ -13352,9 +13352,7 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
         const QString transactionId =
             event.value(QStringLiteral("transaction_id")).toString();
         if (!transactionId.isEmpty()) {
-            Q_EMIT pollCreateQueued(
-                opId(), transactionId,
-                event.value(QStringLiteral("match_key")).toString());
+            Q_EMIT pollCreateQueued(opId(), transactionId);
         }
         Q_EMIT roomSendFinished(
             opId(), event.value(QStringLiteral("room_id")).toString(),
@@ -13364,9 +13362,10 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
     }
     if (type == QLatin1String("poll_create_recovered")) {
         Q_EMIT pollCreateRecovered(
-            event.value(QStringLiteral("match_key")).toString(),
+            event.value(QStringLiteral("transaction_id")).toString(),
             event.value(QStringLiteral("room_id")).toString(),
-            event.value(QStringLiteral("event_id")).toString());
+            event.value(QStringLiteral("event_id")).toString(),
+            event.value(QStringLiteral("user_id")).toString());
         return true;
     }
     if (type == QLatin1String("poll_create_settled")) {
