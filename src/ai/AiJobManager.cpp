@@ -126,6 +126,7 @@ void AiJobManager::startJob(quint64 jobId)
         job.runtime->run(jobId, job.request);
         return;
     }
+    m_loaded.remove(job.runtime);
 
     LoadState load;
     load.jobId = jobId;
@@ -135,7 +136,8 @@ void AiJobManager::startJob(quint64 jobId)
     const quint64 requestId =
         job.runtime->loadModels(paths, job.request.capability, 0);
     const auto loadIt = m_loads.find(job.runtime);
-    if (loadIt != m_loads.end() && loadIt->requestId == 0)
+    if (loadIt != m_loads.end() && loadIt->jobId == jobId
+        && loadIt->requestId == 0)
         loadIt->requestId = requestId;
 }
 

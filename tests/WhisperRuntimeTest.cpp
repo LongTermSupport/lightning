@@ -1098,6 +1098,24 @@ void WhisperRuntimeTest::failedLoadAfterCancelledLoadReportsOnce()
     QCOMPARE(retried.jobId, third);
     QVERIFY(retried.error == ErrorCode::None);
     QCOMPARE(retried.modelId, QStringLiteral("/models/b"));
+
+    factory.runtime.holdLoads = true;
+    const quint64 switchJob = manager.submit(transcriptionRequest());
+    QCOMPARE(factory.runtime.pendingLoads.size(), 1);
+    const quint64 switchLoad = factory.runtime.pendingLoads.first();
+    manager.cancel(switchJob);
+    QCOMPARE(finished.count(), 1);
+    QVERIFY(takeResult(finished).error == ErrorCode::Cancelled);
+
+    const quint64 returnJob = manager.submit(second);
+    factory.runtime.deliverLoad(switchLoad, true);
+    QCOMPARE(finished.count(), 0);
+    QCOMPARE(factory.runtime.pendingLoads.size(), 1);
+    factory.runtime.deliverLoad(factory.runtime.pendingLoads.first(), true);
+    QCOMPARE(finished.count(), 1);
+    const JobResult returned = takeResult(finished);
+    QCOMPARE(returned.jobId, returnJob);
+    QCOMPARE(returned.modelId, QStringLiteral("/models/b"));
 }
 
 void WhisperRuntimeTest::sameModelJobAfterForcedCancelReloadsFreshly()
@@ -1295,6 +1313,8 @@ void WhisperRuntimeTest::runtimeBoundsQueueAndRejectsDuplicateJobs()
 
     for (quint64 job = 40; job < 47; ++job)
         client.send(runFrame(job));
+    client.send(QJsonObject{{QStringLiteral("op"), QStringLiteral("unload")},
+                            {QStringLiteral("re"), 103}});
     const auto allReplied = [&client] {
         int replied = 0;
         for (quint64 job = 40; job < 47; ++job) {
@@ -1311,6 +1331,10 @@ void WhisperRuntimeTest::runtimeBoundsQueueAndRejectsDuplicateJobs()
         return replied == 7;
     };
     QVERIFY(client.waitUntil(allReplied, 30000));
+    const int unloadReply = client.replyIndex(103);
+    QVERIFY(unloadReply >= 0);
+    QCOMPARE(client.m_frames.at(unloadReply).header.value(QStringLiteral("error")).toString(),
+             QStringLiteral("queue_full"));
     int queueFull = 0;
     int completed = 0;
     for (const Frame &frame : client.m_frames) {

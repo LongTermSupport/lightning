@@ -77,7 +77,7 @@ QJsonObject resultHeader(const JobResult &result, qint64 job)
     return header;
 }
 
-constexpr qsizetype kMaxQueuedRuns = 4;
+constexpr qsizetype kMaxQueuedTasks = 4;
 constexpr qsizetype kMaxQueuedBytes = 256 * 1024 * 1024;
 
 struct RunTask {
@@ -255,6 +255,18 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                     object.insert(QStringLiteral("re"), requestId);
                 writeFrame(output, object, payload);
             };
+            const auto enqueueControl = [&](RunTask task) {
+                std::unique_lock<std::mutex> lock(runs->mutex);
+                if (runs->tasks.size() >= kMaxQueuedTasks) {
+                    lock.unlock();
+                    reply(QJsonObject{{QStringLiteral("ok"), false},
+                           {QStringLiteral("error"), QStringLiteral("queue_full")}});
+                    return;
+                }
+                runs->tasks.push_back(std::move(task));
+                lock.unlock();
+                runs->changed.notify_one();
+            };
 
             if (op == QLatin1String("hello")) {
                 reply(backendPtr->hello());
@@ -273,11 +285,7 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                 task.requestId = requestId;
                 task.capability = *capability;
                 task.modelPath = header.value(QStringLiteral("modelPath")).toString();
-                {
-                    std::lock_guard<std::mutex> lock(runs->mutex);
-                    runs->tasks.push_back(std::move(task));
-                }
-                runs->changed.notify_one();
+                enqueueControl(std::move(task));
                 continue;
             }
             if (op == QLatin1String("load")) {
@@ -297,22 +305,14 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                 for (const QJsonValue &model :
                      header.value(QStringLiteral("models")).toArray())
                     task.models.append(model.toString());
-                {
-                    std::lock_guard<std::mutex> lock(runs->mutex);
-                    runs->tasks.push_back(std::move(task));
-                }
-                runs->changed.notify_one();
+                enqueueControl(std::move(task));
                 continue;
             }
             if (op == QLatin1String("unload")) {
                 RunTask task;
                 task.kind = RunTask::Kind::Unload;
                 task.requestId = requestId;
-                {
-                    std::lock_guard<std::mutex> lock(runs->mutex);
-                    runs->tasks.push_back(std::move(task));
-                }
-                runs->changed.notify_one();
+                enqueueControl(std::move(task));
                 continue;
             }
             if (op == QLatin1String("cancel")) {
@@ -358,7 +358,7 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                     std::lock_guard<std::mutex> lock(runs->mutex);
                     if (runs->cancellations.contains(task.job)) {
                         refusal = QStringLiteral("duplicate_job");
-                    } else if (runs->tasks.size() >= kMaxQueuedRuns
+                    } else if (runs->tasks.size() >= kMaxQueuedTasks
                                || runs->queuedBytes + task.payload.size()
                                    > kMaxQueuedBytes) {
                         refusal = QStringLiteral("queue_full");
