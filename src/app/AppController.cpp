@@ -4402,6 +4402,20 @@ SpaceChannelModel *AppController::spaceChannels() const
 { return m_spaceChannels.get(); }
 QuickSwitcherModel *AppController::quickSwitcher() const
 { return m_quickSwitcher.get(); }
+namespace {
+bool modelContainsEvent(TimelineModel *model, const QString &eventId)
+{
+    if (!model)
+        return false;
+    for (int row = 0; row < model->rowCount(); ++row) {
+        if (model->index(row, 0).data(TimelineModel::EventIdRole).toString()
+            == eventId)
+            return true;
+    }
+    return false;
+}
+}
+
 #ifdef LIGHTNING_ENABLE_LOCAL_AI
 TimelineModel *AppController::aiModelForSource(
     const lightning::ai::SourceScope &source, const QString &eventId) const
@@ -4415,11 +4429,11 @@ TimelineModel *AppController::aiModelForSource(
     if (!source.threadRootId.isEmpty()) {
         if (thread && thread->active()
             && thread->rootEventId() == source.threadRootId
-            && !thread->model()->messageDetails(eventId).isEmpty())
+            && modelContainsEvent(thread->model(), eventId))
             return thread->model();
         return nullptr;
     }
-    if (!pane->timeline()->messageDetails(eventId).isEmpty())
+    if (modelContainsEvent(pane->timeline(), eventId))
         return pane->timeline();
     return nullptr;
 }
@@ -4455,20 +4469,6 @@ bool AppController::aiActionForModel(QObject *timelineModel, const QString &even
         }
     }
     return false;
-}
-
-namespace {
-bool modelContainsEvent(TimelineModel *model, const QString &eventId)
-{
-    if (!model)
-        return false;
-    for (int row = 0; row < model->rowCount(); ++row) {
-        if (model->index(row, 0).data(TimelineModel::EventIdRole).toString()
-            == eventId)
-            return true;
-    }
-    return false;
-}
 }
 
 QString AppController::aiSourceKey(const QString &paneId,
@@ -4651,13 +4651,13 @@ QObject *AppController::ai()
                     scope.threadRootId = inThread ? thread->rootEventId()
                                                   : ref.threadRootId;
                 } else if (viewRootId.isEmpty()) {
-                    if (pane->timeline()->messageDetails(eventId).isEmpty())
+                    if (!modelContainsEvent(pane->timeline(), eventId))
                         return scope;
                     scope.threadRootId.clear();
                 } else {
                     if (!thread || !thread->active()
                         || thread->rootEventId() != viewRootId
-                        || thread->model()->messageDetails(eventId).isEmpty())
+                        || !modelContainsEvent(thread->model(), eventId))
                         return scope;
                     scope.threadRootId = viewRootId;
                 }
