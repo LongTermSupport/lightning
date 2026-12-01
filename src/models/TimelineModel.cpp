@@ -1419,7 +1419,8 @@ QString TimelineModel::visibleBodyFor(const TimelineEvent &e) const
     return e.body;
 }
 
-bool TimelineModel::dividerIntroducesVisibleContent(int dividerRow) const
+bool TimelineModel::dividerIntroducesVisibleContentIgnoringChronology(
+    int dividerRow) const
 {
     // The SDK keeps its read marker when the row after it is removed (a UTD
     // that decrypts to a thread reply), so it can end up introducing nothing.
@@ -1445,6 +1446,47 @@ bool TimelineModel::dividerIntroducesVisibleContent(int dividerRow) const
         }
     }
     return false;
+}
+
+void TimelineModel::ensureDividerChronology() const
+{
+    if (!m_dividerChronologyDirty)
+        return;
+    m_dividerChronologyDirty = false;
+    m_latestShownDividerDates.clear();
+    m_latestShownDividerDates.reserve(m_events.size());
+    QDate latest;
+    for (int row = 0; row < m_events.size(); ++row) {
+        m_latestShownDividerDates.append(latest);
+        const auto &e = m_events.at(row);
+        if (e.type != TimelineEvent::DateDivider
+            || !dividerIntroducesVisibleContentIgnoringChronology(row))
+            continue;
+        const QDate day = e.timestamp.toLocalTime().date();
+        if (day.isValid() && (!latest.isValid() || day > latest))
+            latest = day;
+    }
+}
+
+QDate TimelineModel::latestShownDividerDateBefore(int row) const
+{
+    ensureDividerChronology();
+    if (row < 0 || row >= m_latestShownDividerDates.size())
+        return {};
+    return m_latestShownDividerDates.at(row);
+}
+
+bool TimelineModel::dividerIntroducesVisibleContent(int dividerRow) const
+{
+    if (dividerRow < 0 || dividerRow >= m_events.size()
+        || !dividerIntroducesVisibleContentIgnoringChronology(dividerRow))
+        return false;
+    const auto &e = m_events.at(dividerRow);
+    if (e.type != TimelineEvent::DateDivider)
+        return true;
+    const QDate latest = latestShownDividerDateBefore(dividerRow);
+    const QDate day = e.timestamp.toLocalTime().date();
+    return day.isValid() && (!latest.isValid() || day > latest);
 }
 
 bool TimelineModel::activityKindVisible(const QString &stateKind) const
@@ -1499,9 +1541,12 @@ void TimelineModel::setShowRedactions(bool show)
     if (m_showRedactions == show)
         return;
     m_showRedactions = show;
+    m_dividerChronologyDirty = true;
     refreshImageGrid();
     if (rowCount() > 0)
-        Q_EMIT dataChanged(index(0), index(rowCount() - 1));
+        Q_EMIT dataChanged(index(0), index(rowCount() - 1),
+                           { DividerIntroducesVisibleContentRole,
+                             TimestampIncludesDateRole });
     Q_EMIT firstUnreadShownChanged();
 }
 
@@ -1515,6 +1560,7 @@ void TimelineModel::refreshActivityPresentation()
 
 void TimelineModel::emitPresentationGroupingChanged(int first, int last)
 {
+    m_dividerChronologyDirty = true;
     refreshImageGrid();
     const int exposed = rowCount();
     if (exposed == 0)
@@ -1539,7 +1585,11 @@ void TimelineModel::emitPresentationGroupingChanged(int first, int last)
                          SameSenderAsPreviousRole,
                          BeginsSenderGroupRole, ContinuesSenderGroupRole,
                          EndsSenderGroupRole, ShowSenderIdentityRole,
-                         DividerIntroducesVisibleContentRole });
+                         DividerIntroducesVisibleContentRole,
+                         TimestampIncludesDateRole });
+    if (last + 1 < exposed)
+        Q_EMIT dataChanged(index(last + 1), index(exposed - 1),
+                           { TimestampIncludesDateRole });
 }
 
 void TimelineModel::rebuildThreadReplyIndex()
@@ -1662,6 +1712,13 @@ QVariant TimelineModel::data(const QModelIndex &index, int role) const
         return out;
     }
     case TimestampRole:          return e.timestamp;
+    case TimestampIncludesDateRole: {
+        if (e.isVirtual() || !e.timestamp.isValid())
+            return false;
+        const QDate latest = latestShownDividerDateBefore(raw);
+        return latest.isValid()
+            && e.timestamp.toLocalTime().date() < latest;
+    }
     case TypeRole:               return static_cast<int>(e.type);
     case StatusRole:             return static_cast<int>(e.status);
     case IsOwnRole:              return e.sender == m_selfUserId;
@@ -2125,6 +2182,7 @@ QHash<int, QByteArray> TimelineModel::roleNames() const
         { SentReceiptRole,          "sentReceipt" },
         { ImageGridIndexRole,       "imageGridIndex" },
         { ImageGridItemsRole,       "imageGridItems" },
+        { TimestampIncludesDateRole, "timestampIncludesDate" },
     };
 }
 

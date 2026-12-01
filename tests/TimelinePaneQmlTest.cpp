@@ -5264,6 +5264,79 @@ false);
         QCOMPARE(realWarnings(warnings), QStringList{});
     }
 
+    void outOfOrderTimestampShowsItsDateInEveryLayout()
+    {
+        const QLocale previous = QLocale();
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+        AppController controller(AppController::MockBackend);
+        controller.settings()->setClockFormat(SettingsManager::kClockFormat24Hour);
+
+        QVariantMap fixture;
+        const auto roles = controller.timeline()->roleNames();
+        for (auto it = roles.cbegin(); it != roles.cend(); ++it)
+            fixture.insert(QString::fromUtf8(it.value()), QVariant{});
+        fixture.insert(QStringLiteral("isVirtual"), false);
+        fixture.insert(QStringLiteral("isStateActivity"), false);
+        fixture.insert(QStringLiteral("stateGroupEntries"), QVariantList{});
+        fixture.insert(QStringLiteral("showSenderIdentity"), true);
+        fixture.insert(QStringLiteral("itemId"), QStringLiteral("late-item"));
+        fixture.insert(QStringLiteral("eventId"), QStringLiteral("$late"));
+        fixture.insert(QStringLiteral("sender"),
+                       QStringLiteral("@fixture:mock.local"));
+        fixture.insert(QStringLiteral("senderDisplayName"),
+                       QStringLiteral("Fixture"));
+        fixture.insert(QStringLiteral("senderInitials"), QStringLiteral("F"));
+        fixture.insert(QStringLiteral("body"), QStringLiteral("out of order"));
+        fixture.insert(QStringLiteral("eventType"), 0);
+        fixture.insert(QStringLiteral("status"), 0);
+        fixture.insert(QStringLiteral("isOwn"), false);
+        fixture.insert(QStringLiteral("replyToEventId"), QString{});
+        fixture.insert(QStringLiteral("timestamp"),
+                       QDateTime(QDate(2020, 10, 8), QTime(21, 8)));
+        fixture.insert(QStringLiteral("timestampIncludesDate"), true);
+        fixture.insert(QStringLiteral("undecryptable"), false);
+        fixture.insert(QStringLiteral("redacted"), false);
+        fixture.insert(QStringLiteral("isImage"), false);
+        fixture.insert(QStringLiteral("isFile"), false);
+        fixture.insert(QStringLiteral("reactions"), QVariantList{});
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this,
+                [&warnings](const QList<QQmlError> &errors) {
+                    for (const auto &e : errors)
+                        warnings << e.toString();
+                });
+        engine.rootContext()->setContextProperty("app", &controller);
+        engine.rootContext()->setContextProperty("model", fixture);
+        QSignalSpy createdSpy(&engine, &QQmlApplicationEngine::objectCreated);
+        engine.loadFromModule(QStringLiteral("MatrixClient"),
+                              QStringLiteral("MessageDelegate"));
+        if (createdSpy.isEmpty())
+            QVERIFY(createdSpy.wait(kSignalTimeoutMs));
+        auto *root = qobject_cast<QQuickItem *>(
+            createdSpy.at(0).at(0).value<QObject *>());
+        QVERIFY(root != nullptr);
+        QQuickWindow window;
+        window.resize(640, 160);
+        root->setParentItem(window.contentItem());
+        root->setWidth(600);
+        window.show();
+        QCoreApplication::processEvents();
+
+        auto *stamp = root->findChild<QObject *>(
+            QStringLiteral("senderTimestamp"));
+        QVERIFY(stamp != nullptr);
+        for (int layout : { 0, 1, 2 }) {
+            controller.settings()->setMessageLayout(layout);
+            QCoreApplication::processEvents();
+            QCOMPARE(stamp->property("text").toString(),
+                     QStringLiteral("8 Oct, 21:08"));
+        }
+        QCOMPARE(realWarnings(warnings), QStringList{});
+        QLocale::setDefault(previous);
+    }
+
     void theRoomHeaderKeepsItsContentInsideItsOwnBandAtEveryTextScale()
     {
         AppController controller(AppController::MockBackend);

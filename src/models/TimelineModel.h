@@ -6,6 +6,7 @@
 #include "matrix/TimelineEvent.h"
 
 #include <QAbstractListModel>
+#include <QDate>
 #include <QHash>
 #include <QList>
 #include <QSet>
@@ -175,6 +176,7 @@ public:
         TooLateToCancelRole,
         ImageGridIndexRole,
         ImageGridItemsRole,
+        TimestampIncludesDateRole,
     };
 
     explicit TimelineModel(QObject *parent = nullptr);
@@ -414,6 +416,7 @@ private:
     {
         m_rowIndexDirty = true;
         m_imageGridDirty = true;
+        m_dividerChronologyDirty = true;
     }
     const QHash<QString, int> &latestReceiptRows() const;
     mutable QHash<QString, int> m_latestReceiptRow;
@@ -432,6 +435,11 @@ private:
     void refreshReceiptReader(const QString &userId);
     QString visibleBodyFor(const TimelineEvent &e) const;
     bool dividerIntroducesVisibleContent(int dividerRow) const;
+    bool dividerIntroducesVisibleContentIgnoringChronology(int dividerRow) const;
+    void ensureDividerChronology() const;
+    QDate latestShownDividerDateBefore(int row) const;
+    mutable bool m_dividerChronologyDirty = true;
+    mutable QList<QDate> m_latestShownDividerDates;
     QVariantList pollAnswersVariant(const TimelineEvent &e) const;
     QVariantList readReceiptsVariant(const TimelineEvent &e) const;
     QList<ReadReceipt> hostedReceipts(int row, int *reportedTotal) const;

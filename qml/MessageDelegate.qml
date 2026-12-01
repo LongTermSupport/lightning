@@ -1291,6 +1291,16 @@ Item {
                                                        : "d MMMM yyyy")
     }
 
+    // An out-of-order row loses its day divider, so its timestamp carries the day.
+    function timestampLabel(ts) {
+        if (!ts || typeof ts.getFullYear !== "function")
+            return ""
+        if (model.timestampIncludesDate === true)
+            return Qt.locale(AppLocale.name).toString(
+                ts, "d MMM, " + app.settings.clockTimeFormat)
+        return Qt.formatDateTime(ts, app.settings.clockTimeFormat)
+    }
+
     property var preview: ({ state: "none" })
     readonly property bool previewDismissed:
         root.preview ? root.preview.dismissed === true : false
@@ -1706,8 +1716,7 @@ Item {
                             && !root.gutterAvatarsHidden
                     sourceComponent: Label {
                         objectName: "continuationTimestamp"
-                        text: Qt.formatDateTime(model.timestamp,
-                                                app.settings.clockTimeFormat)
+                        text: root.timestampLabel(model.timestamp)
                         horizontalAlignment: Text.AlignRight
                         color: AppTheme.timestampInk
                         font.pixelSize: AppTheme.textMicro
@@ -1904,8 +1913,7 @@ Item {
                         }
                         Label {
                             objectName: "senderTimestamp"
-                            text: Qt.formatDateTime(model.timestamp,
-                                                    app.settings.clockTimeFormat)
+                            text: root.timestampLabel(model.timestamp)
                             color: AppTheme.timestampInk
                             font.pixelSize: AppTheme.scaled(10)
                             Accessible.name: qsTr("Sent at %1").arg(text)
