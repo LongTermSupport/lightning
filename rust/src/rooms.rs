@@ -9580,7 +9580,7 @@ mod product_event_send_tests {
             bridge.command_events.lock().unwrap().len() <= crate::COMMAND_QUEUE_CAP,
             "the command lane grew past its bound"
         );
-        drop(bridge);
+        rt.block_on(async move { drop(bridge) });
         drop(server);
         drop(rt);
     }
