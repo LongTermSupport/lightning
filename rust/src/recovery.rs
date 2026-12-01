@@ -632,7 +632,8 @@ pub(crate) fn record_key_acknowledgement(
         return AckOutcome::Storage;
     }
     if let Some(marker) = own {
-        let same_key = marker.post_key_id.as_ref().is_none_or(|id| id == expected);
+        let same_key = marker.phase == SetupPhase::ResultKnown
+            && marker.post_key_id.as_ref() == Some(expected);
         if same_key {
             if let Some(path) = marker_path(store) {
                 let _ = fs::remove_file(path);
@@ -1322,6 +1323,39 @@ mod tests {
         );
         assert_eq!(acknowledged_key(&store), None);
         assert!(matches!(read_marker(&store), MarkerState::Recorded(_)));
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn acknowledging_a_key_preserves_markers_without_a_matching_known_result() {
+        let store = test_store("ack-unresolved-marker");
+        let a = SsssKeyId::public("public-key-a").unwrap();
+        let b = SsssKeyId::public("public-key-b").unwrap();
+        for (phase, post) in [
+            (SetupPhase::Prepared, None),
+            (SetupPhase::MutationStarted, None),
+            (SetupPhase::ResultKnown, None),
+            (SetupPhase::ResultKnown, Some(b)),
+        ] {
+            let mut marker = SetupMarker::begin(
+                &store, SetupAction::ResetKey, RecoveryFacts::unknown(),
+            ).unwrap();
+            if phase != SetupPhase::Prepared {
+                marker.mutation_started().unwrap();
+            }
+            if phase == SetupPhase::ResultKnown {
+                marker.result_known(post).unwrap();
+            }
+            let attempt = Some(marker.attempt());
+            let before = marker_bytes(&store);
+            drop(marker);
+            assert_eq!(
+                record_key_acknowledgement(&store, &a, Some(&a), attempt),
+                AckOutcome::Recorded
+            );
+            assert_eq!(acknowledged_key(&store), Some(a.clone()));
+            assert_eq!(marker_bytes(&store), before, "phase: {phase:?}");
+        }
         let _ = std::fs::remove_dir_all(&store);
     }
 
