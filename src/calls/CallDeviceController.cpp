@@ -320,6 +320,14 @@ QString CallDeviceController::cameraSwitchFailure() const
     return m_cameraSwitch.failure();
 }
 
+void CallDeviceController::retryCameraSwitch()
+{
+    using Phase = lightning::calls::CameraSwitchState::Phase;
+    if (m_cameraSwitch.phase() != Phase::Failed)
+        return;
+    Q_EMIT cameraSwitchRetryRequested(m_cameraSwitch.requestedId());
+}
+
 QString CallDeviceController::cameraSwitchFailureText() const
 {
     using Phase = lightning::calls::CameraSwitchState::Phase;
@@ -406,8 +414,9 @@ void CallDeviceController::noteCameraSwitchedOff(quint64 callGeneration)
 {
     if (callGeneration < m_cameraSwitch.callGeneration())
         return;
-    if (m_cameraSwitch.phase()
-        != lightning::calls::CameraSwitchState::Phase::Switching)
+    using Phase = lightning::calls::CameraSwitchState::Phase;
+    if (m_cameraSwitch.phase() != Phase::Switching
+        && m_cameraSwitch.phase() != Phase::Active)
         return;
     const auto before = m_cameraSwitch;
     m_cameraSwitch.reset(callGeneration);

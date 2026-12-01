@@ -308,6 +308,8 @@ public:
     Q_INVOKABLE void toggleDeafened();
     Q_INVOKABLE void setCameraOn(bool on);
     Q_INVOKABLE void toggleCamera();
+    /// A failed switch is attempted again with the same requested camera.
+    bool retryCameraSwitch(const QString &requestedId);
     Q_INVOKABLE void requestScreenShare();
     Q_PROPERTY(QVariantList screenShareSources READ screenShareSources
                    NOTIFY screenShareSourcesChanged)

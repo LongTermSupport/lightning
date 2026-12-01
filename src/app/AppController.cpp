@@ -4453,6 +4453,23 @@ void AppController::enableCallMediaEngine()
                     m_callDevices->noteCameraSwitchFailed(
                         serial, cameraSwitch->generation, category);
                 });
+        connect(m_callDevices.get(),
+                &CallDeviceController::cameraSwitchRetryRequested, engine,
+                [this, engine, cameraSwitch](const QString &requestedId) {
+                    if (!m_calls->sessionLive()
+                        || m_calls->activeCallId().isEmpty())
+                        return;
+                    const quint64 serial = m_callDevices->noteCameraSwitchStarted(
+                        ++cameraSwitch->generation, requestedId);
+                    if (serial == 0)
+                        return;
+                    cameraSwitch->lane = CameraSwitchLane::Legacy;
+                    cameraSwitch->serial = serial;
+                    if (!m_calls->retryCameraSelection(serial))
+                        m_callDevices->noteCameraSwitchFailed(
+                            serial, cameraSwitch->generation,
+                            QStringLiteral("start_failed"));
+                });
         connect(m_calls.get(), &CallController::videoStateChanged, this,
                 [this, cameraSwitch, cameraPortal, portalRequest] {
                     if (!m_calls->sessionLive() || m_calls->cameraOn())
@@ -4539,6 +4556,14 @@ void AppController::enableCallMediaEngine()
         connect(m_callDevices.get(),
                 &CallDeviceController::activeDevicesChanged, sfu,
                 applySfuDevices);
+        connect(m_callDevices.get(),
+                &CallDeviceController::cameraSwitchRetryRequested, sfu,
+                [applySfuDevices, sfu](const QString &requestedId) {
+                    if (!sfu->active())
+                        return;
+                    applySfuDevices();
+                    sfu->retryCameraSwitch(requestedId);
+                });
         connect(sfu, &SfuMediaEngine::microphoneBound, m_callDevices.get(),
                 &CallDeviceController::noteMicrophoneBinding);
         connect(m_callDevices.get(),

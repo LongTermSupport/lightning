@@ -1457,6 +1457,19 @@ void GstCallMediaBackend::cameraSelectionChanged(const QString &callId,
     startCameraLocked();
 }
 
+bool GstCallMediaBackend::retryCameraSelection(const QString &callId,
+                                               quint64 serial)
+{
+    if (!m_sessionActive || m_session.callId != callId || serial == 0
+        || !m_session.camInput || !m_session.pipeline)
+        return false;
+    m_session.cameraWanted = true;
+    m_session.cameraSwitchSerial = serial;
+    stopCameraLocked();
+    startCameraLocked();
+    return true;
+}
+
 void GstCallMediaBackend::closePortalFdLocked()
 {
 #ifdef Q_OS_LINUX

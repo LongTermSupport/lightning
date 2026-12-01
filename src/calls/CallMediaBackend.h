@@ -55,6 +55,11 @@ public:
     virtual void cameraSelectionChanged(const QString &callId, quint64 serial)
     { Q_UNUSED(callId); Q_UNUSED(serial); }
 
+    // The same choice is attempted again after a failed switch or a camera-off.
+    // Returns whether a capture was started for this serial.
+    virtual bool retryCameraSelection(const QString &callId, quint64 serial)
+    { Q_UNUSED(callId); Q_UNUSED(serial); return false; }
+
     virtual void applyNegotiation(const QString &callId, const QString &type,
                                   const QString &sdp)
     { Q_UNUSED(callId); Q_UNUSED(type); Q_UNUSED(sdp); }

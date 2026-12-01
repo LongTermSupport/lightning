@@ -5062,6 +5062,18 @@ void SfuCallController::setCameraOn(bool on)
     Q_EMIT mediaStateChanged();
 }
 
+bool SfuCallController::retryCameraSwitch(const QString &requestedId)
+{
+    if (m_cameraSwitchPending || !active() || !cameraEngineReady() || !m_client)
+        return false;
+    if (!m_cameraOn) {
+        m_cameraOn = true;
+        applyVideoState();
+    }
+    beginCameraSwitch(requestedId);
+    return m_cameraSwitchPending;
+}
+
 void SfuCallController::toggleCamera() { setCameraOn(!m_cameraOn); }
 
 bool SfuCallController::startScreenShare(int pipewireNodeId, int pipewireFd,

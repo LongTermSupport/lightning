@@ -125,6 +125,7 @@ public:
     void prepareCall(const QString &callId, bool video, bool cameraOn) override;
     void setCameraEnabled(const QString &callId, bool on) override;
     void cameraSelectionChanged(const QString &callId, quint64 serial) override;
+    bool retryCameraSelection(const QString &callId, quint64 serial) override;
     bool canReplaceCamera(const QString &callId) const;
     void applyNegotiation(const QString &callId, const QString &type,
                           const QString &sdp) override;
