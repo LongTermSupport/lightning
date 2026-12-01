@@ -341,6 +341,7 @@ private:
     quint64 m_editOp = 0;
     int m_profileOps = 0;
     QString m_profileError;
+    QSet<quint64> m_profileErrorOps;
     quint64 m_leaveOp = 0;
     QSet<quint64> m_adhocLeaveOps;
     QVariantList m_members;
@@ -393,6 +394,7 @@ private:
     QString m_inviteBackUserId;
     quint64 m_inviteBackOp = 0;
     quint64 m_generation = 0;
+    quint64 m_clientGeneration = 0;
     matrix::pending::PendingTracker m_pending;
     QTimer m_pendingSweep;
     QString m_editError;

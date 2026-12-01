@@ -2,8 +2,11 @@
 #include "app/RoomInfoController.h"
 #include "matrix/MatrixClient.h"
 
+#include <QEvent>
 #include <QSignalSpy>
 #include <QtTest/QtTest>
+
+#include <thread>
 
 namespace {
 
@@ -926,6 +929,193 @@ false);
         QVERIFY(controller.roomProfileError().isEmpty());
         QCOMPARE(controller.pendingRoomOpsForTest(), 0);
         QVERIFY(client.memberCalls > memberCalls);
+    }
+
+    void queuedOldClientProfileAndLogoutDoNotRetireANewProfile()
+    {
+        FakeClient oldClient;
+        FakeClient newClient;
+        RoomInfoController controller;
+        const QString room = QStringLiteral("!room:example.org");
+        controller.setClient(&oldClient);
+        controller.setRoomId(room);
+        Q_EMIT oldClient.roomMembersReceived(oldClient.lastOpId, room,
+                                             snapshotWith(true, true, 100));
+        controller.setMyRoomDisplayName(QStringLiteral("old name"));
+        const quint64 oldOp = oldClient.lastProfileOp;
+        std::thread([&] {
+            Q_EMIT oldClient.roomProfileResult(oldOp, room,
+                                               QStringLiteral("displayname"), true, {});
+            Q_EMIT oldClient.loggedOut();
+        }).join();
+
+        controller.setClient(&newClient);
+        controller.setRoomId(room);
+        controller.setMyRoomDisplayName(QStringLiteral("new name"));
+        QCOMPARE(newClient.lastProfileOp, oldOp);
+        QCoreApplication::sendPostedEvents(&controller, QEvent::MetaCall);
+
+        QCOMPARE(controller.roomId(), room);
+        QVERIFY(controller.roomProfilePending());
+        QCOMPARE(controller.pendingRoomOpsForTest(), 1);
+        QVERIFY(controller.roomProfileError().isEmpty());
+        Q_EMIT newClient.roomProfileResult(oldOp, room,
+                                           QStringLiteral("displayname"), true, {});
+        QVERIFY(!controller.roomProfilePending());
+        QCOMPARE(controller.pendingRoomOpsForTest(), 0);
+        QCOMPARE(newClient.profileNameCalls, 1);
+    }
+
+    void queuedOldClientModerationDoesNotCompleteANewAction()
+    {
+        FakeClient oldClient;
+        FakeClient newClient;
+        RoomInfoController controller;
+        const QString room = QStringLiteral("!room:example.org");
+        const QString user = QStringLiteral("@bob:example.org");
+        controller.setClient(&oldClient);
+        controller.setRoomId(room);
+        Q_EMIT oldClient.roomMembersReceived(oldClient.lastOpId, room,
+                                             snapshotWith(true, true, 100));
+        controller.kickMember(user, {});
+        const quint64 oldOp = oldClient.lastOpId;
+        std::thread([&] {
+            Q_EMIT oldClient.moderationFinished(oldOp, room, user,
+                                                QStringLiteral("kick"), true, {});
+        }).join();
+
+        controller.setClient(&newClient);
+        controller.setRoomId(room);
+        Q_EMIT newClient.roomMembersReceived(newClient.lastOpId, room,
+                                             snapshotWith(true, true, 100));
+        controller.kickMember(user, {});
+        QCOMPARE(newClient.lastOpId, oldOp);
+        QSignalSpy done(&controller, &RoomInfoController::moderationActionFinished);
+        QCoreApplication::sendPostedEvents(&controller, QEvent::MetaCall);
+
+        QVERIFY(controller.moderationPending());
+        QCOMPARE(controller.pendingRoomOpsForTest(), 1);
+        QCOMPARE(done.count(), 0);
+        Q_EMIT newClient.moderationFinished(oldOp, room, user,
+                                            QStringLiteral("kick"), true, {});
+        QVERIFY(!controller.moderationPending());
+        QCOMPARE(controller.pendingRoomOpsForTest(), 0);
+        QCOMPARE(done.count(), 1);
+        QCOMPARE(newClient.kickCalls, 1);
+    }
+
+    void aLateProfileSuccessKeepsAnotherUnknownOutcome()
+    {
+        FakeClient client;
+        RoomInfoController controller;
+        controller.setClient(&client);
+        qint64 now = 0;
+        controller.setPendingClockForTest([&now] { return now; });
+        const QString room = QStringLiteral("!room:example.org");
+        controller.setRoomId(room);
+        controller.setMyRoomDisplayName(QStringLiteral("new name"));
+        const quint64 nameOp = client.lastProfileOp;
+        controller.clearMyRoomAvatar();
+        const quint64 avatarOp = client.lastProfileOp;
+
+        now = 30000;
+        controller.expirePendingForTest();
+        const QString unknown = controller.roomProfileError();
+        QVERIFY(!unknown.isEmpty());
+        Q_EMIT client.roomProfileResult(nameOp, room,
+                                        QStringLiteral("displayname"), true, {});
+        QCOMPARE(controller.roomProfileError(), unknown);
+        QCOMPARE(controller.pendingRoomOpsForTest(), 1);
+        Q_EMIT client.roomProfileResult(avatarOp, room,
+                                        QStringLiteral("avatar_url"), true, {});
+        QVERIFY(controller.roomProfileError().isEmpty());
+        QCOMPARE(controller.pendingRoomOpsForTest(), 0);
+        QCOMPARE(client.profileNameCalls, 1);
+        QCOMPARE(client.profileAvatarCalls, 1);
+    }
+
+    void aLateProfileSuccessKeepsANewerFailure()
+    {
+        FakeClient client;
+        RoomInfoController controller;
+        controller.setClient(&client);
+        qint64 now = 0;
+        controller.setPendingClockForTest([&now] { return now; });
+        const QString room = QStringLiteral("!room:example.org");
+        controller.setRoomId(room);
+        controller.setMyRoomDisplayName(QStringLiteral("new name"));
+        const quint64 nameOp = client.lastProfileOp;
+        now = 30000;
+        controller.expirePendingForTest();
+        controller.clearMyRoomAvatar();
+        Q_EMIT client.roomProfileResult(client.lastProfileOp, room,
+                                        QStringLiteral("avatar_url"), false,
+                                        QStringLiteral("avatar refused"));
+
+        Q_EMIT client.roomProfileResult(nameOp, room,
+                                        QStringLiteral("displayname"), true, {});
+        QCOMPARE(controller.roomProfileError(), QStringLiteral("avatar refused"));
+        QCOMPARE(controller.pendingRoomOpsForTest(), 0);
+        QCOMPARE(client.profileNameCalls, 1);
+        QCOMPARE(client.profileAvatarCalls, 1);
+    }
+
+    void retiringATimedOutProfileNotifiesItsErrorWasCleared_data()
+    {
+        QTest::addColumn<QString>("retirement");
+        QTest::newRow("room") << QStringLiteral("room");
+        QTest::newRow("logout") << QStringLiteral("logout");
+        QTest::newRow("client") << QStringLiteral("client");
+    }
+
+    void retiringATimedOutProfileNotifiesItsErrorWasCleared()
+    {
+        QFETCH(QString, retirement);
+        FakeClient client;
+        RoomInfoController controller;
+        controller.setClient(&client);
+        qint64 now = 0;
+        controller.setPendingClockForTest([&now] { return now; });
+        controller.setRoomId(QStringLiteral("!room:example.org"));
+        controller.setMyRoomDisplayName(QStringLiteral("new name"));
+        now = 30000;
+        controller.expirePendingForTest();
+        QVERIFY(!controller.roomProfilePending());
+        QVERIFY(!controller.roomProfileError().isEmpty());
+        QSignalSpy changed(&controller, &RoomInfoController::roomProfileChanged);
+
+        if (retirement == QLatin1String("room"))
+            controller.setRoomId(QStringLiteral("!other:example.org"));
+        else if (retirement == QLatin1String("logout"))
+            client.logout();
+        else
+            controller.setClient(nullptr);
+
+        QVERIFY(controller.roomProfileError().isEmpty());
+        QCOMPARE(controller.pendingRoomOpsForTest(), 0);
+        QVERIFY(!changed.isEmpty());
+    }
+
+    void detachingTheClientNotifiesModerationRetirement()
+    {
+        FakeClient client;
+        RoomInfoController controller;
+        controller.setClient(&client);
+        const QString room = QStringLiteral("!room:example.org");
+        controller.setRoomId(room);
+        Q_EMIT client.roomMembersReceived(client.lastOpId, room,
+                                          snapshotWith(true, true, 100));
+        controller.kickMember(QStringLiteral("@bob:example.org"), {});
+        QVERIFY(controller.moderationPending());
+        QSignalSpy changed(&controller,
+                            &RoomInfoController::moderationStateChanged);
+
+        controller.setClient(nullptr);
+
+        QVERIFY(!controller.moderationPending());
+        QCOMPARE(controller.pendingRoomOpsForTest(), 0);
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(client.kickCalls, 1);
     }
 
     void aRoomSwitchRetiresAProfileOpAndDropsItsLateResult()
