@@ -54,12 +54,10 @@ Rectangle {
     }
 
     function announceFinalSegments() {
-        if (!root.segments)
-            return
-        var count = root.segments.rowCount()
+        var count = rowRepeater.count
         for (var i = count - 1; i >= 0; --i) {
-            var row = root.segments.get(i)
-            if (row.final !== true)
+            var row = rowRepeater.itemAt(i)
+            if (!row || row.final !== true)
                 continue
             if (row.sequence <= root._lastFinalSequence)
                 return
@@ -187,6 +185,7 @@ Rectangle {
                     delegate: Item {
                         required property string text
                         required property bool final
+                        required property var sequence
                         required property int index
                         objectName: "callCaptionSegmentRow"
                         width: rowColumn.width
