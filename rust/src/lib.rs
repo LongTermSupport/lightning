@@ -132,6 +132,7 @@ mod policy;
 mod presence;
 mod qrlogin;
 mod profile;
+mod playback;
 mod productevents;
 mod push_verdict;
 mod rooms;
