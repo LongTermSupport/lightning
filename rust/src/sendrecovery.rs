@@ -461,6 +461,104 @@ mod tests {
         false
     }
 
+    #[derive(Clone, Copy, PartialEq)]
+    enum Release {
+        Retry,
+        Cancel,
+    }
+
+    async fn released_by_action(action: Release) -> Vec<String> {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let room = server.sync_joined_room(&client, room_id!("!release:localhost")).await;
+        server.mock_room_state_encryption().plain().mount().await;
+
+        server
+            .mock_room_send()
+            .body_matches_partial_json(serde_json::json!({ "body": "a" }))
+            .error_too_large()
+            .expect(1)
+            .mount()
+            .await;
+        server
+            .mock_room_send()
+            .body_matches_partial_json(serde_json::json!({ "body": "a" }))
+            .ok(event_id!("$a"))
+            .expect(1)
+            .mount()
+            .await;
+        server
+            .mock_room_send()
+            .body_matches_partial_json(serde_json::json!({ "body": "b" }))
+            .ok(event_id!("$b"))
+            .expect(1)
+            .mount()
+            .await;
+
+        let queue = room.send_queue();
+        let (_, mut updates) = queue.subscribe().await.unwrap();
+        let first = queue
+            .send(RoomMessageEventContent::text_plain("a").into())
+            .await
+            .unwrap();
+        let _second = queue
+            .send(RoomMessageEventContent::text_plain("b").into())
+            .await
+            .unwrap();
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            match tokio::time::timeout_at(deadline, updates.recv()).await {
+                Ok(Ok(RoomSendQueueUpdate::SendError {
+                    transaction_id,
+                    is_recoverable: false,
+                    ..
+                })) if &*transaction_id == first.transaction_id() => break,
+                Ok(Ok(RoomSendQueueUpdate::SentEvent { .. })) => {
+                    panic!("a send behind the wedged head was delivered without user action")
+                }
+                Ok(Ok(_)) => {}
+                Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {}
+                _ => panic!("the first item never wedged"),
+            }
+        }
+
+        match action {
+            Release::Retry => first.unwedge().await.unwrap(),
+            Release::Cancel => assert!(first.abort().await.unwrap(), "the wedged send could not be cancelled"),
+        }
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let mut delivered = Vec::new();
+        while delivered.len() < 2 {
+            match tokio::time::timeout_at(deadline, updates.recv()).await {
+                Ok(Ok(RoomSendQueueUpdate::SentEvent { event_id, .. })) => {
+                    delivered.push(event_id.to_string());
+                    if action == Release::Cancel || delivered.len() == 2 {
+                        break;
+                    }
+                }
+                Ok(Ok(_)) => {}
+                Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {}
+                _ => break,
+            }
+        }
+        delivered
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn retry_releases_the_valid_send_held_behind_a_wedged_one() {
+        assert_eq!(
+            released_by_action(Release::Retry).await,
+            vec!["$a".to_owned(), "$b".to_owned()]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn cancel_releases_the_valid_send_held_behind_a_wedged_one() {
+        assert_eq!(released_by_action(Release::Cancel).await, vec!["$b".to_owned()]);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_timeline_opened_mid_send_keeps_the_message_and_reconciles_it() {
         use matrix_sdk_ui::timeline::RoomExt;
