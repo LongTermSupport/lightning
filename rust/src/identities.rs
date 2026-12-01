@@ -411,6 +411,7 @@ mod tests {
         let server = MatrixMockServer::new().await;
         server.mock_crypto_endpoints_preset().await;
         server.mock_versions().ok().mount().await;
+        server.mock_room_state_encryption().plain().mount().await;
         let alice = crypto_client(&server, "@alice:example.org", "ALICE").await;
         let bob = crypto_client(&server, "@bob:example.org", "BOB").await;
         alice
