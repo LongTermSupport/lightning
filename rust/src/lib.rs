@@ -6193,6 +6193,20 @@ pub unsafe extern "C" fn mx_rust_timeline_poll_end(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn mx_rust_poll_reconcile(ptr: *mut c_void) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let Some(client) = bridge.client.lock().ok().and_then(|g| g.clone()) else {
+            return Err("Rust SDK session is not logged in.".to_owned());
+        };
+        bridge.timelines.spawn_poll_settle_reconcile(
+            &bridge.runtime, client, Arc::clone(&bridge.events),
+        );
+        Ok(String::new())
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn mx_rust_poll_end_in_background(
     ptr: *mut c_void,
     room_id: *const c_char,

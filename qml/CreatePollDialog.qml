@@ -188,7 +188,7 @@ Dialog {
         const pollThread = (root.target && root.target.rootEventId !== undefined)
             ? (root.target.rootEventId || "") : ""
         pendingCloseToken = (pollCloseAt > 0 && pollRoom.length > 0)
-            ? app.pollClose.beginPending(pollRoom, pollThread, pollQuestion, pollCloseAt)
+            ? app.pollClose.beginPending(pollRoom, pollThread, pollCloseAt)
             : ""
         if (dateMode) {
             var options = dateOptions()

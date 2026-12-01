@@ -3734,6 +3734,15 @@ void RustSdkMatrixClient::endPoll(const QString &roomId,
     }
 }
 
+void RustSdkMatrixClient::reconcilePollSettles()
+{
+    if (!m_rustHandle)
+        return;
+    const QString result = takeRustString(mx_rust_poll_reconcile(m_rustHandle));
+    if (!result.isEmpty())
+        qCWarning(lcRust) << "poll settle reconcile rejected";
+}
+
 quint64 RustSdkMatrixClient::endPollInBackground(const QString &roomId,
                                                  const QString &threadRootId,
                                                  const QString &pollStartEventId,
@@ -13348,6 +13357,13 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
             opId(), event.value(QStringLiteral("room_id")).toString(),
             event.value(QStringLiteral("ok")).toBool(),
             event.value(QStringLiteral("category")).toString());
+        return true;
+    }
+    if (type == QLatin1String("poll_create_settled")) {
+        Q_EMIT pollCreateSettled(
+            event.value(QStringLiteral("transaction_id")).toString(),
+            event.value(QStringLiteral("room_id")).toString(),
+            event.value(QStringLiteral("event_id")).toString());
         return true;
     }
     if (type == QLatin1String("poll_end_background_result")) {

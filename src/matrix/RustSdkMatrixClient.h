@@ -251,6 +251,7 @@ public:
     void endPoll(const QString &roomId,
                  const QString &threadRootId,
                  const QString &pollStartEventId) override;
+    void reconcilePollSettles() override;
     quint64 endPollInBackground(const QString &roomId,
                                 const QString &threadRootId,
                                 const QString &pollStartEventId,

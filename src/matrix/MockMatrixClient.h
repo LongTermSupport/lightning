@@ -64,6 +64,10 @@ public:
     QVariantMap pollVoters(const QString &roomId, const QString &threadRootId,
                            const QString &pollStartEventId) override;
     // Stands in for the room/thread state when the timeline is not open.
+    void emitPollCreateSettledForTest(const QString &transactionId,
+                                      const QString &roomId,
+                                      const QString &eventId)
+    { Q_EMIT pollCreateSettled(transactionId, roomId, eventId); }
     void setPollCloseStateForTest(const QString &roomId,
                                   const QString &threadRootId,
                                   const QString &pollStartEventId,

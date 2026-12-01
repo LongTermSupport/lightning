@@ -63,6 +63,11 @@ void PollCloseController::setClient(MatrixClient *client)
             sweep();
             checkDue();
         });
+        connect(m_client, &MatrixClient::pollCreateSettled, this,
+                [this](const QString &transactionId, const QString &roomId,
+                       const QString &eventId) {
+                    resolveSettled(transactionId, roomId, eventId);
+                });
         connect(m_client, &MatrixClient::pollEndBackgroundFinished, this,
                 [this](quint64 opId, const QString &roomId,
                        const QString &eventId, bool ok) {
@@ -138,6 +143,8 @@ void PollCloseController::reload()
         }
     }
     reloadPending();
+    if (m_client)
+        m_client->reconcilePollSettles();
     ++m_revision;
     Q_EMIT changed();
     arm();
@@ -170,7 +177,6 @@ void PollCloseController::persistPending()
             continue;
         rows.append(QJsonObject{{QStringLiteral("room"), p.roomId},
                                 {QStringLiteral("thread"), p.threadRootId},
-                                {QStringLiteral("question"), p.question},
                                 {QStringLiteral("closeAtMs"), static_cast<double>(p.closeAtMs)},
                                 {QStringLiteral("user"), p.userId},
                                 {QStringLiteral("transaction"), p.transactionId},
@@ -194,7 +200,6 @@ void PollCloseController::reloadPending()
         const QJsonObject o = v.toObject();
         Pending p{o.value(QStringLiteral("room")).toString(),
                   o.value(QStringLiteral("thread")).toString(),
-                  o.value(QStringLiteral("question")).toString(),
                   static_cast<qint64>(o.value(QStringLiteral("closeAtMs")).toDouble()),
                   o.value(QStringLiteral("user")).toString(),
                   o.value(QStringLiteral("transaction")).toString(),
@@ -202,7 +207,7 @@ void PollCloseController::reloadPending()
         if (!p.roomId.startsWith(QLatin1Char('!'))
             || (!p.threadRootId.isEmpty()
                 && !p.threadRootId.startsWith(QLatin1Char('$')))
-            || p.question.trimmed().isEmpty() || p.closeAtMs <= 0
+            || p.closeAtMs <= 0
             || p.transactionId.isEmpty() || p.token.isEmpty()
             || (!p.userId.isEmpty() && p.userId != m_userId))
             continue;
@@ -241,16 +246,16 @@ void PollCloseController::schedule(const QString &roomId, const QString &threadR
 
 QString PollCloseController::beginPending(const QString &roomId,
                                            const QString &threadRootId,
-                                           const QString &question, qint64 closeAtMs)
+                                           qint64 closeAtMs)
 {
-    if (!roomId.startsWith(QLatin1Char('!')) || question.trimmed().isEmpty()
+    if (!roomId.startsWith(QLatin1Char('!'))
         || (!threadRootId.isEmpty() && !threadRootId.startsWith(QLatin1Char('$')))
         || closeAtMs <= 0)
         return {};
     const QString owner = m_client && !m_client->currentUserId().isEmpty()
         ? m_client->currentUserId() : m_userId;
     const QString token = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    m_pending.append({roomId, threadRootId, question, closeAtMs, owner,
+    m_pending.append({roomId, threadRootId, closeAtMs, owner,
                       QString(), token});
     if (m_pending.size() > 20)
         m_pending.removeFirst();
@@ -467,6 +472,24 @@ void PollCloseController::claimPending(int index, const QString &roomId,
     persistPending();
     schedule(roomId, pending.threadRootId, eventId, pending.closeAtMs,
              pending.token);
+}
+
+void PollCloseController::resolveSettled(const QString &transactionId,
+                                          const QString &roomId,
+                                          const QString &eventId)
+{
+    if (transactionId.isEmpty() || !eventId.startsWith(QLatin1Char('$')))
+        return;
+    for (int i = 0; i < m_pending.size(); ++i) {
+        const Pending &pending = m_pending.at(i);
+        if (pending.transactionId != transactionId)
+            continue;
+        if (!roomId.isEmpty() && pending.roomId != roomId)
+            continue;
+        const QString targetRoom = pending.roomId;
+        claimPending(i, targetRoom, eventId);
+        return;
+    }
 }
 
 void PollCloseController::observe(const QString &roomId, const TimelineEvent &event)

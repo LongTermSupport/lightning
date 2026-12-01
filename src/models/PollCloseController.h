@@ -31,7 +31,7 @@ public:
                               const QString &token = QString());
     Q_INVOKABLE QString beginPending(const QString &roomId,
                                      const QString &threadRootId,
-                                     const QString &question, qint64 closeAtMs);
+                                     qint64 closeAtMs);
     // Ties the pending intent to the SDK transaction (or the confirmed event
     // identity) the create operation reported.
     Q_INVOKABLE void bindPending(const QString &token,
@@ -74,7 +74,6 @@ private:
     struct Pending {
         QString roomId;
         QString threadRootId;
-        QString question;
         qint64 closeAtMs = 0;
         QString userId;
         QString transactionId;
@@ -92,6 +91,8 @@ private:
     bool pendingMatches(const Pending &pending, const QString &roomId,
                         const TimelineEvent &event) const;
     void claimPending(int index, const QString &roomId, const QString &eventId);
+    void resolveSettled(const QString &transactionId, const QString &roomId,
+                        const QString &eventId);
     struct Dispatch { QString key; quint64 generation = 0; };
     QHash<quint64, Dispatch> m_dispatchOps;
     QTimer *m_timer = nullptr;
