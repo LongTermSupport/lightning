@@ -977,6 +977,8 @@ set(APP_SOURCES
     src/media/ImageCropper.cpp
     src/media/MediaPlaybackController.h
     src/media/MediaPlaybackController.cpp
+    src/media/SharedPlaybackController.h
+    src/media/SharedPlaybackController.cpp
     src/media/VideoPosterExtractor.h
     src/media/VideoPosterExtractor.cpp
     src/media/VoiceRecorder.h
@@ -6387,6 +6389,17 @@ if(BUILD_TESTING)
         PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME media-playback-controller
              COMMAND media-playback-controller-test)
+
+    # Explicit Join and Follow consent: no remote control starts playback
+    # without an arm, a current nonce-bound response and a live lease.
+    qt_add_executable(shared-playback-test
+        tests/SharedPlaybackControllerTest.cpp
+        src/media/SharedPlaybackController.h
+        src/media/SharedPlaybackController.cpp
+    )
+    target_include_directories(shared-playback-test PRIVATE src)
+    target_link_libraries(shared-playback-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME shared-playback COMMAND shared-playback-test)
 
     # The app-owned voice/audio player: a clip survives a room switch with its
     # position, a second clip stops the first, sign-out and account switch

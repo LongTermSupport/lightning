@@ -901,6 +901,70 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                   .toString()
             : QString();
     });
+    m_sharedPlayback = std::make_unique<SharedPlaybackController>(this);
+    connect(m_sharedPlayback.get(),
+            &SharedPlaybackController::subscriptionRequested, this,
+            [this](const QString &roomId, const QString &sessionId) {
+                if (!m_client || !m_client->supportsProductEvents())
+                    return;
+                const quint64 generation =
+                    m_client->subscribeProductEvents(roomId, QString(),
+                                                     sessionId);
+                m_sharedPlayback->setViewGeneration(generation);
+            });
+    connect(m_sharedPlayback.get(),
+            &SharedPlaybackController::subscriptionReleased, this,
+            [this](quint64 generation) {
+                if (m_client && generation != 0)
+                    m_client->unsubscribeProductEvents(generation);
+            });
+    connect(m_sharedPlayback.get(), &SharedPlaybackController::sampleRequested,
+            this,
+            [this](const QString &roomId, const QString &sessionId,
+                   const QString &sourceRevision, quint64 clock,
+                   const QString &controlId, const QString &nonce,
+                   const QString &transactionId) {
+                if (!m_client || !m_client->supportsProductEvents())
+                    return;
+                m_client->sendPlaybackControl(
+                    roomId, sessionId,
+                    MatrixClient::PlaybackControlKind::RequestSample, clock,
+                    controlId, sourceRevision, 0, false, 1000, 0, nonce,
+                    transactionId, m_sharedPlayback->viewGeneration());
+            });
+    connect(m_client.get(), &MatrixClient::productEventReceived, this,
+            [this](int kind, const QString &roomId, const QString &,
+                   const QString &sessionId, const QString &eventId,
+                   const QString &senderId, const QVariantMap &content,
+                   quint64 viewGeneration) {
+                if (kind != int(MatrixClient::ProductEventKind::Playback))
+                    return;
+                m_sharedPlayback->handlePlaybackEvent(
+                    roomId, sessionId, eventId, senderId, content, false,
+                    false, viewGeneration);
+            });
+    connect(m_client.get(), &MatrixClient::loginSucceeded, this,
+            [this](const QString &userId) {
+                m_sharedPlayback->setAccount(userId, 1);
+            });
+    connect(m_client.get(), &MatrixClient::loggedOut, this, [this] {
+        m_sharedPlayback->setAccount(QString(), 0);
+    });
+    connect(m_client.get(), &MatrixClient::roomMembershipLost, this,
+            [this](const QString &roomId, const QString &, const QString &) {
+                if (m_sharedPlayback->roomId() == roomId)
+                    m_sharedPlayback->handleMembershipLost();
+            });
+    connect(m_client.get(), &MatrixClient::connectionStateChanged, this,
+            [this](MatrixClient::ConnectionState state) {
+                if (state == MatrixClient::Disconnected
+                    || state == MatrixClient::Offline
+                    || state == MatrixClient::Error) {
+                    m_sharedPlayback->handleDisconnected();
+                } else if (state == MatrixClient::Syncing) {
+                    m_sharedPlayback->handleReconnected();
+                }
+            });
     m_mpris = std::make_unique<MprisServer>(m_voicePlayback.get());
     connect(m_mpris.get(), &MprisServer::raiseRequested, this,
             &AppController::trayShowRequested);
