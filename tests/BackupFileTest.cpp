@@ -666,6 +666,7 @@ private Q_SLOTS:
         QVERIFY(dir.isValid());
         const QString target = dir.filePath(QStringLiteral("bundle.zip"));
         WriteRequest request = requestFor(target);
+        request.overwrite = true;
         QVERIFY(writeKeyFile(target, QByteArrayLiteral("late arrival")));
 
         const WriteResult result = writeBundle(request);
