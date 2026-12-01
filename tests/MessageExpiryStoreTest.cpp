@@ -15,6 +15,9 @@
 #ifdef Q_OS_UNIX
 #include <sys/stat.h>
 #endif
+#ifdef Q_OS_WIN
+#include <QProcess>
+#endif
 
 namespace {
 const QString kAccount = QStringLiteral("@me:example.org");
@@ -800,6 +803,128 @@ private Q_SLOTS:
         QCOMPARE(readFile(outsideFile), QByteArrayLiteral("outside-keep"));
     }
 
+    void aDirectoryChangeAfterValidationIsRefused()
+    {
+#ifdef Q_OS_UNIX
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        const QString moved = dir.filePath(QStringLiteral("moved"));
+        const QString outsideDir = dir.filePath(QStringLiteral("outside"));
+        QVERIFY(QDir().mkpath(outsideDir));
+        const QString outsideFile =
+            outsideDir + QStringLiteral("/message-expiry.json");
+        QVERIFY(writeFile(outsideFile, QByteArrayLiteral("outside-keep")));
+        const QString path = matrix::app_data::messageExpiryFile(root);
+
+        MessageExpiryStore store;
+        store.setAccountUserId(kAccount);
+        store.setAccountRoot(root);
+        QVERIFY(store.open(path));
+        QCOMPARE(store.schedule(makeJob(1)), ScheduleResult::Ok);
+        const QByteArray oldBytes = readFile(path);
+        QVERIFY(!oldBytes.isEmpty());
+
+        bool hookRan = false;
+        store.setBeforeWriteForTest([&] {
+            hookRan = true;
+            QDir().rename(root, moved);
+            QFile::link(outsideDir, root);
+        });
+        QCOMPARE(store.schedule(makeJob(2)), ScheduleResult::PersistFailed);
+        QVERIFY(hookRan);
+        store.setBeforeWriteForTest({});
+
+        QCOMPARE(store.jobs().size(), 1);
+        QCOMPARE(store.jobs().first().jobId, QStringLiteral("job-1"));
+        QCOMPARE(readFile(moved + QStringLiteral("/message-expiry.json")),
+                 oldBytes);
+        QCOMPARE(readFile(outsideFile), QByteArrayLiteral("outside-keep"));
+#else
+        QSKIP("the directory-descriptor race hook is POSIX-only");
+#endif
+    }
+
+    void boundaryPrefixesPreserveNativeRoots()
+    {
+#ifdef Q_OS_WIN
+        const QStringList drive =
+            MessageExpiryStore::boundaryPrefixes(
+                QStringLiteral("C:\\Users\\me\\account"));
+        QVERIFY(!drive.isEmpty());
+        QCOMPARE(drive.first(), QStringLiteral("C:/"));
+        QCOMPARE(drive.last(), QStringLiteral("C:/Users/me/account"));
+
+        const QStringList unc =
+            MessageExpiryStore::boundaryPrefixes(
+                QStringLiteral("//server/share/team/account"));
+        QVERIFY(!unc.isEmpty());
+        QCOMPARE(unc.first(), QStringLiteral("//server/share"));
+        QCOMPARE(unc.last(), QStringLiteral("//server/share/team/account"));
+
+        QVERIFY(MessageExpiryStore::boundaryPrefixes(
+                    QStringLiteral("C:\\data\\..\\account"))
+                    .isEmpty());
+#else
+        QSKIP("this case asserts native Windows drive and UNC prefixes");
+#endif
+    }
+
+    void boundaryPrefixesNormalizeRedundantSeparators()
+    {
+#ifndef Q_OS_WIN
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        const QStringList plain = MessageExpiryStore::boundaryPrefixes(root);
+        const QStringList redundant =
+            MessageExpiryStore::boundaryPrefixes(root + QStringLiteral("//"));
+        QCOMPARE(plain, redundant);
+        QCOMPARE(plain.constLast(), QDir::cleanPath(root));
+        QVERIFY(MessageExpiryStore::boundaryPrefixes(
+                    root + QStringLiteral("/../outside"))
+                    .isEmpty());
+#endif
+    }
+
+    void aWindowsJunctionAncestorIsRefused()
+    {
+#ifdef Q_OS_WIN
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString realBase = dir.filePath(QStringLiteral("real"));
+        QVERIFY(QDir().mkpath(realBase + QStringLiteral("/mid/account")));
+        const QString linkedBase = dir.filePath(QStringLiteral("linked"));
+        QProcess mklink;
+        mklink.start(QStringLiteral("cmd"),
+                     { QStringLiteral("/c"), QStringLiteral("mklink"),
+                       QStringLiteral("/J"),
+                       QDir::toNativeSeparators(linkedBase),
+                       QDir::toNativeSeparators(realBase) });
+        QVERIFY(mklink.waitForFinished(15000));
+        QCOMPARE(mklink.exitCode(), 0);
+        QVERIFY(QFileInfo(linkedBase).isJunction());
+
+        const QString root = linkedBase + QStringLiteral("/mid/account");
+        const QString path = matrix::app_data::messageExpiryFile(root);
+        const QString target =
+            realBase + QStringLiteral("/mid/account/message-expiry.json");
+        QVERIFY(writeFile(target, QByteArrayLiteral("outside-keep")));
+
+        MessageExpiryStore store;
+        store.setAccountUserId(kAccount);
+        store.setAccountRoot(root);
+        QVERIFY(!store.open(path));
+        QCOMPARE(store.openStatus(), ExpiryOpenStatus::PathRejected);
+        QCOMPARE(store.schedule(makeJob(1)), ScheduleResult::PersistFailed);
+        QCOMPARE(MessageExpiryStore::removeStore(root, path),
+                 StoreRemoval::Refused);
+        QCOMPARE(readFile(target), QByteArrayLiteral("outside-keep"));
+#else
+        QSKIP("directory junctions are a Windows filesystem feature");
+#endif
+    }
+
     void anOpenStoreCannotBeRebound()
     {
         QTemporaryDir dir;
@@ -928,6 +1053,16 @@ private Q_SLOTS:
         QCOMPARE(matrix::app_data::messageExpiryFile(
                      native + QDir::separator()),
                  expected);
+    }
+
+    void setAccountRootRejectsTraversal()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.filePath(QStringLiteral("account"));
+        MessageExpiryStore store;
+        QVERIFY(!store.setAccountRoot(root + QStringLiteral("/../outside")));
+        QVERIFY(store.setAccountRoot(root));
     }
 
     void anUnboundStoreRefusesToOpen()

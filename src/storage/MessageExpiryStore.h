@@ -1,8 +1,11 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 #include <QVector>
 #include <QtGlobal>
+
+#include <functional>
 
 class QJsonObject;
 
@@ -56,6 +59,7 @@ public:
     static constexpr qint64 kMaxStoreBytes = 4 * 1024 * 1024;
 
     MessageExpiryStore() = default;
+    ~MessageExpiryStore();
 
     bool open(const QString &filePath);
     void close();
@@ -78,18 +82,30 @@ public:
     // becomes "other".
     static QString sanitizedCategory(const QString &category);
 
+    // Every native prefix of an absolute path, preserving a Windows drive or
+    // UNC share; empty for a relative path or one containing "..".
+    static QStringList boundaryPrefixes(const QString &path);
+
     ExpiryOpenStatus openStatus() const { return m_openStatus; }
     int droppedRecords() const { return m_droppedRecords; }
     QString filePath() const { return m_path; }
 
     void setWriteFailureForTest(bool fail) { m_writeFailureForTest = fail; }
     void setCommitFailureForTest(bool fail) { m_commitFailureForTest = fail; }
+    // Runs after the directory is validated and again checked before the
+    // atomic replacement, so a race can be exercised deterministically.
+    void setBeforeWriteForTest(std::function<void()> hook)
+    {
+        m_beforeWriteForTest = std::move(hook);
+    }
 
 private:
     bool pathAllowed(const QString &cleanPath) const;
     bool validateForSchedule(const ExpiryJob &job) const;
     bool decodeJob(const QJsonObject &object, ExpiryJob *job) const;
     bool write();
+    bool bindDirectory(bool create = false);
+    bool directoryMatchesPath();
 
     QVector<ExpiryJob> m_jobs;
     QString m_path;
@@ -101,4 +117,7 @@ private:
     bool m_commitFailureForTest = false;
     ExpiryOpenStatus m_openStatus = ExpiryOpenStatus::NotOpened;
     int m_droppedRecords = 0;
+    int m_dirFd = -1;
+    quint64 m_tempCounter = 0;
+    std::function<void()> m_beforeWriteForTest;
 };
