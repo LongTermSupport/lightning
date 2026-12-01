@@ -371,6 +371,7 @@ Rectangle {
                                               || app.thread.listOpen
     readonly property bool threadInMainView:
         app.thread.active && app.settings.threadPlacement === 1
+    property var threadReturnSnapshot: null
     readonly property bool callStageOwnsColumn:
         app.groupCall.active && app.groupCall.roomId === app.currentRoomId
         && !(app.groupCall.stageState
@@ -468,6 +469,34 @@ Rectangle {
             searchOpen = false
         }
     }
+    // A MAIN-view thread hides the room column; every close path (Esc, the
+    // panel's Back, history) must return the reader to the row they left,
+    // not to the thread root.
+    onThreadInMainViewChanged: {
+        if (threadInMainView) {
+            var snapshot = timeline.roomPositionSnapshot()
+            if (!snapshot)
+                snapshot = timeline.lastRoomSnapshot
+            if (!snapshot || snapshot.roomId !== app.currentRoomId)
+                return
+            root.threadReturnSnapshot = snapshot
+            timeline.lastRoomSnapshot = snapshot
+            if (snapshot.followingLatest)
+                app.pagination.saveFollowingLatest(snapshot.roomId)
+            else
+                app.pagination.saveScrollAnchor(snapshot.roomId,
+                                                snapshot.eventId,
+                                                snapshot.pixelOffset, false)
+        } else if (root.threadReturnSnapshot) {
+            var snapshot = root.threadReturnSnapshot
+            root.threadReturnSnapshot = null
+            Qt.callLater(function() {
+                if (snapshot.roomId === app.currentRoomId
+                        && !root.threadInMainView)
+                    timeline.restoreRoomPosition(snapshot)
+            })
+        }
+    }
     onInfoOpenChanged: {
         if (infoOpen) {
             closeThreadSurface()
@@ -492,8 +521,10 @@ Rectangle {
             eventId = app.thread.rootEventId
         if (!eventId)
             return
-        if (threadSurfaceOpen && !sideSurface.threadBeside)
+        if (threadSurfaceOpen && !sideSurface.threadBeside) {
+            root.threadReturnSnapshot = null
             closeThreadSurface()
+        }
         app.pagination.jumpToEvent(eventId)
     }
 
@@ -3600,25 +3631,62 @@ Rectangle {
                 property bool isDirectRoom: root.currentRoom.isDirect === true
                 property string roomJoinRule: root.currentRoom.joinRule || ""
                 property var expandedStateGroups: ({})
-                function saveRoomPosition() {
+                property var lastRoomSnapshot: null
+                function roomPositionSnapshot() {
                     if (app.currentRoomId === "" || app.eventContext.active)
-                        return
+                        return null
                     if (stickToBottom) {
-                        app.pagination.saveFollowingLatest(app.currentRoomId)
-                        return
+                        return { roomId: app.currentRoomId, eventId: "",
+                                 pixelOffset: 0, viewRow: 0,
+                                 followingLatest: true }
                     }
                     var row = viewRowAtPhysicalTop()
-                    if (row < 0) return
+                    if (row < 0) return null
                     var eventId = eventIdAtViewRow(row)
                     for (var probe = row; eventId === "" && probe >= 0; --probe)
                         eventId = eventIdAtViewRow(probe)
-                    if (eventId === "") return
+                    if (eventId === "") return null
                     var item = itemAtViewRow(viewRowForStableId(eventId))
+                    return { roomId: app.currentRoomId, eventId: eventId,
+                             pixelOffset: item
+                                 ? contentY - anchorPositionForItem(item) : 0,
+                             viewRow: row, followingLatest: false }
+                }
+                function saveRoomPosition() {
+                    var snapshot = roomPositionSnapshot()
+                    if (!snapshot) return
+                    if (!root.threadInMainView)
+                        lastRoomSnapshot = snapshot
+                    if (snapshot.followingLatest) {
+                        app.pagination.saveFollowingLatest(app.currentRoomId)
+                        return
+                    }
                     app.pagination.saveScrollAnchor(
-                                app.currentRoomId, eventId,
-                                item ? contentY
-                                       - anchorPositionForItem(item) : 0,
-                                false)
+                                snapshot.roomId, snapshot.eventId,
+                                snapshot.pixelOffset, false)
+                }
+                // A row that left the model keeps its distance from the newest
+                // row, so the nearest surviving row is the fallback, never the
+                // live edge.
+                function restoreRoomPosition(snapshot) {
+                    if (!snapshot || snapshot.roomId !== app.currentRoomId)
+                        return
+                    if (snapshot.followingLatest) {
+                        settleAtLatest()
+                        return
+                    }
+                    var row = snapshot.eventId !== ""
+                            ? viewRowForStableId(snapshot.eventId) : -1
+                    if (row < 0)
+                        row = Math.max(0, Math.min(count - 1,
+                                                   snapshot.viewRow))
+                    var item = itemAtViewRow(row)
+                    if (!item) return
+                    setPositionY(anchorPositionForItem(item)
+                                 + snapshot.pixelOffset, "thread-return")
+                    stickToBottom = atBottomEdge()
+                    captureViewAnchor()
+                    saveRoomPosition()
                 }
                 function stateGroupExpansionKey(groupId) {
                     return (app.currentRoomId || "") + "\u001f" + groupId
