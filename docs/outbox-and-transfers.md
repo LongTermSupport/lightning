@@ -106,11 +106,11 @@ server deduplicates by transaction id, so resending the same id is safe.
 account's send queue. It is rebuilt when a session is installed and dropped on
 logout/shutdown. Rows are keyed by `(room_id, transaction_id)`; a terminal row
 is kept (bounded) so a duplicate terminal event stays one row and a cancel
-after the send can answer `too_late`. A room that cannot be inventoried keeps
-its previous rows and makes health `partial`; a failed state-store read keeps
-every row and makes health `unavailable`. Missing rows are never inferred to
-be sent: an active row that leaves the queue without a terminal update becomes
-`unknown`.
+after the send can answer `too_late`. If the SDK has requests for a room but no
+room object, the projection uses its stored requests with actions disabled
+and health `partial`. A failed state-store read keeps the previous rows and
+sets health to `unavailable`. An active row that leaves the queue without a
+terminal update becomes `unknown`.
 
 Only `LocalEchoContent::Event` rows are projected; redactions and reactions are
 not outbox messages. The SDK global broadcast carries no `MediaUpload`
@@ -134,6 +134,9 @@ session. The answer arrives on the existing event poll as one `outbox_update`
 object. Snapshot and both actions use the current account only; a
 missing/stale `(room, transaction)` is a category, never a new send. Actions
 capture the lifecycle at dispatch and are dropped if it changed.
+An in-flight cancellation can report `unknown` while publication is unresolved.
+Outbox cancellation uses the SDK's unsent-only guard and never schedules a
+redaction.
 
 ### `outbox_update` schema
 
