@@ -1544,9 +1544,7 @@ void TimelineModel::setShowRedactions(bool show)
     m_dividerChronologyDirty = true;
     refreshImageGrid();
     if (rowCount() > 0)
-        Q_EMIT dataChanged(index(0), index(rowCount() - 1),
-                           { DividerIntroducesVisibleContentRole,
-                             TimestampIncludesDateRole });
+        Q_EMIT dataChanged(index(0), index(rowCount() - 1));
     Q_EMIT firstUnreadShownChanged();
 }
 
