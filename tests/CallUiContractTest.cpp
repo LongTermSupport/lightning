@@ -6876,6 +6876,7 @@ Item {
         CameraSettingsStub settings;
         CameraDevicesStub devices;
         CameraUiApp app(&devices, &settings);
+        app.groupCallStub()->setCameraOn(true);
 
         QQmlEngine engine;
         engine.rootContext()->setContextProperty("app", &app);
