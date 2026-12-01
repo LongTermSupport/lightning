@@ -424,6 +424,8 @@ Dialog {
                 Layout.fillWidth: true
                 visible: root.state === "failed"
                          || root.state === "uncertain"
+                         || (root.state === "editing" && root.active
+                             && (root.draft.error || "").length > 0)
                 text: root.active ? root.draft.error : ""
                 color: AppTheme.stormDanger
                 font.pixelSize: AppTheme.textBody

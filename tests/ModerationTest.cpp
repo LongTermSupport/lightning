@@ -894,6 +894,85 @@ private Q_SLOTS:
                  QStringLiteral("uncertain"));
     }
 
+    void anOverBudgetReportIsBlockedAtSend()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        ModerationController ctl;
+        ctl.setClient(&client);
+        ctl.setEvidenceSource([](const QString &, const QString &eventId) {
+            QList<ReportEvidenceItem> items;
+            const auto make = [](const QString &id, bool reported) {
+                ReportEvidenceItem item;
+                item.eventId = id;
+                item.permalink = QStringLiteral("https://m/")
+                    + QString(900, QLatin1Char('x')) + QStringLiteral("/") + id;
+                item.text = QStringLiteral("quote");
+                item.includable = true;
+                item.reported = reported;
+                return item;
+            };
+            items.append(make(eventId, true));
+            for (int i = 0; i < 4; ++i)
+                items.append(make(QStringLiteral("$e%1:mock.local").arg(i),
+                                  false));
+            return items;
+        });
+        ctl.beginMessageReport(kRoom, kEvent);
+        ctl.setCategory(QStringLiteral("spam"));
+        ctl.setNote(QString(1000, QLatin1Char('n')));
+        ctl.setEvidence({ QStringLiteral("$e0:mock.local"),
+                          QStringLiteral("$e1:mock.local"),
+                          QStringLiteral("$e2:mock.local"),
+                          QStringLiteral("$e3:mock.local") });
+
+        ctl.submitReportDraft();
+        QCOMPARE(client.mockReportCallCount, 0);
+        QVariantMap draft = ctl.reportDraft();
+        QCOMPARE(draft.value(QStringLiteral("state")).toString(),
+                 QStringLiteral("editing"));
+        QVERIFY2(draft.value(QStringLiteral("error")).toString()
+                     .contains(QStringLiteral("too much evidence")),
+                 "the over-budget report did not explain the block");
+
+        ctl.setEvidence({});
+        QVERIFY(ctl.reportDraft().value(QStringLiteral("error")).toString().isEmpty());
+        QSignalSpy finished(&ctl, &ModerationController::reportFinished);
+        ctl.submitReportDraft();
+        QVERIFY(finished.wait(kSignalTimeoutMs));
+        QCOMPARE(client.mockReportCallCount, 1);
+        QVERIFY(client.mockReportReasons.at(0).size() <= 4000);
+        QVERIFY(client.mockReportReasons.at(0).contains(kEvent));
+    }
+
+    void anInvalidPrimaryLinkIsRefused()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        ModerationController ctl;
+        ctl.setClient(&client);
+        ctl.setEvidenceSource([](const QString &, const QString &eventId) {
+            QList<ReportEvidenceItem> items;
+            ReportEvidenceItem reported;
+            reported.eventId = eventId;
+            reported.permalink = QStringLiteral("https://m/")
+                + QString(5000, QLatin1Char('p'));
+            reported.includable = true;
+            items.append(reported);
+            return items;
+        });
+        ctl.beginMessageReport(kRoom, kEvent);
+        ctl.setCategory(QStringLiteral("spam"));
+        ctl.submitReportDraft();
+        QCOMPARE(client.mockReportCallCount, 0);
+        const QVariantMap draft = ctl.reportDraft();
+        QCOMPARE(draft.value(QStringLiteral("state")).toString(),
+                 QStringLiteral("editing"));
+        QVERIFY2(draft.value(QStringLiteral("error")).toString()
+                     .contains(QStringLiteral("link is too long")),
+                 "an unfittable primary link was not refused");
+    }
+
     void aConfirmedRefusalCanBeRetried()
     {
         MockMatrixClient client;
@@ -935,6 +1014,45 @@ private Q_SLOTS:
         QVERIFY(!ctl.reportPromptActive());
         QVERIFY(!ctl.busy());
         QCOMPARE(client.mockReportCallCount, 0);
+    }
+
+    void aLockedInFlightReportKeepsTheGuardUntilItsResult()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        ModerationController ctl;
+        ctl.setClient(&client);
+        client.mockHoldReportResultsForTest = true;
+        ctl.beginMessageReport(kRoom, kEvent);
+        ctl.setCategory(QStringLiteral("harassment"));
+        ctl.setNote(QStringLiteral("secret note"));
+        QSignalSpy finished(&ctl, &ModerationController::reportFinished);
+        ctl.submitReportDraft();
+        QCOMPARE(client.mockReportCallCount, 1);
+        QVERIFY(ctl.busy());
+
+        QVERIFY(QMetaObject::invokeMethod(&ctl, "clearForLock"));
+        QVERIFY(ctl.reportDraft().isEmpty());
+        QVERIFY2(ctl.busy(),
+                 "the in-flight guard vanished with the locked draft");
+        ctl.beginMessageReport(kRoom, kEvent);
+        QVERIFY2(ctl.reportDraft().isEmpty(),
+                 "a second report started while the first was in flight");
+        QCOMPARE(client.mockReportCallCount, 1);
+
+        client.releaseHeldReportResultForTest();
+        QTRY_VERIFY_WITH_TIMEOUT(!ctl.busy(), 2000);
+        QVERIFY(ctl.reportDraft().isEmpty());
+        QVERIFY(!ctl.reportPromptActive());
+        QCOMPARE(finished.size(), 0);
+
+        ctl.beginMessageReport(kRoom, kEvent);
+        QVERIFY(!ctl.reportDraft().isEmpty());
+        QVERIFY2(ctl.reportDraft().value(QStringLiteral("note"))
+                     .toString().isEmpty(),
+                 "the cleared note returned with the next draft");
+        QCOMPARE(client.mockReportCallCount, 1);
+        ctl.cancelReport();
     }
 
     void changedEvidenceNeedsAFreshSend()

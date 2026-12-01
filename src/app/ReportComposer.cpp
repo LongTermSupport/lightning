@@ -1,5 +1,6 @@
 #include "app/ReportComposer.h"
 
+#include <QCoreApplication>
 #include <QStringList>
 
 namespace report {
@@ -91,18 +92,21 @@ QString prefix(const QString &category, const QString &note,
 
 QString composeReason(const QString &category, const QString &note,
                       const QList<Evidence> &evidence, bool includeText,
-                      int quoteLimit, int totalLimit)
+                      int quoteLimit, int totalLimit, QString *problem)
 {
-    const auto buildBase = [&](const QString &baseNote) {
+    if (problem)
+        problem->clear();
+    const auto buildBase = [&](const QString &baseNote,
+                               const QList<Evidence> &list) {
         QString out = prefix(category, baseNote, {});
-        if (evidence.isEmpty())
+        if (list.isEmpty())
             return out;
         out += QStringLiteral("\nMessages:");
-        for (int i = 0; i < evidence.size(); ++i) {
+        for (int i = 0; i < list.size(); ++i) {
             QString line = QStringLiteral("\n%1. %2")
                                .arg(i + 1)
-                               .arg(wireSafe(evidence.at(i).permalink));
-            if (evidence.at(i).reported)
+                               .arg(wireSafe(list.at(i).permalink));
+            if (list.at(i).reported)
                 line += QStringLiteral(" (reported)");
             out += line;
         }
@@ -110,13 +114,34 @@ QString composeReason(const QString &category, const QString &note,
     };
 
     bool noteUsed = true;
-    QString base = buildBase(note);
+    QString base = buildBase(note, evidence);
     if (base.size() > totalLimit) {
         noteUsed = false;
-        base = buildBase(QString());
-        // Mandatory links are never cut, even when they alone exceed the cap.
-        if (base.size() > totalLimit)
+        base = buildBase(QString(), evidence);
+        if (base.size() > totalLimit) {
+            QList<Evidence> primary;
+            for (const Evidence &item : evidence) {
+                if (item.reported) {
+                    primary.append(item);
+                    break;
+                }
+            }
+            if (primary.isEmpty() && !evidence.isEmpty())
+                primary.append(evidence.first());
+            const QString primaryBase = buildBase(QString(), primary);
+            if (problem) {
+                *problem = primaryBase.size() > totalLimit
+                    ? QCoreApplication::translate(
+                          "ReportComposer",
+                          "The reported message's link is too long to send in "
+                          "one report.")
+                    : QCoreApplication::translate(
+                          "ReportComposer",
+                          "This report has too much evidence to send in one "
+                          "request. Remove some messages and try again.");
+            }
             return base;
+        }
     }
     if (!includeText || evidence.isEmpty() || quoteLimit <= 0)
         return base;

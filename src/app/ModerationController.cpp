@@ -296,6 +296,7 @@ void ModerationController::setNote(const QString &note)
     if (m_draft.note == capped)
         return;
     m_draft.note = capped;
+    m_draft.error.clear();
     refreshDraft();
 }
 
@@ -333,7 +334,7 @@ void ModerationController::clearForLock()
 {
     if (m_draft.kind.isEmpty())
         return;
-    m_reportOp = 0;
+    // Keep the in-flight guard so a locked draft cannot start a second POST.
     clearDraft();
 }
 
@@ -389,7 +390,7 @@ QList<ReportEvidenceItem> ModerationController::selectedEvidence() const
     return selected;
 }
 
-QString ModerationController::composeCurrentReason() const
+QString ModerationController::composeCurrentReason(QString *problem) const
 {
     QList<report::Evidence> evidence;
     for (const ReportEvidenceItem &item : selectedEvidence()) {
@@ -402,7 +403,7 @@ QString ModerationController::composeCurrentReason() const
         evidence.append(entry);
     }
     return report::composeReason(m_draft.category, m_draft.note, evidence,
-                                 m_draft.includeText);
+                                 m_draft.includeText, 500, 4000, problem);
 }
 
 void ModerationController::applyRedactions()
@@ -619,7 +620,16 @@ void ModerationController::submitDraft()
         if (composeCurrentReason() != before)
             return;
     }
-    const QString reason = composeCurrentReason();
+    QString problem;
+    const QString reason = composeCurrentReason(&problem);
+    if (!problem.isEmpty()) {
+        m_draft.state = QStringLiteral("editing");
+        m_draft.error = problem;
+        Q_EMIT reportDraftChanged();
+        Q_EMIT reportPromptChanged();
+        Q_EMIT stateChanged();
+        return;
+    }
     quint64 opId = 0;
     if (m_draft.kind == QLatin1String("room"))
         opId = m_client->reportRoom(m_draft.roomId, reason);
@@ -647,6 +657,11 @@ void ModerationController::submitDraft()
 
 void ModerationController::finishDraft(bool ok, const QString &category)
 {
+    if (m_draft.kind.isEmpty()) {
+        // The lock cleared the draft; drain the result without reopening it.
+        Q_EMIT stateChanged();
+        return;
+    }
     m_draft.error.clear();
     m_draft.failCategory.clear();
     QString message;

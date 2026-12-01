@@ -131,7 +131,7 @@ private:
     void finishDraft(bool ok, const QString &category);
     bool revalidateEvidence();
     void applyRedactions();
-    QString composeCurrentReason() const;
+    QString composeCurrentReason(QString *problem = nullptr) const;
     QList<ReportEvidenceItem> selectedEvidence() const;
 
     MatrixClient *m_client = nullptr;

@@ -1,9 +1,13 @@
 
 use std::sync::Arc;
 
-use matrix_sdk::ruma::{
-    api::client::reporting::report_user,
-    events::ignored_user_list::IgnoredUserListEventContent, EventId, RoomId, UserId,
+use matrix_sdk::{
+    config::RequestConfig,
+    ruma::{
+        api::client::reporting::{report_content, report_room, report_user},
+        events::ignored_user_list::IgnoredUserListEventContent, EventId, RoomId,
+        UserId,
+    },
 };
 use serde_json::json;
 
@@ -116,18 +120,46 @@ pub(crate) fn list_ignored_users(bridge: &RustClient, op_id: u64) -> Result<(), 
     Ok(())
 }
 
-fn report_error_category(message: &str) -> &'static str {
-    let lower = message.to_lowercase();
-    if lower.contains("timed out")
-        || lower.contains("timeout")
-        || lower.contains("concurrent request failed")
-    {
-        return "uncertain";
-    }
-    match classify_room_error(message) {
-        "unrecognized" | "not_found" => "unsupported",
-        "network" => "uncertain",
-        other => other,
+/// Reports must never be resent automatically: a lost answer may hide an
+/// accepted POST. Classification uses the structured HTTP status/errcode.
+fn report_request_config() -> RequestConfig {
+    RequestConfig::new().disable_retry()
+}
+
+fn report_failure_category(err: &matrix_sdk::Error) -> &'static str {
+    use matrix_sdk::ruma::api::error::ErrorKind;
+    match err {
+        matrix_sdk::Error::Timeout | matrix_sdk::Error::ConcurrentRequestFailed => {
+            "uncertain"
+        }
+        matrix_sdk::Error::Http(http) => {
+            let http = match http.as_ref() {
+                matrix_sdk::HttpError::Cached(inner) => inner.as_ref(),
+                other => other,
+            };
+            if let Some(api) = http.as_client_api_error() {
+                if matches!(
+                    api.error_kind(),
+                    Some(ErrorKind::Unrecognized) | Some(ErrorKind::NotFound)
+                ) {
+                    return "unsupported";
+                }
+                let status = api.status_code.as_u16();
+                if status == 429 {
+                    return "rate_limited";
+                }
+                if status >= 500 {
+                    return "uncertain";
+                }
+                if (400..500).contains(&status) {
+                    return "forbidden";
+                }
+                return "uncertain";
+            }
+            // A gateway/proxy answer, a lost connection or an unreadable body.
+            "uncertain"
+        }
+        _ => "uncertain",
     }
 }
 
@@ -170,9 +202,10 @@ pub(crate) fn report_room(
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
     bridge.spawn_room_action(async move {
+        let request = report_room::v3::Request::new(room.room_id().to_owned(), reason);
         let result = tokio::time::timeout(
             REPORT_REQUEST_TIMEOUT,
-            room.report_room(reason),
+            client.send(request).with_request_config(report_request_config()),
         )
         .await;
         if !timelines.lifecycle_current(lifecycle) {
@@ -180,7 +213,7 @@ pub(crate) fn report_room(
         }
         let (ok, category) = match result {
             Ok(Ok(_)) => (true, ""),
-            Ok(Err(err)) => (false, report_error_category(&err.to_string())),
+            Ok(Err(err)) => (false, report_failure_category(&err)),
             Err(_) => (false, "uncertain"),
         };
         enqueue(&events, report_result_payload(
@@ -211,7 +244,9 @@ pub(crate) fn report_user(
     bridge.spawn_room_action(async move {
         let result = tokio::time::timeout(
             REPORT_REQUEST_TIMEOUT,
-            client.send(report_user::v3::Request::new(target, reason)),
+            client
+                .send(report_user::v3::Request::new(target, reason))
+                .with_request_config(report_request_config()),
         )
         .await;
         if !timelines.lifecycle_current(lifecycle) {
@@ -219,7 +254,7 @@ pub(crate) fn report_user(
         }
         let (ok, category) = match result {
             Ok(Ok(_)) => (true, ""),
-            Ok(Err(err)) => (false, report_error_category(&err.to_string())),
+            Ok(Err(err)) => (false, report_failure_category(&err)),
             Err(_) => (false, "uncertain"),
         };
         enqueue(&events, report_result_payload(
@@ -249,9 +284,14 @@ pub(crate) fn report_message(
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
     bridge.spawn_room_action(async move {
+        let mut request = report_content::v3::Request::new(
+            room.room_id().to_owned(),
+            event_id.clone(),
+        );
+        request.reason = reason;
         let result = tokio::time::timeout(
             REPORT_REQUEST_TIMEOUT,
-            room.report_content(event_id.clone(), reason),
+            client.send(request).with_request_config(report_request_config()),
         )
         .await;
         if !timelines.lifecycle_current(lifecycle) {
@@ -259,7 +299,7 @@ pub(crate) fn report_message(
         }
         let (ok, category) = match result {
             Ok(Ok(_)) => (true, ""),
-            Ok(Err(err)) => (false, report_error_category(&err.to_string())),
+            Ok(Err(err)) => (false, report_failure_category(&err)),
             Err(_) => (false, "uncertain"),
         };
         enqueue(&events, json!({
@@ -277,18 +317,234 @@ pub(crate) fn report_message(
 
 #[cfg(test)]
 mod tests {
-    use super::{report_error_category, report_result_payload};
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::thread;
 
-    #[test]
-    fn an_older_server_reads_as_unsupported() {
-        assert_eq!(
-            report_error_category(
-                "the server returned an error: [404 / M_UNRECOGNIZED] Unrecognized request"),
-            "unsupported");
-        assert_eq!(report_error_category("M_NOT_FOUND"), "unsupported");
-        assert_eq!(report_error_category("M_FORBIDDEN: no"), "forbidden");
-        assert_eq!(report_error_category("request timed out"), "uncertain");
-        assert_eq!(report_error_category("connection reset by peer"), "uncertain");
+    use matrix_sdk::{
+        authentication::matrix::MatrixSession,
+        ruma::{event_id, room_id, user_id, OwnedDeviceId, OwnedUserId},
+        Client, SessionMeta, SessionTokens,
+    };
+
+    use super::{
+        report_failure_category, report_request_config, report_result_payload,
+    };
+
+    use matrix_sdk::ruma::api::client::reporting::{
+        report_content, report_room, report_user,
+    };
+
+    #[derive(Clone, Copy)]
+    enum Reply {
+        TransientThenOk,
+        Forbidden,
+        Unsupported,
+        LostOnce,
+    }
+
+    fn read_request_line(stream: &mut TcpStream) -> String {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let head_end = loop {
+            let n = stream.read(&mut chunk).unwrap_or(0);
+            if n == 0 {
+                return String::new();
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos + 4;
+            }
+        };
+        let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
+        let length = head
+            .lines()
+            .find_map(|line| {
+                line.to_ascii_lowercase()
+                    .strip_prefix("content-length:")
+                    .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+            })
+            .unwrap_or(0);
+        while buf.len() < head_end + length {
+            let n = stream.read(&mut chunk).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+        }
+        head.lines().next().unwrap_or("").to_owned()
+    }
+
+    fn respond(stream: &mut TcpStream, status: &str, payload: &str) {
+        let response = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
+             Connection: close\r\nContent-Length: {}\r\n\r\n{}",
+            payload.len(),
+            payload
+        );
+        let _ = stream.write_all(response.as_bytes());
+        let _ = stream.flush();
+    }
+
+    fn serve(script: Reply) -> (String, Arc<AtomicUsize>, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("addr");
+        let reports = Arc::new(AtomicUsize::new(0));
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&reports);
+        let seen_lines = Arc::clone(&lines);
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let seen = Arc::clone(&seen);
+                let seen_lines = Arc::clone(&seen_lines);
+                thread::spawn(move || {
+                    let line = read_request_line(&mut stream);
+                    let path = line.split_whitespace().nth(1).unwrap_or("").to_owned();
+                    if path.contains("/_matrix/client/versions") {
+                        respond(
+                            &mut stream,
+                            "200 OK",
+                            r#"{"versions":["v1.1","v1.11"]}"#,
+                        );
+                        return;
+                    }
+                    if !path.contains("/report") {
+                        respond(&mut stream, "200 OK", "{}");
+                        return;
+                    }
+                    seen_lines.lock().unwrap().push(line);
+                    let n = seen.fetch_add(1, Ordering::SeqCst) + 1;
+                    match script {
+                        Reply::TransientThenOk if n == 1 => respond(
+                            &mut stream,
+                            "502 Bad Gateway",
+                            r#"{"errcode":"M_UNKNOWN","error":"gateway"}"#,
+                        ),
+                        Reply::TransientThenOk => respond(&mut stream, "200 OK", "{}"),
+                        Reply::Forbidden => respond(
+                            &mut stream,
+                            "403 Forbidden",
+                            r#"{"errcode":"M_FORBIDDEN","error":"no"}"#,
+                        ),
+                        Reply::Unsupported => respond(
+                            &mut stream,
+                            "404 Not Found",
+                            r#"{"errcode":"M_UNRECOGNIZED","error":"unrecognized"}"#,
+                        ),
+                        Reply::LostOnce => drop(stream),
+                    }
+                });
+            }
+        });
+        (format!("http://{}", addr), reports, lines)
+    }
+
+    async fn test_client(homeserver: &str) -> Client {
+        let client = Client::builder()
+            .homeserver_url(homeserver)
+            .build()
+            .await
+            .expect("client");
+        let session = MatrixSession {
+            meta: SessionMeta {
+                user_id: OwnedUserId::try_from("@me:example.org").expect("user id"),
+                device_id: OwnedDeviceId::from("TESTDEVICE"),
+            },
+            tokens: SessionTokens {
+                access_token: "access-0".to_owned(),
+                refresh_token: None,
+            },
+        };
+        client
+            .matrix_auth()
+            .restore_session(session, matrix_sdk::store::RoomLoadSettings::default())
+            .await
+            .expect("restore");
+        client
+    }
+
+    #[tokio::test]
+    async fn a_transient_report_is_sent_once_and_reads_uncertain() {
+        let (homeserver, reports, _) = serve(Reply::TransientThenOk);
+        let client = test_client(&homeserver).await;
+        let request = report_room::v3::Request::new(
+            room_id!("!r:example.org").to_owned(),
+            "why".to_owned(),
+        );
+        let error = client
+            .send(request)
+            .with_request_config(report_request_config())
+            .await
+            .expect_err("a 502 must not be retried into success");
+        assert_eq!(reports.load(Ordering::SeqCst), 1);
+        assert_eq!(report_failure_category(&error), "uncertain");
+    }
+
+    #[tokio::test]
+    async fn a_lost_report_response_is_uncertain_and_not_retried() {
+        let (homeserver, reports, _) = serve(Reply::LostOnce);
+        let client = test_client(&homeserver).await;
+        let request = report_content::v3::Request::new(
+            room_id!("!r:example.org").to_owned(),
+            event_id!("$e:example.org").to_owned(),
+        );
+        let error = client
+            .send(request)
+            .with_request_config(report_request_config())
+            .await
+            .expect_err("a dropped response must fail");
+        assert_eq!(reports.load(Ordering::SeqCst), 1);
+        assert_eq!(report_failure_category(&error), "uncertain");
+    }
+
+    #[tokio::test]
+    async fn a_confirmed_refusal_stays_a_proven_failure() {
+        let (homeserver, reports, _) = serve(Reply::Forbidden);
+        let client = test_client(&homeserver).await;
+        let request = report_room::v3::Request::new(
+            room_id!("!r:example.org").to_owned(),
+            "why".to_owned(),
+        );
+        let error = client
+            .send(request)
+            .with_request_config(report_request_config())
+            .await
+            .expect_err("403 is a refusal");
+        assert_eq!(reports.load(Ordering::SeqCst), 1);
+        assert_eq!(report_failure_category(&error), "forbidden");
+    }
+
+    #[tokio::test]
+    async fn room_and_user_unsupported_endpoints_map_to_unsupported() {
+        let (homeserver, reports, lines) = serve(Reply::Unsupported);
+        let client = test_client(&homeserver).await;
+        let room = client
+            .send(report_room::v3::Request::new(
+                room_id!("!r:example.org").to_owned(),
+                "why".to_owned(),
+            ))
+            .with_request_config(report_request_config())
+            .await
+            .expect_err("room endpoint is absent");
+        let user = client
+            .send(report_user::v3::Request::new(
+                user_id!("@u:example.org").to_owned(),
+                "why".to_owned(),
+            ))
+            .with_request_config(report_request_config())
+            .await
+            .expect_err("user endpoint is absent");
+        assert_eq!(reports.load(Ordering::SeqCst), 2);
+        assert_eq!(report_failure_category(&room), "unsupported");
+        assert_eq!(report_failure_category(&user), "unsupported");
+        let seen = lines.lock().unwrap();
+        assert!(seen.iter().any(|line| line.contains("/rooms/")
+            && line.contains("/report")));
+        assert!(seen.iter().any(|line| line.contains("/users/")
+            && line.contains("/report")));
     }
 
     #[test]

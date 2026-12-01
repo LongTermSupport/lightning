@@ -3797,10 +3797,14 @@ quint64 MockMatrixClient::reportMessage(const QString &roomId,
     mockReportReasons.append(reason);
     const quint64 op = ++m_opCounter;
     const QString category = mockReportFailCategory;
-    QTimer::singleShot(0, this, [this, op, roomId, eventId, category] {
+    const auto finish = [this, op, roomId, eventId, category] {
         Q_EMIT reportMessageFinished(op, roomId, eventId, category.isEmpty(),
                                      category);
-    });
+    };
+    if (mockHoldReportResultsForTest)
+        m_heldReportResults.append(finish);
+    else
+        QTimer::singleShot(0, this, finish);
     return op;
 }
 
@@ -3813,9 +3817,13 @@ quint64 MockMatrixClient::reportRoom(const QString &roomId,
     mockReportReasons.append(reason);
     const quint64 op = ++m_opCounter;
     const QString category = mockReportFailCategory;
-    QTimer::singleShot(0, this, [this, op, roomId, category] {
+    const auto finish = [this, op, roomId, category] {
         Q_EMIT reportRoomFinished(op, roomId, category.isEmpty(), category);
-    });
+    };
+    if (mockHoldReportResultsForTest)
+        m_heldReportResults.append(finish);
+    else
+        QTimer::singleShot(0, this, finish);
     return op;
 }
 
@@ -3828,10 +3836,22 @@ quint64 MockMatrixClient::reportUser(const QString &userId,
     mockReportReasons.append(reason);
     const quint64 op = ++m_opCounter;
     const QString category = mockReportFailCategory;
-    QTimer::singleShot(0, this, [this, op, userId, category] {
+    const auto finish = [this, op, userId, category] {
         Q_EMIT reportUserFinished(op, userId, category.isEmpty(), category);
-    });
+    };
+    if (mockHoldReportResultsForTest)
+        m_heldReportResults.append(finish);
+    else
+        QTimer::singleShot(0, this, finish);
     return op;
+}
+
+void MockMatrixClient::releaseHeldReportResultForTest()
+{
+    if (m_heldReportResults.isEmpty())
+        return;
+    const auto finish = m_heldReportResults.takeFirst();
+    finish();
 }
 
 quint64 MockMatrixClient::fetchUserProfile(const QString &userId)
