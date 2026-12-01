@@ -171,9 +171,15 @@ public:
 
     bool acceptsCapturedSource() const override { return true; }
 
-    bool accepts(const QString &roomId, const QString &eventId) const override
+    bool accepts(const QString &, const QString &) const override
     {
-        return !roomId.isEmpty() && !eventId.isEmpty();
+        return false;
+    }
+
+    bool acceptsSource(const lightning::ai::SourceScope &source,
+                       const QString &eventId) const override
+    {
+        return m_context.modelForSource && m_context.modelForSource(source, eventId);
     }
 
     void prepare(const QString &, const QString &, const QVariantMap &,
@@ -1022,6 +1028,10 @@ private Q_SLOTS:
         ai->registerPreparer(Capability::Transcription, std::move(preparer));
         QTRY_COMPARE_WITH_TIMEOUT(ai->availability(QStringLiteral("transcription")),
                                   QStringLiteral("ready"), 10000);
+        QVERIFY(app.canRunLocalAiForModel(QStringLiteral("transcription"),
+                                           first->timeline(), eventId));
+        QVERIFY(!app.canRunLocalAiForModel(QStringLiteral("transcription"),
+                                            first->timeline(), QStringLiteral("$absent")));
 
         const QVariantMap params{ { QStringLiteral("mock"), QStringLiteral("slow") } };
         QVERIFY(QMetaObject::invokeMethod(

@@ -1247,6 +1247,7 @@ public:
     Q_INVOKABLE bool canRunLocalAiForModel(const QString &capability,
                                            QObject *timelineModel,
                                            const QString &eventId) const;
+    Q_INVOKABLE QString localAiPaneIdForModel(QObject *timelineModel) const;
 private:
     void handleLiveEvent(const QString &composedRoomId,
                          const TimelineEvent &event);
@@ -1261,9 +1262,6 @@ private:
     void wireAiPane(ConversationPane *pane);
     ConversationPane *paneForAiEvent(const QString &roomId,
                                      const QString &eventId) const;
-    bool aiActionForModel(QObject *timelineModel, const QString &eventId,
-                          ConversationPane **pane, QString *viewRoot,
-                          TimelineModel **model) const;
     QString aiSourceKey(const QString &paneId, const QString &viewRootId,
                         const QString &roomId, const QString &eventId) const;
     QByteArray aiFingerprintForModel(QObject *timelineModel,
@@ -1271,6 +1269,9 @@ private:
     bool masterMuteIsOn() const;
     void resetSessionNotificationState();
 #ifdef LIGHTNING_ENABLE_LOCAL_AI
+    void updateAiAdmission();
+    ConversationPane *aiPaneForModel(QObject *timelineModel, QString *viewRoot) const;
+    ConversationPane *aiPaneForSource(const lightning::ai::SourceScope &source) const;
     QHash<QString, QByteArray> m_aiSourceContent;
 #endif
     QSet<QString> m_memberHydratedRooms;

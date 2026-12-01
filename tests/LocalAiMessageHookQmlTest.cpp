@@ -40,7 +40,6 @@ using lightning::ai::SourcePreparer;
 namespace {
 
 const QString kRoomId = QStringLiteral("!room:mock.local");
-const QString kEventId = QStringLiteral("$event");
 
 class TestPreparer final : public SourcePreparer
 {
@@ -256,8 +255,6 @@ private:
                 }
             }
             QVERIFY(!m_rowEventId.isEmpty());
-        } else {
-            m_rowEventId = kEventId;
         }
 
         ai()->engineRegistry()->setSearchDirectoriesForTest(
@@ -466,7 +463,12 @@ private Q_SLOTS:
         QVERIFY(bodyBefore);
         const QString original = bodyBefore->property("text").toString();
 
-        ai()->runForEvent(QStringLiteral("translation"), m_roomId, m_rowEventId);
+        openContextMenu();
+        auto *action = m_row->findChild<QQuickItem *>(
+            QStringLiteral("localAiTranslateMenuItem"));
+        QVERIFY(action);
+        QTRY_VERIFY(action->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(action, "triggered"));
         QQuickItem *loader = nullptr;
         QTRY_VERIFY((loader = findItem(m_row,
                                        QStringLiteral("localAiResultLoader_translation"))));

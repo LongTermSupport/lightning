@@ -87,13 +87,14 @@ void AiResultStore::removeEvent(const QString &roomId, const QString &eventId)
     }
 }
 
-void AiResultStore::removeEventViewCapability(const QString &roomId,
+void AiResultStore::removeEventViewCapability(const QString &accountId,
+                                              const QString &roomId,
                                               const QString &eventId,
                                               Capability capability,
                                               const QString &viewRootId,
                                               const QString &paneId)
 {
-    const QString key = keyFor(JobSource{ {}, 0, roomId, viewRootId,
+    const QString key = keyFor(JobSource{ accountId, 0, roomId, viewRootId,
                                           { eventId }, {}, paneId },
                                capability, {});
     auto it = m_entries.find(key);

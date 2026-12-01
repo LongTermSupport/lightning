@@ -904,7 +904,8 @@ Item {
         root.inThreadPanel && root.timelineView
             ? (root.timelineView.suppressRootEventId || "") : ""
     readonly property string aiPaneId:
-        app.focusedPane ? app.focusedPane.paneId : ""
+        typeof app.localAiPaneIdForModel === "function"
+            ? app.localAiPaneIdForModel(root.timelineModel) : ""
     function beginReply(eventId) {
         if (root.postForbiddenFor(eventId))
             return
@@ -2509,7 +2510,7 @@ Item {
                         id: localAiTranscriptionLoader
                         objectName: "localAiResultLoader_transcription"
                         readonly property var aiResult: {
-                            if (!app.ai) return null
+                            if (!app.ai || !root.aiPaneId) return null
                             var revision = app.ai.revision
                             return app.ai.resultForPane(root.aiPaneId, model.eventId || "", "transcription", root.aiViewRootId)
                         }
@@ -2530,7 +2531,7 @@ Item {
                         id: localAiOcrLoader
                         objectName: "localAiResultLoader_ocr"
                         readonly property var aiResult: {
-                            if (!app.ai) return null
+                            if (!app.ai || !root.aiPaneId) return null
                             var revision = app.ai.revision
                             return app.ai.resultForPane(root.aiPaneId, model.eventId || "", "ocr", root.aiViewRootId)
                         }
@@ -2551,7 +2552,7 @@ Item {
                         id: localAiTranslationLoader
                         objectName: "localAiResultLoader_translation"
                         readonly property var aiResult: {
-                            if (!app.ai) return null
+                            if (!app.ai || !root.aiPaneId) return null
                             var revision = app.ai.revision
                             return app.ai.resultForPane(root.aiPaneId, model.eventId || "", "translation", root.aiViewRootId)
                         }

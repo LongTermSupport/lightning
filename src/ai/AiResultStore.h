@@ -23,7 +23,8 @@ public:
     void removeEvent(const QString &roomId, const QString &eventId);
     void removeEventView(const QString &roomId, const QString &eventId,
                          const QString &viewRootId);
-    void removeEventViewCapability(const QString &roomId, const QString &eventId,
+    void removeEventViewCapability(const QString &accountId, const QString &roomId,
+                                   const QString &eventId,
                                    Capability capability,
                                    const QString &viewRootId,
                                    const QString &paneId);

@@ -34,6 +34,10 @@ public:
     virtual bool accepts(const QString &roomId, const QString &eventId) const = 0;
     // Pane-scoped requests only run preparers that consume the captured source.
     virtual bool acceptsCapturedSource() const { return false; }
+    virtual bool acceptsSource(const SourceScope &source, const QString &eventId) const
+    {
+        return acceptsCapturedSource() && accepts(source.roomId, eventId);
+    }
     virtual void prepare(const QString &roomId, const QString &eventId,
                          const QVariantMap &params,
                          std::function<void(std::optional<JobRequest>, ErrorCode)> done) = 0;
@@ -128,6 +132,9 @@ public:
     quint64 submit(JobRequest request);
     void registerPreparer(Capability capability,
                           std::unique_ptr<SourcePreparer> preparer);
+    bool canRunForEventInView(const QString &paneId, const QString &viewRootId,
+                              const QString &capability, const QString &roomId,
+                              const QString &eventId) const;
 
     using SourceCapture = std::function<SourceScope(
         const QString &paneId, const QString &viewRootId,
@@ -155,6 +162,7 @@ public:
 
 signals:
     void settingsChanged();
+    void operationStarted(const SourceScope &scope, const QString &eventId);
     void operationDiscarded(const QString &paneId, const QString &viewRootId,
                             const QString &roomId, const QString &eventId);
     void revisionChanged();
@@ -178,9 +186,7 @@ private:
     };
 
     static QString resultKey(const QString &eventId, const QString &capability,
-                             const QString &viewRootId = {},
-                             const QString &accountId = {},
-                             const QString &paneId = {});
+                             const QString &roomId, const SourceScope &scope);
     QString pendingKeyFor(const QString &eventId, const QString &capability,
                           const QString &viewRootId,
                           const QString &paneId = {}) const;
@@ -199,6 +205,7 @@ private:
     void submitRequest(const QString &key, quint64 pendingId, JobRequest request);
     void onJobFinished(const JobResult &result);
     void finishWithError(const QString &key, ErrorCode error);
+    void removeStoredResult(const PendingResult &pending);
     QString availabilityFor(Capability capability) const;
     bool sourceStale(const SourceScope &scope) const;
 
