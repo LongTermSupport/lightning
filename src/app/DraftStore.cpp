@@ -43,12 +43,17 @@ void DraftStore::setClient(MatrixClient *client)
         connect(m_client, &MatrixClient::threadListUpdated, this,
                 [this](const QString &roomId, const QVariantList &threads,
                        bool, bool) {
+                    const qsizetype previousCount = m_knownThreadKeys.size();
                     for (const QVariant &thread : threads) {
                         const QString root = thread.toMap()
                             .value(QStringLiteral("rootEventId")).toString();
                         if (!root.isEmpty())
                             m_knownThreadKeys.insert(
                                 MatrixClient::threadTimelineId(roomId, root));
+                    }
+                    if (m_knownThreadKeys.size() != previousCount) {
+                        reconcileEncryption();
+                        Q_EMIT changed();
                     }
                 });
     }

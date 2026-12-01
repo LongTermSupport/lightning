@@ -158,7 +158,8 @@ private:
     bool connected() const;
     QSet<QString> roomsSending() const;
     QHash<QString, qint64> roomHolds(qint64 now) const;
-    static qint64 dueAt(const Entry &e, const QHash<QString, qint64> &holds);
+    static qint64 dueAt(const Entry &e, const QHash<QString, qint64> &holds,
+                        qint64 now);
 
     MatrixClient *m_client = nullptr;
     SettingsManager *m_settings = nullptr;

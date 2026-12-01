@@ -480,6 +480,19 @@ private Q_SLOTS:
                      .value(QStringLiteral("text")).toString(),
                  QStringLiteral("legacy thread"));
 
+        const QString encryptedThreadKey =
+            MatrixClient::threadTimelineId(kEncryptedRoom, root);
+        settings.setRoomDraft(encryptedThreadKey,
+                              { { QStringLiteral("text"),
+                                  QStringLiteral("legacy thread secret") } });
+        QSignalSpy changed(&store, &DraftStore::changed);
+        Q_EMIT client.threadListUpdated(
+            kEncryptedRoom,
+            { QVariantMap{ { QStringLiteral("rootEventId"), root } } },
+            true, false);
+        QVERIFY(!changed.isEmpty());
+        QVERIFY(settings.roomDraft(encryptedThreadKey).isEmpty());
+
         settings.setRoomDraft(kEncryptedRoom,
                               { { QStringLiteral("text"),
                                   QStringLiteral("legacy secret") } });

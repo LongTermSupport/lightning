@@ -278,10 +278,11 @@ QHash<QString, qint64> ScheduledSendController::roomHolds(qint64 now) const
     return holds;
 }
 
-qint64 ScheduledSendController::dueAt(const Entry &e, const QHash<QString, qint64> &holds)
+qint64 ScheduledSendController::dueAt(const Entry &e,
+                                      const QHash<QString, qint64> &holds,
+                                      qint64 now)
 {
-    const qint64 base = e.sendNowRequested
-        ? QDateTime::currentMSecsSinceEpoch() : e.sendAtMs;
+    const qint64 base = e.sendNowRequested ? now : e.sendAtMs;
     return qMax(qMax(base, e.retryAtMs), holds.value(e.roomId, 0));
 }
 
@@ -839,6 +840,7 @@ void ScheduledSendController::reschedule(const QString &id, qint64 sendAtMs)
         return;
     }
     e->sendAtMs = sendAtMs;
+    e->sendNowRequested = false;
     e->status = QStringLiteral("pending");
     e->error.clear();
     persist();
@@ -906,7 +908,7 @@ void ScheduledSendController::armTimer()
             continue;
         if (online && e.mode == QLatin1String("local")
             && e.status == QLatin1String("pending"))
-            at = dueAt(e, holds);
+            at = dueAt(e, holds, now);
         else if (e.mode == QLatin1String("server") && !e.delayId.isEmpty()
                  && e.status == QLatin1String("pending"))
             at = e.sendAtMs + kServerRetireGraceMs;
@@ -951,7 +953,7 @@ void ScheduledSendController::fireDue()
         for (int i = 0; i < m_entries.size(); ++i) {
             const Entry &e = m_entries.at(i);
             if (e.mode == QLatin1String("local") && e.status == QLatin1String("pending")
-                && dueAt(e, holds) <= now && !sending.contains(e.roomId)
+                && dueAt(e, holds, now) <= now && !sending.contains(e.roomId)
                 && !tried.contains(e.id)
                 && (next < 0 || e.sendAtMs < m_entries.at(next).sendAtMs))
                 next = i;

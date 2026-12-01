@@ -93,12 +93,21 @@ Dialog {
             }
             delegate: Rectangle {
                 required property var modelData
+                required property int index
                 width: ListView.view ? ListView.view.width : 0
                 height: 52
                 radius: AppTheme.radiusTile
                 color: root.selected
                        && root.selected.draftKey === modelData.draftKey
                        ? AppTheme.selectedBg : "transparent"
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        shelfList.currentIndex = index
+                        root.selected = modelData
+                    }
+                }
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.margins: AppTheme.spacing8
@@ -130,14 +139,6 @@ Dialog {
                             Accessible.name: qsTr("Open")
                             onClicked: root.openDraft(modelData)
                         }
-                    }
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        shelfList.currentIndex = index
-                        root.selected = modelData
                     }
                 }
             }

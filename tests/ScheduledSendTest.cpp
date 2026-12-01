@@ -1585,6 +1585,18 @@ private Q_SLOTS:
         QVERIFY(e.value(QStringLiteral("sendAtMs")).toLongLong() > at);
         QVERIFY(h.settings.scheduledSends().first().toMap()
                     .value(QStringLiteral("txnId")).toString() != txn);
+
+        goOffline(h.client);
+        h.scheduler.sendNow(id);
+        const qint64 rescheduledAt = nowMs() + 120000;
+        h.scheduler.reschedule(id, rescheduledAt);
+        QCOMPARE(h.settings.scheduledSends().first().toMap()
+                     .value(QStringLiteral("sendNowRequested")).toBool(),
+                 false);
+        goRunning(h.client);
+        QCOMPARE(h.client.roomSends.size(), 1);
+        QCOMPARE(h.entry(id).value(QStringLiteral("sendAtMs")).toLongLong(),
+                 rescheduledAt);
     }
 
     void repeatingAttachmentsAreRefused()
