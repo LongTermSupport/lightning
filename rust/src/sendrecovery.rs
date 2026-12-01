@@ -462,7 +462,7 @@ mod tests {
         server.mock_room_state_encryption().plain().mount().await;
         server
             .mock_room_send()
-            .ok_with_delay(event_id!("$sent"), Duration::from_millis(800))
+            .with_delay(Duration::from_millis(800)).ok(event_id!("$sent"))
             .mount()
             .await;
 
@@ -561,7 +561,7 @@ mod tests {
         server.mock_room_state_encryption().plain().mount().await;
         server
             .mock_room_send()
-            .ok_with_delay(event_id!("$late"), Duration::from_millis(1200))
+            .with_delay(Duration::from_millis(1200)).ok(event_id!("$late"))
             .mount()
             .await;
         server.mock_room_redact().ok(event_id!("$redaction")).expect(0).mount().await;
@@ -712,7 +712,7 @@ mod tests {
         server.mock_room_state_encryption().plain().mount().await;
         server
             .mock_room_send()
-            .ok_with_delay(event_id!("$late"), Duration::from_secs(3))
+            .with_delay(Duration::from_secs(3)).ok(event_id!("$late"))
             .mount()
             .await;
         assert!(matches!(settled(&room, Duration::from_millis(500)).await, Acked::Failed(_)));

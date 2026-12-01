@@ -206,7 +206,7 @@ async fn an_edit_refreshes_thread_reply_and_main_summary() {
     let thread = TimelineBuilder::new(&room)
         .event_filter(lightning_event_filter)
         .with_focus(TimelineFocus::Thread {
-            root_event_id: matrix_sdk::ruma::EventId::parse("$root").unwrap(),
+            thread_id: matrix_sdk::ruma::EventId::parse("$root").unwrap(),
         })
         .build()
         .await
@@ -738,8 +738,12 @@ async fn an_open_thread_refills_after_its_room_cache_is_cleared() {
     reached.store(true, Ordering::SeqCst);
 
     let room = client.get_room(room_id!("!edits:localhost")).unwrap();
-    let (cache, _handles) = crate::sdk_room_cache(&room).await.unwrap();
-    cache.clear().await.unwrap();
+    client
+        .event_cache()
+        .expect("event cache")
+        .forget_room(room.room_id())
+        .await
+        .unwrap();
 
     next_event(&events, |v| v["type"] == "thread_diff" && v["op"] == "clear").await;
     next_event(&events, |v| v["type"] == "thread_pagination" && v["state"] == "loading").await;

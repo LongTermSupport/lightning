@@ -2791,7 +2791,7 @@ async fn in_room_receipt_target(room: &Room, chosen: OwnedEventId) -> OwnedEvent
     let tail: Vec<TailEvent> = events
         .iter()
         .filter_map(|event| {
-            let id = event.event_id()?;
+            let id: OwnedEventId = event.event_id()?.into();
             let raw = event.raw();
             let kind = raw.get_field::<String>("type").ok().flatten();
             let content = raw.get_field::<serde_json::Value>("content").ok().flatten();
@@ -2824,18 +2824,18 @@ async fn in_room_receipt_target(room: &Room, chosen: OwnedEventId) -> OwnedEvent
 async fn resolve_mark_read_target(room: &Room) -> Option<OwnedEventId> {
     let cache_newest = match crate::sdk_room_cache(&room).await {
         Ok((cache, _drop_handles)) => cache.events().await.ok().and_then(|events| {
-            events.iter().rev().find_map(|event| event.event_id())
+            events.iter().rev().find_map(|event| event.event_id().map(Into::into))
         }),
         Err(_) => None,
     };
-    let latest = room.latest_event().event_id();
+    let latest = room.latest_event().event_id().map(Into::into);
     if cache_newest.is_some() || latest.is_some() {
         return pick_receipt_target(cache_newest, latest, None);
     }
     let mut opts = MessagesOptions::backward();
     opts.limit = uint!(1);
     let fetched = room.messages(opts).await.ok()
-        .and_then(|page| page.chunk.iter().find_map(|event| event.event_id()));
+        .and_then(|page| page.chunk.iter().find_map(|event| event.event_id().map(Into::into)));
     pick_receipt_target(None, None, fetched)
 }
 
@@ -12041,6 +12041,7 @@ fn install_event_handlers(
     active_qr: KeyedFlowSlot<QrVerification>,
     sync_notify: Arc<syncnotify::SyncNotify>,
 ) {
+    let background = bgsession::for_queue(&events).is_some();
     let utd_events = Arc::clone(&events);
     let utd_counts: Arc<Mutex<HashMap<OwnedUserId, u64>>> =
         Arc::new(Mutex::new(HashMap::new()));
@@ -13326,10 +13327,12 @@ async fn repair_classic_event_cache_once(
             waiting += 1;
             continue;
         }
-        let ok = match crate::sdk_room_cache(&room).await {
-            Ok((cache, _handles)) => cache.clear().await.is_ok(),
-            Err(_) => false,
-        };
+        let ok = client
+            .event_cache()
+            .expect("event cache")
+            .forget_room(room.room_id())
+            .await
+            .is_ok();
         if !ok {
             failed = true;
             break;
@@ -14448,7 +14451,7 @@ fn newest_conversation<'a>(
     newest.map(|(ts, event)| {
         let encrypted = event.raw().get_field::<String>("type").ok().flatten().as_deref()
             == Some("m.room.encrypted");
-        (ts, encrypted, event.event_id())
+        (ts, encrypted, event.event_id().map(Into::into))
     })
 }
 

@@ -2095,7 +2095,7 @@ async fn scan_member_events(
             if !is_member {
                 return None;
             }
-            let id = event.event_id();
+            let id: Option<OwnedEventId> = event.event_id().map(Into::into);
             if id.is_some() && id.as_deref() == since {
                 return Some(());
             }

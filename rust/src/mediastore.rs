@@ -1149,7 +1149,9 @@ mod tests {
             .unwrap();
         let user: matrix_sdk::ruma::OwnedUserId = user.try_into().unwrap();
         let device: matrix_sdk::ruma::OwnedDeviceId = device.into();
-        let machine = matrix_sdk_base::crypto::OlmMachine::with_store(&user, &device, crypto, None)
+        let machine = matrix_sdk_base::crypto::OlmMachineBuilder::new(&user, &device)
+            .with_crypto_store(crypto)
+            .build()
             .await
             .unwrap();
         drop(machine);

@@ -538,6 +538,7 @@ impl BgState {
         let name = room.cached_display_name().map(|n| n.to_string()).unwrap_or_default();
         let sender_name = room
             .heroes()
+            .await
             .into_iter()
             .find(|hero| hero.user_id.as_str() == sender)
             .and_then(|hero| hero.display_name)

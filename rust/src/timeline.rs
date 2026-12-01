@@ -313,6 +313,7 @@ pub(crate) fn attachment_config(
         caption: caption_content(caption.as_deref().unwrap_or("")),
         mentions: Some(Mentions::new()),
         in_reply_to,
+        extra_content: None,
     }
 }
 
@@ -3700,7 +3701,7 @@ async fn open_thread_task(
 
     let timeline = match TimelineBuilder::new(&room)
         .event_filter(lightning_event_filter)
-        .with_focus(TimelineFocus::Thread { root_event_id: root_ref })
+        .with_focus(TimelineFocus::Thread { thread_id: root_ref })
         .build()
         .await
     {
@@ -4299,7 +4300,7 @@ fn valid_root_edit(
         edit_encryption,
     )
     .ok()?;
-    Some((edit.raw().get_field::<u64>("origin_server_ts").ok()??, edit.event_id()?))
+    Some((edit.raw().get_field::<u64>("origin_server_ts").ok()??, edit.event_id()?.into()))
 }
 
 /// A listed root and its latest valid edit: the cached replacements and the
@@ -4464,7 +4465,7 @@ async fn apply_live_root_edits(
             _ => Vec::new(),
         };
         for event in added {
-            let Some(id) = event.event_id() else { continue };
+            let Some(id) = event.event_id().map(ToOwned::to_owned) else { continue };
             if matrix_sdk::serde_helpers::extract_thread_root(event.raw()).is_some() {
                 replies.push(event.clone());
             }
@@ -4533,7 +4534,7 @@ async fn list_event(
         _ => TimelineDetails::Unavailable,
     };
     Some(ThreadListItemEvent {
-        event_id: event.event_id()?,
+        event_id: event.event_id().map(Into::into)?,
         timestamp,
         is_own: sender == room.own_user_id(),
         sender,
@@ -4564,7 +4565,7 @@ async fn adopt_new_threads(
             continue;
         };
         let (Some(reply_id), Some(ts)) = (
-            reply.event_id(),
+            reply.event_id().map(ToOwned::to_owned),
             reply.raw().get_field::<u64>("origin_server_ts").ok().flatten(),
         ) else {
             continue;
@@ -4821,7 +4822,7 @@ async fn build_transient_thread_timeline(
     let root_ref = EventId::parse(root_event_id).ok()?;
     TimelineBuilder::new(&room)
         .event_filter(lightning_event_filter)
-        .with_focus(TimelineFocus::Thread { root_event_id: root_ref })
+        .with_focus(TimelineFocus::Thread { thread_id: root_ref })
         .build()
         .await
         .ok()
@@ -5900,9 +5901,9 @@ fn event_item_to_json(
 
     match event.content() {
         TimelineItemContent::MsgLike(msg_like) => {
-            if !msg_like.reactions.is_empty() {
-                let reactions: Vec<serde_json::Value> = msg_like
-                    .reactions
+            if !event.reactions().is_empty() {
+                let reactions: Vec<serde_json::Value> = event
+                    .reactions()
                     .iter()
                     .map(|(key, senders)| {
                         let by_me = UserId::parse(own_user)

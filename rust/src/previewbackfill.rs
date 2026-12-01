@@ -150,7 +150,7 @@ pub(crate) fn pick_preview(newest_first: &[TimelineEvent]) -> Option<Outcome> {
         .find_map(|event| Some((event, crate::event_ordering_stamp_ms(event)?)))?;
     let raw = event.raw();
     if raw.get_field::<String>("type").ok().flatten().as_deref() == Some("m.room.encrypted") {
-        return Some(Outcome::Undecryptable(ts, event.event_id()));
+        return Some(Outcome::Undecryptable(ts, event.event_id().map(Into::into)));
     }
     let text = crate::raw_event_preview_line(raw);
     let sender = raw.get_field::<OwnedUserId>("sender").ok().flatten();

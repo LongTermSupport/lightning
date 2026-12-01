@@ -1235,7 +1235,7 @@ mod cross_signing_server_tests {
         {
             let _challenge = server
                 .mock_upload_cross_signing_keys()
-                .uiaa()
+                .error_uiaa_password()
                 .expect(1)
                 .mount_as_scoped()
                 .await;
@@ -1466,7 +1466,7 @@ mod cross_signing_server_tests {
         server
             .mock_upload_cross_signing_keys()
             .expect_access_token("TOKEN_1")
-            .uiaa()
+            .error_uiaa_password()
             .up_to_n_times(1)
             .mount()
             .await;
@@ -1503,7 +1503,7 @@ mod cross_signing_server_tests {
         server
             .mock_upload_cross_signing_keys()
             .expect_access_token("TOKEN_1")
-            .uiaa()
+            .error_uiaa_password()
             .up_to_n_times(1)
             .mount()
             .await;

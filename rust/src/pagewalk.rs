@@ -238,8 +238,8 @@ async fn start_short_of_creation(timeline: &Timeline) -> Option<CachedStart> {
         return None;
     }
     Some(CachedStart {
-        first: first.event_id()?,
-        cached: events.iter().filter_map(|event| event.event_id()).collect(),
+        first: first.event_id()?.into(),
+        cached: events.iter().filter_map(|event| event.event_id().map(Into::into)).collect(),
     })
 }
 
@@ -274,8 +274,9 @@ async fn server_has_older_history(timeline: &Timeline, start: &CachedStart) -> R
 // Clearing the room's cache is the SDK's own way back to an unknown start: the
 // next back-pagination asks `/messages` from the live end again.
 async fn reopen_history(timeline: &Timeline) -> bool {
-    match crate::sdk_room_cache(timeline.room()).await {
-        Ok((cache, _drop_handles)) => cache.clear().await.is_ok(),
+    let room = timeline.room();
+    match room.client().event_cache().expect("event cache").forget_room(room.room_id()).await {
+        Ok(()) => true,
         Err(_) => false,
     }
 }
