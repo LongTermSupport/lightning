@@ -397,6 +397,9 @@ private Q_SLOTS:
 #ifdef LIGHTNING_AI_SOURCE_SCOPED_PREPARERS
         loadRow(true, false);
         QVERIFY(m_row);
+        QVERIFY(m_controller->canRunLocalAiForModel(
+            QStringLiteral("transcription"), m_controller->timeline(),
+            m_rowEventId));
         openContextMenu();
         QQuickItem *item = m_row->findChild<QQuickItem *>(
             QStringLiteral("localAiTranscribeMenuItem"));
