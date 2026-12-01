@@ -2,6 +2,7 @@
 
 #include "app/AsyncLogSink.h"
 #include "calls/CallSoundFallback.h"
+#include "calls/SoundSourceSnapshot.h"
 #include "calls/SoundEvents.h"
 #include "calls/CallSoundMixer.h"
 #include "calls/CallSoundRebuild.h"
@@ -110,9 +111,10 @@ public:
     virtual void sourcesChanged() = 0;
     virtual void stopAll() = 0;
 
-    void setSourceProvider(std::function<QString(const QString &)> provider)
+    void setSourceSnapshot(
+        std::shared_ptr<const SoundSourceSnapshot> snapshot)
     {
-        m_sourceProvider = std::move(provider);
+        m_sourceSnapshot = std::move(snapshot);
     }
 
     QUrl sourceUrl(const QString &sound) const
@@ -125,9 +127,9 @@ public:
 
     QString sourcePath(const QString &sound) const
     {
-        if (m_sourceProvider)
-            return m_sourceProvider(sound);
-        return QStringLiteral(":/sounds/%1.wav").arg(sound);
+        if (m_sourceSnapshot)
+            return m_sourceSnapshot->sourcePath(sound);
+        return bundledPath(sound);
     }
 
     static QString bundledPath(const QString &sound)
@@ -159,7 +161,7 @@ protected:
     static void setReady(const std::shared_ptr<CallSoundReadiness> &readiness,
                          const QString &sound, bool ready);
 
-    std::function<QString(const QString &)> m_sourceProvider;
+    std::shared_ptr<const SoundSourceSnapshot> m_sourceSnapshot;
 };
 
 class QSoundEffectCues final : public CallSoundEffects
@@ -200,6 +202,7 @@ public:
         if (sourceChanged(sound))
             reloadUnusable();
         if (sound == m_loopSound) {
+            m_loopGain = gain;
             if (QSoundEffect *e = m_effects.value(sound))
                 e->setVolume(gain);
             m_fallbacks[sound].setLoopGain(gain);
@@ -612,11 +615,11 @@ void CallSoundPlayer::setExitStatus(int status)
 
 CallSoundPlayer::CallSoundPlayer(
     std::function<QString()> callSpeakerId, QObject *parent,
-    std::function<QString(const QString &)> sourcePath)
+    std::shared_ptr<const SoundSourceSnapshot> sources)
     : QObject(parent)
     , m_callSpeakerId(std::move(callSpeakerId))
     , m_readiness(std::make_shared<CallSoundReadiness>())
-    , m_sourcePath(std::move(sourcePath))
+    , m_sourceSnapshot(std::move(sources))
 {
     startEffects(kEffectsOffTheGuiThread);
     m_anyOutput = [] { return !QMediaDevices::audioOutputs().isEmpty(); };
@@ -649,16 +652,19 @@ CallSoundPlayer::~CallSoundPlayer()
                "leaving it behind, and the process will end without Qt's "
                "audio teardown";
         g_soundThreadStuck.store(true);
-        if (QCoreApplication::instance())
+        if (QCoreApplication::instance() && !m_forTest)
             qAddPostRoutine(endWithoutTeardown);
         return;
     }
     delete m_thread;
 }
 
-CallSoundPlayer::CallSoundPlayer(ForTest, bool offTheGuiThread)
+CallSoundPlayer::CallSoundPlayer(
+    ForTest, bool offTheGuiThread,
+    std::shared_ptr<const SoundSourceSnapshot> sources)
     : QObject(nullptr)
     , m_readiness(std::make_shared<CallSoundReadiness>())
+    , m_sourceSnapshot(std::move(sources))
 {
     m_forTest = true;
     startEffects(offTheGuiThread);
@@ -675,7 +681,7 @@ void CallSoundPlayer::startEffects(bool offTheGuiThread)
         m_effects = new MixerCues(m_readiness);
     else
         m_effects = new QSoundEffectCues(m_readiness);
-    m_effects->setSourceProvider(m_sourcePath);
+    m_effects->setSourceSnapshot(m_sourceSnapshot);
     if (offTheGuiThread) {
         m_thread = new QThread();
         m_thread->setObjectName(QStringLiteral("call-sounds"));
@@ -719,6 +725,14 @@ void CallSoundPlayer::post(std::function<void(CallSoundEffects *)> job)
 void CallSoundPlayer::postForTest(std::function<void()> job)
 {
     post([job = std::move(job)](CallSoundEffects *) { job(); });
+}
+
+void CallSoundPlayer::postSourcePathForTest(const QString &sound,
+                                            std::function<void(QString)> done)
+{
+    post([sound, done = std::move(done)](CallSoundEffects *effects) {
+        done(effects->sourcePath(sound));
+    });
 }
 
 void CallSoundPlayer::audioOutputsChanged()

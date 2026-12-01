@@ -56,6 +56,7 @@
 class QMediaDevices;
 class QThread;
 class QTimer;
+class SoundSourceSnapshot;
 class CallSoundEffects;
 struct CallSoundReadiness;
 
@@ -64,10 +65,9 @@ class CallSoundPlayer : public QObject, public CallSoundSink
     Q_OBJECT
 
 public:
-    explicit CallSoundPlayer(std::function<QString()> callSpeakerId,
-                             QObject *parent = nullptr,
-                             std::function<QString(const QString &)>
-                                 sourcePath = {});
+    explicit CallSoundPlayer(
+        std::function<QString()> callSpeakerId, QObject *parent = nullptr,
+        std::shared_ptr<const SoundSourceSnapshot> sources = {});
     ~CallSoundPlayer() override;
 
     void play(const QString &sound, qreal volume, bool inCall) override;
@@ -86,8 +86,11 @@ public:
     static void setExitStatus(int status);
 
     struct ForTest {};
-    CallSoundPlayer(ForTest, bool offTheGuiThread);
+    CallSoundPlayer(ForTest, bool offTheGuiThread,
+                    std::shared_ptr<const SoundSourceSnapshot> sources = {});
     void postForTest(std::function<void()> job);
+    void postSourcePathForTest(const QString &sound,
+                               std::function<void(QString)> done);
     void markReadyForTest(const QString &sound);
 
     void audioOutputsChanged();
@@ -118,7 +121,7 @@ private:
     QThread *m_thread = nullptr;
     CallSoundEffects *m_effects = nullptr;
     QString m_loopSound;
-    std::function<QString(const QString &)> m_sourcePath;
+    std::shared_ptr<const SoundSourceSnapshot> m_sourceSnapshot;
 
     void reloadAfterOutputChange();
     QMediaDevices *m_devices = nullptr;

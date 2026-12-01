@@ -225,11 +225,12 @@ private slots:
 
         callsound::SourceFallback loop;
         loop.loop(0.5f, QStringLiteral("dev-b"));
+        loop.setLoopGain(0.0f);
         loop.sourceFailed();
         const callsound::PlaybackRequest loopReplay = loop.takeReplay();
         QVERIFY(loopReplay.valid);
         QVERIFY(loopReplay.loop);
-        QCOMPARE(loopReplay.gain, 0.5f);
+        QCOMPARE(loopReplay.gain, 0.0f);
         QCOMPARE(loopReplay.device, QStringLiteral("dev-b"));
 
         callsound::SourceFallback stopped;

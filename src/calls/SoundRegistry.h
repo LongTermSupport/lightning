@@ -1,9 +1,9 @@
 #pragma once
 
+#include <QByteArray>
 #include <QHash>
 #include <QMutex>
 #include <QObject>
-#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QUrl>
@@ -11,6 +11,7 @@
 #include <memory>
 
 class SettingsManager;
+class SoundSourceSnapshot;
 
 // Resolves each bundled sound event to a file the player can open: the user's
 // converted copy when one is set and readable, otherwise the bundled WAV.
@@ -47,12 +48,16 @@ public:
     static void setImportDelayForTest(int ms);
 
     QString dataDir() const { return m_dataDir; }
+    std::shared_ptr<const SoundSourceSnapshot> sourceSnapshot() const
+    { return m_sources; }
     QString sourcePath(const QString &event) const;
     QUrl sourceUrl(const QString &event) const;
     QString customFileName(const QString &event) const;
     Q_INVOKABLE bool hasCustom(const QString &event) const;
 
     ImportError importFile(const QString &event, const QUrl &source);
+    static ImportError decodeProbe(const QByteArray &bytes, int maxMs,
+                                   qint64 *pcmBytes = nullptr);
     static QString errorText(ImportError error);
 
     Q_INVOKABLE int importSound(const QString &event, const QUrl &source);
@@ -76,18 +81,17 @@ private:
 
     void reload();
     void publish();
+    void updateSources();
     ImportError store(const QString &event, const QByteArray &wav);
     void finishImport(int requestId, const QString &event,
                       ImportError error, const QByteArray &wav);
     void reportImport(int requestId, const QString &event, ImportError error);
-    QString storedPath(const QString &event) const;
-    static bool looksLikeWav(const QString &path);
 
     SettingsManager *m_settings = nullptr;
     QString m_dataDir;
     mutable QMutex m_mutex;
     QHash<QString, QString> m_custom;
-    mutable QSet<QString> m_missingLogged;
+    std::shared_ptr<SoundSourceSnapshot> m_sources;
     QHash<QString, quint64> m_latestImport;
     std::shared_ptr<ImportGate> m_importGate;
     quint64 m_nextImport = 0;

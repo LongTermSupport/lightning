@@ -148,8 +148,9 @@ GSTREAMER_PLUGINS = (
 GSTREAMER_ELEMENTS = (
     "appsink",
     # Custom sound file import: the decoder chain and every advertised codec.
-    "aiffparse", "audioconvert", "audioresample", "capsfilter", "decodebin",
-    "faad", "filesrc", "flacdec", "mpg123audiodec", "oggdemux", "opusdec",
+    "aacparse", "aiffparse", "audioconvert", "audioresample", "capsfilter",
+    "decodebin", "faad", "filesrc", "flacdec", "mp3parse",
+    "mpg123audiodec", "oggdemux", "opusdec",
     "qtdemux", "vorbisdec", "wavenc", "wavparse",
     # Per-application share audio. Element and plugin share a name, so the
     # Dockerfile symbol probe degrades to file existence; this list checks it.

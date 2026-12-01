@@ -1964,12 +1964,48 @@ int main(int argc, char *argv[])
                 << (missing.contains(element) ? "MISSING" : "available")
                 << "\n";
         }
-        if (missing.isEmpty()) {
+        struct Fixture {
+            const char *name;
+            const char *file;
+        };
+        const Fixture fixtures[] = {
+            { "WAV", "tone.wav" },     { "MP3", "tone.mp3" },
+            { "FLAC", "tone.flac" },   { "OGG/Vorbis", "tone.ogg" },
+            { "Opus", "tone.opus" },   { "M4A/AAC", "tone.m4a" },
+            { "AAC (ADTS)", "tone.aac" }, { "AIFF", "tone.aiff" },
+        };
+        bool decodeFailed = false;
+        for (const Fixture &fixture : fixtures) {
+            QFile file(QStringLiteral(":/sound-fixtures/%1")
+                           .arg(QLatin1String(fixture.file)));
+            if (!file.open(QIODevice::ReadOnly)) {
+                out << "  " << fixture.name << ": MISSING fixture\n";
+                decodeFailed = true;
+                continue;
+            }
+            qint64 pcm = 0;
+            const SoundRegistry::ImportError error =
+                SoundRegistry::decodeProbe(file.readAll(), 30000, &pcm);
+            if (error == SoundRegistry::ImportError::None && pcm > 0) {
+                out << "  " << fixture.name << ": decoded " << pcm
+                    << " PCM bytes\n";
+            } else {
+                out << "  " << fixture.name << ": "
+                    << (error == SoundRegistry::ImportError::None
+                            ? QStringLiteral("produced no PCM")
+                            : SoundRegistry::errorText(error))
+                    << "\n";
+                decodeFailed = true;
+            }
+        }
+        if (missing.isEmpty() && !decodeFailed) {
             out << "\nRESULT: every advertised sound format is decodable\n";
             return 0;
         }
         out << "\nRESULT: sound formats missing: "
-            << missing.join(QStringLiteral(", ")) << "\n";
+            << (missing.isEmpty() ? QStringLiteral("a fixture did not decode")
+                                  : missing.join(QStringLiteral(", ")))
+            << "\n";
         return 1;
 #else
         out << "sound decoding: unavailable (configured without GStreamer)\n"

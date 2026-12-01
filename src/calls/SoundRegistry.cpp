@@ -8,19 +8,18 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QLoggingCategory>
 #include <QMetaObject>
 #include <QMutexLocker>
 #include <QPointer>
 #include <QRunnable>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QTemporaryFile>
 #include <QThread>
 #include <QThreadPool>
 #include <QtEndian>
 
 #include <atomic>
-#include <cstring>
 #include <functional>
 
 #ifdef HAVE_LIGHTNING_WEBRTC
@@ -29,8 +28,6 @@
 #include <gst/app/gstappsink.h>
 #include <gst/gst.h>
 #endif
-
-Q_LOGGING_CATEGORY(lcSoundRegistry, "lightning.sounds.registry")
 
 namespace {
 
@@ -41,7 +38,6 @@ constexpr int kSampleRate = 48000;
 constexpr int kChannels = 2;
 constexpr int kBytesPerFrame = kChannels * 2;
 constexpr int kTranscodeTimeoutMs = 30000;
-constexpr int kHeaderReadBytes = 64 * 1024;
 constexpr int kSinkMaxBuffers = 16;
 
 std::atomic<bool> g_forceFallback{false};
@@ -88,74 +84,37 @@ QByteArray wavBytes(const QByteArray &pcm)
     return out;
 }
 
-// Only the format the cue player can actually mix: 16-bit PCM, one or two
-// channels, 48 kHz, with complete fmt and data chunks.
-bool inspectWav(const QByteArray &head, qint64 fileSize)
-{
-    if (fileSize < 44 || head.size() < 12
-        || std::memcmp(head.constData(), "RIFF", 4) != 0
-        || std::memcmp(head.constData() + 8, "WAVE", 4) != 0) {
-        return false;
-    }
-    auto u16 = [&head](qint64 at) {
-        return qFromLittleEndian<quint16>(
-            reinterpret_cast<const uchar *>(head.constData() + at));
-    };
-    auto u32 = [&head](qint64 at) {
-        return qFromLittleEndian<quint32>(
-            reinterpret_cast<const uchar *>(head.constData() + at));
-    };
-    bool haveFormat = false;
-    bool haveData = false;
-    int frameBytes = 0;
-    qint64 at = 12;
-    while (at + 8 <= head.size()) {
-        const QByteArray id = head.mid(qsizetype(at), 4);
-        const quint32 size = u32(at + 4);
-        const qint64 body = at + 8;
-        if (qint64(size) > fileSize - body)
-            return false;
-        if (id == "fmt ") {
-            if (size < 16 || body + 16 > head.size())
-                return false;
-            const quint16 encoding = u16(body);
-            const quint16 channels = u16(body + 2);
-            const quint32 sampleRate = u32(body + 4);
-            const quint16 blockAlign = u16(body + 12);
-            const quint16 bits = u16(body + 14);
-            if (encoding != 1 || bits != 16
-                || (channels != 1 && channels != 2)
-                || sampleRate != kSampleRate
-                || blockAlign != channels * 2) {
-                return false;
-            }
-            frameBytes = int(channels) * 2;
-            haveFormat = true;
-        } else if (id == "data") {
-            if (!haveFormat || size == 0 || frameBytes <= 0
-                || size % quint32(frameBytes) != 0) {
-                return false;
-            }
-            haveData = true;
-            break;
-        }
-        at = body + qint64(size) + (size & 1u);
-    }
-    return haveFormat && haveData;
-}
-
 struct Decoded {
     SoundRegistry::ImportError error = SoundRegistry::ImportError::Undecodable;
     QByteArray bytes;
 };
 
-Decoded decodeWavFile(const QString &path, int maxMs)
+struct AcquiredInput {
+    SoundRegistry::ImportError error = SoundRegistry::ImportError::Unreadable;
+    QByteArray bytes;
+};
+
+AcquiredInput acquireInput(const QString &path)
 {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return {};
-    const QByteArray raw = file.readAll();
-    if (!inspectWav(raw, raw.size()))
+    const qint64 size = file.size();
+    if (size <= 0)
+        return {};
+    if (size > kMaxSourceBytes)
+        return { SoundRegistry::ImportError::TooLarge, {} };
+    const QByteArray bytes = file.read(kMaxSourceBytes + 1);
+    if (bytes.size() > kMaxSourceBytes)
+        return { SoundRegistry::ImportError::TooLarge, {} };
+    if (bytes.isEmpty())
+        return {};
+    return { SoundRegistry::ImportError::None, bytes };
+}
+
+Decoded decodeWavBytes(const QByteArray &raw, int maxMs)
+{
+    if (!callsound::wavIsPlayable(raw, raw.size()))
         return {};
     const auto pcm = callsound::decodeWav(raw);
     if (!pcm)
@@ -269,16 +228,26 @@ Decoded transcodeWithGStreamer(const QString &path, int maxMs)
 }
 #endif
 
-Decoded decodeFile(const QString &path, int maxMs)
+Decoded decodeBytes(const QByteArray &bytes, int maxMs)
 {
+    if (bytes.isEmpty())
+        return {};
 #ifdef HAVE_LIGHTNING_WEBRTC
     if (!g_forceFallback.load()) {
-        const Decoded gst = transcodeWithGStreamer(path, maxMs);
-        if (gst.error != SoundRegistry::ImportError::Undecodable)
-            return gst;
+        QTemporaryFile temp;
+        if (temp.open()) {
+            if (temp.write(bytes) == qint64(bytes.size())) {
+                const QString path = temp.fileName();
+                temp.flush();
+                temp.close();
+                const Decoded gst = transcodeWithGStreamer(path, maxMs);
+                if (gst.error != SoundRegistry::ImportError::Undecodable)
+                    return gst;
+            }
+        }
     }
 #endif
-    return decodeWavFile(path, maxMs);
+    return decodeWavBytes(bytes, maxMs);
 }
 
 QString defaultDataDir()
@@ -311,6 +280,7 @@ SoundRegistry::SoundRegistry(SettingsManager *settings, const QString &dataDir,
     : QObject(parent)
     , m_settings(settings)
     , m_dataDir(dataDir.isEmpty() ? defaultDataDir() : dataDir)
+    , m_sources(std::make_shared<SoundSourceSnapshot>())
     , m_importGate(std::make_shared<ImportGate>())
 {
     m_importGate->target = this;
@@ -348,6 +318,7 @@ QStringList SoundRegistry::decoderElements()
         QStringLiteral("audioconvert"),   QStringLiteral("audioresample"),
         QStringLiteral("capsfilter"),     QStringLiteral("appsink"),
         QStringLiteral("wavparse"),       QStringLiteral("wavenc"),
+        QStringLiteral("aacparse"),       QStringLiteral("mp3parse"),
         QStringLiteral("mpg123audiodec"), QStringLiteral("flacdec"),
         QStringLiteral("oggdemux"),       QStringLiteral("vorbisdec"),
         QStringLiteral("opusdec"),        QStringLiteral("qtdemux"),
@@ -385,15 +356,6 @@ void SoundRegistry::setImportDelayForTest(int ms)
     g_importDelayMs.store(qMax(0, ms));
 }
 
-QString SoundRegistry::storedPath(const QString &event) const
-{
-    const QString name = m_custom.value(event);
-    if (!safeFileName(name))
-        return {};
-    return m_dataDir.isEmpty() ? QString()
-                               : m_dataDir + QLatin1Char('/') + name;
-}
-
 QString SoundRegistry::customFileName(const QString &event) const
 {
     QMutexLocker lock(&m_mutex);
@@ -407,46 +369,14 @@ bool SoundRegistry::hasCustom(const QString &event) const
     return safeFileName(m_custom.value(event));
 }
 
-bool SoundRegistry::looksLikeWav(const QString &path)
-{
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
-        return false;
-    const qint64 size = file.size();
-    if (size < 44)
-        return false;
-    const QByteArray head = file.read(qMin<qint64>(size, kHeaderReadBytes));
-    return inspectWav(head, size);
-}
-
 QString SoundRegistry::sourcePath(const QString &event) const
 {
-    if (!events().contains(event))
-        return {};
-    {
-        QMutexLocker lock(&m_mutex);
-        const QString path = storedPath(event);
-        if (path.isEmpty())
-            return builtinPath(event);
-        if (QFileInfo(path).isFile() && looksLikeWav(path))
-            return path;
-        if (!m_missingLogged.contains(event)) {
-            m_missingLogged.insert(event);
-            qCWarning(lcSoundRegistry)
-                << "custom sound file is missing or unreadable; using the "
-                   "built-in sound event="
-                << event;
-        }
-        return builtinPath(event);
-    }
+    return events().contains(event) ? m_sources->sourcePath(event) : QString();
 }
 
 QUrl SoundRegistry::sourceUrl(const QString &event) const
 {
-    const QString path = sourcePath(event);
-    if (path.startsWith(QLatin1Char(':')))
-        return QUrl(QStringLiteral("qrc") + path);
-    return path.isEmpty() ? QUrl() : QUrl::fromLocalFile(path);
+    return events().contains(event) ? m_sources->sourceUrl(event) : QUrl();
 }
 
 QString SoundRegistry::errorText(ImportError error)
@@ -472,6 +402,20 @@ QString SoundRegistry::errorText(ImportError error)
     return {};
 }
 
+SoundRegistry::ImportError SoundRegistry::decodeProbe(const QByteArray &bytes,
+                                                      int maxMs,
+                                                      qint64 *pcmBytes)
+{
+    const Decoded decoded = decodeBytes(bytes, maxMs);
+    if (pcmBytes) {
+        *pcmBytes = decoded.error == ImportError::None
+                && decoded.bytes.size() > 44
+            ? decoded.bytes.size() - 44
+            : 0;
+    }
+    return decoded.error;
+}
+
 SoundRegistry::ImportError SoundRegistry::store(const QString &event,
                                                 const QByteArray &wav)
 {
@@ -491,10 +435,6 @@ SoundRegistry::ImportError SoundRegistry::store(const QString &event,
     }
     if (m_settings)
         m_settings->setCustomSoundFile(event, fileName);
-    {
-        QMutexLocker lock(&m_mutex);
-        m_missingLogged.remove(event);
-    }
     publish();
     return ImportError::None;
 }
@@ -506,14 +446,10 @@ SoundRegistry::ImportError SoundRegistry::importFile(const QString &event,
         return ImportError::UnknownEvent;
     if (!source.isLocalFile())
         return ImportError::Unreadable;
-    const QString sourcePath = source.toLocalFile();
-    const QFileInfo info(sourcePath);
-    if (!info.isFile() || !info.isReadable() || info.size() <= 0)
-        return ImportError::Unreadable;
-    if (info.size() > kMaxSourceBytes)
-        return ImportError::TooLarge;
-
-    const Decoded decoded = decodeFile(sourcePath, maxDurationMs(event));
+    const AcquiredInput input = acquireInput(source.toLocalFile());
+    if (input.error != ImportError::None)
+        return input.error;
+    const Decoded decoded = decodeBytes(input.bytes, maxDurationMs(event));
     if (decoded.error != ImportError::None)
         return decoded.error;
     return store(event, decoded.bytes);
@@ -537,16 +473,6 @@ int SoundRegistry::importSound(const QString &event, const QUrl &source)
         return requestId;
     }
     const QString path = source.toLocalFile();
-    const QFileInfo info(path);
-    if (!info.isFile() || !info.isReadable() || info.size() <= 0) {
-        reportImport(requestId, event, ImportError::Unreadable);
-        return requestId;
-    }
-    if (info.size() > kMaxSourceBytes) {
-        reportImport(requestId, event, ImportError::TooLarge);
-        return requestId;
-    }
-
     const int maxMs = maxDurationMs(event);
     QPointer<SoundRegistry> self(this);
     std::shared_ptr<ImportGate> gate = m_importGate;
@@ -555,7 +481,10 @@ int SoundRegistry::importSound(const QString &event, const QUrl &source)
             const int delay = g_importDelayMs.load();
             if (delay > 0)
                 QThread::msleep(static_cast<unsigned long>(delay));
-            const Decoded decoded = decodeFile(path, maxMs);
+            const AcquiredInput input = acquireInput(path);
+            const Decoded decoded = input.error == SoundRegistry::ImportError::None
+                ? decodeBytes(input.bytes, maxMs)
+                : Decoded{ input.error, {} };
             QMutexLocker lock(&gate->mutex);
             if (!gate->target)
                 return;
@@ -620,7 +549,6 @@ void SoundRegistry::resetSound(const QString &event)
         m_settings->clearCustomSoundFile(event);
     {
         QMutexLocker lock(&m_mutex);
-        m_missingLogged.remove(event);
         m_custom.remove(event);
     }
     publish();
@@ -655,8 +583,27 @@ void SoundRegistry::reload()
     publish();
 }
 
+void SoundRegistry::updateSources()
+{
+    QHash<QString, QString> paths;
+    {
+        QMutexLocker lock(&m_mutex);
+        if (!m_dataDir.isEmpty()) {
+            for (const QString &event : events()) {
+                const QString name = m_custom.value(event);
+                if (safeFileName(name)) {
+                    paths.insert(event,
+                                 m_dataDir + QLatin1Char('/') + name);
+                }
+            }
+        }
+    }
+    m_sources->replace(paths);
+}
+
 void SoundRegistry::publish()
 {
+    updateSources();
     ++m_revision;
     Q_EMIT changed();
 }

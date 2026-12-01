@@ -245,6 +245,34 @@ private slots:
             m_sounds.filePath(QStringLiteral("connected.wav"))));
     }
 
+    void anOversizedReplacementBeforeTheWorkerOpensIsRejected()
+    {
+        SettingsManager settings;
+        SoundRegistry registry(&settings, m_sounds.path());
+        const QString source = m_sounds.filePath(QStringLiteral("chosen.wav"));
+        writeFile(source, wavOf(1, 48000, 1));
+        QSignalSpy finished(&registry, &SoundRegistry::importFinished);
+
+        SoundRegistry::setImportDelayForTest(300);
+        const int request = registry.importSound(
+            QStringLiteral("disconnected"), QUrl::fromLocalFile(source));
+        writeFile(source, QByteArray(2 * 1024 * 1024 + 1, 'x'));
+        SoundRegistry::setImportDelayForTest(0);
+
+        QTRY_VERIFY(([&finished, request] {
+            for (const QList<QVariant> &args : finished) {
+                if (args.at(0).toInt() == request)
+                    return true;
+            }
+            return false;
+        }()));
+        QCOMPARE(finished.last().at(0).toInt(), request);
+        QVERIFY(!finished.last().at(2).toString().isEmpty());
+        QVERIFY(!registry.hasCustom(QStringLiteral("disconnected")));
+        QVERIFY(!QFileInfo::exists(
+            m_sounds.filePath(QStringLiteral("disconnected.wav"))));
+    }
+
     void destroyingTheRegistryDropsOutstandingImportWork()
     {
         SettingsManager settings;
@@ -367,8 +395,8 @@ private slots:
         QFile player(QStringLiteral(SRC_DIR "/calls/CallSoundPlayer.cpp"));
         QVERIFY(player.open(QIODevice::ReadOnly));
         const QString source = QString::fromUtf8(player.readAll());
-        QVERIFY(source.contains(QStringLiteral("m_sourceProvider")));
-        QVERIFY(source.contains(QStringLiteral("setSourceProvider")));
+        QVERIFY(source.contains(QStringLiteral("m_sourceSnapshot")));
+        QVERIFY(source.contains(QStringLiteral("setSourceSnapshot")));
 
         QFile settings(QStringLiteral(SRC_DIR "/app/SettingsManager.h"));
         QVERIFY(settings.open(QIODevice::ReadOnly));
@@ -394,8 +422,8 @@ private slots:
         SettingsManager settings;
         SoundRegistry registry(&settings, m_sounds.path());
         for (const char *name : { "tone.wav", "tone.mp3", "tone.flac",
-                                  "tone.ogg", "tone.m4a", "tone.opus",
-                                  "tone.aiff" }) {
+                                  "tone.ogg", "tone.m4a", "tone.aac",
+                                  "tone.opus", "tone.aiff" }) {
             const QString source = fixture(name);
             QVERIFY2(QFileInfo::exists(source), qPrintable(source));
             QCOMPARE(registry.importFile(QStringLiteral("message"),

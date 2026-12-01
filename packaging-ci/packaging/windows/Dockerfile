@@ -226,7 +226,9 @@ COPY packaging/windows/gst-element-probe.c \
 # A required plugin must land here, and the image be rebuilt and deployed,
 # before stage-windows-runtime.py lists it as required.
 #
-# The SDK ships no gst-plugins-good licence text (the `ls -1` below lists what
+# The SDK ships no gst-plugins-good licence text; stage-windows-runtime.py
+# copies the repository's vendored text, so image creation never needs it.
+# (The `ls -1` below lists what
 # it does ship), so that text is vendored in this repository and staged by
 # stage-windows-runtime.py.
 RUN set -eu; \
@@ -340,8 +342,7 @@ RUN set -eu; \
     ls -1 "$src/share/licenses"; \
     echo "--- end licence directories ---"; \
     for licensed in \
-        gstreamer-1.0 gst-plugins-base-1.0 gst-plugins-good-1.0 \
-        gst-plugins-bad-1.0 gst-plugins-rs \
+        gstreamer-1.0 gst-plugins-base-1.0 gst-plugins-bad-1.0 gst-plugins-rs \
         libnice opus libvpx libsrtp orc zlib webrtc-audio-processing \
         mingw-runtime; do \
         cp -a "$src/share/licenses/$licensed" /usr/share/licenses/lightning-gstreamer/; \

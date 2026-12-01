@@ -698,6 +698,9 @@ set(APP_SOURCES
     src/calls/CallSoundPcm.h
     src/calls/CallSoundPcm.cpp
     src/calls/CallSoundFallback.h
+    src/calls/CallSoundWav.h
+    src/calls/SoundSourceSnapshot.h
+    src/calls/SoundSourceSnapshot.cpp
     src/calls/SoundEvents.h
     src/calls/SoundRegistry.h
     src/calls/SoundRegistry.cpp
@@ -1905,6 +1908,22 @@ qt_add_resources(lightning-matrix "lightning_call_sounds"
         data/sounds/ring.wav data/sounds/call-waiting.wav
         data/sounds/ringback.wav
         data/sounds/message.wav data/sounds/mention.wav)
+# Tiny encoded fixtures for --sound-formats-status. App target only: the
+# command decodes them through the same importer custom files use, so a
+# package that lost a decoder fails its validator.
+qt_add_resources(lightning-matrix "lightning_sound_fixtures"
+    PREFIX "/sound-fixtures"
+    BASE "data/sound-fixtures"
+    FILES
+        data/sound-fixtures/tone.wav
+        data/sound-fixtures/tone.mp3
+        data/sound-fixtures/tone.flac
+        data/sound-fixtures/tone.ogg
+        data/sound-fixtures/tone.opus
+        data/sound-fixtures/tone.m4a
+        data/sound-fixtures/tone.aac
+        data/sound-fixtures/tone.aiff)
+
 # Per-target (never on the shared mock-based test targets): drive the C++
 # #ifdef guards in AppController and the --build-info self-report.
 if(LIGHTNING_RUST_ONLY)
