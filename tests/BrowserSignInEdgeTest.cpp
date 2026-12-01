@@ -111,6 +111,21 @@ private:
                 });
             } else if (path == "/_matrix/client/v3/login") {
                 reply(socket, 200, R"({"flows":[{"type":"m.login.password"}]})");
+            } else if (path.contains("auth_metadata")) {
+                const QString base =
+                    QStringLiteral("http://127.0.0.1:%1").arg(m_server.serverPort());
+                const QByteArray metadata = QStringLiteral(
+                    R"({"issuer":"%1/","authorization_endpoint":"%1/oauth2/authorize",)"
+                    R"("token_endpoint":"%1/oauth2/token",)"
+                    R"("registration_endpoint":"%1/oauth2/registration",)"
+                    R"("revocation_endpoint":"%1/oauth2/revoke",)"
+                    R"("response_types_supported":["code"],)"
+                    R"("response_modes_supported":["query","fragment"],)"
+                    R"("grant_types_supported":["authorization_code","refresh_token"],)"
+                    R"("code_challenge_methods_supported":["S256"]})").arg(base).toUtf8();
+                reply(socket, 200, metadata);
+            } else if (path.startsWith("/oauth2/revoke")) {
+                reply(socket, 404, R"({"errcode":"M_NOT_FOUND","error":"not here"})");
             } else if (path == "/_matrix/client/v3/logout") {
                 ++logouts;
                 lastLogoutAuthorization = QString::fromUtf8(authorization);
