@@ -317,6 +317,7 @@ private Q_SLOTS:
                  52ull);
         QJsonObject mutualEvent = typedResult(
             QStringLiteral("mutual_rooms_result"), 52, true);
+        mutualEvent.remove(QStringLiteral("ok"));
         mutualEvent.insert(QStringLiteral("user_id"),
                            QStringLiteral("@bob:example.org"));
         mutualEvent.insert(QStringLiteral("complete"), true);
@@ -345,6 +346,7 @@ private Q_SLOTS:
                  53ull);
         QJsonObject joinEvent = typedResult(
             QStringLiteral("member_join_date_result"), 53, true);
+        joinEvent.remove(QStringLiteral("ok"));
         joinEvent.insert(QStringLiteral("room_id"),
                          QStringLiteral("!room:example.org"));
         joinEvent.insert(QStringLiteral("user_id"),

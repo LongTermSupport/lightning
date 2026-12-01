@@ -836,25 +836,49 @@ mod profile_directory_outcome_tests {
         }
     }
 
-    /// Returns whether the match came from the reserved terminal lane.
+    fn only_terminal_for(op_id: u64, events: Vec<(bool, Value)>) -> (bool, Value) {
+        let mut matching = events
+            .into_iter()
+            .filter(|(_, value)| value["op_id"].as_u64() == Some(op_id));
+        let result = matching.next().expect("missing operation terminal");
+        assert!(matching.next().is_none(), "duplicate operation terminal");
+        result
+    }
+
+    fn owners_finished(bridge: &crate::RustClient) -> bool {
+        bridge.room_action_tasks.lock().expect("action owners")
+            .iter().all(|task| task.is_finished())
+    }
+
+    #[test]
+    fn duplicate_terminals_in_one_poll_are_rejected() {
+        for duplicate_lane in [false, true] {
+            let events = vec![
+                (true, serde_json::json!({"type": "user_search_result", "op_id": 1})),
+                (duplicate_lane, serde_json::json!({"type": "op_outcome", "op_id": 1})),
+            ];
+            assert!(std::panic::catch_unwind(|| only_terminal_for(1, events)).is_err());
+        }
+    }
+
     unsafe fn wait_any(
         handle: *mut c_void,
         what: &str,
         mut pred: impl FnMut(&Value) -> bool,
     ) -> (bool, Value) {
         let deadline = Instant::now() + Duration::from_secs(20);
+        let mut observed = Vec::new();
         loop {
-            if let Some(found) = unsafe { drain(handle, true) }
-                .into_iter()
-                .find(|value| pred(value))
-            {
-                return (true, found);
-            }
-            if let Some(found) = unsafe { drain(handle, false) }
-                .into_iter()
-                .find(|value| pred(value))
-            {
-                return (false, found);
+            observed.extend(unsafe { drain(handle, true) }.into_iter().map(|v| (true, v)));
+            observed.extend(unsafe { drain(handle, false) }.into_iter().map(|v| (false, v)));
+            if owners_finished(state(handle)) {
+                observed.extend(unsafe { drain(handle, true) }.into_iter().map(|v| (true, v)));
+                observed.extend(unsafe { drain(handle, false) }.into_iter().map(|v| (false, v)));
+                let op_id = observed.iter()
+                    .find(|(_, value)| pred(value))
+                    .and_then(|(_, value)| value["op_id"].as_u64())
+                    .unwrap_or_else(|| panic!("missing terminal for {what}"));
+                return only_terminal_for(op_id, observed);
             }
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(20));
@@ -1028,7 +1052,6 @@ mod profile_directory_outcome_tests {
             assert_eq!(found["limited"], false);
             assert_eq!(found["results"].as_array().map(Vec::len), Some(1));
             assert_eq!(found["results"][0]["user_id"], "@test:example.me");
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9301, lifecycle);
             drop(server);
             finish(handle, dir);
@@ -1056,7 +1079,6 @@ mod profile_directory_outcome_tests {
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["ok"], false);
             assert!(!found["category"].as_str().unwrap_or_default().is_empty());
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9302, lifecycle);
             drop(server);
             finish(handle, dir);
@@ -1089,7 +1111,6 @@ mod profile_directory_outcome_tests {
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["ok"], true);
             assert_eq!(found["user_id"], "@bob:localhost");
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9401, lifecycle);
             drop(server);
             finish(handle, dir);
@@ -1118,7 +1139,6 @@ mod profile_directory_outcome_tests {
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["ok"], false);
             assert!(!found["category"].as_str().unwrap_or_default().is_empty());
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9402, lifecycle);
             drop(server);
             finish(handle, dir);
@@ -1144,7 +1164,6 @@ mod profile_directory_outcome_tests {
             assert_eq!(found["user_id"], "@bob:example.org");
             assert_eq!(found["rooms"].as_array().map(Vec::len), Some(0));
             assert_eq!(found["complete"], true);
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9501, lifecycle);
             finish(handle, dir);
         }
@@ -1171,7 +1190,6 @@ mod profile_directory_outcome_tests {
             assert_eq!(found["room_id"], "!join:localhost");
             assert_eq!(found["user_id"], "@bob:localhost");
             assert!(found["joined_at_ms"].is_null());
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9601, lifecycle);
             drop(server);
             finish(handle, dir);
@@ -1206,7 +1224,6 @@ mod profile_directory_outcome_tests {
             assert_eq!(found["ok"], true);
             assert_eq!(found["messages"].as_array().map(Vec::len), Some(0));
             assert_eq!(found["state"].as_array().map(Vec::len), Some(0));
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9701, lifecycle);
             drop(server);
             finish(handle, dir);
@@ -1232,7 +1249,6 @@ mod profile_directory_outcome_tests {
             assert!(command, "the typed failure did not use the reserved terminal lane");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["ok"], false);
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9702, lifecycle);
             drop(server);
             finish(handle, dir);
@@ -1265,6 +1281,7 @@ mod profile_directory_outcome_tests {
                 if bridge.completions.reserved() == 0
                     && delivery_reserved(bridge) == 0
                     && delivery_undelivered(bridge) == 0
+                    && owners_finished(bridge)
                 {
                     break;
                 }
