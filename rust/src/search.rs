@@ -227,3 +227,601 @@ pub(crate) fn search_messages(
     }
     Ok(())
 }
+
+/// A control request is not the job it acts on: the job keeps its own id
+/// across pause/resume, and each control settles its own id exactly once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ControlAction {
+    Start,
+    Pause,
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ControlResult {
+    Started,
+    Resumed,
+    AlreadyRunning,
+    NothingToDo,
+    Paused,
+    Cancelled,
+    Completed,
+    Idle,
+}
+
+impl ControlAction {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            ControlAction::Start => "start",
+            ControlAction::Pause => "pause",
+            ControlAction::Cancel => "cancel",
+        }
+    }
+}
+
+impl ControlResult {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            ControlResult::Started => "started",
+            ControlResult::Resumed => "resumed",
+            ControlResult::AlreadyRunning => "already_running",
+            ControlResult::NothingToDo => "nothing_to_do",
+            ControlResult::Paused => "paused",
+            ControlResult::Cancelled => "cancelled",
+            ControlResult::Completed => "completed",
+            ControlResult::Idle => "idle",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StartPlan {
+    /// No job owns this bridge: this request becomes the job identity.
+    Fresh,
+    /// A paused job continues; the request is only a control.
+    Resume(u64),
+    /// A running job keeps its identity; this resume is a no-op control.
+    AlreadyRunning(u64),
+    /// A user start while the job runs is refused before any side effect.
+    Refused(&'static str),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum JobPhase {
+    Running,
+    Paused,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum JobEnding {
+    Finished,
+    Paused,
+    Cancelled,
+    Stopped,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExitDisposition {
+    Succeeded,
+    Cancelled,
+    Detached,
+}
+
+pub(crate) struct JobExit {
+    pub(crate) guard: crate::opoutcome::CompletionGuard,
+    pub(crate) disposition: ExitDisposition,
+    /// The confirmable stop happened without the worker emitting a final.
+    pub(crate) emit_cancelled_final: bool,
+}
+
+pub(crate) struct SettledControl {
+    pub(crate) op_id: u64,
+    pub(crate) lifecycle: u64,
+    pub(crate) action: ControlAction,
+    pub(crate) result: ControlResult,
+    pub(crate) job_op_id: u64,
+    pub(crate) guard: crate::opoutcome::CompletionGuard,
+}
+
+struct Job {
+    op_id: u64,
+    lifecycle: u64,
+    phase: JobPhase,
+    guard: crate::opoutcome::CompletionGuard,
+}
+
+struct PendingControl {
+    op_id: u64,
+    lifecycle: u64,
+    action: ControlAction,
+    guard: crate::opoutcome::CompletionGuard,
+}
+
+#[derive(Default)]
+pub(crate) struct Settlements {
+    pub(crate) exits: Vec<JobExit>,
+    pub(crate) controls: Vec<SettledControl>,
+    pub(crate) detached: Vec<crate::opoutcome::CompletionGuard>,
+}
+
+impl Settlements {
+    fn control(&mut self, control: PendingControl, result: ControlResult, job_op_id: u64) {
+        self.controls.push(SettledControl {
+            op_id: control.op_id,
+            lifecycle: control.lifecycle,
+            action: control.action,
+            result,
+            job_op_id,
+            guard: control.guard,
+        });
+    }
+}
+
+/// One index-all job per bridge and the control requests around it.
+#[derive(Default)]
+pub(crate) struct IndexJobs {
+    job: Option<Job>,
+    controls: Vec<PendingControl>,
+    walks: std::collections::HashSet<u64>,
+    walk_cancels: std::collections::HashSet<u64>,
+}
+
+impl IndexJobs {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn current_job(&self) -> Option<u64> {
+        self.job.as_ref().map(|job| job.op_id)
+    }
+
+    pub(crate) fn plan_start(&self, resume: bool) -> StartPlan {
+        match &self.job {
+            Some(job) if job.phase == JobPhase::Running => {
+                if resume {
+                    StartPlan::AlreadyRunning(job.op_id)
+                } else {
+                    StartPlan::Refused("the local index is already being built")
+                }
+            }
+            Some(job) => StartPlan::Resume(job.op_id),
+            None => StartPlan::Fresh,
+        }
+    }
+
+    pub(crate) fn start_job(
+        &mut self,
+        op_id: u64,
+        lifecycle: u64,
+        guard: crate::opoutcome::CompletionGuard,
+    ) {
+        self.job = Some(Job {
+            op_id,
+            lifecycle,
+            phase: JobPhase::Running,
+            guard,
+        });
+    }
+
+    pub(crate) fn resume_job(&mut self, op_id: u64, lifecycle: u64) -> bool {
+        let Some(job) = self.job.as_mut() else {
+            return false;
+        };
+        if job.op_id != op_id || job.lifecycle != lifecycle {
+            return false;
+        }
+        job.phase = JobPhase::Running;
+        true
+    }
+
+    pub(crate) fn accepts_progress(&self, op_id: u64, lifecycle: u64) -> bool {
+        self.job
+            .as_ref()
+            .is_some_and(|job| job.op_id == op_id && job.lifecycle == lifecycle)
+    }
+
+    pub(crate) fn start_walk(&mut self, op_id: u64) {
+        self.walks.insert(op_id);
+    }
+
+    /// Cancelling an old walk id is a no-op: only the current one can be
+    /// stopped, so a late control cannot touch a newer walk.
+    pub(crate) fn request_walk_cancel(&mut self, op_id: u64) -> bool {
+        if !self.walks.contains(&op_id) {
+            return false;
+        }
+        self.walk_cancels.insert(op_id);
+        true
+    }
+
+    pub(crate) fn finish_walk(&mut self, op_id: u64) -> bool {
+        self.walks.remove(&op_id);
+        self.walk_cancels.remove(&op_id)
+    }
+
+    pub(crate) fn queue_pause(
+        &mut self,
+        op_id: u64,
+        lifecycle: u64,
+        guard: crate::opoutcome::CompletionGuard,
+        running: bool,
+        immediate: ControlResult,
+    ) -> Option<SettledControl> {
+        let running_job = self
+            .job
+            .as_ref()
+            .is_some_and(|job| job.phase == JobPhase::Running);
+        if running_job && running {
+            self.controls.push(PendingControl {
+                op_id,
+                lifecycle,
+                action: ControlAction::Pause,
+                guard,
+            });
+            return None;
+        }
+        let (result, job_op_id) = match self.job.as_ref() {
+            Some(job) if job.phase == JobPhase::Paused => {
+                (ControlResult::Paused, job.op_id)
+            }
+            Some(job) => (immediate, job.op_id),
+            None => (immediate, 0),
+        };
+        Some(SettledControl {
+            op_id,
+            lifecycle,
+            action: ControlAction::Pause,
+            result,
+            job_op_id,
+            guard,
+        })
+    }
+
+    pub(crate) fn queue_cancel(
+        &mut self,
+        op_id: u64,
+        lifecycle: u64,
+        guard: crate::opoutcome::CompletionGuard,
+        running: bool,
+        immediate: ControlResult,
+    ) -> (Option<JobExit>, Option<SettledControl>) {
+        let running_job = self
+            .job
+            .as_ref()
+            .is_some_and(|job| job.phase == JobPhase::Running);
+        if running_job && running {
+            self.controls.push(PendingControl {
+                op_id,
+                lifecycle,
+                action: ControlAction::Cancel,
+                guard,
+            });
+            return (None, None);
+        }
+        if let Some(job) = self.job.take() {
+            return (
+                Some(JobExit {
+                    guard: job.guard,
+                    disposition: ExitDisposition::Cancelled,
+                    emit_cancelled_final: true,
+                }),
+                Some(SettledControl {
+                    op_id,
+                    lifecycle,
+                    action: ControlAction::Cancel,
+                    result: ControlResult::Cancelled,
+                    job_op_id: job.op_id,
+                    guard,
+                }),
+            );
+        }
+        (
+            None,
+            Some(SettledControl {
+                op_id,
+                lifecycle,
+                action: ControlAction::Cancel,
+                result: immediate,
+                job_op_id: 0,
+                guard,
+            }),
+        )
+    }
+
+    pub(crate) fn job_ended(
+        &mut self,
+        op_id: u64,
+        lifecycle: u64,
+        ending: JobEnding,
+    ) -> Option<Settlements> {
+        let mine = self
+            .job
+            .as_ref()
+            .is_some_and(|job| job.op_id == op_id && job.lifecycle == lifecycle);
+        if !mine {
+            return None;
+        }
+        let job = self.job.take().expect("job was present");
+        let result = match ending {
+            JobEnding::Finished => ControlResult::Completed,
+            JobEnding::Cancelled => ControlResult::Cancelled,
+            JobEnding::Paused => ControlResult::Paused,
+            JobEnding::Stopped => ControlResult::Cancelled,
+        };
+        let mut settlements = Settlements::default();
+        if ending != JobEnding::Paused {
+            settlements.exits.push(JobExit {
+                guard: job.guard,
+                disposition: match ending {
+                    JobEnding::Finished => ExitDisposition::Succeeded,
+                    JobEnding::Cancelled => ExitDisposition::Cancelled,
+                    JobEnding::Stopped => ExitDisposition::Detached,
+                    JobEnding::Paused => unreachable!(),
+                },
+                emit_cancelled_final: false,
+            });
+        } else {
+            self.job = Some(job);
+        }
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.controls)
+            .into_iter()
+            .partition(|control| control.lifecycle == lifecycle);
+        self.controls = rest;
+        if ending == JobEnding::Stopped {
+            settlements
+                .detached
+                .extend(mine.into_iter().map(|control| control.guard));
+        } else {
+            for control in mine {
+                settlements.control(control, result, op_id);
+            }
+        }
+        Some(settlements)
+    }
+
+    /// The worker panicked: the job gets its generic terminal, and controls
+    /// that cannot be confirmed are detached rather than guessed.
+    pub(crate) fn abandon(
+        &mut self,
+        op_id: u64,
+        lifecycle: u64,
+    ) -> (Option<crate::opoutcome::CompletionGuard>, Vec<crate::opoutcome::CompletionGuard>) {
+        let mine = self
+            .job
+            .as_ref()
+            .is_some_and(|job| job.op_id == op_id && job.lifecycle == lifecycle);
+        let job = if mine { self.job.take() } else { None };
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.controls)
+            .into_iter()
+            .partition(|control| control.lifecycle == lifecycle);
+        self.controls = rest;
+        (
+            job.map(|job| job.guard),
+            mine.into_iter().map(|control| control.guard).collect(),
+        )
+    }
+
+    /// Clear index supersedes the job: no control may later claim its result.
+    pub(crate) fn invalidate(&mut self) -> Settlements {
+        let mut settlements = Settlements::default();
+        if let Some(job) = self.job.take() {
+            settlements.exits.push(JobExit {
+                guard: job.guard,
+                disposition: ExitDisposition::Detached,
+                emit_cancelled_final: false,
+            });
+        }
+        let pending = std::mem::take(&mut self.controls);
+        for control in pending {
+            settlements.control(control, ControlResult::Cancelled, 0);
+        }
+        settlements
+    }
+
+    /// The session is ending: settle nothing outward, claim nothing.
+    pub(crate) fn retire(&mut self) -> Vec<crate::opoutcome::CompletionGuard> {
+        let mut guards = Vec::new();
+        if let Some(job) = self.job.take() {
+            guards.push(job.guard);
+        }
+        for control in std::mem::take(&mut self.controls) {
+            guards.push(control.guard);
+        }
+        guards
+    }
+}
+
+#[cfg(test)]
+mod index_job_tests {
+    use super::*;
+    use crate::opoutcome::{Admission, CompletionGuard, Family, Ledger, OperationKey};
+
+    fn guard(ledger: &Ledger, op_id: u64) -> CompletionGuard {
+        match ledger.admit(OperationKey::new(1, 1, op_id), Family::Search) {
+            Admission::Accepted(guard) => guard,
+            Admission::Refused(refusal) => panic!("refused: {refusal:?}"),
+        }
+    }
+
+    fn start(jobs: &mut IndexJobs, ledger: &Ledger, op_id: u64) {
+        assert_eq!(jobs.plan_start(false), StartPlan::Fresh);
+        jobs.start_job(op_id, 1, guard(ledger, op_id));
+    }
+
+    #[test]
+    fn a_running_job_keeps_its_identity_and_refuses_a_new_user_start() {
+        let ledger = Ledger::new(16);
+        let mut jobs = IndexJobs::new();
+        start(&mut jobs, &ledger, 10);
+        assert_eq!(jobs.current_job(), Some(10));
+        assert_eq!(
+            jobs.plan_start(false),
+            StartPlan::Refused("the local index is already being built")
+        );
+        assert_eq!(jobs.plan_start(true), StartPlan::AlreadyRunning(10));
+        assert_eq!(jobs.current_job(), Some(10));
+        assert!(jobs.accepts_progress(10, 1));
+        assert!(!jobs.accepts_progress(11, 1));
+        assert_eq!(ledger.reserved(), 1, "a refusal makes no reservation");
+    }
+
+    #[test]
+    fn pause_and_resume_keep_the_job_id_and_settle_each_control_once() {
+        let ledger = Ledger::new(16);
+        let mut jobs = IndexJobs::new();
+        start(&mut jobs, &ledger, 20);
+        assert!(jobs
+            .queue_pause(21, 1, guard(&ledger, 21), true, ControlResult::Idle)
+            .is_none());
+        assert_eq!(ledger.reserved(), 2);
+
+        let settlements = jobs.job_ended(20, 1, JobEnding::Paused).expect("job");
+        assert_eq!(settlements.controls.len(), 1);
+        let paused = settlements.controls.into_iter().next().expect("pause");
+        assert_eq!(paused.op_id, 21);
+        assert_eq!(paused.result, ControlResult::Paused);
+        assert_eq!(paused.job_op_id, 20);
+        assert_eq!(jobs.current_job(), Some(20), "a pause keeps the identity");
+        assert!(jobs.accepts_progress(20, 1));
+        assert_eq!(jobs.plan_start(false), StartPlan::Resume(20));
+
+        assert!(jobs.resume_job(20, 1));
+        assert_eq!(jobs.plan_start(true), StartPlan::AlreadyRunning(20));
+        let settlements = jobs.job_ended(20, 1, JobEnding::Finished).expect("job");
+        assert_eq!(settlements.controls.len(), 0);
+        assert_eq!(jobs.current_job(), None);
+    }
+
+    #[test]
+    fn a_pause_control_does_not_settle_while_the_job_still_runs() {
+        let ledger = Ledger::new(16);
+        let mut jobs = IndexJobs::new();
+        start(&mut jobs, &ledger, 30);
+        let settled = jobs.queue_pause(31, 1, guard(&ledger, 31), true, ControlResult::Idle);
+        assert!(settled.is_none(), "a queued control has no outcome yet");
+        assert_eq!(jobs.current_job(), Some(30));
+        assert_eq!(ledger.reserved(), 2);
+    }
+
+    #[test]
+    fn cancel_completion_race_reports_the_actual_result() {
+        let ledger = Ledger::new(16);
+        let mut jobs = IndexJobs::new();
+        start(&mut jobs, &ledger, 40);
+        let (exit, control) =
+            jobs.queue_cancel(41, 1, guard(&ledger, 41), true, ControlResult::Idle);
+        assert!(exit.is_none() && control.is_none(), "queued while running");
+
+        let settlements = jobs.job_ended(40, 1, JobEnding::Finished).expect("job");
+        assert_eq!(settlements.exits.len(), 1);
+        assert_eq!(
+            settlements.exits[0].disposition,
+            ExitDisposition::Succeeded
+        );
+        assert_eq!(settlements.controls.len(), 1);
+        assert_eq!(settlements.controls[0].result, ControlResult::Completed);
+        assert_eq!(settlements.controls[0].job_op_id, 40);
+
+        start(&mut jobs, &ledger, 42);
+        let (exit, control) =
+            jobs.queue_cancel(43, 1, guard(&ledger, 43), true, ControlResult::Idle);
+        assert!(exit.is_none() && control.is_none());
+        let settlements = jobs.job_ended(42, 1, JobEnding::Cancelled).expect("job");
+        assert_eq!(
+            settlements.exits[0].disposition,
+            ExitDisposition::Cancelled
+        );
+        assert_eq!(settlements.controls[0].result, ControlResult::Cancelled);
+    }
+
+    #[test]
+    fn a_cancel_on_a_paused_job_is_confirmed_before_it_settles() {
+        let ledger = Ledger::new(16);
+        let mut jobs = IndexJobs::new();
+        start(&mut jobs, &ledger, 50);
+        let paused = jobs.job_ended(50, 1, JobEnding::Paused).expect("job");
+        assert_eq!(jobs.current_job(), Some(50));
+
+        let (exit, control) =
+            jobs.queue_cancel(51, 1, guard(&ledger, 51), false, ControlResult::Idle);
+        let exit = exit.expect("the paused job is released");
+        assert_eq!(exit.disposition, ExitDisposition::Cancelled);
+        assert!(exit.emit_cancelled_final);
+        let control = control.expect("control settles");
+        assert_eq!(control.result, ControlResult::Cancelled);
+        assert_eq!(control.job_op_id, 50);
+        assert_eq!(jobs.current_job(), None);
+        assert!(!jobs.accepts_progress(50, 1), "an old job cannot continue");
+        assert!(paused.controls.is_empty());
+    }
+
+    #[test]
+    fn old_job_progress_cannot_complete_a_new_start_request() {
+        let ledger = Ledger::new(16);
+        let mut jobs = IndexJobs::new();
+        start(&mut jobs, &ledger, 60);
+        let old = jobs.job_ended(60, 1, JobEnding::Finished).expect("job");
+        assert_eq!(old.exits.len(), 1);
+        assert_eq!(jobs.current_job(), None);
+
+        start(&mut jobs, &ledger, 61);
+        assert!(!jobs.accepts_progress(60, 1), "old progress is stale");
+        assert!(jobs.accepts_progress(61, 1));
+        assert_eq!(jobs.plan_start(false), StartPlan::Refused(
+            "the local index is already being built"
+        ));
+        let settlements = jobs.job_ended(60, 1, JobEnding::Cancelled);
+        assert!(settlements.is_none(), "old job cannot settle the new identity");
+        assert_eq!(jobs.current_job(), Some(61));
+    }
+
+    #[test]
+    fn invalidating_the_job_settles_queued_controls_without_claiming_a_stop() {
+        let ledger = Ledger::new(16);
+        let mut jobs = IndexJobs::new();
+        start(&mut jobs, &ledger, 70);
+        assert!(jobs
+            .queue_cancel(71, 1, guard(&ledger, 71), true, ControlResult::Idle)
+            .1
+            .is_none());
+        let settlements = jobs.invalidate();
+        assert_eq!(settlements.exits.len(), 1);
+        assert_eq!(settlements.exits[0].disposition, ExitDisposition::Detached);
+        assert_eq!(settlements.controls.len(), 1);
+        assert_eq!(settlements.controls[0].result, ControlResult::Cancelled);
+        assert_eq!(jobs.current_job(), None);
+    }
+
+    #[test]
+    fn a_cancelled_walk_is_confirmed_only_for_the_active_id() {
+        let mut jobs = IndexJobs::new();
+        jobs.start_walk(100);
+        assert!(!jobs.request_walk_cancel(99), "an old walk id cannot cancel");
+        assert!(jobs.request_walk_cancel(100));
+        assert!(jobs.finish_walk(100), "the worker confirmed the stop");
+        assert!(!jobs.finish_walk(100), "a second confirmation is stale");
+        assert!(!jobs.request_walk_cancel(100), "a finished walk stays stopped");
+
+        jobs.start_walk(101);
+        assert!(jobs.request_walk_cancel(101));
+        assert!(jobs.finish_walk(101));
+        assert!(!jobs.finish_walk(100), "an old walk cannot report a stop");
+    }
+
+    #[test]
+    fn retiring_the_bridge_releases_every_guard_without_an_outcome() {
+        let ledger = Ledger::new(16);
+        let mut jobs = IndexJobs::new();
+        start(&mut jobs, &ledger, 80);
+        assert!(jobs
+            .queue_pause(81, 1, guard(&ledger, 81), true, ControlResult::Idle)
+            .is_none());
+        let guards = jobs.retire();
+        assert_eq!(guards.len(), 2);
+        for guard in guards {
+            assert!(guard.detach());
+        }
+        assert_eq!(ledger.reserved(), 0);
+        assert_eq!(jobs.current_job(), None);
+    }
+}
