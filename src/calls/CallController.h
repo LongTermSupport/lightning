@@ -237,6 +237,7 @@ private:
     bool rosterIsExactlyTwo(const QString &sender) const;
     bool pendingInviteTerminal(const CallSignal &signal) const;
     void cancelPendingInvite();
+    void invalidateMembership(const QString &roomId);
     void beginAnswer(bool camera, const QString &offer);
     void handleAnswer(const CallSignal &signal);
     void handleHangup(const CallSignal &signal);

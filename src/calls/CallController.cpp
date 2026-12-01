@@ -118,8 +118,13 @@ void CallController::setClient(MatrixClient *client)
             &CallController::onTurnServers);
     connect(m_client, &MatrixClient::membersChanged, this,
             [this](const QString &roomId) {
+                invalidateMembership(roomId);
                 if (sessionLive() && roomId == m_session.roomId)
                     Q_EMIT callerDisplayNameChanged();
+            });
+    connect(m_client, &MatrixClient::roomMembershipLost, this,
+            [this](const QString &roomId, const QString &, const QString &) {
+                invalidateMembership(roomId);
             });
     connect(m_client, &MatrixClient::roomMembersReceived, this,
             &CallController::onRoomMembersReceived);
@@ -406,23 +411,21 @@ void CallController::onRemoteCandidates(const QString &roomId,
 {
     if (own)
         return;
-    if (!sessionLive()) {
-        if (!m_pendingInvite.active || !m_mediaBackend)
-            return;
+    if (m_pendingInvite.active && m_mediaBackend) {
         const CallSignal &pending = m_pendingInvite.signal;
-        if (roomId != pending.roomId || callId != pending.callId
-            || sender.isEmpty() || sender != pending.sender
-            || (!pending.partyId.isEmpty()
-                && partyId != pending.partyId))
+        if (roomId == pending.roomId && callId == pending.callId
+            && !sender.isEmpty() && sender == pending.sender
+            && (pending.partyId.isEmpty()
+                || partyId == pending.partyId)) {
+            for (const QVariant &value : candidates) {
+                if (m_pendingInvite.earlyCandidates.size() >= 64)
+                    break;
+                m_pendingInvite.earlyCandidates.append(value);
+            }
             return;
-        for (const QVariant &value : candidates) {
-            if (m_pendingInvite.earlyCandidates.size() >= 64)
-                break;
-            m_pendingInvite.earlyCandidates.append(value);
         }
-        return;
     }
-    if (!m_mediaBackend || m_session.rtc
+    if (!sessionLive() || !m_mediaBackend || m_session.rtc
         || roomId != m_session.roomId || callId != m_session.callId)
         return;
     // Call and party IDs are room-visible. Only the bound peer may direct
@@ -704,6 +707,7 @@ bool CallController::answer(bool camera)
         m_answerRoom.clear();
         m_answerCallId.clear();
         m_lastRefusal = QStringLiteral("membership_unverified");
+        endSession(EndReason::SessionLost);
         return false;
     }
     m_answerOp = op;
@@ -1238,6 +1242,31 @@ void CallController::cancelPendingInvite()
     m_pendingInvite.active = false;
     m_pendingInvite.earlyCandidates.clear();
     m_membershipTimer.stop();
+}
+
+void CallController::invalidateMembership(const QString &roomId)
+{
+    if (!m_client || roomId.isEmpty())
+        return;
+    const RoomInfo room = m_client->roomInfo(roomId);
+    const bool left = room.membership == RoomInfo::Left
+        || room.membership == RoomInfo::Knocked;
+    const bool pairInvalid =
+        room.joinedMemberCount > 0 && room.joinedMemberCount != 2;
+    if (!left && !pairInvalid)
+        return;
+    if (m_pendingInvite.active
+        && m_pendingInvite.signal.roomId == roomId)
+        cancelPendingInvite();
+    if (m_pendingAnswer.active && m_answerRoom == roomId)
+        m_pendingAnswer = PendingAnswer();
+    if (sessionLive() && m_session.roomId == roomId
+        && m_session.direction == Direction::Inbound
+        && (m_state == State::Ringing || m_state == State::Connecting
+            || m_state == State::Active)) {
+        m_lastRefusal = QStringLiteral("membership_not_two");
+        endSession(EndReason::SessionLost);
+    }
 }
 
 void CallController::acceptIncomingInvite(const CallSignal &signal,
