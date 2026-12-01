@@ -532,6 +532,27 @@ private Q_SLOTS:
         QCOMPARE(error, QStringLiteral("digest"));
     }
 
+    void writtenMembersMatchTheManifestBeforePreview()
+    {
+        QString error;
+        const QByteArray bytes = buildManifest(validManifest(true), &error);
+        QVERIFY2(!bytes.isEmpty(), qPrintable(error));
+        const ParseResult result = parseManifest(bytes);
+        QVERIFY2(result.ok, qPrintable(result.error));
+        QCOMPARE(result.manifest.entries.size(), 2);
+
+        for (const Entry &entry : result.manifest.entries) {
+            const QByteArray data = entry.name == QLatin1String(kRoomKeysEntryName)
+                ? kRoomKeys : settingsDocument();
+            QVERIFY2(!data.isEmpty(), qPrintable(entry.name));
+            QVERIFY2(entryMatches(entry, data, &error), qPrintable(error));
+        }
+
+        const SettingsPreview preview = previewSettings(settingsDocument(), {});
+        QVERIFY2(preview.ok, qPrintable(preview.error));
+        QCOMPARE(preview.document.settings.value(QStringLiteral("textScale")).toInt(), 120);
+    }
+
     void omissionsAreEnumAndHonest()
     {
         QJsonObject root = validObject();
