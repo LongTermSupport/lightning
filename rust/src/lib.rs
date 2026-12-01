@@ -20274,7 +20274,7 @@ mod media_family_outcome_tests {
             let err = take(super::mx_rust_get_url_preview(handle, plain.as_ptr(), 9101));
             assert!(err.contains("unsupported or credentialed URL"), "{err}");
             let err = take(super::mx_rust_gif_get(handle, plain.as_ptr(), 9102));
-            assert!(err.contains("invalid provider URL"), "{err}");
+            assert!(err.contains("unsupported or credentialed URL"), "{err}");
             let err = take(super::mx_rust_gif_download(handle, foreign.as_ptr(), 9103));
             assert!(err.contains("gif host not allowed"), "{err}");
             let err = take(super::mx_rust_link_media_fetch(
