@@ -1626,7 +1626,8 @@ Rectangle {
                             roomHeaderActions.foldedActions
                                 .indexOf(objectName) >= 0
                         visible: available && !folded
-                        property bool available: pane.roomId !== ""
+                        property bool available:
+                            pane.roomId !== "" && app.roomInfo.supported
                         iconName: "info"
                         active: root.infoOpen && infoPanel.section !== "people"
                         property string actionLabel: qsTr("Room information")
@@ -1727,6 +1728,8 @@ Rectangle {
                         AppMenuItem {
                             objectName: "overflowRoomInfo"
                             visible: roomInfoButton.folded
+                                     || (app.roomInfo
+                                         && !app.roomInfo.supported)
                             iconName: "info"
                             text: roomInfoButton.actionLabel
                             onTriggered: roomInfoButton.clicked()
@@ -5561,7 +5564,7 @@ Rectangle {
                         AppButton {
                             objectName: "emptyRoomInfoButton"
                             text: qsTr("Room information")
-                            visible: pane.roomId !== ""
+                            visible: app.roomInfo && app.roomInfo.supported
                             onClicked: root.toggleRoomInfo()
                         }
                     }

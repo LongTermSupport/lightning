@@ -471,10 +471,22 @@ public:
         if (!QTest::qWaitForWindowActive(quick))
             return false;
         settle();
-        // Production navigation: the room information action opens the panel
-        // even when the backend cannot manage rooms.
-        if (!QMetaObject::invokeMethod(pane, "toggleRoomInfo"))
+        // Production navigation: the header overflow carries the room
+        // information action when the backend cannot manage rooms.
+        QObject *menu = quick->findChild<QObject *>(
+            QStringLiteral("roomHeaderOverflowMenu"));
+        if (!menu)
             return false;
+        QMetaObject::invokeMethod(menu, "open");
+        if (!QTest::qWaitFor([&] {
+                return menu->property("opened").toBool();
+            }, kSignalTimeoutMs))
+            return false;
+        QObject *roomInfoRow = menu->findChild<QObject *>(
+            QStringLiteral("overflowRoomInfo"));
+        if (!roomInfoRow || !roomInfoRow->property("visible").toBool())
+            return false;
+        QMetaObject::invokeMethod(roomInfoRow, "triggered");
         if (!QTest::qWaitFor([&] {
                 return pane->property("infoOpen").toBool();
             }, kSignalTimeoutMs))
