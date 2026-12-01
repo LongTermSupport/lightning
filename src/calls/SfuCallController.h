@@ -991,6 +991,7 @@ private:
     struct RemoteTrackMute {
         bool muted = false;
         int changes = 0;
+        quint64 captionGeneration = 0;
     };
     QHash<QString, RemoteTrackMute> m_remoteTrackMuted;
     QStringList m_retiredCaptionTracks;

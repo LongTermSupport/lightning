@@ -2884,14 +2884,16 @@ void SfuCallController::onSfuParticipants(const QVariantList &updates)
     QVariantList previous;
     for (const QVariantMap &row : std::as_const(m_publisherParticipants))
         previous.append(row);
-    retireRemovedCaptionTracks(0, previous, updates, m_resumeSnapshotPending);
-    noteRemoteTrackMutes(updates);
     QSet<QString> present;
     for (const QVariant &row : updates)
         present.insert(row.toMap().value(QStringLiteral("identity")).toString());
     // The resume snapshot lists everyone, us included; a one-participant
-    // broadcast that lands first must not drop the rest.
-    if (m_resumeSnapshotPending && present.contains(m_ownIdentity)) {
+    // broadcast that lands first must not retire or drop the rest.
+    const bool confirmedSnapshot =
+        m_resumeSnapshotPending && present.contains(m_ownIdentity);
+    retireRemovedCaptionTracks(0, previous, updates, confirmedSnapshot);
+    noteRemoteTrackMutes(updates);
+    if (confirmedSnapshot) {
         m_resumeSnapshotPending = false;
         for (auto it = m_publisherParticipants.begin(); it != m_publisherParticipants.end();) {
             if (present.contains(it.key()))
@@ -2957,18 +2959,25 @@ void SfuCallController::noteRemoteTrackMutes(const QVariantList &updates,
                 if (m_remoteTrackMuted.size() >= kMaxTrackedTracks)
                     continue;
                 it = m_remoteTrackMuted.insert(trackSid,
-                                               RemoteTrackMute{muted, 0});
-            } else if (it->muted == muted) {
-                continue;
+                                               RemoteTrackMute{ muted, 0, 0 });
             }
-            it->muted = muted;
-            ++it->changes;
+            const bool changed = it->muted != muted;
+            if (changed) {
+                it->muted = muted;
+                ++it->changes;
+            }
 #ifdef HAVE_LIGHTNING_WEBRTC
+            const QString kind =
+                track.value(QStringLiteral("kind")).toString();
+            const QString source =
+                track.value(QStringLiteral("source")).toString();
+            const bool audio = kind == QLatin1String("audio")
+                || (kind.isEmpty()
+                    && source == QLatin1String("microphone"));
             SfuMediaEngine *engine = connection == 0
                 ? m_engine.data()
                 : m_subscriberEngines.value(connection).data();
-            if (engine && track.value(QStringLiteral("kind")).toString()
-                    == QLatin1String("audio")) {
+            if (engine && audio) {
                 // Subscriber rows carry the connection prefix; the engine
                 // keys a track by the SID inside its own SDP.
                 const QString prefix =
@@ -2977,9 +2986,14 @@ void SfuCallController::noteRemoteTrackMutes(const QVariantList &updates,
                     ? trackSid
                     : (trackSid.startsWith(prefix) ? trackSid.mid(prefix.size())
                                                    : trackSid);
+                // Every authoritative row re-admits a live publication; a
+                // retirement is cleared only by one of these.
+                it->captionGeneration = engine->admitCaptionTrack(engineKey);
                 engine->setRemoteTrackMuted(engineKey, muted);
             }
 #endif
+            if (!changed)
+                continue;
             if (it->changes > 5 && it->changes % 50 != 0)
                 continue;
             qCInfo(lcSfuCall)
@@ -2999,6 +3013,9 @@ void SfuCallController::retireRemoteCaptionTrack(int connection,
     const QString key = connection == 0
         ? trackKey
         : QStringLiteral("c%1:").arg(connection) + trackKey;
+    const auto muted = m_remoteTrackMuted.constFind(key);
+    const quint64 generation =
+        muted == m_remoteTrackMuted.cend() ? 0 : muted->captionGeneration;
     m_remoteTrackMuted.remove(key);
     if (!m_retiredCaptionTracks.contains(trackKey)) {
         m_retiredCaptionTracks.append(trackKey);
@@ -3010,7 +3027,7 @@ void SfuCallController::retireRemoteCaptionTrack(int connection,
         ? m_engine.data()
         : m_subscriberEngines.value(connection).data();
     if (engine)
-        engine->retireCaptionTrack(trackKey);
+        engine->retireCaptionTrack(trackKey, generation);
 #endif
 }
 

@@ -21,6 +21,7 @@
 
 #include "calls/ReceiveVideoCodecs.h"
 #include "calls/StreamInfoStats.h"
+#include "calls/captions/CaptionTypes.h"
 #include "calls/CaptureDeviceSelection.h"
 #include "calls/ShareAudioSources.h"
 #include "calls/ShareCaptureRetry.h"
@@ -242,12 +243,21 @@ public:
     void setCaptionMixer(std::shared_ptr<CaptionAudioMixer> mixer);
     void setCaptionTapEnabled(bool enabled);
     bool captionTapEnabled() const;
+    /// The controller's current recognition stream. The tap tags every sample
+    /// with the stream it was admitted under, so a restarted recognizer
+    /// rejects audio captured for the previous request.
+    void setCaptionStreamId(const CaptionStreamId &id);
+    /// A live publication from the participant list; returns its
+    /// connection-scoped generation for a later retireCaptionTrack().
+    quint64 admitCaptionTrack(const QString &trackKey);
     /// A remote track's mute is authoritative from the SFU; a muted track is
     /// fenced off its current mixer generation until it is unmuted.
     void setRemoteTrackMuted(const QString &trackKey, bool muted);
     /// A publication removed from the participant's track list: fence its
     /// generation and forget any mute bookkeeping, before the pad retires.
-    void retireCaptionTrack(const QString &trackKey);
+    /// A retirement carrying an older generation than the current publication
+    /// is ignored, so a late signal cannot fence a replacement.
+    void retireCaptionTrack(const QString &trackKey, quint64 generation = 0);
 
     /// Start a session. Tears down any previous one; the generation bump
     /// invalidates in-flight callbacks. Media keys are kept: they belong to
@@ -470,6 +480,24 @@ public:
     int captionTrackRemovalsForTest() const
     {
         return m_captionTrackRemovals.load();
+    }
+    quint64 captionPublicationGenerationForTest(const QString &trackKey) const
+    {
+        QMutexLocker lock(&m_captionMutex);
+        return m_captionPublications.value(trackKey).generation;
+    }
+    bool captionPublicationRetiredForTest(const QString &trackKey) const
+    {
+        QMutexLocker lock(&m_captionMutex);
+        return m_captionPublications.value(trackKey).retired;
+    }
+    void setCaptionReconcileDelayForTest(int ms)
+    {
+        m_captionReconcileDelayMs.store(ms);
+    }
+    bool captionReconcileSleepingForTest() const
+    {
+        return m_captionReconcileSleeping.load() != 0;
     }
     static bool audioLevelExtensionAvailable();
     static constexpr int kAudioLevelExtId = 1;
@@ -967,9 +995,14 @@ private:
         // sample in flight across teardown never dereferences the engine.
         std::atomic<bool> live{true};
         std::atomic<bool> muted{false};
+        std::atomic<bool> retired{false};
         quint64 generation = 0;
         QString trackKey;
+        CaptionStreamId streamId;
+        qint64 firstMediaUs = -1;
+        qint64 clockBaseUs = -1;
         qint64 nextArrivalUs = -1;
+        qint64 lastArrivalUs = -1;
         std::shared_ptr<CaptionAudioMixer> mixer;
         std::shared_ptr<CaptionTapCounters> counters;
         std::atomic<bool> holdForTest{false};
@@ -977,19 +1010,31 @@ private:
         // Shared by the callback and detach, so no sample outlives its track.
         QMutex mutex;
     };
+    struct CaptionPublication {
+        quint64 generation = 0;
+        bool retired = false;
+    };
     mutable QMutex m_captionMutex;
     std::shared_ptr<CaptionAudioMixer> m_captionMixer;
     bool m_captionTapEnabled = false;
-    /// Generations grow: a re-added track outranks a removed tap's late samples.
-    std::atomic<quint64> m_captionGeneration{0};
+    CaptionStreamId m_captionStreamId;
+    /// Generations are connection-scoped: the high half is unique to this
+    /// engine, so two engines sharing a mixer cannot fence each other's keys.
+    const quint64 m_captionGenerationBase;
+    quint64 m_captionLocalGeneration = 0;
     std::shared_ptr<CaptionTapCounters> m_captionCounters =
         std::make_shared<CaptionTapCounters>();
     std::atomic<quint64> m_captionTrackRemovals{0};
     QHash<GstElement *, std::shared_ptr<CaptionTapState>> m_captionTaps;
+    QHash<QString, CaptionPublication> m_captionPublications;
     QSet<QString> m_remoteMutedTracks;
     bool m_failCaptionBranchForTest = false;
     std::atomic<int> m_initialAttachDelayMs{0};
     std::atomic<int> m_initialAttachSleeping{0};
+    std::atomic<int> m_captionReconcileDelayMs{0};
+    std::atomic<int> m_captionReconcileSleeping{0};
+    quint64 nextCaptionGeneration();
+    bool captionPublicationLive(const QString &trackKey) const;
     std::atomic<bool> m_echoCancel{false};
     bool m_micEchoAfterStart = false;
     bool m_echoGivenUp = false;

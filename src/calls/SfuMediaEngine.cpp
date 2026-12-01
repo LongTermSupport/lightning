@@ -86,6 +86,9 @@
 #include <gst/webrtc/webrtc.h>
 
 namespace {
+// The high generation half identifies the engine, so two connections' taps
+// feeding one mixer never share a fence.
+std::atomic<quint64> g_captionConnectionEpoch{0};
 std::atomic<bool> g_shareHardwareEncoderFailed{false};
 std::atomic<bool> g_shareDmaBufCaptureFailed{false};
 std::atomic<bool> g_shareSystemMemoryCaptureFailed{false};
@@ -1263,6 +1266,7 @@ bool SfuMediaEngine::runtimeAvailable(QString *whyNot)
 
 SfuMediaEngine::SfuMediaEngine(QObject *parent)
     : QObject(parent)
+    , m_captionGenerationBase(g_captionConnectionEpoch.fetch_add(1) << 32)
     , m_sendCryptor(std::make_unique<CallFrameCryptor>())
 {
     m_echoReference = std::make_shared<calls::noise::EchoReference>();
@@ -1347,6 +1351,7 @@ void SfuMediaEngine::teardown(bool endOfCall)
         // Consent is per call, not per engine; a reconnect keeps it.
         m_captionTapEnabled = false;
         m_remoteMutedTracks.clear();
+        m_captionPublications.clear();
     }
     for (const QString &cid : m_asyncStarts.keys())
         detachPendingStart(cid, m_publishedBins.value(cid, nullptr),
@@ -10792,6 +10797,18 @@ bool captionBranchPresent(GstElement *bin)
 }
 }
 
+quint64 SfuMediaEngine::nextCaptionGeneration()
+{
+    // Caller holds m_captionMutex; the local half stays increasing per engine.
+    return m_captionGenerationBase | (++m_captionLocalGeneration);
+}
+
+bool SfuMediaEngine::captionPublicationLive(const QString &trackKey) const
+{
+    const auto it = m_captionPublications.constFind(trackKey);
+    return it == m_captionPublications.cend() || !it->retired;
+}
+
 void SfuMediaEngine::setCaptionMixer(std::shared_ptr<CaptionAudioMixer> mixer)
 {
     {
@@ -10828,6 +10845,49 @@ bool SfuMediaEngine::captionTapActive() const
     return m_captionTapEnabled && m_captionMixer != nullptr;
 }
 
+void SfuMediaEngine::setCaptionStreamId(const CaptionStreamId &id)
+{
+    QHash<GstElement *, std::shared_ptr<CaptionTapState>> taps;
+    {
+        QMutexLocker lock(&m_captionMutex);
+        if (m_captionStreamId == id)
+            return;
+        m_captionStreamId = id;
+        taps = m_captionTaps;
+    }
+    for (const auto &tap : std::as_const(taps)) {
+        QMutexLocker lock(&tap->mutex);
+        tap->streamId = id;
+    }
+}
+
+quint64 SfuMediaEngine::admitCaptionTrack(const QString &trackKey)
+{
+    if (trackKey.isEmpty())
+        return 0;
+    QMutexLocker lock(&m_captionMutex);
+    CaptionPublication &publication = m_captionPublications[trackKey];
+    const bool fresh = publication.generation == 0 || publication.retired;
+    if (fresh) {
+        publication.generation = nextCaptionGeneration();
+        publication.retired = false;
+    }
+    for (const auto &tap : std::as_const(m_captionTaps)) {
+        if (tap->trackKey != trackKey)
+            continue;
+        QMutexLocker tapLock(&tap->mutex);
+        if (fresh || tap->retired.load()) {
+            tap->generation = nextCaptionGeneration();
+            tap->retired.store(false);
+            tap->firstMediaUs = -1;
+            tap->clockBaseUs = -1;
+            tap->nextArrivalUs = -1;
+            tap->lastArrivalUs = -1;
+        }
+    }
+    return publication.generation;
+}
+
 void SfuMediaEngine::rebuildAudioBinsForCaptionTap()
 {
     if (!m_active || !m_subscriber.pipeline)
@@ -10858,7 +10918,7 @@ void SfuMediaEngine::reconcileCaptionTapForPad(GstPad *pad, quint64 generation)
 {
     if (!pad || !m_active || generation != m_generation.load())
         return;
-    const bool want = captionTapActive();
+    QString trackKey;
     GstElement *bin = nullptr;
     {
         QMutexLocker lock(&m_receiveBinMutex);
@@ -10867,53 +10927,62 @@ void SfuMediaEngine::reconcileCaptionTapForPad(GstPad *pad, quint64 generation)
             || it->kind != QLatin1String("audio") || !it->bin
             || it->isolateProbe != 0 || it->rebuilding)
             return;
-        bin = it->bin;
+        trackKey = it->trackKey;
+        bin = GST_ELEMENT(gst_object_ref(it->bin));
     }
-    if (captionBranchPresent(bin) == want)
-        return;
+    bool want = false;
     {
+        QMutexLocker lock(&m_captionMutex);
+        want = m_captionTapEnabled && m_captionMixer != nullptr
+            && captionPublicationLive(trackKey);
+    }
+    const bool present = captionBranchPresent(bin);
+    if (present != want) {
         QMutexLocker lock(&m_receiveBinMutex);
         auto it = m_receiveBins.find(pad);
-        if (it == m_receiveBins.end() || it->isolateProbe != 0
-            || it->rebuilding)
+        if (it != m_receiveBins.end() && it->bin == bin
+            && it->isolateProbe == 0 && !it->rebuilding) {
+            it->isolateProbe = gst_pad_add_probe(
+                pad,
+                static_cast<GstPadProbeType>(
+                    GST_PAD_PROBE_TYPE_BUFFER
+                    | GST_PAD_PROBE_TYPE_BUFFER_LIST),
+                dropRetiredPadProbe, nullptr, nullptr);
+            lock.unlock();
+            gst_object_unref(bin);
+            rebuildReceiveBin(pad, generation, true);
             return;
-        it->isolateProbe = gst_pad_add_probe(
-            pad,
-            static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_BUFFER
-                                         | GST_PAD_PROBE_TYPE_BUFFER_LIST),
-            dropRetiredPadProbe, nullptr, nullptr);
+        }
     }
-    rebuildReceiveBin(pad, generation, true);
+    gst_object_unref(bin);
 }
 
 void SfuMediaEngine::attachCaptionTap(GstElement *bin, const QString &trackKey)
 {
     if (!bin)
         return;
-    std::shared_ptr<CaptionAudioMixer> mixer;
-    {
-        QMutexLocker lock(&m_captionMutex);
-        if (!m_captionTapEnabled || !m_captionMixer
-            || m_captionTaps.contains(bin))
-            return;
-        mixer = m_captionMixer;
-    }
     GstElement *appsink = gst_bin_get_by_name(GST_BIN(bin), "capsink");
     if (!appsink)
         return;
-    auto tap = std::make_shared<CaptionTapState>();
-    tap->generation = ++m_captionGeneration;
-    tap->trackKey = trackKey;
-    tap->mixer = mixer;
-    tap->counters = m_captionCounters;
+    std::shared_ptr<CaptionTapState> tap;
     {
         QMutexLocker lock(&m_captionMutex);
-        if (!m_captionTapEnabled || m_captionMixer != mixer
+        if (!m_captionTapEnabled || !m_captionMixer
             || m_captionTaps.contains(bin)) {
             gst_object_unref(appsink);
             return;
         }
+        CaptionPublication &publication = m_captionPublications[trackKey];
+        if (publication.generation == 0)
+            publication.generation = nextCaptionGeneration();
+        tap = std::make_shared<CaptionTapState>();
+        tap->generation = nextCaptionGeneration();
+        tap->trackKey = trackKey;
+        tap->streamId = m_captionStreamId;
+        tap->mixer = m_captionMixer;
+        tap->counters = m_captionCounters;
         tap->muted.store(m_remoteMutedTracks.contains(trackKey));
+        tap->retired.store(publication.retired);
         m_captionTaps.insert(bin, tap);
     }
     auto *ctx = new CaptionTapCtx;
@@ -10928,25 +10997,56 @@ void SfuMediaEngine::attachCaptionTap(GstElement *bin, const QString &trackKey)
         if (buffer && gst_buffer_map(buffer, &map, GST_MAP_READ)) {
             const int count = int(map.size / sizeof(qint16));
             if (count > 0) {
+                quint64 generation = 0;
+                CaptionStreamId stream;
+                bool active = false;
+                {
+                    QMutexLocker lock(&tap->mutex);
+                    active = tap->live.load() && !tap->muted.load()
+                        && !tap->retired.load();
+                    generation = tap->generation;
+                    stream = tap->streamId;
+                }
                 if (tap->holdForTest.load()) {
                     tap->heldForTest.store(true);
                     while (tap->holdForTest.load())
                         QThread::msleep(2);
                 }
                 QMutexLocker lock(&tap->mutex);
-                if (tap->live.load() && !tap->muted.load()) {
-                    if (tap->nextArrivalUs < 0)
-                        tap->nextArrivalUs = gst_util_get_timestamp() / 1000;
-                    const qint64 arrivalUs = tap->nextArrivalUs;
-                    tap->nextArrivalUs +=
-                        qint64(count) * 1000000
-                        / CaptionAudioMixer::kSampleRate;
-                    tap->mixer->push(tap->trackKey, tap->generation,
-                                     reinterpret_cast<const qint16 *>(map.data),
+                if (!active || !tap->live.load() || tap->muted.load()
+                    || tap->retired.load() || tap->generation != generation
+                    || tap->streamId != stream) {
+                    tap->counters->late.fetch_add(quint64(count));
+                } else {
+                    const qint64 mediaUs = GST_BUFFER_PTS_IS_VALID(buffer)
+                        ? qint64(GST_BUFFER_PTS(buffer) / 1000)
+                        : -1;
+                    qint64 arrivalUs = -1;
+                    if (mediaUs >= 0) {
+                        if (tap->firstMediaUs < 0) {
+                            tap->firstMediaUs = mediaUs;
+                            tap->clockBaseUs =
+                                gst_util_get_timestamp() / 1000;
+                        }
+                        arrivalUs = tap->clockBaseUs
+                            + (mediaUs - tap->firstMediaUs);
+                    } else {
+                        if (tap->nextArrivalUs < 0)
+                            tap->nextArrivalUs =
+                                gst_util_get_timestamp() / 1000;
+                        arrivalUs = tap->nextArrivalUs;
+                    }
+                    if (arrivalUs < 0)
+                        arrivalUs = gst_util_get_timestamp() / 1000;
+                    tap->nextArrivalUs = arrivalUs
+                        + qint64(count) * 1000000
+                            / CaptionAudioMixer::kSampleRate;
+                    tap->lastArrivalUs = tap->nextArrivalUs;
+                    tap->mixer->push(stream, tap->trackKey, generation,
+                                     reinterpret_cast<const qint16 *>(
+                                         map.data),
                                      count, arrivalUs);
                     tap->counters->samples.fetch_add(quint64(count));
-                } else {
-                    tap->counters->late.fetch_add(quint64(count));
                 }
             }
             gst_buffer_unmap(buffer, &map);
@@ -10973,9 +11073,10 @@ void SfuMediaEngine::detachCaptionTap(GstElement *bin, const QString &trackKey)
     QMutexLocker lock(&tap->mutex);
     if (!tap->live.exchange(false))
         return;
-    if (tap->mixer) {
+    if (tap->mixer && !tap->muted.load() && !tap->retired.load()) {
         // Retire from the mixer this tap actually fed, not a replacement.
-        tap->mixer->removeTrack(trackKey.isEmpty() ? tap->trackKey : trackKey);
+        tap->mixer->removeTrack(trackKey.isEmpty() ? tap->trackKey : trackKey,
+                                tap->generation);
         m_captionTrackRemovals.fetch_add(1);
     }
 }
@@ -10991,8 +11092,8 @@ void SfuMediaEngine::detachAllCaptionTaps()
         QMutexLocker lock(&tap->mutex);
         if (!tap->live.exchange(false))
             continue;
-        if (tap->mixer) {
-            tap->mixer->removeTrack(tap->trackKey);
+        if (tap->mixer && !tap->muted.load() && !tap->retired.load()) {
+            tap->mixer->removeTrack(tap->trackKey, tap->generation);
             m_captionTrackRemovals.fetch_add(1);
         }
     }
@@ -11002,67 +11103,69 @@ void SfuMediaEngine::setRemoteTrackMuted(const QString &trackKey, bool muted)
 {
     if (trackKey.isEmpty())
         return;
-    std::shared_ptr<CaptionTapState> tap;
-    {
-        QMutexLocker lock(&m_captionMutex);
-        if (muted)
-            m_remoteMutedTracks.insert(trackKey);
-        else
-            m_remoteMutedTracks.remove(trackKey);
-        for (auto it = m_captionTaps.cbegin(); it != m_captionTaps.cend(); ++it) {
-            if (it.value()->trackKey == trackKey) {
-                tap = it.value();
-                break;
+    QMutexLocker lock(&m_captionMutex);
+    if (muted)
+        m_remoteMutedTracks.insert(trackKey);
+    else
+        m_remoteMutedTracks.remove(trackKey);
+    for (const auto &tap : std::as_const(m_captionTaps)) {
+        if (tap->trackKey != trackKey)
+            continue;
+        QMutexLocker tapLock(&tap->mutex);
+        if (!tap->live.load())
+            return;
+        if (muted) {
+            if (tap->muted.exchange(true))
+                return;
+            if (tap->mixer && !tap->retired.load()) {
+                tap->mixer->removeTrack(tap->trackKey, tap->generation);
+                m_captionTrackRemovals.fetch_add(1);
             }
+        } else {
+            if (!tap->muted.exchange(false))
+                return;
+            // The retired generation stays rejected; the resumed one is newer.
+            tap->generation = nextCaptionGeneration();
+            tap->firstMediaUs = -1;
+            tap->clockBaseUs = -1;
+            tap->nextArrivalUs = -1;
+            tap->lastArrivalUs = -1;
         }
-    }
-    if (!tap)
         return;
-    QMutexLocker lock(&tap->mutex);
-    if (!tap->live.load())
-        return;
-    if (muted) {
-        if (tap->muted.exchange(true))
-            return;
-        if (tap->mixer) {
-            tap->mixer->removeTrack(tap->trackKey);
-            m_captionTrackRemovals.fetch_add(1);
-        }
-    } else {
-        if (!tap->muted.exchange(false))
-            return;
-        // The retired generation stays rejected; the resumed one is newer,
-        // and its clock restarts at the resumed audio rather than the mute.
-        tap->generation = ++m_captionGeneration;
-        tap->nextArrivalUs = -1;
     }
 }
 
-void SfuMediaEngine::retireCaptionTrack(const QString &trackKey)
+void SfuMediaEngine::retireCaptionTrack(const QString &trackKey,
+                                        quint64 generation)
 {
     if (trackKey.isEmpty())
         return;
-    std::shared_ptr<CaptionTapState> tap;
-    {
-        QMutexLocker lock(&m_captionMutex);
-        m_remoteMutedTracks.remove(trackKey);
-        for (auto it = m_captionTaps.cbegin(); it != m_captionTaps.cend(); ++it) {
-            if (it.value()->trackKey == trackKey) {
-                tap = it.value();
-                break;
-            }
-        }
+    QMutexLocker lock(&m_captionMutex);
+    auto publication = m_captionPublications.find(trackKey);
+    if (publication == m_captionPublications.end()) {
+        CaptionPublication fence;
+        fence.generation = nextCaptionGeneration();
+        fence.retired = true;
+        publication = m_captionPublications.insert(trackKey, fence);
+    } else {
+        // A signal about a publication the mixer has already replaced must not
+        // fence the replacement.
+        if (generation != 0 && publication->generation > generation)
+            return;
+        publication->retired = true;
     }
-    if (!tap)
+    m_remoteMutedTracks.remove(trackKey);
+    for (const auto &tap : std::as_const(m_captionTaps)) {
+        if (tap->trackKey != trackKey)
+            continue;
+        QMutexLocker tapLock(&tap->mutex);
+        if (!tap->live.load() || tap->retired.exchange(true))
+            return;
+        if (tap->mixer && !tap->muted.load()) {
+            tap->mixer->removeTrack(tap->trackKey, tap->generation);
+            m_captionTrackRemovals.fetch_add(1);
+        }
         return;
-    QMutexLocker lock(&tap->mutex);
-    if (!tap->live.load())
-        return;
-    if (tap->muted.exchange(true))
-        return;
-    if (tap->mixer) {
-        tap->mixer->removeTrack(tap->trackKey);
-        m_captionTrackRemovals.fetch_add(1);
     }
 }
 
@@ -11443,12 +11546,30 @@ void SfuMediaEngine::onPadAdded(GstElement *webrtc, void *pad, void *userData)
     qCInfo(lcSfuMedia)
         << "call diagnosis: a receive chain is RUNNING for stream=" << streamId
         << "mid=" << trackMid << "kind=" << mediaKind;
-    auto *captionPad = static_cast<GstPad *>(pad);
+    const std::shared_ptr<GstPad> captionPad(
+        GST_PAD(gst_object_ref(pad)), [](GstPad *p) { gst_object_unref(p); });
+    const std::shared_ptr<GstElement> captionBin(
+        GST_ELEMENT(gst_object_ref(bin)), [](GstElement *b) {
+            gst_object_unref(b);
+        });
     marshal(engine, [engine, generation, mediaKind, streamId, trackMid,
-                     captionPad] {
+                     captionPad, captionBin] {
         if (engine->m_generation.load() != generation)
             return;
-        engine->reconcileCaptionTapForPad(captionPad, generation);
+        if (const int delay = engine->m_captionReconcileDelayMs.load();
+            delay > 0) {
+            engine->m_captionReconcileSleeping.store(1);
+            QThread::msleep(static_cast<unsigned long>(delay));
+            engine->m_captionReconcileSleeping.store(0);
+        }
+        {
+            QMutexLocker lock(&engine->m_receiveBinMutex);
+            const auto it = engine->m_receiveBins.constFind(captionPad.get());
+            if (it == engine->m_receiveBins.cend()
+                || it->bin != captionBin.get())
+                return;
+        }
+        engine->reconcileCaptionTapForPad(captionPad.get(), generation);
         if (mediaKind == QLatin1String("audio"))
             engine->engageEchoCancellation();
         Q_EMIT engine->remoteTrackAdded(streamId, trackMid, mediaKind);

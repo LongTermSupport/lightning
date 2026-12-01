@@ -1340,6 +1340,52 @@ private Q_SLOTS:
             QStringLiteral("TR_caption_extra")));
     }
 
+    void aResumeDeltaDoesNotRetireRetainedCaptionPublications()
+    {
+        KeyLaneCall c({ QStringLiteral("ADEV"), QStringLiteral("BDEV") });
+        const QString a = KeyLaneCall::identityFor(QStringLiteral("ADEV"));
+        const QString b = KeyLaneCall::identityFor(QStringLiteral("BDEV"));
+        QVariantMap aAudio = sfuTrack(QStringLiteral("microphone"),
+                                      QStringLiteral("TR_resume_a"), false);
+        aAudio.insert(QStringLiteral("kind"), QStringLiteral("audio"));
+        QVariantMap bAudio = sfuTrack(QStringLiteral("microphone"),
+                                      QStringLiteral("TR_resume_b"), false);
+        bAudio.insert(QStringLiteral("kind"), QStringLiteral("audio"));
+        c.deliver({ sfuParticipant(a, QStringLiteral("PA_A"), { aAudio }),
+                    sfuParticipant(b, QStringLiteral("PA_B"), { bAudio }) });
+        QVERIFY(c.call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("TR_resume_a")));
+        QVERIFY(c.call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("TR_resume_b")));
+
+        c.client.emitSfuState(QStringLiteral("resumed"),
+                              QStringLiteral("signal_lost"));
+        // A one-participant publisher delta is not the resume snapshot: the
+        // participant it omits is retained, not retired.
+        c.deliver({ sfuParticipant(b, QStringLiteral("PA_B"), { bAudio }) });
+        QVERIFY(!c.call.retiredCaptionTracksForTest().contains(
+            QStringLiteral("TR_resume_a")));
+        QVERIFY(c.call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("TR_resume_a")));
+        QVERIFY(!c.call.retiredCaptionTracksForTest().contains(
+            QStringLiteral("TR_resume_b")));
+
+        // The real snapshot lists us and A; B left meanwhile.
+        const QVariantMap me = sfuParticipant(
+            QStringLiteral("@me:example.org:MEDEV"), QStringLiteral("PA_ME"),
+            {});
+        c.deliver({ me,
+                    sfuParticipant(a, QStringLiteral("PA_A"), { aAudio }) });
+        QVERIFY(!c.call.retiredCaptionTracksForTest().contains(
+            QStringLiteral("TR_resume_a")));
+        QVERIFY(c.call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("TR_resume_a")));
+        QVERIFY(c.call.retiredCaptionTracksForTest().contains(
+            QStringLiteral("TR_resume_b")));
+        QVERIFY(!c.call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("TR_resume_b")));
+    }
+
     void duplicateTrackRowsPreferAdvertisedFocus()
     {
         KeyLaneCall c({QStringLiteral("ADEV")});
