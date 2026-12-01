@@ -6556,13 +6556,16 @@ true,2147483,
                 GstBuffer *buffer = GST_PAD_PROBE_INFO_BUFFER(info);
                 if (!buffer || !GST_BUFFER_PTS_IS_VALID(buffer))
                     return GST_PAD_PROBE_OK;
-                GstSegment segment;
+                const GstSegment *segment = nullptr;
                 if (GstEvent *event = gst_pad_get_sticky_event(
                         pad, GST_EVENT_SEGMENT, 0)) {
                     gst_event_parse_segment(event, &segment);
                     gst_event_unref(event);
-                    const guint64 running = gst_segment_to_running_time(
-                        &segment, GST_FORMAT_TIME, GST_BUFFER_PTS(buffer));
+                    const guint64 running = segment
+                        ? gst_segment_to_running_time(
+                              segment, GST_FORMAT_TIME,
+                              GST_BUFFER_PTS(buffer))
+                        : GST_CLOCK_TIME_NONE;
                     if (running != GST_CLOCK_TIME_NONE) {
                         const GstClockTime base =
                             gst_element_get_base_time(clock->pipeline);

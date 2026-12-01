@@ -11043,24 +11043,21 @@ void SfuMediaEngine::attachCaptionTap(GstElement *bin, const QString &trackKey)
                     // PTS is stream time; the sink's segment gives the
                     // running time, and base time puts it on the same system
                     // clock as every other receive track and connection.
-                    GstSegment segment;
-                    gboolean haveSegment = FALSE;
+                    const GstSegment *segment = nullptr;
                     if (GstPad *sinkPad = gst_element_get_static_pad(
                             sinkElement, "sink")) {
                         GstEvent *event = gst_pad_get_sticky_event(
                             sinkPad, GST_EVENT_SEGMENT, 0);
                         if (event) {
                             gst_event_parse_segment(event, &segment);
-                            haveSegment = TRUE;
                             gst_event_unref(event);
                         }
                         gst_object_unref(sinkPad);
                     }
                     guint64 running = GST_CLOCK_TIME_NONE;
-                    if (haveSegment && GST_BUFFER_PTS_IS_VALID(buffer))
+                    if (segment && GST_BUFFER_PTS_IS_VALID(buffer))
                         running = gst_segment_to_running_time(
-                            &segment, GST_FORMAT_TIME,
-                            GST_BUFFER_PTS(buffer));
+                            segment, GST_FORMAT_TIME, GST_BUFFER_PTS(buffer));
                     qint64 arrivalUs = -1;
                     if (running != GST_CLOCK_TIME_NONE) {
                         const GstClockTime base =
