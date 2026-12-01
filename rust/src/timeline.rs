@@ -5256,9 +5256,9 @@ async fn hidden_thread_replies(
         let Ok(event) = reply.raw().deserialize() else { continue };
         let ts = u64::from(event.origin_server_ts().get());
         let is_latest = latest_ts == Some(ts)
-            || event
-                .event_id()
-                .is_some_and(|event_id| cached_latest.as_ref().is_some_and(|id| id == event_id));
+            || cached_latest
+                .as_ref()
+                .is_some_and(|id| id.as_ref() == event.event_id());
         if shown_by_filter(&event, &rules, false) {
             if newest_shown
                 .as_ref()
@@ -10688,7 +10688,7 @@ mod thread_utd_tests {
         let timeline = TimelineBuilder::new(&room)
             .event_filter(lightning_event_filter)
             .with_focus(TimelineFocus::Thread {
-                thread_id: EventId::parse(ROOT).unwrap(),
+                thread_id: matrix_sdk::ruma::EventId::parse(ROOT).unwrap(),
             })
             .build()
             .await
