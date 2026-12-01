@@ -4457,6 +4457,20 @@ bool AppController::aiActionForModel(QObject *timelineModel, const QString &even
     return false;
 }
 
+namespace {
+bool modelContainsEvent(TimelineModel *model, const QString &eventId)
+{
+    if (!model)
+        return false;
+    for (int row = 0; row < model->rowCount(); ++row) {
+        if (model->index(row, 0).data(TimelineModel::EventIdRole).toString()
+            == eventId)
+            return true;
+    }
+    return false;
+}
+}
+
 QString AppController::aiSourceKey(const QString &paneId,
                                     const QString &viewRootId,
                                     const QString &roomId,
@@ -4521,7 +4535,7 @@ void AppController::runLocalAiForModel(const QString &capability,
     QString viewRootId;
     TimelineModel *model = nullptr;
     if (!aiActionForModel(timelineModel, eventId, &pane, &viewRootId, &model)
-        || model->messageDetails(eventId).isEmpty())
+        || !modelContainsEvent(model, eventId))
         return;
     auto *controller = qobject_cast<lightning::ai::AiController *>(ai());
     if (!controller)
