@@ -193,6 +193,7 @@ private slots:
     void everyFaultHasAScheduledBranchAndTest();
     void invariantsAreNamedAndHaveAnOracle();
     void everyReferencedCaseIsPlannedOnce();
+    void everyTransitionNeedsItsOwnOracle();
 
 private:
     QString m_document;
@@ -355,6 +356,25 @@ QString transitionError(const Table &table, const QStringList &states,
     return {};
 }
 
+QString collectCaseReferences(const Table &table, const QString &column,
+                              const QSet<QString> &planned,
+                              QSet<QString> &referenced)
+{
+    if (!table.ok())
+        return table.error;
+    for (const Row &row : table.rows) {
+        const QStringList names = splitList(row.value(column));
+        if (names.isEmpty())
+            return QStringLiteral("missing test oracle for table row");
+        for (const QString &name : names) {
+            if (!planned.contains(name))
+                return QStringLiteral("unplanned test oracle: ") + name;
+            referenced.insert(name);
+        }
+    }
+    return {};
+}
+
 } // namespace
 
 void CallHandoffDocTest::sourceEveryMessageHasAFiniteHandler()
@@ -422,34 +442,47 @@ void CallHandoffDocTest::everyReferencedCaseIsPlannedOnce()
     }
 
     QSet<QString> referenced;
-    const auto collect = [&](const QString &title) {
-        const Table table = parseTable(m_document, title);
-        if (!table.ok())
-            return;
-        for (const Row &row : table.rows) {
-            const QString name = row.value(QStringLiteral("PJ-HO-05 test"));
-            if (!name.isEmpty())
-                referenced.insert(name);
-        }
-    };
-    collect(QStringLiteral("Source transitions"));
-    collect(QStringLiteral("Target transitions"));
-    collect(QStringLiteral("Fault schedules"));
-    collect(QStringLiteral("Protocol constants"));
-    const Table invariants =
-        parseTable(m_document, QStringLiteral("Invariants"));
-    if (invariants.ok()) {
-        for (const Row &row : invariants.rows) {
-            for (const QString &name :
-                 splitList(row.value(QStringLiteral("Enforced by")))) {
-                referenced.insert(name);
-            }
-        }
+    for (const QString &title : {QStringLiteral("Source transitions"),
+                                 QStringLiteral("Target transitions"),
+                                 QStringLiteral("Fault schedules"),
+                                 QStringLiteral("Protocol constants"),
+                                 QStringLiteral("Invariants")}) {
+        const QString column = title == QStringLiteral("Invariants")
+            ? QStringLiteral("Enforced by") : QStringLiteral("PJ-HO-05 test");
+        const QString error = collectCaseReferences(
+            parseTable(m_document, title), column, planned, referenced);
+        QVERIFY2(error.isEmpty(), qPrintable(title + QStringLiteral(": ") + error));
     }
-    for (const QString &name : referenced)
-        QVERIFY2(planned.contains(name), qPrintable(name));
     for (const QString &name : planned)
         QVERIFY2(referenced.contains(name), qPrintable(name));
+}
+
+void CallHandoffDocTest::everyTransitionNeedsItsOwnOracle()
+{
+    const Table plannedTable =
+        parseTable(m_document, QStringLiteral("Planned PJ-HO-05 cases"));
+    QVERIFY2(plannedTable.ok(), qPrintable(plannedTable.error));
+    QSet<QString> planned;
+    for (const Row &row : plannedTable.rows)
+        planned.insert(row.value(QStringLiteral("Case")));
+
+    for (const QString &title : {QStringLiteral("Source transitions"),
+                                 QStringLiteral("Target transitions")}) {
+        Table table = parseTable(m_document, title);
+        QVERIFY2(table.ok(), qPrintable(table.error));
+        QVERIFY(!table.rows.isEmpty());
+        QSet<QString> referenced;
+        QVERIFY(collectCaseReferences(table, QStringLiteral("PJ-HO-05 test"),
+                                      planned, referenced).isEmpty());
+        for (int i = 0; i < table.rows.size(); ++i) {
+            Table missingOracle = table;
+            missingOracle.rows[i].remove(QStringLiteral("PJ-HO-05 test"));
+            referenced.clear();
+            QVERIFY2(!collectCaseReferences(missingOracle,
+                         QStringLiteral("PJ-HO-05 test"), planned, referenced)
+                          .isEmpty(), qPrintable(title));
+        }
+    }
 }
 
 QTEST_APPLESS_MAIN(CallHandoffDocTest)
