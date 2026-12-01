@@ -170,6 +170,8 @@ private:
         // Serial of the camera replacement whose front is still starting;
         // zero when this is the first enable or the switch has completed.
         quint64 cameraSwitchSerial = 0;
+        // Serial of the switch whose front has proved media and is current.
+        quint64 cameraAppliedSerial = 0;
         int cameraPortalFd = -1;
         QString streamId;
         bool negotiating = false;
@@ -211,6 +213,8 @@ public:
                                     bool ok, bool chosenDevice, qint64 tookMs);
     void noteCameraFrontStarted(quintptr token, quint64 sessionSerial,
                                 quintptr frontToken, quint64 serial, bool ok);
+    void noteCameraFrontFrame(quintptr token, quint64 sessionSerial,
+                              quintptr frontToken, quint64 serial);
     void handleCameraLost(quintptr token, quint64 sessionSerial,
                           quintptr frontToken, const QString &category);
     void handleFailure(quintptr token, quint64 sessionSerial,

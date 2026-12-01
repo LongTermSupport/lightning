@@ -4261,6 +4261,7 @@ void AppController::enableCallMediaEngine()
     {
         quint64 generation = 0;
         quint64 serial = 0;
+        QString requestedId;
         CameraSwitchLane lane = CameraSwitchLane::None;
     };
     auto cameraSwitch = std::make_shared<CameraSwitchOwner>();
@@ -4431,6 +4432,7 @@ void AppController::enableCallMediaEngine()
                         return;
                     cameraSwitch->lane = CameraSwitchLane::Legacy;
                     cameraSwitch->serial = serial;
+                    cameraSwitch->requestedId = id;
                     engine->cameraSelectionChanged(callId, serial);
                 });
         connect(engine, &GstCallMediaBackend::cameraSelectionApplied, this,
@@ -4441,7 +4443,7 @@ void AppController::enableCallMediaEngine()
                         return;
                     m_callDevices->noteCameraSwitchApplied(
                         serial, cameraSwitch->generation,
-                        m_callDevices->activeCameraId());
+                        cameraSwitch->requestedId);
                 });
         connect(engine, &GstCallMediaBackend::cameraSelectionFailed, this,
                 [this, cameraSwitch](const QString &, quint64 serial,

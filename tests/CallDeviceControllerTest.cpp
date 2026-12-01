@@ -433,6 +433,58 @@ private Q_SLOTS:
         QVERIFY(changed.count() > before);
     }
 
+    void aFailureKeepsItsCategoryWhenTheCameraTurnsOff()
+    {
+        CallDeviceController devices;
+        const quint64 gen = 34;
+        const quint64 serial = devices.noteCameraSwitchStarted(
+            gen, QStringLiteral("camera-b"));
+        // The backend emits the switch failure before the camera-off state.
+        QVERIFY(devices.noteCameraSwitchFailed(
+            serial, gen, QStringLiteral("busy")));
+        devices.noteCameraSwitchedOff(gen);
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("failed"));
+        QCOMPARE(devices.cameraSwitchFailure(), QStringLiteral("busy"));
+        QVERIFY(devices.appliedCameraId().isEmpty());
+    }
+
+    void aProvenCameraThatFailsClearsItsAppliedId()
+    {
+        CallDeviceController devices;
+        const quint64 gen = 35;
+        const quint64 serial = devices.noteCameraSwitchStarted(
+            gen, QStringLiteral("camera-b"));
+        QVERIFY(devices.noteCameraSwitchApplied(
+            serial, gen, QStringLiteral("camera-b")));
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("active"));
+        QCOMPARE(devices.appliedCameraId(), QStringLiteral("camera-b"));
+
+        QVERIFY(devices.noteCameraSwitchFailed(
+            serial, gen, QStringLiteral("denied")));
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("failed"));
+        QCOMPARE(devices.cameraSwitchFailure(), QStringLiteral("denied"));
+        QVERIFY(devices.appliedCameraId().isEmpty());
+        QVERIFY2(!devices.noteCameraSwitchApplied(
+                     serial, gen, QStringLiteral("camera-b")),
+                 "a failed camera was re-applied");
+    }
+
+    void cameraOffClearsAProvenCamera()
+    {
+        CallDeviceController devices;
+        const quint64 gen = 36;
+        const quint64 serial = devices.noteCameraSwitchStarted(
+            gen, QStringLiteral("camera-b"));
+        QVERIFY(devices.noteCameraSwitchApplied(
+            serial, gen, QStringLiteral("camera-b")));
+        QCOMPARE(devices.appliedCameraId(), QStringLiteral("camera-b"));
+
+        devices.noteCameraSwitchedOff(gen);
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("idle"));
+        QVERIFY(devices.appliedCameraId().isEmpty());
+        QVERIFY(devices.cameraSwitchFailure().isEmpty());
+    }
+
     void selectingACameraWithoutABackendStartsNoSwitch()
     {
         SettingsManager settings;
