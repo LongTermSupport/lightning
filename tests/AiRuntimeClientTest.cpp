@@ -73,6 +73,8 @@ private Q_SLOTS:
     void watchdogTimeoutKills();
     void idleUnloadExitsOnItsOwn();
     void stderrContentNeverReachesTheLog();
+    void runtimeTempDirectoryIsRemovedOnShutdownDuringWork();
+    void runtimeTempDirectoryIsRemovedAfterForcedStop();
     void childEnvironmentCarriesOnlyTheAllowlist();
 };
 
@@ -244,6 +246,36 @@ void AiRuntimeClientTest::stderrContentNeverReachesTheLog()
                         }));
 }
 
+void AiRuntimeClientTest::runtimeTempDirectoryIsRemovedOnShutdownDuringWork()
+{
+    AiRuntimeClient client(kMockRuntime);
+    QSignalSpy exited(&client, &AiRuntime::exited);
+
+    client.run(12, transcriptionRequest(QStringLiteral("slow")));
+    QTRY_VERIFY_WITH_TIMEOUT(!client.runtimeTempPathForTest().isEmpty(), 5000);
+    const QString path = client.runtimeTempPathForTest();
+    QVERIFY(QFileInfo(path).isDir());
+
+    client.shutdown();
+    QVERIFY(exited.wait(15000));
+    QVERIFY(!QFileInfo::exists(path));
+}
+
+void AiRuntimeClientTest::runtimeTempDirectoryIsRemovedAfterForcedStop()
+{
+    AiRuntimeClient client(kMockRuntime);
+    QSignalSpy exited(&client, &AiRuntime::exited);
+
+    client.run(13, transcriptionRequest(QStringLiteral("hang")));
+    QTRY_VERIFY_WITH_TIMEOUT(!client.runtimeTempPathForTest().isEmpty(), 5000);
+    const QString path = client.runtimeTempPathForTest();
+    QVERIFY(QFileInfo(path).isDir());
+
+    client.cancel(13);
+    QVERIFY(exited.wait(15000));
+    QVERIFY(!QFileInfo::exists(path));
+}
+
 void AiRuntimeClientTest::childEnvironmentCarriesOnlyTheAllowlist()
 {
     qputenv("LIGHTNING_AI_TEST_SECRET", "parent-only");
@@ -265,6 +297,7 @@ void AiRuntimeClientTest::childEnvironmentCarriesOnlyTheAllowlist()
 
     const QSet<QString> allowed{QStringLiteral("LANG"), QStringLiteral("LC_ALL"),
                                 QStringLiteral("OMP_NUM_THREADS"),
+                                QStringLiteral("LIGHTNING_AI_RUNTIME_TMPDIR"),
                                 QStringLiteral("SystemRoot")};
     for (const QString &name : std::as_const(names))
         QVERIFY2(allowed.contains(name), qPrintable(name));

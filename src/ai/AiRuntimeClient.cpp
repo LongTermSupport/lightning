@@ -3,6 +3,7 @@
 #include "ai/AiLog.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonValue>
 #include <QLoggingCategory>
@@ -54,6 +55,7 @@ AiRuntimeClient::~AiRuntimeClient()
         m_process.kill();
         m_process.waitForFinished(kQuitKillMs);
     }
+    m_runtimeTempDir.reset();
 }
 
 void AiRuntimeClient::setIdleTimeoutForTest(int milliseconds)
@@ -74,6 +76,11 @@ void AiRuntimeClient::setExtraEnvironment(const QHash<QString, QString> &values)
 int AiRuntimeClient::spawnCount() const
 {
     return m_spawnCount;
+}
+
+QString AiRuntimeClient::runtimeTempPathForTest() const
+{
+    return m_runtimeTempDir ? m_runtimeTempDir->path() : QString();
 }
 
 int AiRuntimeClient::watchdogMs(Capability capability) const
@@ -110,6 +117,10 @@ QProcessEnvironment AiRuntimeClient::minimalEnvironment() const
     if (!systemRoot.isEmpty())
         environment.insert(QStringLiteral("SystemRoot"), systemRoot);
 #endif
+    if (m_runtimeTempDir && m_runtimeTempDir->isValid()) {
+        environment.insert(QStringLiteral("LIGHTNING_AI_RUNTIME_TMPDIR"),
+                           m_runtimeTempDir->path());
+    }
     for (auto it = m_extraEnvironment.constBegin(); it != m_extraEnvironment.constEnd();
          ++it) {
         environment.insert(it.key(), it.value());
@@ -127,6 +138,11 @@ void AiRuntimeClient::startIfNeeded()
     m_stderrBytes = 0;
     m_stopHandled = false;
     m_shuttingDown = false;
+    m_runtimeTempDir.reset();
+    m_runtimeTempDir = std::make_unique<QTemporaryDir>(
+        QDir(QDir::tempPath()).filePath(QStringLiteral("lightning-ai-runtime-XXXXXX")));
+    if (!m_runtimeTempDir->isValid())
+        m_runtimeTempDir.reset();
     m_process.setProgram(m_executablePath);
     m_process.setArguments({});
     m_process.setProcessEnvironment(minimalEnvironment());
@@ -477,6 +493,7 @@ void AiRuntimeClient::onProcessStopped()
 
     if (m_stderrBytes > 0)
         qCInfo(lightningAi) << "runtime stderr bytes" << m_stderrBytes;
+    m_runtimeTempDir.reset();
     emit exited();
 }
 

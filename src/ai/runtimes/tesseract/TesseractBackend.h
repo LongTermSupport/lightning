@@ -33,8 +33,6 @@ std::optional<ImageGeometry> validateGray8(const QJsonObject &payloadInfo,
 
 QString languageCodeForTraineddata(const QString &stem);
 
-bool canAppendModel(const QStringList &selected, const QString &path);
-
 void boundResult(JobResult *result);
 
 class TesseractBackend final : public runtime::EngineBackend
@@ -47,6 +45,8 @@ public:
     QJsonObject probe(const QString &modelPath, Capability capability) override;
     bool load(const QString &modelPath, Capability capability, int threads,
               QString *errorId) override;
+    bool loadModels(const QStringList &modelPaths, Capability capability, int threads,
+                    QString *errorId) override;
     void unload() override;
     JobResult run(Capability capability, const QJsonObject &params,
                   const QJsonObject &payloadInfo, const QByteArray &payload,

@@ -8,6 +8,7 @@
 #include <QObject>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QTemporaryDir>
 #include <QTimer>
 
 #include <memory>
@@ -78,6 +79,7 @@ public:
 
     int spawnCount() const override;
     qint64 stderrBytes() const { return m_stderrBytes; }
+    QString runtimeTempPathForTest() const;
 
     void setIdleTimeoutForTest(int milliseconds);
     void setWatchdogTimeoutForTest(int milliseconds);
@@ -114,6 +116,7 @@ private:
     QHash<quint64, RequestKind> m_requests;
     QHash<quint64, ActiveJob> m_jobs;
     QHash<QString, QString> m_extraEnvironment;
+    std::unique_ptr<QTemporaryDir> m_runtimeTempDir;
 
     QJsonObject m_hello;
     bool m_helloValid = false;

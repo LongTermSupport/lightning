@@ -6,6 +6,7 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonValue>
+#include <QSet>
 #include <QTemporaryDir>
 
 #include <tesseract/baseapi.h>
@@ -77,8 +78,12 @@ bool validateModelPath(const QString &path, QString *errorId)
 
 std::unique_ptr<QTemporaryDir> createPrivateDirectory()
 {
+    QString base = qEnvironmentVariable("LIGHTNING_AI_RUNTIME_TMPDIR");
+    if (base.isEmpty())
+        base = QDir::tempPath();
+    QDir().mkpath(base);
     auto directory = std::make_unique<QTemporaryDir>(
-        QDir(QDir::tempPath()).filePath(QStringLiteral("lightning-ai-tessdata-XXXXXX")));
+        QDir(base).filePath(QStringLiteral("tessdata-XXXXXX")));
     if (!directory->isValid())
         return nullptr;
     QFile::setPermissions(directory->path(), QFileDevice::ReadOwner
@@ -200,11 +205,6 @@ QString languageCodeForTraineddata(const QString &stem)
     return it == languages.constEnd() ? stem : it.value();
 }
 
-bool canAppendModel(const QStringList &selected, const QString &path)
-{
-    return selected.size() < kMaxSelectedModels && !selected.contains(path);
-}
-
 void boundResult(JobResult *result)
 {
     if (!result)
@@ -243,30 +243,65 @@ struct TesseractBackend::Impl
         languages.clear();
     }
 
-    bool rebuild(QString *errorId)
+    // Builds a complete replacement set before touching the loaded one, so a
+    // failed load never exposes a partial selection.
+    bool replace(const QStringList &modelPaths, QString *errorId)
     {
-        if (api) {
-            api->End();
-            api.reset();
+        if (modelPaths.isEmpty() || modelPaths.size() > kMaxSelectedModels) {
+            *errorId = errorIdString(ErrorCode::UnsupportedFormat);
+            return false;
         }
-        auto fresh = createPrivateDirectory();
-        if (!fresh) {
+        QStringList freshStems;
+        QStringList freshLanguages;
+        QSet<QString> seenPaths;
+        QSet<QString> seenStems;
+        for (const QString &path : modelPaths) {
+            if (seenPaths.contains(path)) {
+                *errorId = errorIdString(ErrorCode::UnsupportedFormat);
+                return false;
+            }
+            QString error;
+            if (!validateModelPath(path, &error)) {
+                *errorId = error;
+                return false;
+            }
+            const QString stem = traineddataStem(path);
+            if (seenStems.contains(stem)) {
+                *errorId = errorIdString(ErrorCode::UnsupportedFormat);
+                return false;
+            }
+            seenPaths.insert(path);
+            seenStems.insert(stem);
+            freshStems.append(stem);
+            freshLanguages.append(languageCodeForTraineddata(stem));
+        }
+
+        auto freshDirectory = createPrivateDirectory();
+        if (!freshDirectory) {
             *errorId = errorIdString(ErrorCode::EngineFailed);
             return false;
         }
-        directory = std::move(fresh);
-        for (int index = 0; index < paths.size(); ++index) {
-            if (!linkModel(paths.at(index), stems.at(index), directory->path(),
-                           errorId)) {
+        for (int index = 0; index < modelPaths.size(); ++index) {
+            if (!linkModel(modelPaths.at(index), freshStems.at(index),
+                           freshDirectory->path(), errorId)) {
                 return false;
             }
         }
         auto freshApi = std::make_unique<::tesseract::TessBaseAPI>();
-        if (!initApi(freshApi.get(), directory->path(), stems)) {
+        if (!initApi(freshApi.get(), freshDirectory->path(), freshStems)) {
             *errorId = errorIdString(ErrorCode::ModelIncompatible);
             return false;
         }
+
+        if (api) {
+            api->End();
+            api.reset();
+        }
         api = std::move(freshApi);
+        directory = std::move(freshDirectory);
+        paths = modelPaths;
+        stems = freshStems;
+        languages = freshLanguages;
         return true;
     }
 
@@ -276,7 +311,6 @@ struct TesseractBackend::Impl
     QStringList paths;
     QStringList stems;
     QStringList languages;
-    bool selectionClosed = false;
 };
 
 TesseractBackend::TesseractBackend()
@@ -340,46 +374,26 @@ QJsonObject TesseractBackend::probe(const QString &modelPath, Capability capabil
 bool TesseractBackend::load(const QString &modelPath, Capability capability,
                             int threads, QString *errorId)
 {
+    return loadModels(QStringList{modelPath}, capability, threads, errorId);
+}
+
+bool TesseractBackend::loadModels(const QStringList &modelPaths,
+                                  Capability capability, int threads,
+                                  QString *errorId)
+{
     Q_UNUSED(threads);
     if (capability != Capability::Ocr) {
         *errorId = errorIdString(ErrorCode::UnsupportedFormat);
         return false;
     }
     std::lock_guard<std::mutex> lock(m_impl->mutex);
-    if (m_impl->selectionClosed || m_impl->paths.contains(modelPath)) {
-        m_impl->reset();
-        m_impl->selectionClosed = false;
-    }
-    if (!canAppendModel(m_impl->paths, modelPath)) {
-        *errorId = errorIdString(ErrorCode::UnsupportedFormat);
-        return false;
-    }
-    QString error;
-    if (!validateModelPath(modelPath, &error)) {
-        *errorId = error;
-        return false;
-    }
-    const QString stem = traineddataStem(modelPath);
-    if (m_impl->stems.contains(stem)) {
-        *errorId = errorIdString(ErrorCode::UnsupportedFormat);
-        return false;
-    }
-    m_impl->paths.append(modelPath);
-    m_impl->stems.append(stem);
-    m_impl->languages.append(languageCodeForTraineddata(stem));
-    if (!m_impl->rebuild(&error)) {
-        m_impl->reset();
-        *errorId = error;
-        return false;
-    }
-    return true;
+    return m_impl->replace(modelPaths, errorId);
 }
 
 void TesseractBackend::unload()
 {
     std::lock_guard<std::mutex> lock(m_impl->mutex);
     m_impl->reset();
-    m_impl->selectionClosed = false;
 }
 
 QString TesseractBackend::modelDirectoryForTest() const
@@ -477,7 +491,6 @@ JobResult TesseractBackend::run(Capability capability, const QJsonObject &params
 
     result.language = m_impl->languages.join(QLatin1Char('+'));
     result.modelId = m_impl->stems.join(QLatin1Char('+'));
-    m_impl->selectionClosed = true;
     boundResult(&result);
     return result;
 }

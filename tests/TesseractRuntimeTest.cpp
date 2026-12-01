@@ -1,6 +1,7 @@
 #include "ai/AiTypes.h"
 #include "ai/runtimes/tesseract/TesseractBackend.h"
 #include "ai/runtime/AiFrame.h"
+#include "ai/runtime/RuntimeMain.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -15,6 +16,7 @@
 #include <QLoggingCategory>
 #include <QPainter>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -29,7 +31,6 @@ using lightning::ai::JobResult;
 using lightning::ai::tesseract::ImageGeometry;
 using lightning::ai::tesseract::TesseractBackend;
 using lightning::ai::tesseract::boundResult;
-using lightning::ai::tesseract::canAppendModel;
 using lightning::ai::tesseract::kMaxSegmentBytes;
 using lightning::ai::tesseract::kMaxSegments;
 using lightning::ai::tesseract::kMaxTextBytes;
@@ -97,6 +98,18 @@ QJsonObject readJsonFrame(QProcess &process, QByteArray *payloadOut = nullptr,
     return {};
 }
 
+bool waitForFinishedDraining(QProcess &process, int timeoutMs)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (process.state() != QProcess::NotRunning && timer.elapsed() < timeoutMs) {
+        process.waitForReadyRead(50);
+        process.readAllStandardOutput();
+        process.readAllStandardError();
+    }
+    return process.state() == QProcess::NotRunning;
+}
+
 QJsonObject readResultFrame(QProcess &process, int timeoutMs = 30000)
 {
     lightning::ai::runtime::FrameReader reader;
@@ -131,8 +144,10 @@ QString fileSha256(const QString &path)
 QString findEngModel()
 {
     const QString fromEnvironment = qEnvironmentVariable("LIGHTNING_AI_TEST_TESSDATA");
-    if (!fromEnvironment.isEmpty() && QFileInfo(fromEnvironment).isFile())
+    if (!fromEnvironment.isEmpty() && QFileInfo(fromEnvironment).isFile()
+        && fileSha256(fromEnvironment) == kEngSha256) {
         return QFileInfo(fromEnvironment).absoluteFilePath();
+    }
 
     QStringList candidates;
     const QString executable = QStandardPaths::findExecutable(QStringLiteral("tesseract"));
@@ -175,6 +190,19 @@ QByteArray gray8Payload(const QImage &image)
     return QByteArray(reinterpret_cast<const char *>(image.constBits()),
                       image.sizeInBytes());
 }
+QImage noiseImage(int width, int height)
+{
+    QImage image(width, height, QImage::Format_Grayscale8);
+    quint32 state = 0x12345678;
+    for (int y = 0; y < image.height(); ++y) {
+        uchar *line = image.scanLine(y);
+        for (int x = 0; x < image.bytesPerLine(); ++x) {
+            state = state * 1664525u + 1013904223u;
+            line[x] = uchar(state >> 24);
+        }
+    }
+    return image;
+}
 
 QJsonObject gray8Info(const QImage &image)
 {
@@ -200,7 +228,13 @@ private Q_SLOTS:
     void rejectsInvalidGray8();
     void acceptsValidGray8();
     void boundsTextAndSegments();
-    void modelLimitIsThree();
+    void loadSetRejectsInvalidSelections();
+    void loadProtocolRejectsInvalidSelections();
+    void resultHeaderFitsFrameBudget();
+    void loadSetReplacesTheWholeSelection();
+    void loadSetFailureKeepsThePreviousSelection();
+    void shutdownDuringWorkCleansModelStaging();
+    void forcedStopLeavesOnlyParentOwnedStaging();
     void tempDirectoryCleanedAfterFailedLoad();
     void recognisesLightning42();
     void cancellationStopsLargeImage();
@@ -393,20 +427,291 @@ void TesseractRuntimeTest::boundsTextAndSegments()
     QVERIFY(!small.extra.contains(QStringLiteral("truncated")));
 }
 
-void TesseractRuntimeTest::modelLimitIsThree()
+void TesseractRuntimeTest::loadSetRejectsInvalidSelections()
 {
-    const QStringList full{QStringLiteral("eng"), QStringLiteral("deu"),
-                           QStringLiteral("fra")};
-    QVERIFY(!canAppendModel(full, QStringLiteral("spa")));
-    QVERIFY(!canAppendModel(full, QStringLiteral("eng")));
-    QVERIFY(canAppendModel(QStringList{QStringLiteral("eng"), QStringLiteral("deu")},
-                           QStringLiteral("fra")));
-    QVERIFY(!canAppendModel(QStringList{QStringLiteral("eng")},
-                            QStringLiteral("eng")));
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString eng = writeFile(directory, QStringLiteral("eng.traineddata"),
+                                  QByteArrayLiteral("not a tesseract model"));
+    const QString deu = writeFile(directory, QStringLiteral("deu.traineddata"),
+                                  QByteArrayLiteral("not a tesseract model"));
+    QVERIFY(!eng.isEmpty());
+    QVERIFY(!deu.isEmpty());
+
+    TesseractBackend backend;
+    QString error;
+    QVERIFY(!backend.loadModels({}, Capability::Ocr, 0, &error));
+    QCOMPARE(error, QStringLiteral("unsupported_format"));
+
+    QVERIFY(!backend.loadModels({eng, deu, eng, deu}, Capability::Ocr, 0, &error));
+    QCOMPARE(error, QStringLiteral("unsupported_format"));
+
+    QVERIFY(!backend.loadModels({eng, eng}, Capability::Ocr, 0, &error));
+    QCOMPARE(error, QStringLiteral("unsupported_format"));
+
+    QVERIFY(!backend.loadModels(
+        {eng, QStringLiteral("/nonexistent/lightning-ai-test/deu.traineddata")},
+        Capability::Ocr, 0, &error));
+    QCOMPARE(error, QStringLiteral("model_missing"));
+    QVERIFY(backend.modelDirectoryForTest().isEmpty());
+}
+
+void TesseractRuntimeTest::loadProtocolRejectsInvalidSelections()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString eng = writeFile(directory, QStringLiteral("eng.traineddata"),
+                                  QByteArrayLiteral("not a tesseract model"));
+    const QString deu = writeFile(directory, QStringLiteral("deu.traineddata"),
+                                  QByteArrayLiteral("not a tesseract model"));
+    QVERIFY(!eng.isEmpty());
+    QVERIFY(!deu.isEmpty());
+
+    QProcess process;
+    process.setProgram(kRuntime);
+    process.setProcessChannelMode(QProcess::SeparateChannels);
+    process.start();
+    QVERIFY2(process.waitForStarted(10000), qPrintable(process.errorString()));
+
+    QVERIFY(sendFrame(process, QJsonObject{
+                                 {QStringLiteral("op"), QStringLiteral("load")},
+                                 {QStringLiteral("re"), 1},
+                                 {QStringLiteral("models"), QJsonArray{eng, eng}},
+                                 {QStringLiteral("capability"),
+                                  QStringLiteral("ocr")}}));
+    QJsonObject reply = readJsonFrame(process);
+    QCOMPARE(reply.value(QStringLiteral("ok")).toBool(), false);
+    QCOMPARE(reply.value(QStringLiteral("error")).toString(),
+             QStringLiteral("unsupported_format"));
+
+    QVERIFY(sendFrame(process, QJsonObject{
+                                 {QStringLiteral("op"), QStringLiteral("load")},
+                                 {QStringLiteral("re"), 2},
+                                 {QStringLiteral("models"),
+                                  QJsonArray{eng, deu, eng, deu}},
+                                 {QStringLiteral("capability"),
+                                  QStringLiteral("ocr")}}));
+    reply = readJsonFrame(process);
+    QCOMPARE(reply.value(QStringLiteral("ok")).toBool(), false);
+    QCOMPARE(reply.value(QStringLiteral("error")).toString(),
+             QStringLiteral("unsupported_format"));
+
+    QVERIFY(sendFrame(process, QJsonObject{{QStringLiteral("op"),
+                                            QStringLiteral("hello")}}));
+    const QJsonObject hello = readJsonFrame(process);
+    QCOMPARE(hello.value(QStringLiteral("protocol")).toInt(), 1);
+
+    QVERIFY(sendFrame(process, QJsonObject{
+                                 {QStringLiteral("op"), QStringLiteral("shutdown")}}));
+    QVERIFY(process.waitForFinished(10000));
+}
+
+void TesseractRuntimeTest::resultHeaderFitsFrameBudget()
+{
+    JobResult result;
+    result.capability = Capability::Ocr;
+    result.text = QStringLiteral("quote \" backslash \\ newline \n ")
+        + QString(200000, QChar(0x4e2d)) + QStringLiteral("🙂");
+    for (int index = 0; index < 12000; ++index) {
+        lightning::ai::Segment segment;
+        segment.startMs = index;
+        segment.endMs = index + 1;
+        segment.text = QStringLiteral("line %1 \"x\" \\ \n ").arg(index)
+            + QString(400, QChar(0x00e9));
+        segment.confidence = 0.9;
+        result.segments.append(segment);
+    }
+
+    const QJsonObject header = lightning::ai::runtime::resultHeader(result, 7);
+    const QByteArray frame = lightning::ai::runtime::encodeFrame(header);
+    QVERIFY(!frame.isEmpty());
+    QVERIFY(QJsonDocument(header).toJson(QJsonDocument::Compact).size()
+            <= lightning::ai::runtime::kMaxHeaderBytes);
+
+    lightning::ai::runtime::FrameReader reader;
+    reader.feed(frame);
+    const auto decoded = reader.next();
+    QVERIFY(decoded.has_value());
+    QCOMPARE(decoded->header.value(QStringLiteral("job")).toInteger(), qint64(7));
+    QCOMPARE(decoded->header.value(QStringLiteral("extra"))
+                 .toObject()
+                 .value(QStringLiteral("truncated"))
+                 .toBool(),
+             true);
+    const QString text = decoded->header.value(QStringLiteral("text")).toString();
+    QVERIFY(!text.isEmpty());
+    QVERIFY(!text.contains(QChar::ReplacementCharacter));
+    QVERIFY(result.text.startsWith(text));
+    const QJsonArray segments =
+        decoded->header.value(QStringLiteral("segments")).toArray();
+    QVERIFY(segments.size() < result.segments.size());
+    for (const QJsonValue &value : segments) {
+        QVERIFY(!value.toObject()
+                     .value(QStringLiteral("text"))
+                     .toString()
+                     .contains(QChar::ReplacementCharacter));
+    }
+}
+
+void TesseractRuntimeTest::loadSetReplacesTheWholeSelection()
+{
+    const QString model = findEngModel();
+    if (model.isEmpty())
+        QSKIP("No verified eng.traineddata in the runner image (LIGHTNING_AI_TEST_TESSDATA unset)");
+
+    QTemporaryDir copies;
+    QVERIFY(copies.isValid());
+    const QString deu = copies.filePath(QStringLiteral("deu.traineddata"));
+    const QString fra = copies.filePath(QStringLiteral("fra.traineddata"));
+    QVERIFY(QFile::copy(model, deu));
+    QVERIFY(QFile::copy(model, fra));
+
+    TesseractBackend backend;
+    QString error;
+    QVERIFY2(backend.loadModels({model, deu}, Capability::Ocr, 0, &error),
+             qPrintable(error));
+    const QString firstDirectory = backend.modelDirectoryForTest();
+    QStringList files = QDir(firstDirectory)
+                            .entryList(QDir::Files | QDir::NoDotAndDotDot);
+    files.sort();
+    QCOMPARE(files, (QStringList{QStringLiteral("deu.traineddata"),
+                                 QStringLiteral("eng.traineddata")}));
+
+    QVERIFY2(backend.loadModels({fra}, Capability::Ocr, 0, &error),
+             qPrintable(error));
+    const QString secondDirectory = backend.modelDirectoryForTest();
+    QVERIFY(secondDirectory != firstDirectory);
+    QVERIFY(!QFileInfo::exists(firstDirectory));
+    files = QDir(secondDirectory)
+                .entryList(QDir::Files | QDir::NoDotAndDotDot);
+    QCOMPARE(files, (QStringList{QStringLiteral("fra.traineddata")}));
+    backend.unload();
+}
+
+void TesseractRuntimeTest::loadSetFailureKeepsThePreviousSelection()
+{
+    const QString model = findEngModel();
+    if (model.isEmpty())
+        QSKIP("No verified eng.traineddata in the runner image (LIGHTNING_AI_TEST_TESSDATA unset)");
+
+    QTemporaryDir copies;
+    QVERIFY(copies.isValid());
+    const QString deu = copies.filePath(QStringLiteral("deu.traineddata"));
+    QVERIFY(QFile::copy(model, deu));
+
+    TesseractBackend backend;
+    QString error;
+    QVERIFY2(backend.loadModels({model}, Capability::Ocr, 0, &error),
+             qPrintable(error));
+    const QString directory = backend.modelDirectoryForTest();
+    QVERIFY(!directory.isEmpty());
+
+    QVERIFY(!backend.loadModels(
+        {model, deu, QStringLiteral("/nonexistent/lightning-ai-test/fra.traineddata")},
+        Capability::Ocr, 0, &error));
+    QCOMPARE(error, QStringLiteral("model_missing"));
+    QCOMPARE(backend.modelDirectoryForTest(), directory);
+    const QStringList files =
+        QDir(directory).entryList(QDir::Files | QDir::NoDotAndDotDot);
+    QCOMPARE(files, (QStringList{QStringLiteral("eng.traineddata")}));
+    backend.unload();
+}
+
+void TesseractRuntimeTest::shutdownDuringWorkCleansModelStaging()
+{
+    const QString model = findEngModel();
+    if (model.isEmpty())
+        QSKIP("No verified eng.traineddata in the runner image (LIGHTNING_AI_TEST_TESSDATA unset)");
+
+    QTemporaryDir base;
+    QVERIFY(base.isValid());
+    QProcess process;
+    QProcessEnvironment environment;
+    environment.insert(QStringLiteral("LIGHTNING_AI_RUNTIME_TMPDIR"), base.path());
+    environment.insert(QStringLiteral("LANG"), qEnvironmentVariable("LANG"));
+    process.setProcessEnvironment(environment);
+    process.setProgram(kRuntime);
+    process.setProcessChannelMode(QProcess::SeparateChannels);
+    process.start();
+    QVERIFY2(process.waitForStarted(10000), qPrintable(process.errorString()));
+
+    QVERIFY(sendFrame(process, QJsonObject{
+                                 {QStringLiteral("op"), QStringLiteral("load")},
+                                 {QStringLiteral("re"), 1},
+                                 {QStringLiteral("models"), QJsonArray{model}},
+                                 {QStringLiteral("capability"),
+                                  QStringLiteral("ocr")}}));
+    QVERIFY(readJsonFrame(process).value(QStringLiteral("ok")).toBool());
+
+    const QStringList staging = QDir(base.path())
+                                    .entryList({QStringLiteral("tessdata-*")},
+                                               QDir::Dirs | QDir::NoDotAndDotDot);
+    QCOMPARE(staging.size(), 1);
+    const QString stagingPath = QDir(base.path()).filePath(staging.first());
+    QCOMPARE(QDir(stagingPath).entryList(QDir::Files | QDir::NoDotAndDotDot),
+             (QStringList{QStringLiteral("eng.traineddata")}));
+
+    const QImage image = noiseImage(2000, 2000);
+    QVERIFY(sendFrame(process,
+                      QJsonObject{{QStringLiteral("op"), QStringLiteral("run")},
+                                  {QStringLiteral("job"), 2},
+                                  {QStringLiteral("capability"), QStringLiteral("ocr")},
+                                  {QStringLiteral("payloadInfo"), gray8Info(image)}},
+                      gray8Payload(image)));
+    QVERIFY(sendFrame(process, QJsonObject{
+                                 {QStringLiteral("op"), QStringLiteral("shutdown")}}));
+    QVERIFY(waitForFinishedDraining(process, 15000));
+    QVERIFY(QDir(base.path()).entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty());
+}
+
+void TesseractRuntimeTest::forcedStopLeavesOnlyParentOwnedStaging()
+{
+    const QString model = findEngModel();
+    if (model.isEmpty())
+        QSKIP("No verified eng.traineddata in the runner image (LIGHTNING_AI_TEST_TESSDATA unset)");
+
+    QTemporaryDir base;
+    QVERIFY(base.isValid());
+    QProcess process;
+    QProcessEnvironment environment;
+    environment.insert(QStringLiteral("LIGHTNING_AI_RUNTIME_TMPDIR"), base.path());
+    environment.insert(QStringLiteral("LANG"), qEnvironmentVariable("LANG"));
+    process.setProcessEnvironment(environment);
+    process.setProgram(kRuntime);
+    process.setProcessChannelMode(QProcess::SeparateChannels);
+    process.start();
+    QVERIFY2(process.waitForStarted(10000), qPrintable(process.errorString()));
+
+    QVERIFY(sendFrame(process, QJsonObject{
+                                 {QStringLiteral("op"), QStringLiteral("load")},
+                                 {QStringLiteral("re"), 1},
+                                 {QStringLiteral("models"), QJsonArray{model}},
+                                 {QStringLiteral("capability"),
+                                  QStringLiteral("ocr")}}));
+    QVERIFY(readJsonFrame(process).value(QStringLiteral("ok")).toBool());
+
+    const QImage image = noiseImage(2000, 2000);
+    QVERIFY(sendFrame(process,
+                      QJsonObject{{QStringLiteral("op"), QStringLiteral("run")},
+                                  {QStringLiteral("job"), 2},
+                                  {QStringLiteral("capability"), QStringLiteral("ocr")},
+                                  {QStringLiteral("payloadInfo"), gray8Info(image)}},
+                      gray8Payload(image)));
+    process.kill();
+    QVERIFY(process.waitForFinished(10000));
+
+    const QStringList staging = QDir(base.path())
+                                    .entryList({QStringLiteral("tessdata-*")},
+                                               QDir::Dirs | QDir::NoDotAndDotDot);
+    QCOMPARE(staging.size(), 1);
+    QVERIFY(base.remove());
+    QVERIFY(!QFileInfo::exists(base.path()));
 }
 
 void TesseractRuntimeTest::tempDirectoryCleanedAfterFailedLoad()
 {
+    QTemporaryDir base;
+    QVERIFY(base.isValid());
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     const QString model =
@@ -414,15 +719,17 @@ void TesseractRuntimeTest::tempDirectoryCleanedAfterFailedLoad()
                   QByteArrayLiteral("not a tesseract model"));
     QVERIFY(!model.isEmpty());
 
+    qputenv("LIGHTNING_AI_RUNTIME_TMPDIR", base.path().toUtf8());
     TesseractBackend backend;
     QString error;
-    QVERIFY(!backend.load(model, Capability::Ocr, 0, &error));
+    const bool loaded = backend.load(model, Capability::Ocr, 0, &error);
+    qunsetenv("LIGHTNING_AI_RUNTIME_TMPDIR");
+    QVERIFY(!loaded);
     QCOMPARE(error, QStringLiteral("model_incompatible"));
     QVERIFY(backend.modelDirectoryForTest().isEmpty());
 
-    const QDir temp(QDir::tempPath());
-    const QStringList leftovers = temp.entryList(
-        {QStringLiteral("lightning-ai-tessdata-*")}, QDir::Dirs | QDir::NoDotAndDotDot);
+    const QStringList leftovers = QDir(base.path()).entryList(
+        QDir::Dirs | QDir::NoDotAndDotDot);
     QCOMPARE(leftovers.size(), 0);
 }
 
@@ -500,6 +807,17 @@ void TesseractRuntimeTest::cancellationStopsLargeImage()
 
     QVERIFY(result.error == ErrorCode::Cancelled);
     QVERIFY2(timer.elapsed() < 60000, "cancellation did not stop recognition promptly");
+
+    QTemporaryDir copies;
+    QVERIFY(copies.isValid());
+    const QString deu = copies.filePath(QStringLiteral("deu.traineddata"));
+    QVERIFY(QFile::copy(model, deu));
+    QVERIFY2(backend.loadModels({deu}, Capability::Ocr, 0, &error),
+             qPrintable(error));
+    const QStringList files =
+        QDir(backend.modelDirectoryForTest())
+            .entryList(QDir::Files | QDir::NoDotAndDotDot);
+    QCOMPARE(files, (QStringList{QStringLiteral("deu.traineddata")}));
     backend.unload();
 }
 
