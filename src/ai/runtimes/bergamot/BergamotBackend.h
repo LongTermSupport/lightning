@@ -62,6 +62,8 @@ private:
     EngineFactory m_factory;
     mutable std::mutex m_mutex;
     QList<LoadedModel> m_loaded;
+    QStringList m_selection;
+    QStringList m_runSelection;
 };
 
 } // namespace lightning::ai::bergamot

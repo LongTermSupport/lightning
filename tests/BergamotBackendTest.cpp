@@ -237,6 +237,8 @@ private Q_SLOTS:
     void probeReadsPairsFromTheRecordNotTheDirectoryName();
     void directModelTranslates();
     void pivotUsesTheLoadedModelsInOrder();
+    void explicitPivotSelectionSurvivesSettledJobs();
+    void perRunPivotSelectionSurvivesSettledJobs();
     void paramsModelsLoadInOrder();
     void paramsMoreThanTwoModelsRejected();
     void missingDirectionIsRejected_data();
@@ -529,6 +531,73 @@ void BergamotBackendTest::pivotUsesTheLoadedModelsInOrder()
     QCOMPARE(state->loadedPaths(), (QStringList{toEnglish, fromEnglish}));
     QCOMPARE(state->translatedTexts(),
              (QStringList{QStringLiteral("hello"), QStringLiteral("en:hello")}));
+}
+
+void BergamotBackendTest::explicitPivotSelectionSurvivesSettledJobs()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString toEnglish = temp.filePath(QStringLiteral("lt-en"));
+    const QString fromEnglish = temp.filePath(QStringLiteral("en-de"));
+    QVERIFY(writeModel(toEnglish, QStringLiteral("lt-en"), QStringLiteral("lt"),
+                       QStringLiteral("en")));
+    QVERIFY(writeModel(fromEnglish, QStringLiteral("en-de"),
+                       QStringLiteral("en"), QStringLiteral("de")));
+
+    const auto state = std::make_shared<FakeState>();
+    BergamotBackend backend([state] {
+        return std::make_unique<FakeTranslationEngine>(state);
+    });
+
+    QString error;
+    QVERIFY2(backend.load(toEnglish, Capability::Translation, 0, &error),
+             qPrintable(error));
+    QVERIFY2(backend.load(fromEnglish, Capability::Translation, 0, &error),
+             qPrintable(error));
+
+    std::atomic_bool cancelled{false};
+    for (int run = 0; run < 2; ++run) {
+        const JobResult result =
+            runText(backend, QStringLiteral("hello"), cancelled);
+        QCOMPARE(result.error, ErrorCode::None);
+        QCOMPARE(result.text, QStringLiteral("de:en:hello"));
+        QCOMPARE(state->peakInstances(), 2);
+        QVERIFY(state->liveInstances() <= 1);
+    }
+}
+
+void BergamotBackendTest::perRunPivotSelectionSurvivesSettledJobs()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString toEnglish = temp.filePath(QStringLiteral("lt-en"));
+    const QString fromEnglish = temp.filePath(QStringLiteral("en-de"));
+    QVERIFY(writeModel(toEnglish, QStringLiteral("lt-en"), QStringLiteral("lt"),
+                       QStringLiteral("en")));
+    QVERIFY(writeModel(fromEnglish, QStringLiteral("en-de"),
+                       QStringLiteral("en"), QStringLiteral("de")));
+
+    const auto state = std::make_shared<FakeState>();
+    BergamotBackend backend([state] {
+        return std::make_unique<FakeTranslationEngine>(state);
+    });
+
+    std::atomic_bool cancelled{false};
+    const JobResult first = runText(
+        backend, QStringLiteral("hello"), cancelled,
+        parameters({toEnglish, fromEnglish}, QStringLiteral("lt"),
+                   QStringLiteral("de")));
+    QCOMPARE(first.error, ErrorCode::None);
+    QCOMPARE(first.text, QStringLiteral("de:en:hello"));
+    QCOMPARE(state->peakInstances(), 2);
+    QVERIFY(state->liveInstances() <= 1);
+
+    const JobResult second =
+        runText(backend, QStringLiteral("hello"), cancelled);
+    QCOMPARE(second.error, ErrorCode::None);
+    QCOMPARE(second.text, QStringLiteral("de:en:hello"));
+    QCOMPARE(state->peakInstances(), 2);
+    QVERIFY(state->liveInstances() <= 1);
 }
 
 void BergamotBackendTest::paramsModelsLoadInOrder()

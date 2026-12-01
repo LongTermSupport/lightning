@@ -332,8 +332,14 @@ bool BergamotBackend::load(const QString &modelPath, Capability capability,
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         for (const LoadedModel &model : m_loaded) {
-            if (model.path == modelPath)
+            if (model.path == modelPath) {
+                if (!m_selection.contains(modelPath)) {
+                    while (m_selection.size() >= kMaxLoadedModels)
+                        m_selection.removeFirst();
+                    m_selection.append(modelPath);
+                }
                 return true;
+            }
         }
         if (m_loaded.size() >= kMaxLoadedModels)
             m_loaded.removeFirst();
@@ -353,6 +359,11 @@ bool BergamotBackend::load(const QString &modelPath, Capability capability,
     while (m_loaded.size() >= kMaxLoadedModels)
         m_loaded.removeFirst();
     m_loaded.append({modelPath, engine, info, version});
+    if (!m_selection.contains(modelPath)) {
+        while (m_selection.size() >= kMaxLoadedModels)
+            m_selection.removeFirst();
+        m_selection.append(modelPath);
+    }
     return true;
 }
 
@@ -360,6 +371,8 @@ void BergamotBackend::unload()
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_loaded.clear();
+    m_selection.clear();
+    m_runSelection.clear();
 }
 
 void BergamotBackend::retainOneIdle()
@@ -482,7 +495,7 @@ JobResult BergamotBackend::run(Capability capability,
     if (characterCount(text) > kMaxTranslationChars)
         return fail(ErrorCode::InputTooLarge);
 
-    bool sameSet = true;
+    QStringList desired;
     if (modelsPresent) {
         QSet<QString> seen;
         for (const QString &path : requested) {
@@ -492,82 +505,93 @@ JobResult BergamotBackend::run(Capability capability,
                 return fail(ErrorCode::ModelIncompatible);
             seen.insert(key);
         }
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            QStringList loadedPaths;
+        desired = requested;
+    } else {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        desired = m_selection;
+        if (desired.isEmpty())
+            desired = m_runSelection;
+        if (desired.isEmpty()) {
             for (const LoadedModel &model : m_loaded)
-                loadedPaths.append(model.path);
-            sameSet = requested == loadedPaths;
+                desired.append(model.path);
         }
-        if (!sameSet) {
-            QList<PairInfo> records;
-            for (const QString &path : requested) {
-                if (context.cancelled.load())
-                    return fail(ErrorCode::Cancelled);
-                QString dirError;
-                if (!validateModelDir(path, &dirError))
-                    return fail(errorFor(dirError, ErrorCode::ModelIncompatible));
-                const PairInfo record = readPairInfo(path);
-                if (record.invalidRecord || record.pairs.isEmpty())
-                    return fail(ErrorCode::ModelIncompatible);
-                records.append(record);
-            }
-            QString preflightError;
-            if (!validateChain(records, requestedSource, requestedTarget,
-                               nullptr, &preflightError)) {
-                return fail(errorFor(preflightError, ErrorCode::ModelIncompatible));
-            }
+    }
 
-            QList<LoadedModel> reusable;
-            {
-                std::lock_guard<std::mutex> lock(m_mutex);
-                for (int i = m_loaded.size() - 1; i >= 0; --i) {
-                    if (!requested.contains(m_loaded.at(i).path))
-                        m_loaded.removeAt(i);
-                }
-                reusable = m_loaded;
-                m_loaded.clear();
-            }
-
-            QList<LoadedModel> next;
-            for (const QString &path : requested) {
-                if (context.cancelled.load())
-                    return fail(ErrorCode::Cancelled);
-                std::optional<LoadedModel> reused;
-                for (int i = 0; i < reusable.size(); ++i) {
-                    if (reusable.at(i).path == path) {
-                        reused = reusable.takeAt(i);
-                        break;
-                    }
-                }
-                if (reused) {
-                    next.append(std::move(*reused));
-                    continue;
-                }
-                std::shared_ptr<TranslationEngine> engine;
-                PairInfo info;
-                QString error;
-                if (!loadModel(path, &engine, &info, &error))
-                    return fail(errorFor(error, ErrorCode::ModelIncompatible));
-                next.append(
-                    {path, engine, info, boundedVersion(engine->version())});
-            }
-
-            QList<PairInfo> stages;
-            for (const LoadedModel &model : next)
-                stages.append(model.pair);
-            QList<QPair<QString, QString>> selected;
-            QString chainError;
-            if (!validateChain(stages, requestedSource, requestedTarget,
-                               &selected, &chainError)) {
-                return fail(errorFor(chainError, ErrorCode::ModelIncompatible));
-            }
+    bool sameSet = false;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        QStringList loadedPaths;
+        for (const LoadedModel &model : m_loaded)
+            loadedPaths.append(model.path);
+        sameSet = !desired.isEmpty() && desired == loadedPaths;
+    }
+    if (!desired.isEmpty() && !sameSet) {
+        QList<PairInfo> records;
+        for (const QString &path : desired) {
             if (context.cancelled.load())
                 return fail(ErrorCode::Cancelled);
-
-            std::lock_guard<std::mutex> lock(m_mutex);
-            m_loaded = next;
+            QString dirError;
+            if (!validateModelDir(path, &dirError))
+                return fail(errorFor(dirError, ErrorCode::ModelIncompatible));
+            const PairInfo record = readPairInfo(path);
+            if (record.invalidRecord || record.pairs.isEmpty())
+                return fail(ErrorCode::ModelIncompatible);
+            records.append(record);
         }
+        QString preflightError;
+        if (!validateChain(records, requestedSource, requestedTarget,
+                           nullptr, &preflightError)) {
+            return fail(errorFor(preflightError, ErrorCode::ModelIncompatible));
+        }
+
+        QList<LoadedModel> reusable;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            for (int i = m_loaded.size() - 1; i >= 0; --i) {
+                if (!desired.contains(m_loaded.at(i).path))
+                    m_loaded.removeAt(i);
+            }
+            reusable = m_loaded;
+            m_loaded.clear();
+        }
+
+        QList<LoadedModel> next;
+        for (const QString &path : desired) {
+            if (context.cancelled.load())
+                return fail(ErrorCode::Cancelled);
+            std::optional<LoadedModel> reused;
+            for (int i = 0; i < reusable.size(); ++i) {
+                if (reusable.at(i).path == path) {
+                    reused = reusable.takeAt(i);
+                    break;
+                }
+            }
+            if (reused) {
+                next.append(std::move(*reused));
+                continue;
+            }
+            std::shared_ptr<TranslationEngine> engine;
+            PairInfo info;
+            QString error;
+            if (!loadModel(path, &engine, &info, &error))
+                return fail(errorFor(error, ErrorCode::ModelIncompatible));
+            next.append({path, engine, info, boundedVersion(engine->version())});
+        }
+
+        QList<PairInfo> stages;
+        for (const LoadedModel &model : next)
+            stages.append(model.pair);
+        QList<QPair<QString, QString>> selected;
+        QString chainError;
+        if (!validateChain(stages, requestedSource, requestedTarget, &selected,
+                           &chainError)) {
+            return fail(errorFor(chainError, ErrorCode::ModelIncompatible));
+        }
+        if (context.cancelled.load())
+            return fail(ErrorCode::Cancelled);
+
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_loaded = next;
     }
 
     QList<LoadedModel> active;
@@ -590,6 +614,10 @@ JobResult BergamotBackend::run(Capability capability,
     if (!validateChain(stages, requestedSource, requestedTarget, &selected,
                        &chainError)) {
         return fail(errorFor(chainError, ErrorCode::ModelIncompatible));
+    }
+    if (modelsPresent) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_runSelection = desired;
     }
 
     struct SettleIdle
