@@ -8141,7 +8141,7 @@ bool AppController::removeAccountLocalStateFiles(
     // The claim is granted: write the replay journal before the first delete,
     // so a failure from here on still names the store and keyring to finish.
     if (m_settings)
-        m_settings->recordPendingSignOut(identity, keyringBackend);
+        m_settings->recordPendingSignOut(identity, keyringBackend, true);
     const auto removed = matrix::app_data::removeAccountRustState(identity);
     if (m_accountAvatars)
         m_accountAvatars->forget(identity.userId);
@@ -8182,23 +8182,26 @@ bool AppController::removeAccountLocalStateFiles(
 
     // A divergent store slug means two directories: the recorded one holding
     // the SDK store and the canonical one where CacheStore::openFor() puts
-    // cache.sqlite. Both must go.
-    QStringList roots{identity.accountRoot};
-    const QString canonical = matrix::app_data::accountRoot(identity.userId);
-    if (!canonical.isEmpty() && !roots.contains(canonical)
-        && !m_settings->isRecordedRootOfAnotherAccount(identity.userId, canonical))
-        roots.append(canonical);
+    // cache.sqlite. Both must go, but never a root another account owns.
+    QStringList roots;
+    const auto addRoot = [&](const QString &root) {
+        if (root.isEmpty() || roots.contains(root))
+            return;
+        if (m_settings->isRecordedRootOfAnotherAccount(identity.userId, root))
+            return;
+        roots.append(root);
+    };
+    addRoot(identity.accountRoot);
+    addRoot(matrix::app_data::accountRoot(identity.userId));
     int rootsDeleted = 0;
     int rootsFailed = 0;
     if (!m_accountRootCleanupFailureForTest) {
         for (const QString &root : roots) {
-            QDir accountDir(root);
-            if (!accountDir.exists())
-                continue;
-            if (accountDir.removeRecursively())
-                ++rootsDeleted;
-            else
-                ++rootsFailed;
+            switch (matrix::app_data::removeAppDataDir(root)) {
+            case matrix::app_data::DirRemoval::Deleted: ++rootsDeleted; break;
+            case matrix::app_data::DirRemoval::Absent: break;
+            case matrix::app_data::DirRemoval::Failed: ++rootsFailed; break;
+            }
         }
     } else {
         rootsFailed = roots.size();
@@ -8304,14 +8307,16 @@ void AppController::finishPendingBackendRemoval(bool ok)
     m_pendingRemovalAwaitBackendCleanup = false;
     m_pendingRemovalKeyringBackend.clear();
     bool cleanupOk = ok;
+    bool refused = false;
     // The backend owns the Rust store and the credentials; finish the guarded
     // account-root remainder here, without touching the secrets a second time.
     if (cleanupOk && resolved) {
-        bool refused = false;
         cleanupOk = removeAccountLocalStateFiles(identity, &refused,
                                                 keyringBackend)
             && !refused;
     }
+    if (refused)
+        m_settings->clearPendingSignOut(target);
     if (m_appLock)
         m_appLock->accountRemovalFinished(target, cleanupOk, !cleanupOk);
     if (cleanupOk) {
@@ -8390,11 +8395,16 @@ void AppController::removeAccount(const QString &userId)
 #else
         m_pendingRemovalAwaitBackendCleanup = false;
 #endif
-        if (m_pendingRemovalResolved)
+        if (m_pendingRemovalResolved) {
             recordPendingRemovalIdentity(identity);
-        else
+            // One journal for the whole removal: the backend keeps it through
+            // sign-out and the controller keeps it through root cleanup.
+            m_settings->recordPendingSignOut(
+                identity, m_pendingRemovalKeyringBackend, true);
+        } else {
             qCWarning(lcApp) << "removal could not resolve an account layout"
                              << "slug=" << matrix::app_data::safeUserSlug(target);
+        }
         m_auth->logout();
         if (!m_pendingRemovalResolved) {
             // The Rust backend resolves and records the store it actually
@@ -9228,7 +9238,6 @@ void AppController::finishLiveBackgroundRemoval(
             return;
         }
         noteLiveAccountsStep(QStringLiteral("removal:5-delete"), userId);
-        m_settings->recordPendingSignOut(identity);
     }
     noteLiveAccountsStep(QStringLiteral("removal:6-record"), userId);
     const bool credentialsOk = m_accounts->removeAccount(userId);

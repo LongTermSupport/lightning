@@ -187,6 +187,8 @@ void finishInterruptedSignOuts(SettingsManager *settings)
         }
         const QString backend =
             settings->pendingSignOutBackend(identity.userId);
+        const bool fullRemoval =
+            settings->pendingSignOutRemovesAccountRoot(identity.userId);
         bool matchedRecord = false;
         const bool sessionOk = settings->clearSessionForAccount(
             identity.userId, &matchedRecord, backend);
@@ -194,28 +196,42 @@ void finishInterruptedSignOuts(SettingsManager *settings)
         const auto backgrounds = matrix::app_data::removePersonalBackgrounds(
             identity, !settings->isRecordedRootOfAnotherAccount(
                           identity.userId, matrix::app_data::accountRoot(identity.userId)));
-        // The journal outlives the record, so replay must finish the whole
-        // removal, not just the store the Rust SDK owned.
-        QStringList roots{identity.accountRoot};
-        const QString canonical = matrix::app_data::accountRoot(identity.userId);
-        if (!canonical.isEmpty() && !roots.contains(canonical)
-            && !settings->isRecordedRootOfAnotherAccount(identity.userId,
-                                                         canonical))
-            roots.append(canonical);
         int rootsDeleted = 0;
         int rootsFailed = 0;
-        for (const QString &root : std::as_const(roots)) {
-            if (root.isEmpty())
-                continue;
-            const QFileInfo info(root);
-            if (!info.exists())
-                continue;
-            if (QDir(root).removeRecursively())
-                ++rootsDeleted;
-            else
-                ++rootsFailed;
+        if (fullRemoval) {
+            QStringList roots;
+            const auto addRoot = [&](const QString &root) {
+                if (root.isEmpty() || roots.contains(root))
+                    return;
+                if (settings->isRecordedRootOfAnotherAccount(identity.userId,
+                                                             root)) {
+                    qCWarning(lcRust)
+                        << "interrupted account removal: kept a root another "
+                           "account owns"
+                        << "slug=" << identity.slug;
+                    return;
+                }
+                roots.append(root);
+            };
+            addRoot(identity.accountRoot);
+            addRoot(matrix::app_data::accountRoot(identity.userId));
+            for (const QString &root : std::as_const(roots)) {
+                switch (matrix::app_data::removeAppDataDir(root)) {
+                case matrix::app_data::DirRemoval::Deleted: ++rootsDeleted; break;
+                case matrix::app_data::DirRemoval::Absent: break;
+                case matrix::app_data::DirRemoval::Failed: ++rootsFailed; break;
+                }
+            }
+        } else {
+            // The ordinary sign-out boundary removes only an empty root.
+            const auto accountDir =
+                matrix::app_data::removeAccountRootIfEmpty(identity.accountRoot);
+            if (accountDir == matrix::app_data::EmptyDirRemoval::Failed)
+                qCWarning(lcRust) << "sign-out: the empty account directory "
+                                     "could not be removed";
         }
-        if (files.ok() && sessionOk && rootsFailed == 0)
+        const bool rootsOk = !fullRemoval || rootsFailed == 0;
+        if (files.ok() && sessionOk && rootsOk)
             settings->clearPendingSignOut(identity.userId);
         else if (!sessionOk)
             qCWarning(lcRust) << "interrupted sign-out: the account's secrets "
@@ -223,6 +239,7 @@ void finishInterruptedSignOuts(SettingsManager *settings)
                               << "slug=" << identity.slug;
         qCInfo(lcRust) << "finished an interrupted sign-out"
                        << "slug=" << identity.slug
+                       << "scope=" << (fullRemoval ? "account" : "session")
                        << "matched_record=" << matchedRecord
                        << "session=" << (sessionOk ? "ok" : "failed")
                        << "deleted=" << files.deleted
@@ -3142,7 +3159,8 @@ void RustSdkMatrixClient::logout()
             &m_signOutIdentity, m_settings->storeSlugFor(m_signOutIdentity.userId));
     }
     m_signOutDeviceId = m_deviceId;
-    if (m_settings && m_signOutIdentity.isValid())
+    if (m_settings && m_signOutIdentity.isValid()
+        && !m_settings->hasPendingSignOut(m_signOutIdentity.userId))
         m_settings->recordPendingSignOut(m_signOutIdentity);
     qCInfo(lcRust) << "rust sign-out started"
                    << "slug=" << m_signOutIdentity.slug
@@ -5897,6 +5915,8 @@ void RustSdkMatrixClient::finishSignOut(const QString &serverResult,
         if (!claimGranted)
             reportStoreClaimRefused(int(claim), identity.slug, "sign_out");
     }
+    const bool fullRemoval = m_settings && identity.isValid()
+        && m_settings->pendingSignOutRemovesAccountRoot(identity.userId);
     bool matchedRecord = false;
     const bool sessionOk = claimGranted && identity.isValid()
         && clearPersistedAccount(identity, &matchedRecord);
@@ -5904,9 +5924,10 @@ void RustSdkMatrixClient::finishSignOut(const QString &serverResult,
         ? matrix::app_data::removeAccountRustState(identity)
         : matrix::app_data::RemovalSummary{0, 0, 1};
     // A refused store deletes nothing and keeps the record, so its journal
-    // must not survive; a claimed store keeps it until both halves finish.
+    // must not survive. An explicit account removal keeps its one journal
+    // through the controller's root cleanup and acknowledgement.
     if (m_settings && identity.isValid()
-        && ((files.ok() && sessionOk) || !claimGranted))
+        && (!claimGranted || (!fullRemoval && files.ok() && sessionOk)))
         m_settings->clearPendingSignOut(identity.userId);
     const bool didSomething = matchedRecord || files.removedAnything();
     const bool ok = sessionOk && files.ok() && didSomething;

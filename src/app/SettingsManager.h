@@ -1072,10 +1072,13 @@ public:
     // sign-in of the account (saveSession) supersedes it.
     void recordPendingSignOut(
         const matrix::app_data::AccountIdentity &identity,
-        const QString &keyringBackend = QString());
+        const QString &keyringBackend = QString(),
+        bool removeAccountRoot = false);
+    bool hasPendingSignOut(const QString &userId) const;
     void clearPendingSignOut(const QString &userId);
     QList<matrix::app_data::AccountIdentity> pendingSignOuts();
     QString pendingSignOutBackend(const QString &userId) const;
+    bool pendingSignOutRemovesAccountRoot(const QString &userId) const;
     // The identity a confirmed lock reset must still clean up. Kept apart
     // from pendingSignOut because the Rust client may finish that record
     // before the lock has reconciled the outcome.

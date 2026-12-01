@@ -1185,7 +1185,6 @@ private:
                                                     QObject *parent);
 
     Backend m_backend;
-    friend class AccountRemovalRetryTest;
     int m_appIconRevision = 0;
     bool m_screenshotDemo = false;
     Screen m_currentScreen = LoginScreen;

@@ -5602,7 +5602,7 @@ bool SettingsManager::saveSession(const QString &homeserverUrl_,
 
 void SettingsManager::recordPendingSignOut(
     const matrix::app_data::AccountIdentity &identity,
-    const QString &keyringBackend)
+    const QString &keyringBackend, bool removeAccountRoot)
 {
     if (!identity.isValid())
         return;
@@ -5617,7 +5617,18 @@ void SettingsManager::recordPendingSignOut(
         ? keyringBackendFor(identity.userId)
         : keyringBackend;
     m_store->setValue(base + QLatin1String("keyringBackend"), backend);
+    m_store->setValue(base + QLatin1String("removeAccountRoot"), removeAccountRoot);
     m_store->sync();
+}
+
+bool SettingsManager::hasPendingSignOut(const QString &userId) const
+{
+    const QString target = userId.trimmed();
+    const QString slug = matrix::app_data::safeUserSlug(target);
+    if (slug.isEmpty())
+        return false;
+    const QString group = QLatin1String(kPendingSignOutGroup) + QLatin1Char('/') + slug;
+    return m_store->value(group + QLatin1String("/userId")).toString() == target;
 }
 
 void SettingsManager::clearPendingSignOut(const QString &userId)
@@ -5846,6 +5857,18 @@ QString SettingsManager::pendingSignOutBackend(const QString &userId) const
     if (m_store->value(group + QLatin1String("/userId")).toString() != target)
         return {};
     return m_store->value(group + QLatin1String("/keyringBackend")).toString();
+}
+
+bool SettingsManager::pendingSignOutRemovesAccountRoot(const QString &userId) const
+{
+    const QString target = userId.trimmed();
+    const QString slug = matrix::app_data::safeUserSlug(target);
+    if (slug.isEmpty())
+        return false;
+    const QString group = QLatin1String(kPendingSignOutGroup) + QLatin1Char('/') + slug;
+    if (m_store->value(group + QLatin1String("/userId")).toString() != target)
+        return false;
+    return m_store->value(group + QLatin1String("/removeAccountRoot")).toBool();
 }
 
 void SettingsManager::setSyncToken(const QString &token)

@@ -689,7 +689,7 @@ private slots:
         matrix::app_data::AccountIdentity identity;
         QVERIFY(matrix::app_data::resolveAccountIdentity(server, uid, &identity));
         const QString residue = identity.accountRoot + QStringLiteral("/residue");
-        QVERIFY(QDir().mkpath(identity.accountRoot));
+        QVERIFY(QDir().mkpath(identity.rustStorePath));
         QFile residueFile(residue);
         QVERIFY(residueFile.open(QIODevice::WriteOnly));
         residueFile.write("outside the rust store");
@@ -704,19 +704,22 @@ private slots:
                 server, uid, QStringLiteral("RUSTCOMPDEV"),
                 QStringLiteral("rust-completion-token"), QString(),
                 QStringLiteral("password")));
-            controller.m_pendingRemovalUserId = uid;
-            controller.m_pendingRemovalIdentity = identity;
-            controller.m_pendingRemovalResolved = true;
-            controller.m_pendingRemovalAwaitBackendCleanup = true;
-            QVERIFY(controller.settings()->clearSessionForAccount(uid));
-            controller.setAccountRootCleanupFailureForTest(true);
             auto *rust = controller.findChild<RustSdkMatrixClient *>();
             QVERIFY(rust);
-            Q_EMIT rust->localSessionCleanupFinished(true, QString());
+            rust->m_loggedIn = true;
+            rust->m_userId = uid;
+            rust->m_homeserver = server;
+            controller.setAccountRootCleanupFailureForTest(true);
+            controller.removeAccount(uid);
+
+            // The real Rust cleanup removed the record and credentials. The
+            // journal must still be there because the root cleanup failed.
+            QTRY_VERIFY_WITH_TIMEOUT(
+                !controller.settings()->hasSavedAccount(uid), 5000);
             QVERIFY2(QFileInfo::exists(residue),
                      "the test needs the account-root residue to survive");
             QVERIFY2(!controller.settings()->pendingSignOuts().isEmpty(),
-                     "the Rust completion dropped the root-cleanup identity");
+                     "the Rust handoff dropped the root-cleanup identity");
             controller.settings()->flushPendingWrites();
         }
 
@@ -731,6 +734,110 @@ private slots:
                  "the restarted app left the account-root residue");
 #else
         QSKIP("The Rust foreground completion exists on the Rust backend only.");
+#endif
+    }
+
+    void anOrdinarySignOutReplayKeepsUnrelatedRootContent()
+    {
+#ifdef ENABLE_RUST_SDK_BACKEND
+        const QString server = QStringLiteral("https://example.org");
+        const QString uid = QStringLiteral("@ordinary-replay:example.org");
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        QVERIFY(settings.saveSession(
+            server, uid, QStringLiteral("ORDINARYDEV"),
+            QStringLiteral("ordinary-token"), QString(),
+            QStringLiteral("password")));
+        matrix::app_data::AccountIdentity identity;
+        QVERIFY(matrix::app_data::resolveAccountIdentity(server, uid, &identity));
+        QVERIFY(QDir().mkpath(identity.rustStorePath));
+        const QString unrelated = identity.accountRoot
+            + QStringLiteral("/not-the-rust-store");
+        QFile unrelatedFile(unrelated);
+        QVERIFY(unrelatedFile.open(QIODevice::WriteOnly));
+        unrelatedFile.write("kept by an ordinary sign-out");
+        unrelatedFile.close();
+        settings.recordPendingSignOut(identity);
+        settings.flushPendingWrites();
+
+        {
+            RustSdkMatrixClient recovery(&settings);
+            Q_UNUSED(recovery);
+        }
+        QVERIFY2(QFileInfo::exists(unrelated),
+                 "ordinary sign-out replay removed unrelated root content");
+        QVERIFY2(settings.pendingSignOuts().isEmpty(),
+                 "a finished ordinary sign-out kept its journal");
+#else
+        QSKIP("Rust startup recovery exists on the Rust backend only.");
+#endif
+    }
+
+    void anExplicitRemovalReplayRemovesOnlyTheValidatedRoots()
+    {
+#ifdef ENABLE_RUST_SDK_BACKEND
+        const QString server = QStringLiteral("https://example.org");
+        const QString uid = QStringLiteral("@explicit-replay:example.org");
+        const QString otherUid = QStringLiteral("@other-root:example.org");
+        matrix::app_data::AccountIdentity identity;
+        QVERIFY(matrix::app_data::resolveAccountIdentity(server, uid, &identity));
+        matrix::app_data::AccountIdentity other;
+        QVERIFY(matrix::app_data::resolveAccountIdentity(server, otherUid, &other));
+        {
+            SettingsManager setup;
+            setup.setSecretStore(nullptr);
+            QVERIFY(setup.saveSession(
+                server, otherUid, QStringLiteral("OTHERDEV"),
+                QStringLiteral("other-token"), QString(),
+                QStringLiteral("password")));
+            setup.flushPendingWrites();
+        }
+        QVERIFY(QDir().mkpath(identity.accountRoot));
+        QVERIFY(QDir().mkpath(other.accountRoot));
+        const QString residue = identity.accountRoot + QStringLiteral("/residue");
+        const QString otherMarker = other.accountRoot + QStringLiteral("/keep");
+        const QString primary = matrix::app_data::primaryRoot();
+        QVERIFY(!primary.isEmpty());
+        const QString sibling = primary + QStringLiteral("/unrelated-root-entry");
+        for (const QString &path : {residue, otherMarker, sibling}) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("keep");
+            file.close();
+        }
+
+        {
+            // The journal an explicit account removal persists.
+            QSettings raw;
+            const QString base = QStringLiteral("pendingSignOut/")
+                + identity.slug + QLatin1Char('/');
+            raw.setValue(base + QStringLiteral("userId"), identity.userId);
+            raw.setValue(base + QStringLiteral("homeserver"), identity.homeserver);
+            raw.setValue(base + QStringLiteral("storeSlug"),
+                         identity.effectiveStoreSlug());
+            raw.setValue(base + QStringLiteral("storePath"),
+                         QDir::cleanPath(QFileInfo(identity.rustStorePath)
+                                             .absoluteFilePath()));
+            raw.setValue(base + QStringLiteral("removeAccountRoot"), true);
+            raw.sync();
+        }
+
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        {
+            RustSdkMatrixClient recovery(&settings);
+            Q_UNUSED(recovery);
+        }
+        QVERIFY2(!QFileInfo::exists(residue),
+                 "explicit removal replay left the account-root residue");
+        QVERIFY2(QFileInfo::exists(otherMarker),
+                 "explicit removal replay deleted another account's root");
+        QVERIFY2(QFileInfo::exists(sibling),
+                 "explicit removal replay deleted data outside the roots");
+        QVERIFY2(settings.pendingSignOuts().isEmpty(),
+                 "a finished explicit removal kept its journal");
+#else
+        QSKIP("Rust startup recovery exists on the Rust backend only.");
 #endif
     }
 
