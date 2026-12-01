@@ -799,7 +799,9 @@ private:
     void beginCameraSwitch(const QString &requestedId);
     void startCameraSwitchCapture();
     void finishCameraSwitch(const QString &category);
+    void cancelCameraRequest();
     void endCameraSwitchForCall();
+    void retireCameraCapture();
     static QString cameraSwitchFailure(const QString &category);
     void abandonPendingCamera();
     bool cameraDeviceNodeVisible() const;
@@ -866,7 +868,8 @@ private:
     CameraSwitchReporter m_cameraSwitchReporter;
     QString m_testCameraChoice;
     QString m_cameraSwitchRequestedId;
-    QString m_cameraSwitchRetiredCid;
+    QString m_cameraRetiringCid;
+    bool m_cameraOpenAfterRelease = false;
     quint64 m_cameraSwitchSerial = 0;
     quint64 m_cameraSwitchGeneration = 0;
     quint64 m_cameraSwitchNextSerial = 0;
