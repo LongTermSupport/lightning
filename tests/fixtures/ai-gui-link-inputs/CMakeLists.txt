@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(ai_gui_link_inputs_fixture LANGUAGES NONE)
+project(ai_gui_link_inputs_fixture LANGUAGES CXX)
 
 set(AI_LINK_CASE "generator" CACHE STRING "")
 set(_module "${CMAKE_CURRENT_SOURCE_DIR}/../../../cmake/AiLinkSnapshot.cmake")
