@@ -546,6 +546,28 @@ private Q_SLOTS:
         QCOMPARE(vp->property("failureRetryable").toBool(), false);
     }
 
+    void aLocalDecodeFailureIsReportedAsAFormatProblem()
+    {
+        AppController app(AppController::MockBackend);
+        FakeSecretStore secrets;
+        signIn(app, secrets);
+        auto *vp = app.voicePlayback();
+        QVERIFY(vp);
+        installSources(vp);
+        app.setCurrentRoomId(kRoomA);
+
+        vp->play(QStringLiteral("$bad-format"), kRoomA,
+                 QStringLiteral("mk-one"), voiceMeta(QStringLiteral("Alice")));
+        QVERIFY(vp->active());
+        QVERIFY(vp->player());
+        Q_EMIT vp->player()->errorOccurred(QMediaPlayer::FormatError,
+                                           QStringLiteral("cannot decode"));
+        QCOMPARE(vp->fetchState(), QStringLiteral("failed"));
+        QCOMPARE(vp->property("failureReason").toString(), QStringLiteral("format"));
+        QCOMPARE(vp->property("failureRetryable").toBool(), false);
+        vp->stop();
+    }
+
     void onlyANaturalEndOfAVoiceMessageAdvances()
     {
         AppController app(AppController::MockBackend);

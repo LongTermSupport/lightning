@@ -80,8 +80,6 @@ FocusScope {
         case "resource":
         case "unavailable":
             return "resource"
-        case "decoder":
-            return "decoder"
         case "unsupported_mime": case "invalid": case "format":
             return "format"
         }
@@ -98,15 +96,14 @@ FocusScope {
         case MediaPlayer.AccessDeniedError:
             return "refused"
         }
-        return "decoder"
+        // Qt has one bucket for an unsupported or undecodable container.
+        return "format"
     }
     readonly property bool failureRetryable:
         failureReason !== "unavailable" && failureReason !== "format"
         && failureReason !== "too_large" && failureReason !== "refused"
-        && failureReason !== "decoder"
     readonly property bool failureOffersDownload:
-        canSave && (failureReason === "format" || failureReason === "too_large"
-                    || failureReason === "decoder")
+        canSave && (failureReason === "format" || failureReason === "too_large")
     property bool ended: false
     // Pulse-backend SIGABRT protection (pwcrash): with the `qtAudio` context
     // property, play only once Qt's PulseAudio connection is ready. A card or
@@ -494,13 +491,11 @@ FocusScope {
                     case "too_large":
                         return qsTr("This video is too large to play here")
                     case "format":
-                        return qsTr("This video's format cannot be played on this device")
+                        return qsTr("This video's format could not be decoded on this device")
                     case "refused":
                         return qsTr("This video cannot be played here: the server or a safety check refused it")
                     case "resource":
                         return qsTr("This video could not be opened on this device. Check it is still there and try again.")
-                    case "decoder":
-                        return qsTr("This device's media decoder could not play this video")
                     }
                     return qsTr("This video cannot be played")
                 }

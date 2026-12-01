@@ -62,7 +62,8 @@ QString localErrorCategory(QMediaPlayer::Error error)
     case QMediaPlayer::FormatError: return QStringLiteral("format");
     case QMediaPlayer::NetworkError: return QStringLiteral("network");
     case QMediaPlayer::AccessDeniedError: return QStringLiteral("refused");
-    default: return QStringLiteral("decoder");
+    // Qt has one bucket for an unsupported or undecodable container.
+    default: return QStringLiteral("format");
     }
 }
 }
@@ -901,8 +902,7 @@ bool VoicePlaybackController::failureRetryable() const
     return m_failureReason != QLatin1String("unavailable")
         && m_failureReason != QLatin1String("too_large")
         && m_failureReason != QLatin1String("refused")
-        && m_failureReason != QLatin1String("format")
-        && m_failureReason != QLatin1String("decoder");
+        && m_failureReason != QLatin1String("format");
 }
 
 QString VoicePlaybackController::reasonForCategory(const QString &category)
@@ -930,8 +930,6 @@ QString VoicePlaybackController::reasonForCategory(const QString &category)
         return QStringLiteral("resource");
     if (category == QLatin1String("audio"))
         return QStringLiteral("audio");
-    if (category == QLatin1String("decoder"))
-        return QStringLiteral("decoder");
     if (category == QLatin1String("invalid_gif")
         || category == QLatin1String("unsupported_mime")
         || category == QLatin1String("invalid")

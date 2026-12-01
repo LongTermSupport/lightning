@@ -61,13 +61,11 @@ Rectangle {
         case "refused":
             return qsTr("This audio was blocked for safety")
         case "format":
-            return qsTr("This audio's format cannot be played on this device")
+            return qsTr("This audio's format could not be decoded on this device")
         case "resource":
             return qsTr("This audio could not be prepared on this device. Try again.")
         case "audio":
             return qsTr("The sound system is not ready, so the audio cannot start yet")
-        case "decoder":
-            return qsTr("This audio could not be decoded on this device")
         }
         return qsTr("This audio cannot be played")
     }

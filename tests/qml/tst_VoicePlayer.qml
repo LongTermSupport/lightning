@@ -617,6 +617,7 @@ TestCase {
         var why = find(row, "audioTitle")
         verify(why && why.visible, "a failed audio row gives no reason")
         verify(why.text.indexOf("format") >= 0, why.text)
+        verify(why.text.indexOf("decoded") >= 0, why.text)
         var play = find(row, "audioPlayPauseButton")
         verify(play.actionLabel.indexOf("Retry") < 0,
                "an unplayable format offers a Retry that cannot help")

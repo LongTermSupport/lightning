@@ -757,6 +757,20 @@ TestCase {
                "a local resource error cannot be retried")
         verify(!findChild(card, "videoFailedDownloadButton").visible)
     }
+    function test_aLocalFormatErrorSaysItCouldNotBeDecoded() {
+        bridge.holdFetch = true
+        var card = createTemporaryObject(cardComponent, test,
+                                         { width: 480, height: 270, y: 300,
+                                           canSave: true })
+        playerOf(card).errorOccurred(MediaPlayer.FormatError, "bad container")
+        compare(card.fetchState, "failed")
+        verify(failureText(card).indexOf("decoded") >= 0, failureText(card))
+        verify(failureText(card).indexOf("format") >= 0, failureText(card))
+        verify(!findChild(card, "videoRetryButton").visible,
+               "a decode/format failure offered a Retry that cannot help")
+        verify(findChild(card, "videoFailedDownloadButton").visible,
+               "a decode/format failure should still allow saving the file")
+    }
     function test_aFailedDispatchSaysWhyAndKeepsRetry() {
         bridge.holdFetch = true
         var card = createTemporaryObject(cardComponent, test,
@@ -798,6 +812,7 @@ TestCase {
                                          { width: 480, height: 270, y: 300,
                                            canSave: true })
         tryCompare(card, "fetchState", "failed", 10000)
+        verify(failureText(card).indexOf("decoded") >= 0, failureText(card))
         verify(failureText(card).indexOf("format") >= 0, failureText(card))
         verify(!findChild(card, "videoRetryButton").visible)
         verify(findChild(card, "videoFailedDownloadButton").visible)
