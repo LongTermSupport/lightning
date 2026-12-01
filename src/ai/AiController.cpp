@@ -9,6 +9,7 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <utility>
 
 namespace lightning::ai {
 
@@ -126,12 +127,12 @@ AiController::AiController(QObject *parent, AiRuntimeFactory *runtimeFactory)
             [this](const JobResult &result) { onJobFinished(result); });
     connect(m_jobs, &AiJobManager::jobProgress, this,
             [this](quint64 jobId, double fraction) {
-                const auto identity = m_jobKeys.constFind(jobId);
-                if (identity == m_jobKeys.constEnd())
+                const auto slot = m_jobSlots.constFind(jobId);
+                if (slot == m_jobSlots.constEnd()
+                    || !pendingMatches(slot->key, slot->pendingId))
                     return;
-                auto it = m_pending.find(identity->key);
-                if (it == m_pending.end() || it->attempt != identity->attempt
-                    || identity->generation != m_generation)
+                auto it = m_pending.find(slot->key);
+                if (it == m_pending.end())
                     return;
                 it->progress = fraction;
                 bump();
@@ -504,12 +505,20 @@ bool AiController::setModelSelected(const QString &capability, const QString &id
 bool AiController::canRun(const QString &capability, const QString &roomId,
                           const QString &eventId) const
 {
+    return canRunInView(capability, roomId, eventId, QString());
+}
+
+bool AiController::canRunInView(const QString &capability, const QString &roomId,
+                                const QString &eventId,
+                                const QString &viewRootId) const
+{
     const auto cap = capabilityFromId(capability);
     if (!cap || availabilityFor(*cap) != QLatin1String("ready"))
         return false;
     const auto it = m_preparers.constFind(*cap);
     return it != m_preparers.constEnd() && it.value()
-        && it.value()->accepts(roomId, eventId);
+        && it.value()->accepts(roomId, eventId)
+        && (viewRootId.isEmpty() || it.value()->acceptsCapturedSource());
 }
 
 void AiController::registerPreparer(Capability capability,
@@ -519,29 +528,57 @@ void AiController::registerPreparer(Capability capability,
     bump();
 }
 
-QString AiController::resultKey(const QString &eventId, const QString &capability)
+QString AiController::resultKey(const QString &eventId, const QString &capability,
+                                const QString &viewRootId,
+                                const QString &accountId,
+                                const QString &paneId)
 {
-    return eventId + QChar(0x1f) + capability;
-}
-
-bool AiController::attemptCurrent(const QString &key, quint64 attempt,
-                                  quint64 generation) const
-{
-    if (generation != m_generation)
-        return false;
-    const auto it = m_pending.constFind(key);
-    return it != m_pending.constEnd() && it->attempt == attempt;
+    return accountId + QChar(0x1f) + paneId + QChar(0x1f) + eventId
+        + QChar(0x1f) + viewRootId + QChar(0x1f) + capability;
 }
 
 quint64 AiController::runForEvent(const QString &capability, const QString &roomId,
                                   const QString &eventId, const QVariantMap &params)
 {
+    return startForEvent(QString(), QString(), capability, roomId, eventId,
+                         params);
+}
+
+quint64 AiController::runForEventInPane(
+    const QString &paneId, const QString &capability, const QString &roomId,
+    const QString &eventId, const QVariantMap &params)
+{
+    if (paneId.isEmpty())
+        return 0;
+    return startForEvent(paneId, QString(), capability, roomId, eventId, params);
+}
+
+quint64 AiController::runForEventInView(
+    const QString &paneId, const QString &viewRootId, const QString &capability,
+    const QString &roomId, const QString &eventId, const QVariantMap &params)
+{
+    if (paneId.isEmpty())
+        return 0;
+    return startForEvent(paneId, viewRootId, capability, roomId, eventId,
+                         params);
+}
+
+quint64 AiController::startForEvent(const QString &paneId,
+                                    const QString &viewRootId,
+                                    const QString &capability,
+                                    const QString &roomId,
+                                    const QString &eventId,
+                                    const QVariantMap &params,
+                                    const SourceScope *preset)
+{
     const auto cap = capabilityFromId(capability);
-    if (!cap || roomId.isEmpty() || eventId.isEmpty())
+    if (!cap || roomId.isEmpty() || eventId.isEmpty() || m_admissionBlocked)
         return 0;
     const auto preparer = m_preparers.constFind(*cap);
     if (preparer == m_preparers.constEnd() || !preparer.value()
         || !preparer.value()->accepts(roomId, eventId))
+        return 0;
+    if (!paneId.isEmpty() && !preparer.value()->acceptsCapturedSource())
         return 0;
 
     m_jobRequested = true;
@@ -549,30 +586,44 @@ quint64 AiController::runForEvent(const QString &capability, const QString &room
     if (availabilityFor(*cap) != QLatin1String("ready"))
         return 0;
 
-    const QString key = resultKey(eventId, capability);
-    const auto existing = m_pending.find(key);
-    if (existing != m_pending.end() && existing->jobId != 0)
-        m_jobs->cancel(existing->jobId);
-
+    const SourceScope scope = preset
+        ? *preset
+        : (m_captureSource
+               ? m_captureSource(paneId, viewRootId, roomId, eventId)
+               : SourceScope{});
+    if (!paneId.isEmpty() && !scope.isValid())
+        return 0;
+    const QString key = resultKey(eventId, capability, scope.threadRootId,
+                                  scope.accountId, scope.paneId);
+    const auto existing = m_pending.constFind(key);
+    const quint64 previousJob = existing == m_pending.constEnd()
+        ? 0 : existing->jobId;
+    if (previousJob != 0)
+        m_jobSlots.remove(previousJob);
+    const quint64 pendingId = ++m_nextPendingId;
     PendingResult pending;
     pending.state = QStringLiteral("queued");
     pending.roomId = roomId;
     pending.eventId = eventId;
     pending.params = params;
     pending.capability = capability;
-    pending.attempt = ++m_nextAttempt;
+    pending.scope = scope;
+    pending.pendingId = pendingId;
     m_pending.insert(key, pending);
     bump();
+    if (previousJob != 0)
+        m_jobs->cancel(previousJob);
 
     const quint64 generation = m_generation;
-    const quint64 attempt = pending.attempt;
     const QString room = roomId;
     const QString event = eventId;
-    preparer.value()->prepare(
-        roomId, eventId, params,
-        [this, key, room, event, generation, attempt](
+    preparer.value()->prepareForSource(
+        scope, roomId, eventId, params,
+        [this, key, room, event, generation, scope, pendingId](
             std::optional<JobRequest> request, ErrorCode error) {
-            if (!attemptCurrent(key, attempt, generation))
+            // A later request for the same event owns the key now, and a lock or
+            // account change already dropped this one.
+            if (generation != m_generation || !pendingQueued(key, pendingId))
                 return;
             if (!request || error != ErrorCode::None) {
                 finishWithError(key, error == ErrorCode::None
@@ -580,18 +631,37 @@ quint64 AiController::runForEvent(const QString &capability, const QString &room
                                         : error);
                 return;
             }
+            if (sourceStale(scope)) {
+                finishWithError(key, ErrorCode::SourceChanged);
+                return;
+            }
             request->source.roomId = request->source.roomId.isEmpty()
                 ? room : request->source.roomId;
             if (request->source.eventIds.isEmpty())
                 request->source.eventIds = {event};
-            QTimer::singleShot(0, this, [this, key, request = *request,
-                                          attempt, generation] {
-                if (!attemptCurrent(key, attempt, generation))
-                    return;
-                submitRequest(key, request, attempt, generation);
+            QTimer::singleShot(0, this, [this, key, pendingId,
+                                         request = *request] {
+                submitRequest(key, pendingId, request);
             });
         });
-    return 0;
+    return pendingId;
+}
+
+bool AiController::pendingMatches(const QString &key, quint64 pendingId) const
+{
+    if (pendingId == 0)
+        return false;
+    const auto it = m_pending.constFind(key);
+    return it != m_pending.constEnd() && it->pendingId == pendingId;
+}
+
+bool AiController::pendingQueued(const QString &key, quint64 pendingId) const
+{
+    if (pendingId == 0)
+        return false;
+    const auto it = m_pending.constFind(key);
+    return it != m_pending.constEnd() && it->pendingId == pendingId
+        && it->state == QLatin1String("queued");
 }
 
 bool AiController::resolveModels(const JobRequest &request, EngineInfo *engine,
@@ -655,14 +725,22 @@ bool AiController::resolveModels(const JobRequest &request, EngineInfo *engine,
     return true;
 }
 
-void AiController::submitRequest(const QString &key, JobRequest request,
-                                 quint64 attempt, quint64 generation)
+void AiController::submitRequest(const QString &key, quint64 pendingId,
+                                 JobRequest request)
 {
-    if (!attemptCurrent(key, attempt, generation))
+    if (!pendingQueued(key, pendingId))
         return;
     auto pendingIt = m_pending.find(key);
     if (pendingIt == m_pending.end())
         return;
+    if (sourceStale(pendingIt->scope)) {
+        finishWithError(key, ErrorCode::SourceChanged);
+        return;
+    }
+    const auto capabilityValue = capabilityFromId(pendingIt->capability);
+    if (!capabilityValue)
+        return;
+    const Capability capability = *capabilityValue;
 
     EngineInfo engine;
     QStringList paths;
@@ -672,19 +750,25 @@ void AiController::submitRequest(const QString &key, JobRequest request,
         finishWithError(key, error);
         return;
     }
-    if (m_jobs->queuedCount(request.capability) >= 4) {
+    if (m_jobs->queuedCount(capability) >= 4) {
         finishWithError(key, ErrorCode::Busy);
         return;
     }
 
-    request.source.sessionGeneration = generation;
+    request.capability = capability;
+    request.source.sessionGeneration = m_generation;
+    if (request.source.accountId.isEmpty())
+        request.source.accountId = pendingIt->scope.accountId;
+    if (request.source.threadRootId.isEmpty())
+        request.source.threadRootId = pendingIt->scope.threadRootId;
+    if (request.source.paneId.isEmpty())
+        request.source.paneId = pendingIt->scope.paneId;
     if (request.source.eventIds.isEmpty())
-        request.source.eventIds = {pendingIt->eventId};
+        request.source.eventIds = { pendingIt->eventId };
     request.params.insert(QStringLiteral("models"),
                           QJsonArray::fromStringList(paths));
 
-    m_resolveOverride.insert(request.capability,
-                             std::make_pair(engine, paths.first()));
+    m_resolveOverride.insert(capability, std::make_pair(engine, paths.first()));
     m_earlyResults.clear();
     const QMetaObject::Connection early = connect(
         m_jobs, &AiJobManager::jobFinished, this,
@@ -693,34 +777,23 @@ void AiController::submitRequest(const QString &key, JobRequest request,
         });
     const quint64 jobId = m_jobs->submit(request);
     disconnect(early);
-    m_resolveOverride.remove(request.capability);
-
-    JobIdentity identity;
-    identity.key = key;
-    identity.attempt = attempt;
-    identity.generation = generation;
-    m_jobKeys.insert(jobId, identity);
-
-    pendingIt = m_pending.find(key);
-    if (pendingIt != m_pending.end()) {
-        pendingIt->jobId = jobId;
-        pendingIt->accountId = request.source.accountId;
-        pendingIt->modelIds = ids;
-    }
-    if (m_earlyResults.contains(jobId)) {
-        const JobResult rejected = m_earlyResults.take(jobId);
-        onJobFinished(rejected);
-        return;
-    }
+    m_resolveOverride.remove(capability);
+    m_jobSlots.insert(jobId, JobSlot{ key, pendingId });
 
     pendingIt = m_pending.find(key);
     if (pendingIt == m_pending.end())
         return;
     pendingIt->jobId = jobId;
-    pendingIt->state = QStringLiteral("running");
     pendingIt->progress = 0;
     pendingIt->accountId = request.source.accountId;
     pendingIt->modelIds = ids;
+    pendingIt->revision = request.source.revision;
+    if (m_earlyResults.contains(jobId)) {
+        const JobResult rejected = m_earlyResults.take(jobId);
+        onJobFinished(rejected);
+        return;
+    }
+    pendingIt->state = QStringLiteral("running");
     bump();
     Q_EMIT resultReady(jobId);
 }
@@ -738,11 +811,8 @@ void AiController::finishWithError(const QString &key, ErrorCode error)
 
 void AiController::onJobFinished(const JobResult &result)
 {
-    const auto identity = m_jobKeys.find(result.jobId);
-    if (identity == m_jobKeys.end()) {
-        const auto submit = m_submitJobs.find(result.jobId);
-        if (submit == m_submitJobs.end())
-            return;
+    const auto submit = m_submitJobs.find(result.jobId);
+    if (submit != m_submitJobs.end()) {
         const bool current = submit.value() == m_generation;
         m_submitJobs.erase(submit);
         if (current && result.source.sessionGeneration == m_generation) {
@@ -751,17 +821,36 @@ void AiController::onJobFinished(const JobResult &result)
         }
         return;
     }
-
-    const JobIdentity job = identity.value();
-    m_jobKeys.erase(identity);
-    if (job.generation != m_generation
-        || result.source.sessionGeneration != m_generation
-        || !attemptCurrent(job.key, job.attempt, job.generation))
+    if (m_admissionBlocked) {
+        m_jobSlots.remove(result.jobId);
         return;
-
-    auto it = m_pending.find(job.key);
-    if (it == m_pending.end() || it->attempt != job.attempt)
+    }
+    const auto slot = m_jobSlots.find(result.jobId);
+    if (slot == m_jobSlots.end())
         return;
+    const QString key = slot->key;
+    const quint64 pendingId = slot->pendingId;
+    m_jobSlots.erase(slot);
+    if (!pendingMatches(key, pendingId))
+        return;
+    auto it = m_pending.find(key);
+    if (it == m_pending.end())
+        return;
+    if (result.source.sessionGeneration != m_generation
+        || sourceStale(it->scope)) {
+        m_pending.erase(it);
+        bump();
+        return;
+    }
+    if (m_sourceRevision && !it->revision.isEmpty()) {
+        const QString eventId = result.source.eventIds.value(0);
+        const QString current = m_sourceRevision(it->scope, eventId);
+        if (!current.isEmpty() && current != it->revision) {
+            m_pending.erase(it);
+            bump();
+            return;
+        }
+    }
     it->progress = 1;
     if (result.error != ErrorCode::None) {
         it->state = QStringLiteral("failed");
@@ -778,12 +867,43 @@ void AiController::onJobFinished(const JobResult &result)
 QVariantMap AiController::result(const QString &eventId,
                                  const QString &capability) const
 {
+    return resultForView(eventId, capability, QString());
+}
+
+QString AiController::pendingKeyFor(const QString &eventId,
+                                    const QString &capability,
+                                    const QString &viewRootId,
+                                    const QString &paneId) const
+{
+    QList<QString> matches;
+    for (auto it = m_pending.constBegin(); it != m_pending.constEnd(); ++it) {
+        if (it->eventId != eventId || it->capability != capability)
+            continue;
+        if ((!viewRootId.isEmpty() || !paneId.isEmpty())
+            && it->scope.threadRootId != viewRootId)
+            continue;
+        if (!paneId.isEmpty() && it->scope.paneId != paneId)
+            continue;
+        matches.append(it.key());
+    }
+    if (matches.isEmpty())
+        return {};
+    if (matches.size() == 1)
+        return matches.first();
+    return paneId.isEmpty() ? QString() : matches.first();
+}
+
+QVariantMap AiController::resultForView(const QString &eventId,
+                                        const QString &capability,
+                                        const QString &viewRootId) const
+{
     QVariantMap map;
     map.insert(QStringLiteral("state"), QStringLiteral("none"));
     map.insert(QStringLiteral("progress"), 0.0);
     map.insert(QStringLiteral("jobId"), 0);
 
-    auto it = m_pending.constFind(resultKey(eventId, capability));
+    QString key = pendingKeyFor(eventId, capability, viewRootId);
+    auto it = key.isEmpty() ? m_pending.constEnd() : m_pending.constFind(key);
     if (it == m_pending.constEnd())
         return map;
 
@@ -803,8 +923,64 @@ QVariantMap AiController::result(const QString &eventId,
     if (it->state != QLatin1String("done"))
         return map;
 
-    const auto stored = m_results.get(it->accountId, it->roomId, {eventId},
-                                      *capabilityValue);
+    const auto stored = m_results.get(
+        it->accountId, it->roomId, {eventId}, *capabilityValue, {},
+        viewRootId.isEmpty() ? it->scope.threadRootId : viewRootId,
+        it->scope.paneId);
+    if (!stored) {
+        map.insert(QStringLiteral("state"), QStringLiteral("none"));
+        return map;
+    }
+    map.insert(QStringLiteral("text"), stored->text);
+    map.insert(QStringLiteral("language"), stored->language);
+    map.insert(QStringLiteral("confidence"), stored->confidence);
+    map.insert(QStringLiteral("engineLabel"), engineLabelFor(*stored));
+    map.insert(QStringLiteral("extra"), stored->extra.toVariantMap());
+    map.insert(QStringLiteral("errorId"), errorId(stored->error));
+    QVariantList segments;
+    for (const Segment &segment : stored->segments) {
+        QVariantMap entry;
+        entry.insert(QStringLiteral("startMs"), segment.startMs);
+        entry.insert(QStringLiteral("endMs"), segment.endMs);
+        entry.insert(QStringLiteral("text"), segment.text);
+        entry.insert(QStringLiteral("uncertain"), isUncertain(segment));
+        segments.append(entry);
+    }
+    map.insert(QStringLiteral("segments"), segments);
+    return map;
+}
+
+QVariantMap AiController::resultForPane(const QString &paneId,
+                                          const QString &eventId,
+                                          const QString &capability,
+                                          const QString &viewRootId) const
+{
+    QVariantMap map;
+    map.insert(QStringLiteral("state"), QStringLiteral("none"));
+    map.insert(QStringLiteral("progress"), 0.0);
+    map.insert(QStringLiteral("jobId"), 0);
+    const QString key = pendingKeyFor(eventId, capability, viewRootId, paneId);
+    const auto it = key.isEmpty() ? m_pending.constEnd() : m_pending.constFind(key);
+    if (it == m_pending.constEnd())
+        return map;
+    map.insert(QStringLiteral("state"), it->state);
+    map.insert(QStringLiteral("progress"), it->progress);
+    map.insert(QStringLiteral("jobId"), QVariant::fromValue(it->jobId));
+    const auto capabilityValue = capabilityFromId(capability);
+    if (!capabilityValue)
+        return map;
+    if (it->state == QLatin1String("failed")) {
+        map.insert(QStringLiteral("errorId"), errorId(it->error));
+        map.insert(QStringLiteral("errorText"),
+                   errorText(it->error, *capabilityValue));
+        return map;
+    }
+    if (it->state != QLatin1String("done"))
+        return map;
+    const auto stored = m_results.get(
+        it->accountId, it->roomId, {eventId}, *capabilityValue, {},
+        viewRootId.isEmpty() ? it->scope.threadRootId : viewRootId,
+        it->scope.paneId);
     if (!stored) {
         map.insert(QStringLiteral("state"), QStringLiteral("none"));
         return map;
@@ -830,109 +1006,129 @@ QVariantMap AiController::result(const QString &eventId,
 
 void AiController::cancel(quint64 jobId)
 {
-    const auto submit = m_submitJobs.find(jobId);
-    if (submit != m_submitJobs.end()) {
-        m_submitJobs.erase(submit);
-        m_jobs->cancel(jobId);
-        return;
-    }
-
-    const auto identity = m_jobKeys.find(jobId);
-    if (identity == m_jobKeys.end()) {
-        m_jobs->cancel(jobId);
-        return;
-    }
-    const JobIdentity job = identity.value();
-    m_jobKeys.erase(identity);
-    auto it = m_pending.find(job.key);
-    if (it != m_pending.end() && it->attempt == job.attempt) {
-        it->state = QStringLiteral("failed");
-        it->error = ErrorCode::Cancelled;
-        it->progress = 0;
-        it->attempt = 0;
-        bump();
+    const auto slot = m_jobSlots.find(jobId);
+    if (slot != m_jobSlots.end()) {
+        const QString key = slot->key;
+        const quint64 pendingId = slot->pendingId;
+        m_jobSlots.erase(slot);
+        if (pendingMatches(key, pendingId)) {
+            auto it = m_pending.find(key);
+            if (it != m_pending.end()) {
+                it->state = QStringLiteral("failed");
+                it->error = ErrorCode::Cancelled;
+                it->progress = 0;
+                it->jobId = 0;
+                bump();
+            }
+        }
     }
     m_jobs->cancel(jobId);
 }
 
 void AiController::cancelEvent(const QString &eventId, const QString &capability)
 {
-    const QString key = resultKey(eventId, capability);
-    auto it = m_pending.find(key);
+    const QString key = pendingKeyFor(eventId, capability, QString(), QString());
+    auto it = key.isEmpty() ? m_pending.end() : m_pending.find(key);
     if (it == m_pending.end())
         return;
     const quint64 jobId = it->jobId;
-    for (auto job = m_jobKeys.begin(); job != m_jobKeys.end();) {
-        if (job->key == key)
-            job = m_jobKeys.erase(job);
-        else
-            ++job;
+    if (jobId != 0) {
+        m_jobSlots.remove(jobId);
+        m_jobs->cancel(jobId);
     }
     const auto capabilityValue = capabilityFromId(capability);
-    if (!it->roomId.isEmpty()) {
-        if (capabilityValue)
-            m_results.removeEventCapability(it->roomId, eventId, *capabilityValue);
-        else
-            m_results.removeEvent(it->roomId, eventId);
+    if (!it->roomId.isEmpty() && capabilityValue) {
+        m_results.removeEventViewCapability(it->roomId, eventId,
+                                            *capabilityValue,
+                                            it->scope.threadRootId,
+                                            it->scope.paneId);
     }
     m_pending.erase(it);
-    if (jobId != 0)
-        m_jobs->cancel(jobId);
     Q_EMIT resultReady(0);
     bump();
 }
 
 void AiController::discard(const QString &eventId, const QString &capability)
 {
-    const QString key = resultKey(eventId, capability);
-    auto it = m_pending.find(key);
+    discardForView(eventId, capability, QString());
+}
+
+void AiController::discardForView(const QString &eventId,
+                                  const QString &capability,
+                                  const QString &viewRootId)
+{
+    discardForPane(QString(), eventId, capability, viewRootId);
+}
+
+void AiController::discardForPane(const QString &paneId,
+                                  const QString &eventId,
+                                  const QString &capability,
+                                  const QString &viewRootId)
+{
+    const QString key = pendingKeyFor(eventId, capability, viewRootId, paneId);
+    auto it = key.isEmpty() ? m_pending.end() : m_pending.find(key);
     if (it == m_pending.end())
         return;
-    const quint64 jobId = it->jobId;
-    for (auto job = m_jobKeys.begin(); job != m_jobKeys.end();) {
-        if (job->key == key)
-            job = m_jobKeys.erase(job);
-        else
-            ++job;
-    }
-    const auto capabilityValue = capabilityFromId(capability);
+    if (it->jobId != 0)
+        m_jobs->cancel(it->jobId);
     if (!it->roomId.isEmpty()) {
-        if (capabilityValue)
-            m_results.removeEventCapability(it->roomId, eventId, *capabilityValue);
-        else
-            m_results.removeEvent(it->roomId, eventId);
+        if (const auto cap = capabilityFromId(capability))
+            m_results.removeEventViewCapability(it->roomId, eventId, *cap,
+                                                viewRootId, it->scope.paneId);
     }
+    const SourceScope scope = it->scope;
     m_pending.erase(it);
-    if (jobId != 0)
-        m_jobs->cancel(jobId);
+    Q_EMIT operationDiscarded(scope.paneId, scope.threadRootId, scope.roomId,
+                              eventId);
     Q_EMIT resultReady(0);
     bump();
 }
 
 void AiController::retry(const QString &eventId, const QString &capability)
 {
-    const QString key = resultKey(eventId, capability);
-    const auto it = m_pending.constFind(key);
+    retryForView(eventId, capability, QString());
+}
+
+void AiController::retryForView(const QString &eventId,
+                                const QString &capability,
+                                const QString &viewRootId)
+{
+    retryForPane(QString(), eventId, capability, viewRootId);
+}
+
+void AiController::retryForPane(const QString &paneId,
+                                const QString &eventId,
+                                const QString &capability,
+                                const QString &viewRootId)
+{
+    if (m_admissionBlocked)
+        return;
+    const QString key = pendingKeyFor(eventId, capability, viewRootId, paneId);
+    const auto it = key.isEmpty() ? m_pending.constEnd() : m_pending.constFind(key);
     if (it == m_pending.constEnd())
         return;
     const QString room = it->roomId;
     const QString cap = it->capability;
     const QVariantMap params = it->params;
-    const quint64 jobId = it->jobId;
-    for (auto job = m_jobKeys.begin(); job != m_jobKeys.end();) {
-        if (job->key == key)
-            job = m_jobKeys.erase(job);
-        else
-            ++job;
+    const SourceScope scope = it->scope;
+    const quint64 previousJob = it->jobId;
+    if (previousJob != 0)
+        m_jobSlots.remove(previousJob);
+    m_pending.erase(it);
+    if (previousJob != 0)
+        m_jobs->cancel(previousJob);
+    if (scope.isValid() && sourceStale(scope)) {
+        bump();
+        return;
     }
-    m_pending.remove(key);
-    if (jobId != 0)
-        m_jobs->cancel(jobId);
-    runForEvent(cap, room, eventId, params);
+    startForEvent(scope.paneId, scope.threadRootId, cap, room, eventId, params,
+                  scope.isValid() ? &scope : nullptr);
 }
 
 quint64 AiController::submit(JobRequest request)
 {
+    if (m_admissionBlocked)
+        return 0;
     m_jobRequested = true;
     refreshRegistry();
     if (!m_settings->enabled()
@@ -1006,14 +1202,14 @@ QVariantMap AiController::submittedResult(quint64 jobId) const
 void AiController::clearAll()
 {
     ++m_generation;
-    if (m_jobs)
-        m_jobs->cancelAll();
-    m_results.clearAll();
     m_pending.clear();
-    m_jobKeys.clear();
+    m_jobSlots.clear();
     m_submitJobs.clear();
     m_submitResults.clear();
     m_earlyResults.clear();
+    m_results.clearAll();
+    if (m_jobs)
+        m_jobs->cancelAll();
     if (m_ownedRuntimes)
         m_ownedRuntimes->shutdownAll();
     bump();
@@ -1027,30 +1223,102 @@ void AiController::accountChanged()
 void AiController::invalidateSource(const QString &roomId, const QString &eventId,
                                     bool redacted)
 {
-    m_jobs->invalidateEvent(roomId, eventId);
-    m_results.removeEvent(roomId, eventId);
-
     const QStringList keys = m_pending.keys();
+    QList<quint64> cancel;
     for (const QString &key : keys) {
         auto it = m_pending.find(key);
         if (it == m_pending.end() || it->roomId != roomId
             || it->eventId != eventId)
             continue;
-        for (auto job = m_jobKeys.begin(); job != m_jobKeys.end();) {
-            if (job->key == key)
-                job = m_jobKeys.erase(job);
-            else
-                ++job;
+        if (it->jobId != 0) {
+            cancel.append(it->jobId);
+            m_jobSlots.remove(it->jobId);
         }
         if (redacted) {
             m_pending.erase(it);
         } else {
             it->state = QStringLiteral("failed");
             it->error = ErrorCode::SourceChanged;
-            it->attempt = 0;
             it->jobId = 0;
         }
     }
+    m_results.removeEvent(roomId, eventId);
+    for (const quint64 jobId : cancel)
+        m_jobs->cancel(jobId);
+    // Jobs submitted directly through submit() have no pending entry.
+    m_jobs->invalidateEvent(roomId, eventId);
+    bump();
+}
+
+void AiController::setSourceResolver(SourceCapture capture,
+                                     SourceIsCurrent isCurrent)
+{
+    m_captureSource = std::move(capture);
+    m_sourceIsCurrent = std::move(isCurrent);
+}
+
+void AiController::setSourceRevision(SourceRevision revision)
+{
+    m_sourceRevision = std::move(revision);
+}
+
+void AiController::setAdmissionBlocked(bool blocked)
+{
+    m_admissionBlocked = blocked;
+}
+
+bool AiController::sourceStale(const SourceScope &scope) const
+{
+    return scope.isValid() && m_sourceIsCurrent && !m_sourceIsCurrent(scope);
+}
+
+void AiController::revalidateSources()
+{
+    if (!m_sourceIsCurrent)
+        return;
+    bool changed = false;
+    QList<quint64> cancel;
+    const QStringList keys = m_pending.keys();
+    for (const QString &key : keys) {
+        auto it = m_pending.find(key);
+        if (it == m_pending.end() || !it->scope.isValid())
+            continue;
+        if (m_sourceIsCurrent(it->scope))
+            continue;
+        if (it->jobId != 0) {
+            cancel.append(it->jobId);
+            m_jobSlots.remove(it->jobId);
+        }
+        m_pending.erase(it);
+        changed = true;
+    }
+    // Cancel after the slot is gone so a synchronous Cancelled result is
+    // ignored instead of touching the erased entry.
+    for (const quint64 jobId : cancel)
+        m_jobs->cancel(jobId);
+    if (changed)
+        bump();
+}
+
+void AiController::invalidateRoom(const QString &roomId)
+{
+    if (roomId.isEmpty())
+        return;
+    QList<quint64> cancel;
+    const QStringList keys = m_pending.keys();
+    for (const QString &key : keys) {
+        auto it = m_pending.find(key);
+        if (it == m_pending.end() || it->roomId != roomId)
+            continue;
+        if (it->jobId != 0) {
+            cancel.append(it->jobId);
+            m_jobSlots.remove(it->jobId);
+        }
+        m_pending.erase(it);
+    }
+    m_results.removeRoom(roomId);
+    for (const quint64 jobId : cancel)
+        m_jobs->cancel(jobId);
     bump();
 }
 
