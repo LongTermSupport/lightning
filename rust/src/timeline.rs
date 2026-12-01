@@ -11279,6 +11279,147 @@ mod thread_list_tally_tests {
 }
 
 #[cfg(test)]
+mod send_release_tests {
+    use super::{event_item_to_json, ActiveTimeline, EventSendState, TimelineRegistry};
+    use matrix_sdk::{
+        ruma::{event_id, events::room::message::RoomMessageEventContent, room_id},
+        send_queue::RoomSendQueueUpdate,
+        test_utils::mocks::MatrixMockServer,
+    };
+    use matrix_sdk_ui::timeline::TimelineBuilder;
+    use serde_json::json;
+    use std::collections::VecDeque;
+    use std::sync::{atomic::AtomicBool, Arc, Mutex};
+    use std::time::Duration;
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Release {
+        Retry,
+        Cancel,
+    }
+
+    fn released_by_action(action: Release) {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+        runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            let room_id = room_id!("!release:localhost");
+            let room = server.sync_joined_room(&client, room_id).await;
+            server.mock_room_state_encryption().plain().mount().await;
+            room.latest_encryption_state().await.unwrap();
+            server.mock_room_send()
+                .body_matches_partial_json(json!({ "body": "a" }))
+                .error_too_large().up_to_n_times(1).expect(1).mount().await;
+            server.mock_room_send()
+                .body_matches_partial_json(json!({ "body": "a" }))
+                .ok(event_id!("$a"))
+                .expect(if action == Release::Retry { 1 } else { 0 })
+                .mount().await;
+            server.mock_room_send()
+                .body_matches_partial_json(json!({ "body": "b" }))
+                .ok(event_id!("$b")).expect(1).mount().await;
+            server.mock_room_redact().ok(event_id!("$redaction")).expect(0).mount().await;
+            let timeline = Arc::new(TimelineBuilder::new(&room).build().await.unwrap());
+            *registry.active.lock().unwrap() = Some(ActiveTimeline {
+                room_id: room_id.to_string(),
+                room_gen: 0,
+                timeline: Some(Arc::clone(&timeline)),
+                task: None,
+                pagination_busy: Arc::new(AtomicBool::new(false)),
+                reached_start: Arc::new(AtomicBool::new(false)),
+            });
+
+            let queue = room.send_queue();
+            queue.set_enabled(false);
+            let (_, mut updates) = queue.subscribe().await.unwrap();
+            let first = queue.send(RoomMessageEventContent::text_plain("a").into()).await.unwrap();
+            let second = queue.send(RoomMessageEventContent::text_plain("b").into()).await.unwrap();
+            queue.set_enabled(true);
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                match tokio::time::timeout_at(deadline, updates.recv()).await {
+                    Ok(Ok(RoomSendQueueUpdate::SendError {
+                        transaction_id, is_recoverable: false, ..
+                    })) if &*transaction_id == first.transaction_id() => break,
+                    Ok(Ok(RoomSendQueueUpdate::SentEvent { .. })) => {
+                        panic!("a send was delivered before Retry/Cancel")
+                    }
+                    Ok(Ok(_)) => {}
+                    _ => panic!("the first item never wedged"),
+                }
+            }
+            let row = loop {
+                let items = timeline.items().await;
+                if let Some(event) = items.iter().filter_map(|item| item.as_event()).find(|event| {
+                    event.transaction_id() == Some(first.transaction_id())
+                        && matches!(event.send_state(), Some(EventSendState::SendingFailed { .. }))
+                }) {
+                    assert!(event.local_echo_send_handle().is_some());
+                    break event_item_to_json(
+                        "failed", event, room_id.as_str(), client.user_id().unwrap().as_str(), &registry,
+                    );
+                }
+                assert!(tokio::time::Instant::now() < deadline, "no failed local echo");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            };
+            assert_eq!(row["send_state"], "failed");
+            assert_eq!(row["send_error"], "rejected");
+            assert_eq!(row["transaction_id"], first.transaction_id().as_str());
+            assert_eq!(row["is_local_echo"], true);
+            assert_eq!(queue.subscribe().await.unwrap().0.len(), 2);
+
+            match action {
+                Release::Retry => registry.retry_send(
+                    &runtime, room_id.to_string(), first.transaction_id().to_string(),
+                ).unwrap(),
+                Release::Cancel => registry.cancel_send(
+                    &runtime, room_id.to_string(), first.transaction_id().to_string(),
+                ).unwrap(),
+            }
+            let expected = match action {
+                Release::Retry => vec![
+                    (first.transaction_id().to_string(), "$a".to_owned()),
+                    (second.transaction_id().to_string(), "$b".to_owned()),
+                ],
+                Release::Cancel => vec![(second.transaction_id().to_string(), "$b".to_owned())],
+            };
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            let mut delivered = Vec::new();
+            while delivered.len() < expected.len() {
+                match tokio::time::timeout_at(deadline, updates.recv()).await {
+                    Ok(Ok(RoomSendQueueUpdate::SentEvent { transaction_id, event_id })) => {
+                        delivered.push((transaction_id.to_string(), event_id.to_string()));
+                    }
+                    Ok(Ok(RoomSendQueueUpdate::SendError { .. })) => panic!("release failed"),
+                    Ok(Ok(_)) => {}
+                    _ => panic!("the production action did not release the held send"),
+                }
+            }
+            assert_eq!(delivered, expected);
+            assert!(queue.subscribe().await.unwrap().0.is_empty());
+            server.server().verify().await;
+        });
+        registry.shutdown(&runtime);
+    }
+
+    #[test]
+    fn retry_releases_the_valid_send_held_behind_a_wedged_one() {
+        released_by_action(Release::Retry);
+    }
+
+    #[test]
+    fn cancel_releases_the_valid_send_held_behind_a_wedged_one() {
+        released_by_action(Release::Cancel);
+    }
+}
+
+#[cfg(test)]
 mod poll_queue_tests {
     use super::{ActiveTimeline, TimelineRegistry};
     use matrix_sdk::ruma::room_id;
