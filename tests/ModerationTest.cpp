@@ -902,20 +902,18 @@ private Q_SLOTS:
         ctl.setClient(&client);
         ctl.setEvidenceSource([](const QString &, const QString &eventId) {
             QList<ReportEvidenceItem> items;
-            const auto make = [](const QString &id, bool reported) {
+            const auto make = [](const QString &id) {
                 ReportEvidenceItem item;
                 item.eventId = id;
                 item.permalink = QStringLiteral("https://m/")
                     + QString(900, QLatin1Char('x')) + QStringLiteral("/") + id;
                 item.text = QStringLiteral("quote");
                 item.includable = true;
-                item.reported = reported;
                 return item;
             };
-            items.append(make(eventId, true));
+            items.append(make(eventId));
             for (int i = 0; i < 4; ++i)
-                items.append(make(QStringLiteral("$e%1:mock.local").arg(i),
-                                  false));
+                items.append(make(QStringLiteral("$e%1:mock.local").arg(i)));
             return items;
         });
         ctl.beginMessageReport(kRoom, kEvent);
