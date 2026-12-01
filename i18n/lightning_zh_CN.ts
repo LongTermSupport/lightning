@@ -1094,7 +1094,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+7579"/>
+        <location filename="../src/app/AppController.cpp" line="+7659"/>
         <source>Room invitation</source>
         <translation>房间邀请</translation>
     </message>
@@ -1214,7 +1214,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>来电</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-5791"/>
+        <location filename="../src/app/AppController.cpp" line="-5871"/>
         <source>The sign-out was cancelled because the account changed. Nothing was reset.</source>
         <translation>因账号已变更，退出登录已取消。未重置任何内容。</translation>
     </message>
@@ -1234,7 +1234,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>你错过了 %1 中的一通语音通话</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+703"/>
+        <location filename="../src/app/AppController.cpp" line="+719"/>
         <source>The room was created, but adding it to the Space failed.</source>
         <translation>房间已创建，但未能将其添加到空间。</translation>
     </message>
@@ -1266,13 +1266,13 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     <message>
         <location line="+1"/>
         <location line="+44"/>
-        <location line="+4339"/>
+        <location line="+4403"/>
         <location line="+972"/>
         <source>Not connected</source>
         <translation>未连接</translation>
     </message>
     <message>
-        <location line="-5352"/>
+        <location line="-5416"/>
         <source>Connecting…</source>
         <translation>正在连接…</translation>
     </message>
@@ -1333,34 +1333,34 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     </message>
     <message>
         <location line="+4"/>
-        <location line="+3136"/>
+        <location line="+3199"/>
         <location line="+9"/>
         <source>Lightning could not read the selected file.</source>
         <translation>Lightning 无法读取所选文件。</translation>
     </message>
     <message>
-        <location line="-3142"/>
+        <location line="-3205"/>
         <source>A room-key import is already in progress.</source>
         <translation>已有房间密钥导入正在进行中。</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+4134"/>
+        <location line="+4198"/>
         <source>Not signed in.</source>
         <translation>尚未登录。</translation>
     </message>
     <message>
-        <location line="-4132"/>
+        <location line="-4196"/>
         <source>Room-key import failed.</source>
         <translation>房间密钥导入失败。</translation>
     </message>
     <message>
-        <location line="+1618"/>
+        <location line="+1619"/>
         <source>The image is too large — %1×%1 at most.</source>
         <translation>图片太大——最大 %1×%1。</translation>
     </message>
     <message>
-        <location line="+676"/>
+        <location line="+738"/>
         <source>Enter a size limit from 1 to 2000 MB.</source>
         <translation>请输入 1 到 2000 MB 之间的大小限制。</translation>
     </message>
@@ -1375,13 +1375,13 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>请使用真实日期，格式为 YYYY-MM-DD，且“从”不能晚于“到”。</translation>
     </message>
     <message>
-        <location line="-4934"/>
-        <location line="+2829"/>
+        <location line="-5013"/>
+        <location line="+2845"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-2828"/>
+        <location line="-2844"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>这是一条测试通知。如果你能看到它，说明桌面通知可以正常工作。</translation>
     </message>
@@ -1396,7 +1396,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>通话已开始</translation>
     </message>
     <message>
-        <location line="+965"/>
+        <location line="+981"/>
         <source>Joined the space</source>
         <translation>已加入空间</translation>
     </message>
@@ -1477,14 +1477,14 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     </message>
     <message>
         <location line="+8"/>
-        <location line="+1869"/>
+        <location line="+1932"/>
         <location line="+41"/>
         <location line="+201"/>
         <source>This build has no Rust SDK backend.</source>
         <translation>此版本不包含 Rust SDK 后端。</translation>
     </message>
     <message>
-        <location line="-1820"/>
+        <location line="-1882"/>
         <source>Choose a local image file.</source>
         <translation>请选择一个本地图片文件。</translation>
     </message>
@@ -1528,7 +1528,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>你已不在该房间中，因此无法打开。</translation>
     </message>
     <message>
-        <location line="+219"/>
+        <location line="+281"/>
         <location line="+48"/>
         <source>No room is open.</source>
         <translation>没有打开的房间。</translation>
@@ -1612,7 +1612,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>清除此设备的本地数据无法解决该问题，反而会销毁你仍然需要的加密密钥。</translation>
     </message>
     <message>
-        <location line="+530"/>
+        <location line="+531"/>
         <location line="+962"/>
         <location line="+755"/>
         <location line="+15"/>
@@ -1705,9 +1705,9 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     </message>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+433"/>
-        <location filename="../src/app/AppController.cpp" line="-2341"/>
+        <location filename="../src/app/AppController.cpp" line="-2342"/>
         <location line="+25"/>
-        <location line="+561"/>
+        <location line="+562"/>
         <location line="+454"/>
         <source>Lightning can&apos;t read this device&apos;s saved sign-ins right now — the system keyring is locked or unavailable. Unlock it and try again.</source>
         <translation>Lightning 目前无法读取本设备保存的登录信息：系统密钥环已锁定或不可用。请解锁后重试。</translation>
@@ -20651,12 +20651,22 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>RoomInfoController</name>
     <message>
-        <location filename="../src/app/RoomInfoController.cpp" line="+76"/>
+        <location filename="../src/app/RoomInfoController.cpp" line="+108"/>
         <source>The server did not accept the change.</source>
         <translation>服务器未接受此更改。</translation>
     </message>
     <message>
-        <location line="+409"/>
+        <location line="+156"/>
+        <source>The server has not answered. Your room profile may or may not have changed; reload the room info to check before trying again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>The server has not answered. The action may or may not have happened; check the member list before trying again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+371"/>
         <source>You do not have permission to change that.</source>
         <translation>你没有权限更改该项。</translation>
     </message>
@@ -20681,7 +20691,7 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location filename="../src/app/OpenRoomPermissions.cpp" line="+66"/>
-        <location filename="../src/app/RoomInfoController.cpp" line="-292"/>
+        <location filename="../src/app/RoomInfoController.cpp" line="-304"/>
         <source>You are not in this room.</source>
         <translation>你不在此房间中。</translation>
     </message>
@@ -20692,12 +20702,17 @@ Signing out and signing in again is the only fix.</source>
         <translation>你没有在此房间发言的权限。</translation>
     </message>
     <message>
-        <location filename="../src/app/RoomInfoController.cpp" line="+376"/>
+        <location filename="../src/app/RoomInfoController.cpp" line="+388"/>
         <source>The action could not be sent.</source>
         <translation>操作未能发送。</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+7"/>
+        <source>The action could not be tracked. Check the member list before trying again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+36"/>
         <source>You do not have permission to do that.</source>
         <translation>你没有权限执行该操作。</translation>
     </message>
@@ -23027,19 +23042,19 @@ These links remain in room state. Open the successor from the room&apos;s replac
 <context>
     <name>RustSdkMatrixClient</name>
     <message>
-        <location filename="../src/matrix/RustSdkMatrixClient.cpp" line="+605"/>
+        <location filename="../src/matrix/RustSdkMatrixClient.cpp" line="+610"/>
         <source>Lightning could not create its local storage directory for this account. Check filesystem permissions and free space.</source>
         <translation>Lightning 无法为此账号创建本地存储目录。请检查文件系统权限和可用空间。</translation>
     </message>
     <message>
         <location line="+41"/>
-        <location line="+962"/>
+        <location line="+967"/>
         <source>Failed to create Rust SDK backend handle.</source>
         <translation>无法创建 Rust SDK 后端句柄。</translation>
     </message>
     <message>
-        <location line="-239"/>
-        <location line="+996"/>
+        <location line="-240"/>
+        <location line="+997"/>
         <source>This account&apos;s local storage name collides with a different account already saved on this device. Remove that account first if you want to sign in with this one.</source>
         <translation>此账号的本地存储名称与本设备上已保存的另一个账号冲突。如果要用此账号登录，请先移除那个账号。</translation>
     </message>
@@ -23049,8 +23064,8 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>无法移开此账号中不可用的本地存储。请检查文件系统权限后重试。</translation>
     </message>
     <message>
-        <location line="-1083"/>
-        <location line="+148"/>
+        <location line="-1084"/>
+        <location line="+149"/>
         <location line="+152"/>
         <location line="+936"/>
         <location line="+84"/>
@@ -23147,7 +23162,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>登录失败。请检查你的登录信息和服务器地址，然后重试。</translation>
     </message>
     <message>
-        <location filename="../src/matrix/RustSdkMatrixClient.cpp" line="-599"/>
+        <location filename="../src/matrix/RustSdkMatrixClient.cpp" line="-600"/>
         <source>Enter a server, for example matrix.org.</source>
         <translation>请输入服务器，例如 matrix.org。</translation>
     </message>
@@ -23157,7 +23172,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>这不是服务器地址。请输入类似 matrix.org 的地址。</translation>
     </message>
     <message>
-        <location line="+1019"/>
+        <location line="+1020"/>
         <source>This sign-in belongs to another copy of Lightning on this computer. Sign in again.</source>
         <translation>此登录属于这台电脑上的另一个 Lightning 副本。请重新登录。</translation>
     </message>
@@ -23212,20 +23227,20 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>你已登录，但 Lightning 无法在此设备上打开该账号，并且无法移除它已开始在此保存的全部内容。请先查看日志再重试。（%1）</translation>
     </message>
     <message>
-        <location line="+365"/>
+        <location line="+366"/>
         <source>Enter a valid homeserver and Matrix user ID before resetting the local Lightning session.</source>
         <translation>重置本地 Lightning 会话前，请输入有效的主服务器和 Matrix 用户 ID。</translation>
     </message>
     <message>
         <location line="+7"/>
         <location line="+10"/>
-        <location line="+50"/>
-        <location line="+2833"/>
+        <location line="+51"/>
+        <location line="+2834"/>
         <source>Lightning could not completely reset the local session for this account. Check the application logs and filesystem permissions, then try again.</source>
         <translation>Lightning 无法完全重置此账号的本地会话。请检查应用日志和文件系统权限后重试。</translation>
     </message>
     <message>
-        <location line="-2847"/>
+        <location line="-2848"/>
         <source>Local Lightning session rebuilt. The previous encryption store was moved aside, not deleted, and is still in this account&apos;s data directory. You can sign in again.</source>
         <translation>本地 Lightning 会话已重建。之前的加密存储只是被移开，并未删除，仍保留在此账号的数据目录中。你可以重新登录。</translation>
     </message>
@@ -23235,10 +23250,10 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>Lightning 没有该账号的已保存会话或本地数据，因此没有可重置的内容。请检查 Matrix 用户 ID 后尝试登录。</translation>
     </message>
     <message>
-        <location line="+191"/>
+        <location line="+192"/>
         <location line="+57"/>
         <location line="+142"/>
-        <location line="+4811"/>
+        <location line="+4928"/>
         <location line="+69"/>
         <location line="+13"/>
         <location line="+47"/>
@@ -23247,15 +23262,15 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>未登录。</translation>
     </message>
     <message>
-        <location line="-5167"/>
+        <location line="-5284"/>
         <location line="+57"/>
         <location line="+142"/>
-        <location line="+4974"/>
+        <location line="+5091"/>
         <source>Unknown room: %1</source>
         <translation>未知房间：%1</translation>
     </message>
     <message>
-        <location line="-5169"/>
+        <location line="-5286"/>
         <location line="+57"/>
         <location line="+142"/>
         <source>Cannot send to encrypted rooms yet: Rust SDK encrypted send is not verified.</source>
@@ -23263,13 +23278,13 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+817"/>
-        <location line="+2726"/>
+        <location line="+2843"/>
         <location line="+72"/>
         <source>The sticker could not be sent.</source>
         <translation>无法发送贴纸。</translation>
     </message>
     <message>
-        <location line="-1473"/>
+        <location line="-1590"/>
         <source>Lightning cannot send that yet.</source>
         <translation>Lightning 目前无法发送该内容。</translation>
     </message>
@@ -23284,7 +23299,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>本地 Lightning 会话已重置。你可以重新登录。</translation>
     </message>
     <message>
-        <location line="+301"/>
+        <location line="+418"/>
         <source>%1 is already on this device, so this sign-in was not kept and the saved account was not changed. Switch to it from the account menu, or sign in with the full Matrix ID %1. The server now lists an unused session from this attempt; you can sign it out under Sessions.</source>
         <translation>此设备上已有 %1，因此本次登录未被保留，已保存的账号也未更改。请从账号菜单切换到该账号，或使用完整的 Matrix ID %1 登录。本次尝试在服务器上留下了一个未使用的会话；你可以在“会话”中将其退出登录。</translation>
     </message>
@@ -23361,7 +23376,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>无法完成投票操作。</translation>
     </message>
     <message>
-        <location line="-6693"/>
+        <location line="-6818"/>
         <source>This account&apos;s data is still in use by a background session. Wait a moment and try again.</source>
         <translation>此账号的数据仍被后台会话使用。请稍候再试。</translation>
     </message>
@@ -23371,12 +23386,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>此账号的数据仍在使用中。请稍候再试。</translation>
     </message>
     <message>
-        <location line="+250"/>
+        <location line="+252"/>
         <source>This account&apos;s network route could not be applied, so Lightning will not connect it directly. Check the proxy in Settings.</source>
         <translation>无法应用此账号的网络路由，因此 Lightning 不会直接连接它。请在设置中检查代理。</translation>
     </message>
     <message>
-        <location line="+594"/>
+        <location line="+596"/>
         <source>Enter your username.</source>
         <translation>请输入你的用户名。</translation>
     </message>
@@ -23391,7 +23406,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>请输入你的密码。</translation>
     </message>
     <message>
-        <location line="+5822"/>
+        <location line="+5943"/>
         <source>Message could not be sent. You can retry from the message&apos;s Retry action.</source>
         <translation>消息发送失败。你可以通过该消息的“重试”操作再次发送。</translation>
     </message>

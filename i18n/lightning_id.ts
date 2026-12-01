@@ -1094,7 +1094,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+7579"/>
+        <location filename="../src/app/AppController.cpp" line="+7659"/>
         <source>Room invitation</source>
         <translation>Undangan ruang</translation>
     </message>
@@ -1214,7 +1214,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Panggilan masuk</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-5791"/>
+        <location filename="../src/app/AppController.cpp" line="-5871"/>
         <source>The sign-out was cancelled because the account changed. Nothing was reset.</source>
         <translation>Keluar dibatalkan karena akun berubah. Tidak ada yang diatur ulang.</translation>
     </message>
@@ -1234,7 +1234,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Anda melewatkan panggilan suara di %1</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+703"/>
+        <location filename="../src/app/AppController.cpp" line="+719"/>
         <source>The room was created, but adding it to the Space failed.</source>
         <translation>Ruang berhasil dibuat, tetapi gagal ditambahkan ke Space.</translation>
     </message>
@@ -1266,13 +1266,13 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     <message>
         <location line="+1"/>
         <location line="+44"/>
-        <location line="+4339"/>
+        <location line="+4403"/>
         <location line="+972"/>
         <source>Not connected</source>
         <translation>Tidak terhubung</translation>
     </message>
     <message>
-        <location line="-5352"/>
+        <location line="-5416"/>
         <source>Connecting…</source>
         <translation>Menghubungkan…</translation>
     </message>
@@ -1333,34 +1333,34 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     </message>
     <message>
         <location line="+4"/>
-        <location line="+3136"/>
+        <location line="+3199"/>
         <location line="+9"/>
         <source>Lightning could not read the selected file.</source>
         <translation>Lightning tidak dapat membaca berkas yang dipilih.</translation>
     </message>
     <message>
-        <location line="-3142"/>
+        <location line="-3205"/>
         <source>A room-key import is already in progress.</source>
         <translation>Impor kunci ruang sedang berlangsung.</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+4134"/>
+        <location line="+4198"/>
         <source>Not signed in.</source>
         <translation>Belum masuk.</translation>
     </message>
     <message>
-        <location line="-4132"/>
+        <location line="-4196"/>
         <source>Room-key import failed.</source>
         <translation>Impor kunci ruang gagal.</translation>
     </message>
     <message>
-        <location line="+1618"/>
+        <location line="+1619"/>
         <source>The image is too large — %1×%1 at most.</source>
         <translation>Gambar terlalu besar — maksimal %1×%1.</translation>
     </message>
     <message>
-        <location line="+676"/>
+        <location line="+738"/>
         <source>Enter a size limit from 1 to 2000 MB.</source>
         <translation>Masukkan batas ukuran dari 1 sampai 2000 MB.</translation>
     </message>
@@ -1375,13 +1375,13 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Gunakan tanggal yang valid dengan format YYYY-MM-DD, dengan “Dari” tidak setelah “Sampai”.</translation>
     </message>
     <message>
-        <location line="-4934"/>
-        <location line="+2829"/>
+        <location line="-5013"/>
+        <location line="+2845"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-2828"/>
+        <location line="-2844"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>Ini adalah notifikasi uji. Jika Anda dapat membacanya, notifikasi desktop berfungsi.</translation>
     </message>
@@ -1396,7 +1396,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Panggilan dimulai</translation>
     </message>
     <message>
-        <location line="+965"/>
+        <location line="+981"/>
         <source>Joined the space</source>
         <translation>Bergabung ke space</translation>
     </message>
@@ -1477,14 +1477,14 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     </message>
     <message>
         <location line="+8"/>
-        <location line="+1869"/>
+        <location line="+1932"/>
         <location line="+41"/>
         <location line="+201"/>
         <source>This build has no Rust SDK backend.</source>
         <translation>Build ini tidak memiliki backend Rust SDK.</translation>
     </message>
     <message>
-        <location line="-1820"/>
+        <location line="-1882"/>
         <source>Choose a local image file.</source>
         <translation>Pilih berkas gambar lokal.</translation>
     </message>
@@ -1528,7 +1528,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Anda sudah tidak berada di ruang itu, jadi ruang tersebut tidak dapat dibuka.</translation>
     </message>
     <message>
-        <location line="+219"/>
+        <location line="+281"/>
         <location line="+48"/>
         <source>No room is open.</source>
         <translation>Tidak ada ruang yang terbuka.</translation>
@@ -1612,7 +1612,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Menghapus data lokal perangkat ini tidak akan memperbaiki masalah ini, dan akan menghancurkan kunci enkripsi yang masih Anda perlukan.</translation>
     </message>
     <message>
-        <location line="+530"/>
+        <location line="+531"/>
         <location line="+962"/>
         <location line="+755"/>
         <location line="+15"/>
@@ -1705,9 +1705,9 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     </message>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+433"/>
-        <location filename="../src/app/AppController.cpp" line="-2341"/>
+        <location filename="../src/app/AppController.cpp" line="-2342"/>
         <location line="+25"/>
-        <location line="+561"/>
+        <location line="+562"/>
         <location line="+454"/>
         <source>Lightning can&apos;t read this device&apos;s saved sign-ins right now — the system keyring is locked or unavailable. Unlock it and try again.</source>
         <translation>Lightning tidak dapat membaca sesi masuk tersimpan di perangkat ini saat ini — gantungan kunci sistem terkunci atau tidak tersedia. Buka kuncinya dan coba lagi.</translation>
@@ -20651,12 +20651,22 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
 <context>
     <name>RoomInfoController</name>
     <message>
-        <location filename="../src/app/RoomInfoController.cpp" line="+76"/>
+        <location filename="../src/app/RoomInfoController.cpp" line="+108"/>
         <source>The server did not accept the change.</source>
         <translation>Server tidak menerima perubahan itu.</translation>
     </message>
     <message>
-        <location line="+409"/>
+        <location line="+156"/>
+        <source>The server has not answered. Your room profile may or may not have changed; reload the room info to check before trying again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>The server has not answered. The action may or may not have happened; check the member list before trying again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+371"/>
         <source>You do not have permission to change that.</source>
         <translation>Anda tidak memiliki izin untuk mengubah itu.</translation>
     </message>
@@ -20681,7 +20691,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
     </message>
     <message>
         <location filename="../src/app/OpenRoomPermissions.cpp" line="+66"/>
-        <location filename="../src/app/RoomInfoController.cpp" line="-292"/>
+        <location filename="../src/app/RoomInfoController.cpp" line="-304"/>
         <source>You are not in this room.</source>
         <translation>Anda tidak berada di ruang ini.</translation>
     </message>
@@ -20692,12 +20702,17 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Anda tidak memiliki izin untuk mengirim pesan di ruang ini.</translation>
     </message>
     <message>
-        <location filename="../src/app/RoomInfoController.cpp" line="+376"/>
+        <location filename="../src/app/RoomInfoController.cpp" line="+388"/>
         <source>The action could not be sent.</source>
         <translation>Tindakan tidak dapat dikirim.</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+7"/>
+        <source>The action could not be tracked. Check the member list before trying again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+36"/>
         <source>You do not have permission to do that.</source>
         <translation>Anda tidak memiliki izin untuk melakukan itu.</translation>
     </message>
@@ -23027,19 +23042,19 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
 <context>
     <name>RustSdkMatrixClient</name>
     <message>
-        <location filename="../src/matrix/RustSdkMatrixClient.cpp" line="+605"/>
+        <location filename="../src/matrix/RustSdkMatrixClient.cpp" line="+610"/>
         <source>Lightning could not create its local storage directory for this account. Check filesystem permissions and free space.</source>
         <translation>Lightning tidak dapat membuat direktori penyimpanan lokalnya untuk akun ini. Periksa izin sistem berkas dan ruang kosong.</translation>
     </message>
     <message>
         <location line="+41"/>
-        <location line="+962"/>
+        <location line="+967"/>
         <source>Failed to create Rust SDK backend handle.</source>
         <translation>Gagal membuat handle backend Rust SDK.</translation>
     </message>
     <message>
-        <location line="-239"/>
-        <location line="+996"/>
+        <location line="-240"/>
+        <location line="+997"/>
         <source>This account&apos;s local storage name collides with a different account already saved on this device. Remove that account first if you want to sign in with this one.</source>
         <translation>Nama penyimpanan lokal akun ini bertabrakan dengan akun lain yang sudah tersimpan di perangkat ini. Hapus akun itu dulu jika Anda ingin masuk dengan akun ini.</translation>
     </message>
@@ -23049,8 +23064,8 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
         <translation>Penyimpanan lokal yang tidak dapat dipakai untuk akun ini tidak dapat disingkirkan. Periksa izin sistem berkas dan coba lagi.</translation>
     </message>
     <message>
-        <location line="-1083"/>
-        <location line="+148"/>
+        <location line="-1084"/>
+        <location line="+149"/>
         <location line="+152"/>
         <location line="+936"/>
         <location line="+84"/>
@@ -23147,7 +23162,7 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
         <translation>Gagal masuk. Periksa data Anda dan alamat server, lalu coba lagi.</translation>
     </message>
     <message>
-        <location filename="../src/matrix/RustSdkMatrixClient.cpp" line="-599"/>
+        <location filename="../src/matrix/RustSdkMatrixClient.cpp" line="-600"/>
         <source>Enter a server, for example matrix.org.</source>
         <translation>Masukkan server, misalnya matrix.org.</translation>
     </message>
@@ -23157,7 +23172,7 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
         <translation>Itu bukan alamat server. Masukkan yang seperti matrix.org.</translation>
     </message>
     <message>
-        <location line="+1019"/>
+        <location line="+1020"/>
         <source>This sign-in belongs to another copy of Lightning on this computer. Sign in again.</source>
         <translation>Info masuk ini milik salinan Lightning lain di komputer ini. Masuk lagi.</translation>
     </message>
@@ -23212,20 +23227,20 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
         <translation>Anda sudah masuk, tetapi Lightning tidak dapat membuka akun ini di perangkat ini, dan tidak dapat menghapus semua yang sudah mulai disimpannya di sini. Periksa log sebelum mencoba lagi. (%1)</translation>
     </message>
     <message>
-        <location line="+365"/>
+        <location line="+366"/>
         <source>Enter a valid homeserver and Matrix user ID before resetting the local Lightning session.</source>
         <translation>Masukkan homeserver dan ID pengguna Matrix yang valid sebelum mereset sesi Lightning lokal.</translation>
     </message>
     <message>
         <location line="+7"/>
         <location line="+10"/>
-        <location line="+50"/>
-        <location line="+2833"/>
+        <location line="+51"/>
+        <location line="+2834"/>
         <source>Lightning could not completely reset the local session for this account. Check the application logs and filesystem permissions, then try again.</source>
         <translation>Lightning tidak dapat mereset sepenuhnya sesi lokal untuk akun ini. Periksa log aplikasi dan izin sistem berkas, lalu coba lagi.</translation>
     </message>
     <message>
-        <location line="-2847"/>
+        <location line="-2848"/>
         <source>Local Lightning session rebuilt. The previous encryption store was moved aside, not deleted, and is still in this account&apos;s data directory. You can sign in again.</source>
         <translation>Sesi Lightning lokal telah dibangun ulang. Penyimpanan enkripsi sebelumnya disingkirkan, bukan dihapus, dan masih ada di direktori data akun ini. Anda dapat masuk lagi.</translation>
     </message>
@@ -23235,10 +23250,10 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
         <translation>Lightning tidak memiliki sesi tersimpan atau data lokal untuk akun itu, jadi tidak ada yang perlu direset. Periksa ID pengguna Matrix dan coba masuk.</translation>
     </message>
     <message>
-        <location line="+191"/>
+        <location line="+192"/>
         <location line="+57"/>
         <location line="+142"/>
-        <location line="+4811"/>
+        <location line="+4928"/>
         <location line="+69"/>
         <location line="+13"/>
         <location line="+47"/>
@@ -23247,15 +23262,15 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
         <translation>Belum masuk.</translation>
     </message>
     <message>
-        <location line="-5167"/>
+        <location line="-5284"/>
         <location line="+57"/>
         <location line="+142"/>
-        <location line="+4974"/>
+        <location line="+5091"/>
         <source>Unknown room: %1</source>
         <translation>Ruang tidak dikenal: %1</translation>
     </message>
     <message>
-        <location line="-5169"/>
+        <location line="-5286"/>
         <location line="+57"/>
         <location line="+142"/>
         <source>Cannot send to encrypted rooms yet: Rust SDK encrypted send is not verified.</source>
@@ -23263,13 +23278,13 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
     </message>
     <message>
         <location line="+817"/>
-        <location line="+2726"/>
+        <location line="+2843"/>
         <location line="+72"/>
         <source>The sticker could not be sent.</source>
         <translation>Stiker tidak dapat dikirim.</translation>
     </message>
     <message>
-        <location line="-1473"/>
+        <location line="-1590"/>
         <source>Lightning cannot send that yet.</source>
         <translation>Lightning belum dapat mengirim itu.</translation>
     </message>
@@ -23284,7 +23299,7 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
         <translation>Sesi Lightning lokal telah direset. Anda dapat masuk lagi.</translation>
     </message>
     <message>
-        <location line="+301"/>
+        <location line="+418"/>
         <source>%1 is already on this device, so this sign-in was not kept and the saved account was not changed. Switch to it from the account menu, or sign in with the full Matrix ID %1. The server now lists an unused session from this attempt; you can sign it out under Sessions.</source>
         <translation>%1 sudah ada di perangkat ini, jadi proses masuk ini tidak disimpan dan akun yang tersimpan tidak diubah. Beralihlah ke akun tersebut dari menu akun, atau masuk dengan ID Matrix lengkap %1. Server kini mencantumkan sesi yang tidak digunakan dari percobaan ini; Anda dapat mengeluarkannya melalui Sesi.</translation>
     </message>
@@ -23361,7 +23376,7 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
         <translation>Tindakan jajak pendapat tidak dapat diselesaikan.</translation>
     </message>
     <message>
-        <location line="-6693"/>
+        <location line="-6818"/>
         <source>This account&apos;s data is still in use by a background session. Wait a moment and try again.</source>
         <translation>Data akun ini masih digunakan oleh sesi latar belakang. Tunggu sebentar lalu coba lagi.</translation>
     </message>
@@ -23371,12 +23386,12 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
         <translation>Data akun ini masih digunakan. Tunggu sebentar lalu coba lagi.</translation>
     </message>
     <message>
-        <location line="+250"/>
+        <location line="+252"/>
         <source>This account&apos;s network route could not be applied, so Lightning will not connect it directly. Check the proxy in Settings.</source>
         <translation>Rute jaringan akun ini tidak dapat diterapkan, jadi Lightning tidak akan menghubungkannya secara langsung. Periksa proxy di Pengaturan.</translation>
     </message>
     <message>
-        <location line="+594"/>
+        <location line="+596"/>
         <source>Enter your username.</source>
         <translation>Masukkan nama pengguna Anda.</translation>
     </message>
@@ -23391,7 +23406,7 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
         <translation>Masukkan kata sandi Anda.</translation>
     </message>
     <message>
-        <location line="+5822"/>
+        <location line="+5943"/>
         <source>Message could not be sent. You can retry from the message&apos;s Retry action.</source>
         <translation>Pesan tidak dapat dikirim. Anda dapat mencoba lagi dari tindakan Coba lagi pada pesan.</translation>
     </message>
