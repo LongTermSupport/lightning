@@ -8915,12 +8915,15 @@ if(BUILD_TESTING AND LIGHTNING_ENABLE_LOCAL_AI)
             "-DLINK_FILE=${CMAKE_CURRENT_BINARY_DIR}/ai-gui-link-inputs-$<CONFIG>.txt"
             "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}"
             "-DTARGET=lightning-matrix"
+            "-DTARGET_FILE=$<TARGET_FILE:lightning-matrix>"
+            "-DCONFIG=$<CONFIG>"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/AiGuiLinkInputsTest.cmake")
     add_test(NAME ai-gui-link-inputs-fixture
         COMMAND "${CMAKE_COMMAND}"
             "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/ai-gui-link-inputs"
             "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}/ai-gui-link-fixture"
             "-DGENERATOR=${CMAKE_GENERATOR}"
+            "-DCONFIG=$<CONFIG>"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/AiGuiLinkInputsFixtureTest.cmake")
     add_test(NAME ai-runtime-install
         COMMAND "${CMAKE_COMMAND}"
