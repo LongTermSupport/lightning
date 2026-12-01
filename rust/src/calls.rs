@@ -671,45 +671,68 @@ pub(crate) fn fetch_turn_servers(
     op_id: u64,
 ) -> Result<(), String> {
     let client = require_client(bridge)?;
+    let config = RequestConfig::new()
+        .disable_retry()
+        .timeout(CALL_SEND_TIMEOUT);
+    if !spawn_turn_fetch(bridge, op_id, async move {
+        client
+            .send(get_turn_server_info::v3::Request::new())
+            .with_request_config(config)
+            .await
+            .map_err(|err| classify_turn_failure(&err))
+    }) {
+        return Err("the operation queue is busy".to_owned());
+    }
+    Ok(())
+}
+
+fn spawn_turn_fetch<F>(bridge: &RustClient, op_id: u64, fetch: F) -> bool
+where
+    F: std::future::Future<
+            Output = Result<
+                get_turn_server_info::v3::Response,
+                &'static str,
+            >,
+        > + Send
+        + 'static,
+{
     let events = Arc::clone(&bridge.events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
-        let config = RequestConfig::new()
-            .disable_retry()
-            .timeout(CALL_SEND_TIMEOUT);
-        let result = client
-            .send(get_turn_server_info::v3::Request::new())
-            .with_request_config(config)
-            .await;
-        if !timelines.lifecycle_current(lifecycle) {
-            return;
-        }
-        match result {
-            Ok(response) => {
-                enqueue(&events, json!({
-                    "type": "call_turn_servers",
-                    "op_id": op_id,
-                    "lifecycle": lifecycle,
-                    "ok": true,
-                    "username": response.username,
-                    "password": response.password,
-                    "uris": response.uris,
-                    "ttl_seconds": response.ttl.as_secs().min(86400),
-                }));
+    bridge.spawn_correlated_action(
+        "call_turn_servers",
+        crate::opoutcome::Family::Calls,
+        op_id,
+        async move {
+            let result = fetch.await;
+            if !timelines.lifecycle_current(lifecycle) {
+                return;
             }
-            Err(err) => {
-                enqueue(&events, json!({
-                    "type": "call_turn_servers",
-                    "op_id": op_id,
-                    "lifecycle": lifecycle,
-                    "ok": false,
-                    "category": classify_turn_failure(&err),
-                }));
+            match result {
+                Ok(response) => {
+                    enqueue(&events, json!({
+                        "type": "call_turn_servers",
+                        "op_id": op_id,
+                        "lifecycle": lifecycle,
+                        "ok": true,
+                        "username": response.username,
+                        "password": response.password,
+                        "uris": response.uris,
+                        "ttl_seconds": response.ttl.as_secs().min(86400),
+                    }));
+                }
+                Err(category) => {
+                    enqueue(&events, json!({
+                        "type": "call_turn_servers",
+                        "op_id": op_id,
+                        "lifecycle": lifecycle,
+                        "ok": false,
+                        "category": category,
+                    }));
+                }
             }
-        }
-    });
-    Ok(())
+        },
+    )
 }
 
 /// Why `/voip/turnServer` gave no servers. Synapse without TURN answers 200
@@ -1566,6 +1589,37 @@ mod operation_outcome_tests {
         matrix_sdk::Error::UnknownError(Box::new(std::io::Error::other("test")))
     }
 
+    fn attach_session(bridge: &RustClient) -> matrix_sdk::Client {
+        let client = bridge.runtime.block_on(async {
+            let client = matrix_sdk::Client::builder()
+                .homeserver_url("http://127.0.0.1:1")
+                .build()
+                .await
+                .expect("test client");
+            let session = matrix_sdk::authentication::matrix::MatrixSession {
+                meta: matrix_sdk::SessionMeta {
+                    user_id: "@alice:example.org".parse().expect("user id"),
+                    device_id: "TESTDEVICE".to_owned().into(),
+                },
+                tokens: matrix_sdk::SessionTokens {
+                    access_token: "test-access-token".to_owned(),
+                    refresh_token: None,
+                },
+            };
+            client
+                .matrix_auth()
+                .restore_session(
+                    session,
+                    matrix_sdk::store::RoomLoadSettings::default(),
+                )
+                .await
+                .expect("restore test session");
+            client
+        });
+        *bridge.client.lock().expect("client slot") = Some(client.clone());
+        client
+    }
+
     #[test]
     fn a_full_command_lane_refuses_a_call_send_before_its_mutation() {
         let bridge = crate::tests::test_bridge();
@@ -1648,5 +1702,19 @@ mod operation_outcome_tests {
         assert_eq!(terminals[0]["outcome"], "panicked");
         assert!(!terminals[0].to_string().contains(sentinel));
         assert!(typed_results(&bridge).is_empty());
+    }
+
+    #[test]
+    fn a_full_command_lane_refuses_a_turn_server_fetch_before_its_request() {
+        let bridge = crate::tests::test_bridge();
+        let _client = attach_session(&bridge);
+        for op in 1..=crate::COMMAND_QUEUE_CAP as u64 {
+            assert!(crate::reserve_terminal(&bridge.command_events, op));
+        }
+        let err = fetch_turn_servers(&bridge, 9_101)
+            .expect_err("a full command lane still admitted a turn fetch");
+        assert_eq!(err, "the operation queue is busy");
+        assert_eq!(bridge.completions.reserved(), 0);
+        assert_eq!(bridge.room_action_tasks.lock().expect("pool").len(), 0);
     }
 }
