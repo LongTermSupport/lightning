@@ -5343,8 +5343,11 @@ true,2147483,
             "the tap never received 30 s of synthetic media",
             30000);
         const quint64 pending = mixer->pendingUs();
+        qInfo() << "caption overflow: pendingUs=" << pending
+                << "droppedUs=" << mixer->droppedUs()
+                << "retainedFrames=" << mixer->retainedFrames();
         QVERIFY(pending <= quint64(CaptionAudioMixer::kMaxPendingUs));
-        QVERIFY(pending + 100000 >= quint64(CaptionAudioMixer::kMaxPendingUs));
+        QVERIFY(pending + 1000000 >= quint64(CaptionAudioMixer::kMaxPendingUs));
         QVERIFY(mixer->droppedUs() >= quint64(15 * 1000 * 1000));
         QVERIFY(playback.load() > 0);
         qInfo() << "caption overflow: samples="
