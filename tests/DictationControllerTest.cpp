@@ -14,6 +14,7 @@
 #include "media/VoiceRecorder.h"
 
 #include <QAudioFormat>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -512,6 +513,77 @@ private Q_SLOTS:
         QVERIFY(!m_app->startVoiceRecording(QStringLiteral("thread")));
         QVERIFY(QMetaObject::invokeMethod(m_dictation, "cancel"));
         QVERIFY(!m_app->voiceRecordingBusy());
+    }
+
+
+    void threadCloseCancelsThreadCapture()
+    {
+        QVERIFY(prepare());
+        const QString room = QStringLiteral("!general:mock.local");
+        m_app->setCurrentRoomId(room);
+        m_app->thread()->openThread(room, QStringLiteral("$dictation-root"));
+        QTRY_VERIFY_WITH_TIMEOUT(m_app->thread()->active(), 3000);
+        const QVariantMap owner = ownerOf(QStringLiteral("thread"));
+        QCOMPARE(owner.value(QStringLiteral("threadRootId")).toString(),
+                 QStringLiteral("$dictation-root"));
+        QVERIFY(startCapture(owner));
+        QSignalSpy stopped(m_dictation, SIGNAL(stopped(QString)));
+        QSignalSpy utterances(
+            m_dictation, SIGNAL(utteranceReady(QVariantMap, QString)));
+        m_audioState->deliver(toneS16(250, 0.5));
+
+        m_app->thread()->close();
+
+        QTRY_COMPARE_WITH_TIMEOUT(stoppedReason(stopped),
+                                  QStringLiteral("thread_changed"), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(m_audio->released(), 3000);
+        QTest::qWait(100);
+        QCOMPARE(utterances.count(), 0);
+    }
+
+    void windowCloseCancelsAndReleases()
+    {
+        QVERIFY(prepare());
+        m_app->setCurrentRoomId(QStringLiteral("!room-a:mock.local"));
+        QVERIFY(startCapture(ownerOf(QStringLiteral("room"))));
+        QSignalSpy stopped(m_dictation, SIGNAL(stopped(QString)));
+        QSignalSpy utterances(
+            m_dictation, SIGNAL(utteranceReady(QVariantMap, QString)));
+        m_audioState->deliver(toneS16(250, 0.5));
+
+        QVERIFY(QMetaObject::invokeMethod(m_app.get(),
+                                          "applicationQuitIntended"));
+
+        QTRY_COMPARE_WITH_TIMEOUT(stoppedReason(stopped),
+                                  QStringLiteral("window_closed"), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(m_audio->released(), 3000);
+        QTest::qWait(100);
+        QCOMPARE(utterances.count(), 0);
+    }
+
+    void legacyCallRefusesDictation()
+    {
+        QVERIFY(prepare());
+        const QString room = QStringLiteral("!general:mock.local");
+        m_app->setCurrentRoomId(room);
+        auto *mock = m_app->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        CallSignal invite;
+        invite.kind = CallSignal::Kind::Invite;
+        invite.roomId = room;
+        invite.eventId = QStringLiteral("$dictation-invite");
+        invite.sender = QStringLiteral("@peer:mock.local");
+        invite.callId = QStringLiteral("dictation-call");
+        invite.partyId = QStringLiteral("peer-party");
+        invite.lifetimeMs = 60000;
+        invite.originServerTs = QDateTime::currentMSecsSinceEpoch();
+        mock->emitCallSignalForTest(invite);
+        QTRY_COMPARE_WITH_TIMEOUT(m_app->calls()->state(),
+                                  CallController::State::Ringing, 3000);
+
+        QVERIFY(!startCapture(ownerOf(QStringLiteral("room"))));
+        QCOMPARE(m_dictation->property("errorId").toString(),
+                 QStringLiteral("call_active"));
     }
 
     void activeCallRefusesDictation()
