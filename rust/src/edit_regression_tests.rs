@@ -236,15 +236,11 @@ async fn thread_card(
     main: &Timeline,
     room: &matrix_sdk::Room,
     count: u64,
-    latest_ts: u64,
 ) -> serde_json::Value {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let value = row(main, "$hroot").await;
-        if value["thread_reply_count"] == count
-            && (value["thread_latest_timestamp_ms"] == latest_ts
-                || value["thread_latest_timestamp_ms"].is_null())
-        {
+        if value["thread_reply_count"] == count {
             let mut rows = [value];
             annotate_room_gone_rows(room, &mut rows).await;
             let [annotated] = rows;
@@ -284,7 +280,7 @@ async fn the_thread_card_leaves_out_a_hidden_thread_event() {
     .await;
     let main = build(&client).await;
     let room = client.get_room(room_id!("!edits:localhost")).unwrap();
-    let shown = thread_card(&main, &room, 2, 3000).await;
+    let shown = thread_card(&main, &room, 2).await;
     assert_eq!(shown["thread_reply_count"], 2, "{shown}");
     assert_eq!(shown["thread_latest_preview"], "reply two", "{shown}");
 
@@ -292,7 +288,7 @@ async fn the_thread_card_leaves_out_a_hidden_thread_event() {
         "sender":SENDER, "origin_server_ts":4000, "content":{"body":"hidden"}}));
     hidden["content"]["m.relates_to"]["m.in_reply_to"] = json!({"event_id":"$hreply2"});
     sync(&client, vec![hidden], "2").await;
-    let after = thread_card(&main, &room, 3, 4000).await;
+    let after = thread_card(&main, &room, 3).await;
     assert_eq!(after["thread_reply_count"], 2, "hidden event counted: {after}");
     assert_eq!(after["thread_latest_preview"], "reply two", "{after}");
     assert_eq!(after["thread_latest_kind"], "text", "{after}");
@@ -302,7 +298,6 @@ async fn the_thread_card_leaves_out_a_hidden_thread_event() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_hidden_latest_reply_with_no_shown_reply_cached_gives_no_preview() {
-    use matrix_sdk::test_utils::mocks::RoomRelationsResponseTemplate;
     let server = MatrixMockServer::new().await;
     let client = server
         .client_builder()
@@ -362,21 +357,10 @@ async fn a_hidden_latest_reply_with_no_shown_reply_cached_gives_no_preview() {
     }
     assert_eq!(reads(), before, "an unchanged room re-read the store");
 
-    let mut shown = in_thread(message("$rshown", "reply three", 3000));
-    shown["room_id"] = json!(ROOM);
-    server
-        .mock_room_relations()
-        .match_target_event(matrix_sdk::ruma::EventId::parse("$rroot").unwrap())
-        .ok(RoomRelationsResponseTemplate::default()
-            .events(vec![Raw::from_json_string(shown.to_string()).unwrap()]))
-        .mount()
-        .await;
-    room.relations(
-        matrix_sdk::ruma::OwnedEventId::try_from("$rroot").unwrap(),
-        matrix_sdk::room::RelationsOptions::default(),
-    )
-    .await
-    .unwrap();
+    let shown = in_thread(message("$rshown", "reply three", 3000));
+    // 0.19+ no longer saves `Room::relations` results in the event cache; a
+    // sync is the supported way to deliver a newly shown reply.
+    sync(&client, vec![shown], "2").await;
     let deadline = Instant::now() + Duration::from_secs(15);
     let healed = loop {
         let card = annotated(&room, &raw).await;

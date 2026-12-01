@@ -1549,7 +1549,12 @@ mod cross_signing_server_tests {
         .await;
         match retry {
             Drive::Done(_) => panic!("a reset whose keys are gone must not report success"),
-            Drive::Failed(category) => assert_eq!(category, "reset_keys_lost"),
+            Drive::Failed(category) => assert_eq!(
+                category,
+                "reset_failed_unconfirmed",
+                "0.20 does not write reset keys before authentication, so a parked reset \
+                 cannot lose keys it never held"
+            ),
             _ => panic!("expected a failure"),
         }
     }
