@@ -11621,6 +11621,7 @@ mod poll_queue_tests {
 
     fn run_end_case(
         runtime: &tokio::runtime::Runtime,
+        case: &str,
         redacted: bool,
         thread_root: Option<&str>,
         relations: Vec<Value>,
@@ -11683,6 +11684,11 @@ mod poll_queue_tests {
                 )
                 .expect("close accepted");
             let result = wait_end_result(&events, 1).await;
+            assert_eq!(
+                result["sent"].as_bool(),
+                Some(expected_sends > 0),
+                "{case}: {result}",
+            );
             server.server().verify().await;
             (registry, result)
         });
@@ -11697,41 +11703,42 @@ mod poll_queue_tests {
             .enable_all()
             .build()
             .expect("runtime");
-        let open = run_end_case(&runtime, false, None, Vec::new(), true, true, 1);
+        let open = run_end_case(&runtime, "open", false, None, Vec::new(), true, true, 1);
         assert_eq!(open["ok"], true);
         assert_eq!(open["sent"], true);
 
         let unopened_thread = run_end_case(
-            &runtime, false, Some("$root:localhost"), Vec::new(), true, true, 1,
+            &runtime, "unopened thread", false, Some("$root:localhost"),
+            Vec::new(), true, true, 1,
         );
         assert_eq!(unopened_thread["ok"], true);
         assert_eq!(unopened_thread["sent"], true);
 
-        let redacted = run_end_case(&runtime, true, None, Vec::new(), true, true, 0);
+        let redacted = run_end_case(&runtime, "redacted", true, None, Vec::new(), true, true, 0);
         assert_eq!(redacted["ok"], true);
         assert_eq!(redacted["sent"], false);
 
         let creator_end = run_end_case(
-            &runtime, false, None, vec![poll_end_event("@alice:localhost")],
-            true, true, 0,
+            &runtime, "creator end", false, None,
+            vec![poll_end_event("@alice:localhost")], true, true, 0,
         );
         assert_eq!(creator_end["ok"], true);
         assert_eq!(creator_end["sent"], false);
 
         let foreign_end = run_end_case(
-            &runtime, false, None, vec![poll_end_event("@bob:localhost")],
-            true, true, 1,
+            &runtime, "foreign end", false, None,
+            vec![poll_end_event("@bob:localhost")], true, true, 1,
         );
         assert_eq!(foreign_end["ok"], true);
         assert_eq!(foreign_end["sent"], true);
 
         let relations_failed = run_end_case(
-            &runtime, false, None, Vec::new(), true, false, 0,
+            &runtime, "relations failed", false, None, Vec::new(), true, false, 0,
         );
         assert_eq!(relations_failed["ok"], false);
         assert_eq!(relations_failed["sent"], false);
 
-        let failed = run_end_case(&runtime, false, None, Vec::new(), false, false, 0);
+        let failed = run_end_case(&runtime, "failed lookup", false, None, Vec::new(), false, false, 0);
         assert_eq!(failed["ok"], false);
         assert_eq!(failed["sent"], false);
     }
