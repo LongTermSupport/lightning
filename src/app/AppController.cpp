@@ -4557,12 +4557,12 @@ void AppController::enableCallMediaEngine()
                 &CallDeviceController::activeDevicesChanged, sfu,
                 applySfuDevices);
         connect(m_callDevices.get(),
-                &CallDeviceController::cameraSwitchRetryRequested, sfu,
-                [applySfuDevices, sfu](const QString &requestedId) {
-                    if (!sfu->active())
+                &CallDeviceController::cameraSwitchRetryRequested, this,
+                [this, applySfuDevices](const QString &requestedId) {
+                    if (!m_groupCall->active())
                         return;
                     applySfuDevices();
-                    sfu->retryCameraSwitch(requestedId);
+                    m_groupCall->retryCameraSwitch(requestedId);
                 });
         connect(sfu, &SfuMediaEngine::microphoneBound, m_callDevices.get(),
                 &CallDeviceController::noteMicrophoneBinding);
