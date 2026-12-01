@@ -4434,7 +4434,10 @@ bool AppController::aiActionForModel(QObject *timelineModel, const QString &even
     auto *model = qobject_cast<TimelineModel *>(timelineModel);
     if (!model || model->messageDetails(eventId).isEmpty())
         return false;
-    for (ConversationPane *candidate : m_panes->panes()) {
+    QList<ConversationPane *> panes = m_panes->panes();
+    if (primaryPane() && !panes.contains(primaryPane()))
+        panes.append(primaryPane());
+    for (ConversationPane *candidate : panes) {
         if (!candidate)
             continue;
         ThreadController *thread = candidate->thread();
