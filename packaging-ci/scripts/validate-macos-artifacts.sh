@@ -62,30 +62,8 @@ printf '  bundle: %s %s\n' "$BUNDLE_ID" "$BUNDLE_VERSION"
 # if bundling leaked one in; that binary would not load on the claimed floor.
 FLOOR="$(plist_get LSMinimumSystemVersion || true)"
 [[ -n "$FLOOR" ]] || die "no LSMinimumSystemVersion to audit against"
-over_floor=0
-unreadable=0
-while IFS= read -r macho; do
-    file -b "$macho" 2>/dev/null | grep -q 'Mach-O' || continue
-    relative="${macho#"$APP_DIR"/}"
-    # Every slice: `-arch all` lists the load commands of each architecture in
-    # a universal binary, not only the host's.
-    listing="$(otool -l -arch all "$macho" 2>/dev/null)" || listing=""
-    rc=0
-    macos_floor_listing_violations "$FLOOR" "$relative" <<<"$listing" || rc=$?
-    if (( rc == 1 )); then
-        over_floor=$((over_floor + 1))
-    elif (( rc != 0 )); then
-        printf '  %s: cannot inspect its macOS deployment statement\n' \
-            "$relative" >&2
-        unreadable=$((unreadable + 1))
-    fi
-done < <(find "$APP_DIR" -type f 2>/dev/null)
-if (( over_floor > 0 || unreadable > 0 )); then
-    printf '  FAIL: %d bundled binaries exceed the %s floor, %d cannot be inspected\n' \
-        "$over_floor" "$FLOOR" "$unreadable" >&2
+if ! macos_floor_audit_bundle "$APP_DIR" "$FLOOR"; then
     failures=$((failures + 1))
-else
-    printf '  ok: every bundled Mach-O slice is within the %s floor\n' "$FLOOR"
 fi
 
 # --- architecture ------------------------------------------------------------

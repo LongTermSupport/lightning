@@ -154,7 +154,10 @@ instead of producing a false compatibility claim. Setting it without a matching
 closure is therefore a build error, by design. Both the Qt minima and the
 requested floor may carry a patch component (`14.0.1`), compared numerically
 with missing trailing components counting as zero; the highest Qt minimum is
-selected with the same comparison.
+selected with the same comparison. `build-info.json` records the Qt and
+GStreamer prefixes, the highest linked Qt minimum, the per-framework minima and
+the requested `MACOS_DEPLOYMENT_FLOOR`, so a package's actual closure can be
+audited after the fact.
 
 `validate-macos-artifacts.sh` then audits the assembled bundle against
 `LSMinimumSystemVersion`. Every Mach-O is read with `otool -l -arch all` and

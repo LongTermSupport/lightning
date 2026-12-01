@@ -156,3 +156,60 @@ macos_floor_listing_violations() {
     fi
     return 0
 }
+
+# Audits every regular file under directory $1 against floor $2. A file that
+# `file` classifies as non-Mach-O is skipped; a traversal or classification
+# failure is an inspection failure, never a skip. Prints per-artifact
+# diagnostics and a summary. Returns 0 only when enumeration succeeded and
+# every Mach-O slice fits the floor.
+macos_floor_audit_bundle() {
+    local app_dir="$1" floor="$2"
+    local list walk_failed=0 over_floor=0 unreadable=0
+    local macho relative kind file_rc listing rc
+    list="$(mktemp "${TMPDIR:-/tmp}/lightning-macos-floor.XXXXXX")" || {
+        printf '  %s: cannot create a file list — cannot inspect\n' \
+            "$app_dir" >&2
+        return 1
+    }
+    if ! find "$app_dir" -type f >"$list" 2>/dev/null; then
+        walk_failed=1
+    fi
+    while IFS= read -r macho || [[ -n "$macho" ]]; do
+        relative="${macho#"$app_dir"/}"
+        file_rc=0
+        kind="$(file -b "$macho" 2>/dev/null)" || file_rc=$?
+        if (( file_rc != 0 )); then
+            printf '  %s: cannot classify the file — cannot inspect\n' \
+                "$relative" >&2
+            unreadable=$((unreadable + 1))
+            continue
+        fi
+        case "$kind" in
+            *Mach-O*) ;;
+            *) continue ;;
+        esac
+        listing="$(otool -l -arch all "$macho" 2>/dev/null)" || listing=""
+        rc=0
+        macos_floor_listing_violations "$floor" "$relative" <<<"$listing" || rc=$?
+        if (( rc == 1 )); then
+            over_floor=$((over_floor + 1))
+        elif (( rc != 0 )); then
+            printf '  %s: cannot inspect its macOS deployment statement\n' \
+                "$relative" >&2
+            unreadable=$((unreadable + 1))
+        fi
+    done <"$list"
+    rm -f "$list"
+    if (( walk_failed > 0 )); then
+        printf '  FAIL: could not enumerate every file under %s\n' \
+            "$app_dir" >&2
+        return 1
+    fi
+    if (( over_floor > 0 || unreadable > 0 )); then
+        printf '  FAIL: %d bundled binaries exceed the %s floor, %d cannot be inspected\n' \
+            "$over_floor" "$floor" "$unreadable" >&2
+        return 1
+    fi
+    printf '  ok: every bundled Mach-O slice is within the %s floor\n' "$floor"
+    return 0
+}

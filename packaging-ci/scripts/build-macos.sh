@@ -114,6 +114,7 @@ QT_MULTIMEDIA_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' \
     die "Qt Multimedia 6.11.2 or newer is required: older macOS builds can crash on audio-device removal (found $QT_MULTIMEDIA_VERSION)"
 
 MACOS_QT_FLOOR=""
+MACOS_QT_FLOOR_DETAIL=""
 for fw in $QT_LINKED_MODULES; do
     fw_bin="$QT_PREFIX/lib/${fw}.framework/Versions/A/${fw}"
     [ -f "$fw_bin" ] || continue
@@ -121,6 +122,7 @@ for fw in $QT_LINKED_MODULES; do
         | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')"
     [[ -n "$minos" ]] || continue
     MACOS_QT_FLOOR="$(macos_highest_version "$MACOS_QT_FLOOR" "$minos")"
+    MACOS_QT_FLOOR_DETAIL="${MACOS_QT_FLOOR_DETAIL}${MACOS_QT_FLOOR_DETAIL:+ }${fw}=${minos}"
 done
 [[ "$MACOS_QT_FLOOR" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || \
     die "could not determine the Qt deployment floor from $QT_PREFIX"
@@ -427,6 +429,11 @@ jq -n \
     --arg developer_dir "${DEVELOPER_DIR_ACTIVE:-unknown}" \
     --arg macos "$MACOS_VERSION" \
     --arg deployment_target "$MACOS_DEPLOYMENT_TARGET" \
+    --arg deployment_floor "${MACOS_DEPLOYMENT_FLOOR:-}" \
+    --arg qt_prefix "$QT_PREFIX" \
+    --arg gstreamer_prefix "$GSTREAMER_PREFIX" \
+    --arg qt_floor "$MACOS_QT_FLOOR" \
+    --arg qt_framework_minos "$MACOS_QT_FLOOR_DETAIL" \
     --arg gstreamer "$GSTREAMER_VERSION" \
     --argjson gif_keys_embedded "$gif_keys_embedded" \
     '{version:$version, source_commit:$source_commit,
@@ -436,6 +443,11 @@ jq -n \
       universal_binary:false, signed:false, signature:"ad-hoc",
       notarized:false, gatekeeper_accepted:false,
       deployment_target:$deployment_target,
+      deployment_floor:$deployment_floor,
+      dependency_closure:{qt_prefix:$qt_prefix,
+                          gstreamer_prefix:$gstreamer_prefix,
+                          qt_floor:$qt_floor,
+                          qt_framework_minos:$qt_framework_minos},
       toolchain:{qt:$qt, rust:$rust, cmake:$cmake, ninja:$ninja,
                  pkgconf:$pkgconf, openssl:$openssl, xcode:$xcode,
                  macos_sdk:$sdk, developer_dir:$developer_dir, macos:$macos,

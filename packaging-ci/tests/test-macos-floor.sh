@@ -172,6 +172,52 @@ Mach header
 
 listing_case "an empty listing names its path" 26.0 2 '' "$LISTING_LABEL"
 
+# The bundle-wide audit must fail when enumeration or classification fails,
+# instead of treating either as "not a Mach-O" and skipping it.
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+BUNDLE_APP="$WORK/Lightning.app"
+mkdir -p "$BUNDLE_APP"
+
+audit_case() {
+    local desc="$1" want_rc="$2" want="$3" out rc ok=1
+    out="$(macos_floor_audit_bundle "$BUNDLE_APP" 26.0 2>&1)" && rc=0 || rc=$?
+    [[ "$rc" == "$want_rc" ]] || ok=0
+    [[ "$out" == *"$want"* ]] || ok=0
+    if (( ok )); then
+        printf '  ok: %s\n' "$desc"
+    else
+        printf '  FAIL: %s (rc %s wanted %s, output: %s)\n' \
+            "$desc" "$rc" "$want_rc" "$out" >&2
+        failures=$((failures + 1))
+    fi
+}
+
+find() { return 1; }
+audit_case "the bundle audit fails when traversal fails" 1 \
+    "could not enumerate every file"
+unset -f find
+
+find() { printf '%s\n' "$BUNDLE_APP/unclassifiable"; return 0; }
+file() { return 1; }
+audit_case "the bundle audit fails when a file cannot be classified" 1 \
+    "cannot classify the file"
+unset -f file find
+
+find() { printf '%s\n' "$BUNDLE_APP/readme.txt"; return 0; }
+file() { printf 'ASCII text\n'; return 0; }
+otool() { printf 'otool must not inspect a non-Mach-O file\n' >&2; return 99; }
+audit_case "a regular non-Mach-O file is skipped" 0 \
+    "every bundled Mach-O slice"
+unset -f otool file find
+
+find() { printf '%s\n' "$BUNDLE_APP/Lightning"; return 0; }
+file() { printf 'Mach-O 64-bit executable arm64\n'; return 0; }
+otool() { printf 'cmd LC_BUILD_VERSION\ncmdsize 32\nplatform 1\nminos 14.0\nsdk 14.0\n'; }
+audit_case "a Mach-O within the floor passes the bundle audit" 0 \
+    "every bundled Mach-O slice"
+unset -f otool file find
+
 if (( failures > 0 )); then
     printf '%d deployment-floor comparisons wrong\n' "$failures" >&2
     exit 1
