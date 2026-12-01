@@ -186,8 +186,6 @@ Rectangle {
     property string selectionRoomId: ""
     property string pendingReturnSelection: ""
     property bool restoredSelectionOutline: false
-    // The room switch reloads the timeline before currentRoomIdChanged fires,
-    // so the leave snapshot is taken while the old model is still in place.
     function rememberSelectionOnScreen() {
         var id = root.keyboardSelectedEventId !== ""
                  ? root.keyboardSelectedEventId : root.resumeSelectedEventId
@@ -279,6 +277,8 @@ Rectangle {
     Connections {
         target: pane
         function onTargetChanged() {
+            // The old timeline is still loaded when the target changes.
+            root.rememberSelectionOnScreen()
             root.selectionRoomId = ""
             root.restoredSelectionOutline = false
             root.keyboardSelectedEventId = ""

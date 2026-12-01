@@ -1377,10 +1377,18 @@ private slots:
         QVERIFY(f.engine.recvCryptorFor(ringOf(user, bDev))->hasKey(1));
     }
 
+    void aGapRereadIsDeliveredOnceAfterCooldown_data()
+    {
+        QTest::addColumn<bool>("keyFirst");
+        QTest::newRow("key before participant") << true;
+        QTest::newRow("participant before key") << false;
+    }
+
     void aGapRereadIsDeliveredOnceAfterCooldown()
     {
+        QFETCH(bool, keyFirst);
         KeyedCall f;
-        f.call.setInboundRingGraceMsForTest(0);
+        f.call.setInboundRingGraceMsForTest(keyFirst ? 60000 : 0);
         f.rtc.setServerReadCooldownMsForTest(60);
         const QString anchor = QStringLiteral("@anchor:x");
         const QString target = QStringLiteral("@gap:x");
@@ -1395,14 +1403,17 @@ private slots:
         QCOMPARE(f.client.reads, readsAfterPrior);
 
         // The gap starts inside the cooldown, so its reread is deferred.
-        f.key(target, targetDev, 0);
+        if (keyFirst)
+            f.key(target, targetDev, 0);
         f.call.ingestParticipantsForTest(
             {sfuRow(target + QLatin1Char(':') + targetDev,
                     QStringLiteral("PA_gap"))});
+        if (!keyFirst)
+            f.key(target, targetDev, 0);
         QCOMPARE(f.client.reads, readsAfterPrior);
+        QVERIFY(f.engine.recvCryptorFor(ringOf(target, targetDev))->hasKey(0));
 
-        QTest::qWait(120);
-        QCOMPARE(f.client.reads, readsAfterPrior + 1);
+        QTRY_COMPARE_WITH_TIMEOUT(f.client.reads, readsAfterPrior + 1, 1000);
 
         // Still unresolved: no further requests, even after another update.
         QTest::qWait(120);
