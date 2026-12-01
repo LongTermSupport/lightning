@@ -125,6 +125,7 @@ private:
     QString resolveActive(const QString &preferred, int kind) const;
     bool cameraSwitchStateChanged(
         const lightning::calls::CameraSwitchState &before) const;
+    void cancelCameraSwitchFailure();
 
     mutable QMediaDevices *m_devices = nullptr;
     lightning::calls::CameraSwitchState m_cameraSwitch;

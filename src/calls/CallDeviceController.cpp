@@ -282,11 +282,22 @@ void CallDeviceController::selectCamera(const QString &id)
         }
     }
     const bool sameId = m_settings->preferredCameraId() == id;
+    if (m_cameraSwitch.phase() == lightning::calls::CameraSwitchState::Phase::Failed
+        && id != m_cameraSwitch.requestedId())
+        cancelCameraSwitchFailure();
     m_settings->setPreferredCameraDescription(id.isEmpty() ? QString()
                                                            : description);
     m_settings->setPreferredCameraId(id);
     if (sameId)
         onDeviceListChanged();
+}
+
+void CallDeviceController::cancelCameraSwitchFailure()
+{
+    const auto before = m_cameraSwitch;
+    m_cameraSwitch.reset(m_cameraSwitch.callGeneration());
+    if (cameraSwitchStateChanged(before))
+        Q_EMIT cameraSwitchChanged();
 }
 
 QString CallDeviceController::cameraSwitchPhase() const
@@ -325,6 +336,11 @@ void CallDeviceController::retryCameraSwitch()
     using Phase = lightning::calls::CameraSwitchState::Phase;
     if (m_cameraSwitch.phase() != Phase::Failed)
         return;
+    if (m_settings && m_settings->preferredCameraId()
+            != m_cameraSwitch.requestedId()) {
+        cancelCameraSwitchFailure();
+        return;
+    }
     Q_EMIT cameraSwitchRetryRequested(m_cameraSwitch.requestedId());
 }
 

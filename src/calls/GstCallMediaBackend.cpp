@@ -1507,8 +1507,7 @@ bool GstCallMediaBackend::retryCameraSelection(const QString &callId,
     m_session.cameraWanted = true;
     m_session.cameraSwitchSerial = serial;
     stopCameraLocked();
-    startCameraLocked();
-    return true;
+    return startCameraLocked();
 }
 
 void GstCallMediaBackend::closePortalFdLocked()
