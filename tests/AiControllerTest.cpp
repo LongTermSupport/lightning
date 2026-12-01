@@ -25,6 +25,7 @@ using lightning::ai::Capability;
 using lightning::ai::ErrorCode;
 using lightning::ai::JobRequest;
 using lightning::ai::JobResult;
+using lightning::ai::JobSource;
 using lightning::ai::SourcePreparer;
 
 namespace {
@@ -49,22 +50,25 @@ public:
             { QStringLiteral("engine"), engineId },
             { QStringLiteral("engineVersion"), QStringLiteral("1.0.0") },
             { QStringLiteral("capabilities"), caps },
-            { QStringLiteral("modelFormats"), QJsonArray{ QStringLiteral("mock") } },
+            { QStringLiteral("modelFormats"),
+              QJsonArray::fromStringList(formats) },
         };
     }
 
-    void hello() override
+    quint64 hello() override
     {
         ++helloCalls;
-        if (holdHello)
-            return;
-        emit helloFinished(true, helloValue());
+        lastHelloId = ++m_nextRequest;
+        if (!holdHello)
+            emit helloFinished(lastHelloId, true, helloValue());
+        return lastHelloId;
     }
 
     void completeHello(bool ok = true, const QStringList &capabilities = {})
     {
         holdHello = false;
-        emit helloFinished(ok, ok ? helloValue(capabilities) : QJsonObject{});
+        emit helloFinished(lastHelloId, ok,
+                           ok ? helloValue(capabilities) : QJsonObject{});
     }
     quint64 probe(const QString &, Capability) override { return 0; }
     quint64 load(const QString &modelPath, Capability capability, int threads) override
@@ -129,7 +133,9 @@ public:
         finishOnCancel = false;
         holdHello = false;
         helloCalls = 0;
+        lastHelloId = 0;
         engineId = QStringLiteral("mock");
+        formats = { QStringLiteral("mock") };
         loads = 0;
         loadedSets.clear();
         loadOk = true;
@@ -149,7 +155,10 @@ public:
     int helloCalls = 0;
     bool holdHello = false;
     QString engineId = QStringLiteral("mock");
+    QStringList formats = { QStringLiteral("mock") };
+    quint64 lastHelloId = 0;
     quint64 m_nextLoad = 0;
+    quint64 m_nextRequest = 0;
 };
 
 class FakeFactory final : public AiRuntimeFactory
@@ -276,7 +285,8 @@ private:
     }
 
     void writeModel(const QString &id, Capability capability,
-                    const QString &engine = QStringLiteral("mock"))
+                    const QString &engine = QStringLiteral("mock"),
+                    const QString &minEngineVersion = {})
     {
         const QString dir = storeRoot() + QLatin1Char('/') + engine + QLatin1Char('/') + id;
         QVERIFY(QDir().mkpath(dir));
@@ -294,6 +304,7 @@ private:
             { QStringLiteral("capabilities"),
               QJsonArray{ lightning::ai::capabilityId(capability) } },
             { QStringLiteral("languages"), QJsonArray{ QStringLiteral("en") } },
+            { QStringLiteral("minEngineVersion"), minEngineVersion },
             { QStringLiteral("files"),
               QJsonArray{ QJsonObject{ { QStringLiteral("name"),
                                         QStringLiteral("model.bin") },
@@ -998,6 +1009,156 @@ private Q_SLOTS:
         m_factory.shutdowns.clear();
         m_controller->setCapabilityEnabled(QStringLiteral("ocr"), true);
         QVERIFY(!m_factory.shutdowns.contains(QStringLiteral("other")));
+    }
+
+    void tooOldEngineVersionIsRejectedAfterHello()
+    {
+        writeModel(QStringLiteral("old-a"), Capability::Transcription,
+                   QStringLiteral("mock"), QStringLiteral("9.0.0"));
+        makeController();
+        enable(Capability::Transcription);
+        m_controller->selectModel(QStringLiteral("transcription"),
+                                  QStringLiteral("old-a"));
+        m_controller->registerPreparer(
+            Capability::Transcription,
+            std::make_unique<TestPreparer>(Capability::Transcription));
+        m_controller->runForEvent(QStringLiteral("transcription"),
+                                  QStringLiteral("!r:example.org"),
+                                  QStringLiteral("$old"));
+        QTRY_COMPARE(result(QStringLiteral("$old"), "transcription")
+                         .value(QStringLiteral("errorId")).toString(),
+                     QStringLiteral("model_incompatible"));
+        QCOMPARE(m_factory.runtime.loads, 0);
+        QCOMPARE(int(m_factory.runtime.runs.size()), 0);
+    }
+
+    void unsupportedEngineFormatIsRejectedAfterHello()
+    {
+        writeModel(QStringLiteral("format-a"), Capability::Transcription);
+        makeController();
+        enable(Capability::Transcription);
+        m_controller->selectModel(QStringLiteral("transcription"),
+                                  QStringLiteral("format-a"));
+        m_controller->registerPreparer(
+            Capability::Transcription,
+            std::make_unique<TestPreparer>(Capability::Transcription));
+        m_factory.runtime.formats = { QStringLiteral("tessdata") };
+        m_controller->runForEvent(QStringLiteral("transcription"),
+                                  QStringLiteral("!r:example.org"),
+                                  QStringLiteral("$format"));
+        QTRY_COMPARE(result(QStringLiteral("$format"), "transcription")
+                         .value(QStringLiteral("errorId")).toString(),
+                     QStringLiteral("model_incompatible"));
+        QCOMPARE(m_factory.runtime.loads, 0);
+        QCOMPARE(int(m_factory.runtime.runs.size()), 0);
+    }
+
+    void sourceValidationRejectsAHeldResult()
+    {
+        writeModel(QStringLiteral("mock-a"), Capability::Transcription);
+        makeController();
+        enable(Capability::Transcription);
+        m_controller->selectModel(QStringLiteral("transcription"),
+                                  QStringLiteral("mock-a"));
+        m_factory.runtime.autoFinish = true;
+        m_controller->setSourceValidator([](const JobSource &) { return false; });
+
+        JobRequest request;
+        request.capability = Capability::Transcription;
+        request.source.accountId = QStringLiteral("@tester:example.org");
+        request.source.roomId = QStringLiteral("!r:example.org");
+        request.source.eventIds = { QStringLiteral("$changed") };
+        request.source.contentHash = QByteArrayLiteral("before");
+        request.payload = QByteArrayLiteral("hello");
+        request.payloadInfo.insert(QStringLiteral("kind"), QStringLiteral("text"));
+
+        const quint64 id = m_controller->submit(request);
+        QTRY_VERIFY(m_controller->submitResult(id).has_value());
+        QCOMPARE(m_controller->submittedResult(id)
+                     .value(QStringLiteral("errorId")).toString(),
+                 QStringLiteral("source_changed"));
+    }
+
+    void directResultsEvictAgainstTheTextBudget()
+    {
+        writeModel(QStringLiteral("mock-a"), Capability::Transcription);
+        makeController();
+        enable(Capability::Transcription);
+        m_controller->selectModel(QStringLiteral("transcription"),
+                                  QStringLiteral("mock-a"));
+        m_factory.runtime.autoFinish = true;
+        m_controller->setDirectResultLimitsForTest(200, 20);
+
+        auto submitOne = [&](const QString &event) {
+            JobRequest request;
+            request.capability = Capability::Transcription;
+            request.source.accountId = QStringLiteral("@tester:example.org");
+            request.source.roomId = QStringLiteral("!r:example.org");
+            request.source.eventIds = { event };
+            request.payload = QByteArrayLiteral("hello");
+            request.payloadInfo.insert(QStringLiteral("kind"),
+                                       QStringLiteral("text"));
+            const quint64 id = m_controller->submit(request);
+            QTRY_VERIFY(m_controller->submitResult(id).has_value());
+            return id;
+        };
+        const quint64 first = submitOne(QStringLiteral("$bytes-a"));
+        const quint64 second = submitOne(QStringLiteral("$bytes-b"));
+        QVERIFY(!m_controller->submitResult(first).has_value());
+        QVERIFY(m_controller->submitResult(second).has_value());
+    }
+
+    void sourceValidationAfterAccountChangeIsDropped()
+    {
+        writeModel(QStringLiteral("mock-a"), Capability::Transcription);
+        makeController();
+        enable(Capability::Transcription);
+        m_controller->selectModel(QStringLiteral("transcription"),
+                                  QStringLiteral("mock-a"));
+
+        JobRequest request;
+        request.capability = Capability::Transcription;
+        request.source.accountId = QStringLiteral("@tester:example.org");
+        request.source.roomId = QStringLiteral("!r:example.org");
+        request.source.eventIds = { QStringLiteral("$late") };
+        request.payload = QByteArrayLiteral("hello");
+        request.payloadInfo.insert(QStringLiteral("kind"), QStringLiteral("text"));
+
+        const quint64 id = m_controller->submit(request);
+        QTRY_COMPARE(int(m_factory.runtime.runs.size()), 1);
+        m_controller->accountChanged();
+        m_factory.runtime.finishNext();
+        QTest::qWait(20);
+        QVERIFY(!m_controller->submitResult(id).has_value());
+    }
+
+    void directResultsStayWithinTheirBudget()
+    {
+        writeModel(QStringLiteral("mock-a"), Capability::Transcription);
+        makeController();
+        enable(Capability::Transcription);
+        m_controller->selectModel(QStringLiteral("transcription"),
+                                  QStringLiteral("mock-a"));
+        m_factory.runtime.autoFinish = true;
+        m_controller->setDirectResultLimitsForTest(1, 4 * 1024 * 1024);
+
+        auto submitOne = [&](const QString &event) {
+            JobRequest request;
+            request.capability = Capability::Transcription;
+            request.source.accountId = QStringLiteral("@tester:example.org");
+            request.source.roomId = QStringLiteral("!r:example.org");
+            request.source.eventIds = { event };
+            request.payload = QByteArrayLiteral("hello");
+            request.payloadInfo.insert(QStringLiteral("kind"),
+                                       QStringLiteral("text"));
+            const quint64 id = m_controller->submit(request);
+            QTRY_VERIFY(m_controller->submitResult(id).has_value());
+            return id;
+        };
+        const quint64 first = submitOne(QStringLiteral("$budget-a"));
+        const quint64 second = submitOne(QStringLiteral("$budget-b"));
+        QVERIFY(!m_controller->submitResult(first).has_value());
+        QVERIFY(m_controller->submitResult(second).has_value());
     }
 };
 

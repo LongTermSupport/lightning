@@ -5,6 +5,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QRegularExpression>
+#include <QTimer>
 
 namespace lightning::ai {
 
@@ -82,6 +83,11 @@ void AiEngineRegistry::setSearchDirectoriesForTest(const QStringList &directorie
     m_searchOverrideSet = true;
 }
 
+void AiEngineRegistry::setHelloTimeoutForTest(int milliseconds)
+{
+    m_helloTimeoutMs = milliseconds;
+}
+
 QStringList AiEngineRegistry::searchDirectories() const
 {
     if (m_searchOverrideSet)
@@ -131,8 +137,6 @@ void AiEngineRegistry::refresh()
             info.id = id;
             info.path = file.absoluteFilePath();
             info.installed = true;
-            info.size = file.size();
-            info.modified = file.lastModified();
 
             const CacheEntry cached = m_cache.value(id);
             if (cached.helloDone && cached.path == info.path
@@ -142,8 +146,6 @@ void AiEngineRegistry::refresh()
                 info.id = id;
                 info.path = file.absoluteFilePath();
                 info.installed = true;
-                info.size = file.size();
-                info.modified = file.lastModified();
             }
             found.insert(id, info);
         }
@@ -189,15 +191,56 @@ void AiEngineRegistry::ensureHello(const QString &engineId,
             callback(cached.answer);
         return;
     }
+    if (cached.helloDone)
+        discardPublishedAnswer(engineId);
 
     m_pending[engineId].append(std::move(callback));
-    if (m_inFlight.contains(engineId))
+    if (m_inFlight.value(engineId).serial != 0)
         return;
 
     startHello(engineId);
 }
 
-void AiEngineRegistry::startHello(const QString &engineId)
+void AiEngineRegistry::clearHelloConnections(const QString &engineId)
+{
+    if (const QMetaObject::Connection connection = m_helloConnections.take(engineId))
+        QObject::disconnect(connection);
+    if (const QMetaObject::Connection connection = m_runtimeConnections.take(engineId))
+        QObject::disconnect(connection);
+}
+
+void AiEngineRegistry::discardPublishedAnswer(const QString &engineId)
+{
+    m_cache.remove(engineId);
+    auto it = m_engines.find(engineId);
+    if (it == m_engines.end())
+        return;
+    const bool published = it->verified || !it->version.isEmpty()
+        || !it->capabilities.isEmpty() || !it->modelFormats.isEmpty();
+    if (!published)
+        return;
+    it->verified = false;
+    it->version.clear();
+    it->capabilities.clear();
+    it->modelFormats.clear();
+    emit enginesChanged();
+}
+
+void AiEngineRegistry::settlePending(const QString &engineId)
+{
+    const auto callbacks = m_pending.take(engineId);
+    if (callbacks.isEmpty())
+        return;
+    EngineInfo answer;
+    if (const auto it = m_engines.constFind(engineId); it != m_engines.constEnd())
+        answer = it.value();
+    for (const auto &callback : callbacks) {
+        if (callback)
+            callback(answer);
+    }
+}
+
+void AiEngineRegistry::startHello(const QString &engineId, bool retried)
 {
     auto it = m_engines.find(engineId);
     if (it == m_engines.end())
@@ -205,54 +248,82 @@ void AiEngineRegistry::startHello(const QString &engineId)
 
     const QFileInfo file(it->path);
     const quint64 serial = ++m_helloSerial;
-    if (const auto connection = m_helloConnections.take(engineId))
-        disconnect(connection);
-    m_inFlight.insert(engineId,
-                      InFlightHello{ serial, it->path, file.size(),
-                                     file.lastModified() });
+    clearHelloConnections(engineId);
+    m_inFlight.insert(engineId, InFlightHello{serial, 0, it->path, file.size(),
+                                              file.lastModified(), retried});
     ++m_spawnCount;
     AiRuntime *runtime = m_factory ? m_factory->runtimeFor(engineId, it->path) : nullptr;
     if (!runtime) {
-        finishHello(engineId, serial, false, {});
+        finishHello(engineId, serial, 0, false, {});
         return;
     }
 
     m_helloConnections.insert(
-        engineId,
-        connect(runtime, &AiRuntime::helloFinished, this,
-                [this, engineId, serial](bool ok, const QJsonObject &hello) {
-                    finishHello(engineId, serial, ok, hello);
-                }));
-    runtime->hello();
+        engineId, connect(runtime, &AiRuntime::helloFinished, this,
+                          [this, engineId, serial](quint64 request, bool ok,
+                                                   const QJsonObject &hello) {
+                              finishHello(engineId, serial, request, ok, hello);
+                          }));
+    m_runtimeConnections.insert(
+        engineId, connect(runtime, &QObject::destroyed, this,
+                          [this, engineId, serial] {
+                              runtimeDestroyed(engineId, serial);
+                          }));
+    QTimer::singleShot(m_helloTimeoutMs, this, [this, engineId, serial] {
+        finishHello(engineId, serial, 0, false, {});
+    });
+
+    runtime->restart();
+    if (m_inFlight.value(engineId).serial == serial) {
+        const quint64 request = runtime->hello();
+        auto current = m_inFlight.find(engineId);
+        if (current != m_inFlight.end() && current->serial == serial)
+            current->request = request;
+    }
 }
 
 void AiEngineRegistry::finishHello(const QString &engineId, quint64 serial,
-                                   bool ok, const QJsonObject &hello)
+                                   quint64 request, bool ok, const QJsonObject &hello)
 {
-    const auto flightIt = m_inFlight.constFind(engineId);
-    if (flightIt == m_inFlight.constEnd() || flightIt->serial != serial)
+    const InFlightHello inFlight = m_inFlight.value(engineId);
+    if (serial == 0 || inFlight.serial != serial)
         return;
-    const InFlightHello flight = flightIt.value();
-    m_inFlight.erase(flightIt);
-    if (const auto connection = m_helloConnections.take(engineId))
-        disconnect(connection);
+    if (request != 0 && inFlight.request != 0 && request != inFlight.request)
+        return;
 
     auto it = m_engines.find(engineId);
     if (it == m_engines.end()) {
+        m_inFlight.remove(engineId);
+        clearHelloConnections(engineId);
         settlePending(engineId);
         return;
     }
 
     const QFileInfo file(it->path);
-    if (flight.path != it->path || flight.size != file.size()
-        || flight.modified != file.lastModified()) {
-        startHello(engineId);
+    if (inFlight.path != it->path || inFlight.size != file.size()
+        || inFlight.modified != file.lastModified()) {
+        discardPublishedAnswer(engineId);
+        startHello(engineId, inFlight.retried);
         return;
     }
 
+    if (!ok) {
+        const bool retried = inFlight.retried;
+        m_inFlight.remove(engineId);
+        clearHelloConnections(engineId);
+        if (!retried) {
+            startHello(engineId, true);
+            return;
+        }
+        settlePending(engineId);
+        emit enginesChanged();
+        return;
+    }
+
+    m_inFlight.remove(engineId);
+    clearHelloConnections(engineId);
     const bool accepted =
-        ok
-        && hello.value(QStringLiteral("protocol")).toInt() == 1
+        hello.value(QStringLiteral("protocol")).toInt() == 1
         && hello.value(QStringLiteral("engine")).toString() == engineId
         && advertisedCapabilitiesMatchContract(
             engineId, hello.value(QStringLiteral("capabilities")).toArray());
@@ -264,8 +335,6 @@ void AiEngineRegistry::finishHello(const QString &engineId, quint64 serial,
         it->capabilities.clear();
         it->modelFormats.clear();
     }
-    it->size = file.size();
-    it->modified = file.lastModified();
 
     CacheEntry cache;
     cache.path = it->path;
@@ -279,16 +348,21 @@ void AiEngineRegistry::finishHello(const QString &engineId, quint64 serial,
     emit enginesChanged();
 }
 
-void AiEngineRegistry::settlePending(const QString &engineId)
+void AiEngineRegistry::runtimeDestroyed(const QString &engineId, quint64 serial)
 {
-    const QList<std::function<void(const EngineInfo &)>> callbacks =
-        m_pending.take(engineId);
-    const auto it = m_engines.constFind(engineId);
-    const EngineInfo answer = it != m_engines.constEnd() ? it.value() : EngineInfo{};
-    for (const auto &callback : callbacks) {
-        if (callback)
-            callback(answer);
+    const InFlightHello inFlight = m_inFlight.value(engineId);
+    if (serial == 0 || inFlight.serial != serial)
+        return;
+    m_inFlight.remove(engineId);
+    clearHelloConnections(engineId);
+    if (auto it = m_engines.find(engineId); it != m_engines.end()) {
+        it->verified = false;
+        it->version.clear();
+        it->capabilities.clear();
+        it->modelFormats.clear();
     }
+    settlePending(engineId);
+    emit enginesChanged();
 }
 
 } // namespace lightning::ai

@@ -32,6 +32,7 @@ public:
     void cancelAll();
     void invalidateEvent(const QString &roomId, const QString &eventId);
     void setCapabilityEnabled(Capability capability, bool enabled);
+    void forgetLoadedModels() { m_loaded.clear(); }
     int queuedCount(Capability capability) const;
     bool isRunning(quint64 jobId) const;
 

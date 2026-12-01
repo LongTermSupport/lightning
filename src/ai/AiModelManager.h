@@ -69,6 +69,8 @@ public:
 
     void setInUseChecker(std::function<bool(const QString &)> checker);
     void setImportAllowed(std::function<bool(Capability)> allowed);
+    void setProbeTimeoutForTest(int milliseconds) { m_probeTimeoutMs = milliseconds; }
+    void invalidateDisabledImports();
     void setImportGateForTest(std::function<void()> gate)
     {
         m_importGate = std::move(gate);
@@ -124,6 +126,9 @@ private:
                              const QString &engineVersion);
     void failImport(const QString &id, const QString &stagingDir,
                     const QString &errorId, const QString &message);
+    void cancelImport(const QString &stagingDir, const QString &errorId,
+                      bool notify);
+    void dropImport(const QString &stagingDir);
     QString compatibilityFor(const QString &engine, const QString &format,
                              const QString &minVersion) const;
     QString modelDirectory(const QString &engine, const QString &id) const;
@@ -155,6 +160,19 @@ private:
     std::function<bool(const QString &)> m_inUse;
     std::function<bool(Capability)> m_importAllowed;
     std::function<void()> m_importGate;
+    struct ImportOperation
+    {
+        QString stagingDir;
+        Capability capability = Capability::Transcription;
+        QString id;
+        QMetaObject::Connection probeConnection;
+        QMetaObject::Connection runtimeConnection;
+        AiRuntime *runtime = nullptr;
+        quint64 probeRequest = 0;
+        bool probeStarted = false;
+    };
+    QHash<QString, ImportOperation> m_imports;
+    int m_probeTimeoutMs = 120'000;
     std::function<qint64(const QString &)> m_freeSpace;
     QHash<QString, QByteArray> m_offlineBytes;
     bool m_offlinePaused = false;

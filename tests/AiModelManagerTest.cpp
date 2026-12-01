@@ -54,40 +54,55 @@ public:
             { QStringLiteral("engine"), engineId },
             { QStringLiteral("engineVersion"), QStringLiteral("1.0.0") },
             { QStringLiteral("capabilities"), caps },
-            { QStringLiteral("modelFormats"), QJsonArray{ QStringLiteral("mock") } },
+            { QStringLiteral("modelFormats"),
+              QJsonArray::fromStringList(formats) },
         };
     }
 
-    void hello() override
+    quint64 hello() override
     {
         ++helloCalls;
-        if (holdHello)
-            return;
-        emit helloFinished(true, helloValue());
+        lastHelloId = ++m_nextRequest;
+        if (!holdHello)
+            emit helloFinished(lastHelloId, true, helloValue());
+        return lastHelloId;
     }
 
     void completeHello(bool ok = true, const QStringList &capabilities = {})
     {
         holdHello = false;
-        emit helloFinished(ok, ok ? helloValue(capabilities) : QJsonObject{});
+        emit helloFinished(lastHelloId, ok,
+                           ok ? helloValue(capabilities) : QJsonObject{});
     }
 
     quint64 probe(const QString &modelPath, Capability) override
     {
         ++probes;
-        const quint64 id = ++m_next;
+        lastProbeId = ++m_next;
         QFile file(modelPath);
-        const bool ok = file.open(QIODevice::ReadOnly)
+        probeOk = file.open(QIODevice::ReadOnly)
             && file.read(9) == QByteArrayLiteral("MOCKMODEL");
+        if (!holdProbe)
+            emitProbe();
+        return lastProbeId;
+    }
+
+    void completeProbe()
+    {
+        holdProbe = false;
+        emitProbe();
+    }
+
+    void emitProbe()
+    {
         QJsonObject result;
-        result.insert(QStringLiteral("ok"), ok);
-        if (ok) {
+        result.insert(QStringLiteral("ok"), probeOk);
+        if (probeOk) {
             result.insert(QStringLiteral("format"), QStringLiteral("mock"));
             result.insert(QStringLiteral("languages"),
                           QJsonArray{ QStringLiteral("en") });
         }
-        emit probeFinished(id, ok, result);
-        return id;
+        emit probeFinished(lastProbeId, probeOk, result);
     }
     quint64 load(const QString &, Capability, int) override { return 0; }
     void run(quint64, const JobRequest &) override {}
@@ -98,9 +113,15 @@ public:
     int probes = 0;
     bool holdHello = false;
     QString engineId = QStringLiteral("mock");
+    QStringList formats = { QStringLiteral("mock") };
+    quint64 lastHelloId = 0;
+    quint64 lastProbeId = 0;
+    bool holdProbe = false;
+    bool probeOk = false;
 
 private:
     quint64 m_next = 0;
+    quint64 m_nextRequest = 0;
 };
 
 class ProbeFactory final : public AiRuntimeFactory
@@ -108,11 +129,14 @@ class ProbeFactory final : public AiRuntimeFactory
 public:
     AiRuntime *runtimeFor(const QString &engineId, const QString &) override
     {
+        if (overrideRuntime)
+            return overrideRuntime;
         runtime.engineId = engineId;
         return &runtime;
     }
 
     ProbeRuntime runtime;
+    AiRuntime *overrideRuntime = nullptr;
 };
 
 QByteArray mockBytes()
@@ -220,6 +244,10 @@ private Q_SLOTS:
         m_factory.runtime.probes = 0;
         m_factory.runtime.holdHello = false;
         m_factory.runtime.engineId = QStringLiteral("mock");
+        m_factory.runtime.lastHelloId = 0;
+        m_factory.runtime.lastProbeId = 0;
+        m_factory.runtime.holdProbe = false;
+        m_factory.runtime.formats = { QStringLiteral("mock") };
     }
 
     void catalogRejectsInsecureUrl()
@@ -241,6 +269,23 @@ private Q_SLOTS:
             &reason);
         QVERIFY(!entry);
         QCOMPARE(reason, QStringLiteral("mutable url"));
+    }
+
+    void catalogRequiresAnImmutableRevision()
+    {
+        QJsonObject entry = validEntry(catalogFile(
+            QStringLiteral("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml.bin")));
+        entry.insert(QStringLiteral("allowedHosts"),
+                     QJsonArray{ QStringLiteral("huggingface.co") });
+        QString reason;
+        QVERIFY(!AiCatalog::parseEntry(entry, &reason));
+        QCOMPARE(reason, QStringLiteral("mutable revision"));
+
+        entry = validEntry(catalogFile(
+            QStringLiteral("https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e/ggml.bin")));
+        entry.insert(QStringLiteral("allowedHosts"),
+                     QJsonArray{ QStringLiteral("huggingface.co") });
+        QVERIFY(AiCatalog::parseEntry(entry, &reason));
     }
 
     void catalogRejectsUnsafePathComponents()
@@ -651,6 +696,141 @@ private Q_SLOTS:
         QVERIFY(m_manager->model(QStringLiteral("escape")));
         QVERIFY(!m_manager->remove(QStringLiteral("escape")));
         QVERIFY(QFile::exists(outside.path() + QStringLiteral("/model.json")));
+    }
+
+    void importRejectsIncompatibleEngineMetadata()
+    {
+        makeManager();
+        m_factory.runtime.formats = { QStringLiteral("tessdata") };
+        QTemporaryDir source;
+        QVERIFY(source.isValid());
+        const QString path = source.path() + QStringLiteral("/mine.bin");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(mockBytes());
+        file.close();
+
+        QSignalSpy finished(m_manager.get(), &AiModelManager::importFinished);
+        m_manager->importModel(path, Capability::Transcription);
+        QTRY_COMPARE(finished.count(), 1);
+        const QList<QVariant> args = finished.takeFirst();
+        QVERIFY(!args.at(1).toBool());
+        QCOMPARE(args.at(2).toString(), QStringLiteral("model_incompatible"));
+        QCOMPARE(m_factory.runtime.probes, 0);
+        QCOMPARE(QDir(storeRoot()).entryList({ QStringLiteral("staging-*") },
+                                             QDir::Dirs | QDir::NoDotAndDotDot)
+                     .size(), 0);
+    }
+
+    void destructionWhileCopyIsOutstandingLeavesNoStaging()
+    {
+        makeManager();
+        QSemaphore staged;
+        QSemaphore release;
+        m_manager->setImportAllowed([](Capability) { return true; });
+        m_manager->setImportGateForTest([&] {
+            staged.release();
+            release.acquire();
+        });
+        QTemporaryDir source;
+        QVERIFY(source.isValid());
+        const QString path = source.path() + QStringLiteral("/mine.bin");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(mockBytes());
+        file.close();
+
+        m_manager->importModel(path, Capability::Transcription);
+        QVERIFY(staged.tryAcquire(1, 5000));
+        m_manager.reset();
+        release.release();
+        QTest::qWait(50);
+        QCOMPARE(QDir(storeRoot()).entryList({ QStringLiteral("staging-*") },
+                                             QDir::Dirs | QDir::NoDotAndDotDot)
+                     .size(), 0);
+        QCOMPARE(m_factory.runtime.probes, 0);
+    }
+
+    void disablingAfterTheProbeStartsDropsTheImport()
+    {
+        makeManager();
+        bool allowed = true;
+        m_manager->setImportAllowed([&allowed](Capability) { return allowed; });
+        m_factory.runtime.holdProbe = true;
+        QTemporaryDir source;
+        QVERIFY(source.isValid());
+        const QString path = source.path() + QStringLiteral("/mine.bin");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(mockBytes());
+        file.close();
+
+        QSignalSpy finished(m_manager.get(), &AiModelManager::importFinished);
+        m_manager->importModel(path, Capability::Transcription);
+        QTRY_COMPARE(m_factory.runtime.probes, 1);
+        QCOMPARE(QDir(storeRoot()).entryList({ QStringLiteral("staging-*") },
+                                             QDir::Dirs | QDir::NoDotAndDotDot)
+                     .size(), 1);
+        allowed = false;
+        m_manager->invalidateDisabledImports();
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.takeFirst().at(2).toString(),
+                 QStringLiteral("feature_disabled"));
+        QCOMPARE(QDir(storeRoot()).entryList({ QStringLiteral("staging-*") },
+                                             QDir::Dirs | QDir::NoDotAndDotDot)
+                     .size(), 0);
+        m_factory.runtime.completeProbe();
+        QTest::qWait(20);
+        QCOMPARE(finished.count(), 0);
+    }
+
+    void probeTimeoutDropsTheImport()
+    {
+        makeManager();
+        m_manager->setImportAllowed([](Capability) { return true; });
+        m_manager->setProbeTimeoutForTest(20);
+        m_factory.runtime.holdProbe = true;
+        QTemporaryDir source;
+        QVERIFY(source.isValid());
+        const QString path = source.path() + QStringLiteral("/mine.bin");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(mockBytes());
+        file.close();
+
+        QSignalSpy finished(m_manager.get(), &AiModelManager::importFinished);
+        m_manager->importModel(path, Capability::Transcription);
+        QTRY_COMPARE(finished.count(), 1);
+        QCOMPARE(finished.takeFirst().at(2).toString(), QStringLiteral("timeout"));
+        QCOMPARE(QDir(storeRoot()).entryList({ QStringLiteral("staging-*") },
+                                             QDir::Dirs | QDir::NoDotAndDotDot)
+                     .size(), 0);
+    }
+
+    void destroyedRuntimeSettlesTheImportProbe()
+    {
+        makeManager();
+        auto *owned = new ProbeRuntime;
+        owned->holdProbe = true;
+        m_factory.overrideRuntime = owned;
+        QTemporaryDir source;
+        QVERIFY(source.isValid());
+        const QString path = source.path() + QStringLiteral("/mine.bin");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(mockBytes());
+        file.close();
+
+        QSignalSpy finished(m_manager.get(), &AiModelManager::importFinished);
+        m_manager->importModel(path, Capability::Transcription);
+        QTRY_COMPARE(owned->probes, 1);
+        delete owned;
+        m_factory.overrideRuntime = nullptr;
+        QTRY_COMPARE(finished.count(), 1);
+        QVERIFY(!finished.takeFirst().at(1).toBool());
+        QCOMPARE(QDir(storeRoot()).entryList({ QStringLiteral("staging-*") },
+                                             QDir::Dirs | QDir::NoDotAndDotDot)
+                     .size(), 0);
     }
 };
 

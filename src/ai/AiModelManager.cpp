@@ -19,6 +19,7 @@
 #include <QPointer>
 #include <QStorageInfo>
 #include <QThreadPool>
+#include <QTimer>
 #include <QUuid>
 
 #include <algorithm>
@@ -171,7 +172,12 @@ AiModelManager::AiModelManager(AiEngineRegistry *registry, AiSettings *settings,
 {
 }
 
-AiModelManager::~AiModelManager() = default;
+AiModelManager::~AiModelManager()
+{
+    const auto keys = m_imports.keys();
+    for (const QString &stagingDir : keys)
+        dropImport(stagingDir);
+}
 
 QString AiModelManager::storeRoot() const
 {
@@ -773,6 +779,10 @@ void AiModelManager::importModel(const QString &localPath, Capability capability
                               tr("The file could not be read."));
         return;
     }
+    ImportOperation operation;
+    operation.stagingDir = stagingDir;
+    operation.capability = capability;
+    m_imports.insert(stagingDir, operation);
 
     const QString originalName = sourceInfo.isDir()
         ? sourceInfo.fileName() : sourceInfo.fileName();
@@ -847,6 +857,11 @@ void AiModelManager::importModel(const QString &localPath, Capability capability
                                          sourceSize] {
             if (!self)
                 return;
+            const auto operation = self->m_imports.constFind(stagingDir);
+            if (operation == self->m_imports.constEnd()) {
+                QDir(stagingDir).removeRecursively();
+                return;
+            }
             if (format.isEmpty()) {
                 self->failImport(QString(), stagingDir,
                                  QStringLiteral("model_incompatible"),
@@ -856,6 +871,9 @@ void AiModelManager::importModel(const QString &localPath, Capability capability
             }
             const QString id = QStringLiteral("import-")
                 + QString::fromLatin1(hash.toHex().left(12));
+            if (auto op = self->m_imports.find(stagingDir);
+                op != self->m_imports.end())
+                op->id = id;
             const QString engineId = self->engineForFormat(format);
             if (engineId.isEmpty()) {
                 self->failImport(id, stagingDir, QStringLiteral("runtime_missing"),
@@ -895,9 +913,48 @@ void AiModelManager::importModel(const QString &localPath, Capability capability
 void AiModelManager::failImport(const QString &id, const QString &stagingDir,
                                 const QString &errorId, const QString &message)
 {
-    QDir(stagingDir).removeRecursively();
+    dropImport(stagingDir);
     Q_EMIT importFinished(id, false, errorId, message);
     Q_EMIT modelsChanged();
+}
+
+void AiModelManager::dropImport(const QString &stagingDir)
+{
+    const auto it = m_imports.find(stagingDir);
+    if (it != m_imports.end()) {
+        if (it->probeConnection)
+            disconnect(it->probeConnection);
+        if (it->runtimeConnection)
+            disconnect(it->runtimeConnection);
+        m_imports.erase(it);
+    }
+    QDir(stagingDir).removeRecursively();
+}
+
+void AiModelManager::cancelImport(const QString &stagingDir,
+                                  const QString &errorId, bool notify)
+{
+    const auto it = m_imports.constFind(stagingDir);
+    if (it == m_imports.constEnd())
+        return;
+    const QString id = it->id;
+    dropImport(stagingDir);
+    if (notify) {
+        Q_EMIT importFinished(id, false, errorId, QString());
+        Q_EMIT modelsChanged();
+    }
+}
+
+void AiModelManager::invalidateDisabledImports()
+{
+    const auto keys = m_imports.keys();
+    for (const QString &stagingDir : keys) {
+        const auto it = m_imports.constFind(stagingDir);
+        if (it == m_imports.constEnd())
+            continue;
+        if (m_importAllowed && !m_importAllowed(it->capability))
+            cancelImport(stagingDir, QStringLiteral("feature_disabled"), true);
+    }
 }
 
 void AiModelManager::probeImportWhenVerified(
@@ -910,6 +967,10 @@ void AiModelManager::probeImportWhenVerified(
         failImport(id, dir, QStringLiteral("runtime_missing"), QString());
         return;
     }
+    if (!m_imports.contains(dir)) {
+        QDir(dir).removeRecursively();
+        return;
+    }
     QPointer<AiModelManager> self(this);
     m_registry->ensureHello(
         engineId,
@@ -919,9 +980,19 @@ void AiModelManager::probeImportWhenVerified(
                 QDir(dir).removeRecursively();
                 return;
             }
+            if (!self->m_imports.contains(dir)) {
+                QDir(dir).removeRecursively();
+                return;
+            }
             if (!answer.verified || !answer.capabilities.contains(capability)) {
                 self->failImport(id, dir, QStringLiteral("runtime_missing"),
                                  QString());
+                return;
+            }
+            if (!answer.modelFormats.isEmpty()
+                && !answer.modelFormats.contains(format)) {
+                self->failImport(id, dir,
+                                 QStringLiteral("model_incompatible"), QString());
                 return;
             }
             const auto current = self->m_registry->engine(engineId);
@@ -947,6 +1018,10 @@ void AiModelManager::probeImport(const QString &engineId, const QString &engineP
                                  const QString &filePath, const QString &originalName,
                                  qint64 size, const QByteArray &hash)
 {
+    if (!m_imports.contains(dir)) {
+        QDir(dir).removeRecursively();
+        return;
+    }
     AiRuntime *runtime = m_runtimes
         ? m_runtimes->runtimeFor(engineId, enginePath)
         : nullptr;
@@ -973,6 +1048,20 @@ void AiModelManager::probeImport(const QString &engineId, const QString &engineP
                 return;
             pending->done = true;
             disconnect(pending->connection);
+            if (!m_imports.contains(dir)) {
+                QDir(dir).removeRecursively();
+                return;
+            }
+            if (m_importAllowed && !m_importAllowed(capability)) {
+                cancelImport(dir, QStringLiteral("feature_disabled"), true);
+                return;
+            }
+            const auto current = m_registry ? m_registry->engine(engineId)
+                                            : std::nullopt;
+            if (!current || !current->verified || current->path != enginePath) {
+                cancelImport(dir, QStringLiteral("runtime_missing"), true);
+                return;
+            }
             if (!ok) {
                 failImport(id, dir, QStringLiteral("model_incompatible"),
                            tr("This model does not work with the installed engine."));
@@ -1004,7 +1093,34 @@ void AiModelManager::probeImport(const QString &engineId, const QString &engineP
                 m_registry && m_registry->engine(engineId)
                     ? m_registry->engine(engineId)->version : QString());
         });
-    pending->requestId = runtime->probe(filePath, capability);
+    auto op = m_imports.find(dir);
+    if (op == m_imports.end()) {
+        QDir(dir).removeRecursively();
+        return;
+    }
+    op->probeConnection = pending->connection;
+    op->runtime = runtime;
+    op->probeStarted = true;
+    op->runtimeConnection = connect(runtime, &QObject::destroyed, this,
+                                    [this, dir] {
+                                        cancelImport(
+                                            dir,
+                                            QStringLiteral("runtime_crashed"),
+                                            true);
+                                    });
+    const quint64 requestId = runtime->probe(filePath, capability);
+    pending->requestId = requestId;
+    op = m_imports.find(dir);
+    if (op != m_imports.end())
+        op->probeRequest = requestId;
+    if (m_probeTimeoutMs > 0) {
+        QTimer::singleShot(m_probeTimeoutMs, this, [this, dir] {
+            const auto it = m_imports.constFind(dir);
+            if (it == m_imports.constEnd() || !it->probeStarted)
+                return;
+            cancelImport(dir, QStringLiteral("timeout"), true);
+        });
+    }
 }
 
 void AiModelManager::finishImportSuccess(
@@ -1017,14 +1133,14 @@ void AiModelManager::finishImportSuccess(
     Q_UNUSED(payloadPath);
     const QString finalDir = modelDirectory(engine, id);
     if (finalDir.isEmpty()) {
-        QDir(stagingDir).removeRecursively();
+        dropImport(stagingDir);
         Q_EMIT importFinished(id, false, QStringLiteral("file_error"),
                               tr("The model could not be saved."));
         Q_EMIT modelsChanged();
         return;
     }
     if (QDir(finalDir).exists()) {
-        QDir(stagingDir).removeRecursively();
+        dropImport(stagingDir);
         Q_EMIT importFinished(id, true, QString(), QString());
         return;
     }
@@ -1058,7 +1174,7 @@ void AiModelManager::finishImportSuccess(
     }
 
     if (!writeMetadataFile(stagingDir + QStringLiteral("/model.json"), record)) {
-        QDir(stagingDir).removeRecursively();
+        dropImport(stagingDir);
         Q_EMIT importFinished(id, false, QStringLiteral("file_error"),
                               tr("The model could not be saved."));
         Q_EMIT modelsChanged();
@@ -1068,16 +1184,17 @@ void AiModelManager::finishImportSuccess(
     QDir().mkpath(QFileInfo(finalDir).absolutePath());
     if (!QDir().rename(stagingDir, finalDir)) {
         if (QDir(finalDir).exists()) {
-            QDir(stagingDir).removeRecursively();
+            dropImport(stagingDir);
             Q_EMIT importFinished(id, true, QString(), QString());
             return;
         }
-        QDir(stagingDir).removeRecursively();
+        dropImport(stagingDir);
         Q_EMIT importFinished(id, false, QStringLiteral("file_error"),
                               tr("The model could not be saved."));
         Q_EMIT modelsChanged();
         return;
     }
+    dropImport(stagingDir);
     m_storeScanned = false;
     ensureStore();
     Q_EMIT importFinished(id, true, QString(), QString());

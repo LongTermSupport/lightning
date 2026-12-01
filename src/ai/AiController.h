@@ -33,6 +33,12 @@ public:
     virtual void prepare(const QString &roomId, const QString &eventId,
                          const QVariantMap &params,
                          std::function<void(std::optional<JobRequest>, ErrorCode)> done) = 0;
+    // Re-reads the source before a successful result is retained.
+    virtual bool sourceCurrent(const JobSource &source) const
+    {
+        Q_UNUSED(source);
+        return true;
+    }
 };
 
 class AiController : public QObject
@@ -83,6 +89,10 @@ public:
     Q_INVOKABLE double modelProgress(const QString &modelId) const;
 
     quint64 submit(JobRequest request);
+    using SourceValidator = std::function<bool(const JobSource &)>;
+    void setSourceValidator(SourceValidator validator);
+    bool validateSource(const JobSource &source, Capability capability) const;
+    void setDirectResultLimitsForTest(int maxEntries, qint64 maxTextBytes);
     std::optional<JobResult> submitResult(quint64 jobId) const;
     Q_INVOKABLE QVariantMap submittedResult(quint64 jobId) const;
     void registerPreparer(Capability capability,
@@ -147,6 +157,9 @@ private:
     void removeDirectResultsFor(Capability capability);
     void removeDirectJobsForSource(const QString &roomId, const QString &eventId);
     void removeDirectResultsForSource(const QString &roomId, const QString &eventId);
+    void insertDirectResult(quint64 jobId, const JobResult &result);
+    void eraseDirectResult(quint64 jobId);
+    void trimDirectResults();
     void refreshRegistry();
     void bump();
     std::optional<ModelInfo> selectedInfo(Capability capability) const;
@@ -156,6 +169,8 @@ private:
     bool resolveModels(const JobRequest &request, EngineInfo *engine,
                        QStringList *paths, QStringList *ids,
                        ErrorCode *error) const;
+    bool modelsCompatible(const QStringList &ids, Capability capability,
+                          const QString &engineId, ErrorCode *error) const;
     void submitRequest(const QString &key, JobRequest request, quint64 attempt,
                        quint64 generation);
     void onJobFinished(const JobResult &result);
@@ -180,6 +195,12 @@ private:
     QHash<quint64, JobResult> m_earlyResults;
     QHash<Capability, std::pair<EngineInfo, QString>> m_resolveOverride;
     QHash<QString, double> m_modelProgress;
+    SourceValidator m_sourceValidator;
+    QHash<quint64, quint64> m_directUsed;
+    qint64 m_directBytes = 0;
+    quint64 m_directClock = 0;
+    int m_maxDirectEntries = 200;
+    qint64 m_maxDirectBytes = 4 * 1024 * 1024;
     quint64 m_generation = 0;
     quint64 m_nextAttempt = 0;
     quint64 m_nextDirectId = 1ULL << 63;
