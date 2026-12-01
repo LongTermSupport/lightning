@@ -3552,14 +3552,17 @@ quint64 MockMatrixClient::indexAllRooms(bool resumeOnly)
     const quint64 op = ++m_opCounter;
     indexAllStarts.append(resumeOnly);
     const bool starts = !resumeOnly || mockIndexAllPending;
+    if (starts && indexAllJobOp == 0)
+        indexAllJobOp = op;
     if (starts)
         mockIndexAllPending = true;
+    const quint64 job = starts ? indexAllJobOp : 0;
     const qint64 total = qMax<qint64>(1, m_timelines.size());
-    QTimer::singleShot(0, this, [this, op, starts, total] {
+    QTimer::singleShot(0, this, [this, job, starts, total] {
         Q_EMIT searchIndexAllProgress(
-            op, mockIndexAllStatus(starts ? QStringLiteral("running")
-                                          : QStringLiteral("idle"),
-                                   starts ? total : 0));
+            job, mockIndexAllStatus(starts ? QStringLiteral("running")
+                                           : QStringLiteral("idle"),
+                                    starts ? total : 0));
     });
     return op;
 }
@@ -3569,15 +3572,18 @@ quint64 MockMatrixClient::indexAllRoomsInBackground()
     const quint64 op = ++m_opCounter;
     ++indexAllBackgroundStarts;
     const bool starts = mockIndexAllPending;
+    if (starts && indexAllJobOp == 0)
+        indexAllJobOp = op;
+    const quint64 job = starts ? indexAllJobOp : 0;
     const qint64 total = qMax<qint64>(1, m_timelines.size());
-    QTimer::singleShot(0, this, [this, op, starts, total] {
+    QTimer::singleShot(0, this, [this, job, starts, total] {
         QVariantMap status = mockIndexAllStatus(
             starts ? QStringLiteral("running") : QStringLiteral("idle"),
             starts ? total : 0);
         if (!starts)
             status.insert(QStringLiteral("finishedMs"),
                           QDateTime::currentMSecsSinceEpoch());
-        Q_EMIT searchIndexAllProgress(op, status);
+        Q_EMIT searchIndexAllProgress(job, status);
     });
     return op;
 }
@@ -3586,10 +3592,13 @@ quint64 MockMatrixClient::pauseIndexAll()
 {
     const quint64 op = ++m_opCounter;
     ++indexAllPauses;
+    const quint64 job = indexAllJobOp;
     const qint64 total = qMax<qint64>(1, m_timelines.size());
-    QTimer::singleShot(0, this, [this, op, total] {
+    QTimer::singleShot(0, this, [this, job, total] {
         Q_EMIT searchIndexAllProgress(
-            op, mockIndexAllStatus(QStringLiteral("paused"), total));
+            job, mockIndexAllStatus(job ? QStringLiteral("paused")
+                                        : QStringLiteral("idle"),
+                                    job ? total : 0));
     });
     return op;
 }
@@ -3598,10 +3607,14 @@ quint64 MockMatrixClient::cancelIndexAll()
 {
     const quint64 op = ++m_opCounter;
     ++indexAllCancels;
+    const quint64 job = indexAllJobOp;
+    indexAllJobOp = 0;
     mockIndexAllPending = false;
-    QTimer::singleShot(0, this, [this, op] {
+    QTimer::singleShot(0, this, [this, job] {
         Q_EMIT searchIndexAllProgress(
-            op, mockIndexAllStatus(QStringLiteral("cancelled"), 0));
+            job, mockIndexAllStatus(job ? QStringLiteral("cancelled")
+                                        : QStringLiteral("idle"),
+                                    0));
     });
     return op;
 }

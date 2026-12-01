@@ -600,6 +600,8 @@ public:
     int indexAllPauses = 0;
     int indexAllCancels = 0;
     unsigned indexAllHold = 0;
+    /// The job a progress or control snapshot belongs to; 0 means no job.
+    quint64 indexAllJobOp = 0;
     /// A run the mock considers interrupted and resumable.
     bool mockIndexAllPending = false;
     static constexpr int kMockMinQueryChars = 3;

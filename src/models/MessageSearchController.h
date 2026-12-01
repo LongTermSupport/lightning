@@ -256,6 +256,8 @@ private:
     bool matchesFilters(const QVariantMap &row, bool local) const;
     void rebuildFilterSets();
     void resetIndexAll();
+    void trackIndexAllStart(quint64 op, bool mayResume);
+    bool acceptsIndexAllEvent(quint64 opId) const;
     void setIndexAllOffered(bool offered);
     void onSyncing();
     bool backgroundIndexWanted() const;
@@ -308,6 +310,9 @@ private:
     int m_indexAllFailedRooms = 0;
     qint64 m_indexAllEtaMs = -1;
     qint64 m_indexAllRetryInMs = 0;
+    quint64 m_indexAllJobOp = 0;
+    quint64 m_indexAllStartOp = 0;
+    quint64 m_indexAllStatusOp = 0;
     unsigned m_indexAllHold = 0;
     bool m_indexAllOffered = false;
     QString m_indexAllOfferUserId;
