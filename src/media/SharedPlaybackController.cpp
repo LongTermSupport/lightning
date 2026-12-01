@@ -663,6 +663,7 @@ void SharedPlaybackController::handlePlaybackEvent(
     Stamp stamp;
     if (!parseStamp(content, &stamp))
         return;
+    stamp.sender = senderId;
     if (!seenEvent(eventId))
         return;
     const qint64 nowMs = now();
