@@ -147,7 +147,7 @@ private Q_SLOTS:
                  QString());
     }
 
-    void closeThreadIsRegisteredAndRefusesCopy()
+    void closeThreadAcceptsCopyOnlyWhereTheMenuCannotBeOpen()
     {
         SettingsManager settings;
         ShortcutRegistry registry(&settings);
@@ -164,15 +164,31 @@ private Q_SLOTS:
         QVERIFY(!registry.validationError(id, QStringLiteral("Esc")).isEmpty());
         QVERIFY(registry.isReserved(QStringLiteral("Esc")));
 
-        QCOMPARE(registry.setBinding(id, QStringLiteral("Ctrl+Alt+W")), QString());
-        QCOMPARE(registry.sequenceFor(id), QStringLiteral("Ctrl+Alt+W"));
+        // The menu owns Ctrl+C only while its popup is open, which blocks a
+        // window shortcut: the thread may take the same key.
+        QCOMPARE(registry.setBinding(id, QStringLiteral("Ctrl+C")), QString());
+        QCOMPARE(registry.sequenceFor(id), QStringLiteral("Ctrl+C"));
+        QCOMPARE(registry.sequenceFor(QStringLiteral("menu.copyText")),
+                 QStringLiteral("Ctrl+C"));
+        QCOMPARE(registry.sequenceFor(QStringLiteral("timeline.copyMessageText")),
+                 QStringLiteral("Ctrl+C"));
         QCOMPARE(registry.conflictCount(), 0);
+        QVERIFY2(roleFor(registry, id, ShortcutRegistry::OverlapNoteRole)
+                     .contains(QStringLiteral("menu is open")),
+                 qPrintable(roleFor(registry, id,
+                                    ShortcutRegistry::OverlapNoteRole)));
 
-        const QString refused = registry.setBinding(id, QStringLiteral("Ctrl+C"));
+        // A message-menu action may not take it from the menu's own Copy.
+        const QString refused = registry.setBinding(QStringLiteral("menu.reply"),
+                                                    QStringLiteral("Ctrl+C"));
         QVERIFY2(refused.contains(QStringLiteral("already used for")), qPrintable(refused));
         QVERIFY2(refused.contains(QStringLiteral("Ctrl+C")), qPrintable(refused));
         QVERIFY2(refused.contains(QStringLiteral("Copy accelerator")), qPrintable(refused));
-        QCOMPARE(registry.sequenceFor(id), QStringLiteral("Ctrl+Alt+W"));
+        QCOMPARE(registry.sequenceFor(QStringLiteral("menu.reply")), QStringLiteral("R"));
+
+        // Another Global action still treats Ctrl+C as the hard-reserved key.
+        QVERIFY(!registry.setBinding(QStringLiteral("nav.savedMessages"),
+                                     QStringLiteral("Ctrl+C")).isEmpty());
         QVERIFY(registry.isReserved(QStringLiteral("Ctrl+C")));
     }
 
