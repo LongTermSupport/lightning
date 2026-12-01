@@ -17,6 +17,7 @@ enum class WriteStatus {
     Ok,
     InvalidRequest,
     TargetExists,
+    TargetChanged,
     SymlinkRefused,
     StagingFailed,
     KeyExportFailed,
@@ -44,6 +45,9 @@ struct WriteRequest {
 #ifdef LIGHTNING_BACKUP_TEST
     // Runs after staging and checks, immediately before publication.
     std::function<void()> beforePublish;
+    // Runs after staged entries are checked, immediately before the final
+    // staging-directory removal.
+    std::function<void()> beforeStagingRemoval;
 #endif
 };
 
@@ -58,8 +62,9 @@ WriteResult writeBundle(const WriteRequest &request);
 
 #ifdef LIGHTNING_BACKUP_TEST
 namespace testing {
-enum class Fault { None, DiskFull, Flush, Rename, Permissions };
+enum class Fault { None, DiskFull, Flush, Rename, Permissions, StagingAcquire };
 void setFault(Fault fault);
+bool verifyPrivatePermissions(const QString &path, bool directory);
 }
 #endif
 

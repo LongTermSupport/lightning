@@ -367,6 +367,9 @@ struct StagingState
     int dirFd = -1;
     int parentFd = -1;
     QString leaf;
+#ifdef LIGHTNING_BACKUP_TEST
+    std::function<void()> beforeRemove;
+#endif
     ~StagingState()
     {
         if (dirFd >= 0)
@@ -562,6 +565,12 @@ bool removeStaging(StagingState &state)
     }
     if (!ok)
         return false;
+#ifdef LIGHTNING_BACKUP_TEST
+    if (state.beforeRemove)
+        state.beforeRemove();
+#endif
+    if (!stagingUnchanged(state))
+        return false;
 #ifdef Q_OS_UNIX
     return state.parentFd >= 0
         && ::unlinkat(state.parentFd, QFile::encodeName(state.leaf).constData(), AT_REMOVEDIR)
@@ -571,7 +580,8 @@ bool removeStaging(StagingState &state)
 #endif
 }
 
-bool validTarget(const QString &targetPath, bool overwrite, bool *existed, WriteResult *result)
+bool validTarget(const QString &targetPath, bool overwrite, bool *existed,
+                 FileIdentity *identity, WriteResult *result)
 {
     if (targetPath.isEmpty())
         return false;
@@ -593,6 +603,11 @@ bool validTarget(const QString &targetPath, bool overwrite, bool *existed, Write
         if (!target.isFile()) {
             result->status = WriteStatus::InvalidRequest;
             result->error = QStringLiteral("target_not_file");
+            return false;
+        }
+        if (!fileIdentityFromPath(targetPath, identity)) {
+            result->status = WriteStatus::WriteFailed;
+            result->error = QStringLiteral("target_identity");
             return false;
         }
     }
@@ -752,10 +767,12 @@ bool exclusivePublish(const QString &from, const QString &to, WriteStatus *statu
 class AtomicDestination
 {
 public:
-    AtomicDestination(QString target, bool overwrite, StagingState &staging)
+    AtomicDestination(QString target, bool overwrite, bool targetExisted,
+                      const FileIdentity &targetIdentity, StagingState &staging)
         : m_target(std::move(target))
-        , m_overwrite(overwrite)
+        , m_targetIdentity(targetIdentity)
         , m_staging(&staging)
+        , m_replace(overwrite && targetExisted)
     {
     }
     ~AtomicDestination() { cancel(); }
@@ -940,18 +957,24 @@ public:
         }
         const QByteArray protectedLeaf = QFile::encodeName(m_publishLeaf);
         const QByteArray targetLeaf = QFile::encodeName(m_targetLeaf);
-        if (!m_overwrite) {
-            if (::linkat(m_staging->dirFd, protectedLeaf.constData(), m_staging->parentFd,
-                         targetLeaf.constData(), 0)
-                != 0) {
-                *status = errno == EEXIST ? WriteStatus::TargetExists
-                                          : WriteStatus::WriteFailed;
+        if (m_replace) {
+            FileIdentity currentTarget;
+            if (!fileIdentityAt(m_staging->parentFd, m_targetLeaf, &currentTarget)
+                || !sameIdentity(currentTarget, m_targetIdentity)) {
+                *status = WriteStatus::TargetChanged;
                 return false;
             }
-        } else if (::renameat(m_staging->dirFd, protectedLeaf.constData(), m_staging->parentFd,
-                              targetLeaf.constData())
+            if (::renameat(m_staging->dirFd, protectedLeaf.constData(), m_staging->parentFd,
+                           targetLeaf.constData())
+                != 0) {
+                *status = WriteStatus::RenameFailed;
+                return false;
+            }
+        } else if (::linkat(m_staging->dirFd, protectedLeaf.constData(), m_staging->parentFd,
+                            targetLeaf.constData(), 0)
                    != 0) {
-            *status = WriteStatus::RenameFailed;
+            *status = errno == EEXIST ? WriteStatus::TargetExists
+                                      : WriteStatus::WriteFailed;
             return false;
         }
         removeTempEntry();
@@ -966,7 +989,13 @@ public:
             *status = WriteStatus::TemporaryChanged;
             return false;
         }
-        if (m_overwrite) {
+        if (m_replace) {
+            FileIdentity currentTarget;
+            if (!fileIdentityFromPath(m_target, &currentTarget)
+                || !sameIdentity(currentTarget, m_targetIdentity)) {
+                *status = WriteStatus::TargetChanged;
+                return false;
+            }
             if (!replaceFile(m_temp, m_target)) {
                 *status = WriteStatus::RenameFailed;
                 return false;
@@ -1039,6 +1068,7 @@ private:
     QString m_targetLeaf;
     QString m_error;
     FileIdentity m_tempIdentity;
+    FileIdentity m_targetIdentity;
     StagingState *m_staging = nullptr;
 #ifdef Q_OS_UNIX
     int m_fd = -1;
@@ -1048,7 +1078,7 @@ private:
     QString m_temp;
     QTemporaryFile m_file;
 #endif
-    bool m_overwrite = false;
+    bool m_replace = false;
     bool m_open = false;
     bool m_published = false;
 };
@@ -1096,7 +1126,9 @@ WriteResult writeBundle(const WriteRequest &request)
         }
     }
     bool targetExisted = false;
-    const bool targetOk = validTarget(request.targetPath, request.overwrite, &targetExisted, &result);
+    FileIdentity targetIdentity;
+    const bool targetOk = validTarget(request.targetPath, request.overwrite, &targetExisted,
+                                      &targetIdentity, &result);
     result.targetExisted = targetExisted;
     if (!targetOk)
         return result;
@@ -1108,6 +1140,62 @@ WriteResult writeBundle(const WriteRequest &request)
 
     const QFileInfo target(request.targetPath);
     const QString parent = target.absolutePath();
+    StagingState staging;
+#ifdef Q_OS_UNIX
+    staging.parentFd = ::open(QFile::encodeName(parent).constData(), O_RDONLY | O_CLOEXEC);
+    if (staging.parentFd < 0) {
+        result.status = WriteStatus::StagingFailed;
+        result.error = QStringLiteral("staging_parent");
+        return result;
+    }
+    for (int attempt = 0; attempt < 32; ++attempt) {
+        staging.leaf = QString::fromLatin1(kStagingPrefix)
+            + QString::number(QRandomGenerator::global()->generate64(), 36);
+        if (::mkdirat(staging.parentFd, QFile::encodeName(staging.leaf).constData(), 0700) == 0)
+            break;
+        if (errno != EEXIST) {
+            staging.leaf.clear();
+            break;
+        }
+    }
+    if (staging.leaf.isEmpty()) {
+        result.status = WriteStatus::StagingFailed;
+        result.error = QStringLiteral("staging_create");
+        return result;
+    }
+    staging.directory = QDir(parent).filePath(staging.leaf);
+#ifdef LIGHTNING_BACKUP_TEST
+    if (g_fault == testing::Fault::StagingAcquire) {
+        result.status = WriteStatus::StagingFailed;
+        result.error = QStringLiteral("staging_acquire");
+        result.cleanupFailed = true;
+        return result;
+    }
+#endif
+    staging.dirFd = ::openat(staging.parentFd, QFile::encodeName(staging.leaf).constData(),
+                             O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (staging.dirFd < 0) {
+        result.status = WriteStatus::StagingFailed;
+        result.error = QStringLiteral("staging_open");
+        result.cleanupFailed = true;
+        return result;
+    }
+    struct stat st{};
+    if (::fstat(staging.dirFd, &st) != 0 || !S_ISDIR(st.st_mode)
+        || st.st_uid != ::geteuid()) {
+        result.status = WriteStatus::StagingFailed;
+        result.error = QStringLiteral("staging_identity");
+        result.cleanupFailed = true;
+        return result;
+    }
+    identityFromStat(st, &staging.identity);
+    if (::fchmod(staging.dirFd, 0700) != 0 || ::fstat(staging.dirFd, &st) != 0
+        || !S_ISDIR(st.st_mode) || (st.st_mode & 0777) != 0700) {
+        result.status = WriteStatus::StagingFailed;
+        result.error = QStringLiteral("staging_permissions");
+        return fail(result, staging);
+    }
+#else
     QTemporaryDir stagingDir(QDir(parent).filePath(QString::fromLatin1(kStagingPrefix)
                                                    + QStringLiteral("XXXXXX")));
     if (!stagingDir.isValid()) {
@@ -1115,51 +1203,35 @@ WriteResult writeBundle(const WriteRequest &request)
         result.error = QStringLiteral("staging");
         return result;
     }
-    StagingState staging;
+    stagingDir.setAutoRemove(false);
     staging.directory = stagingDir.path();
-#ifdef Q_OS_UNIX
-    staging.leaf = QFileInfo(staging.directory).fileName();
-    staging.parentFd = ::open(QFile::encodeName(parent).constData(), O_RDONLY | O_CLOEXEC);
-    staging.dirFd =
-        ::open(QFile::encodeName(staging.directory).constData(), O_RDONLY | O_CLOEXEC);
-    if (staging.parentFd < 0 || staging.dirFd < 0) {
+#ifdef LIGHTNING_BACKUP_TEST
+    if (g_fault == testing::Fault::StagingAcquire) {
         result.status = WriteStatus::StagingFailed;
-        result.error = QStringLiteral("staging_open");
+        result.error = QStringLiteral("staging_acquire");
+        result.cleanupFailed = true;
         return result;
     }
-    struct stat st{};
-    if (::fchmod(staging.dirFd, 0700) != 0 || ::fstat(staging.dirFd, &st) != 0
-        || !S_ISDIR(st.st_mode) || st.st_uid != ::geteuid() || (st.st_mode & 0777) != 0700) {
-        result.status = WriteStatus::StagingFailed;
-        result.error = QStringLiteral("staging_permissions");
-        return result;
-    }
-    identityFromStat(st, &staging.identity);
-#else
+#endif
     if (!directoryIdentity(staging.directory, &staging.identity)) {
         result.status = WriteStatus::StagingFailed;
         result.error = QStringLiteral("staging_identity");
         return result;
     }
-#endif
-    stagingDir.setAutoRemove(false);
-    if (!stagingUnchanged(staging)) {
-        result.status = WriteStatus::StagingReplaced;
-        result.error = QStringLiteral("staging_changed");
-        return fail(result, staging);
-    }
-#ifndef Q_OS_UNIX
     if (!applyPrivatePermissions(staging.directory, true)) {
         result.status = WriteStatus::StagingFailed;
         result.error = QStringLiteral("staging_permissions");
         return fail(result, staging);
     }
+#endif
+#ifdef LIGHTNING_BACKUP_TEST
+    staging.beforeRemove = request.beforeStagingRemoval;
+#endif
     if (!stagingUnchanged(staging)) {
         result.status = WriteStatus::StagingReplaced;
         result.error = QStringLiteral("staging_changed");
         return fail(result, staging);
     }
-#endif
 
     const QString keyPath = QDir(staging.directory).filePath(keysName());
     QString writerError;
@@ -1303,7 +1375,8 @@ WriteResult writeBundle(const WriteRequest &request)
     if (!strictZipCheck(zip))
         return fail({ WriteStatus::ManifestFailed, QStringLiteral("bundle_invalid") }, staging);
 
-    AtomicDestination destination(request.targetPath, request.overwrite, staging);
+    AtomicDestination destination(request.targetPath, request.overwrite, targetExisted,
+                                  targetIdentity, staging);
     if (!destination.open())
         return fail({ WriteStatus::WriteFailed, destination.error() }, staging);
 #ifdef LIGHTNING_BACKUP_TEST
@@ -1361,6 +1434,8 @@ WriteResult writeBundle(const WriteRequest &request)
             result.targetExisted = true;
         } else if (publishStatus == WriteStatus::TemporaryChanged) {
             result.error = QStringLiteral("temporary_changed");
+        } else if (publishStatus == WriteStatus::TargetChanged) {
+            result.error = QStringLiteral("target_changed");
         } else {
             result.error = QStringLiteral("rename");
         }
@@ -1380,6 +1455,11 @@ namespace testing {
 void setFault(Fault fault)
 {
     g_fault = fault;
+}
+
+bool verifyPrivatePermissions(const QString &path, bool directory)
+{
+    return applyPrivatePermissions(path, directory);
 }
 }
 #endif
