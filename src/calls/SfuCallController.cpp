@@ -907,6 +907,7 @@ void SfuCallController::requestCameraAccess()
 void SfuCallController::fallBackToDeviceCamera(const QString &category,
                                                const QString &retiredCid)
 {
+    clearCameraReopenPending();
     m_cameraFellBack = true;
     m_deviceFallbackGeneration = m_generation;
     ++m_deviceFallbackToken;
@@ -962,6 +963,12 @@ void SfuCallController::publishDeviceFallback(quint64 token)
         || !m_cameraFellBack || !m_waitingPortalReleaseCid.isEmpty()
         || !cameraEngineReady())
         return;
+    if (!m_cameraRetiringCid.isEmpty()) {
+        m_cameraFallbackPendingDevice = true;
+        armCameraReopenDeadline();
+        return;
+    }
+    m_cameraFallbackPendingDevice = false;
     if (m_deviceFallbackDeadlineMs == 0)
         m_deviceFallbackDeadlineMs = QDateTime::currentMSecsSinceEpoch()
             + m_deviceFallbackWindowMs;
@@ -982,8 +989,14 @@ void SfuCallController::fallBackToPortalCamera(const QString &category)
     m_cameraViaPortal = true;
     m_cameraPortalReportedCamera = cameraPortalUsable();
     m_cameraAwaitingPortal = true;
+    m_cameraFallbackPendingDevice = false;
     Q_EMIT mediaStateChanged();
-    requestCameraAccess();
+    if (m_cameraRetiringCid.isEmpty()) {
+        requestCameraAccess();
+    } else {
+        m_cameraFallbackPendingPortal = true;
+        armCameraReopenDeadline();
+    }
 }
 
 bool SfuCallController::cameraCaptureRegistered(const QString &cid) const
@@ -3258,7 +3271,10 @@ void SfuCallController::onEnginePublishFailed(const QString &cid,
         const bool viaPortal = m_cameraViaPortal;
         const bool retryingDevice = m_cameraFellBack && !viaPortal;
         m_cameraOn = false;
-        unpublishTrack(m_cameraCid);
+        if (m_engine.isNull())
+            unpublishTrack(m_cameraCid);
+        else
+            retireCameraCapture();
 #ifdef HAVE_LIGHTNING_WEBRTC
         clearLocalVideoSurface(SfuMediaEngine::localCameraStreamId());
 #endif
@@ -4911,6 +4927,7 @@ void SfuCallController::beginCameraSwitch(const QString &requestedId)
         : ++m_cameraSwitchNextSerial;
     if (serial == 0)
         return;
+    clearCameraReopenPending();
     m_cameraSwitchPending = true;
     m_cameraSwitchSerial = serial;
     m_cameraSwitchGeneration = generation;
@@ -4981,7 +4998,7 @@ void SfuCallController::startCameraSwitchCapture()
     if (!m_cameraRetiringCid.isEmpty() || !m_cameraCid.isEmpty()
         || m_cameraAwaitingPortal)
         return;
-    m_cameraOpenAfterRelease = false;
+    clearCameraReopenPending();
     startCameraCapture();
 }
 
@@ -4990,13 +5007,27 @@ void SfuCallController::onCameraCaptureReleased(const QString &cid)
     if (cid.isEmpty() || cid != m_cameraRetiringCid)
         return;
     m_cameraRetiringCid.clear();
-    if (!m_cameraOn || !active())
+    ++m_cameraReopenToken;
+    if (!m_cameraOn || !active()) {
+        clearCameraReopenPending();
         return;
-    if (!m_cameraSwitchPending && !m_cameraOpenAfterRelease)
+    }
+    if (m_cameraSwitchPending || m_cameraOpenAfterRelease) {
+        qCInfo(lcSfuCall) << "the old camera's capture stopped; opening the "
+                             "replacement";
+        startCameraSwitchCapture();
         return;
-    qCInfo(lcSfuCall) << "the old camera's capture stopped; opening the "
-                         "replacement";
-    startCameraSwitchCapture();
+    }
+    if (m_cameraFallbackPendingDevice) {
+        m_cameraFallbackPendingDevice = false;
+        m_waitingPortalReleaseCid.clear();
+        publishDeviceFallback(m_deviceFallbackToken);
+        return;
+    }
+    if (m_cameraFallbackPendingPortal) {
+        m_cameraFallbackPendingPortal = false;
+        requestCameraAccess();
+    }
 }
 
 void SfuCallController::onCameraCaptureReady(const QString &cid)
@@ -5024,7 +5055,7 @@ void SfuCallController::finishCameraSwitch(const QString &category)
     const quint64 serial = m_cameraSwitchSerial;
     const quint64 generation = m_cameraSwitchGeneration;
     m_cameraSwitchPending = false;
-    m_cameraOpenAfterRelease = false;
+    clearCameraReopenPending();
     m_cameraOn = false;
     if (m_cameraAwaitingPortal) {
         m_cameraAwaitingPortal = false;
@@ -5045,7 +5076,7 @@ void SfuCallController::finishCameraSwitch(const QString &category)
 void SfuCallController::cancelCameraRequest()
 {
     m_cameraSwitchPending = false;
-    m_cameraOpenAfterRelease = false;
+    clearCameraReopenPending();
     m_cameraSwitchRequestedId.clear();
     if (m_cameraSwitchReporter.ended)
         m_cameraSwitchReporter.ended(m_callGeneration);
@@ -5059,12 +5090,53 @@ void SfuCallController::endCameraSwitchForCall()
 
 void SfuCallController::abandonPendingCamera()
 {
+    clearCameraReopenPending();
     m_cameraAwaitingPortal = false;
     if (!m_cameraOn)
         return;
     m_cameraOn = false;
     applyVideoState();
     Q_EMIT mediaStateChanged();
+}
+
+void SfuCallController::clearCameraReopenPending()
+{
+    m_cameraOpenAfterRelease = false;
+    m_cameraFallbackPendingDevice = false;
+    m_cameraFallbackPendingPortal = false;
+    ++m_cameraReopenToken;
+}
+
+void SfuCallController::armCameraReopenDeadline()
+{
+    if (m_cameraRetiringCid.isEmpty())
+        return;
+    const quint64 token = ++m_cameraReopenToken;
+    const quint64 generation = m_callGeneration;
+    const QString waitingFor = m_cameraRetiringCid;
+    QTimer::singleShot(m_cameraReopenWindowMs, this,
+                       [this, token, generation, waitingFor] {
+        if (token != m_cameraReopenToken
+            || generation != m_callGeneration
+            || waitingFor != m_cameraRetiringCid)
+            return;
+        if (m_cameraSwitchPending)
+            return;
+        if (!m_cameraOpenAfterRelease && !m_cameraFallbackPendingDevice
+            && !m_cameraFallbackPendingPortal)
+            return;
+        qCWarning(lcSfuCall)
+            << "the retired camera's capture did not release; giving up on "
+               "the request";
+        m_cameraOpenAfterRelease = false;
+        m_cameraFallbackPendingDevice = false;
+        m_cameraFallbackPendingPortal = false;
+        m_cameraOn = false;
+        m_cameraAwaitingPortal = false;
+        announceCameraNotice(QStringLiteral("camera_failed"), QString());
+        applyVideoState();
+        Q_EMIT mediaStateChanged();
+    });
 }
 
 void SfuCallController::setCameraOn(bool on)
@@ -5092,10 +5164,13 @@ void SfuCallController::setCameraOn(bool on)
         m_waitingPortalReleaseCid.clear();
         m_cameraFellBack = false;
         m_cameraFellBackToPortal = false;
-        if (m_cameraRetiringCid.isEmpty())
+        clearCameraReopenPending();
+        if (m_cameraRetiringCid.isEmpty()) {
             startCameraCapture();
-        else
+        } else {
             m_cameraOpenAfterRelease = true;
+            armCameraReopenDeadline();
+        }
     } else {
         ++m_deviceFallbackToken;
         m_waitingPortalReleaseCid.clear();
