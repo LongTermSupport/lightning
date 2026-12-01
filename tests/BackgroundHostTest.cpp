@@ -1293,6 +1293,7 @@ void BackgroundHostTest::aRedactedAbsentUtdEditCannotApplyLater()
     QJsonObject inner = decrypted.value(QStringLiteral("event")).toObject();
     inner.insert(QStringLiteral("replaces_event_id"), QStringLiteral("$original"));
     inner.insert(QStringLiteral("new_body"), QStringLiteral("redacted edit body"));
+    inner.insert(QStringLiteral("mentions_me"), true);
     decrypted.insert(QStringLiteral("event"), inner);
     m_fake->pushEvent(handleOf(*host), decrypted);
     host->drainOnce();
@@ -1603,6 +1604,7 @@ void BackgroundHostTest::aRedactedInFlightEditSurvivesInvalidationChurn()
     QJsonObject inner = decrypted.value(QStringLiteral("event")).toObject();
     inner.insert(QStringLiteral("replaces_event_id"), QStringLiteral("$original"));
     inner.insert(QStringLiteral("new_body"), QStringLiteral("redacted edit body"));
+    inner.insert(QStringLiteral("mentions_me"), true);
     decrypted.insert(QStringLiteral("event"), inner);
     m_fake->pushEvent(handleOf(*host), decrypted);
     host->drainOnce();
