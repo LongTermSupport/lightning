@@ -9467,8 +9467,16 @@ quint64 RustSdkMatrixClient::requestEventSource(const QString &roomId,
     const quint64 opId = nextOpId();
     const QByteArray room = roomId.toUtf8();
     const QByteArray ev = eventId.toUtf8();
-    takeRustString(mx_rust_request_event_source(m_rustHandle, room.constData(),
-                                                ev.constData(), opId));
+    const QString result = takeRustString(mx_rust_request_event_source(
+        m_rustHandle, room.constData(), ev.constData(), opId));
+    if (!result.isEmpty()) {
+        qCWarning(lcRust) << "event source request rejected";
+        QMetaObject::invokeMethod(this, [this, roomId, eventId] {
+            Q_EMIT eventSourceReceived(roomId, eventId, false, QString(),
+                                       QVariantMap());
+        }, Qt::QueuedConnection);
+        return 0;
+    }
     return opId;
 }
 
@@ -9479,10 +9487,14 @@ quint64 RustSdkMatrixClient::eventAtTimestamp(const QString &roomId,
         return 0;
     const quint64 opId = nextOpId();
     const QByteArray room = roomId.toUtf8();
-    takeRustString(mx_rust_event_at_timestamp(
+    const QString result = takeRustString(mx_rust_event_at_timestamp(
         m_rustHandle, room.constData(),
         static_cast<long long>(timestampMs),
         static_cast<unsigned long long>(opId)));
+    if (!result.isEmpty()) {
+        qCWarning(lcRust) << "timestamp event request rejected";
+        return 0;
+    }
     return opId;
 }
 
@@ -9495,9 +9507,13 @@ quint64 RustSdkMatrixClient::localSearch(const QString &query,
     const quint64 opId = nextOpId();
     const QByteArray q = query.toUtf8();
     const QByteArray room = roomId.toUtf8();
-    takeRustString(mx_rust_local_search(
+    const QString result = takeRustString(mx_rust_local_search(
         m_rustHandle, q.constData(), room.constData(), limit, offset,
         static_cast<unsigned long long>(opId)));
+    if (!result.isEmpty()) {
+        qCWarning(lcRust) << "local search rejected";
+        return 0;
+    }
     return opId;
 }
 
@@ -9509,9 +9525,13 @@ quint64 RustSdkMatrixClient::setRoomDisplayName(const QString &roomId,
     const quint64 opId = nextOpId();
     const QByteArray room = roomId.toUtf8();
     const QByteArray value = name.toUtf8();
-    takeRustString(mx_rust_set_room_member_display_name(
+    const QString result = takeRustString(mx_rust_set_room_member_display_name(
         m_rustHandle, room.constData(), value.constData(),
         static_cast<unsigned long long>(opId)));
+    if (!result.isEmpty()) {
+        qCWarning(lcRust) << "room display name rejected";
+        return 0;
+    }
     return opId;
 }
 
@@ -9523,9 +9543,13 @@ quint64 RustSdkMatrixClient::setRoomMemberAvatar(const QString &roomId,
     const quint64 opId = nextOpId();
     const QByteArray room = roomId.toUtf8();
     const QByteArray value = mxc.toUtf8();
-    takeRustString(mx_rust_set_room_member_avatar(
+    const QString result = takeRustString(mx_rust_set_room_member_avatar(
         m_rustHandle, room.constData(), value.constData(),
         static_cast<unsigned long long>(opId)));
+    if (!result.isEmpty()) {
+        qCWarning(lcRust) << "room avatar rejected";
+        return 0;
+    }
     return opId;
 }
 
@@ -9536,11 +9560,15 @@ quint64 RustSdkMatrixClient::requestMediaHistoryPage(const QString &roomId,
         return 0;
     const quint64 opId = nextOpId();
     const QByteArray room = roomId.toUtf8();
-    takeRustString(mx_rust_media_history_page(
+    const QString result = takeRustString(mx_rust_media_history_page(
         m_rustHandle, room.constData(),
         static_cast<unsigned int>(limit < 0 ? 0 : limit),
         restart ? 1 : 0,
         static_cast<unsigned long long>(opId)));
+    if (!result.isEmpty()) {
+        qCWarning(lcRust) << "media history page rejected";
+        return 0;
+    }
     return opId;
 }
 
@@ -9632,10 +9660,14 @@ quint64 RustSdkMatrixClient::roomBridges(const QString &roomId,
         return 0;
     const quint64 opId = nextOpId();
     const QByteArray room = roomId.toUtf8();
-    takeRustString(mx_rust_room_bridges(
+    const QString result = takeRustString(mx_rust_room_bridges(
         m_rustHandle, room.constData(),
         static_cast<unsigned char>(allowNetwork ? 1 : 0),
         static_cast<unsigned long long>(opId)));
+    if (!result.isEmpty()) {
+        qCWarning(lcRust) << "room bridges rejected";
+        return 0;
+    }
     return opId;
 }
 
@@ -9658,8 +9690,12 @@ quint64 RustSdkMatrixClient::searchIndexStats()
     if (!m_rustHandle)
         return 0;
     const quint64 opId = nextOpId();
-    takeRustString(mx_rust_search_index_stats(
+    const QString result = takeRustString(mx_rust_search_index_stats(
         m_rustHandle, static_cast<unsigned long long>(opId)));
+    if (!result.isEmpty()) {
+        qCWarning(lcRust) << "search index stats rejected";
+        return 0;
+    }
     return opId;
 }
 
@@ -9751,8 +9787,12 @@ quint64 RustSdkMatrixClient::pauseIndexAll()
     if (!m_rustHandle)
         return 0;
     const quint64 opId = nextOpId();
-    takeRustString(mx_rust_search_index_all_pause(
+    const QString result = takeRustString(mx_rust_search_index_all_pause(
         m_rustHandle, static_cast<unsigned long long>(opId)));
+    if (!result.isEmpty()) {
+        qCWarning(lcRust) << "index all pause rejected";
+        return 0;
+    }
     return opId;
 }
 
@@ -9761,8 +9801,12 @@ quint64 RustSdkMatrixClient::cancelIndexAll()
     if (!m_rustHandle)
         return 0;
     const quint64 opId = nextOpId();
-    takeRustString(mx_rust_search_index_all_cancel(
+    const QString result = takeRustString(mx_rust_search_index_all_cancel(
         m_rustHandle, static_cast<unsigned long long>(opId)));
+    if (!result.isEmpty()) {
+        qCWarning(lcRust) << "index all cancel rejected";
+        return 0;
+    }
     return opId;
 }
 
@@ -9771,8 +9815,12 @@ quint64 RustSdkMatrixClient::requestIndexAllStatus()
     if (!m_rustHandle)
         return 0;
     const quint64 opId = nextOpId();
-    takeRustString(mx_rust_search_index_all_status(
+    const QString result = takeRustString(mx_rust_search_index_all_status(
         m_rustHandle, static_cast<unsigned long long>(opId)));
+    if (!result.isEmpty()) {
+        qCWarning(lcRust) << "index all status rejected";
+        return 0;
+    }
     return opId;
 }
 
@@ -9834,7 +9882,12 @@ quint64 RustSdkMatrixClient::requestBackupProgress()
         return 0;
     static quint64 sequence = 0;
     const quint64 id = ++sequence;
-    takeRustString(mx_rust_request_backup_progress(m_rustHandle, id));
+    const QString result = takeRustString(
+        mx_rust_request_backup_progress(m_rustHandle, id));
+    if (!result.isEmpty()) {
+        qCWarning(lcRust) << "backup progress request rejected";
+        return 0;
+    }
     return id;
 }
 

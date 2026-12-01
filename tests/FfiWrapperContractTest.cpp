@@ -409,6 +409,7 @@ private Q_SLOTS:
     void everyAsyncRowDeclaresOutcomeContract();
     void everySyncOrControlRowHasAnExclusionReason();
     void ignoredReturnSitesMatchTheDocumentedList();
+    void namedRefusalWrappersNoLongerDiscardStartErrors();
     void theIgnoredReturnDetectorRejectsNewDiscards();
     void movingAnIgnoredReturnExceptionIsRejected();
     void theCoverageCheckerRejectsMissingAndOrphanRows();
