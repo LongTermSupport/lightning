@@ -154,11 +154,16 @@ QQuickItem *named(Scene &scene, const QString &name)
     return scene.window ? scene.window->findChild<QQuickItem *>(name) : nullptr;
 }
 
+QVariant callValue(QObject *object, const char *method)
+{
+    QVariant result;
+    QMetaObject::invokeMethod(object, method, Q_RETURN_ARG(QVariant, result));
+    return result;
+}
+
 bool callBool(QObject *object, const char *method)
 {
-    bool result = false;
-    QMetaObject::invokeMethod(object, method, Q_RETURN_ARG(bool, result));
-    return result;
+    return callValue(object, method).toBool();
 }
 } // namespace
 
