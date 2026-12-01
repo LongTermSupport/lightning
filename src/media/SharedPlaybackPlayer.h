@@ -71,8 +71,8 @@ public:
     // Point the session's player at a view's VideoOutput (or a QVideoSink).
     // Views stack: the last attached renders, and detaching it returns the
     // picture to the view below or to the player's own sink.
-    Q_INVOKABLE bool attachVideoSink(QObject *output);
-    Q_INVOKABLE void detachVideoSink(QObject *output);
+    Q_INVOKABLE bool attachSink(QObject *output);
+    Q_INVOKABLE void detachSink(QObject *output);
     int attachedSinkCountForTest() const { return m_videoSinks.size(); }
 
     // A redaction, edit or other invalidation of the joined source stops

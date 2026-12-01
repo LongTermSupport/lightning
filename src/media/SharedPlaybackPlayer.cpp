@@ -189,7 +189,7 @@ void SharedPlaybackPlayer::pause()
         m_player->pause();
 }
 
-bool SharedPlaybackPlayer::attachVideoSink(QObject *output)
+bool SharedPlaybackPlayer::attachSink(QObject *output)
 {
     if (!output)
         return false;
@@ -206,7 +206,7 @@ bool SharedPlaybackPlayer::attachVideoSink(QObject *output)
     return true;
 }
 
-void SharedPlaybackPlayer::detachVideoSink(QObject *output)
+void SharedPlaybackPlayer::detachSink(QObject *output)
 {
     if (!output)
         return;

@@ -420,22 +420,22 @@ private Q_SLOTS:
 
         QVideoSink rowSink;
         QVideoSink overlaySink;
-        QVERIFY(h.player.attachVideoSink(&rowSink));
+        QVERIFY(h.player.attachSink(&rowSink));
         QCOMPARE(h.player.attachedSinkCountForTest(), 1);
         QVERIFY(mediaPlayer->videoOutput() == &rowSink);
 
-        QVERIFY(h.player.attachVideoSink(&overlaySink));
+        QVERIFY(h.player.attachSink(&overlaySink));
         QCOMPARE(h.player.attachedSinkCountForTest(), 2);
         QVERIFY(mediaPlayer->videoOutput() == &overlaySink);
         QVERIFY(h.player.player() == mediaPlayer);
         QVERIFY(h.player.audioOutput() == audio);
         QVERIFY(mediaPlayer->audioOutput() == audio);
 
-        h.player.detachVideoSink(&overlaySink);
+        h.player.detachSink(&overlaySink);
         QCOMPARE(h.player.attachedSinkCountForTest(), 1);
         QVERIFY(mediaPlayer->videoOutput() == &rowSink);
 
-        h.player.detachVideoSink(&rowSink);
+        h.player.detachSink(&rowSink);
         QCOMPARE(h.player.attachedSinkCountForTest(), 0);
         QVERIFY(mediaPlayer->videoOutput() == static_cast<QObject *>(h.player.videoSink()));
         QVERIFY(h.player.player() == mediaPlayer);
@@ -453,7 +453,7 @@ private Q_SLOTS:
         QCOMPARE(h.player.pinCountForTest(), 1);
 
         auto *rowSink = new QVideoSink;
-        QVERIFY(h.player.attachVideoSink(rowSink));
+        QVERIFY(h.player.attachSink(rowSink));
         QCOMPARE(h.player.attachedSinkCountForTest(), 1);
         delete rowSink;
 

@@ -63,7 +63,7 @@ Popup {
         cardOutput = null
         cardAudio = shared.audioOutput
         open()
-        shared.attachVideoSink(expandedOutput)
+        shared.attachSink(expandedOutput)
     }
 
     parent: Overlay.overlay
@@ -110,7 +110,7 @@ Popup {
             player.videoOutput = cardOutput
         player = null
         if (sharedPlayer) {
-            sharedPlayer.detachVideoSink(expandedOutput)
+            sharedPlayer.detachSink(expandedOutput)
             sharedPlayer = null
         }
         cardOutput = null

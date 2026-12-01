@@ -18,7 +18,7 @@ Item {
 
     function detachBound() {
         if (boundPlayer)
-            boundPlayer.detachVideoSink(output)
+            boundPlayer.detachSink(output)
         boundPlayer = null
     }
     function bindPlayer() {
@@ -27,7 +27,7 @@ Item {
         detachBound()
         boundPlayer = player
         if (attached && boundPlayer)
-            boundPlayer.attachVideoSink(output)
+            boundPlayer.attachSink(output)
     }
 
     onPlayerChanged: if (ready) bindPlayer()
@@ -56,17 +56,5 @@ Item {
         objectName: "sharedPlaybackSoftwareNotice"
         anchors.fill: output
         shown: root.attached && !!root.player
-    }
-
-    Text {
-        objectName: "sharedPlaybackVideoFailure"
-        anchors.centerIn: parent
-        visible: !!root.player && root.player.fetchState === "failed"
-        text: qsTr("This video cannot be played")
-        color: AppTheme.scrimInkMuted
-        font.pixelSize: AppTheme.textMeta
-        wrapMode: Text.WordWrap
-        horizontalAlignment: Text.AlignHCenter
-        width: Math.max(80, root.width - AppTheme.spacing8 * 2)
     }
 }
