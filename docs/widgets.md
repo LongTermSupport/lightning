@@ -197,7 +197,8 @@ Worth stating plainly rather than discovering:
 | Direct meeting URL | Opens the stored HTTPS address after the normal consent step. | PASS |
 | `m.jitsi` written by Lightning (`data.domain` + `data.conferenceId`) | Opens the stored direct address; the data fields are informational. | PASS |
 | Element wrapper with valid `data.domain` and non-empty `data.conferenceId` | Adapts to a direct meeting address, shows the final origin and says the meeting opens directly. | PASS |
-| Wrapper without usable metadata, or requiring widget API/OpenID/JWT | Refuses to open and explains why; no browser launch. | PASS for the metadata-less wrapper; NOT TESTED for widget API/OpenID/JWT |
+| Wrapper without usable metadata | Refuses to open and explains why; no browser launch. | PASS |
+| Wrapper requiring widget API/OpenID/JWT | Refuses to open and explains why; no browser launch. | NOT TESTED |
 
 Verified 2026-12-01 with throwaway accounts on a private Continuwuity
 homeserver, Lightning 0.10.7+git20261201.e9f62ed (AppImage, Qt 6.11.2),
@@ -208,9 +209,10 @@ origin `https://meet.ffmuc.net` and opened it; Element wrote a TLS
 adapted to `https://meet.ffmuc.net/<conference-id>` and opened, and a
 metadata-less wrapper was listed with the "only works inside Element" refusal
 and no Open action. An Element served over plain HTTP stores an HTTP wrapper,
-which Lightning refuses as not HTTPS. In-browser audio ran only into a private
-null sink and joined the meeting; video is NOT TESTED (the browser had no
-camera device).
+which Lightning refuses as not HTTPS. Browser launch and meeting join passed.
+Firefox opened an audio capture stream in the private PulseAudio session.
+In-browser microphone delivery and received audio are NOT TESTED. In-browser
+video is NOT TESTED because the browser had no camera device.
 
 ## Not implemented, deliberately
 
