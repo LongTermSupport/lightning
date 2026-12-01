@@ -636,6 +636,8 @@ void RoomListModel::accountBoundaryChanged()
 
 void RoomListModel::clearViewFilters()
 {
+    if (m_spaces && !m_spaces->activeSpaceId().isEmpty())
+        m_spaces->setActiveSpaceId(QString());
     if (m_filterMode != 0)
         setFilterMode(0);
     if (m_searchQuery.isEmpty() && m_pendingSearchQuery.isEmpty())

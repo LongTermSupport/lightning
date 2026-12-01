@@ -117,7 +117,9 @@ Item {
                     visible: viewScopeHost.narrowed
                              && app.roomList
                              && (app.roomList.searchQuery.length > 0
-                                 || app.roomList.filterMode !== 0)
+                                 || app.roomList.filterMode !== 0
+                                 || (app.spaces
+                                     && app.spaces.activeSpaceId.length > 0))
                     kind: "ghost"
                     size: "sm"
                     text: qsTr("Reset this view")

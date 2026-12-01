@@ -1676,6 +1676,45 @@ RoomsPanel { width: 380; height: 700 }
                  qPrintable(after));
         QVERIFY2(!after.contains(QStringLiteral("Search")), qPrintable(after));
     }
+    void resetClearsAnActiveSpaceAndKeepsTheStoredCategory()
+    {
+        Fixture f;
+        QVERIFY(load(f, R"QML(
+import QtQuick
+import MatrixClient
+RoomsPanel { width: 380; height: 700 }
+)QML", 380, 700));
+        RoomListModel *rooms = f.controller->roomList();
+        auto *settings = f.controller->settings();
+        auto *spaces = f.controller->spaces();
+        const int saved = settings->roomFilterMode();
+        const auto restore = qScopeGuard([&] {
+            spaces->setActiveSpaceId(QString());
+            settings->setRoomFilterMode(saved);
+        });
+
+        // A stored category preference that is not the view actually shown.
+        settings->setRoomFilterMode(4);
+        QTRY_COMPARE(rooms->filterMode(), 4);
+        rooms->setFilterMode(0);
+        spaces->setActiveSpaceId(QStringLiteral("!space-team:mock.local"));
+        QTRY_COMPARE(rooms->rowCount(), 2);
+        const QString scope = rooms->property("scopeSummary").toString();
+        QVERIFY2(scope.contains(QStringLiteral("Space")), qPrintable(scope));
+        auto *chips = byName(f.item.get(), QStringLiteral("roomFilterChips"));
+        QVERIFY(chips);
+        QTRY_COMPARE(chips->property("current").toInt(), 0);
+
+        auto *reset = byName(f.item.get(), QStringLiteral("roomListResetView"));
+        QVERIFY(reset);
+        QTRY_VERIFY2(reset->isVisible(),
+                     "a Space-only view offered no Reset this view");
+        QVERIFY(QMetaObject::invokeMethod(reset, "clicked"));
+        QTRY_VERIFY(spaces->activeSpaceId().isEmpty());
+        QTRY_COMPARE(rooms->rowCount(), 3);
+        QTRY_VERIFY(!reset->isVisible());
+        QCOMPARE(settings->roomFilterMode(), 4);
+    }
 };
 
 QTEST_MAIN(RoomListClassicQmlTest)
