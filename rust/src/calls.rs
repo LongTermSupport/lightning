@@ -268,7 +268,7 @@ where
         > + Send
         + 'static,
 {
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
     bridge.spawn_correlated_action(
@@ -287,7 +287,7 @@ where
                 }
                 Err(_) => (false, "network", String::new()),
             };
-            enqueue(&events, json!({
+            crate::enqueue_terminal_routed(&terminal, None, None, json!({
                 "type": "call_send_result",
                 "op_id": op_id,
                 "lifecycle": lifecycle,
@@ -1540,26 +1540,37 @@ mod tests {
 mod operation_outcome_tests {
     use super::*;
 
-    fn typed_results(bridge: &RustClient) -> Vec<serde_json::Value> {
-        bridge
-            .events
-            .lock()
-            .expect("events")
-            .iter()
-            .filter_map(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
-            .filter(|event| event["type"] == "call_send_result")
+    fn events_of_type(bridge: &RustClient, kind: &str) -> Vec<serde_json::Value> {
+        [&bridge.events, &bridge.command_events]
+            .into_iter()
+            .flat_map(|queue| {
+                queue
+                    .lock()
+                    .expect("events")
+                    .iter()
+                    .map(|raw| serde_json::from_str::<serde_json::Value>(raw).expect("JSON"))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|event| event["type"] == kind)
             .collect()
     }
 
+    fn typed_results(bridge: &RustClient) -> Vec<serde_json::Value> {
+        events_of_type(bridge, "call_send_result")
+    }
+
     fn generic_terminals(bridge: &RustClient) -> Vec<serde_json::Value> {
-        bridge
-            .command_events
+        events_of_type(bridge, "op_outcome")
+    }
+
+    fn finish_call_send(bridge: &RustClient) {
+        let task = bridge
+            .room_action_tasks
             .lock()
-            .expect("command events")
-            .iter()
-            .filter_map(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
-            .filter(|event| event["type"] == "op_outcome")
-            .collect()
+            .expect("pool")
+            .pop()
+            .expect("admitted call send");
+        bridge.runtime.block_on(task).expect("call send task");
     }
 
     fn send_error() -> matrix_sdk::Error {
@@ -1574,10 +1585,10 @@ mod operation_outcome_tests {
         }
         let polled = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&polled);
-        let _ = spawn_call_send(&bridge, 9_001, "call-1".to_owned(), async move {
+        assert!(!spawn_call_send(&bridge, 9_001, "call-1".to_owned(), async move {
             flag.store(true, Ordering::SeqCst);
             Err(send_error())
-        });
+        }));
         bridge.shutdown_managed_tasks();
         assert!(
             !polled.load(Ordering::SeqCst),
@@ -1594,13 +1605,7 @@ mod operation_outcome_tests {
         let _ = spawn_call_send(&bridge, 9_002, "call-1".to_owned(), async move {
             Ok(event_id)
         });
-        let task = bridge
-            .room_action_tasks
-            .lock()
-            .expect("pool")
-            .pop()
-            .expect("admitted call send");
-        bridge.runtime.block_on(task).expect("call send task");
+        finish_call_send(&bridge);
         let results = typed_results(&bridge);
         assert_eq!(results.len(), 1);
         assert_eq!(results[0]["op_id"].as_u64(), Some(9_002));
@@ -1619,13 +1624,7 @@ mod operation_outcome_tests {
         let _ = spawn_call_send(&bridge, 9_003, "call-1".to_owned(), async move {
             Err::<matrix_sdk::ruma::OwnedEventId, _>(send_error())
         });
-        let task = bridge
-            .room_action_tasks
-            .lock()
-            .expect("pool")
-            .pop()
-            .expect("admitted call send");
-        bridge.runtime.block_on(task).expect("call send task");
+        finish_call_send(&bridge);
         let results = typed_results(&bridge);
         assert_eq!(results.len(), 1);
         assert_eq!(results[0]["ok"], false);
@@ -1635,13 +1634,43 @@ mod operation_outcome_tests {
     }
 
     #[test]
+    fn an_accepted_call_send_terminal_survives_queue_pressure() {
+        let bridge = crate::tests::test_bridge();
+        let mutations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = Arc::clone(&mutations);
+        assert!(spawn_call_send(&bridge, 9_005, "call-1".to_owned(), async move {
+            count.fetch_add(1, Ordering::SeqCst);
+            Ok(EventId::parse("$call").expect("event id").to_owned())
+        }));
+        finish_call_send(&bridge);
+        for _ in 0..crate::EVENT_QUEUE_CAP + 2 {
+            enqueue(&bridge.events, json!({ "type": "status" }));
+        }
+        for _ in 0..crate::COMMAND_QUEUE_CAP + 2 {
+            crate::enqueue_terminal_routed(
+                &bridge.command_events, None, None, json!({ "type": "legacy" }),
+            );
+        }
+        let results = typed_results(&bridge);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["op_id"], 9_005);
+        assert_eq!(results[0]["ok"], true);
+        assert_eq!(mutations.load(Ordering::SeqCst), 1);
+        assert!(generic_terminals(&bridge).is_empty());
+        assert!(bridge.command_events.lock().expect("command events").iter().any(|raw| {
+            let event: serde_json::Value = serde_json::from_str(raw).expect("JSON");
+            event["type"] == "call_send_result" && event["op_id"] == 9_005
+        }));
+    }
+
+    #[test]
     fn a_panicking_call_send_settles_one_calls_terminal() {
         let bridge = crate::tests::test_bridge();
         let sentinel = "LIGHTNING_CALL_SEND_PANIC";
-        let _ = spawn_call_send(&bridge, 9_004, "call-1".to_owned(), async move {
+        assert!(spawn_call_send(&bridge, 9_004, "call-1".to_owned(), async move {
             panic!("{sentinel}");
-        });
-        bridge.shutdown_managed_tasks();
+        }));
+        finish_call_send(&bridge);
         let terminals = generic_terminals(&bridge);
         assert_eq!(terminals.len(), 1);
         assert_eq!(terminals[0]["family"], "calls");
