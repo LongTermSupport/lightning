@@ -185,16 +185,37 @@ void finishInterruptedSignOuts(SettingsManager *settings)
                               << "slug=" << identity.slug;
             continue;
         }
+        const QString backend =
+            settings->pendingSignOutBackend(identity.userId);
         bool matchedRecord = false;
-        const bool sessionOk =
-            settings->clearSessionForAccount(identity.userId, &matchedRecord);
+        const bool sessionOk = settings->clearSessionForAccount(
+            identity.userId, &matchedRecord, backend);
         const auto files = matrix::app_data::removeAccountRustState(identity);
         const auto backgrounds = matrix::app_data::removePersonalBackgrounds(
             identity, !settings->isRecordedRootOfAnotherAccount(
                           identity.userId, matrix::app_data::accountRoot(identity.userId)));
-        const auto accountDir =
-            matrix::app_data::removeAccountRootIfEmpty(identity.accountRoot);
-        if (files.ok() && sessionOk)
+        // The journal outlives the record, so replay must finish the whole
+        // removal, not just the store the Rust SDK owned.
+        QStringList roots{identity.accountRoot};
+        const QString canonical = matrix::app_data::accountRoot(identity.userId);
+        if (!canonical.isEmpty() && !roots.contains(canonical)
+            && !settings->isRecordedRootOfAnotherAccount(identity.userId,
+                                                         canonical))
+            roots.append(canonical);
+        int rootsDeleted = 0;
+        int rootsFailed = 0;
+        for (const QString &root : std::as_const(roots)) {
+            if (root.isEmpty())
+                continue;
+            const QFileInfo info(root);
+            if (!info.exists())
+                continue;
+            if (QDir(root).removeRecursively())
+                ++rootsDeleted;
+            else
+                ++rootsFailed;
+        }
+        if (files.ok() && sessionOk && rootsFailed == 0)
             settings->clearPendingSignOut(identity.userId);
         else if (!sessionOk)
             qCWarning(lcRust) << "interrupted sign-out: the account's secrets "
@@ -208,8 +229,8 @@ void finishInterruptedSignOuts(SettingsManager *settings)
                        << "missing=" << files.missing
                        << "failed=" << files.failed
                        << "backgrounds_deleted=" << backgrounds.deleted
-                       << "account_dir="
-                       << matrix::app_data::emptyDirRemovalName(accountDir);
+                       << "roots_deleted=" << rootsDeleted
+                       << "roots_failed=" << rootsFailed;
     }
 }
 

@@ -1884,6 +1884,7 @@ true, ringSeconds, acceptOffered,
         m_pendingRemovalIdentity = {};
         m_pendingRemovalResolved = false;
         m_pendingRemovalAwaitBackendCleanup = false;
+        m_pendingRemovalKeyringBackend.clear();
         if (m_resetResultPending) {
             m_resetResultPending = false;
             Q_EMIT localRustStoreResetResult(
@@ -3401,33 +3402,8 @@ true, ringSeconds, acceptOffered,
             if (ok)
                 clearLocalSessionFailure();
             if (!m_pendingRemovalUserId.isEmpty()
-                && m_pendingRemovalAwaitBackendCleanup) {
-                const QString target = m_pendingRemovalUserId;
-                const matrix::app_data::AccountIdentity identity =
-                    m_pendingRemovalIdentity;
-                const bool resolved = m_pendingRemovalResolved;
-                m_pendingRemovalUserId.clear();
-                m_pendingRemovalIdentity = {};
-                m_pendingRemovalResolved = false;
-                m_pendingRemovalAwaitBackendCleanup = false;
-                bool cleanupOk = ok;
-                // The backend owns the Rust store and the credentials; finish
-                // the guarded account-root remainder here, without touching
-                // the secrets a second time.
-                if (cleanupOk && resolved) {
-                    bool refused = false;
-                    cleanupOk = removeAccountLocalStateFiles(identity, &refused)
-                        && !refused;
-                }
-                if (m_appLock) {
-                    m_appLock->accountRemovalFinished(target, cleanupOk,
-                                                     !cleanupOk);
-                }
-                if (cleanupOk) {
-                    m_settings->clearPendingSignOut(target);
-                    m_settings->clearAppLockCleanupIdentity(target);
-                }
-            }
+                && m_pendingRemovalAwaitBackendCleanup)
+                finishPendingBackendRemoval(ok);
             if (m_resetResultPending) {
                 m_resetResultPending = false;
                 Q_EMIT localRustStoreResetResult(ok, message);
@@ -7287,6 +7263,7 @@ void AppController::onLoggedOut()
         m_pendingRemovalIdentity = {};
         m_pendingRemovalResolved = false;
         m_pendingRemovalAwaitBackendCleanup = false;
+        m_pendingRemovalKeyringBackend.clear();
         return;
     }
     if (m_revokedDetach) {
@@ -7311,14 +7288,17 @@ void AppController::onLoggedOut()
         const bool resolved = m_pendingRemovalResolved;
         const matrix::app_data::AccountIdentity identity =
             m_pendingRemovalIdentity;
+        const QString keyringBackend = m_pendingRemovalKeyringBackend;
         m_pendingRemovalUserId.clear();
         m_pendingRemovalIdentity = {};
         m_pendingRemovalResolved = false;
+        m_pendingRemovalKeyringBackend.clear();
         if (m_lastSessionUserId.isEmpty() || m_lastSessionUserId == target) {
             bool refused = false;
             bool cleanupOk = false;
             if (resolved) {
-                cleanupOk = removeAccountLocalState(identity, &refused)
+                cleanupOk = removeAccountLocalState(identity, &refused,
+                                                    keyringBackend)
                     && !refused;
             } else {
                 qCWarning(lcApp) << "account removal completed without a "
@@ -8123,7 +8103,8 @@ bool AppController::resolveRemovalIdentity(
 }
 
 bool AppController::removeAccountLocalState(
-    const matrix::app_data::AccountIdentity &identity, bool *refused)
+    const matrix::app_data::AccountIdentity &identity, bool *refused,
+    const QString &keyringBackend)
 {
     // Retiring a Rust client is asynchronous, so its SQLite store may still be
     // open. Wait for the close before deleting, or key material can survive a
@@ -8132,11 +8113,12 @@ bool AppController::removeAccountLocalState(
     RustSdkMatrixClient::waitForRustRetirement(
         RustSdkMatrixClient::kStoreCloseBudgetMs);
 #endif
-    return removeAccountLocalStateFiles(identity, refused);
+    return removeAccountLocalStateFiles(identity, refused, keyringBackend);
 }
 
 bool AppController::removeAccountLocalStateFiles(
-    const matrix::app_data::AccountIdentity &identity, bool *refused)
+    const matrix::app_data::AccountIdentity &identity, bool *refused,
+    const QString &keyringBackend)
 {
     if (refused)
         *refused = false;
@@ -8156,6 +8138,10 @@ bool AppController::removeAccountLocalStateFiles(
             return false;
         }
     }
+    // The claim is granted: write the replay journal before the first delete,
+    // so a failure from here on still names the store and keyring to finish.
+    if (m_settings)
+        m_settings->recordPendingSignOut(identity, keyringBackend);
     const auto removed = matrix::app_data::removeAccountRustState(identity);
     if (m_accountAvatars)
         m_accountAvatars->forget(identity.userId);
@@ -8276,13 +8262,13 @@ bool AppController::retryPendingRemovalCleanup(const QString &userId)
     if (!resolved)
         return false;
 
+    QString backend = m_settings->appLockCleanupBackend(userId);
+    if (backend.isEmpty())
+        backend = m_settings->pendingSignOutBackend(userId);
     bool refused = false;
-    const bool filesOk = removeAccountLocalState(identity, &refused)
+    const bool filesOk = removeAccountLocalState(identity, &refused, backend)
         && !refused;
-    const QString backend = m_settings->appLockCleanupBackend(userId);
-    if (!backend.isEmpty())
-        m_settings->setKeyringBackendForNextClear(userId, backend);
-    const bool credentialsOk = m_accounts->removeAccount(userId);
+    const bool credentialsOk = m_accounts->removeAccount(userId, backend);
     if (filesOk && credentialsOk) {
         m_settings->clearPendingSignOut(userId);
         if (m_removalRetryIdentity.userId == userId) {
@@ -8304,6 +8290,34 @@ bool AppController::retryPendingRemovalCleanup(const QString &userId)
                            identity.homeserver);
     Q_EMIT localSessionFailureChanged();
     return false;
+}
+
+void AppController::finishPendingBackendRemoval(bool ok)
+{
+    const QString target = m_pendingRemovalUserId;
+    const matrix::app_data::AccountIdentity identity = m_pendingRemovalIdentity;
+    const bool resolved = m_pendingRemovalResolved;
+    const QString keyringBackend = m_pendingRemovalKeyringBackend;
+    m_pendingRemovalUserId.clear();
+    m_pendingRemovalIdentity = {};
+    m_pendingRemovalResolved = false;
+    m_pendingRemovalAwaitBackendCleanup = false;
+    m_pendingRemovalKeyringBackend.clear();
+    bool cleanupOk = ok;
+    // The backend owns the Rust store and the credentials; finish the guarded
+    // account-root remainder here, without touching the secrets a second time.
+    if (cleanupOk && resolved) {
+        bool refused = false;
+        cleanupOk = removeAccountLocalStateFiles(identity, &refused,
+                                                keyringBackend)
+            && !refused;
+    }
+    if (m_appLock)
+        m_appLock->accountRemovalFinished(target, cleanupOk, !cleanupOk);
+    if (cleanupOk) {
+        m_settings->clearPendingSignOut(target);
+        m_settings->clearAppLockCleanupIdentity(target);
+    }
 }
 
 void AppController::removeAccount(const QString &userId)
@@ -8368,6 +8382,8 @@ void AppController::removeAccount(const QString &userId)
         m_pendingRemovalResolved = resolveRemovalIdentity(target, &identity);
         m_pendingRemovalIdentity = identity;
         m_pendingRemovalUserId = target;
+        m_pendingRemovalKeyringBackend =
+            m_settings->keyringBackendFor(target);
 #ifdef ENABLE_RUST_SDK_BACKEND
         m_pendingRemovalAwaitBackendCleanup =
             qobject_cast<RustSdkMatrixClient *>(m_client.get()) != nullptr;
@@ -8403,8 +8419,6 @@ void AppController::removeAccount(const QString &userId)
         bool refused = false;
         filesRemoved = removeAccountLocalState(identity, &refused);
         cleanupOk = filesRemoved && !refused;
-        if (filesRemoved && !refused)
-            m_settings->recordPendingSignOut(identity);
         if (refused) {
             // A refused store is not an authorised interrupted sign-out:
             // drop the replay journal, keep the record and the lock identity.
@@ -8481,9 +8495,11 @@ void AppController::retryAccountRemoval()
                       << "slug=" << matrix::app_data::safeUserSlug(identity.userId);
         return;
     }
-    const bool complete = removeAccountLocalState(identity);
+    const QString backend = m_settings->pendingSignOutBackend(identity.userId);
+    const bool complete = removeAccountLocalState(identity, nullptr, backend);
     m_removalLeftovers = accountRemovalLeftoversFor(identity);
     if (complete && m_removalLeftovers.isEmpty()) {
+        m_settings->clearPendingSignOut(identity.userId);
         m_removalRetryIdentity = {};
         clearLocalSessionFailure();
         m_auth->clearLastError();
@@ -9198,7 +9214,8 @@ void AppController::finishLiveBackgroundRemoval(
     bool cleanupOk = false;
     if (resolved) {
         bool refused = false;
-        cleanupOk = removeAccountLocalStateFiles(identity, &refused)
+        cleanupOk = removeAccountLocalStateFiles(
+            identity, &refused, m_settings->pendingSignOutBackend(userId))
             && !refused;
         if (refused) {
             m_settings->clearPendingSignOut(userId);

@@ -1060,15 +1060,22 @@ public:
 
     bool clearSessionForAccount(const QString &userId);
     bool clearSessionForAccount(const QString &userId, bool *matchedRecord);
+    // `keyringBackend` is the backend recorded with the removal itself; it
+    // still addresses the secret after the account record is gone.
+    bool clearSessionForAccount(const QString &userId, bool *matchedRecord,
+                                const QString &keyringBackend);
 
     // A sign-out that began and has not yet deleted its store (B044). Written
     // (and flushed) before the server logout, cleared once the store is gone,
     // so a quit, crash or kill in between leaves a record the next start
     // finishes. It names the store the session opened, never a secret. A new
     // sign-in of the account (saveSession) supersedes it.
-    void recordPendingSignOut(const matrix::app_data::AccountIdentity &identity);
+    void recordPendingSignOut(
+        const matrix::app_data::AccountIdentity &identity,
+        const QString &keyringBackend = QString());
     void clearPendingSignOut(const QString &userId);
     QList<matrix::app_data::AccountIdentity> pendingSignOuts();
+    QString pendingSignOutBackend(const QString &userId) const;
     // The identity a confirmed lock reset must still clean up. Kept apart
     // from pendingSignOut because the Rust client may finish that record
     // before the lock has reconciled the outcome.
@@ -1077,11 +1084,6 @@ public:
     void clearAppLockCleanupIdentity(const QString &userId);
     QString appLockCleanupBackend(const QString &userId) const;
     QList<matrix::app_data::AccountIdentity> appLockCleanupIdentities();
-    // A retry after the account record is gone must still address the
-    // keyring backend that actually holds the secret.
-    void setKeyringBackendForNextClear(const QString &userId,
-                                       const QString &backend);
-
     // A fresh sign-in whose store the SDK is about to create, before the
     // server has accepted the password (R6). Written and flushed before the
     // store exists, under the identity as TYPED (a bare username's stand-in,
@@ -1259,7 +1261,6 @@ private:
     mutable QSet<QString> m_tokenPresent;
     QString keyringBackendForStore(const QString &userId) const;
     std::pair<QString, QString> m_keyringBackendBeingCleared;
-    std::pair<QString, QString> m_keyringBackendOverride;
     enum class LegacyAdoption { Adopted, CopyFailed, NotAdoptable, Unreadable };
     mutable QMutex m_legacyCopyRefusedMutex;
     mutable QSet<QString> m_legacyCopyRefused;

@@ -6,6 +6,7 @@
 #include "matrix/MockMatrixClient.h"
 #include "matrix/RustSdkMatrixClient.h"
 #include "storage/AppDataPaths.h"
+#include "storage/InMemorySecretStore.h"
 #include "storage/SecretStore.h"
 
 #include <QDir>
@@ -529,6 +530,192 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!restarted.appLock()->locked(), 5000);
         QVERIFY(!restarted.appLock()->enabled());
         QVERIFY(secrets.tokenIn(QStringLiteral("backend-a"), uid).isEmpty());
+    }
+
+    void startupRecoveryUsesThePendingSignoutsRecordedKeyringBackend()
+    {
+        TwoBackendSecretStore secrets;
+        const QString server = QStringLiteral("https://example.org");
+        const QString uid = QStringLiteral("@routed-recovery:example.org");
+        matrix::app_data::AccountIdentity identity;
+        {
+            SettingsManager settings;
+            settings.setSecretStore(&secrets);
+            QVERIFY(settings.saveSession(
+                server, uid, QStringLiteral("ROUTEDRECDEV"),
+                QStringLiteral("routed-recovery-token"), QString(),
+                QStringLiteral("password")));
+            QVERIFY(matrix::app_data::resolveAccountIdentity(server, uid,
+                                                             &identity));
+            QVERIFY(QDir().mkpath(identity.rustStorePath));
+            settings.recordPendingSignOut(identity);
+            secrets.setFailBackend(QStringLiteral("backend-a"), true);
+            QVERIFY2(!settings.clearSessionForAccount(uid),
+                     "the failing backend must report the incomplete deletion");
+            QVERIFY(!settings.hasSavedAccount(uid));
+            QVERIFY2(!secrets.tokenIn(QStringLiteral("backend-a"), uid).isEmpty(),
+                     "the test needs the credential left in backend A");
+            settings.flushPendingWrites();
+        }
+
+        secrets.setDefaultBackend(QStringLiteral("backend-b"));
+        {
+            SettingsManager settings;
+            settings.setSecretStore(&secrets);
+            QVERIFY(!settings.pendingSignOuts().isEmpty());
+            RustSdkMatrixClient recovery(&settings);
+            QVERIFY2(!settings.pendingSignOuts().isEmpty(),
+                     "startup recovery forgot the journal although backend A "
+                     "still held the credential");
+            QVERIFY2(!secrets.tokenIn(QStringLiteral("backend-a"), uid).isEmpty(),
+                     "startup recovery deleted from the new default backend");
+        }
+
+        secrets.setFailBackend(QStringLiteral("backend-a"), false);
+        {
+            SettingsManager settings;
+            settings.setSecretStore(&secrets);
+            RustSdkMatrixClient recovery(&settings);
+            QVERIFY2(settings.pendingSignOuts().isEmpty(),
+                     "a finished routed deletion kept the journal");
+            QVERIFY2(secrets.tokenIn(QStringLiteral("backend-a"), uid).isEmpty(),
+                     "the recorded backend's credential was not removed");
+        }
+    }
+
+    void aPendingSignOutWithoutAJournalBackendUsesTheSavedRecord()
+    {
+        TwoBackendSecretStore secrets;
+        const QString server = QStringLiteral("https://example.org");
+        const QString uid = QStringLiteral("@unrouted-recovery:example.org");
+        matrix::app_data::AccountIdentity identity;
+        {
+            SettingsManager settings;
+            settings.setSecretStore(&secrets);
+            QVERIFY(settings.saveSession(
+                server, uid, QStringLiteral("UNROUTEDDEV"),
+                QStringLiteral("unrouted-token"), QString(),
+                QStringLiteral("password")));
+            QVERIFY(matrix::app_data::resolveAccountIdentity(server, uid,
+                                                             &identity));
+            QVERIFY(QDir().mkpath(identity.rustStorePath));
+            settings.flushPendingWrites();
+        }
+        // An entry written before the journal carried a backend.
+        {
+            QSettings raw;
+            const QString base = QStringLiteral("pendingSignOut/")
+                + identity.slug + QLatin1Char('/');
+            raw.setValue(base + QStringLiteral("userId"), identity.userId);
+            raw.setValue(base + QStringLiteral("homeserver"), identity.homeserver);
+            raw.setValue(base + QStringLiteral("storeSlug"),
+                         identity.effectiveStoreSlug());
+            raw.setValue(base + QStringLiteral("storePath"),
+                         QDir::cleanPath(QFileInfo(identity.rustStorePath)
+                                             .absoluteFilePath()));
+            raw.sync();
+        }
+
+        secrets.setDefaultBackend(QStringLiteral("backend-b"));
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        QVERIFY(!settings.pendingSignOuts().isEmpty());
+        RustSdkMatrixClient recovery(&settings);
+        QVERIFY2(settings.pendingSignOuts().isEmpty(),
+                 "an old journal entry without a backend was not replayed");
+        QVERIFY2(secrets.tokenIn(QStringLiteral("backend-a"), uid).isEmpty(),
+                 "the saved record's backend was not used");
+    }
+
+    void aSavedAccountRemovalFailureKeepsAReplayableIdentity()
+    {
+        const QString server = QStringLiteral("https://example.org");
+        const QString uid = QStringLiteral("@saved-residue:example.org");
+        matrix::app_data::AccountIdentity identity;
+        QVERIFY(matrix::app_data::resolveAccountIdentity(server, uid, &identity));
+        const QString residue = identity.accountRoot + QStringLiteral("/residue");
+        QVERIFY(QDir().mkpath(identity.rustStorePath));
+        QFile residueFile(residue);
+        QVERIFY(residueFile.open(QIODevice::WriteOnly));
+        residueFile.write("outside the rust store");
+        residueFile.close();
+        {
+            AppController controller(AppController::MockBackend);
+            controller.settings()->setSecretStore(nullptr);
+            QVERIFY(controller.settings()->saveSession(
+                server, uid, QStringLiteral("SAVEDDEV"),
+                QStringLiteral("saved-token"), QString(),
+                QStringLiteral("password")));
+            controller.setAccountRootCleanupFailureForTest(true);
+            controller.removeAccount(uid);
+            QVERIFY(!controller.settings()->hasSavedAccount(uid));
+            QVERIFY2(QFileInfo::exists(residue),
+                     "the test needs the account-root residue to survive");
+            QVERIFY2(!controller.settings()->pendingSignOuts().isEmpty(),
+                     "an authorised removal that failed left no replay identity");
+            controller.settings()->flushPendingWrites();
+        }
+
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient recovery(&settings);
+        QVERIFY2(settings.pendingSignOuts().isEmpty(),
+                 "startup recovery did not finish the saved-account removal");
+        QVERIFY2(!QFileInfo::exists(residue),
+                 "startup recovery left the account-root residue");
+    }
+
+    void aRustForegroundCompletionKeepsTheRootCleanupReplayable()
+    {
+#ifdef ENABLE_RUST_SDK_BACKEND
+        const QString server = QStringLiteral("https://example.org");
+        const QString uid = QStringLiteral("@rust-completion:example.org");
+        matrix::app_data::AccountIdentity identity;
+        QVERIFY(matrix::app_data::resolveAccountIdentity(server, uid, &identity));
+        const QString residue = identity.accountRoot + QStringLiteral("/residue");
+        QVERIFY(QDir().mkpath(identity.accountRoot));
+        QFile residueFile(residue);
+        QVERIFY(residueFile.open(QIODevice::WriteOnly));
+        residueFile.write("outside the rust store");
+        residueFile.close();
+        {
+            AppController controller(
+                AppController::RustBackend, false,
+                [](QObject *parent) -> std::unique_ptr<SecretStore> {
+                    return std::make_unique<InMemorySecretStore>(parent);
+                });
+            QVERIFY(controller.settings()->saveSession(
+                server, uid, QStringLiteral("RUSTCOMPDEV"),
+                QStringLiteral("rust-completion-token"), QString(),
+                QStringLiteral("password")));
+            controller.m_pendingRemovalUserId = uid;
+            controller.m_pendingRemovalIdentity = identity;
+            controller.m_pendingRemovalResolved = true;
+            controller.m_pendingRemovalAwaitBackendCleanup = true;
+            QVERIFY(controller.settings()->clearSessionForAccount(uid));
+            controller.setAccountRootCleanupFailureForTest(true);
+            auto *rust = controller.findChild<RustSdkMatrixClient *>();
+            QVERIFY(rust);
+            Q_EMIT rust->localSessionCleanupFinished(true, QString());
+            QVERIFY2(QFileInfo::exists(residue),
+                     "the test needs the account-root residue to survive");
+            QVERIFY2(!controller.settings()->pendingSignOuts().isEmpty(),
+                     "the Rust completion dropped the root-cleanup identity");
+            controller.settings()->flushPendingWrites();
+        }
+
+        AppController restarted(
+            AppController::RustBackend, false,
+            [](QObject *parent) -> std::unique_ptr<SecretStore> {
+                return std::make_unique<InMemorySecretStore>(parent);
+            });
+        QVERIFY2(restarted.settings()->pendingSignOuts().isEmpty(),
+                 "the restarted app did not finish the completion journal");
+        QVERIFY2(!QFileInfo::exists(residue),
+                 "the restarted app left the account-root residue");
+#else
+        QSKIP("The Rust foreground completion exists on the Rust backend only.");
+#endif
     }
 
     void anAccountRootResidueKeepsTheVerifierUntilRetryRemovesIt()

@@ -1134,10 +1134,13 @@ private:
     void adoptLegacyAccountFiles(const QString &userId, const QString &root);
     void removeSignedOutAccountFiles(const QString &userId);
     bool removeAccountLocalState(const matrix::app_data::AccountIdentity &identity,
-                                 bool *refused = nullptr);
+                                 bool *refused = nullptr,
+                                 const QString &keyringBackend = QString());
     bool removeAccountLocalStateFiles(
         const matrix::app_data::AccountIdentity &identity,
-        bool *refused = nullptr);
+        bool *refused = nullptr,
+        const QString &keyringBackend = QString());
+    void finishPendingBackendRemoval(bool ok);
     void recordPendingRemovalIdentity(
         const matrix::app_data::AccountIdentity &identity);
     bool retryPendingRemovalCleanup(const QString &userId);
@@ -1182,6 +1185,7 @@ private:
                                                     QObject *parent);
 
     Backend m_backend;
+    friend class AccountRemovalRetryTest;
     int m_appIconRevision = 0;
     bool m_screenshotDemo = false;
     Screen m_currentScreen = LoginScreen;
@@ -1249,6 +1253,7 @@ private:
     matrix::app_data::AccountIdentity m_pendingRemovalIdentity;
     bool m_pendingRemovalResolved = false;
     bool m_pendingRemovalAwaitBackendCleanup = false;
+    QString m_pendingRemovalKeyringBackend;
     bool m_accountRootCleanupFailureForTest = false;
     quint64 m_displayNameOp = 0;
     quint64 m_avatarOp = 0;
