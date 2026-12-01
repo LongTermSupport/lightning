@@ -4,7 +4,10 @@ use std::sync::Arc;
 use matrix_sdk::{
     config::RequestConfig,
     ruma::{
-        api::client::reporting::{report_content, report_room, report_user},
+        api::client::{
+            reporting::report_user,
+            room::{report_content, report_room},
+        },
         events::ignored_user_list::IgnoredUserListEventContent, EventId, RoomId,
         UserId,
     },
@@ -138,11 +141,10 @@ fn report_failure_category(err: &matrix_sdk::Error) -> &'static str {
                 other => other,
             };
             if let Some(api) = http.as_client_api_error() {
-                if matches!(
-                    api.error_kind(),
-                    Some(ErrorKind::Unrecognized) | Some(ErrorKind::NotFound)
-                ) {
-                    return "unsupported";
+                if let Some(kind) = api.error_kind() {
+                    if matches!(kind, ErrorKind::Unrecognized | ErrorKind::NotFound) {
+                        return "unsupported";
+                    }
                 }
                 let status = api.status_code.as_u16();
                 if status == 429 {
@@ -333,8 +335,9 @@ mod tests {
         report_failure_category, report_request_config, report_result_payload,
     };
 
-    use matrix_sdk::ruma::api::client::reporting::{
-        report_content, report_room, report_user,
+    use matrix_sdk::ruma::api::client::{
+        reporting::report_user,
+        room::{report_content, report_room},
     };
 
     #[derive(Clone, Copy)]
@@ -403,7 +406,7 @@ mod tests {
                 thread::spawn(move || {
                     let line = read_request_line(&mut stream);
                     let path = line.split_whitespace().nth(1).unwrap_or("").to_owned();
-                    if path.contains("/_matrix/client/versions") {
+                    if path.contains("/versions") {
                         respond(
                             &mut stream,
                             "200 OK",
