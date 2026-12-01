@@ -208,7 +208,7 @@ bool OperationLedger::markIndeterminate(quint64 opId)
 }
 
 Settled OperationLedger::settle(quint64 opId, quint64 lifecycle, Family family,
-                                Outcome outcome)
+                                Outcome outcome, const Context &expected)
 {
     Q_UNUSED(outcome);
     Settled result;
@@ -238,7 +238,9 @@ Settled OperationLedger::settle(quint64 opId, quint64 lifecycle, Family family,
         result.verdict = Settlement::Stale;
         return result;
     }
-    if (it->family != family) {
+    if (it->family != family
+        || (!expected.kind.isEmpty() && it->context.kind != expected.kind)
+        || (!expected.roomId.isEmpty() && it->context.roomId != expected.roomId)) {
         ++m_diagnostics.foreignFamily;
         result.verdict = Settlement::ForeignFamily;
         return result;

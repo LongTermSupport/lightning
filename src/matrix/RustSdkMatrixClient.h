@@ -1074,8 +1074,12 @@ private:
     void armPaginationPoll(quint64 chain, int ticksLeft, int quietTicks);
     void handleRustEvent(const QJsonObject &event, quint64 eventGeneration);
 
-    bool operationTerminalAccepted(const QString &type, const QJsonObject &event,
-                                   quint64 eventGeneration);
+    bool routeTypedOperationTerminal(const QString &type, const QJsonObject &event,
+                                     quint64 eventGeneration);
+    void startIdentityOperation(quint64 callerOpId, const QString &kind, bool ready,
+                                const std::function<QString(quint64)> &start);
+    void emitIdentityOperationTerminal(const QString &kind, quint64 opId,
+                                       bool ok, const QString &error);
     void handleGenericOperationOutcome(const QJsonObject &event,
                                        quint64 eventGeneration);
     void dispatchGenericOperationTerminal(const matrix::operations::Settled &settled,
