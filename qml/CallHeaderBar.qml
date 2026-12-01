@@ -54,7 +54,7 @@ Rectangle {
     property int ownDeviceTick: 0
     readonly property bool otherOwnDeviceInCall: {
         var _ = root.ownDeviceTick;
-        return !previewMode && root.live && root.callRoomId.length > 0
+        return !previewMode && root.groupLive && root.callRoomId.length > 0
                 && app.rtc.ownOtherDeviceCandidates(root.callRoomId).length > 0;
     }
     Connections {

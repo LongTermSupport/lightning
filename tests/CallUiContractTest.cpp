@@ -252,7 +252,11 @@ Item {
         property bool videoSupported: false
         property bool cameraOn: false
         property int hangups: 0
-        function toggleMicrophoneMuted() {}
+        property int micToggles: 0
+        function toggleMicrophoneMuted() {
+            microphoneMuted = !microphoneMuted
+            micToggles++
+        }
         function toggleDeafened() {}
         function toggleCamera() {}
         function hangup() { hangups++ }
@@ -745,6 +749,8 @@ private Q_SLOTS:
 
         clickCentre(&window, mic);
         QCOMPARE(groupCall->property("micToggles").toInt(), 1);
+        QCOMPARE(groupCall->property("leaves").toInt(), 0);
+        QCOMPARE(calls->property("micToggles").toInt(), 0);
         QCOMPARE(calls->property("hangups").toInt(), 0);
 
         clickCentre(&window, hangUp);
@@ -761,6 +767,63 @@ private Q_SLOTS:
                  QStringLiteral("Unmute microphone"));
         QCOMPARE(hangUp->property("tooltip").toString(),
                  QStringLiteral("Leave call"));
+    }
+
+    void aDirectCallDoesNotClaimTheSeparateRtcCallIsOnAnotherDevice()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(fakeCallBarQml().toUtf8(), QUrl());
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> holder(component.create());
+        auto *outer = qobject_cast<QQuickItem *>(holder.get());
+        QVERIFY(outer);
+        auto *bar = outer->findChild<QQuickItem *>(QStringLiteral("fixtureBar"));
+        auto *groupCall = outer->findChild<QObject *>(QStringLiteral("fakeGroupCall"));
+        auto *calls = outer->findChild<QObject *>(QStringLiteral("fakeCalls"));
+        auto *rtc = outer->findChild<QObject *>(QStringLiteral("fakeRtc"));
+        QVERIFY(bar && groupCall && calls && rtc);
+        groupCall->setProperty("active", false);
+        calls->setProperty("state", static_cast<int>(CallController::State::Active));
+        calls->setProperty("activeRoomId", QStringLiteral("!r:mock.local"));
+        calls->setProperty("muteControlAvailable", true);
+        rtc->setProperty("candidates", QVariantList{
+            otherDeviceCandidate(QStringLiteral("@me:mock.local"),
+                                 QStringLiteral("PHONE")),
+        });
+        QVERIFY(QMetaObject::invokeMethod(rtc, "announceSessionChange"));
+
+        QQuickWindow window;
+        window.resize(900, 220);
+        outer->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        settle(8);
+
+        auto *notice = bar->findChild<QQuickItem *>(
+            QStringLiteral("callBarOtherDeviceNotice"));
+        auto *mic = bar->findChild<QQuickItem *>(QStringLiteral("callBarMicButton"));
+        auto *hangUp = bar->findChild<QQuickItem *>(QStringLiteral("callBarHangUpButton"));
+        QVERIFY(notice && mic && hangUp);
+        QVERIFY(bar->isVisible());
+        QVERIFY2(!notice->isVisible(),
+                 "a separate MatrixRTC membership was presented as this direct call");
+        QCOMPARE(bar->property("ownDeviceNoticeHeight").toInt(), 0);
+        QCOMPARE(mic->property("tooltip").toString(), QStringLiteral("Mute microphone"));
+        QCOMPARE(hangUp->property("tooltip").toString(), QStringLiteral("Leave call"));
+
+        clickCentre(&window, mic);
+        QCOMPARE(calls->property("micToggles").toInt(), 1);
+        QCOMPARE(calls->property("hangups").toInt(), 0);
+        QCOMPARE(groupCall->property("micToggles").toInt(), 0);
+        QCOMPARE(groupCall->property("leaves").toInt(), 0);
+        QCOMPARE(mic->property("tooltip").toString(), QStringLiteral("Unmute microphone"));
+
+        clickCentre(&window, hangUp);
+        QCOMPARE(calls->property("hangups").toInt(), 1);
+        QCOMPARE(calls->property("micToggles").toInt(), 1);
+        QCOMPARE(groupCall->property("micToggles").toInt(), 0);
+        QCOMPARE(groupCall->property("leaves").toInt(), 0);
     }
 
     void otherPeopleInTheCallDoNotRaiseTheOtherDeviceNotice()
