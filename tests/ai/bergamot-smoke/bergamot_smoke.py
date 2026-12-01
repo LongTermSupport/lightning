@@ -14,6 +14,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -48,11 +49,12 @@ def cpu_flags():
     return set(match.group(1).split()) if match else set()
 
 
-def engine_env(model_root):
+def engine_env(model_dir, scratch):
     env = dict(os.environ)
-    share = str(model_root.parent.parent)
-    existing = env.get("XDG_DATA_DIRS", "")
-    env["XDG_DATA_DIRS"] = share + (":" + existing if existing else "")
+    env["XDG_DATA_DIRS"] = str(model_dir.parents[2])
+    env["XDG_DATA_HOME"] = str(scratch / "data")
+    env["XDG_CONFIG_HOME"] = str(scratch / "config")
+    env["XDG_CACHE_HOME"] = str(scratch / "cache")
     return env
 
 
@@ -104,29 +106,30 @@ def check_model():
     return model_dir, None
 
 
-def run_engine(engine, model_dir, source, timeout=120):
+def run_engine(engine, env, source, timeout=120):
     return subprocess.run(
         [engine, "-m", PROVENANCE["model"]["short_name"]],
         input=source,
         text=True,
         capture_output=True,
         timeout=timeout,
-        env=engine_env(model_dir),
+        env=env,
     )
 
 
-def list_models(engine, model_dir):
+def list_models(engine, env):
     return subprocess.run(
         [engine, "-l"],
         text=True,
         capture_output=True,
         timeout=120,
-        env=engine_env(model_dir),
+        env=env,
     )
 
 
 def main():
-    report(f"cpu flags have sse4_1: {'sse4_1' in cpu_flags()}")
+    if PROVENANCE["engine"]["cpu_floor"] not in cpu_flags():
+        return fail("Linux proof requires SSE4.1; the engine was not started")
     source_error = check_source()
     if source_error:
         return fail(source_error)
@@ -134,23 +137,21 @@ def main():
     if model_error:
         return fail(model_error)
     engine = shutil.which(ENGINE)
-    if not engine:
-        return fail(f"{ENGINE} is not on PATH: the locked dev shell does not provide the pinned engine")
+    store = os.environ.get("LIGHTNING_BERGAMOT_ENGINE_STORE")
+    if not engine or not store or not Path(engine).resolve().is_relative_to(Path(store).resolve()):
+        return fail(f"{ENGINE} on PATH does not belong to the pinned source build")
+    with tempfile.TemporaryDirectory(prefix="bergamot-smoke-") as scratch:
+        return exercise_model(engine, engine_env(model_dir, Path(scratch)))
 
-    listed = list_models(engine, model_dir)
+
+def exercise_model(engine, env):
+    listed = list_models(engine, env)
     if listed.returncode != 0:
         return fail(f"{ENGINE} -l failed: {listed.stderr.strip()[-800:]}")
     if PROVENANCE["model"]["short_name"] not in listed.stdout:
         return fail(f"{ENGINE} does not list the pinned model: {listed.stdout.strip()[-800:]}")
 
-    if PROVENANCE["engine"]["cpu_floor"] not in cpu_flags():
-        unsupported = run_engine(engine, model_dir, "Bonjour\n")
-        if unsupported.returncode == 0 and unsupported.stdout.strip():
-            return fail("engine produced a translation on a CPU below the documented SSE4.1 floor")
-        report("UNSUPPORTED: CPU lacks SSE4.1; translation is unavailable and no result was accepted")
-        return 0
-
-    translated = run_engine(engine, model_dir, "Bonjour\n")
+    translated = run_engine(engine, env, "Bonjour\n")
     if translated.returncode != 0:
         return fail(f"translation failed: {translated.stderr.strip()[-1200:]}")
     output = translated.stdout.strip()
@@ -164,7 +165,7 @@ def main():
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        env=engine_env(model_dir),
+        env=env,
     )
     process.stdin.write(cancellation_input)
     process.stdin.close()

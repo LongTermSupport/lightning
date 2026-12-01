@@ -130,7 +130,6 @@
           export LIGHTNING_BERGAMOT_SOURCE_DIR="${bergamotEngine.src}"
           export LIGHTNING_BERGAMOT_ENGINE_STORE="${bergamotEngine}"
           export LIGHTNING_BERGAMOT_DRV="${bergamotEngine.drvPath}"
-          export XDG_DATA_DIRS="${bergamotModel}/share''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
           ''}
 
           echo "Lightning dev shell — Qt ${qt.qtbase.version}"

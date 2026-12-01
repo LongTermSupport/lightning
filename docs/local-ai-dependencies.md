@@ -646,11 +646,10 @@ are in `model-provenance.json`. A model that does not match is a failed smoke,
 never a substitute model.
 
 **CPU contract.** The Marian source appends `-msse4.1` to the x86-64 build, so
-SSE4.1 is the runtime floor (section 3.4.1). The smoke reads `/proc/cpuinfo` and
-records the `sse4_1` result. On a CPU below that floor it must not claim a
-translation: the test requires the engine to produce no result, reports the
-unavailable lane, and does not turn the missing instruction into a QSKIP. On the
-SSE4.1 runner it requires the exact translation `Bonjour` -> `Hello`.
+SSE4.1 is the runtime floor (section 3.4.1). The smoke checks `/proc/cpuinfo`
+before launching the engine and fails the proof when the runner lacks
+`sse4_1`. On the SSE4.1 runner it requires the exact translation
+`Bonjour` -> `Hello`. CTest registers this proof in the pinned dev shell.
 
 **Lanes.** Only Linux x86_64 is executed here. Windows, macOS and ARM64 are
 NOT RUN: this environment has no such builder, and they belong to the parked
